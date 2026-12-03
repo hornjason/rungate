@@ -561,6 +561,10 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
     }
   }
   const now = latest.subjects.filter(s => measured(s) > 0);
+  const unmeasuredNow = latest.subjects.filter(s => measured(s) === 0).map(s => s.subject);
+  if (unmeasuredNow.length > 0) {
+    detail.push(`measured nowhere in this score: ${unmeasuredNow.join(", ")} — every draw is uncounted, so nothing was read for it.`);
+  }
   const shared = now.filter(s => lowest.has(s.subject));
   const firstTime = now.filter(s => !lowest.has(s.subject)).map(s => s.subject);
 
@@ -713,6 +717,16 @@ function readFiredHistory(history: CleanPrScore[]): CleanPrReading {
       ...latest.subjects.map(s => `${s.subject}: ${rate(s)}`),
       ...skipped,
     ];
+    // #3492 / ADR-043: the first entry has no floor, and a floor of zero allows nothing, so a subject that
+    // fired on every draw it was measured on is a REGRESSION here as it is against earlier entries.
+    const firedAll = latest.subjects.filter(s => measured(s) > 0 && s.fired === measured(s));
+    if (firedAll.length > 0) {
+      return {
+        verdict: "REGRESSION",
+        passed: false,
+        detail: [...detail, ...firedAll.map(s => `${s.subject}: ${rate(s)}, measured for the first time and fired on every draw — ROSE (a floor of zero allows nothing).`)],
+      };
+    }
     return latest.subjects.some(s => measured(s) > 0)
       ? { verdict: "FIRST", passed: true, detail }
       : { verdict: "UNMEASURED", passed: false, detail: [...detail, "no draw in it was measured."] };

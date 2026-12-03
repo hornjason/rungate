@@ -627,9 +627,16 @@ describe("#1661, option B: only a score taken without the answer key is compared
   });
 
   test("the first clean score after leaked ones is FIRST, whatever the leaked ones measured", () => {
-    const reading = readCleanPrHistory(historyOf(at("2026-11-01", 2, 0, "leaked"), at("2026-11-02", 2, 0, "unknown"), at("2026-11-03", 0, 2)));
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", 2, 0, "leaked"), at("2026-11-02", 2, 0, "unknown"), at("2026-11-03", 1, 1)));
     expect([reading.verdict, reading.passed]).toEqual(["FIRST", true]);
     expect(reading.detail.join("\n")).toContain("not compared, answer key unknown: 2026-11-02");
+  });
+
+  // #3492 / ADR-043: the first compared entry has no floor, and a floor of zero allows nothing.
+  test("a first compared entry whose subject FIRED on every draw is a REGRESSION, not FIRST", () => {
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", 2, 0, "leaked"), at("2026-11-03", 0, 2)));
+    expect([reading.verdict, reading.passed], reading.detail.join("\n")).toEqual(["REGRESSION", false]);
+    expect(reading.detail.join("\n")).toContain("measured for the first time and fired on every draw");
   });
 
   test("a latest score labelled leaked or unknown, or carrying no label, is UNMEASURED, and fails", () => {

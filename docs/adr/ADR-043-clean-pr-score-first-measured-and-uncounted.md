@@ -23,7 +23,7 @@ updated: 2026-12-03
 
 ## Decision
 
-1. A subject measured for the first time in the latest compared score, which FIRED on every draw it was measured on, is a REGRESSION. A first-measured subject that did not fire on every draw is still named and not compared.
+1. A subject measured for the first time in the latest compared score, which FIRED on every draw it was measured on, is a REGRESSION, including in the first compared entry (which has no earlier floor, and a floor of zero allows nothing). A first-measured subject that did not fire on every draw is still named and not compared.
 2. A draw banked `counted: false` is in no tally: not in `draws`, not in `quiet`, `fired` or `unmeasured`, so not in any subject sum and not in any floor. It is still read by the scorer: a malformed draw is refused as before, and an unread one (UNMEASURED with no findings banked) is refused too, because skipping it would also skip the unread rule.
 
 ## Decisions
@@ -37,7 +37,7 @@ updated: 2026-12-03
 ## Not decided here
 
 - **An uncounted FIRED draw in an excluded case.** The guard "a reading that fired is cited, never excluded" reads the tally, and the tally no longer holds an uncounted draw, so an excluded case whose only FIRED draw is uncounted passes it. The draw is still in the readings file with its findings. Default: leave it. Revisit when a score excludes a case that banks one.
-- **The first compared entry.** It reads `FIRST` and passes without a comparison, so a first entry whose every subject FIRED on every draw still passes. Rule 1 is about the latest score against earlier ones, as the issue states it. Default: leave it; a first entry has no floor, and it sets one.
+- **A cited subject whose every draw is uncounted.** It measures nothing, so it is left out of the comparison and the detail names it (`measured nowhere in this score`). It does not fail the verdict.
 - **A first-measured subject that fired on some draws.** See decision 1. Default: not compared, named.
 
 ## Criteria
@@ -52,4 +52,4 @@ One row, filed as #3492; its Outcome is that issue's title word for word, so `pl
 
 | Criterion | Outcome | Files | Milestone | Blocked by |
 |---|---|---|---|---|
-| CRC-A4 | Clean-PR scorer: a first-measured subject FIRED on every draw reads HELD (Claim 4) | docs/adr/ADR-043-clean-pr-score-first-measured-and-uncounted.md, evals/ai-review-control/clean-pr-score.ts, test/clean-pr-score.test.ts, evals/ai-review-control/baselines/clean-pr-scores.json | — | — |
+| CRC-A4 | Clean-PR scorer: a first-measured subject FIRED on every draw is a REGRESSION; uncounted draws are in no tally (ADR-043, #3492) | docs/adr/ADR-043-clean-pr-score-first-measured-and-uncounted.md, evals/ai-review-control/clean-pr-score.ts, test/clean-pr-score.test.ts, evals/ai-review-control/baselines/clean-pr-scores.json | — | — |
