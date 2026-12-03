@@ -1,0 +1,137 @@
+---
+doc-type: adr
+status: accepted
+created: 2026-12-03
+updated: 2026-12-03
+---
+
+# ADR-041 — `rungate fleet init` scaffolds the agent org, and a rule the fleet keeps is promoted to consumers by a pull request
+
+## Status
+
+**Written 2026-12-03 with `status: accepted` set for Jason's merge, which is the acceptance** (`.claude/rules/alignment-process.md`, step 2). Filed as #3436. The two decisions behind it are Jason's: the fleet comes from rungate ("yes options a", history.jsonl 1796153612735; "yes fleet", 1796154079288), and a fleet rule has a lifecycle that reaches consumers ("those should go into rungate scaffolding but it has its own lifecycle right? we need a strategy of how to integrate with all this", 1796232673545). Worker rg-w161 drafted the mechanism below. Decisions 1-9 are that draft, the shape Jason is asked to accept or change at merge. Nothing is built until the merge.
+
+## Context
+
+The agent org that works rungate and asaCommandCenter lives in Jason's private workbench (`~/.claude`, the `agent-workbench` repo), not in rungate. Read on 2026-12-03:
+
+| What | Where it lives today | Personal or fleet |
+|---|---|---|
+| Role files: Coordinator, Decisions, Steward, Builder | `~/.claude/agents/{Coordinator,Decisions,Steward,Builder}.md` | fleet |
+| Worker and shepherd briefs | `~/.claude/coordinator/{worker,shepherd}-brief.md` | fleet |
+| Dispatch, events, role-change watch, PR watch, watchdog | `~/.claude/coordinator/{dispatch,events,role,pr-watch,watchdog}.ts` | fleet |
+| The watchdog's launch file | `~/.claude/coordinator/launchd/com.pai.coord-watchdog.plist` | fleet |
+| Readout and retro | `~/.claude/scripts/health/{readout,retro,series}.ts`, `retro-brief.md` | fleet |
+| Lane files and the approvals file | `~/.rungate/coord/lanes/*.json`, `~/.rungate/coord/approvals.md`, `approvals/<owner>__<repo>.md` | fleet shape, one machine's values (the lane's account, worker count, Jason's quoted approvals) |
+| The playbook of adopted rules | `~/.claude/docs/PLAYBOOK.md`, 15 rows (P-001..P-015) | fleet |
+| Jason's rules, memory, skills, `~/.pai/hooks` | `~/.claude`, `~/.pai` | personal |
+
+Rungate itself has no `fleet` command. It has `fleet-view` (`work-status`'s sibling in the command registry) and a scaffold (`lib/scaffold/`) that already knows how to own a file in a consumer: regenerate it on every re-scaffold, carry a consumer's own text forward under a `## Project-owned` heading (`lib/scaffold/marked-section.ts`, SC-2769), and stamp a generated rule file with the sha of the body it wrote so a hand edit is detected (`lib/rule-provenance.ts`, #370).
+
+Today a rule takes effect in the workbench and stops there. The playbook says so in its own table: a rule enforced in a role file reaches a session within minutes; one in rungate's `AGENTS.md` or `.claude/rules/` reaches consumers "through `rungate scaffold` after a release". Nothing moves a rule from the first kind to the second, and nothing counts how many are on trial: on 2026-12-03 six playbook rows read "trial" (P-001, P-003, P-004, P-005, P-011, P-015) against Jason's cap of 5 (history.jsonl 1796230559781), and the cap is a sentence in the playbook's preamble that no check reads.
+
+How a consumer receives a rungate release is already decided and does not need re-deciding. ADR-031 has Renovate open a weekly pull request for a rungate bump with its re-scaffold in the same pull request (`RUNGATE_UPGRADE_TOKEN`; without it the bump arrives pin-only and a session completes it). A rungate release is still cut by hand, in the order `docs/guides/RELEASING.md` fixes, on a pushed `v*` tag (`.github/workflows/release.yml`). ADR-036 (open as #3314) adds a release-candidate step before `latest`.
+
+The bootstrap's own design is on agent-workbench #622 and in the workbench's `docs/BOOTSTRAP-FLOW-DRAFT.md`: one command on a fresh machine, only the logins by hand, repo-level schedules as GitHub Actions workflows and fleet-level work in one cross-platform Bun process, with a launchd/systemd/Task Scheduler adapter optional. This ADR takes that design's step 3 and its "what comes up on a new machine" list, and does not reopen the rest.
+
+## Decision
+
+Once every row shipped from this ADR exists:
+
+- `bunx rungate fleet init` writes the fleet's role files, briefs, lane and approval templates, launch-file template, and the playbook into a project, as scaffold-owned files under the scaffold's existing ownership rules. Jason's rules, memory and skills are not written, read or named by it.
+- A rule is **on trial** in the workbench with a playbook row, graded by the retro against its own number, then **kept** (and promoted to rungate by a pull request) or **reverted**. A promoted rule reaches a consumer in the next rungate release, through the Renovate bump pull request that already exists, and shows in `.rungate/fleet/RULES.md` with the version that introduced it. Retirement is the same pull request with the rule removed.
+- After promotion each rule is enforced in exactly one of three places, named in its row: code, a scaffolded role or brief file, or `.claude/rules/`.
+
+## Decisions
+
+1. **`fleet init` is a subcommand of the one `rungate` package, and it writes only what a fleet needs — drafter's recommendation, on Jason's "yes fleet".** It writes, under the consumer's repository and `~/.rungate/coord/`:
+   - **Role files:** `Coordinator.md`, `Decisions.md`, `Steward.md` and `Builder.md`, into `.claude/agents/` (the folder Claude Code loads agents from). Not the ship pipeline's `marcus`, `quinn`, `rook` and `discovery` roles, which `.claude/agents/` already holds and which are suspended in direct-ship mode.
+   - **Briefs:** `worker-brief.md`, `shepherd-brief.md`, `retro-brief.md`, under `.claude/fleet/briefs/`.
+   - **The runtime:** `dispatch`, `events`, `role`, `pr-watch` and `watchdog` as TypeScript under rungate's `lib/fleet/`, run as `bunx rungate fleet <verb>`, not copied into the consumer. A role file calls the verb; a fix to dispatch then reaches a consumer by version, not by a file that drifts. The readout and retro (`readout`, `retro`, `series`) move the same way.
+   - **Templates with no secrets:** `lanes/<name>.json` (repository, folder, account, worker count, enabled, scope text), `approvals.md` and `approvals/<owner>__<repo>.md` (a header and the format of a quoted approval, no approvals), written to `~/.rungate/coord/` only if absent. A lane file never carries a token: the account is a login name, and the token is read from `gh`'s own keyring at run time, as the watchdog does today.
+   - **The watchdog's launch file:** a template for the OS adapter (macOS launchd first, the one that exists), written to the project and never installed by `fleet init`. Installing it is a bootstrap step the person approves. `bunx rungate fleet up`, the cross-platform process, is the default start (workbench `BOOTSTRAP-FLOW-DRAFT.md`, decided 2026-12-01).
+   - **The playbook:** `.rungate/fleet/PLAYBOOK.md`, the promoted rows only, generated from the rule table in decision 4.
+
+   **What stays personal, and `fleet init` never touches:** Jason's `CLAUDE.md` rules, his memory folder, his skills, `~/.pai/hooks`, and the rows still on trial. A trial row lives in the workbench's playbook only, so a consumer never carries an unproven rule.
+
+2. **`fleet init` obeys the scaffold's ownership model, so a re-run is safe — drafter's recommendation.** Every file it writes is one of the classes `lib/scaffold/owned-files.ts` already names: regenerated, or create-if-absent, or never rewritten. Role files, briefs and the playbook are regenerated, with a consumer's additions carried under a `## Project-owned` heading and a hand edit outside it refused with the lines named. Lane and approval files are create-if-absent, because they hold a machine's values. `fleet init` run twice over the same tree is byte-identical (the property SC-1946 states for the scaffold).
+
+3. **The lifecycle has four transitions, and each has one trigger that a tool reads — drafter's recommendation, on Jason's description (1796232673545, 1796230559781).**
+
+   | Transition | Trigger | What happens |
+   |---|---|---|
+   | **Trial** | the helm puts the rule into force in the workbench | a playbook row is added in the same commit, with its id, evidence, the file that enforces it and the **number** that should move. The helm cannot add a sixth: the playbook check (decision 8) refuses a table with more than 5 trial rows. |
+   | **Keep or revert** | the retro, each run | it grades the row's number against its normal range (XmR, `series.ts`, P-006) on system-of-record numbers only, beside one guardrail number. "Helped" and "no movement for N points" resolve the row to **kept**; "hurt" reverts the commit (one `git revert`). A row with too few points stays on trial and counts against the 5. |
+   | **Promote** | a row turns **kept** | a pull request into rungate adds the rule where decision 5 says, adds its row to `fleet/rules.json`, and ticks nothing it cannot test. The retro opens no pull request itself: the helm files the issue and a worker ships it. |
+   | **Retire** | a kept rule's number stops moving, or the code it names is removed | the same pull request in reverse: the rule leaves its enforcing file, its row in `fleet/rules.json` gains `retired: <version>` and stays, and the workbench playbook's row moves to Retired with the date and reason. |
+
+   Who may do what: the helm adds and reverts trial rows (they bind only the workbench). A promotion or retirement is a rungate pull request, so it passes the repository's checks and the AI review like any other change to a gate or a rule; it is not an ADR unless it changes a gate or a rule a consumer cannot opt out of, in which case it is (`.claude/rules/alignment-process.md`, step 2) and Jason merges it.
+
+4. **The rule table is data, and rungate holds its promoted half — drafter's recommendation.** `fleet/rules.json` in rungate has one entry per promoted rule: `id` (P-NNN), `rule` (one line), `enforcedIn` (`code`, `role-file` or `rule-file`), `files` (the paths that carry it), `since` (the rungate version whose release first carried it), `binds`, and optionally `retired`. The generated `.rungate/fleet/PLAYBOOK.md` and `RULES.md` in a consumer are produced from it, so a consumer's list can never disagree with the code that ships. The workbench keeps its own playbook, the trial rows plus a pointer row (`promoted: rungate@<version>`) for each promoted one, so Jason's history of a rule stays in one file. Ids are the workbench's (P-NNN) and are carried unchanged: a rule has one id for its whole life.
+
+5. **A rule is enforced in the lowest layer that can hold it — drafter's recommendation, matching the playbook's own table.**
+
+   | The rule is about… | It lives in | Reaches a consumer |
+   |---|---|---|
+   | something a session must not be able to skip (a hold, a refusal, a claim check) | **code**, under `lib/fleet/` or `gates/`, with a test that fails without it (`.claude/rules/checks-must-be-able-to-fail.md`) | at the release, with the new `rungate` |
+   | what a role or a worker should do and say | the **scaffolded role or brief file** (`templates/fleet/…`), carrying the rule id in its text so the retro can count it | at the release, with the re-scaffold |
+   | how every agent in the repo should behave | `.claude/rules/`, generated, scoped with `paths:` where it can be (RULE-LIFECYCLE spec: baseline rules carry no `paths:`), and inside the always-loaded surface budget (`SURFACE_BUDGET_BYTES`) | at the release, with the re-scaffold |
+
+   A rule that can be code is code. A prose rule that is code-checkable and stays prose is a finding the retro reports. This keeps the always-loaded surface from growing by a line per adopted rule: the budget (SC-2796..SC-2798) refuses a consumer whose promoted rules push it over.
+
+6. **A consumer receives a promoted rule through the release and the bump pull request that already exist, and nothing new is automatic — drafter's recommendation, replacing the issue's "automatic version bump".** The consumer's side is automatic today: ADR-031's Renovate pull request carries the rungate bump with its re-scaffold, merges on green, and nobody opens it. The rungate side is a hand-cut release (`docs/guides/RELEASING.md`), and this ADR does not change that: the order there failed a release twice and is not mine to loosen. What a promotion adds is that its pull request body says `Promotes P-NNN`, so the release's notes list every promoted or retired id, and a consumer's Renovate pull request carries the release notes Renovate fetches (ADR-031, `fetchChangeLogs`), so the rule is visible arriving before the pull request merges. A version is bumped by the release step that exists, not by a rule.
+
+7. **A consumer sees what it carries, and from which version, in one generated file — drafter's recommendation.** `.rungate/fleet/RULES.md` lists each promoted rule with its id, `enforcedIn`, files and `since`, plus a `rungate` version header, and `bunx rungate fleet rules` prints the same table with a `behind` column: ids whose `since` is newer than the installed version (what an upgrade would add), and ids this consumer still carries that rungate has retired. A rule file carries `fleet-rule: P-NNN` in its frontmatter, beside the body sha the scaffold already stamps (`lib/rule-provenance.ts`), so `grep` finds a rule's file and the sha says whether the consumer edited it.
+
+8. **The trial cap and the promotion path are checked by code, not by a sentence — drafter's recommendation, because the cap is already broken.** Six rows read "trial" against a cap of 5 on 2026-12-03, and the cap is prose. A `fleet rules --check` reading refuses a playbook table with more than 5 trial rows, a kept row naming no number, a promoted id with no entry in `fleet/rules.json`, and a `fleet/rules.json` entry whose `files` do not exist. The workbench runs it in the retro; rungate runs it in its own tests against `fleet/rules.json`.
+
+9. **What the bootstrap does on a new machine is a fixed sequence, each step ending in a check that can fail — drafter's recommendation, on agent-workbench #622.** `bunx rungate bootstrap <repo> --fleet` runs `fleet init` as its step 3 and reaches the same readout as the laptop:
+   1. Pull the repository and install dependencies; run the project's tests (the check).
+   2. `scaffold`, `create-success`, `board-init` (the existing steps).
+   3. `fleet init` writes the files of decision 1.
+   4. Write the lane files from the templates, asking only for the repository, the account and the worker count; refuse a value that looks like a token.
+   5. Print the three logins as one commented script (`gh auth login` for the person, `gh auth login` for the optional bot, the Claude billing login), and stop with `→ needs you` until each answers its own check (`gh auth status`, `claude -p "ok"`).
+   6. Offer the OS adapter (launchd, systemd, Task Scheduler); without it, `fleet up` starts the watchdog in the foreground.
+   7. Start the watchdog and run the readout once; the bootstrap prints PASSED only when the readout publishes.
+
+   Re-running it resumes at the first failing check. A machine that holds Jason's workbench adds it as a layer after step 5; rungate neither names nor requires it.
+
+## Worked example: P-002, the helm's hold file, traced from trial to a consumer release
+
+P-002 predates this lifecycle, so its real history is shorter than the one below, and the trace marks which steps are what happened and which are what the lifecycle will require. The row, as it reads in the workbench playbook on 2026-12-03: "The helm's hold is a file; dispatch refuses new workers and shepherds while it exists", evidence "2026-12-02: a coordinator restart would have dropped a hold sent by message", enforced in code, `coordinator/dispatch.ts` (commit `4b96ab72`), status "kept (code)".
+
+| Step | What happened (measured) or what the lifecycle will do | Tool that reads the trigger |
+|---|---|---|
+| Trial | **Happened:** a hold sent as a message would have been lost at a coordinator restart, so on 2026-12-02 the helm made it a file and `dispatch.ts` refuses to start a worker or shepherd while the file exists (the comment "The helm's hold" in `dispatch.ts`). The row went in as "kept (code)" at once, with no number named. **Under this ADR:** the row would enter on trial naming its number, "holds lost across a coordinator restart", and the check in decision 8 would refuse a row without one. | `fleet rules --check` |
+| Keep | **Under this ADR:** the retro grades "holds lost across a restart" against its range. The playbook records one near miss on 2026-12-02 and, in P-013, an instruction to skip one issue lost in two handoffs the same day. If the number holds at zero across the retro's window while the guardrail number does not move, the row turns kept. These readings are what the row would have to name, not measurements made here. | `retro.ts` and `series.ts` (P-006) |
+| Promote | A pull request moves the refusal and its test into rungate as `lib/fleet/dispatch.ts`, adds `{ id: "P-002", enforcedIn: "code", files: ["lib/fleet/dispatch.ts", "test/fleet-dispatch-hold.test.ts"], since: "<the next release>" }` to `fleet/rules.json`, and says `Promotes P-002` in its body. The test is written first and shown to fail with the refusal removed. | closing-references, `fleet rules --check`, CI |
+| Release | `docs/guides/RELEASING.md` cuts `0.8.N`, where `0.8.N` is whatever the registry serves next. The release notes list `P-002`. | the release workflow |
+| Consumer | Renovate opens the consumer's bump pull request, `rungate 0.8.(N-1) → 0.8.N`, with the re-scaffold: `.rungate/fleet/RULES.md` gains the row `P-002 · code · since 0.8.N`, and the consumer's dispatch now refuses while a hold file exists. The pull request merges on green. `bunx rungate fleet rules` on the consumer lists P-002, `behind` empty. | Renovate (ADR-031), `rungate scaffold` |
+| Retire | If the retro later finds the number never moves because the refusal is never reached, the same pull request in reverse removes the code and test and sets `retired: <version>` on its `fleet/rules.json` entry. The next consumer bump drops the line from `RULES.md` and lists P-002 in the notes as retired. | `fleet rules --check` |
+
+## Not decided here
+
+- **The npm package split.** Whether `fleet` ships inside `rungate` or as its own package is ADR-039's table to place. This ADR assumes one package, as the issue and Jason's "inside the one `rungate` package" (workbench `OPERATING-MODEL.md` §5) do, and a move to `@scope/fleet` is a rename of the verb's host, not of anything above.
+- **A cut-on-merge release.** Cutting a release automatically when a promotion merges is a decision about `RELEASING.md` and ADR-036's candidate step. It is not made here (decision 6).
+- **Bot account, board token and Windows or Linux watchdog adapters.** They are items 2, 3 and 4 of the workbench bootstrap draft's "what the draft already exposes", still open there.
+- **Who grades a rule on a consumer.** A promoted rule's number in a consumer that is not Jason's (what the retro reads there, from whose data) is open until a second consumer runs a fleet; asaCommandCenter is the first.
+- **The retro's own thresholds** (how many points before "no movement" is a keep). They stay in `series.ts` and the retro brief, and change as a trial row.
+- **Billing the fleet's runs.** Open in the workbench's `OPERATING-MODEL.md` §6.
+
+## Criteria
+
+This ADR adds no criterion: it serves no criterion. It moves Claim 6 of `SUCCESS.md` (a repo the harness manages carries its own non-inferable constraints), which is why Jason approved drafting it, but a claim is not a criterion, and the criteria that prove `fleet init` and the lifecycle are written in the spec that rows 1-3 below create.
+
+## Decomposition
+
+This pull request carries the ADR alone and closes #3436, the issue it was filed under (AGENTS.md rule 9, step 1 exemption). It has no table because every row needs an `SC-<N>` id written in a governing spec first, ids reserved in `specs/sc-reservations.json` before they are used (`.claude/rules/parallel-sessions.md`), and the governing spec does not exist yet. On merge, `adr-accepted.yml` therefore places nothing.
+
+After the merge, the work is these issues, each naming its files, none above nine (AGENTS.md rules 2 and 3), filed by the DA from this list in this order:
+
+1. **The spec.** `specs/FLEET-SPEC.md`: the criteria for `fleet init`, `fleet rules`, the rule table and the bootstrap sequence, with ids reserved first. Files: `specs/FLEET-SPEC.md`, `specs/sc-reservations.json`.
+2. **The rule table and its check.** `fleet/rules.json`, its schema, and `fleet rules --check` (decision 8). Files: `lib/fleet/rules.ts`, `fleet/rules.json`, `test/fleet-rules.test.ts`, `bin/rungate.ts`.
+3. **`fleet init`.** The files of decision 1, with the ownership classes of decision 2. Files: `lib/fleet/init.ts`, `templates/fleet/`, `lib/scaffold/owned-files.ts`, `test/fleet-init.test.ts`, `bin/rungate.ts`.
+4. **The runtime moves.** `dispatch`, `events`, `role`, `pr-watch` and `watchdog` into `lib/fleet/`, one issue each, with the workbench's tests (`coordinator.test.ts`, `pr-watch.test.ts`) coming with them.
+5. **The bootstrap's fleet step.** Decision 9, on top of agent-workbench #622's `bootstrap` command.
+
+Rows 4 and 5 wait on row 3; row 3 waits on rows 1 and 2.
