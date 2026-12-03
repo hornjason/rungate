@@ -1,4 +1,4 @@
-import { describe, expect, test, afterAll } from "bun:test";
+import { describe, expect, test, afterAll, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
@@ -34,12 +34,23 @@ import {
   AI_REVIEW_RETRY_SLOT,
 } from "../lib/scaffold/ai-review-step";
 import { closureText } from "./helpers/ai-review-scaffold-modules";
+import { gitFixtureTestTimeout } from "./helpers/git-fixture-budget";
+
 import {
   AI_REVIEW_FINDING_FIELDS,
   readAiReviewChangedFiles,
   readAiReviewFindings,
   readAiReviewLineCounts,
 } from "../lib/scaffold/ai-review-findings";
+
+/**
+ * #3494: most cases here build a git repository and run the generated step
+ * under bash. CF-3, CF-10 and CF-13 passed their assertions and still died at
+ * bun's 5000ms default when other suites held the machine. The budget is the
+ * calibrated one every git-fixture suite uses, and this file is on
+ * `GIT_FIXTURE_SUITES` (`helpers/git-fixture-budget.ts`) for that reason.
+ */
+setDefaultTimeout(gitFixtureTestTimeout());
 
 /**
  * Covers #1356 — nothing supplied the changed-file list the adjudicator
