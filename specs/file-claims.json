@@ -1683,6 +1683,41 @@
         "test/release-guard.test.ts"
       ],
       "issue": 3542
+    },
+    {
+      "owner": "w/3548-rg-w258",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
+      ],
+      "issue": 3548
+    },
+    {
+      "owner": "w/3119-rg-w224",
+      "paths": [
+        "lib/scaffold/intake-workflow.ts",
+        ".github/workflows/intake.yml",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "test/intake-workflow.test.ts",
+        "lib/scaffold/steps.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "lib/scaffold/ai-review-step.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3119
+    },
+    {
+      "owner": "w/3536-rg-w264",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3536
     }
   ]
 }

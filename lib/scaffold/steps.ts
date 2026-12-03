@@ -4811,6 +4811,9 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     setupBunWith: bunStep,
     setupBunEnv: setupBunEnv("        "),
     version: harnessVersion(),
+    // #3119 (ADR-031 decision 7): the weekly dependency read's inputs and
+    // readings. Its release-note reader is not part of it yet.
+    dependencyRead: { updateBot: UPDATE_BOT_LOGIN },
   });
 
   // #1046, SC-2767: each merged pull request's CI breakdown, written to the

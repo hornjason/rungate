@@ -374,12 +374,18 @@ function drawCounted(draw: Json, where: string): boolean {
   return false;
 }
 
+/**
+ * ADR-044, #3536. How many of a case's draws the flag left out of its tally. The one reader of that field: every site
+ * that acts on the flag asks this, so how the flag counts is one edit and no site can drift from the rest.
+ */
+const uncountedDraws = (t: Pick<CaseTally, "uncounted">): number => t.uncounted;
+
 /** The one tally every banked clean case passes through, cited or excluded. */
 function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
   const t = tallyDraws(subject, c, true);
   // ADR-044: a flag takes QUIET draws out of a case that never fired. Out of one that did, it would raise that
   // case's FIRED rate, and an earlier entry's rate is the floor a later one is held to: the flag would loosen it.
-  return t.fired > 0 && t.uncounted > 0 ? tallyDraws(subject, c, false) : t;
+  return t.fired > 0 && uncountedDraws(t) > 0 ? tallyDraws(subject, c, false) : t;
 }
 
 function tallyDraws(subject: ReviewControlSubject, c: BankedCase, honourFlag: boolean): CaseTally {
@@ -465,8 +471,8 @@ export function buildCleanPrHistory(
     // two cases of one subject with a flag among them have no single tally. One case per subject, or no flag.
     for (const c of cites) {
       const same = cites.filter(x => x.subject === c.subject);
-      if (c.uncounted > 0 && same.length > 1) {
-        refuse(`${at} cites ${same.length} cases of ${c.subject} and ${c.block} banks ${c.uncounted} draw${c.uncounted === 1 ? "" : "s"} uncounted. The subject's rate sums its cases and one sum cannot be both this score's rate and the next one's floor, so cite one case of it.`);
+      if (uncountedDraws(c) > 0 && same.length > 1) {
+        refuse(`${at} cites ${same.length} cases of ${c.subject} and ${c.block} banks ${uncountedDraws(c)} draw${uncountedDraws(c) === 1 ? "" : "s"} uncounted. The subject's rate sums its cases and one sum cannot be both this score's rate and the next one's floor, so cite one case of it.`);
       }
     }
     const excluded = planned.excluded.map(ex => {
@@ -557,13 +563,13 @@ function unreadDraws(scores: CleanPrScore[]): string[] {
   for (const score of scores) {
     for (const c of score.cites) {
       // ADR-044: a cited case with no counted draw measures nothing, and a subject reading HELD on no draw is not held.
-      if (c.draws === 0 && c.uncounted > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: every one of ${c.uncounted} draws is banked uncounted, so it measures nothing`);
+      if (c.draws === 0 && uncountedDraws(c) > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: every one of ${uncountedDraws(c)} draws is banked uncounted, so it measures nothing`);
       else if (c.draws === 0) empty(score.takenOn, "cites", c);
       else if (c.unmeasured > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: ${c.unmeasured} of ${c.draws} draws UNMEASURED`);
     }
     for (const e of score.excluded) {
       // ADR-044 Decision 4: an excluded case whose every draw is banked uncounted is harmless, and is not listed.
-      if (e.draws === 0 && !(e.uncounted > 0)) empty(score.takenOn, "excludes", e);
+      if (e.draws === 0 && !(uncountedDraws(e) > 0)) empty(score.takenOn, "excludes", e);
       else if (e.draws === 0) continue;
       else if (e.unread > 0) out.push(`${score.takenOn} excludes ${e.block}/${e.subject}: ${e.unread} of ${e.draws} draws unread, banking no finding`);
     }
