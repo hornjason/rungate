@@ -156,9 +156,9 @@ export function readBoardIdReading(projectRoot: string): BoardIdReading {
   const id = (board as Record<string, unknown>).id;
   if (id === undefined) return { status: "absent" };
   if (typeof id !== "string") return { status: "unreadable", why: `board.id is ${id === null ? "null" : typeof id}, not a string` };
-  const trimmed = id.trim();
-  if (trimmed === "") return { status: "unreadable", why: "board.id is blank" };
-  return { status: "present", id: trimmed };
+  const decided = projectIdIn({ id });
+  if (decided === null) return { status: "unreadable", why: "board.id is blank" };
+  return { status: "present", id: decided };
 }
 
 /** The resolved config's `board` block, or `null` when there is none to read. */
