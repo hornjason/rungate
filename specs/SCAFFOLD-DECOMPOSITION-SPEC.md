@@ -1446,3 +1446,9 @@ moves both numbers together, which is the same argument that produced
 - [x] SC-2830: `rungate intake --source bun-audit` reads `bun audit --json` against `bun.lock` and lists each advisory at `high` or above with its package, severity and the lowest version that fixes it; an advisory below `high` is counted, not listed, and a registry response it cannot read is UNMEASURED, never clean (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/bun-audit.test.ts "SC-2830: the lowest version that fixes an advisory"
+- [ ] SC-2833: A boundary table gives every published command to exactly one package, and a test refuses a command in none or in two, and refuses a package that does not ship every file its scripts' imports and runtime file reads reach, as `lib/package-closure.ts` reads them (behavioral)
+- [ ] SC-2834: Running a command that a split-out package owns through `bunx rungate@<version>` in an empty directory runs it from that package at the same version, and when the package cannot be fetched it exits non-zero naming the package (behavioral)
+- [ ] SC-2835: The worktrees package builds from the boundary table and runs claim-files and verify-merge-ref in a directory where no other rungate package is installed (behavioral)
+- [ ] SC-2836: The review package builds from the boundary table and runs ai-review-findings, ai-review-threads and ai-review-merge-drafts in a repository that has no other rungate package installed (behavioral)
+- [ ] SC-2837: The `rungate` package is held to the same closure rule as the others: a command or hook that stays in it, such as the stale-worktree sweep a hook imports, reaches no file the boundary table gives to another package (behavioral)
+- [ ] SC-2838: The board package builds from the boundary table and runs the board and planning commands a consumer workflow calls in a repository that has no other rungate package installed (behavioral)

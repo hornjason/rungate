@@ -1041,6 +1041,19 @@
       "issue": 2895
     },
     {
+      "owner": "w/3071-rg-w126",
+      "paths": [
+        "docs/adr/ADR-039-package-boundaries-from-evidence.md",
+        "docs/adr/ADR-039-flow.html",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "specs/sc-reservations.json",
+        "test/behavioral-cache.test.ts",
+        "test/create-sc-deferral-bank.test.ts",
+        ".claude/spec-deferral-ratchet.json"
+      ],
+      "issue": 3071
+    },
+    {
       "owner": "w/3426-rg-w130",
       "paths": [
         "docs/adr/ADR-040-crc-f5-breaker-waits-on-an-approval-path.md",
@@ -1064,6 +1077,16 @@
         "test/finding-jury.test.ts"
       ],
       "issue": 3441
+    },
+    {
+      "owner": "w/3446-rg-w136",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-identifier-precheck.test.ts"
+      ],
+      "issue": 3446
     },
     {
       "owner": "w/3116-rg-w138",
@@ -1109,6 +1132,24 @@
         "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
       ],
       "issue": 3118
+    },
+    {
+      "owner": "w/3211-rg-w145",
+      "paths": [
+        "lib/scaffold/specs-placed-workflow.ts",
+        ".github/workflows/specs-placed.yml",
+        "test/specs-placed-workflow.test.ts"
+      ],
+      "issue": 3211
+    },
+    {
+      "owner": "w/3204-rg-w155",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status-ready-order.test.ts"
+      ],
+      "issue": 3204
     }
   ]
 }

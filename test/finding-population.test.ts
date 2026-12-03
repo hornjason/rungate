@@ -223,6 +223,8 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
   // #3176 added `defectClass` for the same reason: a reviewer that cannot name
   // the kind of defect has still found one, and a required class would make
   // that finding incomplete and block the round on a missing label.
+  // CRC-B4 (#3446) added `citedIdentifiers`: a finding that cites no name is
+  // still a finding, and the pre-check says UNMEASURED about it.
   test("FP-12: population, its search, the remedy and the defect class are optional, and nothing else became so", () => {
     // `toStrictEqual`: `toEqual` reads a trailing `undefined` as absent, so an
     // undeclared member would pass it.
@@ -231,6 +233,7 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
       AI_REVIEW_FINDING_FIELDS.populationSearch,
       AI_REVIEW_FINDING_FIELDS.remedy,
       AI_REVIEW_FINDING_FIELDS.defectClass,
+      AI_REVIEW_FINDING_FIELDS.citedIdentifiers,
     ]);
     expect(AI_REVIEW_BLOCKING_REQUIRED_FIELDS).not.toContain(
       AI_REVIEW_FINDING_FIELDS.population,
