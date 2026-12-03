@@ -1163,6 +1163,13 @@ describe("#1261 the four suppression classes", () => {
     }
   });
 
+  test("#2905 review: a successor with no blank line after its marker paragraph keeps no marker text", () => {
+    const body = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked.\n## What must become true\n> the staleness check reads contents\n`;
+    const [f] = kept(trustedCorpus(page([trusted({ ...bot, body })])));
+    expect(f.body).not.toContain("iled by");
+    expect(f.body).not.toContain("criterion-successor");
+  });
+
   test("FG-291 CONTROL: any other NONE author is still untrusted, and the drop names the bot rule", () => {
     for (const author of [
       { authorLogin: "dependabot[bot]", authorType: "Bot" },

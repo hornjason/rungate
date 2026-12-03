@@ -172,7 +172,8 @@ const FILES_HEADING = headingFor(ISSUE_SECTIONS.find((x) => x.id === "files")!);
  */
 function successorRow(body: string): string {
   const text = body.replace(/\r\n?/g, "\n");
-  const afterMarker = text.slice(text.indexOf("\n\n") + 2);
+  const blank = text.indexOf("\n\n");
+  const afterMarker = blank < 0 ? "" : text.slice(blank + 2);
   const lines = afterMarker.split("\n");
   const at = lines.findIndex((l) => l.trim() === FILES_HEADING);
   return at < 0 ? afterMarker : lines.slice(0, at).join("\n");
