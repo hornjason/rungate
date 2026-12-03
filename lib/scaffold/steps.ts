@@ -55,6 +55,7 @@ import {
   AI_REVIEW_WORKFLOW_NAME,
   buildAiReviewUnmeasuredWorkflow,
 } from "./ai-review-unmeasured-workflow";
+import { buildAiReviewAnsweredWorkflow } from "./ai-review-answered-workflow";
 import { buildAdrAcceptedWorkflow, mergeWorkflowIgnoredWarning, mergeWorkflowWarning } from "./adr-accepted-workflow";
 import { buildSpecsPlacedWorkflow } from "./specs-placed-workflow";
 import { buildConsumerIntakeWorkflow } from "./consumer-intake-workflow";
@@ -4896,6 +4897,27 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     } catch (e) {
       actions.push(`REFUSED: ${(e as Error).message}`);
     }
+  }
+
+  // ADR-045 row 1, #3574: the `ai-review-answered` commit status. Outside the
+  // tuple above for the reason security-review is: that set is pinned as a
+  // literal by test/release-guard.test.ts. Unconditional: it reads threads and
+  // sets a status, and costs a consumer with no review nothing but an `error`
+  // that names why (nothing requires the context until the probe row lands).
+  const aiReviewAnsweredYml = buildAiReviewAnsweredWorkflow({
+    runsOn,
+    setupBun: actionRef("oven-sh/setup-bun"),
+    setupBunWith: bunStep,
+    setupBunEnv: setupBunEnv("        "),
+    version: harnessVersion(),
+  });
+  try {
+    writeManagedFile(join(workflowsDir, "ai-review-answered.yml"), aiReviewAnsweredYml, ".github/workflows/ai-review-answered.yml", actions, { ...opts, workflowOverrides: declined, computedSubKeys: HARNESS_COMPUTED_SUBKEYS.get("ai-review-answered.yml") ?? new Map() }, {
+      body: workflowBody,
+      stamp: stampWorkflow,
+    });
+  } catch (e) {
+    actions.push(`REFUSED: ${(e as Error).message}`);
   }
 
   // #3156, ADR-032 decisions 2 and 5: CodeQL, the separate security pass

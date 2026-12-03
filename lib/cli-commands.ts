@@ -618,6 +618,15 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate ai-review-merge-drafts --out <payload.json> " +
       "[--outcome <o> --execution <path> ... --github-output <path>] <draft.json> [<draft.json> ...]",
   },
+  // ADR-045 row 1 (#3574): the generated `ai-review-answered.yml` runs in a
+  // consumer's repository, which holds no copy of rungate's sources at any
+  // path a workflow could name. This registry is that path. No
+  // `projectRootFlag`: every argument is a flag and nothing reads the tree.
+  "ai-review-answered": {
+    script: "scripts/ai-review-answered.ts",
+    summary: "Set the ai-review-answered commit status from a pull request's finding threads",
+    usage: "rungate ai-review-answered --repo <owner/name> --pr <n> --sha <head> --trigger <reply|review>",
+  },
   "record-ai-review-unmeasured": {
     script: "scripts/record-ai-review-unmeasured.ts",
     summary: "Record WHICH kind of unmeasured each unmeasured AI-review round was",

@@ -1,6 +1,6 @@
 ---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
-generated-sha: b973ced0c1d83107
+generated-sha: edc14cfa86bde029
 ---
 
 ## Command Routing
@@ -58,5 +58,6 @@ Generated from the CLI's command registry. Run one as
 | `ai-review-findings` | Adjudicate an AI review's findings payload — exits non-zero on a blocking finding |
 | `ai-review-threads` | Post an AI review's findings onto the pull request's diff as review threads |
 | `ai-review-merge-drafts` | Merge an AI review round's drafts into one payload — their union, duplicates removed |
+| `ai-review-answered` | Set the ai-review-answered commit status from a pull request's finding threads |
 | `record-ai-review-unmeasured` | Record WHICH kind of unmeasured each unmeasured AI-review round was |
 | `read-review-execution` | Read what an AI review run did — tool calls by name, reviews posted — and refuse on UNMEASURED |

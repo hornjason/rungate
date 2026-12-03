@@ -190,7 +190,8 @@ describe("ai-review-answered: whether the review covered the head", () => {
   });
 
   test("a failed run that posted nothing on this head is error naming the conclusion", () => {
-    const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: ["failure"], roundMeasured: false }, headSha: HEAD });
+    const older = [finding("Done", { commit: OLD, replies: [person("fixed")] })];
+    const d = answeredStatus({ trigger: "review", threads: older, head: { completedConclusions: ["failure"], roundMeasured: false }, headSha: HEAD });
     expect(d.write && d.state).toBe("error");
     expect(d.write && d.description).toContain("failure");
   });
@@ -247,25 +248,28 @@ describe("ai-review-answered: the generated workflow", () => {
     setupBunEnv: "",
     version: "9.9.9",
   });
+  // Structural assertions read the YAML without its comments, which say what
+  // the file does not do and so name the very triggers it must not have.
+  const code = yml.split("\n").filter(l => !/^\s*#/.test(l)).join("\n");
 
   test("it triggers on a reply and on a finished AI Review, and on nothing with no pull request", () => {
     expect(yml).toContain("pull_request_review_comment:");
     expect(yml).toContain("types: [created, edited, deleted]");
     expect(yml).toContain('workflows: ["AI Review"]');
     expect(yml).toContain("types: [completed]");
-    expect(yml).not.toContain("merge_group");
-    expect(yml).not.toMatch(/^\s+push:/m);
+    expect(code).not.toContain("merge_group");
+    expect(code).not.toMatch(/^\s+push:/m);
   });
 
   test("it may read pull requests and runs and write statuses, and nothing else", () => {
-    const perms = /^permissions:\n((?:  .+\n)+)/m.exec(yml)![1]!;
+    const perms = /^permissions:\n((?:  .+\n)+)/m.exec(code)![1]!;
     const keys = perms.split("\n").filter(l => /^  \S/.test(l)).map(l => l.trim().replace(/\s+#.*$/, ""));
     expect(keys.sort()).toEqual(["actions: read", "pull-requests: read", "statuses: write"]);
   });
 
   test("it checks out nothing and runs no pull-request code", () => {
-    expect(yml).not.toContain("actions/checkout");
-    expect(yml).not.toContain("pull_request_target");
+    expect(code).not.toContain("actions/checkout");
+    expect(code).not.toContain("pull_request_target");
   });
 
   test("it serialises per pull request without cancelling a run", () => {
