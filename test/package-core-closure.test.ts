@@ -155,4 +155,13 @@ describe("SC-2837: the rungate package reaches nothing the table gave away", () 
       expect([...closureOf(root, ["scripts/gone.ts"])]).toEqual(["scripts/gone.ts"]);
     });
   });
+
+  test("SC-2837: coreHooks reaches into hooks/lib/, which core ships whole", () => {
+    withFixture({ ...base, "hooks/A.ts": "export {};\n", "hooks/lib/x.ts": "import '../../scripts/claim.ts';\n" }, root => {
+      expect(coreHooks(root)).toEqual(["hooks/A.ts", "hooks/lib/x.ts"]);
+      expect(coreClosureViolations(root, table, scripts, coreHooks(root))).toContain(
+        "rungate: hook hooks/lib/x.ts reaches scripts/claim.ts, which the table gives to worktrees",
+      );
+    });
+  });
 });

@@ -200,7 +200,7 @@ export function packageShipViolations(
     if (!script) continue; // `boundaryViolations` names a row with no command
     for (const file of closureOf(root, [script])) {
       if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
-      if (/\.(ts|tsx|mts|js|mjs)$/.test(file)) {
+      if (/\.(ts|tsx|mts|js|mjs)$/.test(file) && existsSync(join(root, file))) {
         for (const expr of unresolvedModuleRelativeJoins(readFileSync(join(root, file), "utf-8"))) {
           out.push(`${pkg}: ${file} builds ${expr} from its own directory with a non-literal segment — UNMEASURED`);
         }
@@ -232,12 +232,18 @@ export function tableViolations(root: string): string[] {
   return out;
 }
 
-/** Every hook the `rungate` package ships: `hooks/` is published whole, so every top-level `.ts` file there is read, not only `*.hook.ts`. */
+/** Every hook the `rungate` package ships: `hooks/` is published whole, so every `.ts` file under it, `hooks/lib/` included, is read as an entry. */
 export function coreHooks(root: string): string[] {
-  return readdirSync(join(root, "hooks"))
-    .filter(f => f.endsWith(".ts"))
-    .sort()
-    .map(f => `hooks/${f}`);
+  const out: string[] = [];
+  const walk = (rel: string) => {
+    for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
+      const child = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(child);
+      else if (e.name.endsWith(".ts")) out.push(child);
+    }
+  };
+  walk("hooks");
+  return out.sort();
 }
 
 /**
