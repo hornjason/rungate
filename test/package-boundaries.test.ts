@@ -1,7 +1,9 @@
 /**
- * Covers SC-2833 (SCAFFOLD-DECOMPOSITION-SPEC.md): the boundary table gives
- * every published command to exactly one package, and a package ships what
- * its scripts reach.
+ * The boundary table of #3474 gives every published command to exactly one
+ * package, and a package ships what its scripts reach. This is the first half
+ * of SC-2833 (SCAFFOLD-DECOMPOSITION-SPEC.md); its closure clause stays open
+ * until #3517 reads imports with a parser, so this file cites the criterion
+ * and does not claim it.
  *
  * What was broken to make each case fail: delete a row (no package), repeat a
  * row (two packages), remove a reached file from the shipped set (an import
@@ -23,6 +25,7 @@ import {
   tableViolations,
   type BoundaryTable,
 } from "../lib/package-boundaries";
+import { candidatePaths, packageClosureViolations } from "../lib/package-closure";
 
 const ROOT = join(import.meta.dir, "..");
 const table = readBoundaryTable(ROOT);
@@ -34,8 +37,8 @@ const without = (t: BoundaryTable, command: string): BoundaryTable => ({
   ),
 });
 
-describe("SC-2833: the boundary table", () => {
-  test("SC-2833: the table as committed has no violation", () => {
+describe("#3474: the boundary table", () => {
+  test("the table as committed has no violation", () => {
     expect(tableViolations(ROOT)).toEqual([]);
   }, 60_000); // walks every package's closure; 7s measured with other suites running
 
@@ -94,7 +97,7 @@ describe("SC-2833: the boundary table", () => {
   });
 });
 
-describe("SC-2833: a package ships what its scripts reach", () => {
+describe("#3474: a package ships what its scripts reach", () => {
   test("the walk is not vacuous: worktrees reaches its two scripts plus lib files", () => {
     const files = assembledFiles(ROOT, table, "worktrees");
     expect(files.has("scripts/claim-files.ts")).toBe(true);
@@ -125,4 +128,44 @@ describe("SC-2833: a package ships what its scripts reach", () => {
       expect(packageShipViolations(ROOT, table, pkg, assembledFiles(ROOT, table, pkg))).toEqual([]);
     }
   }, 60_000);
+});
+
+describe("#3474: the readers follow what Bun follows", () => {
+  const withTree = (files: Record<string, string>, run: (dir: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "pkg-js-spec-"));
+    try {
+      for (const [rel, body] of Object.entries(files)) {
+        mkdirSync(join(dir, rel, ".."), { recursive: true });
+        writeFileSync(join(dir, rel), body);
+      }
+      run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("a `.js` specifier also names its `.ts` source", () => {
+    expect(candidatePaths("/r/lib/x.js")).toContain("/r/lib/x.ts");
+    expect(candidatePaths("/r/lib/x")).not.toContain("/r/lib/x.ts.ts");
+  });
+
+  test("closureOf reaches lib/util.ts through `../lib/util.js`", () => {
+    withTree({ "scripts/a.ts": 'import { u } from "../lib/util.js";\nu();\n', "lib/util.ts": "export const u = 1;\n" }, dir => {
+      expect([...closureOf(dir, ["scripts/a.ts"])]).toContain("lib/util.ts");
+    });
+  });
+
+  test("the second walk refuses a `.js`-spelled import of a `.ts` file files[] omits", () => {
+    withTree({ "scripts/a.ts": 'import { u } from "../lib/util.js";\nu();\n', "lib/util.ts": "export const u = 1;\n" }, dir => {
+      const v = packageClosureViolations(dir, new Set(["scripts/a.ts"]));
+      expect(v.some(x => x.includes("lib/util.js") && x.includes("does not publish"))).toBe(true);
+      expect(packageClosureViolations(dir, new Set(["scripts/a.ts", "lib/util.ts"]))).toEqual([]);
+    });
+  });
+
+  test("two scripts sharing a basename are refused, not overwritten", () => {
+    withTree({ "package.json": JSON.stringify({ files: ["scripts/fleet-view.ts"] }) }, dir => {
+      expect(() => publishedCommandScripts(dir)).toThrow("share \"fleet-view\"");
+    });
+  });
 });

@@ -14,7 +14,7 @@
  * - `packageShipViolations` — does a package's shipped file set contain every
  *   file its scripts reach? "Reach" is read the way `lib/package-closure.ts`
  *   reads it: the same readers (`relativeImports`, `runtimeReads`,
- *   `instructionPaths`, `CANDIDATE_SUFFIXES`) feed the walk below. The walk
+ *   `instructionPaths`, `candidatePaths`) feed the walk below. The walk
  *   itself (`closureOf`) is this module's, and `packageClosureViolations` is
  *   run over every shipped set as the second, independent walk: a file
  *   `closureOf` misses is reported there, so neither walk alone is trusted.
@@ -29,7 +29,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { dirname, join, relative, resolve } from "path";
 import { CLI_COMMANDS } from "./cli-commands";
 import {
-  CANDIDATE_SUFFIXES,
+  candidatePaths,
   instructionPaths,
   packageClosureViolations,
   publishedFiles,
@@ -137,7 +137,7 @@ export function closureOf(root: string, scripts: string[]): Set<string> {
 
     for (const specifier of relativeImports(source)) {
       const target = resolve(dirname(join(root, file)), specifier);
-      const hit = CANDIDATE_SUFFIXES.map(s => target + s).find(p => existsSync(p) && statSync(p).isFile());
+      const hit = candidatePaths(target).find(p => existsSync(p) && statSync(p).isFile());
       if (hit) enqueue(relative(root, hit));
     }
     for (const read of runtimeReads(source)) {

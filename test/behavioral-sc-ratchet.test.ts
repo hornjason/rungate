@@ -74,19 +74,8 @@ const SPECS = join(ROOT, "specs");
  * fail; 40 ticks across the tree rested on that and four of them were
  * behavioural. Nothing about those four criteria changed. The measurement
  * did.
- *
- * 35 -> 36 on 2026-12-03 (#3474), a rise, and the first. SC-2833 of
- * SCAFFOLD-DECOMPOSITION-SPEC.md is `(behavioral)` because ADR-039 wrote it
- * so, and it IS bound: `test/package-boundaries.test.ts` runs the table
- * check, and a bare `sync-sc-status` refuses an unticked criterion a passing
- * test claims (`test/ticked-sc-cover.test.ts`). The two guards cannot both be
- * satisfied below 36. Not the exemption this ratchet exists for: the
- * criterion's test fails when the table or the closure is wrong (cases
- * "a command in no package", "two packages", "an import ... missing", "a
- * runtime read ... missing"). Decided by default; reversing it means
- * rewriting SC-2833's text, which is Jason's.
  */
-const BEHAVIORAL_TICKED_RATCHET = 36;
+const BEHAVIORAL_TICKED_RATCHET = 35;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];

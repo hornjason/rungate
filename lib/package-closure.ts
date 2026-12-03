@@ -53,6 +53,18 @@ import { stripStringsAndComments } from "./js-top-level-code";
 /** Extensions a bare specifier may acquire, in the order a resolver tries. */
 export const CANDIDATE_SUFFIXES = ["", ".ts", ".tsx", ".js", ".mjs", ".json", "/index.ts", "/index.js"];
 
+/**
+ * Every path a relative specifier can name. Bun resolves `./x.js` to `x.ts`,
+ * and seven lib files import that way, so a bare suffix list never follows
+ * them (#3474): the `.js`/`.mjs` spelling also names its `.ts` source.
+ */
+export function candidatePaths(target: string): string[] {
+  const out = CANDIDATE_SUFFIXES.map(s => target + s);
+  const m = /^(.*)\.(?:js|mjs)$/.exec(target);
+  if (m) out.push(`${m[1]}.ts`, `${m[1]}.tsx`);
+  return out;
+}
+
 const SOURCE_EXT = /\.(ts|tsx|mts|js|mjs)$/;
 
 /** `files[]` entries are either a directory ("lib/") or one exact path. */
@@ -465,10 +477,12 @@ export function packageClosureViolations(root: string, published: Set<string>): 
       // Resolvable against the working tree but absent from the tarball is
       // the whole defect — a path that does not exist at all is a different
       // bug, and typecheck already owns it.
-      const existsOnDisk = CANDIDATE_SUFFIXES.some(s => existsSync(target + s));
+      const existsOnDisk = candidatePaths(target).some(p => existsSync(p));
       if (!existsOnDisk) continue;
 
-      const isPublished = CANDIDATE_SUFFIXES.some(s => published.has(`${targetRel}${s}`.replace(/\/+/g, "/")));
+      const isPublished = candidatePaths(target).some(p =>
+        published.has(relative(root, p).replace(/\/+/g, "/")),
+      );
       if (!isPublished) {
         violations.push(`${file} imports "${specifier}" -> ${targetRel}, which files[] does not publish`);
       }
