@@ -242,16 +242,61 @@ export function reachOf(source: string): Reach {
   const isPathModule = (m: string) => m === "path" || m === "node:path" || m === "path/posix" || m === "node:path/posix";
   const isUrlModule = (m: string) => m === "url" || m === "node:url";
 
-  // Every binder of every name, in every scope. The first draft read only
-  // top-level `const`s, so an anchor held by a function-local or `let`
-  // binding was invisible, and a parameter that shadowed a top-level constant
-  // was evaluated as the constant. A name is evaluated only when exactly ONE
-  // binder of it exists in the whole file and that binder is a `const` with an
-  // initialiser; any other name is unknown, and it is `touchesAnchor` when ANY
-  // initialiser it carries touches an anchor.
+  // Parents first: scope resolution walks up.
+  const parent = new Map<AstNode, AstNode>();
+  const allNodes: AstNode[] = [];
+  const childrenOf = (n: AstNode): AstNode[] => {
+    const kids: AstNode[] = [];
+    for (const v of Object.values(n)) for (const c of Array.isArray(v) ? v : [v]) if (isNode(c)) kids.push(c);
+    return kids;
+  };
+  const link = (n: AstNode) => {
+    allNodes.push(n);
+    for (const c of childrenOf(n)) {
+      parent.set(c, n);
+      link(c);
+    }
+  };
+  link(tree);
+
+  // Names are resolved to their binder by scope. The first draft keyed every
+  // binder by NAME for the whole file, so `path` in one function made `path`
+  // in another read as derived from the module directory, and every use of
+  // either was reported (#3539: 1,596 reports over this tree, 149 once
+  // resolved). A reference that no scope declares is a global, keyed by name.
+  const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
+  const SCOPES = new Set([...FUNCTIONS, "Program", "BlockStatement", "ForStatement", "ForInStatement", "ForOfStatement", "CatchClause", "SwitchStatement", "StaticBlock"]);
+  const scopeIds = new Map<AstNode, number>();
+  const declared = new Map<AstNode, Set<string>>();
+  const nearestScope = (n: AstNode): AstNode => {
+    for (let cur = parent.get(n); cur; cur = parent.get(cur)) if (SCOPES.has(cur.type)) return cur;
+    return tree;
+  };
+  const functionScope = (n: AstNode): AstNode => {
+    for (let cur = parent.get(n); cur; cur = parent.get(cur)) if (FUNCTIONS.has(cur.type) || cur.type === "Program") return cur;
+    return tree;
+  };
+  const keyIn = (scope: AstNode, name: string): string => {
+    if (!scopeIds.has(scope)) scopeIds.set(scope, scopeIds.size);
+    return `${scopeIds.get(scope)}:${name}`;
+  };
+  /** The binder a reference resolves to: the key of the nearest scope declaring it, or `:name` for a global. */
+  const keyOfRef = (ref: AstNode): string => {
+    const name = String(ref.name);
+    for (let cur: AstNode | undefined = ref; cur; cur = parent.get(cur)) {
+      if (SCOPES.has(cur.type) && declared.get(cur)?.has(name)) return keyIn(cur, name);
+    }
+    return `:${name}`;
+  };
+
+  // Bindings: how many binders each key has, the `const` initialiser of a sole
+  // one, and every value any binder of it can hold (an initialiser, a default,
+  // a reassignment), in every position the name appears.
   const binderCount = new Map<string, number>();
   const constInit = new Map<string, AstNode>();
   const carried = new Map<string, AstNode[]>();
+  /** Initialisers a name holds by destructuring or iteration: whatever they were, what the name holds is DERIVED from them. */
+  const carriedDerived = new Map<string, AstNode[]>();
   const patternNames = (p: unknown): string[] => {
     const n = node(p);
     if (!n) return [];
@@ -262,9 +307,30 @@ export function reachOf(source: string): Reach {
     if (n.type === "RestElement") return patternNames(n.argument);
     return [];
   };
-  const bind = (name: string) => binderCount.set(name, (binderCount.get(name) ?? 0) + 1);
-  for (const n of walkNodes(tree)) {
+  const identifiersOf = (p: AstNode | undefined): AstNode[] => {
+    if (!p) return [];
+    if (p.type === "Identifier") return [p];
+    if (p.type === "ObjectPattern") return ((p.properties ?? []) as AstNode[]).flatMap(q => identifiersOf(node(q.type === "RestElement" ? q.argument : q.value)));
+    if (p.type === "ArrayPattern") return ((p.elements ?? []) as unknown[]).flatMap(e => identifiersOf(node(e)));
+    if (p.type === "AssignmentPattern") return identifiersOf(node(p.left));
+    if (p.type === "RestElement") return identifiersOf(node(p.argument));
+    return [];
+  };
+  const bindName = (scope: AstNode, name: string): string => {
+    if (!declared.has(scope)) declared.set(scope, new Set());
+    declared.get(scope)?.add(name);
+    const key = keyIn(scope, name);
+    binderCount.set(key, (binderCount.get(key) ?? 0) + 1);
+    return key;
+  };
+  const push = (m: Map<string, AstNode[]>, key: string, v: AstNode) => m.set(key, [...(m.get(key) ?? []), v]);
+  // Declarations first, so every reference resolves against the complete scope table.
+  type Pending = { scope: AstNode; names: string[]; init?: AstNode; pattern: boolean; constId?: string };
+  const pending: Pending[] = [];
+  const defaults: { scope: AstNode; name: string; value: AstNode }[] = [];
+  for (const n of allNodes) {
     if (n.type === "VariableDeclaration") {
+      const scope = n.kind === "var" ? functionScope(n) : nearestScope(n);
       for (const d of (n.declarations ?? []) as AstNode[]) {
         const init = node(d.init);
         const id = node(d.id);
@@ -273,11 +339,8 @@ export function reachOf(source: string): Reach {
         // it as one would make every `__dirname` unknown.
         const shim = id?.type === "Identifier" && (id.name === "__dirname" || id.name === "__filename") && init?.type === "Literal" && init.value === "";
         const names = shim ? [] : patternNames(id);
-        for (const name of names) {
-          bind(name);
-          if (init) carried.set(name, [...(carried.get(name) ?? []), init]);
-        }
-        if (id?.type === "Identifier" && n.kind === "const" && init) constInit.set(String(id.name), init);
+        for (const name of names) bindName(scope, name);
+        pending.push({ scope, names, init, pattern: id?.type !== "Identifier", constId: id?.type === "Identifier" && n.kind === "const" && init ? String(id.name) : undefined });
         // `const p = require("node:path")` / `const { join: j } = require("path")`
         const callee = node(init?.callee);
         const arg = node(((init?.arguments ?? []) as AstNode[])[0]);
@@ -293,30 +356,52 @@ export function reachOf(source: string): Reach {
           }
         }
       }
-    } else if (n.type === "FunctionDeclaration" || n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression") {
+    } else if (FUNCTIONS.has(n.type)) {
       for (const prm of (n.params ?? []) as unknown[]) {
-        for (const name of patternNames(prm)) bind(name);
+        for (const name of patternNames(prm)) bindName(n, name);
         // A parameter's default is a value the name can hold.
         const dflt = node(prm);
         if (dflt?.type === "AssignmentPattern" && node(dflt.right)) {
-          for (const name of patternNames(dflt.left)) carried.set(name, [...(carried.get(name) ?? []), node(dflt.right) as AstNode]);
+          for (const name of patternNames(dflt.left)) defaults.push({ scope: n, name, value: node(dflt.right) as AstNode });
         }
       }
-      for (const name of patternNames(n.id)) bind(name);
-    } else if (n.type === "AssignmentExpression" && node(n.left)?.type === "Identifier" && node(n.right)) {
-      // `dir = __dirname` after the declaration: the name can hold it.
-      const name = String(node(n.left)?.name);
-      carried.set(name, [...(carried.get(name) ?? []), node(n.right) as AstNode]);
+      for (const name of patternNames(n.id)) bindName(n.type === "FunctionDeclaration" ? nearestScope(n) : n, name);
     } else if (n.type === "ClassDeclaration" || n.type === "ClassExpression") {
-      for (const name of patternNames(n.id)) bind(name);
+      for (const name of patternNames(n.id)) bindName(n.type === "ClassDeclaration" ? nearestScope(n) : n, name);
     } else if (n.type === "CatchClause") {
-      for (const name of patternNames(n.param)) bind(name);
+      for (const name of patternNames(n.param)) bindName(n, name);
     } else if (n.type === "ImportDeclaration") {
-      for (const sp of (n.specifiers ?? []) as AstNode[]) for (const name of patternNames(sp.local)) bind(name);
+      for (const sp of (n.specifiers ?? []) as AstNode[]) for (const name of patternNames(sp.local)) bindName(tree, name);
     }
   }
-  /** The initialiser of a name that has exactly one binder in the file, and that binder a `const`. */
-  const soleConst = (name: string): AstNode | undefined => (binderCount.get(name) === 1 ? constInit.get(name) : undefined);
+  for (const d of defaults) push(carried, keyIn(d.scope, d.name), d.value);
+  for (const p of pending) {
+    p.names.forEach(name => {
+      const key = keyIn(p.scope, name);
+      if (p.init) push(p.pattern ? carriedDerived : carried, key, p.init);
+      if (p.init && p.constId === name) constInit.set(key, p.init);
+    });
+  }
+  // Reassignments and iteration, resolved now that scopes are complete.
+  for (const n of allNodes) {
+    if (n.type === "AssignmentExpression" && node(n.right)) {
+      const left = node(n.left);
+      if (left?.type === "Identifier") push(carried, keyOfRef(left), n.operator === "=" ? (node(n.right) as AstNode) : n);
+      else {
+        // `[a, b] = x`: the pattern's names hold something derived from it.
+        for (const id of identifiersOf(left)) push(carriedDerived, keyOfRef(id), node(n.right) as AstNode);
+      }
+    } else if ((n.type === "ForOfStatement" || n.type === "ForInStatement") && node(n.right)) {
+      const left = node(n.left);
+      if (left?.type === "VariableDeclaration") {
+        for (const name of patternNames(((left.declarations ?? []) as AstNode[])[0]?.id)) push(carriedDerived, keyIn(n, name), node(n.right) as AstNode);
+      } else {
+        for (const id of identifiersOf(left)) push(carriedDerived, keyOfRef(id), node(n.right) as AstNode);
+      }
+    }
+  }
+  /** The initialiser of a binder that is alone and a `const`. */
+  const soleConst = (key: string): AstNode | undefined => (binderCount.get(key) === 1 ? constInit.get(key) : undefined);
   const evaluating = new Set<string>();
 
   /** `path.join` / `join` / `resolve` / `dirname` / `fileURLToPath`, however named. */
@@ -366,16 +451,17 @@ export function reachOf(source: string): Reach {
       }
       case "Identifier": {
         const name = String(n.name);
-        if ((name === "__dirname" || name === "__filename") && (binderCount.has(name) || bindings.has(name))) return UNKNOWN;
+        const key = keyOfRef(n);
+        if ((name === "__dirname" || name === "__filename") && (binderCount.has(key) || bindings.has(name))) return UNKNOWN;
         if (name === "__dirname") return { kind: "dir", up: 0, segments: [] };
         if (name === "__filename") return { kind: "file" };
-        const init = soleConst(name);
-        if (!init || bindings.has(name) || evaluating.has(name)) return UNKNOWN;
-        evaluating.add(name);
+        const init = soleConst(key);
+        if (!init || bindings.has(name) || evaluating.has(key)) return UNKNOWN;
+        evaluating.add(key);
         try {
           return evaluate(init);
         } finally {
-          evaluating.delete(name);
+          evaluating.delete(key);
         }
       }
       case "MemberExpression": {
@@ -446,270 +532,388 @@ export function reachOf(source: string): Reach {
     }
   }
 
+  // ---- The rule, inverted (#3539) ----------------------------------------
+  //
+  // The reader before this one enumerated the SPELLINGS of "a path is built
+  // from the module directory in a way I do not model", and six review rounds
+  // each found another. It is inverted: a value derived from an ANCHOR is
+  // unproven unless it ends in one of the few forms below, so a spelling nobody
+  // thought of lands in `unproven` by default instead of passing.
+  //
+  // Every expression has a kind: "none" (nothing here derives from an anchor),
+  // "closed" (a location this reader EVALUATED: `join(<anchor>, "a", "b")`,
+  // recorded as a read, so where it goes next is the reader's business no more)
+  // or "open" (derived from an anchor and not evaluated to a location).
+  //
+  // An open value is proven only when it
+  //  - reaches `join`/`resolve`/`dirname`/`fileURLToPath`/`new URL`/`import()`/
+  //    `require()` as a direct argument that evaluates, with literal segments;
+  //  - is compared, or tested for truth;
+  //  - is handed to a message sink: `throw`, an `Error` constructor, `console`,
+  //    `process.stderr`/`stdout`;
+  //  - is read through `.pathname`;
+  //  - or is held by a name, whose own uses are then checked the same way.
+  // Everything else is unproven: `+`, a template, `+=`, a string method, an
+  // array or object holding it, a spread, a `return`, an export, a call this
+  // reader does not model.
+
+  type Kind = "none" | "closed" | "open";
+  const RANK: Record<Kind, number> = { none: 0, closed: 1, open: 2 };
+  const worse = (a: Kind, b: Kind): Kind => (RANK[a] >= RANK[b] ? a : b);
+  const kindOfValue = (v: Value): Kind => (v.kind === "dir" ? (v.segments.length > 0 ? "closed" : "open") : v.kind === "file" || v.kind === "url" ? "open" : "none");
+
+
+  const DIR_PROPS = new Set(["dir", "dirname", "url"]);
+  const FILE_PROPS = new Set(["path", "filename", "file"]);
+  /** `import.meta.<dir|dirname|url|path|filename|file>`, a bare `import.meta`, `__dirname`, `__filename`. */
+  const isAnchor = (n: AstNode): boolean => {
+    if (n.type === "MemberExpression" && !n.computed && node(n.object)?.type === "MetaProperty") {
+      return DIR_PROPS.has(String(node(n.property)?.name));
+    }
+    if (n.type === "MetaProperty") {
+      // `import.meta` held whole (`const m = import.meta`, `const { dir } = import.meta`) reaches every property.
+      const par = parent.get(n);
+      return !(par?.type === "MemberExpression" && par.object === n && !par.computed);
+    }
+    if (n.type === "Identifier") {
+      const name = String(n.name);
+      return name === "__dirname" && !binderCount.has(keyOfRef(n)) && !bindings.has(name);
+    }
+    return false;
+  };
   /**
-   * Is this expression a LOCATION derived from the module's own — an anchor,
-   * or something built from one by `join`, `resolve`, `dirname`,
-   * `fileURLToPath`, `new URL`, `.pathname`, concatenation or a branch of a
-   * conditional? Deliberately not "mentions an anchor anywhere": data read
-   * FROM a located file is not a location, and treating it as one flagged
-   * every later use of every variable downstream of a read (1,083 sites on
-   * this tree). A name is location-shaped when any initialiser it carries is;
-   * memoised per name, the in-progress name read as false so a cycle ends.
+   * The module's own FILE (`import.meta.path`, `__filename`) is in its own
+   * closure, so using it bare derives no path. It becomes an anchor the moment
+   * `dirname` turns it into the directory, and `isFileAnchor` is what a
+   * `dirname` call checks.
    */
-  const nameLocation = new Map<string, boolean>();
-  function locationShaped(n: AstNode | undefined): boolean {
-    if (!n) return false;
+  const isFileAnchor = (n: AstNode): boolean => {
+    if (n.type === "MemberExpression" && !n.computed && node(n.object)?.type === "MetaProperty") return FILE_PROPS.has(String(node(n.property)?.name));
+    return n.type === "Identifier" && n.name === "__filename" && !binderCount.has(keyOfRef(n)) && !bindings.has("__filename");
+  };
+  /** Does this call have an argument that derives from an anchor — `dirname(<own file>)` counting. */
+  const hasAnchoredArg = (call: AstNode, args: AstNode[]): boolean => anyOpen(args) || (recognised(call) === "dirname" && args.some(isFileAnchor));
+
+  const PREDICATES = new Set(["startsWith", "endsWith", "includes", "indexOf", "lastIndexOf", "localeCompare", "test", "has"]);
+  const COMPARISONS = new Set(["===", "!==", "==", "!=", "<", ">", "<=", ">=", "in", "instanceof"]);
+  const calleeNameOf = (c: AstNode | undefined): string => String(c?.type === "Identifier" ? c.name : "");
+  /** `throw`'s sibling forms: what is handed to these is printed, not opened. */
+  const isMessageCall = (call: AstNode): boolean => {
+    const callee = node(call.callee);
+    if (!callee) return false;
+    if (callee.type === "Identifier") return /Error$/.test(calleeNameOf(callee));
+    if (callee.type !== "MemberExpression") return false;
+    const obj = node(callee.object);
+    if (obj?.type === "Identifier" && obj.name === "console") return true;
+    const inner = node(obj?.object);
+    return obj?.type === "MemberExpression" && inner?.type === "Identifier" && inner.name === "process" && ["stderr", "stdout"].includes(String(node(obj.property)?.name)) && node(callee.property)?.name === "write";
+  };
+  const predicateCall = (call: AstNode): boolean => {
+    const callee = node(call.callee);
+    return callee?.type === "MemberExpression" && !callee.computed && PREDICATES.has(String(node(callee.property)?.name));
+  };
+  const recognised = (call: AstNode): string | null => {
+    const callee = node(call.callee);
+    const fn = (callee ? nameOf(callee) : null)?.replace(/^unbound:/, "");
+    return fn === "join" || fn === "resolve" || fn === "dirname" || fn === "fileURLToPath" ? fn : null;
+  };
+  const isRequireCall = (call: AstNode): boolean => node(call.callee)?.type === "Identifier" && node(call.callee)?.name === "require" && !bindings.has("require");
+  const isUrlNew = (n: AstNode): boolean => n.type === "NewExpression" && node(n.callee)?.type === "Identifier" && node(n.callee)?.name === "URL";
+
+  const kindMemo = new Map<AstNode, Kind>();
+  const nameKindMemo = new Map<string, Kind>();
+  const inProgress = new Set<string>();
+
+  /** What a name holds: any initialiser, default or reassignment it carries, in any scope (over-approximated on purpose). */
+  function nameKind(ref: AstNode): Kind {
+    const name = String(ref.name);
+    const key = keyOfRef(ref);
+    const memo = nameKindMemo.get(key);
+    if (memo !== undefined) return memo;
+    if (inProgress.has(key)) return "none";
+    inProgress.add(key);
+    let k: Kind = "none";
+    const sole = !bindings.has(name) ? soleConst(key) : undefined;
+    const evaluated = sole ? evaluate(ref) : UNKNOWN;
+    if (evaluated.kind === "dir" || evaluated.kind === "file" || evaluated.kind === "url") k = kindOfValue(evaluated);
+    else if (evaluated.kind === "str") k = "none";
+    else {
+      const held = carried.get(key) ?? [];
+      const compound = (x: AstNode) => x.type === "AssignmentExpression" && x.operator !== "=";
+      for (const init of held.filter(x => !compound(x))) k = worse(k, kind(init));
+      // `p += "/x"` extends whatever p holds: derived if p held anything of ours, or the right side is.
+      for (const init of held.filter(compound)) if (k !== "none" || kind(node(init.right)) !== "none") k = "open";
+      // Destructured or iterated: derived from whatever it came from, never a location this reader evaluated.
+      for (const init of carriedDerived.get(key) ?? []) if (kind(init) !== "none") k = "open";
+    }
+    inProgress.delete(key);
+    nameKindMemo.set(key, k);
+    return k;
+  }
+
+  function kind(n: AstNode | undefined): Kind {
+    if (!n) return "none";
+    const memo = kindMemo.get(n);
+    if (memo !== undefined) return memo;
+    kindMemo.set(n, "none"); // a cycle through a name ends here
+    const k = computeKind(n);
+    kindMemo.set(n, k);
+    return k;
+  }
+
+  const anyOpen = (xs: (AstNode | undefined)[]): boolean => xs.some(x => kind(x) !== "none");
+
+  function computeKind(n: AstNode): Kind {
+    if (isAnchor(n)) return "open";
+    const args = ((n.arguments ?? []) as AstNode[]).filter(isNode);
     switch (n.type) {
-      case "MetaProperty":
-        return true;
-      case "MemberExpression": {
-        const o = node(n.object);
-        if (o?.type === "MetaProperty") return true;
-        return !n.computed && node(n.property)?.name === "pathname" && locationShaped(o);
-      }
-      case "Identifier": {
-        const name = String(n.name);
-        if ((name === "__dirname" || name === "__filename") && !binderCount.has(name) && !bindings.has(name)) return true;
-        const known = nameLocation.get(name);
-        if (known !== undefined) return known;
-        nameLocation.set(name, false);
-        const yes = (carried.get(name) ?? []).some(locationShaped);
-        nameLocation.set(name, yes);
-        return yes;
-      }
+      case "Identifier":
+        return nameKind(n);
       case "CallExpression": {
-        const callee = node(n.callee);
-        const fn = (callee ? nameOf(callee) : null)?.replace(/^unbound:/, "");
-        if (fn === "join" || fn === "resolve" || fn === "dirname" || fn === "fileURLToPath") {
-          return ((n.arguments ?? []) as AstNode[]).some(locationShaped);
+        if (isMessageCall(n) || predicateCall(n) || isRequireCall(n)) return "none";
+        if (recognised(n)) {
+          if (!hasAnchoredArg(n, args)) return "none";
+          const v = evaluate(n);
+          // Reported at the call below; its value is not chased further, or one cause is reported at every later use.
+          return v.kind === "unknown" || v.kind === "str" ? "none" : kindOfValue(v);
         }
-        return false;
+        // A method on a derived value, or an open argument handed to code nobody modelled: reported at the call, and
+        // what the call returns is not chased further.
+        return "none";
       }
-      case "NewExpression":
-        return node(n.callee)?.name === "URL" && ((n.arguments ?? []) as AstNode[]).some(locationShaped);
+      case "NewExpression": {
+        if (isMessageCall(n)) return "none";
+        if (isUrlNew(n)) {
+          if (!anyOpen(args)) return "none";
+          const v = evaluate(n);
+          return v.kind === "unknown" || v.kind === "str" ? "none" : kindOfValue(v);
+        }
+        return "none";
+      }
+      case "ImportExpression":
+        return "none";
+      case "MemberExpression": {
+        const obj = node(n.object);
+        if (obj && kind(obj) === "none" && !(n.computed && kind(node(n.property)) !== "none")) return "none";
+        if (!n.computed && node(n.property)?.name === "pathname") {
+          const v = evaluate(n);
+          if (v.kind === "dir") return kindOfValue(v);
+        }
+        return "open";
+      }
       case "ConditionalExpression":
-        return locationShaped(node(n.consequent)) || locationShaped(node(n.alternate));
+        return worse(kind(node(n.consequent)), kind(node(n.alternate)));
       case "LogicalExpression":
-        return locationShaped(node(n.left)) || locationShaped(node(n.right));
+        return worse(kind(node(n.left)), kind(node(n.right)));
       case "BinaryExpression":
-        return n.operator === "+" && (locationShaped(node(n.left)) || locationShaped(node(n.right)));
-      case "TemplateLiteral":
-        return ((n.expressions ?? []) as AstNode[]).some(locationShaped);
+        return COMPARISONS.has(String(n.operator)) ? "none" : anyOpen([node(n.left), node(n.right)]) ? "open" : "none";
+      case "UnaryExpression":
+        return ["!", "typeof", "void", "delete"].includes(String(n.operator)) ? "none" : kind(node(n.argument)) !== "none" ? "open" : "none";
       case "AwaitExpression":
-        return false;
+      case "ChainExpression":
+      case "ParenthesizedExpression":
+        return kind(node(n.argument) ?? node(n.expression));
+      case "SequenceExpression": {
+        const xs = (n.expressions ?? []) as AstNode[];
+        return kind(xs[xs.length - 1]);
+      }
+      case "AssignmentExpression": {
+        if (n.operator === "=" && node(n.left)?.type === "Identifier") return parent.get(n)?.type === "ExpressionStatement" ? "none" : kind(node(n.right));
+        return anyOpen([node(n.left), node(n.right)]) ? "open" : "none";
+      }
+      case "TemplateLiteral":
+        return anyOpen((n.expressions ?? []) as AstNode[]) ? "open" : "none";
+      case "TaggedTemplateExpression":
+        return anyOpen([node(n.tag), node(n.quasi)]) ? "open" : "none";
+      case "ArrayExpression":
+        return anyOpen((n.elements ?? []) as AstNode[]) ? "open" : "none";
+      case "ObjectExpression":
+        return anyOpen((n.properties ?? []) as AstNode[]) ? "open" : "none";
+      case "Property":
+        return anyOpen([node(n.value), n.computed ? node(n.key) : undefined]) ? "open" : "none";
+      case "SpreadElement":
+        return kind(node(n.argument)) !== "none" ? "open" : "none";
       default:
-        return false;
+        return "none"; // statements, patterns, functions, literals: no value of their own
     }
   }
-  const touchesAnchor = (n: AstNode): boolean => locationShaped(n);
 
-  const addSpecifier = (arg: AstNode | undefined, form: string, at: AstNode) => {
-    if (!arg) return;
-    const v = evaluate(arg);
+  // Binding positions are not uses: the name they bind is checked wherever it is read.
+  const binding = new Set<AstNode>();
+  const markPattern = (p: AstNode | undefined) => {
+    if (!p) return;
+    binding.add(p);
+    if (p.type === "ObjectPattern") {
+      for (const q of (p.properties ?? []) as AstNode[]) {
+        if (q.type === "RestElement") markPattern(node(q.argument));
+        else {
+          binding.add(q);
+          markPattern(node(q.value));
+          if (!q.computed) {
+            const key = node(q.key);
+            if (key) binding.add(key);
+          }
+        }
+      }
+    } else if (p.type === "ArrayPattern") for (const e of (p.elements ?? []) as unknown[]) markPattern(node(e));
+    else if (p.type === "AssignmentPattern") markPattern(node(p.left));
+    else if (p.type === "RestElement") markPattern(node(p.argument));
+  };
+  for (const n of allNodes) {
+    if (n.type === "VariableDeclarator") markPattern(node(n.id));
+    else if (n.type === "FunctionDeclaration" || n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression") {
+      for (const prm of (n.params ?? []) as unknown[]) markPattern(node(prm));
+      markPattern(node(n.id));
+    } else if (n.type === "AssignmentExpression" && node(n.left)?.type !== "MemberExpression") markPattern(node(n.left));
+    else if (n.type === "ForOfStatement" || n.type === "ForInStatement") {
+      const left = node(n.left);
+      if (left && left.type !== "VariableDeclaration") markPattern(left);
+    } else if (n.type === "CatchClause") markPattern(node(n.param));
+    else if (n.type === "ClassDeclaration" || n.type === "ClassExpression") markPattern(node(n.id));
+    else if (n.type === "Property" && !n.computed && parent.get(n)?.type === "ObjectExpression") {
+      const key = node(n.key);
+      if (key) binding.add(key);
+    } else if (n.type === "MemberExpression" && !n.computed) {
+      const prop = node(n.property);
+      if (prop) binding.add(prop);
+    } else if (n.type === "ImportDeclaration" || n.type === "ImportSpecifier" || n.type === "LabeledStatement" || n.type === "MethodDefinition" || n.type === "PropertyDefinition") {
+      for (const c of childrenOf(n)) if (c.type === "Identifier") binding.add(c);
+    }
+  }
+
+  const reported = new Set<AstNode>();
+  const containsReported = (n: AstNode): boolean => reported.has(n) || childrenOf(n).some(containsReported);
+  const ancestorReported = (n: AstNode): boolean => {
+    for (let cur = parent.get(n); cur; cur = parent.get(cur)) if (reported.has(cur)) return true;
+    return false;
+  };
+  const shorten = (n: AstNode): string => {
+    const t = text(n);
+    return t.length > 120 ? t.slice(0, 117) + "..." : t;
+  };
+  const report = (n: AstNode, why: string) => {
+    reported.add(n);
+    out.unproven.push(`${shorten(n)} ${why}`);
+  };
+
+  const literalSegments = (n: AstNode, at: AstNode, form: string) => {
+    const v = evaluate(n);
     if (v.kind === "str") {
       if (v.value.startsWith(".")) out.imports.push(v.value);
     } else if (v.kind === "dir") {
       // `import(join(PACKAGE_ROOT, "x.json"))`: a module-anchored path, so a read.
       if (v.segments.length > 0) out.reads.push({ expression: text(at), up: v.up, segments: v.segments });
-    } else {
-      out.unproven.push(`${form} of a specifier that is not a literal: ${text(at)}`);
-    }
+    } else out.unproven.push(`${form} of a specifier that is not a literal: ${text(at)}`);
   };
 
-  const parent = new Map<AstNode, AstNode>();
-  const link = (n: AstNode) => {
-    for (const v of Object.values(n)) {
-      for (const c of Array.isArray(v) ? v : [v]) {
-        if (isNode(c)) {
-          parent.set(c, n);
-          link(c);
-        }
-      }
-    }
-  };
-  link(tree);
-
-  for (const n of walkNodes(tree)) {
+  for (const n of allNodes) {
     if ((n.type === "ImportDeclaration" || n.type === "ExportAllDeclaration" || n.type === "ExportNamedDeclaration") && node(n.source)) {
       const v = String(node(n.source)?.value);
       if (v.startsWith(".")) out.imports.push(v);
     } else if (n.type === "ImportExpression") {
-      addSpecifier(node(n.source), "import()", n);
-    } else if (n.type === "CallExpression") {
-      const callee = node(n.callee);
-      const args = (n.arguments ?? []) as AstNode[];
-      if (callee?.type === "Identifier" && callee.name === "require" && !bindings.has("require")) {
-        addSpecifier(args[0], "require()", n);
-        continue;
+      const arg = node(n.source);
+      if (arg) {
+        literalSegments(arg, n, "import()");
+        if (evaluate(arg).kind === "unknown" && kind(arg) !== "none") reported.add(n);
       }
-      const name = callee ? nameOf(callee) : null;
-      const fn = name?.replace(/^unbound:/, "");
-      if (fn !== "join" && fn !== "resolve") continue;
-      const v = evaluate(n);
-      if (v.kind === "dir") {
-        // `join(<module dir>, "..")` with nothing below is the find-the-root idiom, not a read of a file.
-        if (v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
-      } else if (args.some(a => touchesAnchor(a))) {
-        out.unproven.push(`${text(n)} has an argument anchored on this module's directory that is not a proven literal`);
-      }
-    } else if (n.type === "NewExpression") {
-      const callee = node(n.callee);
-      const args = (n.arguments ?? []) as AstNode[];
-      if (callee?.type === "Identifier" && callee.name === "URL" && args.length === 2 && (evaluate(args[1]).kind === "url" || touchesAnchor(args[1]))) {
-        const v = evaluate(n);
-        if (v.kind !== "dir") out.unproven.push(`${text(n)} is anchored on import.meta.url and its path is not a proven literal`);
-        else if (v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
+    } else if (n.type === "CallExpression" && isRequireCall(n)) {
+      const arg = node(((n.arguments ?? []) as AstNode[])[0]);
+      if (arg) {
+        literalSegments(arg, n, "require()");
+        if (evaluate(arg).kind === "unknown" && kind(arg) !== "none") reported.add(n);
       }
     }
-  }
-  // An anchor used anywhere a `join`, `resolve`, `new URL` or `import()` is not
-  // consuming it is a path this reader never evaluated: string concatenation,
-  // an interpolated template, a call it does not model. Reaching the anchor is
-  // not the same as reading what it is joined to, so each such use is unproven.
-  const isAnchorRef = (n: AstNode): boolean => {
-    const par = parent.get(n);
-    if (n.type === "MemberExpression" && !n.computed) {
-      const o = node(n.object);
-      const pr = node(n.property);
-      // `import.meta.path` / `.filename` / `.file` name the module itself,
-      // which is in its own closure; the directory and the URL name its
-      // surroundings, and a path built from them is what this must see.
-      return o?.type === "MetaProperty" && pr?.type === "Identifier" && ["dir", "dirname", "url"].includes(String(pr.name));
-    }
-    if (n.type !== "Identifier") return false;
-    const name = String(n.name);
-    if (par?.type === "VariableDeclarator" && par.id === n) return false;
-    // `__filename` is the module itself, which is in its own closure.
-    if (name === "__dirname" && !binderCount.has(name) && !bindings.has(name)) return true;
-    // A name that can hold the directory is the directory wherever it is used.
-    return false;
-  };
-  const consumed = (start: AstNode): boolean => {
-    let cur = start;
-    for (;;) {
-      const p = parent.get(cur);
-      if (!p) return false;
-      if (p.type === "CallExpression" && ((p.arguments ?? []) as AstNode[]).includes(cur)) {
-        const callee = node(p.callee);
-        const fn = (callee ? nameOf(callee) : null)?.replace(/^unbound:/, "");
-        if (fn === "dirname" || fn === "fileURLToPath") {
-          cur = p;
-          continue;
-        }
-        return fn === "join" || fn === "resolve" || (callee?.type === "Identifier" && callee.name === "require");
-      }
-      if (p.type === "NewExpression" && node(p.callee)?.name === "URL") return true;
-      if (p.type === "ImportExpression") return true;
-      if (p.type === "MemberExpression" && p.object === cur && node(p.property)?.name === "pathname") {
-        cur = p;
-        continue;
-      }
-      // A branch of `a ?? b`, `a || b` or `c ? a : b` carries the value onward.
-      if (p.type === "LogicalExpression" || (p.type === "ConditionalExpression" && p.test !== cur)) {
-        cur = p;
-        continue;
-      }
-      if (p.type === "VariableDeclarator" && p.init === cur) return node(p.id)?.type === "Identifier";
-      // Comparing a location to something derives no path from it.
-      if (p.type === "BinaryExpression" && ["===", "!==", "==", "!="].includes(String(p.operator))) return true;
-      return false;
-    }
-  };
-  for (const n of walkNodes(tree)) {
-    if (!isAnchorRef(n) || consumed(n)) continue;
-    const at = parent.get(n) ?? n;
-    const t = text(at);
-    out.unproven.push(`${t.length > 120 ? t.slice(0, 117) + "..." : t} uses this module's directory in an expression this reader does not model`);
   }
 
-  // Gluing text onto a location. Any value derived from an anchor (a raw
-  // anchor, a join/dirname/URL of one, or a name holding either) used as an
-  // operand of `+` or inside a template builds a path no reader here evaluated,
-  // wherever the value came from. One rule over the class, not its spellings.
-  const visiting = new Set<string>();
-  const anchorDerived = (n: AstNode | undefined): boolean => {
-    if (!n) return false;
-    if (n.type === "MemberExpression" && !n.computed) {
-      return node(n.object)?.type === "MetaProperty" && ["dir", "dirname", "url"].includes(String(node(n.property)?.name));
-    }
-    if (n.type === "Identifier") {
-      const name = String(n.name);
-      if (name === "__dirname") return !binderCount.has(name) && !bindings.has(name);
-      // Names are bound per file, not per scope: a name with several binders may be a different variable at each, so only a sole binder is read.
-      if ((binderCount.get(name) ?? 0) > 1 || visiting.has(name)) return false;
-      visiting.add(name);
-      const yes = (carried.get(name) ?? []).some(anchorDerived);
-      visiting.delete(name);
-      return yes;
-    }
-    if (n.type === "CallExpression") {
+  // Consumers, children before parents, so a node whose argument is already
+  // reported is not reported a second time for the same cause.
+  for (const n of [...allNodes].reverse()) {
+    const args = ((n.arguments ?? []) as AstNode[]).filter(isNode);
+    if (n.type === "CallExpression" && recognised(n)) {
+      if (!hasAnchoredArg(n, args)) continue;
+      const v = evaluate(n);
+      const fn = recognised(n);
+      if (v.kind === "dir") {
+        // `join(<module dir>, "..")` with nothing below is the find-the-root idiom, not a read of a file.
+        if ((fn === "join" || fn === "resolve") && v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
+      } else if (v.kind !== "file" && v.kind !== "url" && !args.some(containsReported)) {
+        report(n, "has an argument derived from this module's directory that is not a proven literal");
+      }
+    } else if (isUrlNew(n)) {
+      if (!anyOpen(args)) continue;
+      const v = evaluate(n);
+      if (v.kind === "dir") {
+        if (v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
+      } else if (!args.some(containsReported)) report(n, "is derived from this module's directory and its path is not a proven literal");
+    } else if ((n.type === "CallExpression" || n.type === "NewExpression") && !isMessageCall(n) && !predicateCall(n) && !isRequireCall(n)) {
       const callee = node(n.callee);
-      const fn = (callee ? nameOf(callee) : null)?.replace(/^unbound:/, "");
-      return (fn === "join" || fn === "resolve" || fn === "dirname" || fn === "fileURLToPath") && ((n.arguments ?? []) as AstNode[]).some(anchorDerived);
+      const derivedCallee = callee?.type === "MemberExpression" && kind(node(callee.object)) !== "none";
+      if ((derivedCallee || args.some(a => kind(a) === "open")) && !containsReported(n)) {
+        report(n, "hands a value derived from this module's directory to code this reader does not model");
+      }
     }
-    if (n.type === "NewExpression") return node(n.callee)?.name === "URL" && ((n.arguments ?? []) as AstNode[]).some(anchorDerived);
-    if (n.type === "LogicalExpression") return anchorDerived(node(n.left)) || anchorDerived(node(n.right));
-    if (n.type === "ConditionalExpression") return anchorDerived(node(n.consequent)) || anchorDerived(node(n.alternate));
+  }
+
+  // Everything else: the outermost open value in each expression must end in one of the proven forms.
+  const MESSAGE_PARENTS = new Set(["ThrowStatement"]);
+  const carriedBy = (n: AstNode, p: AstNode): boolean => {
+    switch (p.type) {
+      case "ConditionalExpression":
+        return p.test !== n;
+      case "LogicalExpression":
+      case "TemplateLiteral":
+      case "TaggedTemplateExpression":
+      case "ArrayExpression":
+      case "ObjectExpression":
+      case "Property":
+      case "SpreadElement":
+      case "AwaitExpression":
+      case "ChainExpression":
+      case "ParenthesizedExpression":
+        return kind(p) !== "none";
+      case "SequenceExpression":
+        return ((p.expressions ?? []) as AstNode[]).at(-1) === n;
+      case "BinaryExpression":
+        return !COMPARISONS.has(String(p.operator));
+      case "UnaryExpression":
+        return !["!", "typeof", "void", "delete"].includes(String(p.operator));
+      case "MemberExpression":
+        return p.object === n || (!!p.computed && p.property === n);
+      case "CallExpression":
+      case "NewExpression":
+        return kind(p) === "open" && !isMessageCall(p);
+      case "AssignmentExpression":
+        return p.operator !== "=" || node(p.left)?.type !== "Identifier" || parent.get(p)?.type !== "ExpressionStatement";
+      default:
+        return false;
+    }
+  };
+  const testPosition = (n: AstNode, p: AstNode): boolean =>
+    (p.type === "IfStatement" || p.type === "WhileStatement" || p.type === "DoWhileStatement" || p.type === "ForStatement" || p.type === "ConditionalExpression") && p.test === n;
+  const contextOk = (n: AstNode, p: AstNode): boolean => {
+    if (testPosition(n, p)) return true;
+    // The direct arguments of the forms that evaluate them: a call that did not evaluate was reported at the call.
+    if (p.type === "ImportExpression" || (p.type === "CallExpression" && (recognised(p) || isRequireCall(p))) || isUrlNew(p)) return true;
+    if (MESSAGE_PARENTS.has(p.type)) return true;
+    if ((p.type === "CallExpression" || p.type === "NewExpression") && (isMessageCall(p) || predicateCall(p))) return true;
+    if (p.type === "VariableDeclarator") {
+      const declaration = parent.get(p);
+      return p.init === n && parent.get(declaration as AstNode)?.type !== "ExportNamedDeclaration";
+    }
+    if (p.type === "AssignmentExpression") return p.right === n && p.operator === "=" && node(p.left)?.type === "Identifier";
+    if (p.type === "AssignmentPattern") return p.right === n;
     return false;
   };
-  const gluedTexts = new Set<string>();
-  for (const n of walkNodes(tree)) {
-    const operands: AstNode[] =
-      n.type === "TemplateLiteral" ? ((n.expressions ?? []) as AstNode[])
-      : n.type === "BinaryExpression" && n.operator === "+" ? [node(n.left), node(n.right)].filter((x): x is AstNode => !!x)
-      : [];
-    // Report the outermost expression once, not each link of a `a + b + c` chain.
-    const par = parent.get(n);
-    if (n.type === "BinaryExpression" && par?.type === "BinaryExpression" && par.operator === "+") continue;
-    const all: AstNode[] = [];
-    const collect = (x: AstNode) => {
-      if (x.type === "BinaryExpression" && x.operator === "+") {
-        for (const side of [node(x.left), node(x.right)]) if (side) collect(side);
-      } else all.push(x);
-    };
-    for (const o of operands) collect(o);
-    // A message handed to `throw`, an Error constructor or console prints the
-    // path; it does not open it.
-    let top: AstNode = n;
-    for (;;) {
-      const up = parent.get(top);
-      if (up && (up.type === "TemplateLiteral" || up.type === "ConditionalExpression" || up.type === "LogicalExpression" || (up.type === "BinaryExpression" && up.operator === "+"))) top = up;
-      else break;
-    }
-    const sink = parent.get(top);
-    const sinkCallee = node(sink?.callee);
-    const sinkName = String(sinkCallee?.name ?? "");
-    const isMessage =
-      sink?.type === "ThrowStatement" ||
-      (sink?.type === "NewExpression" && /Error$/.test(sinkName)) ||
-      (sink?.type === "CallExpression" && sinkCallee?.type === "MemberExpression" && node(sinkCallee.object)?.name === "console") ||
-      (sink?.type === "CallExpression" && sinkCallee?.type === "MemberExpression" && node(node(sinkCallee.object)?.object)?.name === "process" && ["stderr", "stdout"].includes(String(node(sinkCallee.object)?.property && node(node(sinkCallee.object)?.property)?.name)));
-    if (!isMessage && all.some(o => !isAnchorRef(o) && anchorDerived(o))) {
-      const t = text(n);
-      gluedTexts.add(`${t.length > 120 ? t.slice(0, 117) + "..." : t} glues text onto a value derived from this module's directory`);
-    }
+  for (const n of [...allNodes].reverse()) {
+    if (binding.has(n)) continue;
+    const p = parent.get(n);
+    if (!p || kind(n) !== "open") continue;
+    // A predicate's callee (`dir.startsWith(...)`) is a derived value only until the call turns it into a boolean.
+    if (n.type === "MemberExpression" && p.type === "CallExpression" && p.callee === n && predicateCall(p)) continue;
+    if (carriedBy(n, p) || containsReported(n) || ancestorReported(n)) continue;
+    if (contextOk(n, p)) continue;
+    report(n, "is derived from this module's directory and is used in a way this reader does not prove");
   }
-  // The same act by other operators: `p += "/x"` on a name holding a location,
-  // or a method that returns a new string from one (`p.concat`, `p.replace`).
-  // Predicates that only answer a question about it derive no path.
-  const PREDICATES = new Set(["startsWith", "endsWith", "includes", "indexOf", "localeCompare", "toString"]);
-  for (const n of walkNodes(tree)) {
-    let hit = false;
-    if (n.type === "AssignmentExpression" && n.operator === "+=") {
-      hit = anchorDerived(node(n.left)) || anchorDerived(node(n.right));
-    } else if (n.type === "CallExpression") {
-      const callee = node(n.callee);
-      const obj = node(callee?.object);
-      const method = node(callee?.property);
-      hit = callee?.type === "MemberExpression" && !!obj && !isAnchorRef(obj) && anchorDerived(obj) &&
-        !(method?.type === "Identifier" && PREDICATES.has(String(method.name)));
-    }
-    if (hit) {
-      const t = text(n);
-      gluedTexts.add(`${t.length > 120 ? t.slice(0, 117) + "..." : t} extends a value derived from this module's directory`);
-    }
-  }
-  out.unproven.push(...gluedTexts);
 
   const seenReads = new Set<string>();
   out.reads = out.reads.filter(r => {

@@ -917,8 +917,11 @@ describe("#3517: reads are parsed, not matched", () => {
 
   test("a parameter that shadows a top-level anchor constant is not read as the constant", () => {
     const src = 'import { join } from "path";\nconst ROOT = import.meta.dir;\nexport function f(ROOT: string) { return join(ROOT, "x.json"); }';
+    // The parameter is another variable, resolved by scope: it is not the constant (no read) and
+    // not derived from the anchor either (nothing to prove), where the per-file name map
+    // reported it (#3539).
     expect(reachOf(src).reads).toEqual([]);
-    expect(reachOf(src).unproven).toHaveLength(1);
+    expect(reachOf(src).unproven).toEqual([]);
     const lit = 'import { join } from "path";\nconst NAME = "a.json";\nexport function f(NAME: string) { return join(import.meta.dir, NAME); }';
     expect(reachOf(lit).reads).toEqual([]);
     expect(reachOf(lit).unproven).toHaveLength(1);
