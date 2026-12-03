@@ -162,6 +162,12 @@ describe("the report", () => {
     expect(msg).toContain("so that issue is not among them");
   });
 
+  // Round 6: with every inert reference already linked, "not among them" is false.
+  test("an inert reference that is itself linked never claims it is not among them", () => {
+    const msg = inertClosingMessage(inertClosingReferences("`Fixes #4`\n"), 7, new Set([4]), 1);
+    expect(msg).not.toContain("not among them");
+  });
+
   // Round 4 (info): the sentence has four branches; pin each one's whole first
   // line so a wording or agreement defect in any branch turns this red.
   test("each branch's opening line is pinned in full", () => {

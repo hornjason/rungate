@@ -518,8 +518,9 @@ export function inertClosingMessage(
         ? `PR #${prNumber} has no closingIssuesReferences, and its body names `
         : `PR #${prNumber} has ${rawReferenceCount} closing reference(s) read, none of them in this repository, and its body names `
       : `PR #${prNumber} links ${linked.join(", ")}, and its body also names `;
+  // When every reference is already linked, nothing is "not among them".
   const closing =
-    linked.length === 0
+    linked.length === 0 || unlinked.length === 0
       ? "with a closing keyword that the markdown parser cannot see"
       : "with a closing keyword that the markdown parser cannot see, so " +
         `${refs.length === 1 ? "that issue is" : "those issues are"} not among them`;
