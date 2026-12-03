@@ -72,7 +72,7 @@ export const DOC_CATEGORIES: readonly Category[] = [
   { dir: "docs/research", label: "Research — findings, evaluations, competitive analysis", frontmatter: "`doc-type: research`, `governs`", notes: "Tool evaluations, competitive analysis, findings" },
   { dir: "docs/council", label: "Council — synthesis, design debates", frontmatter: "`doc-type: council`", notes: "Council synthesis, design debates" },
   { dir: "docs/guides", label: "Guides — setup, onboarding, reference", frontmatter: "`doc-type: guide`", notes: "Setup, onboarding, reference" },
-  { dir: "reference", label: "Reference — standing reference material (each file's `status:` says if it is current)", frontmatter: "—", notes: "Reference material" },
+  { dir: "reference", label: "Reference — standing reference material (a file's `status:`, where it has one, says if it is current)", frontmatter: "—", notes: "Reference material" },
 ];
 
 export interface DocRoutingRow {
@@ -245,7 +245,13 @@ export function scanDocsDirectory(
   for (const sub of subDirs) {
     // Recursive, as the category rows are (#91): a folder whose markdown all
     // sits one level down is still documentation (review of #2573).
-    const subFiles = readdirSync(join(docsDir, sub), { recursive: true }).map(String).filter(f => f.endsWith(".md"));
+    let subFiles: string[];
+    try {
+      subFiles = readdirSync(join(docsDir, sub), { recursive: true }).map(String).filter(f => f.endsWith(".md"));
+    } catch {
+      skipped.push(`docs/${sub}/`);
+      continue;
+    }
     if (subFiles.length > 0) {
       // #2566: no count — it is stale after the next commit that adds a doc.
       rows.push({ need: sub, file: `docs/${sub}/` });

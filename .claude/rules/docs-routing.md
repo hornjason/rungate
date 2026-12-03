@@ -1,6 +1,6 @@
 ---
 description: Documentation routing and file creation conventions
-generated-sha: 3b5340c1c8d6e168
+generated-sha: 011c0acf38e83227
 ---
 
 ## Documentation Routing
@@ -14,7 +14,7 @@ generated-sha: 3b5340c1c8d6e168
 | Research — findings, evaluations, competitive analysis | `docs/research/` |
 | Council — synthesis, design debates | `docs/council/` |
 | Guides — setup, onboarding, reference | `docs/guides/` |
-| Reference — standing reference material (each file's `status:` says if it is current) | `reference/` |
+| Reference — standing reference material (a file's `status:`, where it has one, says if it is current) | `reference/` |
 | incidents | `docs/incidents/` |
 
 ## Where to Create Things

@@ -385,7 +385,9 @@ function scanDocRouting(root: string, categories: Category[], skipped: string[])
   // about a new frontmatter field and the other not.
   try {
     docRouting.push(...scanDocsDirectory(join(root, "docs"), categories.map(c => c.dir), skipped));
-  } catch {}
+  } catch {
+    skipped.push("docs/");
+  }
 
   // The "filter to non-obvious mappings" that used to end this function is
   // deleted (#617). It could only ever drop a top-level `docs/*.md`: every
