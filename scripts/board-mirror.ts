@@ -1081,6 +1081,8 @@ export async function main(argv: string[]): Promise<number> {
           readyCap: cap,
           readyOccupied: occupied,
           readyHeldByCap: heldByCap.map(c => c.item.number),
+          // Passed over for a file collision (SC-2786): in none of the three lists above.
+          readyPassedOver: selection.skipped.map(s => ({ number: s.number, file: s.file, holder: s.holder })),
           // Both gated on `--ready`, like `workNext` below: without it no Ready
           // decision was attempted (ai-review round 2 of #2006).
           readyFocus: values.ready ? active.title : null,

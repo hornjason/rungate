@@ -1778,6 +1778,11 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     expect(src).toMatch(/const readySkipped = readyChanges\.filter\(c => !mayWrite\(c\)\);/);
   });
 
+  test("the --json payload names a candidate passed over for a file collision, with its holder", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
+    expect(src).toMatch(/readyPassedOver: selection\.skipped\.map\(s => \(\{ number: s\.number, file: s\.file, holder: s\.holder \}\)\)/);
+  });
+
   test("a PR whose files connection is null or lacks pageInfo is UNMEASURED, not an empty claim", async () => {
     const mk = (pr: unknown) => ({
       graphql: async () => ({ repository: { pullRequests: { nodes: [pr], pageInfo: { hasNextPage: false, endCursor: null } } } }),
