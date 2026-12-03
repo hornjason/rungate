@@ -31,7 +31,7 @@ updated: 2026-12-03
 
 ## Not decided here
 
-- **Uncounted draws (`counted: false`).** Out of this ADR at the third review round (decision on #3492, 2026-12-03, AGENTS.md rule 5): what an uncounted draw does to a tally, and whether it needs a stated reason, is its own issue and carries its own ADR if it changes a gate rule. Today `tallyCase` still counts every draw.
+- **Uncounted draws (`counted: false`).** Out of this ADR at the third review round (decision on #3492, 2026-12-03, AGENTS.md rule 5): what an uncounted draw does to a tally, and whether it needs a stated reason, is its own change and carries its own ADR: ADR-044 decides it.
 - **A first-measured subject that fired on some draws.** See decision 1. Default: not compared, named.
 
 ## Criteria
@@ -46,4 +46,4 @@ One row, filed as #3492; its Outcome is that issue's title word for word, so `pl
 
 | Criterion | Outcome | Files | Milestone | Blocked by |
 |---|---|---|---|---|
-| CRC-A4 | Clean-PR scorer: a first-measured subject FIRED on every draw is a REGRESSION (ADR-043) | docs/adr/ADR-043-clean-pr-score-first-measured-and-uncounted.md, evals/ai-review-control/clean-pr-score.ts, test/clean-pr-score.test.ts, evals/ai-review-control/baselines/clean-pr-scores.json | — | — |
+| CRC-A4 | Clean-PR scorer: a first-measured subject FIRED on every draw is a REGRESSION (ADR-043) | docs/adr/ADR-043-clean-pr-score-first-measured-all-fired.md, evals/ai-review-control/clean-pr-score.ts, test/clean-pr-score.test.ts, evals/ai-review-control/baselines/clean-pr-scores.json | — | — |
