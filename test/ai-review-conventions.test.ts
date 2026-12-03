@@ -1136,18 +1136,18 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     expect(s).toMatch(/does the diff reach that line, or only the place where it surfaced\?/i);
     expect(s).toMatch(/guard added at the point of observation/i);
     // The earlier paragraph's own severity must agree with the severity rule.
-    expect(s).toMatch(/a `high` one when the severity rule below\s+applies/i);
+    expect(s).toMatch(/a `high` one when the producer is still reachable by\s+another caller/i);
     // An anchor outside the changed files is demoted to Pre-existing and never blocks.
     expect(s).toMatch(/only a finding in a file the diff changes can block/i);
     expect(s).toMatch(/anchor it at the guard the diff\s+added, still `high`/i);
   });
 
-  test("R-7: the severity rule needs the defect to reach the other caller, and a caller of a correct part does not count (#3102)", () => {
+  test("R-7: the severity rule restates REVIEW.md, with no breakage gate, and anchors off-diff findings at the added guard (#3102)", () => {
     const s = rootCauseSection();
-    expect(s).toMatch(/another caller still reads the\s+part of the producer the defect gets wrong/i);
-    expect(s).toMatch(/name the input that breaks that caller/i);
-    expect(s).toMatch(/with no such input\s+there is no `high`/i);
-    expect(s).toMatch(/a caller that reads a different, correct part of the producer does not count/i);
+    expect(s).toMatch(/another caller still reaches it, the\s+finding is `high`, never `medium`, as REVIEW\.md already says/i);
+    expect(s).not.toMatch(/there is no `high`/i);
+    expect(s).toMatch(/only a finding in a file the diff changes can block/i);
+    expect(s).toMatch(/anchor it at the guard the diff\s+added, still `high`/i);
   });
 
   test("R-4: a fix that is silent about its own cause is a finding", () => {
@@ -1163,7 +1163,7 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     expect(s).toMatch(/severity rule/i);
     expect(s).toMatch(/guards one caller/i);
     expect(s).toMatch(/producer is untouched/i);
-    expect(s).toMatch(/another caller still reads the\s+part of the producer/i);
+    expect(s).toMatch(/another caller still reaches it/i);
     expect(s).toMatch(/the finding is `high`, never `medium`/i);
     expect(s).toMatch(/anchor it at the producer's line, not at a caller's/i);
     expect(s).toMatch(/name the producer and the caller that still reads it/i);

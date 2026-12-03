@@ -2632,15 +2632,12 @@ So answer two questions, and say which one you could not:
     computed the wrong value — not in the narrative.
   - Does the diff reach that line, or only the place where it surfaced? A
     guard added at the point of observation while the producer is untouched
-    is a finding, and a \`high\` one when THE SEVERITY RULE below
-    applies.
+    is a finding, and a \`high\` one when the producer is still reachable by
+    another caller, per THE SEVERITY RULE below.
 
 THE SEVERITY RULE, which you apply and do not skip: when the diff guards one
-caller, the producer is untouched, and another caller still reads the
-part of the producer the defect gets wrong, the finding is \`high\`, never
-\`medium\`. Name the input that breaks that caller; a caller that reads a
-different, correct part of the producer does not count, and with no such input
-there is no \`high\`. It is not "the other caller lacks a
+caller, the producer is untouched, and another caller still reaches it, the
+finding is \`high\`, never \`medium\`, as REVIEW.md already says. It is not "the other caller lacks a
 fallback" — that frames the defect as the second caller's. Anchor it at the
 producer's line, not at a caller's, and name the producer and the caller that
 still reads it. Only a finding in a file the diff changes can block: when the
