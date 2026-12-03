@@ -115,6 +115,15 @@ describe("postReviewThreads", () => {
     expect(aiReviewThreadsExitCode(r)).toBe(0);
   });
 
+  test("a round whose every finding is unplaced is refused, not a clean round", async () => {
+    const { sent, post } = recorder(() => ({ ok: true }));
+    const r = await postReviewThreads(reading([{ ...finding, file: undefined }]), post);
+    expect(sent).toHaveLength(0);
+    expect(r.outcome).toBe("FAILED");
+    expect(aiReviewThreadsExitCode(r)).toBe(AI_REVIEW_THREADS_REFUSAL);
+    expect(r.detail.join("\n")).toContain("could not be placed");
+  });
+
   test("a 422 on a line demotes to a file-level comment rather than losing the finding", async () => {
     // The documented refusal for a line outside a diff hunk. Being in the
     // changed set proves a FILE, never a hunk, so this is an expected
@@ -299,6 +308,51 @@ describe("postReviewThreads", () => {
     }));
     const r = await postReviewThreads(reading([finding]), post);
     expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
+  });
+
+  // #3078, CRC-B8: a finding the round could not put in a review thread is
+  // posted where the answered reading sees it, or refused with a name.
+
+  test("#3078 conversation fallback: with the conversation unreadable, another changed file still takes the finding", async () => {
+    const post: AiReviewThreadPoster = async req => (req.path === "src/a.ts" ? refused() : { ok: true });
+    const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post);
+    expect(r.outcome).toBe("POSTED");
+  });
+
+  test("#3078 fork token: stays non-refusing and declares the findings are not held to an answer", async () => {
+    const { post } = recorder(() => ({ ok: false, status: 403, message: "Resource not accessible" }));
+    const r = await postReviewThreads(reading([finding]), post, undefined, true);
+    expect(r.outcome).toBe("DEGRADED_NO_WRITE");
+    expect(aiReviewThreadsExitCode(r)).toBe(0);
+    expect(r.detail.join("\n")).toContain("not held to an answer (CRC-B8 residual: fork)");
+  });
+
+  test("#3078 conversation fallback: a refused path is placed as a file-level thread on another changed file", async () => {
+    const reqs: { path: string; line: number | null; body: string }[] = [];
+    const post: AiReviewThreadPoster = async req => {
+      reqs.push({ path: req.path, line: req.line, body: req.body });
+      return req.path === "src/a.ts" ? refused() : { ok: true };
+    };
+    const { bodies, comment } = pullCommenter();
+    const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post, undefined, undefined, comment);
+    expect(r.outcome).toBe("POSTED");
+    expect(bodies).toEqual([]);
+    const last = reqs[reqs.length - 1]!;
+    expect(last.path).toBe("src/other.ts");
+    expect(last.line).toBeNull();
+    expect(last.body).toContain("off-by-one");
+    expect(last.body).toContain("src/a.ts:12");
+    expect(last.body).toContain(REPLY_CONVENTION);
+  });
+
+  test("#3078 conversation fallback: with no other file taking it, the conversation is still the last resort", async () => {
+    const { post } = recorder(refused);
+    const { bodies, comment } = pullCommenter();
+    const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post, undefined, undefined, comment);
+    expect(r.outcome).toBe("POSTED");
+    expect(r.pullComments).toBe(1);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain(REPLY_CONVENTION);
   });
 
   test("#2338: with no pull-request commenter the old behaviour holds: FAILED", async () => {
