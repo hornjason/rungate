@@ -1,4 +1,4 @@
-# generated-sha: c68f6b284002ef33
+# generated-sha: b7d314857255d0a7
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -45,7 +45,7 @@ jobs:
           USERPROFILE: ${{ runner.tool_cache }}/bun-home
       - name: Mine fix commits into rule candidates
         run: |
-          out=$(bunx rungate@0.8.51 intake --source fix-commits)
+          out=$(bunx rungate@0.8.54 intake --source fix-commits)
           printf '%s\n' "$out"
           case "$out" in
             *UNMEASURED*)
@@ -83,7 +83,7 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/dependency-read"
           mkdir -p "$dir"
-          if ! bunx rungate@0.8.51 intake --source model-pins > "$dir/model-pins.txt" 2>&1; then
+          if ! bunx rungate@0.8.54 intake --source model-pins > "$dir/model-pins.txt" 2>&1; then
             printf '%s\n' "model-pins: UNMEASURED — the command exited non-zero; its output is above" >> "$dir/model-pins.txt"
           fi
           if [ ! -s "$dir/model-pins.txt" ]; then
@@ -95,7 +95,7 @@ jobs:
               echo "::warning::UNMEASURED — the model-pins reading could not be fully taken; the reason is in this step's output. This is not zero findings."
               ;;
           esac
-          if ! bunx rungate@0.8.51 intake --source bun-audit > "$dir/bun-audit.txt" 2>&1; then
+          if ! bunx rungate@0.8.54 intake --source bun-audit > "$dir/bun-audit.txt" 2>&1; then
             printf '%s\n' "bun-audit: UNMEASURED — the command exited non-zero; its output is above" >> "$dir/bun-audit.txt"
           fi
           if [ ! -s "$dir/bun-audit.txt" ]; then

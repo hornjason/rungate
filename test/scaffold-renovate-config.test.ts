@@ -1,5 +1,6 @@
 /**
- * `.github/renovate.json`, generated — #3115, SC-2823, ADR-031 decision 2.
+ * `.github/renovate.json`, generated — #3115, #3521, ADR-031 decision 2.
+ * Covers SC-2823 (SCAFFOLD-DECOMPOSITION-SPEC.md).
  *
  * The criterion is a list of behaviours of Renovate under this config, so the
  * cases do not grep the file for a key: `effective` applies `packageRules` the
@@ -62,6 +63,18 @@ function effective(config: RenovateConfig, u: Update): Record<string, unknown> {
     }
   }
   return out;
+}
+
+/**
+ * Whether a lookup that finds an OSV advisory ends in a pull request. Modelled on
+ * what Renovate 45.12.1 did in the dry runs recorded on #3521: OSV must be on,
+ * and Renovate copies `vulnerabilityAlerts` into each OSV rule's `force`, so an
+ * `enabled: false` there disables the dependency and returns no branch.
+ */
+function securityPrOpens(c: RenovateConfig): boolean {
+  if (c.osvVulnerabilityAlerts !== true) return false;
+  const alerts = c.vulnerabilityAlerts as { enabled?: boolean } | undefined;
+  return alerts?.enabled !== false;
 }
 
 /** Scaffold a throwaway consumer and return the file the scaffold wrote there, or null. */
@@ -170,11 +183,19 @@ describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold`
     expect(config.lockFileMaintenance).toMatchObject({ enabled: true, schedule: ["before 6am on monday"], automerge: true });
   });
 
-  test("the security-alert keys are left out until a dry run shows what the OSV pair does (successor to #3115)", () => {
-    // `vulnerabilityAlerts: { enabled: false }` is copied into the OSV rules, so
-    // ADR-031's OSV-on, alerts-off pair may open no security PR. Not written here.
-    expect("osvVulnerabilityAlerts" in config).toBe(false);
+  test("security updates come from OSV: it is on, and `vulnerabilityAlerts` does not disable it (#3521)", () => {
+    // Measured, Renovate 45.12.1 `--dry-run=lookup`, lodash 4.17.20: with
+    // `vulnerabilityAlerts: { enabled: false }` beside OSV, "Dependency: lodash,
+    // is disabled", 0 branches; with OSV alone, `renovate/npm-lodash-vulnerability`.
+    expect(config.osvVulnerabilityAlerts).toBe(true);
+    expect(securityPrOpens(config)).toBe(true);
     expect("vulnerabilityAlerts" in config).toBe(false);
+  });
+
+  test("the OSV check can fail: the pair ADR-031 first wrote opens no security PR, and the evaluator says so", () => {
+    expect(securityPrOpens({ ...config, vulnerabilityAlerts: { enabled: false } })).toBe(false);
+    expect(securityPrOpens({ ...config, osvVulnerabilityAlerts: false })).toBe(false);
+    expect(securityPrOpens({ ...config, osvVulnerabilityAlerts: undefined })).toBe(false);
   });
 
   test("no action lib/workflow-actions.ts declares is ever updated, in any file", () => {

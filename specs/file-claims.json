@@ -1701,6 +1701,17 @@
       "issue": 3421
     },
     {
+      "owner": "w/3492-rg-w186",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "docs/adr/ADR-043-clean-pr-score-first-measured-all-fired.md",
+        "evals/ai-review-control/README.md"
+      ],
+      "issue": 3492
+    },
+    {
       "owner": "w/3477-rg-w228",
       "paths": [
         "scripts/build-packages.ts",
@@ -1806,13 +1817,6 @@
       "issue": 3536
     },
     {
-      "owner": "w/3077-rg-w213",
-      "paths": [
-        "docs/adr/ADR-045-the-last-rounds-finding-threads-are-held-to-an-answer-by-a-commit-status.md"
-      ],
-      "issue": 3077
-    },
-    {
       "owner": "w/3547-rg-w257",
       "paths": [
         "scripts/work-status.ts",
@@ -1847,6 +1851,21 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3546
+    },
+    {
+      "owner": "w/3563-rg-w272",
+      "paths": [
+        "lib/branch-protection.ts",
+        "test/branch-protection-gate.test.ts"
+      ],
+      "issue": 3563
+    },
+    {
+      "owner": "w/3077-rg-w213",
+      "paths": [
+        "docs/adr/ADR-045-the-last-rounds-finding-threads-are-held-to-an-answer-by-a-commit-status.md"
+      ],
+      "issue": 3077
     },
     {
       "owner": "w/3556-rg-w260",
@@ -1892,6 +1911,27 @@
       "issue": 3567
     },
     {
+      "owner": "w/3368-rg-w274",
+      "paths": [
+        "package.json",
+        "SUCCESS.md",
+        ".github/workflows/adr-accepted.yml",
+        ".github/workflows/ai-review-unmeasured.yml",
+        ".github/workflows/ai-review.yml",
+        ".github/workflows/board-flow.yml",
+        ".github/workflows/board-intake.yml",
+        ".github/workflows/board-ready.yml",
+        ".github/workflows/ci-reading.yml",
+        ".github/workflows/closing-references.yml",
+        ".github/workflows/consumer-intake.yml",
+        ".github/workflows/criterion-label.yml",
+        ".github/workflows/gates.yml",
+        ".github/workflows/intake.yml",
+        ".github/workflows/specs-placed.yml"
+      ],
+      "issue": 3368
+    },
+    {
       "owner": "w/3478-rg-w268",
       "paths": [
         "config/package-boundaries.json",
@@ -1901,6 +1941,19 @@
         "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
       ],
       "issue": 3478
+    },
+    {
+      "owner": "w/3521-rg-w242",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        "test/scaffold-renovate-config.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        ".github/renovate.json",
+        "docs/adr/ADR-031-dependencies-are-found-bumped-and-read-for-features.md",
+        "docs/adr/ADR-032-codeql-is-the-separate-security-pass.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3521
     }
   ]
 }
