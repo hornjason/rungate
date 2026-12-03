@@ -29,7 +29,8 @@ import { join } from "path";
 
 import { readBoardProjectId } from "../config-readers";
 import { createGitHubClient, parseOwnerRepo } from "../github";
-import { githubProtectionProbe, jobContextNames, type ProtectionFacts, type ProtectionProbe } from "../branch-protection";
+import { githubProtectionProbe, jobContextNames, readSecurityPass, type ProtectionFacts, type ProtectionProbe } from "../branch-protection";
+import { CODEQL_RESULT_CHECK } from "./security-review-workflow";
 import { parseRemoteSlug } from "../verified-push";
 
 export type Reading<T> = { kind: "READ"; value: T } | { kind: "UNMEASURED"; why: string };
@@ -254,6 +255,12 @@ export function processChecksIn(root: string): { checks: string[]; unreadable: s
       unreadable.push(`${rel} could not be read (${(e as Error).message})`);
     }
   }
+  // CRC-C2, ADR-032 decision 3: the security pass's job is `analyze`, which
+  // passes whatever it finds, so the context owed is the result check code
+  // scanning creates from it, not a job name this loop could match.
+  const security = readSecurityPass(root);
+  if (security.unmeasured) unreadable.push(security.unmeasured);
+  else if (security.present) checks.push(CODEQL_RESULT_CHECK);
   return { checks, unreadable };
 }
 
