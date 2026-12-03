@@ -12,6 +12,7 @@ import { join } from "path";
 import type { ProjectScan } from "./types";
 import { OWNED_FILES, ownedFilesTable } from "../scaffold/owned-files";
 import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/process-rules";
+import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
 import { commandRoutingTable } from "../cli-commands";
 import { isHarnessItself } from "../harness-identity";
 import { typecheckDecision } from "../typescript-project";
@@ -317,8 +318,8 @@ ${testRule}
 | Conformity | \`bun test test/scaffold-conformity.test.ts\` |
 | Create spec | \`${cli("create-spec", ' "title"')}\` |
 | Create SC | \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
-| Re-scaffold | \`${cli("scaffold", " .")}\` |${convertSpecRow}${installSection}
-${consumerSection}
+| Re-scaffold | \`${cli("scaffold", " .")}\` |
+| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}${installSection}${consumerSection === "" ? "" : `\n${consumerSection}`}
 
 ## Workflow
 ${repoLine}${makeTargets}
@@ -504,6 +505,10 @@ ${commandRoutingTable()}
     filename: ALIGNMENT_PROCESS_RULE_FILE,
     content: alignmentProcessRule({ scoped: isHarnessItself(scan.root) }),
   });
+
+  // #2894, ADR-028, SC-2817: what a consumer's adapter owes the feature map.
+  // Scoped to the manifest — `lib/scaffold/feature-map-step.ts`.
+  rules.push({ filename: FEATURE_MAP_RULE_FILE, content: featureMapRule(cliPrefix) });
 
   rules.push({
     filename: "harness-managed.md",
