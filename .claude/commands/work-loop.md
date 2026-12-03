@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 8a6c181184842050
+generated-sha: e84ac0c6687de256
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -57,8 +57,11 @@ remote.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
-   A review thread blocks the merge: push the fix, arm again, then reply and
-   resolve.
+   A review thread that blocks the merge (a blocking finding): push the fix, arm again, then reply and
+   resolve. An advisory finding does not block: reply to it, and never push only for it, because every
+   push starts another ai-review round. Start the reply with one word, **Fixed** (only when the fix rode on a push
+   made for a blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; or name the follow-up
+   recorded in the PR body under `## Follow-ups`.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `bun bin/rungate.ts pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, push,

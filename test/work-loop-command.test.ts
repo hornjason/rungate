@@ -390,3 +390,30 @@ describe("#3512: the producer's scope agrees, and a command with $ renders verba
   });
 
 });
+
+// #3583 (CRC-B8): step 7 treated a blocking thread and an advisory one the
+// same, so every advisory finding bought a push and another ai-review round.
+describe("#3583: step 7 pushes for a blocking finding and only replies to an advisory one", () => {
+  const step7 = (command: string) => structuralCut(command, "7. **Merge pinned:**", { endAnchor: "\n8. " }).replace(/\s+/g, " ");
+
+  test("the rendered step 7 names both cases, and the advisory one says reply, never push", () => {
+    const { root, command } = scaffoldConsumer({});
+    try {
+      const s = step7(command);
+      expect(s, "the blocking case").toMatch(/blocking finding[^.]*push the fix, arm again, then reply and resolve/i);
+      expect(s, "the advisory case is named").toMatch(/advisory finding/i);
+      expect(s, "the advisory case says reply").toMatch(/advisory finding[^.]*reply/i);
+      expect(s, "the advisory case says never push for it").toMatch(/never push (only )?for (an advisory|it)/i);
+      for (const word of ["Fixed", "Intentional", "Wrong", "Unimportant"]) expect(s, word).toContain(`**${word}**`);
+      expect(s, "a follow-up in the PR body is the other way to answer").toContain("## Follow-ups");
+      expect(s, "today's undifferentiated sentence").not.toContain("A review thread blocks the merge: push the fix");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("this repository's installed copy carries the same step 7", () => {
+    const installed = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8");
+    expect(step7(installed)).toMatch(/advisory finding[^.]*reply/i);
+  });
+});
