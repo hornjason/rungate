@@ -5122,10 +5122,10 @@ export const AI_REVIEW_FINDING_FIELDS = {
    * CRC-B4 (#3446): the identifiers the finding is about, as they are spelled
    * in the code at the cited location, 1 to 5 strings. A mechanical pre-check
    * reads the cited file at the reviewed head and base and RECORDS a finding none
-   * of whose identifiers occurs in either. It demotes one only when the reviewer
-   * also marked it `existenceClaim` (#3567): a finding about removed or omitted
-   * code cites an absent name by design, and head and base text cannot tell that
-   * from an invented name (#3546, decided 2026-12-03).
+   * of whose identifiers occurs in either. It demotes none (#3567 re-scope): a
+   * finding about removed or omitted code cites an absent name by design, and
+   * head and base text cannot tell that from an invented name (#3546, decided
+   * 2026-12-03). The reviewer's `existenceClaim` mark is ledgered beside it.
    * Optional: absent reads as not checked, and "UNMEASURED" is its own
    * reading, never "present".
    * `absentCitedIdentifiers` in `lib/scaffold/ai-review-findings.ts` decides.
@@ -5134,10 +5134,10 @@ export const AI_REVIEW_FINDING_FIELDS = {
   /**
    * CRC-B4 (#3567): `true` when the finding's whole claim is that a cited name
    * does not exist: an invented, misspelled or misnamed identifier. NOT a claim
-   * that code is missing, should have been added, or was removed. Only a finding
-   * marked `true`, whose `citedIdentifiers` are all absent at the head AND at
-   * the base ref, is demoted. Optional: absent, `false` or any other value reads
-   * as not an existence claim, and the finding keeps blocking.
+   * that code is missing, should have been added, or was removed. RECORDED in
+   * the ledger and demotes nothing: the finding keeps blocking whatever the mark
+   * says, until the verifier ballot (a successor of #3567) decides. Optional:
+   * absent, `false` or any other value reads as not an existence claim.
    */
   existenceClaim: "existenceClaim",
 } as const;
@@ -7632,16 +7632,15 @@ and found nothing else, and a maintainer who believes it stops looking. The non-
 
 \`${f.citedIdentifiers}\`, optional: one to five names the finding is about, as
 spelled in the cited file at the head. A finding none of whose names is in the
-cited file at the head or at the base is recorded in the ledger, and is demoted
-(reported, no thread, does not block) only when \`${f.existenceClaim}\` below is
-\`true\`. So list only names you SAW in that file, and leave this field off when the
+cited file at the head or at the base is recorded in the ledger and still blocks;
+nothing is demoted on it. So list only names you SAW in that file, and leave this field off when the
 finding is about code that is missing or should have been added.
 
 \`${f.existenceClaim}\`, optional: \`true\` only when the WHOLE claim is that a name you
 cite does not exist, an invented, misspelled or misnamed identifier. Never \`true\`
 for a finding that something is missing, should have been added (a check, a guard,
-a call), or was removed: those cite an absent name by design and must keep
-blocking. When unsure, leave it off or write \`false\`.
+a call), or was removed: those cite an absent name by design. The mark is only
+recorded, and the finding blocks either way. When unsure, leave it off or write \`false\`.
 
 \`${f.remedy}\` is optional too: the exact text that should replace the cited
 line, as the fixed code reads (several lines if the fix needs them). Code

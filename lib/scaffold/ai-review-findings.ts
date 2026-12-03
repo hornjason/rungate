@@ -1344,15 +1344,6 @@ export type CitedIdentifierReading =
  */
 export const IDENTIFIER_DEMOTE_READINGS = 2;
 
-/**
- * Round 2 of #3579: a blacklist of omission phrasings is endless ("not wired to",
- * "bypasses", "skips"...), so the second decider fails CLOSED: a marked existence
- * claim is demoted only when its summary SAYS the name does not exist, is
- * invented, misspelled or misnamed. Any other wording keeps blocking.
- */
-export const NONEXISTENCE_WORDING =
-  /\b(does(?: not|n't) exist|do(?: not|n't) exist|no such|non-?existent|not defined|undefined (?:name|identifier|symbol|function|variable)|invented|made[- ]up|misspell\w*|misnamed|typo|hallucinat\w*)\b/i;
-
 /** A finding demoted because its cited identifiers occur at neither head nor base (CRC-B4, #3546). */
 export interface IdentifierDemotion {
   /** The finding as read. */
@@ -2512,9 +2503,9 @@ export function readAiReviewFindings(
       lineCounts.status === "MEASURED" ? pastEnd : null,
     ),
     identifierAbsentReported: identifierAbsent,
-    // #3567: demoted only the demotions the reviewer marked an existence claim;
-    // every other reading is ledger-only (#3546).
-    identifierDemotedReported: identifierDemotions.filter(d => d.existenceClaim).map(d => d.item),
+    // #3567 re-scope: nothing is demoted on an identifier reading; every one is
+    // ledger-only (#3546). The field stays so a reader and the scope line keep working.
+    identifierDemotedReported: [],
     identifierDemotions,
     suppressedReported: suppressed,
     suppressionReasons: suppression.reasons,
@@ -2852,9 +2843,12 @@ function readPayload(
         // #3567: ONLY the literal `true` marks an existence claim. A string "true",
         // a 1 or a missing field is not one, so a malformed marker blocks.
         const marked = finding[AI_REVIEW_FINDING_FIELDS.existenceClaim] === true;
-        const nonexistenceWording = NONEXISTENCE_WORDING.test(String(finding[AI_REVIEW_FINDING_FIELDS.summary] ?? ""));
-        // The ledger's `existenceClaim` is the EFFECTIVE claim: marked and not contradicted by the summary.
-        const existenceClaim = marked && nonexistenceWording;
+        // Re-scope of #3579 (Decisions agent, #3567): demote NOTHING. The mark is
+        // the model's own boolean and head/base text cannot tell an invented name
+        // from a missing check, so every finding still blocks. The ledger records
+        // the mark and both readings; the verifier ballot (CRC-B4's real decider)
+        // is a successor issue.
+        const existenceClaim = marked;
         if (baseReading.kind === "absent" && agreeing >= IDENTIFIER_DEMOTE_READINGS) {
           identifierDemotions.push({
             item,
@@ -2865,34 +2859,11 @@ function readPayload(
             baseCounts: baseReading.counts,
             existenceClaim,
           });
-          // Round 1 of #3579: the mark is the model's own boolean, so it cannot be
-          // the ONLY decider. A summary that says code is missing, omitted, never
-          // called or removed describes a missing check whatever the mark says,
-          // and keeps blocking (the second decider: it can disagree with the mark).
-          if (existenceClaim) {
-            // #3567: the reviewer said the whole claim is that the name does not
-            // exist, and two mechanical readings agree it is in neither tree.
-            // Demoted on CRC-B8's terms: it stays in `reported`, counts toward
-            // `demoted` so a BLOCK verdict over it is not a CONTRADICTION, and
-            // `reviewThreadPlan` opens no thread for it.
-            demoted += 1;
-            detail.push(
-              `finding ${i} is marked ${AI_REVIEW_FINDING_FIELDS.existenceClaim} and cites ${named} in ` +
-                `${JSON.stringify(identifiers.file)} at the head the reviewer read AND at the base ref, ` +
-                `and none of them is in either. Two mechanical readings agree with the reviewer that ` +
-                `the name does not exist, so it is reported and does not block. The ledger records the ` +
-                `identifier, the head, the base and both counts`,
-            );
-            return;
-          }
           detail.push(
             `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
               `reviewer read AND at the base ref, and none of them is in either. Two mechanical ` +
               `readings agree. It WOULD have been demoted; it still blocks, because ` +
-              (marked
-                ? `its summary does not say the name does not exist (the mark alone is the model's own boolean), `
-                : `the reviewer did not mark it ${AI_REVIEW_FINDING_FIELDS.existenceClaim}, `) +
-              `and head and base text cannot tell an ` +
+              `${marked ? "the reviewer's mark is its own boolean and " : ""}head and base text cannot tell an ` +
               `invented name from a missing check (#3546, #3567). ` +
               `The ledger records the identifier, the head, the base and both counts`,
           );

@@ -474,137 +474,61 @@ describe("CRC-B4 deciding half: an UNMEASURED round records no demotion", () => 
  * mark is the only thing that separates them, and a finding without it keeps
  * blocking whatever it cites.
  */
-describe("CRC-B4 (#3567): only a marked existence claim, absent at head and base, is demoted", () => {
+describe("CRC-B4 (#3567, re-scoped): the existenceClaim mark is recorded and demotes nothing", () => {
   const claim = (over: Record<string, unknown> = {}) =>
     finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"], [f.existenceClaim]: true, [f.summary]: "TRIGGER_NAME does not exist in this file", ...over });
   const read = (fs: Record<string, unknown>[], reader: CitedLines = baseWith(["x"])) =>
     readAiReviewFindings(payload(fs), undefined as never, null, reader);
 
-  test("witness: marked true, absent at head and base: reported, does not block, ledgered as a demotion", () => {
+  test("witness: marked true, absent at head and base, summary says it does not exist: still BLOCKS, mark ledgered", () => {
     const r = read([claim()]);
-    expect(r.outcome).toBe("CLEAN");
-    expect(r.blockingReported).toHaveLength(0);
-    expect(r.reported).toHaveLength(1);
-    expect(r.identifierDemotedReported).toHaveLength(1);
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.blockingReported).toHaveLength(1);
+    expect(r.identifierDemotedReported).toEqual([]);
     expect(r.identifierDemotions).toHaveLength(1);
     expect(r.identifierDemotions![0].existenceClaim).toBe(true);
   });
 
-  test("the SAME finding without the mark still blocks (a missing check cites an absent name by design)", () => {
-    const r = read([finding({ [f.citedIdentifiers]: ["requireAdmin"], [f.summary]: "the handler never calls requireAdmin" })]);
-    expect(r.outcome).toBe("BLOCKED");
-    expect(r.blockingReported).toHaveLength(1);
-    expect(r.identifierDemotedReported).toEqual([]);
-    expect(r.identifierDemotions).toHaveLength(1); // still recorded
-    expect(r.identifierDemotions![0].existenceClaim).toBe(false);
-  });
-
-  test("round 1 of #3579: a MARKED finding whose summary does not say the name does not exist still blocks (fail closed)", () => {
+  test("a marked missing-check finding, in any wording, blocks", () => {
     for (const summary of [
       "the handler never calls requireAdmin",
-      "Admin route lacks the requireAdminSession guard",
-      "the admin route is missing requireAdmin",
-      "The admin route is not wired to requireAdmin",
-      "the route is unprotected and bypasses requireAdmin",
+      "There is no such guard in the workflow",
+      "No retry: the withRetry wrapper does not exist, so uploads are never retried",
     ]) {
       const r = read([claim({ [f.summary]: summary })]);
       expect(r.outcome).toBe("BLOCKED");
-      expect(r.blockingReported).toHaveLength(1);
       expect(r.identifierDemotedReported).toEqual([]);
-      expect(r.identifierDemotions).toHaveLength(1); // still ledgered
-      expect(r.identifierDemotions![0].existenceClaim).toBe(false); // the effective claim
     }
   });
 
-  test("only the literal true marks it: a string, a number, false and null all keep blocking", () => {
+  test("only the literal true is recorded as the mark", () => {
     for (const mark of ["true", 1, false, null, "yes"]) {
       const r = read([claim({ [f.existenceClaim]: mark })]);
       expect(r.outcome).toBe("BLOCKED");
-      expect(r.identifierDemotedReported).toEqual([]);
+      expect(r.identifierDemotions![0].existenceClaim).toBe(false);
     }
   });
 
-  test("marked, but the name is in the base: this pull request removed it, so it blocks", () => {
-    const r = read([claim()], baseWith(BASE_TEXT));
-    expect(r.outcome).toBe("BLOCKED");
-    expect(r.identifierDemotedReported).toEqual([]);
-  });
-
-  test("marked, but the base could not be read: UNMEASURED, so it blocks", () => {
-    const reader = ((file: string) => head(file)) as CitedLines;
-    reader.atBase = () => null;
-    const r = read([claim()], reader);
-    expect(r.outcome).toBe("BLOCKED");
-    expect(r.identifierDemotedReported).toEqual([]);
-  });
-
-  test("marked, but the head has the name: it blocks, and a mark alone demotes nothing", () => {
-    const r = read([claim({ [f.citedIdentifiers]: ["WORKFLOW_NAME"] })]);
-    expect(r.outcome).toBe("BLOCKED");
-    expect(r.identifierDemotedReported).toEqual([]);
-  });
-
-  test("marked with no cited identifiers: nothing to read, so it blocks", () => {
-    const r = read([finding({ [f.existenceClaim]: true })]);
-    expect(r.outcome).toBe("BLOCKED");
-  });
-
-  test("a marked finding beside an unmarked one demotes only the marked one", () => {
-    const r = read([claim(), finding({ [f.citedIdentifiers]: ["requireAdmin"], [f.line]: 2 })]);
-    expect(r.outcome).toBe("BLOCKED");
-    expect(r.blockingReported).toHaveLength(1);
-    expect(r.identifierDemotedReported).toHaveLength(1);
-  });
-
-  test("an UNMEASURED round hands the ledger no demotion, even one recorded on the way", () => {
-    // No verdict key: the payload parses and the marked demotion is recorded
-    // by `readPayload`, then the round refuses its own verdict.
+  test("an UNMEASURED round hands the ledger nothing, even a reading taken on the way", () => {
     const noVerdict = JSON.stringify({ [AI_REVIEW_FINDINGS_KEY]: [claim()] });
     const r = readAiReviewFindings(noVerdict, undefined as never, null, baseWith(["x"]));
     expect(r.outcome).toBe("UNMEASURED");
     expect(r.identifierDemotions).toEqual([]);
-    expect(r.identifierDemotedReported).toEqual([]);
   });
 
-  test("a demoted finding opens no thread; an unmarked one does", async () => {
+  test("a marked finding opens a thread", async () => {
     const { reviewThreadPlan } = await import("../lib/scaffold/ai-review-findings");
-    expect(reviewThreadPlan(read([claim()])).requests).toHaveLength(0);
-    expect(reviewThreadPlan(read([claim({ [f.existenceClaim]: false })])).requests).toHaveLength(1);
+    expect(reviewThreadPlan(read([claim()])).requests).toHaveLength(1);
   });
 
-  test("the scope line counts it as demoted", async () => {
+  test("the scope line counts zero demoted", async () => {
     const { aiReviewScopeLine } = await import("../lib/scaffold/ai-review-findings");
-    expect(aiReviewScopeLine(read([claim()]))).toContain("absent at the base too and demoted: 1");
+    expect(aiReviewScopeLine(read([claim()]))).toContain("absent at the base too and demoted: 0");
   });
 
-  test("the ledger row says it was demoted and on what", async () => {
+  test("the ledger row records the mark and demoted: false", async () => {
     const { identifierDemotionLedgerRow } = await import("../lib/ai-review-jury");
     const row = identifierDemotionLedgerRow(read([claim()]).identifierDemotions![0], "2026-12-03T14:00:00.000Z", 0);
-    expect(row.identifierDemotion).toMatchObject({ existenceClaim: true, demoted: true, headCounts: { TRIGGER_NAME: 0 }, baseCounts: { TRIGGER_NAME: 0 } });
-    expect(row.jury!.ballot.map(v => v.real)).toEqual([false, false]);
-  });
-
-  test("main exits 0 when the only finding is a demoted existence claim, and records it", async () => {
-    const { main } = await import("../lib/scaffold/ai-review-findings");
-    const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
-    const dir = mkdtempSync(join(tmpdir(), "crc-b4-3567-"));
-    const seen: boolean[] = [];
-    const log = console.log;
-    console.log = () => {};
-    try {
-      const path = join(dir, "findings.json");
-      writeFileSync(path, payload([claim()]));
-      const code = main([path], null, null, baseWith(["x"]), undefined, null, null, null, ds => {
-        seen.push(...ds.map(d => d.existenceClaim));
-        return [];
-      });
-      expect(code).toBe(0);
-      expect(seen).toEqual([true]);
-    } finally {
-      console.log = log;
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(row.identifierDemotion).toMatchObject({ existenceClaim: true, demoted: false, headCounts: { TRIGGER_NAME: 0 }, baseCounts: { TRIGGER_NAME: 0 } });
   });
 });

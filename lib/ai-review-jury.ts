@@ -553,7 +553,7 @@ export function juryLedgerRow(
 }
 
 /**
- * CRC-B4's deciding half (#3546): one identifier reading, as a ledger row. It is a DEMOTION only when `existenceClaim` is true (#3567); otherwise a would-be one and the finding still blocks.
+ * CRC-B4's deciding half (#3546): one identifier reading, as a ledger row. Ledger-only (#3567 re-scope): nothing is demoted on it, the finding still blocks, and `existenceClaim` records the reviewer's own mark.
  *
  * The two mechanical readings are written as the two votes of a group of two,
  * both `real: false`, so the row reads under the same `demotionReading` the
@@ -622,7 +622,7 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
       headCounts: demotion.headCounts,
       baseCounts: demotion.baseCounts,
       existenceClaim: demotion.existenceClaim,
-      demoted: demotion.existenceClaim,
+      demoted: false, // #3567 re-scope: no identifier reading demotes; the verifier ballot is a successor
     },
   };
 }
