@@ -1877,6 +1877,17 @@
         "test/plan-issues.test.ts"
       ],
       "issue": 3488
+    },
+    {
+      "owner": "w/3478-rg-w268",
+      "paths": [
+        "config/package-boundaries.json",
+        "test/package-review.test.ts",
+        "test/behavioral-sc-ratchet.test.ts",
+        "test/behavioral-unmeasured-census.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3478
     }
   ]
 }

@@ -116,6 +116,31 @@ describe("buildPackage", () => {
     expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/non-literal specifier/);
   });
 
+  test("a type query `typeof import(\"x\")` is not a dynamic import, but a require beside it is still read", () => {
+    const ok = miniRepo({ yBody: 'const { join } = require("path") as typeof import("path");\nexport const y = join("a", "b");\n' });
+    expect(buildPackage(ok, TABLE, "p", out()).files).toContain("lib/y.ts");
+    // The type query is what is excused, not the call: a non-literal require in the same file still refuses.
+    const bad = miniRepo({ yBody: 'const m = require(modulePath) as typeof import("path");\nexport const y = m;\n' });
+    expect(() => buildPackage(bad, TABLE, "p", out())).toThrow(/non-literal specifier/);
+    // Nor is a `typeof import(...)` in value position excused: it loads the module, so a non-literal import beside it still refuses.
+    const value = miniRepo({ yBody: 'export const t = typeof import("path");\nconst m = import(modulePath);\nexport const y = m;\n' });
+    expect(() => buildPackage(value, TABLE, "p", out())).toThrow(/non-literal specifier/);
+  });
+
+  test("a string that spells import( is not a call, and a call the transpiler drops cannot cancel a live one", () => {
+    const str = miniRepo({ yBody: 'export const y = "use import(name) to load a plugin";\n' });
+    expect(buildPackage(str, TABLE, "p", out()).files).toContain("lib/y.ts");
+    const dead = miniRepo({ yBody: 'if (false) { require("fs"); }\nconst m = import(modulePath);\nexport const y = m;\n' });
+    expect(() => buildPackage(dead, TABLE, "p", out())).toThrow(/non-literal specifier/);
+  });
+
+  test("an optional call and a literal require beside a live non-literal one both refuse", () => {
+    const opt = miniRepo({ yBody: 'const m = require?.(modulePath);\nexport const y = m;\n' });
+    expect(() => buildPackage(opt, TABLE, "p", out())).toThrow(/non-literal specifier/);
+    const beside = miniRepo({ yBody: 'export const z = require("path").sep;\nconst m = require(modulePath);\nexport const y = m;\n' });
+    expect(() => buildPackage(beside, TABLE, "p", out())).toThrow(/non-literal specifier/);
+  });
+
   test("a relative output directory builds, as an absolute one does", () => {
     const root = miniRepo();
     const abs = out();
