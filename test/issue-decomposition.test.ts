@@ -2480,7 +2480,11 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     return { api, writes };
   }
 
-  async function decomposeWith(api: DecomposeGitHub, files: string, extra: string[] = []) {
+  /** An accepted ADR, as the plans `decompose` is run against are. */
+  const accepted = (text: string) => `---\nstatus: accepted\n---\n\n${text}`;
+
+  /** `was`: the row's Files cell before this edit (#3488: only an amended row moves its issue's list). */
+  async function decomposeWith(api: DecomposeGitHub, files: string, extra: string[] = [], was: string | null = OLD_FILES.join(", ")) {
     const dir = mkdtempSync(join(tmpdir(), "rg-decompose-3488-"));
     const out: string[] = [];
     const log = console.log;
@@ -2490,9 +2494,14 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     try {
       seedSpecs(dir);
       const p = join(dir, "plan.md");
-      writeFileSync(p, plan(ROW(files)));
+      writeFileSync(p, accepted(plan(ROW(files))));
+      const wasArgs: string[] = [];
+      if (was !== null) {
+        writeFileSync(join(dir, "was.md"), accepted(plan(ROW(was))));
+        wasArgs.push("--was", join(dir, "was.md"));
+      }
       const code = await planIssuesMain(
-        ["--decompose", p, "--repo", "o/r", "--project-root", dir, ...extra],
+        ["--decompose", p, "--repo", "o/r", "--project-root", dir, ...wasArgs, ...extra],
         undefined as never,
         api, undefined as never, undefined as never, NO_BOARD,
       );
@@ -2541,7 +2550,7 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
   test("a root file dropped from the row leaves the list, and one the body mentions elsewhere is still added", async () => {
     const withRoot = rewriteFilesSection(issueBody(OLD_FILES), [...OLD_FILES, "AGENTS.md"])!;
     const drop = tracker(withRoot);
-    await decomposeWith(drop.api, OLD_FILES.join(", "), ["--write"]);
+    await decomposeWith(drop.api, OLD_FILES.join(", "), ["--write"], [...OLD_FILES, "AGENTS.md"].join(", "));
     expect(drop.writes).toHaveLength(1);
     expect(readFilesOf(drop.writes[0]!.body)).toEqual(OLD_FILES);
     const mention = issueBody(OLD_FILES).replace("## Criteria this serves", "## Criteria this serves\n`AGENTS.md` is named here");
@@ -2583,6 +2592,27 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     expect(readFilesOf(writes[0]!.body).sort()).toEqual(["lib/new.ts", "lib/old-a.ts"]);
     expect(out).toContain("#1700");
     expect(out).toMatch(/files\s+#1700/);
+  });
+
+  test("a path a maintainer hand-added survives --write when the row's Files cell did not change", async () => {
+    const handAdded = rewriteFilesSection(issueBody(OLD_FILES), [...OLD_FILES, "docs/hand-added.md"])!;
+    const { api, writes } = tracker(handAdded);
+    const { code } = await decomposeWith(api, OLD_FILES.join(", "), ["--write"]);
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+    // The same body IS rewritten once an edit amends the row, so the case above
+    // is the trigger's doing and not a pass that never looked.
+    const amended = tracker(handAdded);
+    await decomposeWith(amended.api, "lib/new.ts", ["--write"]);
+    expect(amended.writes).toHaveLength(1);
+  });
+
+  test("a plan whose earlier text cannot be read rewrites nothing and says so", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const { code, out } = await decomposeWith(api, "lib/new.ts", ["--write"], null);
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/#1700.*earlier text|not rewritten/);
   });
 
   test("a dry run names the rewrite and writes nothing", async () => {
