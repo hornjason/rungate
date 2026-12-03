@@ -155,13 +155,6 @@ function maskedRanges(body: string): { start: number; end: number; reason: Inert
 }
 
 /**
- * Closing keywords in `body` that name an issue and will not fire.
- *
- * Deduplicated by issue number: a body that names the same issue twice inside
- * backticks is one mistake, not two, and a message listing it twice reads as
- * two problems to fix.
- */
-/**
  * A closing keyword beside an issue number: `Fixes #12`, `closes: #12`.
  *
  * The one place the keyword list and its adjacency are decided, for a pull
@@ -181,6 +174,13 @@ function closingKeywordPattern(): RegExp {
   );
 }
 
+/**
+ * Closing keywords in `body` that name an issue and will not fire.
+ *
+ * Deduplicated by issue number: a body that names the same issue twice inside
+ * backticks is one mistake, not two, and a message listing it twice reads as
+ * two problems to fix.
+ */
 export function inertClosingReferences(body: string): InertClosingReference[] {
   if (!body) return [];
   const ranges = maskedRanges(body);
@@ -441,14 +441,6 @@ export function closingRequirementMessage(f: ClosingRequirementFailure, prNumber
   );
 }
 
-/**
- * The refusal text.
- *
- * It names the issue, the markup and the remedy, because
- * `.claude/rules/self-referential-tests.md` is explicit that a check without a
- * remedy is an obstacle. The remedy here is one character of punctuation, so
- * the message says exactly which.
- */
 /** A closing keyword in a commit message, which GitHub acts on wherever it sits. */
 export interface CommitClosingReference {
   readonly sha: string;
@@ -497,6 +489,10 @@ export function commitClosingMessage(refs: readonly CommitClosingReference[], pr
 }
 
 /**
+ * The refusal text. It names the issue, the markup and the remedy, because
+ * `.claude/rules/self-referential-tests.md` is explicit that a check without a
+ * remedy is an obstacle.
+ *
  * #3227: the refusal states the linked set it was judged against. It once said
  * "has no closingIssuesReferences" whatever the set held, and on PR #3223, which
  * linked #3222, that sentence sent two sessions after a registration race and a
