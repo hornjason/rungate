@@ -50,8 +50,8 @@ afterEach(() => {
 function fakeGh(keyringToken: string | null) {
   const bin = join(base, "bin");
   mkdirSync(bin, { recursive: true });
-  const body = keyringToken === null ? "exit 1" : `echo ${keyringToken}`;
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ "$1" = auth ] && [ "$2" = token ] && { ${body}; }\nexit 1\n`);
+  const body = keyringToken === null ? "exit 1" : `echo ${keyringToken}; exit 0`;
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nif [ "$1" = auth ] && [ "$2" = token ]; then ${body}; fi\nexit 1\n`);
   chmodSync(join(bin, "gh"), 0o755);
   return bin;
 }
