@@ -669,8 +669,12 @@ export function writeWorkflowState(sf: string, state: Record<string, unknown>): 
   } catch (err) {
     if (err instanceof ZodError) {
       const messages = err.issues.map(issue => {
-        if (issue.code === "invalid_enum_value") {
-          return `${issue.path.join(".")}: expected one of [${issue.options.join(", ")}], got "${issue.received}"`;
+        if (issue.code === "invalid_value") {
+          // zod 4 reports an enum miss as `invalid_value` and drops `received`;
+          // the offending value is read back from the state itself.
+          let received: unknown = state;
+          for (const key of issue.path) received = (received as Record<PropertyKey, unknown> | undefined)?.[key];
+          return `${issue.path.join(".")}: expected one of [${issue.values.join(", ")}], got ${JSON.stringify(received)}`;
         }
         return `${issue.path.join(".")}: ${issue.message}`;
       });

@@ -5,7 +5,7 @@
  * request, and leaves the decision to the sink.
  *
  * What it does NOT do, and the tests below say so: it writes no instruction
- * file and runs on no schedule, so CRC-A8 stays unticked.
+ * file and runs on no schedule; CRC-A8's tick is #3400's.
  *
  * What separates pass from fail: a pull request with no ledger comment is
  * counted apart from a fetch that failed (CL-2 vs CL-3), and one failed fetch
