@@ -1531,7 +1531,11 @@
         ".claude/rules/harness-managed.md",
         "test/intake-workflow.test.ts",
         "lib/scaffold/steps.ts",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "lib/scaffold/ai-review-step.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "test/sc-binding-split.test.ts"
       ],
       "issue": 3119
     }
