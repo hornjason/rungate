@@ -666,6 +666,21 @@ export const READY = "Ready";
 export const BACKLOG = "Backlog";
 export const MAY_OVERWRITE: readonly string[] = ["", BACKLOG, READY];
 
+/**
+ * Whether one planned status change may be written: the card's status is one
+ * this command may overwrite, nobody has claimed it, and a promotion to Ready
+ * is of a card from `--repo` (#3283). Exported so a test drives the filter
+ * itself, not the source text.
+ */
+export function mayWriteChange(
+  c: { item: { status: string; assignees: number; repository?: string | null }; to: string },
+  repo: { owner: string; name: string } | null,
+  ready: boolean,
+): boolean {
+  return MAY_OVERWRITE.includes(c.item.status) && c.item.assignees === 0 && (c.to !== READY || isOurs(c.item, repo, ready));
+}
+
+
 interface Item {
   itemId: string;
   number: number;
@@ -989,8 +1004,7 @@ export async function main(argv: string[]): Promise<number> {
   // from another repository (or one whose repository was not read) is never
   // promoted by number (#3283, ai-review rounds 4-5).
   const ours = (i: Item) => isOurs(i, repo, values.ready === true);
-  const mayWrite = (c: { item: Item; to: string }) =>
-    MAY_OVERWRITE.includes(c.item.status) && c.item.assignees === 0 && (c.to !== READY || ours(c.item));
+  const mayWrite = (c: { item: Item; to: string }) => mayWriteChange(c, repo, values.ready === true);
   const eligible = readyChanges.filter(mayWrite);
   const readySkipped = readyChanges.filter(c => !mayWrite(c));
 

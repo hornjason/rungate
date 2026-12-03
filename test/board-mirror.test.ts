@@ -64,6 +64,7 @@ import {
   REFUSAL_EXIT,
   main as boardMirrorMain,
   isOurs,
+  mayWriteChange,
   parseRepo,
   queueLabelRepairs,
   queueLabelRun,
@@ -1762,8 +1763,15 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     // Without --ready or --repo the guard stands down.
     expect(isOurs({ repository: "o/other" }, repo, false)).toBe(true);
     expect(isOurs({ repository: "o/other" }, null, true)).toBe(true);
-    // main routes both the promotion and the incumbent filter through it.
+    // The write filter itself: a foreign Backlog card is not promoted by number.
+    const card = (repository: string) => ({ item: { status: BACKLOG, assignees: 0, repository }, to: READY });
+    expect(mayWriteChange(card("hornjason/rungate"), repo, true)).toBe(true);
+    expect(mayWriteChange(card("o/other"), repo, true)).toBe(false);
+    expect(mayWriteChange({ ...card("o/other"), to: BACKLOG }, repo, true)).toBe(true);
+    expect(mayWriteChange({ item: { ...card("hornjason/rungate").item, assignees: 1 }, to: READY }, repo, true)).toBe(false);
+    // main routes both the promotion and the incumbent filter through them.
     const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
+    expect(src).toContain("mayWriteChange(c, repo, values.ready === true)");
     expect(src).toContain("isOurs(i, repo, values.ready === true)");
   });
 
