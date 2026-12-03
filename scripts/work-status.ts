@@ -111,6 +111,8 @@ const view = newStatusView();
 // it never reached UNMEASURED, so a coordinator never reads empty stdout as a
 // lane. Written synchronously: the process is about to exit.
 let jsonWritten = false;
+// A non-fatal event ran the handler below: the object says exit 1, so the gate's exit must too.
+let crashed = false;
 function ended(exit: number, reason: string): void {
   if (JSON_MODE && !jsonWritten) {
     jsonWritten = true;
@@ -121,8 +123,8 @@ for (const event of ["uncaughtException", "unhandledRejection"] as const) {
   process.on(event, e => {
     console.error(e);
     ended(1, `UNMEASURED: the run threw: ${e instanceof Error ? e.message : String(e)}`);
-    // The object is written and says exit 1: end the run so no later gate exit contradicts it.
-    process.exit(1);
+    crashed = true;
+    process.exitCode = 1;
   });
 }
 
@@ -1172,8 +1174,9 @@ const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 view.readyGate = refusal?.verdict ?? "OK";
 view.sections.ready = readySection(refusal);
 // The code the gate exits with, decided once: the object says it and the exits below use it (#3464).
-const gateExit =
-  refusal?.verdict === "REFUSE" ? EXIT_READY_SHORT : refusal?.verdict === "UNMEASURED" ? EXIT_READY_UNMEASURED : 0;
+const gateExit = crashed
+  ? 1
+  : refusal?.verdict === "REFUSE" ? EXIT_READY_SHORT : refusal?.verdict === "UNMEASURED" ? EXIT_READY_UNMEASURED : 0;
 view.run = { exit: gateExit, reason: refusal?.why ?? null };
 if (JSON_MODE && !jsonWritten) {
   jsonWritten = true;
