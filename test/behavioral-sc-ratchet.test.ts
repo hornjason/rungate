@@ -77,7 +77,8 @@ const SPECS = join(ROOT, "specs");
  */
 // 36: SC-2837 (#3475) is ticked by test/package-core-closure.test.ts, which binds it to refusal fixtures; its mutation check is the PR's, not a test's.
 // 37: SC-2835 (#3477) is ticked by test/package-worktrees.test.ts, which builds the package and runs both commands in a repository with no other rungate package; the case that deletes a reached file and watches claim-files stop is its mutation check.
-const BEHAVIORAL_TICKED_RATCHET = 37;
+// 38: SC-2836 (#3478) is ticked by test/package-review.test.ts, which builds the package and runs the three commands in a repository with no other rungate package; the case that deletes a reached file and watches ai-review-findings stop is its mutation check.
+const BEHAVIORAL_TICKED_RATCHET = 38;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];

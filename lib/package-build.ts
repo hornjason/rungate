@@ -67,7 +67,8 @@ const TRANSPILER = new Bun.Transpiler({ loader: "ts" });
  */
 export function readImports(source: string): { specifiers: string[]; unread: number } {
   const reported = TRANSPILER.scanImports(source.replace(/^#!.*/, ""));
-  const calls = (stripJsComments(source).match(/\b(?:import|require)\s*\(/g) ?? []).length;
+  // `typeof import("x")` is a type query: the transpiler erases it, so it loads nothing and needs no dependency.
+  const calls = (stripJsComments(source).replace(/\btypeof\s+import\s*\(/g, "").match(/\b(?:import|require)\s*\(/g) ?? []).length;
   const read = reported.filter(i => i.kind === "dynamic-import" || i.kind === "require-call").length;
   return { specifiers: reported.map(i => i.path), unread: Math.max(0, calls - read) };
 }

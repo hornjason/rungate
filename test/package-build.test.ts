@@ -116,6 +116,14 @@ describe("buildPackage", () => {
     expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/non-literal specifier/);
   });
 
+  test("a type query `typeof import(\"x\")` is not a dynamic import, but a require beside it is still read", () => {
+    const ok = miniRepo({ yBody: 'const { join } = require("path") as typeof import("path");\nexport const y = join("a", "b");\n' });
+    expect(buildPackage(ok, TABLE, "p", out()).files).toContain("lib/y.ts");
+    // The type query is what is excused, not the call: a non-literal require in the same file still refuses.
+    const bad = miniRepo({ yBody: 'const m = require(modulePath) as typeof import("path");\nexport const y = m;\n' });
+    expect(() => buildPackage(bad, TABLE, "p", out())).toThrow(/non-literal specifier/);
+  });
+
   test("a relative output directory builds, as an absolute one does", () => {
     const root = miniRepo();
     const abs = out();
