@@ -2,7 +2,7 @@
 doc-type: reference
 status: active
 owner: jason
-updated: 2026-10-22
+updated: 2026-12-03
 ---
 
 # REVIEW.md — what matters when you review this repository
@@ -47,6 +47,33 @@ nit — see the cap below.
 you start, exactly as this file is. So the conventions you read are the ones
 the branch is measured against, and a branch cannot legalise its own change
 by editing them in the same diff. Hold the code to what you read.
+
+## When the diff rewrites the line you would quote
+
+This is the one exception to "hold the code to what you read" above, and only
+for a descriptive line (first bullet). The restore hides the pull request's own
+rewrite of `CLAUDE.md` from the checkout, so the line on disk can be one this
+very diff replaces. Before you quote a `CLAUDE.md` line against code, open
+`ai-review-restored-diff.patch` (the workflow prompt says where it is) and look
+for that line. Calling a line "the base copy" without having looked blocked a
+correct update, with a remedy that reverts it.
+
+Sort the line first. A **descriptive** line states what the code is or does: a
+name, a unit, a value, a behaviour. A **prescriptive** line says what code must
+or must not do: "never", "must", "do not", "always".
+
+- **Descriptive, and the diff rewrites it to match the code it changes:** that
+  is not a convention break. Raise no convention-break finding on that line.
+  Judge the rewrite as you would any doc edit: a line that is still false after
+  it is a finding, and a defect in the code's behaviour is still a finding.
+- **Prescriptive, and the diff edits it so its own code passes:** hold the code
+  to the base copy and report it `high`, as above. Whatever the edit says, a
+  branch cannot approve itself. This wins over the first bullet when a line is
+  both, and a rule about security, secrets, a gate, a workflow or CI is
+  prescriptive however it is worded: it is never rewritten into compliance by
+  the change that needs the rewrite.
+- **The diff is absent, or its first line is `UNMEASURED`:** the base copy
+  stays in force, as before.
 
 ## On a bug fix, say what the cause was
 
