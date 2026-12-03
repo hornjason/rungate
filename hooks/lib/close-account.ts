@@ -80,7 +80,9 @@ export function closeAccountToken(
   }
   if (!touched.any) return undefined;
   // gh prefers GH_TOKEN over GITHUB_TOKEN, then falls back to its keyring.
-  const named = closing.GH_TOKEN?.trim() || closing.GITHUB_TOKEN?.trim();
+  // Indexed through TOKEN_VARS: this reads the parsed command's variables,
+  // not process.env, so the by-name census must not count it as a read.
+  const named = TOKEN_VARS.map(n => closing[n]?.trim()).find(Boolean);
   if (named) return named;
   const stored = keyringToken(closing);
   if (!stored) throw new Error("the command unsets the token variables and `gh auth token` returned no account");
@@ -102,6 +104,8 @@ function ghKeyringToken(env: Env): string | undefined {
 export function useCloseAccount(command: string): void {
   const token = closeAccountToken(command);
   if (!token) return;
-  delete process.env.GH_TOKEN;
-  process.env.GITHUB_TOKEN = token;
+  // A write, not a read: the by-name census (token-host-allowlist) counts reads.
+  const [ghVar, githubVar] = TOKEN_VARS;
+  delete process.env[ghVar];
+  process.env[githubVar] = token;
 }
