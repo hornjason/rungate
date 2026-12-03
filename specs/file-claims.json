@@ -1164,6 +1164,19 @@
       "issue": 3448
     },
     {
+      "owner": "w/3118-rg-w156",
+      "paths": [
+        "lib/bun-audit.ts",
+        "lib/intake-sources.ts",
+        "scripts/intake.ts",
+        "test/bun-audit.test.ts",
+        "test/intake-sources.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3118
+    },
+    {
       "owner": "w/3191-rg-w144",
       "paths": [
         "test/ai-review-credentialed-job.test.ts",
@@ -1237,6 +1250,14 @@
       "issue": 3204
     },
     {
+      "owner": "w/3471-rg-w159",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "test/worktree-census.test.ts"
+      ],
+      "issue": 3471
+    },
+    {
       "owner": "w/3449-rg-w162",
       "paths": [
         "lib/issue-filing-gate.ts",
@@ -1286,6 +1307,18 @@
       "issue": 3427
     },
     {
+      "owner": "w/2894-rg-w166",
+      "paths": [
+        "lib/scaffold/feature-map-step.ts",
+        "lib/scaffold/owned-files.ts",
+        "test/scaffold-feature-map.test.ts",
+        "lib/generators/agents-md.ts",
+        ".claude/rules/feature-map.md",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 2894
+    },
+    {
       "owner": "w/3361-rg-w153",
       "paths": [
         "evals/scaffold-workspace.sh",
@@ -1322,52 +1355,6 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
-    },
-    {
-      "owner": "w/2905-rg-w172",
-      "paths": [
-        "lib/issue-decomposition.ts",
-        "lib/issue-filing-gate.ts",
-        "lib/criterion-successor.ts",
-        "scripts/plan-issues.ts",
-        "test/adr-accepted-workflow.test.ts",
-        "test/issue-decomposition.test.ts",
-        "test/criterion-successor.test.ts"
-      ],
-      "issue": 2905
-    },
-    {
-      "owner": "w/3118-rg-w156",
-      "paths": [
-        "lib/bun-audit.ts",
-        "lib/intake-sources.ts",
-        "scripts/intake.ts",
-        "test/bun-audit.test.ts",
-        "test/intake-sources.test.ts",
-        "test/sc-binding-split.test.ts",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
-      ],
-      "issue": 3118
-    },
-    {
-      "owner": "w/3471-rg-w159",
-      "paths": [
-        "scripts/worktree-census.ts",
-        "test/worktree-census.test.ts"
-      ],
-      "issue": 3471
-    },
-    {
-      "owner": "w/2894-rg-w166",
-      "paths": [
-        "lib/scaffold/feature-map-step.ts",
-        "lib/scaffold/owned-files.ts",
-        "test/scaffold-feature-map.test.ts",
-        "lib/generators/agents-md.ts",
-        ".claude/rules/feature-map.md",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
-      ],
-      "issue": 2894
     },
     {
       "owner": "w/3408-rg-w154",
@@ -1412,6 +1399,28 @@
         "test/adoption-issues.test.ts"
       ],
       "issue": 3117
+    },
+    {
+      "owner": "w/2905-rg-w172",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "lib/issue-filing-gate.ts",
+        "lib/criterion-successor.ts",
+        "scripts/plan-issues.ts",
+        "test/adr-accepted-workflow.test.ts",
+        "test/issue-decomposition.test.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 2905
+    },
+    {
+      "owner": "w/2934-rg-w160",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-restored-diff.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2934
     }
   ]
 }
