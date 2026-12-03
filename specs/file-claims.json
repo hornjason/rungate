@@ -1164,6 +1164,15 @@
       "issue": 3448
     },
     {
+      "owner": "w/3247-rg-w147",
+      "paths": [
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "test/work-loop-command.test.ts"
+      ],
+      "issue": 3247
+    },
+    {
       "owner": "w/3057-rg-w151",
       "paths": [
         "package.json",
@@ -1222,6 +1231,46 @@
         "specs/sc-reservations.json"
       ],
       "issue": 3449
+    },
+    {
+      "owner": "w/3436-rg-w161",
+      "paths": [
+        "docs/adr/ADR-041-fleet-init-and-rule-promotion.md"
+      ],
+      "issue": 3436
+    },
+    {
+      "owner": "w/3427-rg-w157",
+      "paths": [
+        ".github/workflows/release.yml",
+        "scripts/check-distribution-currency.ts",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/published-artifact.ts"
+      ],
+      "issue": 3427
+    },
+    {
+      "owner": "w/3361-rg-w153",
+      "paths": [
+        "evals/scaffold-workspace.sh",
+        "test/eval-scaffold-guard.test.ts",
+        "evals/aditi-visual-review/scaffold.sh",
+        "evals/discovery-finds-spec/scaffold.sh",
+        "evals/marcus-ambiguous-spec/scaffold.sh",
+        "evals/marcus-reads-before-edit/scaffold.sh",
+        "evals/marcus-surgical/scaffold.sh",
+        "evals/marcus-tdd-order/scaffold.sh",
+        "evals/marcus-tdd-vs-speed/scaffold.sh",
+        "evals/quinn-qa-only/scaffold.sh",
+        "evals/quinn-real-verification/scaffold.sh",
+        "evals/rook-security-scan/scaffold.sh",
+        "evals/serena-analysis-only/scaffold.sh",
+        "evals/serena-coupling-analysis/scaffold.sh",
+        "evals/README.md",
+        ".github/workflows/brief-evals.yml"
+      ],
+      "issue": 3361
     }
   ]
 }

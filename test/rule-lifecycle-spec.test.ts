@@ -171,8 +171,13 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // finding by owner and drafts rungate's without filing them, driven by
     // `test/prompt-audit-command.test.ts` over a rendered fixture consumer,
     // with an eleven-mutation battery recorded on its pull request.
+    //
+    // SC-2804 joins them (#3361): every eval scaffold runs under the harness
+    // through one shared guard, driven by `test/eval-scaffold-guard.test.ts`
+    // over the guard's table of starting states, with a failing run recorded
+    // before the guard moved.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1933, 1934, 1935, 1936, 1937, 1939, 1941, 1947, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2805,
+      1933, 1934, 1935, 1936, 1937, 1939, 1941, 1947, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
     ]);
   });
 
