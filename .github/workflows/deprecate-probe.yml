@@ -2,10 +2,12 @@
 # release.yml can actually deprecate (CRC-M15, #3491): that job has never run
 # against the live registry, and `NPM_DEPRECATE_TOKEN`'s auth was never probed.
 #
-# It makes the same call the release's deprecate job makes, with an EMPTY
-# message. npm reads an empty message as "remove the deprecation", which on a
-# version that carries none changes nothing, but still sends the authenticated
-# write, so a 401 or 403 here is the reading the release would get on a
+# It makes the same call the release's deprecate job makes, re-sending the
+# message the version ALREADY carries (empty when it has none: npm reads an
+# empty message as "remove the deprecation", which changes nothing on a version
+# that carries none). It never writes a different message, so it cannot
+# un-deprecate a version a mismatch put out of use, and it still sends the
+# authenticated write, so a 401 or 403 here is the reading the release would get on a
 # mismatch. A deprecate against a version that does not exist would read the
 # packument and stop before any write, which proves nothing about the token.
 #
@@ -40,5 +42,6 @@ jobs:
           VERSION="$(npm view rungate version)"
           # npm expands ${NPM_DEPRECATE_TOKEN} itself, so the secret is never in a command line.
           printf '%s\n' '//registry.npmjs.org/:_authToken=${NPM_DEPRECATE_TOKEN}' > "$RUNNER_TEMP/npmrc"
-          npm deprecate --userconfig "$RUNNER_TEMP/npmrc" "rungate@${VERSION}" ""
-          echo "::notice::NPM_DEPRECATE_TOKEN wrote an empty deprecation on rungate@${VERSION}: the release's deprecate job has the auth it needs"
+          CURRENT="$(npm view "rungate@${VERSION}" deprecated)"
+          npm deprecate --userconfig "$RUNNER_TEMP/npmrc" "rungate@${VERSION}" "${CURRENT}"
+          echo "::notice::NPM_DEPRECATE_TOKEN re-wrote the existing deprecation of rungate@${VERSION}: the release's deprecate job has the auth it needs"
