@@ -279,7 +279,7 @@ export const AI_REVIEW_THREADS_REFUSAL = 1;
  * | `NOTHING_TO_POST` | 0 | no | the review located nothing to anchor |
  * | `UNMEASURED` | 0 | no | there was no reading to post FROM |
  * | `DEGRADED_NO_WRITE` | 0 | no | the token cannot write; see below |
- * | `BLOCKED_BY_PENDING_REVIEW` | 0 | no | the pull request is locked; see below |
+ * | `BLOCKED_BY_PENDING_REVIEW` | 0 | no | locked, and the clear found nothing it could delete; see below |
  * | `FAILED` | any | **yes** | the producer is broken |
  *
  * `UNMEASURED` is not a quieter `NOTHING_TO_POST`. A review that did not run
@@ -371,6 +371,48 @@ export function pendingReviewIds(reviews: readonly unknown[]): number[] {
   return ids;
 }
 
+/** The two calls a clear needs; the production client satisfies it structurally. */
+export interface AiReviewPendingReviewApi {
+  listReviews: (p: { owner: string; repo: string; pull_number: number; per_page: number; page: number }) => Promise<{ data: unknown[] }>;
+  deletePendingReview: (p: { owner: string; repo: string; pull_number: number; review_id: number }) => Promise<unknown>;
+}
+
+/**
+ * The clear itself (#3534): lists every page, deletes only what
+ * `pendingReviewIds` selects, counts each delete that succeeded. A delete that
+ * throws (a review that stopped being pending in a race answers 422) is
+ * skipped, not fatal, so `cleared` stays the true count.
+ */
+export async function clearPendingReviews(
+  api: AiReviewPendingReviewApi,
+  where: { owner: string; repo: string; pr: number },
+): Promise<{ cleared: number; message?: string }> {
+  const ids: number[] = [];
+  try {
+    for (let page = 1; ; page++) {
+      const { data } = await api.listReviews({ owner: where.owner, repo: where.repo, pull_number: where.pr, per_page: 100, page });
+      ids.push(...pendingReviewIds(data));
+      if (data.length < 100) break;
+    }
+  } catch (e) {
+    return { cleared: 0, message: `the reviews could not be listed: ${(e as Error).message}` };
+  }
+  if (ids.length === 0) {
+    return { cleared: 0, message: "no pending review is listed for this identity; if another identity holds the lock it cannot be cleared from here" };
+  }
+  let cleared = 0;
+  const failures: string[] = [];
+  for (const id of ids) {
+    try {
+      await api.deletePendingReview({ owner: where.owner, repo: where.repo, pull_number: where.pr, review_id: id });
+      cleared += 1;
+    } catch (e) {
+      failures.push(`review ${id}: ${(e as Error).message}`);
+    }
+  }
+  return { cleared, ...(failures.length === 0 ? {} : { message: failures.join("; ") }) };
+}
+
 /**
  * Deletes this identity's own pending reviews (#3534). `cleared` is how many
  * it deleted; `message` says why a clear that did not finish stopped.
@@ -412,7 +454,8 @@ const FORBIDDEN = 403;
  * GitHub allows one pending review per identity per pull request. When a
  * previous round left one open, every `createReviewComment` on that pull
  * request answers 422 with this condition — and the identity is the job's own
- * `github-actions[bot]`, so there is no UI anybody can clear it from.
+ * `github-actions[bot]`, so there is no UI anybody can clear it from; the job
+ * itself deletes it (`clearPendingReviews`, #3534) and retries once.
  *
  * Matched on the condition rather than on the serialised body: the message is
  * a JSON document the API is free to reformat, and a detector that a
@@ -597,7 +640,7 @@ export async function postReviewThreads(
       pending += 1;
       detail.push(
         `${where}: 422 — this pull request already holds a pending review by this identity, so no ` +
-          `comment can be added to it. That is a state of the pull request, not a finding this ` +
+          `comment can be added to it${clearTried ? " (a clear was tried this round and did not free it)" : clearPending === undefined ? " (no clear was offered)" : ""}. That is a state of the pull request, not a finding this ` +
           `producer got wrong; dropping to file level answers the same way.`,
       );
       continue;

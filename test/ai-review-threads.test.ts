@@ -18,6 +18,7 @@ import {
   AI_REVIEW_PR_IS_FORK_VAR,
   AI_REVIEW_THREADS_REFUSAL,
   aiReviewThreadsExitCode,
+  clearPendingReviews,
   pendingReviewIds,
   postReviewThreads,
   refusalFrom,
@@ -565,16 +566,41 @@ describe("postReviewThreads", () => {
       expect(clears).toBe(0);
     });
 
-    test("the script's clear deletes only what pendingReviewIds selects: same-round COMMENTED posts survive", async () => {
-      // The script is wired through this one selector; a clear that deleted
-      // every listed review would delete this round's posts (id 11).
-      const listed = [{ id: 11, state: "COMMENTED" }, { id: 12, state: "PENDING" }];
-      const deleted = pendingReviewIds(listed);
-      expect(deleted).toEqual([12]);
-      expect(deleted).not.toContain(11);
-      const src = readFileSync(join(import.meta.dir, "..", "scripts", "ai-review-threads.ts"), "utf8");
-      expect(src).toContain("ids.push(...pendingReviewIds(data))");
-      expect(src.match(/deletePendingReview\(/g)).toHaveLength(1);
+    test("clearPendingReviews pages to the end, deletes only PENDING ids, and survives a failed delete", async () => {
+      const page1 = Array.from({ length: 100 }, (_, i) => ({ id: 1000 + i, state: "COMMENTED" }));
+      const pages = [[...page1.slice(0, 99), { id: 7, state: "PENDING" }], [{ id: 8, state: "PENDING" }, { id: 9, state: "COMMENTED" }, { id: 10, state: "PENDING" }]];
+      const deleted: number[] = [];
+      const asked: number[] = [];
+      const api = {
+        listReviews: async (p: { page: number }) => {
+          asked.push(p.page);
+          return { data: pages[p.page - 1] ?? [] };
+        },
+        deletePendingReview: async (p: { review_id: number }) => {
+          if (p.review_id === 8) throw new Error("422 not pending any more");
+          deleted.push(p.review_id);
+          return {};
+        },
+      };
+      const r = await clearPendingReviews(api, { owner: "o", repo: "r", pr: 5 });
+      expect(asked).toEqual([1, 2]);
+      expect(deleted).toEqual([7, 10]); // never a COMMENTED id (this round's posts)
+      expect(r.cleared).toBe(2);
+      expect(r.message).toContain("review 8");
+    });
+
+    test("clearPendingReviews with nothing pending, or an unlistable PR, clears 0 and says why", async () => {
+      const none = await clearPendingReviews(
+        { listReviews: async () => ({ data: [{ id: 1, state: "COMMENTED" }] }), deletePendingReview: async () => { throw new Error("must not be called"); } },
+        { owner: "o", repo: "r", pr: 5 },
+      );
+      expect(none.cleared).toBe(0);
+      expect(none.message).toContain("another identity");
+      const broken = await clearPendingReviews(
+        { listReviews: async () => { throw new Error("403"); }, deletePendingReview: async () => ({}) },
+        { owner: "o", repo: "r", pr: 5 },
+      );
+      expect(broken).toEqual({ cleared: 0, message: "the reviews could not be listed: 403" });
     });
   });
 

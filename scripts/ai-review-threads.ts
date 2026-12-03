@@ -37,7 +37,7 @@ import {
   AI_REVIEW_PR_IS_FORK_VAR,
   aiReviewThreadsExitCode,
   postReviewThreads,
-  pendingReviewIds,
+  clearPendingReviews,
   prIsForkReading,
   refusalFrom,
   threadsDetailLines,
@@ -242,28 +242,8 @@ try {
 // author only, so what comes back is this job's own; `pendingReviewIds` keeps
 // the PENDING ones and nothing else, so this round's COMMENTED posts are safe.
 const clearPending: AiReviewPendingClearer = async () => {
-  try {
-    const ids: number[] = [];
-    for (let page = 1; ; page++) {
-      const { data } = await client.rest.pulls.listReviews({
-        owner: parsed.owner,
-        repo: parsed.repo,
-        pull_number: parsed.pr,
-        per_page: 100,
-        page,
-      });
-      ids.push(...pendingReviewIds(data));
-      if (data.length < 100) break;
-    }
-    let cleared = 0;
-    for (const id of ids) {
-      await client.rest.pulls.deletePendingReview({ owner: parsed.owner, repo: parsed.repo, pull_number: parsed.pr, review_id: id });
-      cleared += 1;
-    }
-    return { cleared, ...(ids.length === 0 ? { message: "none is listed for this identity" } : {}) };
-  } catch (e) {
-    return { cleared: 0, message: escapeAnnotation((e as Error).message) };
-  }
+  const r = await clearPendingReviews(client.rest.pulls, { owner: parsed.owner, repo: parsed.repo, pr: parsed.pr });
+  return r.message === undefined ? r : { ...r, message: escapeAnnotation(r.message) };
 };
 const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment, clearPending);
 for (const line of threadsDetailLines(result, COMMAND)) console.log(line);
