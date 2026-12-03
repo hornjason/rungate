@@ -26,11 +26,12 @@ import {
   RUN_PROOF_STREAK,
   RUN_PROOF_WINDOW_START,
   runProofRefusal,
+  runProofWriteRefusal,
   runProofText,
   windowBound,
   windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading";
-import { flipCheckboxes } from "../scripts/sync-sc-status";
+import { flipCheckboxes, withProofLine } from "../scripts/sync-sc-status";
 import { evidenceViolations } from "../lib/spec-evidence";
 
 const A1 = "CRC-A1";
@@ -541,6 +542,16 @@ describe("the run proof recorder (ADR-046)", () => {
     const r = readPrePrEvidence(prs, "CRC-A2", CMD, { since: START, limit: 200 });
     expect(r.streak).toBe(3);
     expect(runProofRefusal(r, window({ streak: 3 }))).toBeNull();
+  });
+
+  test("a criterion whose block already holds a proof or a waiver is refused, not ticked with the proof unwritten", () => {
+    const bare = "- [ ] CRC-A1: text\n";
+    expect(runProofWriteRefusal(bare, "CRC-A1", "run 2026-12-10 x", withProofLine)).toBeNull();
+    for (const held of ["proved-by: run 2026-12-01 old", "waived-by: jason"]) {
+      const spec = `- [ ] CRC-A1: text\n      ${held}\n`;
+      expect(runProofWriteRefusal(spec, "CRC-A1", "run 2026-12-10 x", withProofLine)).toContain("already carries");
+    }
+    expect(runProofWriteRefusal("- [x] CRC-A1: text\n", "CRC-A1", "p", withProofLine)).toContain("not an unticked criterion");
   });
 
   test("the proof text is `run <date> <command>` and its command names both ends and the page size", () => {

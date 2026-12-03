@@ -398,3 +398,24 @@ export function runProofText(
     `--since ${taken.since} --until ${taken.until} --limit ${taken.limit}`
   );
 }
+
+/**
+ * Whether ticking `id` would also write the run proof. flipCheckboxes counts a
+ * tick, not a proof line: a block that already carries a proved-by or a waiver
+ * is ticked and keeps its old line, so the recorder would report a proof the
+ * spec does not hold. `writer` is sync-sc-status's `withProofLine`, passed in
+ * so lib/ imports nothing from scripts/. Null when the proof would be written.
+ */
+export function runProofWriteRefusal(
+  spec: string,
+  id: string,
+  proof: string,
+  writer: (content: string, id: string, proof: string) => { wrote: boolean },
+): string | null {
+  const unticked = `- [ ] ${id}:`;
+  if (!spec.includes(unticked)) return `${id} is not an unticked criterion of the spec`;
+  const ticked = spec.replace(unticked, `- [x] ${id}:`);
+  return writer(ticked, id, proof).wrote
+    ? null
+    : `${id}'s block already carries a proved-by or waiver line, so a run proof would not be written; remove it first, or tick it by hand`;
+}

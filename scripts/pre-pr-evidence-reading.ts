@@ -54,12 +54,13 @@ import {
   RUN_PROOF_WINDOW_START,
   runProofRefusal,
   runProofText,
+  runProofWriteRefusal,
   windowBound,
   windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading.ts";
 import { localCalendarDay } from "../lib/local-calendar-day.ts";
 import { testCommandDecision } from "../lib/test-command.ts";
-import { flipCheckboxes } from "./sync-sc-status.ts";
+import { flipCheckboxes, withProofLine } from "./sync-sc-status.ts";
 
 /** The spec whose criteria this records a run proof for (ADR-046). */
 const RUN_PROOF_SPEC = "CODE-REVIEW-CONVERGENCE-SPEC.md";
@@ -259,6 +260,9 @@ if (args.record) {
     until: reading.rows[reading.rows.length - 1]!.mergedAt,
     limit: page.limit,
   });
+  const specText = readFileSync(join(args.project, "specs", RUN_PROOF_SPEC), "utf8");
+  const unwritable = runProofWriteRefusal(specText, args.criterion, proof, withProofLine);
+  if (unwritable !== null) refuse(`not recorded: ${unwritable}`);
   const ticked = flipCheckboxes(RUN_PROOF_SPEC, [args.criterion], join(args.project, "specs"), false, new Map([[args.criterion, proof]]));
   if (ticked === 0) refuse(`not recorded: ${args.criterion} is not an unticked criterion of specs/${RUN_PROOF_SPEC}`);
   process.stdout.write(`recorded ${args.criterion}: proved-by: ${proof}\n`);
