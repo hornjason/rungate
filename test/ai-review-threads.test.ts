@@ -378,6 +378,7 @@ describe("postReviewThreads", () => {
     expect(last.line).toBeNull();
     expect(last.body).toContain("off-by-one");
     expect(last.body).toContain("src/a.ts:12");
+    expect(last.body).toContain(REPLY_CONVENTION);
   });
 
   test("#3078 conversation fallback: with no other file taking it, the conversation is still the last resort", async () => {
@@ -387,6 +388,7 @@ describe("postReviewThreads", () => {
     expect(r.outcome).toBe("POSTED");
     expect(r.pullComments).toBe(1);
     expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain(REPLY_CONVENTION);
   });
 
   test("#2338: with no pull-request commenter the old behaviour holds: FAILED", async () => {

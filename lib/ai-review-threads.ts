@@ -622,7 +622,8 @@ export async function postReviewThreads(
       // read by nothing. The thread says whose finding it is and why it is here.
       const relocatedBody =
         `**\`${where}\` is not in this pull request's diff, so ${fresh.length === 1 ? "this finding" : `these ${fresh.length} findings`} is placed here instead.**\n\n` +
-        fresh.join(THREAD_SECTION_RULE);
+        fresh.join(THREAD_SECTION_RULE) +
+        `\n\n${REPLY_CONVENTION}`;
       let relocatedTo: string | null = null;
       for (const path of otherFiles(request.path)) {
         const tried = await post({ path, line: null, body: relocatedBody });
@@ -651,7 +652,8 @@ export async function postReviewThreads(
         `**\`${where}\` is not in this pull request's diff, so ${fresh.length === 1 ? "this finding" : `these ${fresh.length} findings`} could not go on it.** ` +
           `GitHub refused it ${request.line === null ? "at the file" : "at the line and at the file"}. ` +
           `The branch may be behind its base; rebasing usually puts the file back in the diff.\n\n` +
-          fresh.join(THREAD_SECTION_RULE),
+          fresh.join(THREAD_SECTION_RULE) +
+          `\n\n${REPLY_CONVENTION}`,
       );
       if (viaConversation.ok) {
         // Within the round too: a second finding with this key is the same finding (review of #2358).
