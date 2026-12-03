@@ -659,7 +659,7 @@ export function amendedFiles(root: string, planPath: string, wasPath: string | u
     return { kind: "unmeasured", why: (e as Error).message };
   }
   const placement = adrPlacement(before, after);
-  if (placement.kind === "unmeasured") return { kind: "unmeasured", why: placement.why };
+  if (placement.kind === "unmeasured") return { kind: "unmeasured", why: placement.why ?? "its status could not be read" };
   return { kind: "known", outcomes: new Set((placement.amended ?? []).map(r => r.outcome)) };
 }
 
