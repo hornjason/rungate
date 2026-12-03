@@ -12,7 +12,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
-import { dirname, join } from "path";
+import { dirname, join, relative } from "path";
 import {
   bareSpecifiers,
   buildPackage,
@@ -76,6 +76,10 @@ describe("bareSpecifiers", () => {
     expect(bareSpecifiers("const { z } = await import(`zod`);")).toEqual(["zod"]);
   });
 
+  test("reads a side-effect import that follows other code on its line, and skips a type-only one", () => {
+    expect(bareSpecifiers('foo();import"side";import type { T } from "tyonly";')).toEqual(["side"]);
+  });
+
   test("reads an import written without whitespace", () => {
     expect(bareSpecifiers('import{parse}from"yaml";')).toEqual(["yaml"]);
   });
@@ -105,6 +109,18 @@ describe("buildPackage", () => {
   test("a non-literal dynamic import is a refusal, since its dependency cannot be declared", () => {
     const root = miniRepo({ yBody: 'const m = await import(modulePath);\nexport const y = m;\n' });
     expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/non-literal specifier/);
+  });
+
+  test("a specifier built from a literal and a variable is a refusal", () => {
+    const root = miniRepo({ yBody: 'const m = await import("zod" + sub);\nexport const y = m;\n' });
+    expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/non-literal specifier/);
+  });
+
+  test("a relative output directory builds, as an absolute one does", () => {
+    const root = miniRepo();
+    const abs = out();
+    const rel = relative(process.cwd(), abs);
+    expect(buildPackage(root, TABLE, "p", rel).files.length).toBeGreaterThan(0);
   });
 
   test("an interpolated template-literal import is a refusal too", () => {

@@ -57,13 +57,25 @@ const BUILTINS = new Set(builtinModules);
 /** The package a bare specifier belongs to: `@scope/name` or `name`, subpath dropped. */
 const packageOfSpecifier = (spec: string): string => (spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]);
 
+const TRANSPILER = new Bun.Transpiler({ loader: "ts" });
+
+/**
+ * What a source file imports, read by Bun's parser rather than a list of
+ * spellings. `unread` counts import( and require( calls the parser did not
+ * report: a specifier that is not a plain literal, which the build cannot
+ * declare a dependency for and so refuses.
+ */
+export function readImports(source: string): { specifiers: string[]; unread: number } {
+  const reported = TRANSPILER.scanImports(source.replace(/^#!.*/, ""));
+  const calls = (stripJsComments(source).match(/\b(?:import|require)\s*\(/g) ?? []).length;
+  const read = reported.filter(i => i.kind === "dynamic-import" || i.kind === "require-call").length;
+  return { specifiers: reported.map(i => i.path), unread: Math.max(0, calls - read) };
+}
+
 /** Every non-relative module specifier a source file imports. */
 export function bareSpecifiers(source: string): string[] {
   const out = new Set<string>();
-  // Comments out: prose such as "import ... nothing" is not an import.
-  const re = /(?:\bfrom\s*|^\s*import\s*)(["'])([^"'\n]+)\1|(?:\bimport|\brequire)\s*\(\s*(["'`])([^"'`\n$]+)\3/gm;
-  for (const m of stripJsComments(source).matchAll(re)) {
-    const spec = m[2] ?? m[4];
+  for (const spec of readImports(source).specifiers) {
     if (spec.startsWith(".") || spec.startsWith("/")) continue;
     if (spec.startsWith("node:") || spec.startsWith("bun:") || BUILTINS.has(spec.split("/")[0]) || spec === "bun") continue;
     out.add(packageOfSpecifier(spec));
@@ -80,7 +92,7 @@ export function neededDependencies(root: string, files: Iterable<string>): Recor
     if (!SOURCE.test(file) || !existsSync(join(root, file))) continue;
     const text = readFileSync(join(root, file), "utf-8");
     // A specifier the build cannot read is a dependency it cannot declare: refuse, never ship a package that fails at run time.
-    if (/\b(?:import|require)\s*\(\s*(?!["'`])[^\s)]|\b(?:import|require)\s*\(\s*`[^`]*\$\{/.test(stripJsComments(text))) {
+    if (readImports(text).unread > 0) {
       unknown.push(`${file} has an import() or require() with a non-literal specifier, which the build cannot read`);
     }
     for (const spec of bareSpecifiers(text)) {
@@ -140,6 +152,8 @@ export function manifestFor(
 }
 
 function listFiles(dir: string, base = dir): string[] {
+  // join() normalises `./x`, so the slice below needs the same normalised base.
+  base = join(base);
   return readdirSync(dir, { withFileTypes: true }).flatMap(e =>
     e.isDirectory() ? listFiles(join(dir, e.name), base) : [join(dir, e.name).slice(base.length + 1)],
   );
