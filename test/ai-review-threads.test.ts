@@ -301,6 +301,80 @@ describe("postReviewThreads", () => {
     expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
   });
 
+  // #3078, CRC-B8: a finding the round could not put in a review thread is
+  // posted where the answered reading sees it, or refused with a name.
+  const PENDING = { ok: false, status: 422, message: "user_id can only have one pending review per pull request" } as const;
+
+  test("#3078 pending lock: the job clears its own pending review and the finding posts as a thread", async () => {
+    let locked = true;
+    const { sent, post } = recorder(() => (locked ? PENDING : { ok: true }));
+    const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, async () => {
+      locked = false;
+      return { ok: true, cleared: 1 };
+    });
+    expect(r.outcome).toBe("POSTED");
+    expect(r.posted).toBe(1);
+    expect(sent).toEqual([{ path: "src/a.ts", line: 12 }, { path: "src/a.ts", line: 12 }]);
+    expect(r.detail.join("\n")).toContain("deleted 1");
+  });
+
+  test("#3078 pending lock: a lock that cannot be cleared refuses the round, naming why", async () => {
+    const { post } = recorder(() => PENDING);
+    const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, async () => ({
+      ok: false,
+      message: "Resource not accessible by integration",
+    }));
+    expect(r.outcome).toBe("FAILED");
+    expect(aiReviewThreadsExitCode(r)).toBe(AI_REVIEW_THREADS_REFUSAL);
+    expect(r.detail.join("\n")).toContain("Resource not accessible by integration");
+    expect(r.detail.join("\n")).toContain("held to no answer");
+  });
+
+  test("#3078 pending lock: cleared once, a lock that comes back is named and refused, not cleared again", async () => {
+    let clears = 0;
+    const { post } = recorder(() => PENDING);
+    const r = await postReviewThreads(
+      reading([finding, { ...finding, file: "src/b.ts" }]), post, undefined, undefined, undefined,
+      async () => (clears += 1, { ok: true, cleared: 1 }),
+    );
+    expect(clears).toBe(1);
+    expect(r.outcome).toBe("FAILED");
+  });
+
+  test("#3078 fork token: stays non-refusing and declares the findings are not held to an answer", async () => {
+    const { post } = recorder(() => ({ ok: false, status: 403, message: "Resource not accessible" }));
+    const r = await postReviewThreads(reading([finding]), post, undefined, true);
+    expect(r.outcome).toBe("DEGRADED_NO_WRITE");
+    expect(aiReviewThreadsExitCode(r)).toBe(0);
+    expect(r.detail.join("\n")).toContain("not held to an answer (CRC-B8 residual: fork)");
+  });
+
+  test("#3078 conversation fallback: a refused path is placed as a file-level thread on another changed file", async () => {
+    const reqs: { path: string; line: number | null; body: string }[] = [];
+    const post: AiReviewThreadPoster = async req => {
+      reqs.push({ path: req.path, line: req.line, body: req.body });
+      return req.path === "src/a.ts" ? refused() : { ok: true };
+    };
+    const { bodies, comment } = pullCommenter();
+    const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post, undefined, undefined, comment);
+    expect(r.outcome).toBe("POSTED");
+    expect(bodies).toEqual([]);
+    const last = reqs[reqs.length - 1]!;
+    expect(last.path).toBe("src/other.ts");
+    expect(last.line).toBeNull();
+    expect(last.body).toContain("off-by-one");
+    expect(last.body).toContain("src/a.ts:12");
+  });
+
+  test("#3078 conversation fallback: with no other file taking it, the conversation is still the last resort", async () => {
+    const { post } = recorder(refused);
+    const { bodies, comment } = pullCommenter();
+    const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post, undefined, undefined, comment);
+    expect(r.outcome).toBe("POSTED");
+    expect(r.pullComments).toBe(1);
+    expect(bodies).toHaveLength(1);
+  });
+
   test("#2338: with no pull-request commenter the old behaviour holds: FAILED", async () => {
     const { post } = recorder(refused);
     const r = await postReviewThreads(reading([finding]), post);

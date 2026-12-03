@@ -85,6 +85,10 @@ export interface GitHubClient {
         line?: number;
         subject_type?: "line" | "file";
       }) => Promise<{ data: any }>;
+      /** The reviews on a pull request. A PENDING one is visible only to its author (#3078). */
+      listReviews: (params: { owner: string; repo: string; pull_number: number; per_page?: number }) => Promise<{ data: any[] }>;
+      /** Deletes the caller's own pending review, which is what clears the one-pending-review lock (#3078). */
+      deletePendingReview: (params: { owner: string; repo: string; pull_number: number; review_id: number }) => Promise<{ data: any }>;
     };
     repos: {
       /** Repository metadata. `owner.type` and `default_branch` are what PROTECT-1 reads (#909). */
