@@ -13,7 +13,8 @@
  * package name from the message; forward a package nobody has published.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "fs";
+import { spawnSync } from "child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
@@ -21,6 +22,7 @@ import { forwardCommand, forwardTarget, SPLIT_OUT_PACKAGES, spawnRunner } from "
 import { readBoundaryTable } from "../lib/package-boundaries";
 
 const ROOT = join(import.meta.dir, "..");
+const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
 const TABLE = readBoundaryTable(ROOT);
 const SPLIT = { worktrees: "rungate-worktrees" };
 
@@ -125,5 +127,49 @@ describe("SC-2834: a split-out package's command runs from that package at the s
     expect(CLI_COMMANDS.scaffold.script).toContain("scaffold-project");
     expect(forwardTarget("scaffold", TABLE, SPLIT)).toBeNull();
     expect(forwardTarget("board-id", TABLE, { board: "rungate-board" })).toBe("rungate-board");
+  });
+});
+
+describe("SC-2834: bin/rungate.ts forwards a command a split-out package owns", () => {
+  // Nothing is published yet, so the shipped registry forwards nothing. This
+  // runs the real bin from a copy of the package whose registry names
+  // `worktrees`, from an empty directory, against a registry that refuses
+  // connections: the bin must exit non-zero naming the package at the version
+  // in package.json, and must not run the script it still has.
+  test("SC-2834: from an empty directory it exits non-zero naming the package at its own version", () => {
+    const pkgCopy = mkdtempSync(join(tmpdir(), "bin-forward-pkg-"));
+    const empty = mkdtempSync(join(tmpdir(), "bin-forward-cwd-"));
+    try {
+      for (const d of ["bin", "lib", "config"]) cpSync(join(ROOT, d), join(pkgCopy, d), { recursive: true });
+      // One stub dependency, installed, so the install check passes and the
+      // local script WOULD run if the bin did not forward.
+      writeFileSync(
+        join(pkgCopy, "package.json"),
+        JSON.stringify({ ...PKG, dependencies: { stub: "1.0.0" }, devDependencies: {} }),
+      );
+      mkdirSync(join(pkgCopy, "node_modules", "stub"), { recursive: true });
+      writeFileSync(join(pkgCopy, "node_modules", "stub", "package.json"), '{"name":"stub","version":"1.0.0","main":"index.js"}');
+      writeFileSync(join(pkgCopy, "node_modules", "stub", "index.js"), "module.exports = {};\n");
+      // A local script that says it ran, so "the bin forwarded" and "the bin
+      // reported a fetch failure and then ran the local script anyway" differ.
+      mkdirSync(join(pkgCopy, "scripts"));
+      writeFileSync(join(pkgCopy, "scripts", "claim-files.ts"), 'console.log("LOCAL SCRIPT RAN");\n');
+      const dispatch = join(pkgCopy, "lib", "package-dispatch.ts");
+      const src = readFileSync(dispatch, "utf-8");
+      const marker = "export const SPLIT_OUT_PACKAGES: Record<string, string> = {};";
+      expect(src).toContain(marker);
+      writeFileSync(dispatch, src.replace(marker, 'export const SPLIT_OUT_PACKAGES: Record<string, string> = { worktrees: "rungate-worktrees" };'));
+      const r = spawnSync(process.execPath, [join(pkgCopy, "bin", "rungate.ts"), "claim-files", "--list"], {
+        cwd: empty,
+        encoding: "utf-8",
+        env: { ...process.env, BUN_CONFIG_REGISTRY: "http://127.0.0.1:9/" },
+      });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(`rungate-worktrees@${PKG.version}`);
+      expect(r.stdout).not.toContain("LOCAL SCRIPT RAN");
+    } finally {
+      rmSync(pkgCopy, { recursive: true, force: true });
+      rmSync(empty, { recursive: true, force: true });
+    }
   });
 });
