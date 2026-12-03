@@ -722,7 +722,11 @@ const UNCLAIMED_RATCHET = 150;
 // ships a rule that states the feature-map adapter contract, a reading of what
 // a generated rules file says that no registered pattern expresses; the
 // describe in test/scaffold-feature-map.test.ts names it (2026-12-03).
-const CLAIMED_UNBINDABLE = 253;
+// 254: SC-2826 (#3550) ticked by `sync-sc-status --only SC-2826` — the generated
+// intake workflow's weekly read, a reading of what the emitted YAML grants each
+// job and what its scripts do over injected answers; no registered pattern
+// expresses it; test/intake-workflow.test.ts names it (2026-12-03).
+const CLAIMED_UNBINDABLE = 254;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
