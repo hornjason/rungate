@@ -520,7 +520,9 @@ describe("SC-2822: with no plan written, the goal comes from SUCCESS.md and the 
 
   test("the report prints the goal through goalReading, with SUCCESS.md read from the project root", () => {
     const script = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
-    expect(script).toMatch(/goalLines\(goalReading\(planSource, "project-state\.json", readSuccessDoc\(ROOT\)\)\)/);
+    // #3188: read once into `goalRead`, which both the text and `--json` render from.
+    expect(script).toMatch(/goalRead = goalReading\(planSource, "project-state\.json", readSuccessDoc\(ROOT\)\)/);
+    expect(script).toMatch(/goalLines\(goalRead\)/);
   });
 });
 
@@ -1001,7 +1003,9 @@ describe("#1842: the report offers one startable list and it is Ready", () => {
   });
 
   test("an empty Ready lane says so instead of printing nothing", () => {
-    expect(code).toContain("NOTHING IS READY");
+    // #3188: the line moved with the Ready renderer into the shared view module.
+    expect(readFileSync(join(ROOT, "lib/work-status.ts"), "utf-8")).toContain("NOTHING IS READY");
+    expect(code).toContain("readyViewLines(view)");
   });
 });
 

@@ -1424,8 +1424,9 @@ moves both numbers together, which is the same argument that produced
 - [x] SC-2815: rungate feature-map renders one self-contained page, an overview of sources, features and consumers where each node opens a drill-down card, and refuses to render a card whose derived count disagrees with the rows it lists
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/feature-map.test.ts "SC-2815: one self-contained page, an overview and a card per node, and no card whose count disagrees with its rows"
-- [ ] SC-2816: The generated conformity test refuses a stale feature manifest, and reports every page, route and source file that no feature declares or marks shared
+- [x] SC-2816: The generated conformity test refuses a stale feature manifest, and reports every page, route and source file that no feature declares or marks shared
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/feature-manifest-conformity.test.ts "SC-2816: the feature manifest is held to what its adapter writes now, and to the tree"
 - [ ] SC-2817: The scaffold ships the feature-map command and a rule that states the adapter contract
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [x] SC-2818: Rungate reports what is typed by hand: quoted lists that name registered features, documents nothing generates or checks, and hand-typed totals that disagree with the registry
@@ -1436,8 +1437,9 @@ moves both numbers together, which is the same argument that produced
 - [x] SC-2824: In a consumer, a pull request that changes the rungate pin runs `rungate scaffold --fix` at the new version and pushes the result to its branch with the token the consumer stores, so the bump and its generated files merge together; a run with no token warns UNMEASURED and pushes nothing (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rungate-upgrade-workflow.test.ts "SC-2824: the scaffold writes rungate-upgrade.yml only where package.json pins rungate"
-- [ ] SC-2825: `rungate intake --source model-pins` lists every AI model id the tree pins, with each site, and says from each provider's own model list, read on the path the repository calls (Vertex for Gemini, Vertex or the Anthropic API for Claude), whether each id is still listed, is deprecated, or has a newer model of the same family; a provider whose credential the run lacks reads UNMEASURED for that provider only, never clean (ADR-031)
+- [x] SC-2825: `rungate intake --source model-pins` lists every AI model id the tree pins, with each site, and says from each provider's own model list, read on the path the repository calls (Vertex for Gemini, Vertex or the Anthropic API for Claude), whether each id is still listed, is deprecated, or has a newer model of the same family; a provider whose credential the run lacks reads UNMEASURED for that provider only, never clean (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/model-pins.test.ts "SC-2825: model ids are found in the tree, each with its sites"
 - [ ] SC-2826: The generated intake workflow runs a weekly dependency read that takes the `model-pins` and `bun-audit` readings and the release notes of the updates merged since its last run and of the majors waiting for approval, hands the reader's candidates to `rungate adoption-issues`, posts the week's reading as one comment on the Dependency Dashboard, and never fails the run on what it finds (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-2829: `rungate adoption-issues` files at most three issues a run from a reader's candidates, none whose title an open issue already has, and each filed issue names the release note, the files the adoption would change and the criterion question (ADR-031)
