@@ -811,6 +811,43 @@ export function decomposedBody(
   ].join("\n");
 }
 
+/**
+ * #3488: `body` with its "Files this will change" list replaced by `files`,
+ * or `null` when the body has no such section outside a fenced block (the
+ * caller names that, it never writes a guess). The section runs from the
+ * heading to the next heading, so a prose note inside it goes with the old
+ * list; every other section is untouched. Import-free like the rest of this
+ * module: a test copies it into a scratch directory.
+ */
+export function rewriteFilesSection(body: string, files: readonly string[]): string | null {
+  const crlf = body.includes("\r\n");
+  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  let fence: string | null = null;
+  let start = -1;
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence !== null) {
+      if (m !== null && m[1]![0] === fence[0] && m[1]!.length >= fence.length) fence = null;
+      continue;
+    }
+    if (m !== null) {
+      fence = m[1]!;
+      continue;
+    }
+    if (start < 0) {
+      if (line.trim() === "## Files this will change") start = i;
+    } else if (/^#{1,6}\s+\S/.test(line)) {
+      end = i;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  const next = [...lines.slice(0, start + 1), "", ...files.map(f => `- \`${f}\``), "", ...lines.slice(end)].join("\n");
+  return crlf ? next.replace(/\n/g, "\r\n") : next;
+}
+
 /** Every status an ADR may declare (#2955). */
 export const ADR_STATUSES = ["proposed", "accepted", "superseded", "deprecated", "rejected"] as const;
 export type AdrStatusName = (typeof ADR_STATUSES)[number];

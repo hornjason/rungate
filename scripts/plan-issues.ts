@@ -49,8 +49,12 @@ import {
   adrPlacement,
   parseDecompositionPlan,
   planDecomposition,
+  readPlannedIssue,
+  rewriteFilesSection,
+  sameFileSet,
 } from "../lib/issue-decomposition";
 import type { DecompositionRow, LiveTracker } from "../lib/issue-decomposition";
+import { declaredFiles } from "../lib/issue-file-overlap";
 import { readQueueLabel } from "../lib/config-readers";
 import { boardProjectFor, liveBoardMembership, putOnBoard, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
@@ -280,6 +284,15 @@ export interface DecomposeGitHub {
    * the map; any other failed read throws, and the run refuses UNMEASURED.
    */
   issueStates: (repo: string, numbers: readonly number[]) => Promise<Map<number, "open" | "closed">>;
+  /**
+   * #3488: the body of one open issue, or null when it has none. Optional so a
+   * stub that predates it still types; the live tracker implements both, and a
+   * test binds that. Without it the Files list of an issue a row already has
+   * is not compared.
+   */
+  issueBody?: (repo: string, issue: number) => Promise<string | null>;
+  /** #3488: replace one issue's body. Only ever given a body `rewriteFilesSection` produced. */
+  setBody?: (repo: string, issue: number, body: string) => Promise<void>;
 }
 
 function issueTitles(repo: string, state: "open" | "closed"): Map<string, number> {
@@ -411,6 +424,19 @@ const LIVE_DECOMPOSE: DecomposeGitHub = {
       out.set(n, state === "closed" ? "closed" : "open");
     }
     return out;
+  },
+  issueBody: async (repo, issue) => {
+    const raw = gh([
+      // single resource: one issue by its number, not a list — there is no second page.
+      "api",
+      `repos/${repo}/issues/${issue}`,
+      "--jq",
+      ".body | @json",
+    ]);
+    return JSON.parse(raw.trim()) as string | null;
+  },
+  setBody: async (repo, issue, body) => {
+    gh(["issue", "edit", String(issue), "--repo", repo, "--body-file", "-"], body);
   },
   addBlockedBy: async (repo, blocked, blocker) => {
     // REST, not `issue edit --add-blocked-by`, which an older runner's gh lacks (#2345).
@@ -577,6 +603,60 @@ export function plannedParse(rows: readonly DecompositionRow[], planLabel: strin
   };
 }
 
+/** #3488: what the Files pass did for one open issue whose row has a different list. */
+export type FilesRewrite =
+  | { issue: number; kind: "rewritten" | "would-rewrite"; was: string[]; now: string[] }
+  | { issue: number; kind: "not-rewritten"; why: string };
+
+/**
+ * For each row whose issue is open, compare the issue's "Files this will
+ * change" with the row's, as sets and through `declaredFiles` on both sides
+ * (the reader `files-drift` uses, so a path it cannot read is not a
+ * difference). A difference is written when the body is one `decompose` filed
+ * and has a Files section, and named when it is not: a hand-written issue's
+ * list is its author's. A read or write that fails is a failure, never a
+ * quiet skip. Without `issueBody` (a stub) nothing is compared.
+ */
+async function alignFiles(
+  actions: readonly { kind: string; row: DecompositionRow; number?: number }[],
+  repo: string,
+  write: boolean,
+  api: DecomposeGitHub,
+): Promise<{ entries: FilesRewrite[]; failed: string[] }> {
+  const entries: FilesRewrite[] = [];
+  const failed: string[] = [];
+  if (api.issueBody === undefined) return { entries, failed };
+  for (const a of actions) {
+    if (a.kind !== "exists" || a.number === undefined) continue;
+    const issue = a.number;
+    try {
+      const body = (await api.issueBody(repo, issue)) ?? "";
+      const asList = (files: readonly string[]) => declaredFiles(`## Files this will change\n\n${files.map(f => `- \`${f}\``).join("\n")}\n`);
+      const now = asList(a.row.files);
+      const was = declaredFiles(body);
+      if (sameFileSet(was, now)) continue;
+      const planned = readPlannedIssue(body);
+      if (planned.kind !== "planned") {
+        entries.push({ issue, kind: "not-rewritten", why: "its body is not one `decompose` filed, so its file list is its author's" });
+        continue;
+      }
+      const next = rewriteFilesSection(body, a.row.files);
+      if (next === null) {
+        entries.push({ issue, kind: "not-rewritten", why: 'its body has no "Files this will change" section to rewrite' });
+        continue;
+      }
+      if (write) {
+        if (api.setBody === undefined) throw new Error("this tracker cannot write an issue body");
+        await api.setBody(repo, issue, next);
+      }
+      entries.push({ issue, kind: write ? "rewritten" : "would-rewrite", was, now });
+    } catch (e) {
+      failed.push(`files #${issue}: ${(e as Error).message}`);
+    }
+  }
+  return { entries, failed };
+}
+
 async function decompose(
   planPath: string,
   /**
@@ -716,6 +796,12 @@ async function decompose(
     for (const f of membership.failed) failed.push(`board: #${f.number} is NOT on the board — ${f.why}`);
   }
 
+  // #3488: an issue a row already has keeps the list it was filed with, so an
+  // amendment to the row's Files cell reached nobody. Brought in line here,
+  // or named.
+  const filesPass = await alignFiles(planned.actions, repo, write, api);
+  failed.push(...filesPass.failed);
+
   const edges: string[] = [];
   /**
    * Edges already on the tracker, read once per blocked issue.
@@ -777,6 +863,7 @@ async function decompose(
           created,
           edges,
           alreadyWired,
+          filesRewritten: filesPass.entries,
           failed,
           planned: parse,
         },
@@ -792,11 +879,20 @@ async function decompose(
     else if (a.kind === "closed") console.log(`  closed  #${a.number}  ${a.row.outcome}`);
     else console.log(`  create  ${a.row.criterion.padEnd(8)}  ${a.title}`);
   }
+  for (const f of filesPass.entries) {
+    console.log(
+      f.kind === "not-rewritten"
+        ? `  files   #${f.issue} not rewritten — ${f.why}`
+        : `  files   #${f.issue} ${f.kind === "rewritten" ? "rewritten" : "would be rewritten"} to the row's ${f.now.length} file(s)`,
+    );
+  }
   const shown = (x: string): string => (/^#\d+$/.test(x) ? x : `"${x}"`);
   for (const e of planned.edges) console.log(`  order   ${shown(e.blocked)} blocked by ${shown(e.blocker)}`);
   if (!write) {
+    // Only the Files pass can fail in a dry run: it reads bodies.
+    for (const f of failed) console.error(`  FAILED: ${f}`);
     console.log(`\nNothing written. Re-run with --write to apply.`);
-    return 0;
+    return failed.length > 0 ? REFUSAL_EXIT : 0;
   }
   console.log(
     `\nCreated ${created.length}, wired ${edges.length} edge(s), ` +

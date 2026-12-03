@@ -21,7 +21,6 @@ import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
 /** A board that takes every card: these suites read the repo's own board.id, and must never reach the live one (#3485). */
 const NO_BOARD: BoardMembershipApi = { nodeId: async () => "node", addItem: async () => "item" };
 import type { DecomposeGitHub } from "../scripts/plan-issues";
-import { declaredFiles as readFilesOf } from "../lib/issue-file-overlap";
 import {
   ADR_STATUSES,
   MAX_FILES,
@@ -2447,6 +2446,9 @@ describe("#2951: adrPlacement reports a changed Files cell as its own kind", () 
  */
 describe("#3488: decompose rewrites an open issue's Files list when its row's Files cell changed", () => {
   const OUTCOME = "plan-deps refuses a single-phase reading";
+  // Not `declaredFiles`: a relative import here dies inside the mutant battery's scratch copy of this file.
+  const readFilesOf = (body: string): string[] =>
+    [...(/## Files this will change\n([\s\S]*?)(?=\n## |$)/.exec(body)?.[1] ?? "").matchAll(/^- `([^`]+)`/gm)].map(m => m[1]!);
   const ROW = (files: string) => `| CRC-C2 | ${OUTCOME} | ${files} | Phase 3 | — |`;
   const OLD_FILES = ["lib/old-a.ts", "lib/old-b.ts"];
   const issueBody = (files: string[]) =>
@@ -2570,6 +2572,13 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     const b = await decomposeWith(failing.api, "lib/new.ts", ["--write"]);
     expect(b.code).toBe(REFUSAL_EXIT);
     expect(b.out).toContain("HTTP 403");
+  });
+
+  test("a dry run that cannot read the body refuses too", async () => {
+    const unread = tracker(null, { issueBody: async () => { throw new Error("HTTP 502"); } });
+    const r = await decomposeWith(unread.api, "lib/new.ts");
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.out).toContain("HTTP 502");
   });
 
   test("the live tracker implements both calls", () => {
