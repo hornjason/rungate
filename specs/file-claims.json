@@ -1943,7 +1943,6 @@
       "issue": 3521
     },
     {
-<<<<<<< HEAD
       "owner": "w/3562-rg-w279",
       "paths": [
         ".github/workflows/release.yml",
@@ -1953,14 +1952,14 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3562
-=======
+    },
+    {
       "owner": "w/3139-rg-w39",
       "paths": [
         "docs/adr/ADR-036-a-release-reaches-latest-after-this-repository-runs-it.md",
         "docs/adr/ADR-036-flow.html"
       ],
       "issue": 3290
->>>>>>> origin/main
     }
   ]
 }
