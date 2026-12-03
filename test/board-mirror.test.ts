@@ -1752,6 +1752,14 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     expect(split(null).readyWritable.map(c => c.item.number)).toEqual([101]);
   });
 
+  test("a card from another repository is never promoted or held by its bare number", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
+    expect(src).toContain("repository { nameWithOwner }");
+    const mayWrite = src.slice(src.indexOf("const mayWrite ="), src.indexOf("const eligible ="));
+    expect(mayWrite).toContain("ours(c.item)");
+    expect(src).toMatch(/i\.status === READY && i\.state === "OPEN" && ours\(i\)/);
+  });
+
   test("main reads the claims under --ready and hands splitReadyChanges that reading, not null", () => {
     const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
     const call = src.slice(src.indexOf("= splitReadyChanges(\n"));

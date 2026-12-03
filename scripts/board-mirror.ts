@@ -669,6 +669,13 @@ interface Item {
    */
   blockersRead: boolean;
   criteriaCell: string;
+  /**
+   * `owner/name` of the repository the card's issue lives in, `null` when the
+   * read did not return it. File claims are per repository (#3283): a card
+   * from another repository, or one whose repository is unknown, is never
+   * looked up by its bare number in `--repo`'s issues.
+   */
+  repository: string | null;
   /** The milestone TITLE, or `null` — the contract `Rankable` states (#1965). */
   milestone: string | null;
   /** Ordering's second source when no milestone places the issue (#1853). */
@@ -690,6 +697,7 @@ const ITEMS_QUERY = `query($project: ID!, $field: String!, $after: String) {
           content {
             ... on Issue {
               number title body state
+              repository { nameWithOwner }
               milestone { title }
               labels(first: 20) { pageInfo { hasNextPage } nodes { name } }
               assignees { totalCount }
@@ -861,6 +869,7 @@ export async function main(argv: string[]): Promise<number> {
         blockedByTotal: n.content.issueDependenciesSummary?.totalBlockedBy ?? 0,
         blockersRead: n.content.issueDependenciesSummary != null,
         criteriaCell: n.fieldValueByName?.text ?? "",
+        repository: typeof n.content.repository?.nameWithOwner === "string" ? n.content.repository.nameWithOwner : null,
         // `null` and never `""` — ONE absent value, matching `Rankable` and
         // the five other producers in the tree (#1965 round 4). `""` reads
         // identically today only because `phaseOf` and `phaseInFamily`
@@ -961,8 +970,12 @@ export async function main(argv: string[]): Promise<number> {
   // abandoned on a board somebody is reading at a glance. So the guard is
   // two-part: the status must be one this command may overwrite, AND nobody
   // may have claimed the issue.
-  const mayWrite = (c: { item: Item }) =>
-    MAY_OVERWRITE.includes(c.item.status) && c.item.assignees === 0;
+  // A Ready promotion needs its files read from --repo's issues, so a card
+  // from another repository (or one whose repository was not read) is never
+  // promoted by number (#3283, ai-review rounds 4-5).
+  const ours = (i: Item) => repo === null || !values.ready || i.repository === `${repo.owner}/${repo.name}`;
+  const mayWrite = (c: { item: Item; to: string }) =>
+    MAY_OVERWRITE.includes(c.item.status) && c.item.assignees === 0 && (c.to !== READY || ours(c.item));
   const eligible = readyChanges.filter(mayWrite);
   const readySkipped = readyChanges.filter(c => !mayWrite(c));
 
@@ -992,7 +1005,7 @@ export async function main(argv: string[]): Promise<number> {
       {
         candidates: eligible.filter(c => c.to === READY).map(c => c.item.number),
         readyIncumbents: items
-          .filter(i => i.status === READY && i.state === "OPEN" && !leaving.has(i.number))
+          .filter(i => i.status === READY && i.state === "OPEN" && ours(i) && !leaving.has(i.number))
           .map(i => i.number),
       },
     );
