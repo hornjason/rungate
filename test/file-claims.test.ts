@@ -806,6 +806,7 @@ describe("#1413: no lookup in claim-files.ts may default to the safe-looking ans
     "repoSlug",
     "refreshRefs",
     "pullsForBranch",
+    "headsIn",
     "readFromRemote",
     "readLocal",
     "writeStore",
@@ -827,10 +828,10 @@ describe("#1413: no lookup in claim-files.ts may default to the safe-looking ans
     const spawns = [...SCRIPT.matchAll(/\bspawnSync\(/g)].length;
     expect(
       spawns,
-      `claim-files.ts now makes ${spawns} spawnSync calls; the audit table in its header covers 4 ` +
-        "(git, gh, git show, rev-parse). Add the new one to the table and to LOOKUPS here, " +
+      `claim-files.ts now makes ${spawns} spawnSync calls; the audit table in its header covers 5 ` +
+        "(git, gh, git show, rev-parse, gh listing). Add the new one to the table and to LOOKUPS here, " +
         "and say what it does when it cannot resolve.",
-    ).toBe(4);
+    ).toBe(5);
   });
 
   test("defaultBranch refuses rather than assuming main", () => {
