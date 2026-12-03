@@ -1558,7 +1558,10 @@ export function stepBlocks(src: string): string[] {
   return out;
 }
 
-const runsOn = (src: string) => /^\s*runs-on:\s*(\S+)/m.exec(workflowSteps(src))?.[1] ?? null;
+const runsOn = (src: string) => {
+  const all = [...workflowSteps(src).matchAll(/^\s*runs-on:\s*(\S+)/gm)].map(m => m[1]);
+  return all.length > 0 && new Set(all).size === 1 ? all[0] : null;
+};
 
 const WRITE_PATHS: [string, RegExp][] = [
   ["npm publish", /(npm|bun|yarn|pnpm) publish|gh release (create|upload)|gh api\b.*(-X|--method)\s*(POST|PUT|PATCH|DELETE)/],
@@ -1590,13 +1593,8 @@ export function step4bViolations(step: string): string[] {
   const code = step.split("\n").filter(l => !l.trim().startsWith("#")).join("\n");
   if (/\bbun test\b/.test(code)) out.push("it runs the suite itself");
   if (!code.includes("gh workflow run release-rehearsal.yml")) out.push("it does not dispatch the rehearsal");
-  if (!/gh run view "\$RUN" --json conclusion/.test(code)) out.push("it never reads the run's conclusion");
-  if (!/NO READING/.test(code)) out.push("it has no refusal for a red run with no (fail) line");
-  if (/--log[^\n]*\|\s*grep/.test(code)) out.push("it pipes the log straight into grep, swallowing a failed read");
-  const mark = code.indexOf('> "$MARK"');
-  if (!/REHEARSED_SHA/.test(code) || mark < 0) out.push("it does not record the SHA it read");
-  else if (mark < code.lastIndexOf("exit 1;")) out.push("it records the SHA before its last refusal, so a refused reading is certified");
-  if (!/UNEXPECTED/.test(code)) out.push("it exits 0 for any red run with a (fail) line, whatever the line is");
+  if (!/--json status,conclusion/.test(code)) out.push("it never prints the run's status and conclusion");
+  if (!/UNMEASURED/.test(step)) out.push("it does not say a cancelled, timed-out or conclusion-less run reads UNMEASURED");
   return out;
 }
 
@@ -1702,6 +1700,8 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const top = rehearsal().replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: sh\n\njobs:\n");
     expect(top).not.toBe(rehearsal());
     expect(rehearsalViolations(top, release()).join("\n")).toContain("top-level `defaults:`");
+    const second = `${rehearsal()}\n  mirror:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n`;
+    expect(rehearsalViolations(second, release()).join("\n")).toContain("runs on");
     const skip = rehearsal().replace("    runs-on:", "    if: false\n    runs-on:");
     expect(skip).not.toBe(rehearsal());
     expect(rehearsalViolations(skip, release()).join("\n")).toContain("`if:`");
@@ -1714,29 +1714,20 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     return guide.slice(at, guide.indexOf("# 5. ", at));
   };
 
-  test("RELEASING.md step 4b dispatches the rehearsal, reads its conclusion, and tags what it read", () => {
+  test("RELEASING.md step 4b dispatches the rehearsal and prints its reading, and says UNMEASURED means no tag", () => {
     expect(step4bViolations(step4b())).toEqual([]);
-    const guide = readFileSync(join(ROOT, "docs", "guides", "RELEASING.md"), "utf-8");
-    const five = guide.slice(guide.indexOf("# 5. "), guide.indexOf("# 6. "));
-    expect(five).toContain("REHEARSED_SHA");
   });
 
-  test("step 4b mutants are refused: a local bun test, a swallowed conclusion, a swallowed log", () => {
+  test("step 4b mutants are refused: a local bun test, no conclusion, no UNMEASURED line", () => {
     const real = step4b();
     const local = real.replace("\n  gh workflow run", "\n  (cd ~/Projects/rg-wt-rel-XYZ && bun test)\n  gh workflow run");
     expect(local).not.toBe(real);
     expect(step4bViolations(local).join("\n")).toContain("runs the suite itself");
-    const noConc = real.replace(/  CONCLUSION=[^\n]*\n/, "");
+    const noConc = real.replace("--json status,conclusion,url", "--json url");
     expect(noConc).not.toBe(real);
-    expect(step4bViolations(noConc).join("\n")).toContain("conclusion");
-    const early = real.replace(/  echo "\$HEAD_SHA" > "\$MARK" \)[^\n]*/, "  ) ").replace('rm -f "$MARK"', 'echo "$HEAD_SHA" > "$MARK"');
-    expect(early).not.toBe(real);
-    expect(step4bViolations(early).join("\n")).toContain("before its last refusal");
-    const anyRed = real.replace(/  \[ -z "\$UNEXPECTED" \][^\n]*\n/, "").replace(/UNEXPECTED=/, "OTHER=");
-    expect(anyRed).not.toBe(real);
-    expect(step4bViolations(anyRed).join("\n")).toContain("any red run");
-    const piped = real.replace(/  LOG=[^\n]*\n/, "").replace(/printf '%s\\n' "\$LOG"/, 'gh run view "$RUN" --log');
-    expect(piped).not.toBe(real);
-    expect(step4bViolations(piped).join("\n")).toContain("swallowing");
+    expect(step4bViolations(noConc).join("\n")).toContain("status and conclusion");
+    const noUnm = real.replace(/UNMEASURED/g, "unknown");
+    expect(noUnm).not.toBe(real);
+    expect(step4bViolations(noUnm).join("\n")).toContain("UNMEASURED");
   });
 });

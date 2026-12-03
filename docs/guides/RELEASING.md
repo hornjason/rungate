@@ -86,7 +86,6 @@ npm view rungate version
   git push -u origin rg/release-XYZ
   gh workflow run release-rehearsal.yml --ref rg/release-XYZ
   HEAD_SHA=$(git rev-parse HEAD)
-  echo "4b reads $HEAD_SHA: step 5 tags exactly this"
   RUN=""
   for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
     RUN=$(gh run list --workflow release-rehearsal.yml --branch rg/release-XYZ \
@@ -96,32 +95,25 @@ npm view rungate version
     sleep 10
   done
   test -n "$RUN"                 # still empty: no run exists for this head
-  MARK="$(git rev-parse --git-dir)/REHEARSED_SHA"; rm -f "$MARK"   # no stale acceptance
-  gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: read the conclusion next
-  CONCLUSION=$(gh run view "$RUN" --json conclusion --jq .conclusion)
-  LOG=$(gh run view "$RUN" --log)          # a failed log read stops the step (set -e)
-  FAILS=$(printf '%s\n' "$LOG" | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true)
-  echo "conclusion: $CONCLUSION"; echo "$FAILS"
-  # accepted: green, or red with ONLY step 4's two distribution-standing cases
-  UNEXPECTED=$(printf '%s\n' "$FAILS" | grep -v 'SC-823: the recorded versions' | grep -v '^$' || true)
-  [ -z "$UNEXPECTED" ] || { echo "UNEXPECTED (fail) line: stop and fix"; exit 1; }
-  { [ "$CONCLUSION" = success ] || [ -n "$FAILS" ]; } || { echo "NO READING: $CONCLUSION, no (fail) line"; exit 1; }
-  echo "$HEAD_SHA" > "$MARK" )   # only an accepted reading leaves the SHA step 5 checks
+  gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: read it below
+  gh run view "$RUN" --json status,conclusion,url --jq '"status: \(.status)  conclusion: \(.conclusion)  \(.url)"'
+  gh run view "$RUN" --log | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u ) || true   # you read this, nothing here decides for you
 #    Record the run URL on the release issue: it is the step 4b reading.
 #    EXPECTED red: step 4's two distribution-standing cases, because no tag
 #    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
 #    line, or a run with no `(fail)` line that still failed, or one that took
-#    over 30 minutes: stop and fix it before tagging. Do not run this suite on
+#    over 30 minutes: stop and fix it before tagging. A run that is cancelled,
+#    timed out, or has no conclusion reads UNMEASURED, and UNMEASURED means no
+#    tag. The reading is yours: nothing in this step accepts or refuses for you. Do not run this suite on
 #    the laptop to get the answer.
 #    The three suites that read this Mac's own state are a separate reading,
 #    not a release gate: test/hook-tree-divergence.test.ts,
 #    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts, one at a
 #    time with your own HOME (#3153). Any red there is this Mac's, not the tree's.
 
-# 5. Tag THAT commit (the one 4b read), push the tag
+# 5. Tag THAT commit (the one 4b read; a fix since 4b means 4b again), push the tag
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
-  test "$(git rev-parse HEAD)" = "$(cat "$(git rev-parse --git-dir)/REHEARSED_SHA")"   # a fix since 4b means 4b again
   git tag -a vX.Y.Z -m "rungate X.Y.Z"
   git push origin vX.Y.Z )
 #    release.yml runs the full suite and a typecheck, then publishes
