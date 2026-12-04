@@ -532,3 +532,45 @@ describe("SC-1508: the hook still does what #85 and #68 made it do", () => {
     }
   });
 });
+
+// #3729: a push that passes must not print the whole conformity suite into the
+// pusher's context (rg-w322 measured ~470KB per push).
+describe("#3729: the hook prints a verdict line on a green push, not the whole suite", () => {
+  const MANY_PASSING = `import { expect, test } from "bun:test";
+// bun prints no (pass) line when piped; the real suite's volume is its own console output (~470KB).
+for (let i = 0; i < 200; i++) test("conformity case number " + i, () => { console.log("NOISE-LINE-" + i + " ".repeat(100)); expect(1).toBe(1); });
+`;
+  const ONE_RED = `import { expect, test } from "bun:test";
+test("alpha stays green", () => { console.log("NOISE-LINE-alpha"); expect(1).toBe(1); });
+test("beta is the red one", () => { expect(1).toBe(2); });
+`;
+
+  test("a passing suite prints none of its output and one summary line, under 1KB", () => {
+    const r = runHook(plant("quiet-green", { suite: MANY_PASSING }), prePushHookScript());
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("NOISE-LINE");
+    expect(r.out).toContain("conformity suite passed (200 pass / 0 fail)");
+    expect(r.out.length).toBeLessThan(1024);
+  });
+
+  test("a failing suite still prints the failing test's name and the summary, not the passing lines", () => {
+    const r = runHook(plant("loud-red", { suite: ONE_RED }), prePushHookScript());
+    expect(r.code).toBe(REFUSES);
+    expect(r.out).toContain("(fail) beta is the red one");
+    expect(r.out).toMatch(/1 pass/);
+    expect(r.out).toMatch(/1 fail/);
+    expect(r.out).not.toContain("NOISE-LINE");
+  });
+
+  test("an UNMEASURED suite prints the whole output so the cause is visible", () => {
+    const r = runHook(plant("loud-unmeasured", { suite: UNRESOLVABLE_SUITE }), prePushHookScript());
+    expect(r.out).toContain("did NOT run the conformity suite");
+    expect(r.out).toContain("a-module-that-is-not-here");
+  });
+
+  test("MUTATION: with the unconditional echo restored, a green push prints the suite's output again", () => {
+    const quiet = `    if [ "$unmeasured" -ne 0 ] || [ "$conformity" -ne 0 ]; then`;
+    const r = runHook(plant("noisy-green", { suite: MANY_PASSING }), mutate(quiet, `    echo "$out" >&2\n    if true; then`));
+    expect(r.out).toContain("NOISE-LINE");
+  });
+});
