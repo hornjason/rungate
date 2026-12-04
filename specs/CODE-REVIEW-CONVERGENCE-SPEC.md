@@ -3139,10 +3139,10 @@ Recorded because each one invalidates a naive reading of the criteria above.
       placement: Phase 5
       proved-by: test/ai-review-step-back.test.ts "#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped" — 17 pass, 0 fail, 2026-11-30; the reading `bun scripts/step-back-reading.ts --limit 400` on this repository, 2026-11-30, at e77295454: 104 repaired past the step-back, 0 re-scoped, 285 not past it, 9 with no ledger, 2 UNMEASURED. Ticked by `sync-sc-status --only CRC-M16`.
       fingerprint: bd20d109
-- [x] CRC-N7: lib/scaffold/ai-review-findings.ts contains [populationDeclared] — a review finding tagged as a class cannot be resolved until the author states the population — N sites, M defective — and the search that found them
+- [x] CRC-N7: lib/scaffold/ai-review-findings.ts contains [populationDeclared] — a blocking review finding tagged as a class cannot be resolved until the author states the population — N sites, M defective — and the search that found them
       needs: test
       proved-by: test/ai-review-population-declared.test.ts
-      fingerprint: dd5e26d5
+      fingerprint: de341ca4
       placement: Phase 1
 - [x] CRC-M17: every AI review prints which changed files it saw only at their base version — count and list, explicit zero included (shipped, #2215, #2218)
       needs: test
