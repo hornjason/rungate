@@ -29,8 +29,9 @@ import { join } from "path";
 
 import { readBoardProjectId } from "../config-readers";
 import { createGitHubClient, parseOwnerRepo } from "../github";
-import { githubProtectionProbe, jobContextNames, readSecurityPass, type ProtectionFacts, type ProtectionProbe } from "../branch-protection";
+import { githubProtectionProbe, jobContextNames, readAnsweredWorkflow, readSecurityPass, type ProtectionFacts, type ProtectionProbe } from "../branch-protection";
 import { CODEQL_RESULT_CHECK } from "./security-review-workflow";
+import { AI_REVIEW_ANSWERED_CONTEXT } from "./ai-review-findings";
 import { parseRemoteSlug } from "../verified-push";
 
 export type Reading<T> = { kind: "READ"; value: T } | { kind: "UNMEASURED"; why: string };
@@ -261,6 +262,11 @@ export function processChecksIn(root: string): { checks: string[]; unreadable: s
   const security = readSecurityPass(root);
   if (security.unmeasured) unreadable.push(security.unmeasured);
   else if (security.present) checks.push(CODEQL_RESULT_CHECK);
+  // CRC-B8, ADR-045 decision 8: the answered status is written by the workflow
+  // through the commit-status API, so it is a context with no job of that name.
+  const answered = readAnsweredWorkflow(root);
+  if (answered.unmeasured) unreadable.push(answered.unmeasured);
+  else if (answered.present) checks.push(AI_REVIEW_ANSWERED_CONTEXT);
   return { checks, unreadable };
 }
 
