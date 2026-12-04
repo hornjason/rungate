@@ -2382,6 +2382,8 @@ describe("#3358: the tenth readings bank the first half only: it clears the floo
 // admitted under [described-defect] and which records that subject's own
 // defect, so every one cites it and none counts.
 //
+// Covers CRC-A4 (CODE-REVIEW-CONVERGENCE-SPEC.md): both halves clear the floor.
+//
 // Broken to prove it fails, each one tried: a banked outcome flipped reddens
 // the re-score case; the stale-doc-line clean arm given one blocking finding
 // reddens the QUIET and floor cases; the convergence spec put back under
