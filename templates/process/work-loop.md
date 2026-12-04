@@ -60,8 +60,9 @@ remote.
    `ai-review findings scope:` line reads `allowed to block: 0`. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
    finding: reply, then resolve the thread, and never push only for it, because every push starts another
    ai-review round. Every reply starts with one word, **Fixed** (only when the fix rode on a push made for a
-   blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; a reply that defers the
-   finding starts with **Unimportant** and names its line under `## Follow-ups` in the PR body, which you add.
+   blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; a reply that defers a true
+   finding starts with **Intentional** (leaving it for now is meant, and it is not noise) and names its line
+   under `## Follow-ups` in the PR body, which you add.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `{{CLI}} pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, push,
