@@ -1013,7 +1013,7 @@ So **CRC-A4 stays open**: its second clause, changes that make a `CLAUDE.md`
 line out of date, has no banked reading, and ticking on one half would be
 ticking on a mechanism. The harm count, the third clean-PR score and the
 README's earlier statement of the second half's remedies are the successor's.
-The successor (#3603) re-measured the clean arms and took the second half's planted draws, and did not bank those: see the eleventh readings below. The "stays open" and "has no banked reading" statements above held then; the twelfth and thirteenth readings below changed them, and CRC-A4 is ticked.
+The successor (#3603) re-measured the clean arms and took the second half's planted draws, and did not bank those: see the eleventh readings below. The "stays open" and "has no banked reading" statements above held then; the twelfth and thirteenth readings below changed the second half's planted arm, and CRC-A4 is still open: no single reading holds both arms of the second half.
 
 ## The eleventh readings, 2026-12-04: four clean arms re-measured (#3603)
 
