@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3672-rg-w333",
+      "paths": [
+        "package.json",
+        "SUCCESS.md",
+        "lib/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts",
+        ".github/workflows"
+      ],
+      "issue": 3672
+    }
+  ]
+}
