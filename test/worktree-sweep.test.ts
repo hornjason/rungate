@@ -633,6 +633,13 @@ describe("#3588: the sweep reads open plus recently closed pull requests, once p
     expect(out).toMatch(/read 2 call\(s\)/);
   });
 
+  test("the closed read reaches back to the oldest worktree's creation: that time is what is kept with the read", () => {
+    const f = fixture("since");
+    f.sweep();
+    const body = JSON.parse(readFileSync(join(f.cache, readdirSync(f.cache)[0]), "utf-8"));
+    expect(body.sinceMs).toBe(lstatSync(join(f.box, "wt-x", ".git")).birthtimeMs);
+  });
+
   test("a second sweep inside N minutes asks for nothing", () => {
     const f = fixture("again");
     f.sweep();

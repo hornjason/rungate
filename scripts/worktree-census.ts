@@ -1074,7 +1074,9 @@ export function readPullRequests(
         return couldNotRead(`gh api ${endpoint} failed: ${msg.trim()}`);
       }
       const lines = out.split("\n").filter(l => l.trim() !== "");
-      if (lines.length === 0) break; // nothing printed: no page, so no more pages
+      // The jq always prints a header, so nothing at all is gh failing quietly:
+      // a measured empty list here would be a lie that the sweep then caches.
+      if (lines.length === 0) return couldNotRead(`gh api ${endpoint} printed nothing`);
       let header: unknown;
       try {
         header = JSON.parse(lines[0]);
@@ -1112,9 +1114,9 @@ export function readPullRequests(
       }
     }
   }
-  // Same-repository branches only (the jq above). REST lists newest first and
-  // `indexPullRequests` keeps the last row per state, so the list is reversed
-  // to make that the newest.
+  // Same-repository branches only (the jq above). Each list is newest-updated
+  // first and `indexPullRequests` keeps the last row per state, so the list is
+  // reversed to make that the most recently updated.
   return took(pulls.reverse());
 }
 
@@ -1127,7 +1129,8 @@ export function readPullRequests(
  * The creation time is the birth time of the worktree's `.git` file, which
  * `git worktree add` writes. A worktree whose directory is gone is skipped:
  * its clean and age readings cannot be taken, so it is UNMEASURED whatever the
- * pull requests say. The main checkout is skipped: it is never a candidate.
+ * pull requests say. The main checkout is skipped: it is never a candidate. So
+ * is a detached one: DETACHED never consults the pull request list.
  */
 export function oldestWorktreeMs(records: readonly WorktreeRecord[], nowMs: number): number | null {
   let oldest = nowMs;

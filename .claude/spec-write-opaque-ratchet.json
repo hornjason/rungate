@@ -126,7 +126,6 @@
     "lib/package-build.ts::join(outDir, \"package.json\") | outDir: parameter",
     "lib/package-build.ts::join(outDir, `bin/${pkg}.ts`) | outDir: parameter, pkg: parameter",
     "lib/package-build.ts::join(outDir, file) | outDir: parameter, file: no-initialiser",
-    "scripts/worktree-sweep.ts::file | file: parameter",
-    "scripts/worktree-sweep.ts::tmp | file: parameter (nested)"
+    "scripts/worktree-sweep.ts::file | file: parameter"
   ]
 }

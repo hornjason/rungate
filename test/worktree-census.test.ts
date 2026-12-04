@@ -1277,10 +1277,17 @@ describe("#3588: readPullRequests reads open plus recently closed pages over RES
   });
 
   test("a page of the wrong shape is UNMEASURED, not skipped", () => {
-    withGh([["state=open", ['{"number":1}']]], (_l, read) => {
+    // A valid closed page is stubbed in each case, so a read that skipped the
+    // check on the open page would go on to be measured, not fail on a missing page.
+    const closed: [string, string[]] = ["state=closed", ["[0,null]"]];
+    withGh([["state=open", ['{"number":1}']], closed], (_l, read) => {
       expect(read("o/r", { sinceMs: SINCE }).r.measured).toBe(false);
     });
-    withGh([["state=open", [`[1,"${NEW}"]`, '{"number":1}']]], (_l, read) => {
+    withGh([["state=open", [`[1,"${NEW}"]`, '{"number":1}']], closed], (_l, read) => {
+      expect(read("o/r", { sinceMs: SINCE }).r.measured).toBe(false);
+    });
+    // gh printing nothing is not an empty list.
+    withGh([["state=open", ["[0,null]"]], ["state=closed", [""]]], (_l, read) => {
       expect(read("o/r", { sinceMs: SINCE }).r.measured).toBe(false);
     });
   });
@@ -1304,10 +1311,11 @@ describe("#3588: oldestWorktreeMs says how far back the closed read must reach",
   const rec = (path: string, over: Partial<WorktreeRecord> = {}): WorktreeRecord => ({ ...RECORD, path, isMain: false, branch: "b", ...over });
 
   test("it is the earliest birth time of a linked worktree, and the main checkout does not count", () => {
+    const main = scratchDir("age-main");
     const a = scratchDir("age-a");
     const b = scratchDir("age-b");
-    const main = scratchDir("age-main");
-    for (const d of [a, b, main]) writeFileSync(join(d, ".git"), "gitdir: x\n");
+    // The main checkout is born first, so it is the oldest: only the isMain skip keeps it out.
+    for (const d of [main, a, b]) writeFileSync(join(d, ".git"), "gitdir: x\n");
     const born = (d: string) => lstatSync(join(d, ".git")).birthtimeMs;
     const got = oldestWorktreeMs([rec(a), rec(b), rec(main, { isMain: true })], 9e15);
     expect(got).toBe(Math.min(born(a), born(b)));

@@ -58,7 +58,7 @@
  */
 
 import { execFileSync, spawn } from "child_process";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { dirname, isAbsolute, join } from "path";
 import { gitIsolatedArgs, gitIsolatedEnv } from "../lib/git-isolation";
@@ -345,13 +345,11 @@ function readPullsCache(file: string, sinceMs: number | null, nowMs: number): Pu
   return reaches ? c : null;
 }
 
-/** Write through a temporary name so a concurrent sweep never reads half a file. A write that fails costs the next sweep a read, nothing else. */
+/** Written in place: a sweep that reads half a file gets malformed JSON, which `readPullsCache` treats as no cache. A write that fails costs the next sweep a read, nothing else. */
 function writePullsCache(file: string, c: PullsCache): void {
   try {
     mkdirSync(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(c));
-    renameSync(tmp, file);
+    writeFileSync(file, JSON.stringify(c));
   } catch {
     // Not an error: see above.
   }
