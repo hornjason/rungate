@@ -54,18 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3479-rg-w297",
-      "paths": [
-        "config/package-boundaries.json",
-        "test/package-board.test.ts",
-        "scripts/status-view.ts",
-        "test/behavioral-sc-ratchet.test.ts",
-        "test/behavioral-unmeasured-census.test.ts",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
-      ],
-      "issue": 3479
-    },
-    {
       "owner": "w/3603-rg-w304",
       "paths": [
         "evals/ai-review-control/baselines/review-control-readings.json",
