@@ -140,6 +140,17 @@ describe("release.yml wires the drill in the only safe order", () => {
     expect(steps.find((s) => s.name === "Publish")?.run).toContain("--tag drill");
   });
 
+  test("no run script holds an Actions expression opener GitHub cannot parse, comments included (run 47352541633: 'Line: 289, Col: 14: An expression was expected')", () => {
+    // A comment inside a `run: |` block that wrote the opener, a space and the closer
+    // passed Bun's YAML parser and the shell, and GitHub refused the whole file.
+    const doc = Bun.YAML.parse(YML) as { jobs: Record<string, { steps?: { name?: string; run?: string }[] }> };
+    const bad = Object.values(doc.jobs)
+      .flatMap((j) => j.steps ?? [])
+      .filter((s) => /\$\{\{\s*\}\}/.test(s.run ?? ""))
+      .map((s) => s.name);
+    expect(bad).toEqual([]);
+  });
+
   // The drill step, run for real in a scratch tree: the script, a package.json, and a marker or none.
   function decide(marker: string | null, version: string) {
     const dir = mkdtempSync(join(tmpdir(), "release-drill-step-"));

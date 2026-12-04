@@ -291,8 +291,10 @@ jobs:
           VERSION="$(node -p "require('./package.json').version")"
           OUT="$(bun scripts/release-drill.ts --marker .claude/rungate/release-drill.json --version "$VERSION")"
           printf '%s\n' "$OUT" >> "$GITHUB_OUTPUT"
-          # The Publish step reads DRILL_RUN from the job env, not from a `${{ }}`
-          # inside its script (test/release-guard.test.ts, #472).
+          # The Publish step reads DRILL_RUN from the job env, not from an Actions
+          # expression inside its script (test/release-guard.test.ts, #472). Never
+          # write that expression's delimiters in a comment here: GitHub parses a
+          # run block's text for them, comments included, and refuses the file.
           printf 'DRILL_RUN=%s\n' "$(printf '%s\n' "$OUT" | sed -n 's/^drill=//p')" >> "$GITHUB_ENV"
 
       # Only on a drill, and AFTER the record: appending to README.md (npm always
