@@ -2,7 +2,7 @@
 doc-type: reference
 status: active
 owner: jason
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # rungate
@@ -94,6 +94,7 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
 | Re-scaffold | `bun bin/rungate.ts scaffold .` |
 | Tick a criterion | `bun bin/rungate.ts sync-sc-status --dry-run`, then `bun bin/rungate.ts sync-sc-status --only SC-<N>` (the proving test carries the id) |
 | Convert spec | `bun scripts/convert-spec.ts <file> [--dry-run] [--title "..."] [--governs "..."]` |
+| Every CLI command | `scaffold`, `create-spec`, `create-success`, `prompt-audit`, `create-sc`, `convert-spec`, `audit-specs`, `sync-sc-status`, `audit-spec-evidence`, `plan-spec`, `criterion-inventory`, `board-mirror`, `board-conformance`, `plan-issues`, `consumer-triage`, `criterion-label`, `adoption-issues`, `board-scope`, `board`, `work-status`, `fleet-view`, `verify-merge-ref`, `pr-wait`, `plan-deps`, `board-ready`, `board-flow`, `board-id`, `owned-jobs`, `board-init`, `ci-reading`, `specs-changed`, `board-intake-move`, `unaccounted-work`, `intake`, `feature-map`, `revert-rate`, `guardrail-rates`, `audit-closing-references`, `close-merged-references`, `criterion-successor`, `sync-spec-tests`, `generate-code-map`, `extract-constraints`, `finding-promotion`, `claim-files`, `ai-review-findings`, `ai-review-threads`, `ai-review-merge-drafts`, `ai-review-answered`, `record-ai-review-unmeasured`, `read-review-execution`; each is described in the commands-routing rule, which loads when you edit bin/, package.json or specs/ (--help prints arguments) |
 
 ## Workflow
 - **Repo:** https://github.com/hornjason/rungate

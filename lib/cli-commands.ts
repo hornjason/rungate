@@ -772,6 +772,29 @@ export function commandRoutingTable(): string {
 }
 
 /**
+ * The files whose edit loads `commands-routing.md` (#3676).
+ *
+ * The rule is 4.9 KB and was in every session's launch surface. What an agent
+ * must have BEFORE its first edit is that each command exists, which
+ * `commandNamesLine()` carries in AGENTS.md; the summaries load when the agent
+ * is working on the CLI, its package pin or the specs the commands read.
+ */
+export const COMMANDS_RULE_PATHS = ["bin/**", "lib/cli-commands.ts", "package.json", "specs/**"];
+
+/**
+ * The Commands-table cell naming every command, for AGENTS.md (#3676).
+ *
+ * #1309's defect was a command no always-loaded file names. Scoping the rule
+ * with the table moves the table out of launch, so this line keeps the names
+ * there; `commandRoutingReading` over the launch surface reads this line, so a
+ * command added to `CLI_COMMANDS` and not regenerated is still refused.
+ */
+export function commandNamesLine(): string {
+  const names = Object.keys(CLI_COMMANDS).map(n => `\`${n}\``).join(", ");
+  return `${names}; each is described in the commands-routing rule, which loads when you edit bin/, package.json or specs/ (--help prints arguments)`;
+}
+
+/**
  * Every code span in a markdown document — fenced blocks and inline spans.
  *
  * `commandNamed` searches this slice rather than the whole document, and the

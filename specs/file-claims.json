@@ -85,9 +85,11 @@
       "paths": [
         "lib/generators/agents-md.ts",
         "lib/cli-commands.ts",
+        "lib/conformity.ts",
         "test/commands-routed.test.ts",
         "test/generators.test.ts",
         "test/rule-provenance.test.ts",
+        "test/instruction-surface-budget.test.ts",
         ".claude/rules/commands-routing.md",
         ".claude/rules/parallel-sessions.md",
         "AGENTS.md",
