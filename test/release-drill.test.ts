@@ -52,6 +52,20 @@ describe("scripts/release-drill.ts decides the dist-tag", () => {
     expect(r.out).toBe("dist_tag=latest\ndrill=false\n");
   });
 
+  test("a prerelease marker (#3712) drills only its own version: a final is refused by the soak guard, so the drill is `X.Y.Z-drill.N`", () => {
+    const marker = '{"version":"0.8.56-drill.1","tag":"drill"}';
+    const own = run(SCRIPT, marker, "0.8.56-drill.1");
+    expect(own.code).toBe(0);
+    expect(own.out).toBe("dist_tag=drill\ndrill=true\n");
+    // The pair varies only the version: the final the drill precedes is a real release.
+    const final = run(SCRIPT, marker, "0.8.56");
+    expect(final.code).toBe(0);
+    expect(final.out).toBe("dist_tag=latest\ndrill=false\n");
+    // A prerelease marker still has to name `drill`, and a `v` prefix is still no version.
+    expect(run(SCRIPT, '{"version":"0.8.56-drill.1","tag":"latest"}', "0.8.56-drill.1").code).toBe(1);
+    expect(run(SCRIPT, '{"version":"v0.8.56-drill.1","tag":"drill"}', "0.8.56-drill.1").code).toBe(1);
+  });
+
   test("a drill is refused under `latest` or any tag but drill, and an unreadable marker is refused, never read as no marker", () => {
     for (const marker of [
       '{"version":"0.8.55","tag":"latest"}',
@@ -242,12 +256,11 @@ describe("release.yml wires the drill in the only safe order", () => {
     if (!existsSync(path)) return;
     const marker = JSON.parse(readFileSync(path, "utf8")) as { version: string; tag: string };
     expect(marker.tag).toBe("drill");
-    expect(marker.version).toMatch(/^[0-9]+\.[0-9]+\.[0-9]+$/);
+    expect(marker.version).toMatch(/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/);
     const own = Bun.spawnSync(["bun", SCRIPT, "--marker", path, "--version", marker.version]);
     expect(own.exitCode).toBe(0);
     expect(own.stdout.toString()).toBe("dist_tag=drill\ndrill=true\n");
-    const [maj, min, pat] = marker.version.split(".").map(Number);
-    const next = Bun.spawnSync(["bun", SCRIPT, "--marker", path, "--version", `${maj}.${min}.${pat + 1}`]);
-    expect(next.stdout.toString()).toBe("dist_tag=latest\ndrill=false\n");
+    const other = Bun.spawnSync(["bun", SCRIPT, "--marker", path, "--version", "99.99.99"]);
+    expect(other.stdout.toString()).toBe("dist_tag=latest\ndrill=false\n");
   });
 });

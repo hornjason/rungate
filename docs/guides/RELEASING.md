@@ -380,14 +380,18 @@ longer read by any workflow and can be deleted.
 
 The rollback drill (CRC-M15, #3646): to run the `rollback` job against the live
 registry once, commit `.claude/rungate/release-drill.json` as
-`{"version": "<next x.y.z>", "tag": "drill"}` together with that version's bump,
-then tag it as for any release. `scripts/release-drill.ts` reads the marker; for
+`{"version": "<X.Y.Z-drill.N>", "tag": "drill"}` together with that version's bump,
+on a throwaway branch that never merges, then tag that commit as for any release.
+The version is a prerelease (#3712): since ADR-036 row 4 (#3593) a final is refused
+before the publish unless its tree is a soaked candidate's, so a final drill would
+never reach the registry, and a prerelease is not asked. A throwaway branch keeps the
+drill's pins, standing line and marker off `main`, and the real `X.Y.Z` unspent.
+`scripts/release-drill.ts` reads the marker; for
 that version only, the run publishes under the `drill` dist-tag (never `latest`)
 with `README.md` altered after the pack record, so the Contents step reads STALE,
 writes `refused-<x-y-z>`, and `rollback` runs. The release job ends red by design.
 `latest` never moves, so `rollback` re-points `latest` at the version it already
 names: the live run shows the STALE reading, the OIDC `refused-` write and the job's
-run, not a `latest` that moved and came back. Delete the marker in the next commit
-(it binds one version, so it cannot turn a later release into a drill, but a stale
-file is clutter). The drill spends its version number; the next release is the one
-after it.
+run, not a `latest` that moved and came back. The marker lives only on the throwaway
+branch, so nothing on `main` needs deleting. The drill spends its prerelease version
+(`X.Y.Z-drill.N`) and no other: the next real release is still `X.Y.Z`.

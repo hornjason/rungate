@@ -1,4 +1,4 @@
-# generated-sha: 355c5c1bf6c73848
+# generated-sha: 0a4c73996fdfeb62
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -47,7 +47,7 @@ jobs:
           USERPROFILE: ${{ runner.tool_cache }}/bun-home
       - name: Mine fix commits into rule candidates
         run: |
-          out=$(bunx rungate@0.8.56 intake --source fix-commits)
+          out=$(bunx rungate@0.8.55 intake --source fix-commits)
           printf '%s\n' "$out"
           case "$out" in
             *UNMEASURED*)
@@ -254,7 +254,7 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/dependency-read"
           mkdir -p "$dir"
-          if ! bunx rungate@0.8.56 intake --source model-pins > "$dir/model-pins.txt" 2>&1; then
+          if ! bunx rungate@0.8.55 intake --source model-pins > "$dir/model-pins.txt" 2>&1; then
             printf '%s\n' "model-pins: UNMEASURED — the command exited non-zero; its output is above" >> "$dir/model-pins.txt"
           fi
           if [ ! -s "$dir/model-pins.txt" ]; then
@@ -266,7 +266,7 @@ jobs:
               echo "::warning::UNMEASURED — the model-pins reading could not be fully taken; the reason is in this step's output. This is not zero findings."
               ;;
           esac
-          if ! bunx rungate@0.8.56 intake --source bun-audit > "$dir/bun-audit.txt" 2>&1; then
+          if ! bunx rungate@0.8.55 intake --source bun-audit > "$dir/bun-audit.txt" 2>&1; then
             printf '%s\n' "bun-audit: UNMEASURED — the command exited non-zero; its output is above" >> "$dir/bun-audit.txt"
           fi
           if [ ! -s "$dir/bun-audit.txt" ]; then
@@ -452,20 +452,20 @@ jobs:
           # The published version this job pins may predate the command. That is the same
           # lag the two readings report as UNMEASURED, so it is UNMEASURED here too, and
           # never the "filing failed" that reds the run.
-          if ! bunx rungate@0.8.56 adoption-issues --help > /dev/null 2>&1; then
+          if ! bunx rungate@0.8.55 adoption-issues --help > /dev/null 2>&1; then
             # A failed bunx (registry outage, fetch error) is not a version that predates
             # the command: the bare --help of the same version tells the two apart.
-            if ! bunx rungate@0.8.56 --help > /dev/null 2>&1; then
-              echo "adoption-issues: rungate@0.8.56 could not be run at all, so nothing was filed" | tee "$dir/filed.txt"
+            if ! bunx rungate@0.8.55 --help > /dev/null 2>&1; then
+              echo "adoption-issues: rungate@0.8.55 could not be run at all, so nothing was filed" | tee "$dir/filed.txt"
               echo "filing" > "$dir/filing-failed"
-              echo "::warning::rungate@0.8.56 could not be fetched or run; the candidates were not filed. The run will fail so the week is read again."
+              echo "::warning::rungate@0.8.55 could not be fetched or run; the candidates were not filed. The run will fail so the week is read again."
               exit 0
             fi
-            echo "adoption-issues: UNMEASURED — rungate@0.8.56 has no adoption-issues command, so nothing was filed or ruled out" | tee "$dir/filed.txt"
-            echo "::warning::UNMEASURED — rungate@0.8.56 does not carry adoption-issues yet (a release has to); the candidates were not filed. This is not zero candidates."
+            echo "adoption-issues: UNMEASURED — rungate@0.8.55 has no adoption-issues command, so nothing was filed or ruled out" | tee "$dir/filed.txt"
+            echo "::warning::UNMEASURED — rungate@0.8.55 does not carry adoption-issues yet (a release has to); the candidates were not filed. This is not zero candidates."
             exit 0
           fi
-          if ! bunx rungate@0.8.56 adoption-issues --repo "$GITHUB_REPOSITORY" --candidates "$dir/candidates.json" --write > "$dir/filed.txt" 2>&1; then
+          if ! bunx rungate@0.8.55 adoption-issues --repo "$GITHUB_REPOSITORY" --candidates "$dir/candidates.json" --write > "$dir/filed.txt" 2>&1; then
             echo "adoption-issues: the command exited non-zero; its output is above" >> "$dir/filed.txt"
             echo "filing" > "$dir/filing-failed"
             echo "::warning::adoption-issues did not complete; some candidates may be unfiled. The run will fail so the week is read again."

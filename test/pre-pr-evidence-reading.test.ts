@@ -643,7 +643,7 @@ describe("the run proof recorder (ADR-046)", () => {
     // publishes), and release.yml runs this suite on that commit. So the release that moves the pin names itself
     // here with the start still null, and the first pull request after its merge sets the start and moves the
     // version to RELEASE_REACHED_CI below, in one edit. A pin in neither place fails.
-    const AWAITING_START = new Set<string>(["0.8.55", "0.8.56"]);
+    const AWAITING_START = new Set<string>(["0.8.55"]);
     const awaiting = AWAITING_START.has(pinned!);
     expect(RUN_PROOF_WINDOW_START === null).toBe(predates || awaiting);
     // A released pin is a deliberate pair: the version and the instant that release reached CI, written here by

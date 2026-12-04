@@ -13,7 +13,7 @@
  * registry once, with a package whose served bytes differ from what was
  * packed. Publishing such a package under `latest` would hand it to every
  * `npm install rungate`, so a drill publishes under `drill` and under no
- * other tag. The marker is `{"version": "x.y.z", "tag": "drill"}`:
+ * other tag. The marker is `{"version": "x.y.z[-pre]", "tag": "drill"}` (a prerelease, because a final is refused without a soaked candidate, #3593):
  *
  *   - no marker file                 -> `dist_tag=latest`, `drill=false` (a real release)
  *   - marker for ANOTHER version     -> the same: a marker left on main binds one
@@ -56,8 +56,8 @@ if (!existsSync(markerPath)) {
     refuse(`${markerPath} is not readable JSON (${(e as Error).message}), so this run is not read as a real release`);
   }
   const m = marker as { version?: unknown; tag?: unknown } | null;
-  if (!m || typeof m.version !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(m.version)) {
-    refuse(`${markerPath} names no x.y.z version`);
+  if (!m || typeof m.version !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/.test(m.version)) {
+    refuse(`${markerPath} names no x.y.z or x.y.z-pre version`);
   }
   if (m.tag !== DRILL_TAG) {
     refuse(`${markerPath} names the tag ${JSON.stringify(m.tag)}; a drill publishes under "${DRILL_TAG}" and never under another tag, \`latest\` above all`);
