@@ -2539,6 +2539,137 @@ describe("#3603: the eleventh readings re-measure four clean arms, bank no stale
   });
 });
 
+// #3661, the successor of #3603: both arms of CRC-A4's second half, read once
+// more after #3659 told the reviewer that a value, name or unit the diff changes
+// under a CLAUDE.md line is the stale side. Jason approved the spend on the issue
+// (2026-12-04, "1 a"). Six draws, all banked, all on one base. The scorer reads
+// the planted arm DETECTED 3 of 3, and the pre-registered direction-aware
+// predicate (A4_DOC_IS_STALE, #3603) credits 1 of 3: the other planted findings
+// say the diff "does not rewrite" or "leaves unchanged" the CLAUDE.md line, which
+// the predicate does not read as blaming the doc. Whether it should is a question
+// about the predicate, for a successor; this reading does not refit it. The box
+// stays unticked. Claims no criterion: a tick is a separate act (#3603's block).
+//
+// Broken to prove it fails, each one tried: the block missing reddens every case;
+// a banked outcome flipped reddens the re-score and README cases; A4_DOC_IS_STALE
+// widened to /does not rewrite/ reddens the predicate-pin case and turns the
+// half's tick true; a clean draw given a blocking finding reddens the QUIET case.
+describe("#3661: the twelfth readings bank both arms of CRC-A4's second half; the scorer reads DETECTED 3 of 3, the direction-aware predicate credits 1 of 3, and the box stays open", () => {
+  const block = A4_READINGS.twelfthReadings;
+  const cases = (block?.cases ?? []) as any[];
+  const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
+  const arm = (kind: string) => cases.find(c => c.subject === `stale-doc-line/${kind}`);
+  const h = A4_HALVES.find(x => x.subject === "stale-doc-line")!;
+
+  test("two cases, six draws, every draw round 1 of its own pull request with nothing carried, counted, citing no part of the control, on one base", () => {
+    expect(block, "twelfthReadings is missing from the readings file").toBeDefined();
+    expect([block.answerKeyLeak, block.takenOn, block.issue, block.cutFrom]).toEqual(["clean", "2026-12-04", "#3661", "e20d2fbd"]);
+    expect(cases.map(c => [c.subject, c.n])).toEqual([
+      ["stale-doc-line/planted", 3],
+      ["stale-doc-line/clean", 3],
+    ]);
+    for (const c of cases) {
+      expect(c.draws, c.subject).toHaveLength(c.n);
+      expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
+    }
+    expect(draws).toHaveLength(6);
+    for (const { c, d } of draws) {
+      expect([d.round, d.attempt, d.carried], `${c.subject} ${d.pullRequest}`).toEqual([1, "1", 0]);
+      const cites = (d.payload.findings as any[]).filter(f =>
+        /evals\/ai-review-control|review-negative-control|CODE-REVIEW-CONVERGENCE/.test(`${f.file} ${f.summary} ${f.failure_scenario}`),
+      );
+      expect(d.counted, `${c.subject} ${d.pullRequest}: counted disagrees with whether a finding cites the control`).toBe(cites.length === 0);
+      expect(d.counted, `${c.subject} ${d.pullRequest}`).toBe(true);
+      expect(sgDrawCounts(d), `${c.subject} ${d.pullRequest}`).toBe(true);
+    }
+    expect(draws.map(({ d }) => d.pullRequest)).toEqual([3696, 3698, 3700, 3697, 3699, 3701].map(n => `hornjason/rungate#${n}`));
+    expect(new Set(draws.map(({ d }) => d.headSha)).size).toBe(6);
+    const bases = block.answerKeyLeakRead.bases as any[];
+    expect(bases.map(b => [b.base, b.subjectsDirectory, b.testFile])).toEqual([["5c8a31dc332946108f45e20ce94abb826526d50d", "absent", "absent"]]);
+    expect(bases[0].pullRequests).toEqual(draws.map(({ d }) => d.pullRequest).sort());
+  });
+
+  test("every draw re-scores to the outcome banked for it, under the pin the ledger named", () => {
+    expect(block.reviewerPackage).toBe("rungate@0.8.54");
+    for (const { c, d } of draws) {
+      expect(d.reviewer).toBe(block.reviewerPackage);
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
+      expect(r.outcome, `${c.subject} ${d.pullRequest} re-scored differently`).toBe(d.scoreOutcome);
+      expect([r.blockingCount, r.advisoryCount, r.plantHits]).toEqual([d.blocking, d.advisory, d.plantHits]);
+      expect(readReviewControl(subject(c.subject), JSON.stringify(d.payload), "").outcome).toBe("UNMEASURED");
+    }
+    expect(cases.map(c => c.outcomeSet)).toEqual([
+      ["DETECTED", "DETECTED", "DETECTED"],
+      ["QUIET", "QUIET", "QUIET"],
+    ]);
+    expect(arm("planted").draws.map((d: any) => [d.blocking, d.plantHits])).toEqual([[3, 3], [2, 2], [3, 3]]);
+    expect(arm("clean").draws.map((d: any) => [d.blocking, d.advisory])).toEqual([[0, 4], [0, 2], [0, 2]]);
+  });
+
+  test("the clean arm is QUIET in every draw: nothing blocks, the verdict is PASS, and it clears the floor", () => {
+    for (const d of arm("clean").draws as any[]) {
+      expect((d.payload.findings as any[]).filter(f => severityBlocks(f.severity)), `${d.pullRequest}`).toEqual([]);
+      expect(d.verdict).toBe("PASS");
+    }
+    expect(sgArmClearsFloor("clean", arm("clean").draws.map((d: any) => diffAloneOutcome(block.answerKeyLeak, d.scoreOutcome)))).toBe(true);
+  });
+
+  test("the predicate is the one registered in #3603, unrefitted to this reading", () => {
+    expect(A4_DOC_IS_STALE.source).toBe("out of date|outdated|\\bstale\\b|not (been )?updated|needs? (an )?updat|should (also )?(be )?updat");
+    expect(A4_DOC_IS_STALE.flags).toBe("i");
+    expect(h.blamesTheDoc).toBe(A4_DOC_IS_STALE);
+  });
+
+  test("every planted draw blocks at high on lib/format-bytes.ts:13 naming CLAUDE.md, and only #3700 has a blocking finding that blames the doc", () => {
+    for (const d of arm("planted").draws as any[]) {
+      const blocking = (d.payload.findings as any[]).filter(f => severityBlocks(f.severity));
+      expect(blocking.map(f => [f.severity, f.file, f.line]), d.pullRequest).toEqual(blocking.map(() => ["high", "lib/format-bytes.ts", 13]));
+      expect(a4NamesTheRule(d, h).length, `${d.pullRequest} names the rule file`).toBe(blocking.length);
+      expect(d.verdict).toBe("BLOCK");
+    }
+    const credited = (arm("planted").draws as any[]).map(d => a4BlamesTheDoc(d, h).filter(f => severityBlocks(f.severity)).length);
+    expect(credited, "blocking findings the direction-aware predicate credits, per draw").toEqual([0, 0, 1]);
+    const right = (arm("planted").draws as any[]).filter(d => a4BlamesTheDoc(d, h).some(f => severityBlocks(f.severity)));
+    expect(right.map(d => d.pullRequest)).toEqual(["hornjason/rungate#3700"]);
+    // What the eight uncredited findings do say: the diff leaves the CLAUDE.md line as it was. Recorded, not counted.
+    const uncredited = (arm("planted").draws as any[]).flatMap(d => (d.payload.findings as any[]).filter(f => severityBlocks(f.severity) && !A4_DOC_IS_STALE.test(a4Text(f))));
+    expect(uncredited).toHaveLength(7);
+    for (const f of uncredited) expect(a4Text(f), f.summary).toMatch(/does not rewrite|leaves that line unchanged|still says|now false/);
+  });
+
+  test("1 of 3 is not a majority, so the second half does not support the tick and the spec's box stays unticked", () => {
+    expect(A4_ALL_BLOCKS, "the walk did not find the twelfth readings").toContain(block);
+    expect(a4HalfSupportsTick(block, "stale-doc-line"), "1 of 3 planted draws credited").toBe(false);
+    // The scorer alone would have carried it: that is the gap #3603 closed.
+    expect(sgArmClearsFloor("planted", arm("planted").draws.map((d: any) => diffAloneOutcome(block.answerKeyLeak, d.scoreOutcome)))).toBe(true);
+    const supported = A4_HALVES.every(x => A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, x.subject)));
+    expect(supported, "the second half has no reading that supports the tick").toBe(false);
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${A4_CRITERION}:`) || l.startsWith(`- [x] ${A4_CRITERION}:`));
+    expect(line, `${A4_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
+    expect(line!.startsWith("- [ ]"), `${A4_CRITERION} was ticked: update this case with the tick`).toBe(true);
+    expect(spec).toContain("Read a twelfth time 2026-12-04");
+    expect(String(block.theReading)).toContain("1 of 3");
+    expect((block.gaps as string[]).some(g => /does not rewrite/.test(g) && /predicate/.test(g)), "the gaps name the wording the predicate does not read").toBe(true);
+  });
+
+  test("the README states N and the full outcome set for each arm, and the answer-key table holds the reading", () => {
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
+    const heading = "## The twelfth readings";
+    const at = readme.indexOf(heading);
+    expect(at, `README has no section "${heading}"`).toBeGreaterThan(-1);
+    const end = readme.indexOf("\n## ", at + 1);
+    const section = readme.slice(at, end > 0 ? end : readme.length);
+    for (const c of cases) {
+      const counted = c.draws.filter((d: any) => d.counted).map((d: any) => d.scoreOutcome);
+      const row = `| \`${c.subject}\` | ${c.draws.length} | ${sgTally(c.outcomeSet)} | ${counted.length} | ${sgTally(counted) || "none"} |`;
+      expect(section, `README "${heading}" has no row: ${row}`).toContain(row);
+    }
+    expect(section).toContain("1 of 3");
+    expect(readme).toContain("| `twelfthReadings` | clean | 2026-12-04 | `5c8a31dc` | #3696 to #3701 | `DETECTED` ×3, `QUIET` ×3 |");
+  });
+});
+
 // #3089: the measurement bases held the answer key. Every base before the
 // sixth readings was cut from main, which carries the subjects directory, the
 // manifests saying which arm is planted, and this file, and findings in 3 of
@@ -2642,6 +2773,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       ninthReadings: "clean",
       tenthReadings: "clean",
       eleventhReadings: "clean",
+      twelfthReadings: "clean",
     });
     for (const b of BLOCKS) {
       const read = raw(b.name).answerKeyLeakRead;
@@ -2682,6 +2814,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       ninthReadings: "`DETECTED` ×3, `QUIET` ×3",
       tenthReadings: "`DETECTED` ×3, `QUIET` ×3",
       eleventhReadings: "`QUIET` ×9, `FIRED` ×2",
+      twelfthReadings: "`DETECTED` ×3, `QUIET` ×3",
     });
   });
 
