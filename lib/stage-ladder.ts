@@ -116,23 +116,53 @@ export function readsLiveBoard(verify: string): boolean {
  */
 export const BOARD_PIPELINE_PREFIXES: readonly string[] = ["lib/board-", "scripts/board-", ".github/workflows/board-"];
 /**
- * Exact files: the plan's runner and the import closure of what the live
- * commands execute (`bin/rungate.ts board-conformance` and
- * `scripts/board-conformance.ts`). A test walks that closure and refuses a
- * file that is not here, so a new import cannot fall off the list.
+ * Exact files: `lib/stage-ladder.ts`, which runs the plan, and the import
+ * closure of what the live commands execute: `bin/rungate.ts`, the script it
+ * runs (`scripts/board-conformance.ts`) and the producer that script SPAWNS
+ * (`scripts/board-snapshot.ts`), whose imports are most of this list. The
+ * `board-` files in `lib/` and `scripts/` are matched by prefix. A test
+ * walks that closure and refuses a file that is not here, so a new import
+ * cannot fall off the list.
  */
 export const BOARD_PIPELINE_FILES: readonly string[] = [
   "lib/stage-ladder.ts",
   "bin/rungate.ts",
-  "scripts/board-conformance.ts",
+  "lib/branch-cleanup.ts",
   "lib/cli-commands.ts",
+  "lib/config-loader.ts",
+  "lib/config-readers.ts",
+  "lib/consumer-triage.ts",
+  "lib/content-hash.ts",
+  "lib/derived-spec.ts",
+  "lib/failure-intake.ts",
+  "lib/finding-arbiter.ts",
+  "lib/finding-jury.ts",
+  "lib/frontmatter.ts",
+  "lib/git-isolation.ts",
+  "lib/github.ts",
   "lib/harness-identity.ts",
   "lib/install-integrity.ts",
+  "lib/issue-decomposition.ts",
+  "lib/issue-file-overlap.ts",
+  "lib/issue-repair.ts",
+  "lib/issue-shape.ts",
   "lib/js-top-level-code.ts",
+  "lib/live-issues.ts",
   "lib/markdown-fence.ts",
+  "lib/milestone-title.ts",
   "lib/package-boundaries.ts",
   "lib/package-closure.ts",
   "lib/package-dispatch.ts",
+  "lib/path-probe.ts",
+  "lib/rule-promotion.ts",
+  "lib/rungate-schema.ts",
+  "lib/sc-ids.ts",
+  "lib/scaffold/ai-review-step.ts",
+  "lib/spec-deps.ts",
+  "lib/spec-evidence.ts",
+  "lib/spec-placement.ts",
+  "lib/spec-source.ts",
+  "lib/strip-js-comments.ts",
   "lib/ts-ast.ts",
 ];
 /** The plan: the source of the live items' commands. It counts only when the diff changes one of them. */
@@ -195,24 +225,29 @@ export type GitRun = (args: string[]) => { status: number | null; stdout: string
 
 /**
  * Read the pull request's diff against main and decide. Every way of not
- * reading it, a non-zero git, a missing merge base, a plan that will not
- * parse, is `read: false`, which {@link liveBoardDecision} runs.
+ * reading it is `read: false`, which {@link liveBoardDecision} runs: a
+ * non-zero git (a shallow clone has no merge base), a missing merge base, a
+ * plan that cannot be read at either end, and an EMPTY diff, which is what a
+ * push to main, a release run or a local run on main reads, not a pull
+ * request's. ADR-042 Decision 4 limits the skip to pull requests; the push and
+ * release skips are Decision 1's and another change's. Renames are listed as a
+ * delete and an add, so a board file moved away still counts. The plan is read
+ * from HEAD, the same commits the diff is, never from the working tree.
  */
-export function readLiveBoardDiff(git: GitRun, headPlan: () => string, range = "origin/main...HEAD"): DiffReading {
-  const names = git(["diff", "--name-only", range]);
+export function readLiveBoardDiff(git: GitRun, range = "origin/main...HEAD"): DiffReading {
+  const names = git(["diff", "--name-only", "--no-renames", range]);
   if (names.status !== 0) return { read: false, why: `git diff ${range} exited ${names.status}` };
   const mb = git(["merge-base", "origin/main", "HEAD"]);
   const base = mb.stdout.trim();
   if (mb.status !== 0 || base === "") return { read: false, why: "no merge base with origin/main" };
   const files = names.stdout.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  if (files.length === 0) return { read: false, why: `${range} is empty, so it is not a pull request's diff` };
   let planVerifyChanged = false;
   if (files.includes(PLAN_FILE)) {
-    const b = git(["show", `${base}:${PLAN_FILE}`]);
-    try {
-      planVerifyChanged = liveVerifyChanged(b.status === 0 ? b.stdout : null, headPlan());
-    } catch {
-      return { read: false, why: `${PLAN_FILE} could not be compared with its base` };
-    }
+    const head = git(["show", `HEAD:${PLAN_FILE}`]);
+    if (head.status !== 0) return { read: false, why: `${PLAN_FILE} could not be read at HEAD` };
+    const old = git(["show", `${base}:${PLAN_FILE}`]);
+    planVerifyChanged = liveVerifyChanged(old.status === 0 ? old.stdout : null, head.stdout);
   }
   return { read: true, range, base, files, planVerifyChanged };
 }

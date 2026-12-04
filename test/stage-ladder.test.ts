@@ -26,6 +26,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 import { BOARD_SNAPSHOT_DIR_ENV } from "../scripts/board-conformance";
+import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { generateProjectState } from "../lib/scaffold/steps";
 import {
   COMMAND_NOT_FOUND,
@@ -38,7 +39,6 @@ import {
   LIVE_BOARD_REREAD_WAIT_MS,
   readsLiveBoard,
   rereadShort,
-  PLAN_FILE,
   liveBoardDecision,
   readLiveBoardDiff,
   type DiffReading,
@@ -387,10 +387,11 @@ function verifyDoneItems(
 
 /** The pull request's diff, read the way ADR-042 Decision 4 names: `git diff --name-only origin/main...HEAD`. */
 const gitInRoot: GitRun = (args) => {
-  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf-8" });
+  // Without the ambient GIT_* overrides a hook sets: the diff must be this tree's, not another repository's.
+  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf-8", env: withoutAmbientGitOverrides(process.env) });
   return { status: r.status, stdout: r.stdout ?? "" };
 };
-const diffReading = (): DiffReading => readLiveBoardDiff(gitInRoot, () => readFileSync(join(ROOT, PLAN_FILE), "utf-8"));
+const diffReading = (): DiffReading => readLiveBoardDiff(gitInRoot);
 
 /**
  * One re-read's command budget. A live read took about 5s in 2026-11 (see
