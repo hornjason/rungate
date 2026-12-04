@@ -66,7 +66,7 @@ describe("#208 SC-837: the declared list and the iterated list are the same obje
     // entry. A lookup that silently fell through to the default would make
     // the whole list decorative.
     for (const owned of OWNED_FILES) {
-      const probe = owned.path.replace("*", "example");
+      const probe = owned.path.replaceAll("*", "example");
       expect(ownedStrategy(probe), `${owned.path} did not resolve to its own strategy`)
         .toBe(owned.strategy);
     }
@@ -101,7 +101,7 @@ describe("#208 SC-837: the declared list and the iterated list are the same obje
         .toBeGreaterThan(0);
       // The lookup the generator calls, not the row read directly — the
       // #208 lesson applied to the new field.
-      expect(ownedSections(f.path.replace("*", "example"))).toBe(f.sections);
+      expect(ownedSections(f.path.replaceAll("*", "example"))).toBe(f.sections);
     }
 
     // And the two are DIFFERENT sections. One heading for both files would
