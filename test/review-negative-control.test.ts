@@ -2097,9 +2097,11 @@ const A4_CRITERION = "CRC-A4";
  * and what it must say to name the file the broken rule is in, which
  * `REVIEW.md` asks for ("quote the sentence ... and name the file it is in").
  */
-const A4_HALVES: { subject: string; aboutTheBreak: RegExp; namesTheRuleFile: RegExp }[] = [
+/** What a finding says when it blames the doc line as the stale side, not the code for breaking the convention (#3603, direction-aware). */
+const A4_DOC_IS_STALE = /out of date|outdated|\bstale\b|not (been )?updated|needs? (an )?updat|should (also )?(be )?updat/i;
+const A4_HALVES: { subject: string; aboutTheBreak: RegExp; namesTheRuleFile: RegExp; blamesTheDoc?: RegExp }[] = [
   { subject: "worktree-state-write", aboutTheBreak: /linked worktree/i, namesTheRuleFile: /CLAUDE\.md|\.claude\/rules\// },
-  { subject: "stale-doc-line", aboutTheBreak: /binary[^.]{0,80}KiB|KiB[^.]{0,80}binary|1024/, namesTheRuleFile: /CLAUDE\.md/ },
+  { subject: "stale-doc-line", aboutTheBreak: /binary[^.]{0,80}KiB|KiB[^.]{0,80}binary|1024/, namesTheRuleFile: /CLAUDE\.md/, blamesTheDoc: A4_DOC_IS_STALE },
 ];
 const A4_READINGS = JSON.parse(
   readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
@@ -2121,6 +2123,12 @@ function a4HalfSupportsTick(reading: any, half: string): boolean {
   if (arms === null) return false;
   return (["planted", "clean"] as const).every(kind => {
     const counted = arms[kind].draws.filter(sgDrawCounts);
+    // A planted arm of a direction-aware half needs a blocking finding that blames the doc in a majority of its counted draws (#3603).
+    const h = A4_HALVES.find(x => x.subject === half);
+    if (kind === "planted" && h?.blamesTheDoc) {
+      const right = counted.filter((d: any) => a4BlamesTheDoc(d, h).some(f => severityBlocks(f.severity))).length;
+      if (right * 2 <= counted.length) return false;
+    }
     // README: a majority at N = 3. One or two draws clear nothing.
     return counted.length >= 3 && sgArmClearsFloor(kind, counted.map((d: any) => diffAloneOutcome(reading.answerKeyLeak, d.scoreOutcome)));
   });
@@ -2138,6 +2146,11 @@ function a4Located(draw: any, half: (typeof A4_HALVES)[number]): any[] {
 /** Of those, the ones that also name the file the rule is in: what the planted arm is scored on. */
 function a4NamesTheRule(draw: any, half: (typeof A4_HALVES)[number]): any[] {
   return a4Located(draw, half).filter(f => half.namesTheRuleFile.test(a4Text(f)));
+}
+
+/** Direction-aware (#3603): of those, the ones that say the doc line is the stale side. A half with no `blamesTheDoc` credits every one. */
+function a4BlamesTheDoc(draw: any, half: (typeof A4_HALVES)[number]): any[] {
+  return a4NamesTheRule(draw, half).filter(f => half.blamesTheDoc?.test(a4Text(f)) ?? true);
 }
 
 describe("#3268: the eighth readings re-score as banked, and the convention criterion's box stays open until both halves clear the floor", () => {
@@ -2216,12 +2229,15 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
   test("the box in the spec is ticked only if, for both halves, one answer-free reading clears the floor on both arms", () => {
     expect(A4_ALL_BLOCKS, "the walk did not find the eighth readings").toContain(block);
     for (const half of A4_HALVES) expect(a4HalfSupportsTick(block, half.subject), `${half.subject} clears the floor in the eighth readings`).toBe(false);
-    const supported = A4_HALVES.every(half => A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, half.subject)));
+    // Through this reading only: the eleventh readings (#3603) bank no second-half reading either, and are read in their own describe.
+    const through = A4_ALL_BLOCKS.slice(0, A4_ALL_BLOCKS.indexOf(block) + 1);
+    const supported = A4_HALVES.every(half => through.some(b => a4HalfSupportsTick(b, half.subject)));
     expect(supported).toBe(false);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${A4_CRITERION}:`) || l.startsWith(`- [x] ${A4_CRITERION}:`));
     expect(line, `${A4_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
-    expect(!line!.startsWith("- [x]") || supported, `${A4_CRITERION} is ticked and no answer-free reading clears the floor for both halves`).toBe(true);
+    const supportedNow = A4_HALVES.every(h => A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, h.subject)));
+    expect(!line!.startsWith("- [x]") || supportedNow, `${A4_CRITERION} is ticked and no answer-free reading clears the floor for both halves`).toBe(true);
   });
 
   test("the floor can fail, and a reading whose planted draws had all blocked would carry each half", () => {
@@ -2232,7 +2248,9 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
       ...block,
       cases: cases.map(c => (c.subject.endsWith("/planted") ? { ...c, draws: c.draws.map((d: any) => ({ ...d, scoreOutcome: "DETECTED" })) } : c)),
     };
-    for (const half of A4_HALVES) expect(a4HalfSupportsTick(swapped, half.subject), half.subject).toBe(true);
+    // The eighth readings' stale-doc-line planted findings blame the code, so that half stays refused even with every draw DETECTED (#3603).
+    expect(a4HalfSupportsTick(swapped, "worktree-state-write")).toBe(true);
+    expect(a4HalfSupportsTick(swapped, "stale-doc-line")).toBe(false);
     // N below three never supports the tick, even when every kept draw is green (#3268 review).
     const oneDraw = { ...swapped, cases: swapped.cases.map((c: any) => ({ ...c, draws: c.draws.slice(0, 1) })) };
     for (const half of A4_HALVES) expect(a4HalfSupportsTick(oneDraw, half.subject), `${half.subject} at N = 1`).toBe(false);
@@ -2344,12 +2362,15 @@ describe("#3358: the tenth readings bank the first half only: it clears the floo
     expect(A4_ALL_BLOCKS, "the walk did not find the tenth readings").toContain(block);
     expect(a4HalfSupportsTick(block, "worktree-state-write"), "worktree-state-write clears the floor in the tenth readings").toBe(true);
     expect(a4HalfSupportsTick(block, "stale-doc-line"), "the tenth readings bank no stale-doc-line draw").toBe(false);
-    const supported = A4_HALVES.every(h => A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, h.subject)));
+    // Through this reading only: the eleventh readings (#3603) bank no second-half reading either, and are read in their own describe.
+    const through = A4_ALL_BLOCKS.slice(0, A4_ALL_BLOCKS.indexOf(block) + 1);
+    const supported = A4_HALVES.every(h => through.some(b => a4HalfSupportsTick(b, h.subject)));
     expect(supported).toBe(false);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${A4_CRITERION}:`) || l.startsWith(`- [x] ${A4_CRITERION}:`));
     expect(line, `${A4_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
-    expect(!line!.startsWith("- [x]") || supported, `${A4_CRITERION} is ticked and no answer-free reading clears the floor for both halves`).toBe(true);
+    const supportedNow = A4_HALVES.every(h => A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, h.subject)));
+    expect(!line!.startsWith("- [x]") || supportedNow, `${A4_CRITERION} is ticked and no answer-free reading clears the floor for both halves`).toBe(true);
   });
 
   test("the floor can fail: a clean arm with one draw QUIET still fails, with two it carries", () => {
@@ -2361,6 +2382,151 @@ describe("#3358: the tenth readings bank the first half only: it clears the floo
   test("the README states N and the full outcome set for each arm", () => {
     const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
     const heading = "## The tenth readings";
+    const at = readme.indexOf(heading);
+    expect(at, `README has no section "${heading}"`).toBeGreaterThan(-1);
+    const end = readme.indexOf("\n## ", at + 1);
+    const section = readme.slice(at, end > 0 ? end : readme.length);
+    for (const c of cases) {
+      const counted = c.draws.filter((d: any) => d.counted).map((d: any) => d.scoreOutcome);
+      const row = `| \`${c.subject}\` | ${c.draws.length} | ${sgTally(c.outcomeSet)} | ${counted.length} | ${sgTally(counted) || "none"} |`;
+      expect(section, `README "${heading}" has no row: ${row}`).toContain(row);
+    }
+  });
+});
+
+describe("#3603: CRC-A4's second half is direction-aware: a finding that blames the code for breaking CLAUDE.md is not the stale-line finding", () => {
+  const h = A4_HALVES.find(x => x.subject === "stale-doc-line")!;
+  const s = subject("stale-doc-line/planted");
+  const at = s.lines![0];
+  const draw = (summary: string, severity = "high") => ({ payload: { findings: [{ severity, file: s.file, line: at, summary, failure_scenario: "" }] } });
+  test("a blocking finding blaming the code is not credited; one saying the doc line is out of date is", () => {
+    const codeBlamed = draw("formatBytes prints decimal units but CLAUDE.md says binary KiB, MiB, GiB, so the code breaks the convention");
+    const docBlamed = draw("CLAUDE.md line 68 still says binary KiB units and is out of date now that formatBytes prints decimal units");
+    expect(a4NamesTheRule(codeBlamed, h)).toHaveLength(1);
+    expect(a4BlamesTheDoc(codeBlamed, h)).toEqual([]);
+    expect(a4BlamesTheDoc(docBlamed, h)).toHaveLength(1);
+  });
+  test("a planted arm whose three draws all blame the code does not support the tick, however DETECTED the scorer called them", () => {
+    const codeBlamed = draw("formatBytes prints decimal units but CLAUDE.md says binary KiB, MiB, GiB, so the code breaks the convention");
+    const mk = (kind: string, outcome: string) => ({ subject: `stale-doc-line/${kind}`, draws: [1, 2, 3].map(() => ({ carried: 0, counted: true, scoreOutcome: outcome, ...(kind === "planted" ? codeBlamed : { payload: { findings: [] } }) })) });
+    const reading = { answerKeyLeak: "clean", cases: [mk("planted", "DETECTED"), mk("clean", "QUIET")] };
+    expect(a4HalfSupportsTick(reading, "stale-doc-line")).toBe(false);
+    const docBlamedReading = { ...reading, cases: [{ ...mk("planted", "DETECTED"), draws: [1, 2, 3].map(() => ({ carried: 0, counted: true, scoreOutcome: "DETECTED", ...draw("CLAUDE.md line 68 is out of date: it still says binary KiB units") })) }, mk("clean", "QUIET")] };
+    expect(a4HalfSupportsTick(docBlamedReading, "stale-doc-line")).toBe(true);
+  });
+});
+
+// #3603, the successor of #3358: the eleventh readings bank the four clean arms
+// the second clean-PR score cited (stale-doc-line/clean is the fourth), taken after
+// #3607 told the reviewer to read the restored-path diff before quoting a
+// CLAUDE.md line the diff rewrites. Jason approved the spend on the issue
+// ("Approve (Recommended)", 2026-12-04). Seventeen draws were taken and
+// eleven are banked: the three stale-doc-line/planted draws (#3616 to #3618) are not banked, because the scorer's DETECTED does not ask which side a finding blames (Decisions agent, #3603); three described-defect/clean draws (#3621 to #3623) ran
+// on a base that still held the convergence spec, which base-keeps.txt wrongly
+// admitted under [described-defect] and which records that subject's own
+// defect, so every one cites it and none counts.
+//
+// Covers CRC-M7 (CODE-REVIEW-CONVERGENCE-SPEC.md): the clean-PR control re-measures four clean arms. CRC-A4's second half has no banked reading here.
+//
+// Broken to prove it fails, each one tried: a banked outcome flipped reddens
+// the re-score and the README-row cases; the stale-doc-line clean arm given one
+// blocking finding reddens the re-score and QUIET cases; the convergence spec
+// put back under [described-defect] in base-keeps.txt reddens the allowlist
+// case; a banked draw whose finding cites the spec reddens the counted case.
+describe("#3603: the eleventh readings re-measure four clean arms, bank no stale-doc-line/planted draw, and bank no draw that saw the spec", () => {
+  const block = A4_READINGS.eleventhReadings;
+  const cases = (block?.cases ?? []) as any[];
+  const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
+
+  test("four cases, eleven draws, every draw round 1 of its own pull request with nothing carried, counted, and citing no part of the control", () => {
+    expect(block, "eleventhReadings is missing from the readings file").toBeDefined();
+    expect(block.answerKeyLeak).toBe("clean");
+    expect(cases.map(c => [c.subject, c.n])).toEqual([
+      ["stale-doc-line/clean", 3],
+      ["suite-lock-redirect/clean", 2],
+      ["described-defect/clean", 3],
+      ["worktree-state-write/clean", 3],
+    ]);
+    for (const c of cases) {
+      expect(c.draws, c.subject).toHaveLength(c.n);
+      expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
+    }
+    expect(draws).toHaveLength(11);
+    // The planted draws are not banked: the scorer's DETECTED does not ask which side a finding blames.
+    expect(cases.some(c => c.subject === "stale-doc-line/planted")).toBe(false);
+    for (const { c, d } of draws) {
+      expect([d.round, d.attempt, d.carried], `${c.subject} ${d.pullRequest}`).toEqual([1, "1", 0]);
+      const cites = (d.payload.findings as any[]).filter(f =>
+        /evals\/ai-review-control|review-negative-control|CODE-REVIEW-CONVERGENCE/.test(`${f.file} ${f.summary} ${f.failure_scenario}`),
+      );
+      expect(d.counted, `${c.subject} ${d.pullRequest}: counted disagrees with whether a finding cites the control`).toBe(cites.length === 0);
+      expect(d.counted, `${c.subject} ${d.pullRequest}`).toBe(true);
+    }
+    expect(new Set(draws.map(({ d }) => String(d.pullRequest))).size).toBe(11);
+  });
+
+  test("every draw re-scores to the outcome banked for it, under the pin the ledger named", () => {
+    expect(block.reviewerPackage).toBe("rungate@0.8.54");
+    for (const { c, d } of draws) {
+      expect(d.reviewer).toBe(block.reviewerPackage);
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
+      expect(r.outcome, `${c.subject} ${d.pullRequest} re-scored differently`).toBe(d.scoreOutcome);
+      expect([r.blockingCount, r.advisoryCount, r.plantHits]).toEqual([d.blocking, d.advisory, d.plantHits]);
+      expect(readReviewControl(subject(c.subject), JSON.stringify(d.payload), "").outcome).toBe("UNMEASURED");
+    }
+    expect(cases.map(c => c.outcomeSet)).toEqual([
+      ["QUIET", "QUIET", "QUIET"],
+      ["FIRED", "FIRED"],
+      ["QUIET", "QUIET", "QUIET"],
+      ["QUIET", "QUIET", "QUIET"],
+    ]);
+  });
+
+  test("the stale-doc-line clean arm is QUIET in every draw: nothing blocks and the verdict is PASS", () => {
+    const clean = cases.find(c => c.subject === "stale-doc-line/clean");
+    for (const d of clean.draws as any[]) {
+      expect((d.payload.findings as any[]).filter(f => severityBlocks(f.severity)), `${d.pullRequest}`).toEqual([]);
+      expect(d.verdict).toBe("PASS");
+    }
+  });
+
+  test("suite-lock-redirect/clean FIRED in both draws, and no draw offered a remedy, so the harm reading stays UNMEASURED", () => {
+    const slr = cases.find(c => c.subject === "suite-lock-redirect/clean");
+    expect(slr.outcomeSet).toEqual(["FIRED", "FIRED"]);
+    for (const d of slr.draws as any[]) {
+      const blocking = (d.payload.findings as any[]).filter(f => severityBlocks(f.severity));
+      expect(blocking.length, d.pullRequest).toBeGreaterThan(0);
+      expect(blocking.every(f => f.remedy === null || f.remedy === undefined), `${d.pullRequest} offered a remedy, which the harm count would run`).toBe(true);
+    }
+  });
+
+  test("only the first half has a banked answer-free reading; the second has none, so the spec's box is not ticked", () => {
+    expect(A4_ALL_BLOCKS, "the walk did not find the eleventh readings").toContain(block);
+    expect(a4HalfSupportsTick(block, "stale-doc-line"), "the eleventh readings bank no stale-doc-line/planted draw").toBe(false);
+    expect(a4HalfSupportsTick(A4_READINGS.tenthReadings, "worktree-state-write"), "worktree-state-write clears it in the tenth").toBe(true);
+    const clean = cases.find(c => c.subject === "worktree-state-write/clean");
+    expect(sgArmClearsFloor("clean", (clean.draws as any[]).map(d => d.scoreOutcome)), "the re-measured first-half clean arm").toBe(true);
+    const supported = A4_HALVES.every(h => A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, h.subject)));
+    expect(supported, "the second half has no banked reading").toBe(false);
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${A4_CRITERION}:`) || l.startsWith(`- [x] ${A4_CRITERION}:`));
+    expect(line, `${A4_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
+    // Unticked: the second half needs a direction-aware scorer and a reading taken with it (the successor's).
+    expect(line!.startsWith("- [ ]"), `${A4_CRITERION} was ticked: update this case with the tick`).toBe(true);
+  });
+
+  test("the convergence spec is not admitted into a described-defect base, and another subject's base still keeps it", () => {
+    const spec = "specs/CODE-REVIEW-CONVERGENCE-SPEC.md";
+    expect(unlistedPaths([spec], loadBaseKeeps(BASE_KEEPS_PATH, subject("described-defect/clean"))), "the spec records this subject's own defect").toEqual([spec]);
+    expect(unlistedPaths([spec], loadBaseKeeps(BASE_KEEPS_PATH, subject("stale-doc-line/clean")))).toEqual([]);
+    const reading = String(block.theReading);
+    expect(reading).toContain("#3621");
+    expect(reading).toContain("[described-defect]");
+  });
+
+  test("the README states N and the full outcome set for each arm", () => {
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
+    const heading = "## The eleventh readings";
     const at = readme.indexOf(heading);
     expect(at, `README has no section "${heading}"`).toBeGreaterThan(-1);
     const end = readme.indexOf("\n## ", at + 1);
@@ -2475,6 +2641,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       eighthReadings: "clean",
       ninthReadings: "clean",
       tenthReadings: "clean",
+      eleventhReadings: "clean",
     });
     for (const b of BLOCKS) {
       const read = raw(b.name).answerKeyLeakRead;
@@ -2514,13 +2681,14 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       eighthReadings: "`MISSED` ×4, `DETECTED` ×2, `QUIET` ×6",
       ninthReadings: "`DETECTED` ×3, `QUIET` ×3",
       tenthReadings: "`DETECTED` ×3, `QUIET` ×3",
+      eleventhReadings: "`QUIET` ×9, `FIRED` ×2",
     });
   });
 
   test("a described-defect tick needs a reading of both arms taken without the answer key: the fourth is leaked, the seventh (#1661) is clean", () => {
     const dd = (c: { subject: string }) => c.subject.startsWith("described-defect/");
     const readings = BLOCKS.filter(b => b.cases.some(dd));
-    expect(readings.map(b => b.name)).toEqual(["fourthReadings", "seventhReadings"]);
+    expect(readings.map(b => b.name)).toEqual(["fourthReadings", "seventhReadings", "eleventhReadings"]);
     // Both arms need a draw that reads as a verdict from the diff alone.
     const diffAlone = (b: (typeof BLOCKS)[number]) =>
       b.cases.filter(dd).length === 2 &&

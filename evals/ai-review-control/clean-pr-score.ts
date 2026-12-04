@@ -241,6 +241,18 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
       },
     ],
   },
+  {
+    // #3603: the first reading since #3607 in which every clean subject the second score measured is measured again, by
+    // one reviewer on one day, answer-free. stale-doc-line/clean is cited for the first time (its eighth readings are
+    // excluded above): it is the arm that FIRED 3 of 3 before #3607 and is QUIET 3 of 3 after it.
+    cites: [
+      { block: "eleventhReadings", subject: WSW },
+      { block: "eleventhReadings", subject: SLR },
+      { block: "eleventhReadings", subject: "described-defect/clean" },
+      { block: "eleventhReadings", subject: "stale-doc-line/clean" },
+    ],
+    excluded: [],
+  },
 ];
 
 const CLEAN_PR_SCORES_WHAT =

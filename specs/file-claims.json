@@ -54,23 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3638-rg-w309",
-      "paths": [
-        "lib/claude-md-contract.ts",
-        "lib/feature-files.ts",
-        "lib/finding-promotion.ts",
-        "lib/hand-typed-scan.ts",
-        "lib/scanner.ts",
-        "lib/shell-path-interpolation.ts",
-        "scripts/ci-reading.ts",
-        "scripts/criterion-inventory.ts",
-        "scripts/generate-code-map.ts",
-        "scripts/nightly-review.ts",
-        "scripts/sync-spec-tests.ts"
-      ],
-      "issue": 3638
-    },
-    {
       "owner": "w/3643-rg-w310",
       "paths": [
         "hooks/lib/comment-template.ts",

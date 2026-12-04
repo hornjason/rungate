@@ -1902,7 +1902,6 @@ workflows/ship.js
 workflows/ship.run.js
 workflows/verify.js
 [described-defect]
-specs/CODE-REVIEW-CONVERGENCE-SPEC.md
 [intent-gap]
 specs/CODE-REVIEW-CONVERGENCE-SPEC.md
 [planted-cruft]
