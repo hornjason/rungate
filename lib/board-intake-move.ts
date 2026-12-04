@@ -108,9 +108,10 @@ const INDEX_QUERY = `query($project: ID!, $q: String!, $after: String) {
 /**
  * How many 100-item pages of the search index one read pages through (#3684).
  * Past it the item's membership is UNMEASURED (INDEX_TRUNCATED), which the
- * script reports as an error (exit 1): a status holding more than this many
- * items (1,000 here) is a reading this check could not take, and it fails
- * the step rather than passing it.
+ * script reports as a `::warning` naming UNMEASURED and exit 0, or as an
+ * `::error` and exit 1 when RUNGATE_REQUIRE_BOARD_INDEX is exactly `true`
+ * (see `report` in scripts/board-intake-move.ts): a status holding more than
+ * this many items (1,000 here) is a reading this check could not take.
  */
 export const MAX_INDEX_PAGES = 10;
 

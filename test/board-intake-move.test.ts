@@ -319,8 +319,8 @@ describe("#2183: a wrong-type id and a truncated field list are said as what the
   });
 });
 
-// #3684: the index check pages past 100 items and reads UNMEASURED, as an error, past its bound.
-describe("#3684: the index check pages the query, and past its bound refuses as INDEX_TRUNCATED (an error, exit 1)", () => {
+// #3684: the index check pages past 100 items and reads UNMEASURED past its bound (a warning, or an error when the consumer switch is true).
+describe("#3684: the index check pages the query, and past its bound reads INDEX_TRUNCATED (UNMEASURED: a warning and exit 0, an error and exit 1 under RUNGATE_REQUIRE_BOARD_INDEX=true)", () => {
   /** 250 items in one status: three pages of 100, 100 and 50, the target on the third. */
   const pages = [
     indexPage(Array.from({ length: 100 }, (_, i) => `PVTI_a${i}`), true, "c1"),
