@@ -65,3 +65,4 @@ If you skip any step, the session is invalid.
 - **Releasing to npm:** follow `docs/guides/RELEASING.md` step by step, starting at step 0. Do not improvise the order; each step failed once when skipped
 - See `specs/INSTRUCTION-COMPLIANCE-SPEC.md` for compliance testing system
 - Agent briefs only load when `agentType` matches `.claude/agents/{name}.md` filename (SC-249)
+- Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)
