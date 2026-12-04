@@ -294,6 +294,57 @@ describe("#2487: the proof names the claiming test", () => {
     expect(proofs.get("FIXTURE-SPEC.md::SC-9866")).toBe("test/claims.test.ts");
     expect(proofs.has("FIXTURE-SPEC.md::SC-9868")).toBe(false);
   });
+
+  // #3716: the title in `proved-by:` is the string's value, not its source.
+  test("testTitleAt unescapes \\' \\\" \\\\ and \\` so proved-by names the value", () => {
+    const apos = "test('SC-9873 it doesn\\'t drop', () => {});";
+    expect(testTitleAt(apos, apos.indexOf("SC-9873"))).toBe("SC-9873 it doesn't drop");
+    const dq = 'test("SC-9873 says \\"hi\\"", () => {});';
+    expect(testTitleAt(dq, dq.indexOf("SC-9873"))).toBe('SC-9873 says "hi"');
+    const bs = "test('SC-9873 a\\\\b', () => {});";
+    expect(testTitleAt(bs, bs.indexOf("SC-9873"))).toBe("SC-9873 a\\b");
+    const tick = "test(`SC-9873 a \\` tick`, () => {});";
+    expect(testTitleAt(tick, tick.indexOf("SC-9873"))).toBe("SC-9873 a ` tick");
+  });
+
+  test("a template literal with ${…} keeps its source text", () => {
+    const tpl = "test(`SC-9873 ${name} \\` kept`, () => {});";
+    expect(testTitleAt(tpl, tpl.indexOf("SC-9873"))).toBe("SC-9873 ${name} \\` kept");
+  });
+
+  test("proofsFor writes the apostrophe title unescaped", () => {
+    const dir = scratch();
+    writeFileSync(join(dir, "x.test.ts"), "test('SC-9874 it doesn\\'t drop', () => {});\n");
+    const proofs = proofsFor(new Map([["x.test.ts", [{ id: "SC-9874", specFile: "FIXTURE-SPEC.md" }]]]), new Set(["FIXTURE-SPEC.md::SC-9874"]), dir);
+    expect(proofs.get("FIXTURE-SPEC.md::SC-9874")).toBe('test/x.test.ts "SC-9874 it doesn\'t drop"');
+  });
+
+  // #3716: across files, a title claim outranks a comment-only claim.
+  test("a later file claiming in a title outranks an earlier file claiming in a comment", () => {
+    const dir = scratch();
+    writeFileSync(join(dir, "a-comment.test.ts"), "// covers SC-9875\nimport { test } from \"bun:test\";\ntest(\"other\", () => {});\n");
+    writeFileSync(join(dir, "b-title.test.ts"), 'import { test } from "bun:test";\ntest("SC-9875: the real proof", () => {});\n');
+    const credit = [{ id: "SC-9875", specFile: "FIXTURE-SPEC.md" }];
+    const map = new Map([["a-comment.test.ts", credit], ["b-title.test.ts", credit]]);
+    const proofs = proofsFor(map, new Set(["FIXTURE-SPEC.md::SC-9875"]), dir);
+    expect(proofs.get("FIXTURE-SPEC.md::SC-9875")).toBe('test/b-title.test.ts "SC-9875: the real proof"');
+  });
+
+  test("two files of the same kind keep the existing order; a comment-only file still credits itself", () => {
+    const dir = scratch();
+    writeFileSync(join(dir, "a.test.ts"), 'import { test } from "bun:test";\ntest("SC-9876: first", () => {});\n');
+    writeFileSync(join(dir, "b.test.ts"), 'import { test } from "bun:test";\ntest("SC-9876: second", () => {});\n');
+    writeFileSync(join(dir, "c.test.ts"), "// covers SC-9877\n");
+    const c76 = [{ id: "SC-9876", specFile: "FIXTURE-SPEC.md" }];
+    const map = new Map([
+      ["a.test.ts", c76],
+      ["b.test.ts", c76],
+      ["c.test.ts", [{ id: "SC-9877", specFile: "FIXTURE-SPEC.md" }]],
+    ]);
+    const proofs = proofsFor(map, new Set(["FIXTURE-SPEC.md::SC-9876", "FIXTURE-SPEC.md::SC-9877"]), dir);
+    expect(proofs.get("FIXTURE-SPEC.md::SC-9876")).toBe('test/a.test.ts "SC-9876: first"');
+    expect(proofs.get("FIXTURE-SPEC.md::SC-9877")).toBe("test/c.test.ts");
+  });
 });
 
 describe("#2487: end to end, the consumer's case", () => {
