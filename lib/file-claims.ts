@@ -53,7 +53,7 @@
  * DEAD regardless of what the file says.
  */
 
-import { underPrefix } from "./repo-path.ts";
+import { underPrefix, normaliseRepoPath } from "./repo-path.ts";
 
 /** The key that tells a store apart from an empty object. See {@link readFileClaims}. */
 export const FILE_CLAIMS_CONTROL_KEY = "claims";
@@ -139,6 +139,11 @@ function claimFault(raw: unknown, index: number): string | null {
     // will ever produce, so they would silently never match.
     if (p.startsWith("/")) return `${at} (${who}) paths[${i}] is absolute: ${p}`;
     if (p.split("/").includes("..")) return `${at} (${who}) paths[${i}] escapes the repository: ${p}`;
+    // The reader matches through normaliseRepoPath; a claim it cannot read
+    // (`.`, `./`, a quoted string) would be written and then cover nothing.
+    if (normaliseRepoPath(p.replace(/\/+$/, "")) === null) {
+      return `${at} (${who}) paths[${i}] cannot be matched (not a plain repo-relative path): ${p}`;
+    }
   }
   if (c.issue !== undefined && (typeof c.issue !== "number" || !Number.isSafeInteger(c.issue))) {
     return `${at} (${who}) has a non-integer issue`;

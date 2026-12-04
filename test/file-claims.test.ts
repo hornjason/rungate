@@ -108,6 +108,9 @@ describe("#1413: three readings, and an unreadable registry is not an empty one"
     ["a non-string path", [{ owner: "b", paths: [7] }], "is not a path"],
     ["an absolute path", [{ owner: "b", paths: ["/etc/passwd"] }], "is absolute"],
     ["a path escaping the repo", [{ owner: "b", paths: ["../x"] }], "escapes the repository"],
+    ["a whole-repo dot path", [{ owner: "b", paths: ["."] }], "cannot be matched"],
+    ["a ./ path", [{ owner: "b", paths: ["./"] }], "cannot be matched"],
+    ["a quoted path", [{ owner: "b", paths: ['"lib/x.ts"'] }], "cannot be matched"],
     ["a non-integer issue", [{ owner: "b", paths: ["a"], issue: "7" }], "non-integer issue"],
   ])("one bad entry refuses the WHOLE store: %s", (_label, claims, fragment) => {
     // Dropping the entry instead would release a lock silently, which is the
