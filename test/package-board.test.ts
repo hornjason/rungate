@@ -8,10 +8,22 @@
  * nothing of rungate's. A file the closure missed shows up as a module that
  * cannot be found.
  *
+ * What the package brings with it is its own manifest's dependencies, installed
+ * the way `bunx rungate@<version> <command>` installs them: `@octokit/rest` is
+ * one, and `audit-closing-references` cannot load without it. No other rungate
+ * package is among them.
+ *
+ * What was broken to make it fail: before this change the build refused,
+ * because `scripts/status-view.ts` read `bin/rungate.ts` (a file the board
+ * package does not have) to run `board-conformance`. The last case deletes one
+ * file the closure reaches (`lib/config-readers.ts`) from the built tree and
+ * `board-id` stops running with `Cannot find module`, so the green cases are
+ * green because the file was there.
+ *
  * SC-2838: The board package builds from the boundary table and runs the board and planning commands a consumer workflow calls in a repository that has no other rungate package installed (behavioral)
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, relative, resolve } from "path";
 import { assembledFiles, readBoundaryTable } from "../lib/package-boundaries";
@@ -22,18 +34,32 @@ const ROOT = resolve(import.meta.dir, "..");
 const scratch = mkdtempSync(join(tmpdir(), "pkg-board-"));
 const OUT = join(scratch, "pkg");
 const BIN = join(OUT, "bin/board.ts");
+const COMMANDS = readBoundaryTable(ROOT).packages.board;
 
 function sh(cmd: string[], cwd: string, env: Record<string, string> = {}) {
   const r = Bun.spawnSync(cmd, { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 
+const run = (args: string[], env: Record<string, string> = {}) => sh([process.execPath, BIN, ...args], consumer, env);
+
+/** Install a built package's own dependencies from the local cache; a cold cache falls back to the registry. */
+function installDependencies(dir: string): void {
+  const offline = sh([process.execPath, "install", "--offline"], dir);
+  if (offline.code === 0) return;
+  const online = sh([process.execPath, "install"], dir);
+  expect(online.code, online.err).toBe(0);
+}
+
 let consumer = "";
 beforeAll(() => {
   buildPackageFromTable(ROOT, "board", OUT);
+  installDependencies(OUT);
   // A repository with nothing of rungate's in it, and not this one.
   consumer = join(scratch, "consumer");
   expect(sh(["git", "init", "-q", consumer], scratch).code).toBe(0);
+  mkdirSync(join(consumer, ".claude/rungate"), { recursive: true });
+  writeFileSync(join(consumer, ".claude/rungate/config.json"), JSON.stringify({ board: { id: "PVT_consumer_board" } }));
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -42,7 +68,7 @@ describe("the board package is built from the table", () => {
     const expected = [...assembledFiles(ROOT, readBoundaryTable(ROOT), "board")];
     expect(expected.length).toBeGreaterThan(2);
     for (const f of expected) expect(existsSync(join(OUT, f))).toBe(true);
-    const onDisk = [...new Bun.Glob("**/*").scanSync({ cwd: OUT, dot: true })].sort();
+    const onDisk = [...new Bun.Glob("**/*").scanSync({ cwd: OUT, dot: true })].filter(f => !f.startsWith("node_modules") && !f.startsWith("bun.lock")).sort();
     expect(onDisk).toEqual([...expected, "bin/board.ts", "package.json"].sort());
     expect(existsSync(join(OUT, "bin/rungate.ts"))).toBe(false);
     expect(existsSync(join(OUT, "scripts/claim-files.ts"))).toBe(false);
@@ -51,8 +77,76 @@ describe("the board package is built from the table", () => {
 
   test("it is placed where no other rungate package can be resolved", () => {
     expect(relative(ROOT, OUT).startsWith("..")).toBe(true);
-    for (let dir = OUT; dirname(dir) !== dir; dir = dirname(dir)) {
+    for (let dir = dirname(OUT); dirname(dir) !== dir; dir = dirname(dir)) {
       expect(existsSync(join(dir, "node_modules")), `${dir}/node_modules`).toBe(false);
     }
+    // What is installed beside it is its manifest's own dependencies, and no rungate package among them.
+    const installed = readdirSync(join(OUT, "node_modules"));
+    expect(installed).toContain("@octokit");
+    expect(installed.filter(n => /rungate/i.test(n))).toEqual([]);
+  });
+});
+
+describe("it runs the board and planning commands a consumer workflow calls, on its own", () => {
+  test("board-id prints the board the consumer's config names", () => {
+    const r = run(["board-id"]);
+    expect(r.out.trim()).toBe("PVT_consumer_board");
+    expect(r.code).toBe(0);
+  });
+
+  test("audit-closing-references refuses a pull request that closes no issue, and says so", () => {
+    const payload = join(scratch, "pr.json");
+    writeFileSync(
+      payload,
+      JSON.stringify({
+        number: 7,
+        body: "a change with no closing reference",
+        files: [{ path: "src/a.ts" }],
+        closingIssuesReferences: [],
+        closingIssuesTotal: 0,
+        commits: [],
+        commitsTotal: 0,
+        author: { login: "someone", __typename: "User" },
+      }),
+    );
+    const enforced = run(["audit-closing-references", "--fixture", payload, "--repo", "o/r"], { RUNGATE_REQUIRE_CLOSING_REF: "true" });
+    expect(enforced.err).toContain("CLOSING-REFERENCE REFUSED: PR #7 closes no issue in o/r");
+    expect(enforced.code).toBe(1);
+    const advisory = run(["audit-closing-references", "--fixture", payload, "--repo", "o/r"], { RUNGATE_REQUIRE_CLOSING_REF: "" });
+    expect(advisory.out).toContain("NOT ENFORCED");
+    expect(advisory.code).toBe(0);
+  });
+
+  test("board-flow refuses an event it has no lane for, before it reads any credential", () => {
+    const r = run(["board-flow", "--repo", "o/r", "--event", "issue_deleted"]);
+    expect(r.err).toContain("is not one of issue_assigned, issue_closed");
+    expect(r.code).toBe(2);
+  });
+
+  test("plan-issues reads a plan from the consumer's directory, and names the one it cannot find", () => {
+    const r = run(["plan-issues", "--decompose", "no-such-plan.md", "--repo", "o/r"]);
+    expect(r.err + r.out).toContain(`no such plan: ${join(realpathSync(consumer), "no-such-plan.md")}`);
+    expect(r.code).toBe(1);
+  });
+
+  test("intake reads the sources a checkout holds and reports the ones it cannot as UNMEASURED", () => {
+    const r = run(["intake"]);
+    expect(r.out).toContain("model-pins: MEASURED");
+    expect(r.out).toMatch(/intake: UNMEASURED/);
+  });
+
+  test("a command the package does not own is refused, exit 2, naming the commands", () => {
+    const r = run(["claim-files"]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain([...COMMANDS].sort().join(", "));
+  });
+
+  test("with a file its closure reaches removed, board-id cannot run — the cases above are not vacuous", () => {
+    const broken = join(scratch, "broken");
+    buildPackageFromTable(ROOT, "board", broken);
+    rmSync(join(broken, "lib/config-readers.ts"));
+    const r = sh([process.execPath, join(broken, "bin/board.ts"), "board-id"], consumer);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/Cannot find module.*config-readers/s);
   });
 });
