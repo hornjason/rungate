@@ -53,11 +53,13 @@ describe("#3647: a descriptive CLAUDE.md line the diff leaves false is the stale
     expect(section).toMatch(/hold the code to/i);
   });
 
-  test("it is not a second exception: it needs a line that only reports, a sound change, and the falsifying line named", () => {
+  test("it is not a second exception: a line that only reports, a value/name/unit, and the changed line named, with no soundness judgment", () => {
     expect(section).toMatch(/not an exception to "hold the code to what you read"/);
+    expect(section).toMatch(/states a value, a name or a unit/);
     expect(section).toMatch(/only reports; it does not say where code must go/);
-    expect(section).toMatch(/sound on its own terms/);
-    expect(section).toMatch(/name the changed line that falsifies it/);
+    expect(section).toMatch(/name the line of the diff that changes the value, name or unit/);
+    expect(section).toMatch(/You make no judgment on the change itself/);
+    expect(section).not.toMatch(/sound on its own terms|a behaviour/);
     expect(section).toMatch(/`high` when a reader who trusts the line would act wrongly on it; otherwise `medium`/);
   });
 
@@ -75,7 +77,7 @@ describe("#3647: a descriptive CLAUDE.md line the diff leaves false is the stale
 
 describe("stale descriptive line: the anchor (#3647)", () => {
   test("the finding sits on the changed line, with the quoted line and file in the text", () => {
-    expect(section).toMatch(/Put the finding on the changed line that falsifies it, not on the unchanged line/);
+    expect(section).toMatch(/Put the finding on the changed line, not on the unchanged line/);
     expect(section).not.toMatch(/repository \(its language|neither stale nor held/);
   });
 });

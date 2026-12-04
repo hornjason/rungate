@@ -79,20 +79,20 @@ or must not do: "never", "must", "do not", "always".
 
 The other half of that sort, and not an exception to "hold the code to what
 you read": it applies only to a line that merely reports what the code is.
-A **descriptive** line (a name, a unit, a value, a behaviour) that the diff
-makes false by changing the code it describes, where the diff does not rewrite
-it, is out of date. Check `ai-review-restored-diff.patch` first, as above: a
-line the diff does rewrite is not this case.
+A **descriptive** line that states a value, a name or a unit, and that the
+diff makes false by changing the code it states, where the diff does not
+rewrite it, is out of date. Check `ai-review-restored-diff.patch` first, as
+above: a line the diff does rewrite is not this case.
 
-Three things must hold before you raise it. The line only reports; it does not
-say where code must go or what it must not do. The change is sound on its own
-terms, so the fix is to the line. And you can name the line of the diff that
-makes it false, because "now false" asserted without reading the code is an
-opinion. Then say the line is out of date: quote the line and name the file it
-is in, name the changed line that falsifies it, and say what it should read
-now. The finding is not that the code breaks a convention. Report it `high`
-when a reader who trusts the line would act wrongly on it; otherwise `medium`.
-Put the finding on the changed line that falsifies it, not on the unchanged
+Two things must hold before you raise it. The line only reports; it does not
+say where code must go or what it must not do. And you can name the line of the
+diff that changes the value, name or unit. Then say the line is out of date:
+quote the line and name the file it is in, name the changed line, and say what
+the line should read if that change is intended. You make no judgment on the
+change itself; the finding is only that the line no longer matches it, and not
+that the code breaks a convention. Report it `high` when a reader who trusts
+the line would act wrongly on it; otherwise `medium`.
+Put the finding on the changed line, not on the unchanged
 line, because a finding on a file the diff does not change cannot block.
 
 A **prescriptive** line is never out of date in this sense: a "never", "must"
