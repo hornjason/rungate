@@ -127,7 +127,9 @@ function addFiledToBoardRun(): string {
  * per issue; `edited` is repeatable by an author on any issue they filed
  * (and would re-add a card a maintainer removed), so the token never sits
  * behind it, as phase-order.yml's header says. An issue placed by an edit
- * keeps its Criteria cell until a milestone edit: a Follow-up, not covered here.
+ * gets no Criteria cell in that run, and none until a person edits its
+ * milestone (the same gap this job had before #3726): NOT covered here, a
+ * Follow-up that needs a trusted trigger rather than this job's `edited`.
  * before its Criteria cell is written. `board-intake.yml` adds it on the same
  * event in a separate workflow, so nothing orders the two, and `board-mirror`
  * writes only cards already there: a mirror that wins the race writes nothing
