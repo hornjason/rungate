@@ -2118,6 +2118,118 @@ export function findingsUnansweredRefusal(unanswered: readonly string[]): string
   );
 }
 
+/** The context name of the commit status `ai-review-answered.yml` sets (ADR-045). */
+export const AI_REVIEW_ANSWERED_CONTEXT = "ai-review-answered";
+
+/** GitHub refuses a commit status description past this with a 422. */
+export const AI_REVIEW_ANSWERED_DESCRIPTION_MAX = 140;
+
+/** A review thread, as the status reads it: the carry step's shape, plus its commit. */
+export interface AnsweredThread extends PopulationThread {
+  /** The commit the thread's first comment was made on, when the query read it. */
+  commitOid?: string | null;
+}
+
+/** What was read about the head's `AI Review` runs and the ledger. */
+export interface AnsweredHeadFacts {
+  /** The conclusion of each FINISHED `AI Review` run on the head. */
+  completedConclusions: readonly string[];
+  /** True when the ledger comment holds a round for the head with a measured verdict. */
+  roundMeasured: boolean;
+}
+
+export interface AnsweredInput {
+  /** `reply`: a review comment changed. `review`: an `AI Review` run finished. */
+  trigger: "reply" | "review";
+  /** The pull request's threads, or `null` when the list could not be read. */
+  threads: readonly AnsweredThread[] | null;
+  /** Why the list was not read, when `threads` is `null`. */
+  threadsReason?: string;
+  head: AnsweredHeadFacts;
+  headSha: string;
+}
+
+export type AnsweredDecision =
+  | { write: false; reason: string }
+  | { write: true; state: "success" | "failure" | "error"; description: string };
+
+function cutDescription(text: string): string {
+  return text.length <= AI_REVIEW_ANSWERED_DESCRIPTION_MAX
+    ? text
+    : `${text.slice(0, AI_REVIEW_ANSWERED_DESCRIPTION_MAX - 1)}…`;
+}
+
+/**
+ * ADR-045 row 1 (#3574): the commit status that holds the LAST round's finding
+ * threads to an answer.
+ *
+ * `findingsUnanswered` and `populationOwed` run inside a review round, so they
+ * refuse the next round and never run after the last one. This is the same two
+ * readers, called again from `ai-review-answered.yml` on every review and every
+ * reply, and the result written as a status on the head SHA. The readers are
+ * not restated: a second decider over the same threads could disagree with the
+ * next round's, which is the case this exists to close.
+ *
+ * Three states, and no precedence between them produces `success` unless every
+ * thread was read, every finding thread has its reply, and the head was
+ * covered by a review that actually ran:
+ *
+ *  - `failure`: a thread is KNOWN unanswered. It wins over `error`, because a
+ *    named thread is more readable than an unreadable one.
+ *  - `error`: the replies, or the review, could not be read.
+ *  - `success`: nothing above. A head whose review ended `failure` is never `success`.
+ *
+ * Nothing is written (`write: false`) only on a reply event for a head whose
+ * review has not finished, and only when no thread is known unanswered and the
+ * thread list was read: the head stays pending until the review's own
+ * `workflow_run` event sets it, so a reply cannot write `success` before the
+ * review covered the head.
+ */
+export function answeredStatus(input: AnsweredInput): AnsweredDecision {
+  const err = (what: string): AnsweredDecision => ({ write: true, state: "error", description: cutDescription(what) });
+  if (input.threads === null) {
+    return err(`Review threads not read: ${input.threadsReason ?? "unknown reason"}. Re-run to clear.`);
+  }
+
+  const unanswered = findingsUnanswered(input.threads);
+  const owed = populationOwed(input.threads);
+  const named = [
+    ...(unanswered.status === "MEASURED" ? unanswered.unanswered : []),
+    ...(owed.status === "MEASURED" ? owed.owed : []),
+  ];
+  if (named.length > 0) {
+    // The count and the first thread, not every thread: the cap is 140.
+    const first = named[0]!.replace(/^"|"( \(.*\))?$/g, "");
+    return {
+      write: true,
+      state: "failure",
+      description: cutDescription(`${named.length} finding thread(s) unanswered, reply on each. First: ${first}`),
+    };
+  }
+  if (unanswered.status === "UNMEASURED") return err(`Replies not read: ${unanswered.reason}`);
+  if (owed.status === "UNMEASURED") return err(`Replies not read: ${owed.reason}`);
+
+  const { completedConclusions, roundMeasured } = input.head;
+  if (input.trigger === "reply" && completedConclusions.length === 0) {
+    return { write: false, reason: "no AI Review run on this head has finished, so a reply writes nothing; the review's own event sets it" };
+  }
+
+  // A head the review covered: any one run that ended `success` having
+  // measured a round. A run that ended `failure` covers nothing, even with
+  // threads posted on the head: one posted thread does not show every
+  // blocking finding was posted, and the round is unread. That head needs a
+  // push, which AI Review's own red already demands. A cancelled or failed
+  // sibling cannot overwrite a success another run on the head earned.
+  const succeeded = completedConclusions.includes("success") && roundMeasured;
+  if (!succeeded) {
+    if (completedConclusions.length === 0) return err("No AI Review run finished on this head. Push, or re-run the review.");
+    if (completedConclusions.includes("success")) return err("AI Review ended success but no review ran (no measured round). Re-run the review.");
+    return err(`No review covered this head: AI Review ${[...new Set(completedConclusions)].join(", ")}. Re-run the review.`);
+  }
+
+  return { write: true, state: "success", description: "Every finding thread has a reply from a person." };
+}
+
 /**
  * Recover the key a thread was posted under, or `null`.
  *
