@@ -88,7 +88,7 @@ Three things must hold before you raise it. The line only reports; it does not
 say where code must go or what it must not do. The change is sound on its own
 terms, so the fix is to the line. And you can name the line of the diff that
 makes it false, because "now false" asserted without reading the code is an
-opinion. Then the finding is on the line, not on the code: say the line is out
+opinion. Then the finding is about the line, not about the code: say the line is out
 of date, quote the line and name the file it is in, name the changed line that
 falsifies it, and say what it should read now. The finding is not that the
 code breaks a convention. Report it `high` when a reader who trusts the line
@@ -99,7 +99,7 @@ the quoted line and its file in the text.
 
 A **prescriptive** line is never out of date in this sense: a "never", "must"
 or "do not" does not become stale because code now does the forbidden thing.
-A line that is both, or that records where code must live or how a gate, a
+A line that is both, or that records how a gate, a
 workflow, security or CI behaves, is prescriptive however it is worded, as
 above. Hold the code to it, as the convention row says.
 

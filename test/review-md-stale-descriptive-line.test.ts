@@ -62,7 +62,7 @@ describe("#3647: a descriptive CLAUDE.md line the diff leaves false is the stale
   });
 
   test("a line that is both, or records a gate, workflow, security or CI rule, is prescriptive however worded", () => {
-    expect(section).toMatch(/both, or that records where code must live or how a gate, a workflow, security or CI behaves, is prescriptive however it is worded/);
+    expect(section).toMatch(/both, or that records how a gate, a workflow, security or CI behaves, is prescriptive however it is worded/);
     expect(section).toMatch(/ai-review-restored-diff\.patch/);
   });
 
