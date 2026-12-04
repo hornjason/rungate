@@ -86,7 +86,7 @@ const SPECS = join(ROOT, "specs");
 // 39: SC-2836 (#3478) is ticked by test/package-review.test.ts, which builds the package and runs the three commands in a repository with no other rungate package; the case that deletes a reached file and watches ai-review-findings stop is its mutation check.
 // 40: SC-2838 (#3479) is ticked by test/package-board.test.ts, which builds the package, installs its manifest's dependencies and runs five of its commands in a repository with no other rungate package; the case that deletes a reached file and watches board-id stop is its mutation check.
 // 41: SC-2839 (#3664) is ticked by test/live-board-diff-decision.test.ts, which reads the diff of a real git repository and decides run or skip both ways, including a diff that cannot be read; removing the prefix match or flipping the unreadable case's `run` turns it red (the PR's mutation check, and the second row of the file's tests re-run it).
-// 42: SC-2841 (#3666) is ticked by test/live-board-items.test.ts (merged on main before this PR; main left this ladder line out).
+// 42: SC-2841 (#3666) is ticked by test/live-board-items.test.ts (ticked by main in #3666, not by this PR: `git diff origin/main` leaves SC-2841 untouched; main left this ladder line out).
 // 43: SC-2840 (#3665) is ticked by test/board-live-readings.test.ts, which runs the real script against a fake `gh` and a mutant lib whose exit constants are 0; the box waited for the workflow's first reading on main, which is issue #3668 reading MET at 2026-12-04T10:17Z (run 47314317453).
 const BEHAVIORAL_TICKED_RATCHET = 43;
 
