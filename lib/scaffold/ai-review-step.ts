@@ -8876,12 +8876,12 @@ ${roundTranscriptsShell("reading_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
 # refusal here. The colon in the title is escaped as an annotation property
 # requires.
 if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
-  unchanged_title="$(printf '%s' "diff unchanged since round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}: not reviewed again" | sed 's/:/%3A/g')"
+  unchanged_round="\${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}"
   if [ "\${${AI_REVIEW_UNCHANGED_CONCLUSION_VAR}:-}" = success ]; then
-    echo "::notice title=\${unchanged_title}::This push left the pull request's diff against its merge base as round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that."
+    echo "::notice title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
     exit 0
   fi
-  echo "::error title=\${unchanged_title}::This push left the pull request's diff against its merge base as round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?} reviewed it, so no review ran. That round did not pass, and this check repeats it: change the diff, or answer what round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?} raised." >&2
+  echo "::error title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round did not pass, and this check repeats it: change the diff, or answer what round \${unchanged_round} raised.")" >&2
   exit ${AI_REVIEW_REQUIRED_EXIT}
 fi
 

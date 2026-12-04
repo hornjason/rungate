@@ -1,4 +1,4 @@
-# generated-sha: b8d38344852f8519
+# generated-sha: 7855fbd6acb728f6
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -490,38 +490,38 @@ jobs:
         run: |
           set -uo pipefail
 
-          emit() { printf '%s=%s\n' "$1" "$2" >> "@{GITHUB_OUTPUT}"; }
+          emit() { printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT}"; }
           decided=no; of_round=""; conclusion=""; digest=""; skipped=0
           finish() {
-            emit @UNCHANGED@ "@{decided}"; emit @OF@ "@{of_round}"; emit @CONCLUSION@ "@{conclusion}"
-            emit @DIGEST@ "@{digest}"; emit @SKIPPED@ "@{skipped}"
-            if [ -n "@{1:-}" ]; then echo "::notice title=AI review diff digest::$1"; fi
+            emit unchanged "${decided}"; emit of_round "${of_round}"; emit conclusion "${conclusion}"
+            emit digest "${digest}"; emit skipped "${skipped}"
+            if [ -n "${1:-}" ]; then echo "::notice title=AI review diff digest::$1"; fi
             exit 0
           }
 
-          if [ "@{@EVENT@:-}" != pull_request ] || [ -z "@{@PR@:-}" ]; then finish ""; fi
+          if [ "${AI_REVIEW_EVENT:-}" != pull_request ] || [ -z "${AI_REVIEW_LEDGER_PR:-}" ]; then finish ""; fi
 
-          base="@{@BUILT_ON@:-}"
-          if [ -z "@{base}" ]; then finish "the commit the merge ref was built on is unknown, so the diff has no digest and this round runs in full."; fi
-          digest=$(@ISOLATED@ diff --no-ext-diff --no-textconv --binary "@{base}" HEAD 2>/dev/null | @ISOLATED@ patch-id --verbatim 2>/dev/null | cut -d' ' -f1) || digest=""
-          case "@{digest}" in ""|*[!0-9a-f]*) digest=""; finish "the diff against the base could not be digested, so this round runs in full." ;; esac
+          base="${AI_REVIEW_BUILT_ON:-}"
+          if [ -z "${base}" ]; then finish "the commit the merge ref was built on is unknown, so the diff has no digest and this round runs in full."; fi
+          digest=$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' diff --no-ext-diff --no-textconv --binary "${base}" HEAD 2>/dev/null | GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' patch-id --verbatim 2>/dev/null | cut -d' ' -f1) || digest=""
+          case "${digest}" in ""|*[!0-9a-f]*) digest=""; finish "the diff against the base could not be digested, so this round runs in full." ;; esac
 
-          if [ -z "@{@TOKEN@:-}" ] || [ -z "@{@REPO@:-}" ] || ! command -v jq >/dev/null 2>&1; then finish "the ledger could not be read here, so this round runs in full."; fi
-          api="@{@API@:-https://api.github.com}"
+          if [ -z "${AI_REVIEW_LEDGER_TOKEN:-}" ] || [ -z "${AI_REVIEW_LEDGER_REPO:-}" ] || ! command -v jq >/dev/null 2>&1; then finish "the ledger could not be read here, so this round runs in full."; fi
+          api="${AI_REVIEW_LEDGER_API:-https://api.github.com}"
 
           selected=""; page=1; complete=no
-          while [ "@{page}" -le @MAXPAGES@ ]; do
-            if ! body=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/issues/@{@PR@}/comments?per_page=100&page=@{page}"); then finish "the pull request's comments could not be read, so this round runs in full."; fi
-            if ! printf '%s' "@{body}" | jq -e 'type == "array"' >/dev/null 2>&1; then finish "the pull request's comments were not a list, so this round runs in full."; fi
-            if ! found=$(printf '%s' "@{body}" | jq -c --arg m '@MARKER@' --arg login '@LOGIN@' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null and (.body | contains($m)))] | first // empty'); then finish "the ledger could not be searched for, so this round runs in full."; fi
-            if [ -n "@{found}" ]; then selected="@{found}"; complete=yes; break; fi
-            count=$(printf '%s' "@{body}" | jq -r 'length') || count=100
-            if [ "@{count}" -lt 100 ]; then complete=yes; break; fi
+          while [ "${page}" -le 20 ]; do
+            if ! body=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${AI_REVIEW_LEDGER_PR}/comments?per_page=100&page=${page}"); then finish "the pull request's comments could not be read, so this round runs in full."; fi
+            if ! printf '%s' "${body}" | jq -e 'type == "array"' >/dev/null 2>&1; then finish "the pull request's comments were not a list, so this round runs in full."; fi
+            if ! found=$(printf '%s' "${body}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null and (.body | contains($m)))] | first // empty'); then finish "the ledger could not be searched for, so this round runs in full."; fi
+            if [ -n "${found}" ]; then selected="${found}"; complete=yes; break; fi
+            count=$(printf '%s' "${body}" | jq -r 'length') || count=100
+            if [ "${count}" -lt 100 ]; then complete=yes; break; fi
             page=$((page + 1))
           done
-          if [ "@{complete}" != yes ] || [ -z "@{selected}" ]; then finish ""; fi
+          if [ "${complete}" != yes ] || [ -z "${selected}" ]; then finish ""; fi
 
-          if ! fenced=$(printf '%s' "@{selected}" | jq -r --arg m '@MARKER@' --arg f '```json' '
+          if ! fenced=$(printf '%s' "${selected}" | jq -r --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```json' '
               (.body // "") as $b | ($b | split($m)) as $mp
               | (if ($mp | length) < 2 then error("marker") else ($mp[1:] | join($m)) end) as $after
               | ($after | split($f)) as $fp
@@ -560,7 +560,7 @@ jobs:
                 | if $i == null or ($a[$i].round | floor) != $at then $a
                   else $a | .[$i].unchanged = ((((.[$i].unchanged | if type == "array" then . else [] end) + [$run])) | unique) end;
               if type == "array" then bump else .rounds |= bump end' > "${doc}" 2>/dev/null \
-            || ! printf '%s' "${selected}" | jq -r --arg c "${fenced}" --rawfile n "${doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "${next}" 2>/dev/null \\
+            || ! printf '%s' "${selected}" | jq -r --arg c "${fenced}" --rawfile n "${doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "${next}" 2>/dev/null \
             || [ "$(wc -c < "${next}")" -ge 65000 ]; then
             rm -f "${doc}" "${next}"; finish "this push could not be written onto round ${last_round}'s ledger entry, so this round runs in full."
           fi
@@ -5170,12 +5170,12 @@ jobs:
           }
 
           if [ "${AI_REVIEW_UNCHANGED:-}" = yes ]; then
-            unchanged_title="$(printf '%s' "diff unchanged since round ${AI_REVIEW_UNCHANGED_OF:-?}: not reviewed again" | sed 's/:/%3A/g')"
+            unchanged_round="${AI_REVIEW_UNCHANGED_OF:-?}"
             if [ "${AI_REVIEW_UNCHANGED_CONCLUSION:-}" = success ]; then
-              echo "::notice title=${unchanged_title}::This push left the pull request's diff against its merge base as round ${AI_REVIEW_UNCHANGED_OF:-?} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that."
+              echo "::notice title=diff unchanged since round $(escape_annotation "${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round ${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
               exit 0
             fi
-            echo "::error title=${unchanged_title}::This push left the pull request's diff against its merge base as round ${AI_REVIEW_UNCHANGED_OF:-?} reviewed it, so no review ran. That round did not pass, and this check repeats it: change the diff, or answer what round ${AI_REVIEW_UNCHANGED_OF:-?} raised." >&2
+            echo "::error title=diff unchanged since round $(escape_annotation "${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round ${unchanged_round} reviewed it, so no review ran. That round did not pass, and this check repeats it: change the diff, or answer what round ${unchanged_round} raised.")" >&2
             exit 1
           fi
 
