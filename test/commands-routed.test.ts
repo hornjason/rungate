@@ -34,10 +34,10 @@
  *
  * Recorded in the PR with its counts. The short version: the population case
  * below is RED on the tree this file was added to, naming those seven, and it
- * is red again if the generated rule is deleted, if a command is added to
- * `CLI_COMMANDS` without regenerating, or if the rule acquires a `paths:` key
- * — the last being the cheapest wrong fix, because the surface is at 93% of
- * its byte budget and scoping a rule is how you buy bytes back.
+ * is red again if the generated rule is deleted or if a command is added to
+ * `CLI_COMMANDS` without regenerating. #3676 scoped the rule with `paths:`
+ * and moved the names to AGENTS.md; the population case is the one that goes
+ * red if that line is dropped.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
@@ -46,6 +46,7 @@ import {
   CLI_COMMANDS,
   codeSpans,
   commandNamed,
+  commandNamesLine,
   commandRoutingReading,
   commandRoutingTable,
   publishedCommands,
@@ -100,17 +101,20 @@ describe("#1309: every command the CLI exposes is named where an agent loads it"
     ).toEqual([]);
   });
 
-  test("the rule carries no `paths:`, so it is loaded and not merely present", () => {
-    // The cheapest wrong fix, named. The surface is at 93% of
-    // SURFACE_BUDGET_BYTES, and the one-line way to make a budget complaint go
-    // away is to scope a rule — which moves it out of the launch surface
-    // entirely. The file would still be on disk, still be generated, still be
-    // correct, and route nobody.
-    expect(
-      isPathScoped(readFileSync(RULE, "utf-8")),
-      "commands-routing.md declares `paths:`, so it loads on demand — the one state in " +
-        "which the file exists and routes nobody",
-    ).toBe(false);
+  test("#3676: the rule is scoped, and AGENTS.md alone carries every command name at launch", () => {
+    // The 4.9 KB table was in every session's launch surface (#3676). Scoping it
+    // is only safe because the names moved to AGENTS.md: the case above is the
+    // one that goes red if they did not. This pair pins both halves: the rule
+    // is OFF the launch surface, and AGENTS.md is where each name is found.
+    const rule = readFileSync(RULE, "utf-8");
+    expect(isPathScoped(rule), "commands-routing.md is back in the launch surface (#3676)").toBe(true);
+    const launchFiles = surface().map(d => d.file);
+    expect(launchFiles).not.toContain(".claude/rules/commands-routing.md");
+    const agents = readFileSync(join(ROOT, "AGENTS.md"), "utf-8");
+    expect(agents).toContain(commandNamesLine());
+    for (const name of publishedCommands()) {
+      expect(commandNamed(agents, name), `AGENTS.md does not name \`${name}\``).toBe(true);
+    }
   });
 });
 
