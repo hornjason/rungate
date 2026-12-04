@@ -86,7 +86,7 @@ const SPECS = join(ROOT, "specs");
 // 39: SC-2836 (#3478) is ticked by test/package-review.test.ts, which builds the package and runs the three commands in a repository with no other rungate package; the case that deletes a reached file and watches ai-review-findings stop is its mutation check.
 // 40: SC-2838 (#3479) is ticked by test/package-board.test.ts, which builds the package, installs its manifest's dependencies and runs five of its commands in a repository with no other rungate package; the case that deletes a reached file and watches board-id stop is its mutation check.
 // 41: SC-2839 (#3664) is ticked by test/live-board-diff-decision.test.ts, which reads the diff of a real git repository and decides run or skip both ways, including a diff that cannot be read; removing the prefix match or flipping the unreadable case's `run` turns it red (the PR's mutation check, and the second row of the file's tests re-run it).
-const BEHAVIORAL_TICKED_RATCHET = 41;
+const BEHAVIORAL_TICKED_RATCHET = 42;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];
