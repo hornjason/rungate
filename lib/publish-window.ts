@@ -180,26 +180,26 @@ export function registryHasTreeVersion(s: PublishState): boolean {
 
 /** `X-rc.N` and every other prerelease: the one place that says what is not a final. */
 function isPrerelease(version: string): boolean {
-  return version.includes("-");
+  return version.split("+")[0]!.includes("-");
 }
 
 /**
  * The release candidate `next` names, while it is a candidate for a release
  * `latest` has not reached (ADR-036).
  *
- * `null` unless `next` is a prerelease the registry serves and published
- * after `latest`. After the final ships, `next` still names the old candidate
- * (decision 2), and a line naming it would be two releases stale by any
- * other reading; the time test is what keeps this bound one cycle deep.
+ * `null` unless `next` is a prerelease the registry serves and sorts above
+ * `latest`. After the final ships, `next` still names the old candidate
+ * (decision 2), which sorts below it, and a line naming it would be two
+ * releases stale by any other reading; the comparison keeps the bound one
+ * cycle deep.
  */
 export function candidateOnNext(p: Packument): string | null {
   const n = p.next;
   if (typeof n !== "string" || !isPrerelease(n) || !p.versions.includes(n)) return null;
   if (p.latest === null) return null;
-  const tNext = Date.parse(p.time[n] ?? "");
-  const tLatest = Date.parse(p.time[p.latest] ?? "");
-  if (Number.isNaN(tNext) || Number.isNaN(tLatest)) return null;
-  return tNext > tLatest ? n : null;
+  // By semver, not publish time: a hotfix final cut mid-soak is newer in time
+  // and older in version, and must not hide the candidate it did not replace.
+  return Bun.semver.order(n, p.latest) === 1 ? n : null;
 }
 
 /**

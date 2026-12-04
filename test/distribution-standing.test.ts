@@ -168,7 +168,7 @@ describe("#366 SC-823: the recorded versions are checked, not just present", () 
     // release and `main` went red on every one of them.
     const s = parseDistributionStanding(SUCCESS)!;
     expect(
-      [live.latest, live.previous],
+      [live.latest, live.previous, live.next, live.previousFinal],
       `SUCCESS.md says ${s.published} is published; the registry serves ${live.latest} ` +
         `and served ${live.previous} before it — a line two releases behind is not a lag, it is stale`,
     ).toContain(s.published);
@@ -338,6 +338,21 @@ describe("#3590: the standing line follows a release candidate through its soak 
 
   test("the published half may still name the final `latest` serves during the soak", () => {
     expect(distributionViolations(soak("0.8.1"), "0.9.0-rc.1", onNext)).toEqual([]);
+  });
+
+  test("a hotfix final shipped mid-soak does not hide the candidate", () => {
+    // 0.8.2 is newer in time than 0.9.0-rc.1 and older in semver.
+    const p = {
+      latest: "0.8.2",
+      next: "0.9.0-rc.1",
+      versions: ["0.8.1", "0.9.0-rc.1", "0.8.2"],
+      time: { "0.8.1": "2026-12-01T00:00:00Z", "0.9.0-rc.1": "2026-12-02T00:00:00Z", "0.8.2": "2026-12-03T00:00:00Z" },
+    };
+    const r = registry("CANDIDATE", p.latest, previousPublished(p), {
+      next: candidateOnNext(p),
+      previousFinal: previousFinalPublished(p),
+    });
+    expect(distributionViolations(soak("0.9.0-rc.1"), "0.9.0-rc.1", r)).toEqual([]);
   });
 
   test("a candidate the registry never put on next is refused", () => {

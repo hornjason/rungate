@@ -336,7 +336,7 @@ describe("#3590 a release candidate on next", () => {
     expect(reading("0.8.0", SOAK)).toBe("TAG_LAG");
   });
 
-  test("candidateOnNext names the tag only while it is newer than latest", () => {
+  test("candidateOnNext names the tag only while it sorts above latest", () => {
     expect(candidateOnNext(SOAK)).toBe("0.9.0-rc.1");
   });
 
@@ -348,6 +348,21 @@ describe("#3590 a release candidate on next", () => {
       time: { ...SOAK.time, "0.9.0": "2026-10-24T00:00:00.000Z" },
     };
     expect(candidateOnNext(after)).toBeNull();
+  });
+
+  test("a hotfix final published after the candidate leaves it a candidate", () => {
+    const hot: Packument = {
+      ...SOAK,
+      latest: "0.8.2",
+      versions: [...SOAK.versions, "0.8.2"],
+      time: { ...SOAK.time, "0.8.2": "2026-10-24T00:00:00.000Z" },
+    };
+    expect(candidateOnNext(hot)).toBe("0.9.0-rc.1");
+  });
+
+  test("a final whose build metadata holds a hyphen is not a prerelease", () => {
+    expect(reading("1.0.0+build-5", { ...SOAK, versions: [...SOAK.versions, "1.0.0+build-5"] })).toBe("TAG_LAG");
+    expect(candidateOnNext({ ...SOAK, next: "1.0.0+build-5", versions: [...SOAK.versions, "1.0.0+build-5"] })).toBeNull();
   });
 
   test("a next that names a final, or a version the registry never served, is not a candidate", () => {
