@@ -428,7 +428,7 @@ export function readFromRemote(project: string, ref: string) {
   // resolved commit succeeds with no output for a directory that is not in it,
   // which is the one reading that may say "nobody has declared"; a non-zero
   // exit is a reading nobody took and refuses.
-  const listed = spawnSync("git", ["-C", project, "ls-tree", "-r", "--name-only", "-z", ref, "--", `${FILE_CLAIMS_DIR}/`], {
+  const listed = spawnSync("git", ["-C", project, "ls-tree", "--full-tree", "-r", "--name-only", "-z", ref, "--", `${FILE_CLAIMS_DIR}/`], {
     encoding: "utf-8",
   });
   if (listed.status !== 0) {

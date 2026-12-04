@@ -591,6 +591,22 @@ describe("#1413: an owner this worktree cannot resolve is UNMEASURED, never free
       { encoding: "utf-8" },
     );
 
+  test("#3654: --check run from a subdirectory still reads the registry at the repo root", () => {
+    // `ls-tree` without --full-tree lists relative to the cwd, so from lib/ the
+    // directory was "absent" and every path read free.
+    const dir = fixture([{ owner: "rg/never-fetched", paths: ["lib/a.ts"], issue: 3654 }]);
+    try {
+      mkdirSync(join(dir, "lib"));
+      const r = check(join(dir, "lib"), "--check", "lib/a.ts", "--no-fetch");
+      expect(r.stdout, "run from a subdirectory the registry read as absent, which reads free").not.toContain(
+        "there is no registry",
+      );
+      expect(r.stdout).toContain("rg/never-fetched");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("--check REFUSES when the claimed owner's ref is not in this worktree", () => {
     const dir = fixture([{ owner: "rg/never-fetched", paths: ["lib/a.ts"], issue: 1413 }]);
     try {
