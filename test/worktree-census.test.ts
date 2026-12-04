@@ -41,7 +41,7 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { execFileSync } from "child_process";
 import {
-  chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, symlinkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
@@ -59,6 +59,7 @@ import {
   humanAge,
   indexPullRequests,
   mergeReading,
+  oldestWorktreeMs,
   parseArgs,
   parseDuration,
   readPullRequests,
@@ -1134,88 +1135,187 @@ describe("end to end", () => {
  * #3407: the pull requests are read through REST, paginated
  * ------------------------------------------------------------------ */
 
-describe("#3407: readPullRequests uses `gh api --paginate`, not a limited GraphQL list", () => {
+describe("#3588: readPullRequests reads open plus recently closed pages over REST, never state=all", () => {
   /**
-   * A `gh` first on PATH that records its argv and runs `body`, then
-   * `readPullRequests` in a child that started with that PATH (a bun process
-   * resolves `gh` from the PATH it started with, not from later edits to
-   * `process.env`).
+   * A `gh` first on PATH that appends each call's endpoint to a log and
+   * answers from `pages`: the first key that the endpoint contains wins, and
+   * an endpoint no key matches fails the call (so a request the test did not
+   * expect is an UNMEASURED read, never a silent empty one). A page is what
+   * `readPullRequests`' jq prints: a header `[rows on the page, last
+   * updated_at]`, then one `[number, ref, sha, state, merged_at]` per row.
    */
-  function withGh(body: string, run: (argvFile: string, read: (repo: string | null, cwd?: string) => ReturnType<typeof readPullRequests>) => void) {
+  function withGh(
+    pages: Array<[string, string[]]>,
+    run: (log: () => string[], read: (repo: string | null, opts?: Record<string, unknown>, cwd?: string) => any) => void,
+  ) {
     const bin = scratchDir("gh");
-    const argvFile = join(bin, "argv.txt");
-    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" > "${argvFile}"\npwd >> "${argvFile}"\n${body}\n`);
+    const logFile = join(bin, "argv.txt");
+    const branches = pages.map(([key, lines], i) => {
+      const file = join(bin, `page-${i}.txt`);
+      writeFileSync(file, lines.join("\n") + "\n");
+      return `  *${key}*) cat "${file}";;`;
+    });
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh\necho "$@" >> "${logFile}"\npwd >> "${logFile}"\ncase "$2" in\n${branches.join("\n")}\n  *) echo "unexpected endpoint $2" >&2; exit 1;;\nesac\n`,
+    );
     chmodSync(join(bin, "gh"), 0o755);
-    const read = (repo: string | null, cwd?: string) =>
+    const log = () => (existsSync(logFile) ? readFileSync(logFile, "utf-8").split("\n").filter(Boolean) : []);
+    const read = (repo: string | null, opts: Record<string, unknown> = {}, cwd?: string) =>
       JSON.parse(
         execFileSync(
           "bun",
           ["-e", `import { readPullRequests } from ${JSON.stringify(SCRIPT)};` +
-            `console.log(JSON.stringify(readPullRequests(${JSON.stringify(repo)}, ${JSON.stringify(cwd)})))`],
+            `const tally = { calls: 0 }; const r = readPullRequests(${JSON.stringify(repo)}, ${JSON.stringify(cwd)}, { ...${JSON.stringify(opts)}, tally });` +
+            `console.log(JSON.stringify({ r, tally }))`],
           { encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
         ),
       );
-    run(argvFile, read);
+    run(log, read);
   }
+  const endpoints = (log: () => string[]) => log().filter(l => l.startsWith("api ")).map(l => l.split(" ")[1]);
+  const SINCE = Date.parse("2026-11-26T00:00:00Z");
+  const NEW = "2026-12-02T00:00:00Z";
+  const OLD = "2026-11-01T00:00:00Z";
 
-  test("it asks the REST pulls endpoint with --paginate and state=all, never `pr list`", () => {
-    withGh("exit 0", (argvFile, read) => {
-      read("hornjason/rungate");
-      const argv = readFileSync(argvFile, "utf-8");
-      expect(argv).toContain("api --paginate repos/hornjason/rungate/pulls?state=all");
+  test("it asks for the open list and the closed list sorted by update, never state=all, never --paginate", () => {
+    withGh([["state=open", ["[0,null]"]], ["state=closed", ["[0,null]"]]], (log, read) => {
+      read("hornjason/rungate", { sinceMs: SINCE });
+      const argv = log().join("\n");
+      expect(argv).not.toContain("state=all");
+      expect(argv).not.toContain("--paginate");
       expect(argv).not.toContain("pr list");
+      expect(endpoints(log)).toEqual([
+        "repos/hornjason/rungate/pulls?state=open&per_page=100&page=1",
+        "repos/hornjason/rungate/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1",
+      ]);
       // Same-repository branches only: a fork's head.ref can collide with ours.
       expect(argv).toContain(".head.repo.full_name == .base.repo.full_name");
-      expect(argv).not.toContain("--limit");
     });
   });
 
-  test("with no repo flag it leaves the {owner}/{repo} placeholder for gh to fill from the checkout", () => {
-    withGh("exit 0", (argvFile, read) => {
-      read(null);
-      expect(readFileSync(argvFile, "utf-8")).toContain("repos/{owner}/{repo}/pulls?state=all");
+  test("the closed read stops at the first page whose last row was updated before `sinceMs`", () => {
+    withGh(
+      [
+        ["state=open", ["[0,null]"]],
+        ["state=closed*page=1", [`[100,"${NEW}"]`]],
+        ["state=closed*page=2", [`[100,"${NEW}"]`]],
+        ["state=closed*page=3", [`[100,"${OLD}"]`]],
+        ["state=closed*page=4", ["[0,null]"]],
+      ],
+      (log, read) => {
+        const { r, tally } = read("o/r", { sinceMs: SINCE });
+        expect(r.measured).toBe(true);
+        // 1 open page + closed pages 1-3; page 3 reached back past the day, page 4 was never asked.
+        expect(endpoints(log).filter(e => e.includes("state=closed")).map(e => e.slice(-6))).toEqual(["page=1", "page=2", "page=3"]);
+        expect(tally.calls).toBe(4);
+      },
+    );
+  });
+
+  test("a short page ends the read: it was the last one", () => {
+    withGh([["state=open", [`[99,"${NEW}"]`]], ["state=closed", [`[3,"${NEW}"]`]]], (log, read) => {
+      const { tally } = read("o/r", { sinceMs: SINCE });
+      expect(endpoints(log)).toHaveLength(2);
+      expect(tally.calls).toBe(2);
     });
   });
 
-  test("the placeholder is resolved from the census's own checkout, not the caller's directory", () => {
-    withGh("exit 0", (argvFile, read) => {
+  test("with no `sinceMs` the closed list is read to its end, still never state=all", () => {
+    withGh(
+      [
+        ["state=open", ["[0,null]"]],
+        ["state=closed*page=1", [`[100,"${OLD}"]`]],
+        ["state=closed*page=2", [`[1,"${OLD}"]`]],
+      ],
+      (log, read) => {
+        read("o/r", {});
+        expect(endpoints(log).filter(e => e.includes("state=closed"))).toHaveLength(2);
+        expect(log().join("\n")).not.toContain("state=all");
+      },
+    );
+  });
+
+  test("with no repo flag it leaves the {owner}/{repo} placeholder, resolved from the census's own checkout", () => {
+    withGh([["state=open", ["[0,null]"]], ["state=closed", ["[0,null]"]]], (log, read) => {
       const other = realpathSync(scratchDir("other-checkout"));
-      read(null, other);
-      expect(readFileSync(argvFile, "utf-8").split("\n")[1]).toBe(other);
+      read(null, { sinceMs: SINCE }, other);
+      expect(endpoints(log)[0]).toBe("repos/{owner}/{repo}/pulls?state=open&per_page=100&page=1");
+      expect(log()[1]).toBe(other);
     });
   });
 
   test("a merged row is MERGED with its time, an open one OPEN, a closed unmerged one CLOSED", () => {
-    const rows = [
-      '[1,"feature/a","aaa","closed","2026-12-01T10:00:00Z"]',
-      '[2,"feature/b","bbb","open",null]',
-      '[3,"feature/c","ccc","closed",null]',
-    ];
-    withGh(`printf '%s\\n' '${rows.join("' '")}'`, (_a, read) => {
-      const r = read("o/r");
-      expect(r.measured).toBe(true);
-      // REST lists newest first and the index keeps the last row per state, so
-      // the reader hands them over oldest first.
-      expect((r as { value: unknown }).value).toEqual([
-        { number: 3, headRefName: "feature/c", headRefOid: "ccc", state: "CLOSED", mergedAt: null },
-        { number: 2, headRefName: "feature/b", headRefOid: "bbb", state: "OPEN", mergedAt: null },
-        { number: 1, headRefName: "feature/a", headRefOid: "aaa", state: "MERGED", mergedAt: "2026-12-01T10:00:00Z" },
-      ]);
-    });
+    withGh(
+      [
+        ["state=open", [`[1,"${NEW}"]`, '[2,"feature/b","bbb","open",null]']],
+        ["state=closed", [`[2,"${NEW}"]`, '[1,"feature/a","aaa","closed","2026-12-01T10:00:00Z"]', '[3,"feature/c","ccc","closed",null]']],
+      ],
+      (_log, read) => {
+        const { r } = read("o/r", { sinceMs: SINCE });
+        expect(r.measured).toBe(true);
+        // The index keeps the last row per state, so the reader hands them over oldest first.
+        expect(r.value).toEqual([
+          { number: 3, headRefName: "feature/c", headRefOid: "ccc", state: "CLOSED", mergedAt: null },
+          { number: 1, headRefName: "feature/a", headRefOid: "aaa", state: "MERGED", mergedAt: "2026-12-01T10:00:00Z" },
+          { number: 2, headRefName: "feature/b", headRefOid: "bbb", state: "OPEN", mergedAt: null },
+        ]);
+      },
+    );
   });
 
   test("a failing gh is UNMEASURED and the reason is gh's own first stderr line", () => {
-    withGh(`echo 'HTTP 403: API rate limit exceeded' >&2\nexit 1`, (_a, read) => {
-      const r = read("o/r");
-      expect(r.measured).toBe(false);
-      expect((r as { why: string }).why).toContain("HTTP 403: API rate limit exceeded");
+    const bin = scratchDir("gh-fail");
+    writeFileSync(join(bin, "gh"), "#!/bin/sh\necho 'HTTP 403: API rate limit exceeded' >&2\nexit 1\n");
+    chmodSync(join(bin, "gh"), 0o755);
+    const out = JSON.parse(
+      execFileSync("bun", ["-e", `import { readPullRequests } from ${JSON.stringify(SCRIPT)}; console.log(JSON.stringify(readPullRequests("o/r")))`],
+        { encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }),
+    );
+    expect(out.measured).toBe(false);
+    expect(out.why).toContain("HTTP 403: API rate limit exceeded");
+  });
+
+  test("a page of the wrong shape is UNMEASURED, not skipped", () => {
+    withGh([["state=open", ['{"number":1}']]], (_l, read) => {
+      expect(read("o/r", { sinceMs: SINCE }).r.measured).toBe(false);
+    });
+    withGh([["state=open", [`[1,"${NEW}"]`, '{"number":1}']]], (_l, read) => {
+      expect(read("o/r", { sinceMs: SINCE }).r.measured).toBe(false);
     });
   });
 
-  test("a row of the wrong shape is UNMEASURED, not skipped", () => {
-    withGh(`echo '{"number":1}'`, (_a, read) => {
-      expect(read("o/r").measured).toBe(false);
+  test("a PR the narrow read misses can only KEEP a worktree: its branch reads NO_PR, never ABANDONED", () => {
+    // The merged PR for feature/old was updated before `sinceMs`, so the read
+    // above never returned it; only an unrelated open PR came back.
+    withGh([["state=open", [`[1,"${NEW}"]`, '[9,"feature/other","ooo","open",null]']], ["state=closed", [`[0,null]`]]], (_l, read) => {
+      const { r } = read("o/r", { sinceMs: SINCE });
+      const index = indexPullRequests(r.value as PullRequest[]);
+      const merge = mergeReading({ ...RECORD, branch: "feature/old" }, index, "");
+      expect(merge).toEqual(took({ state: "NO_PR", pr: null }));
+      const readings = allAbandonedWard();
+      readings.merge = merge;
+      expect(verdictFor(RECORD, readings)).toBe("IN_USE");
     });
+  });
+});
+
+describe("#3588: oldestWorktreeMs says how far back the closed read must reach", () => {
+  const rec = (path: string, over: Partial<WorktreeRecord> = {}): WorktreeRecord => ({ ...RECORD, path, isMain: false, branch: "b", ...over });
+
+  test("it is the earliest birth time of a linked worktree, and the main checkout does not count", () => {
+    const a = scratchDir("age-a");
+    const b = scratchDir("age-b");
+    const main = scratchDir("age-main");
+    for (const d of [a, b, main]) writeFileSync(join(d, ".git"), "gitdir: x\n");
+    const born = (d: string) => lstatSync(join(d, ".git")).birthtimeMs;
+    const got = oldestWorktreeMs([rec(a), rec(b), rec(main, { isMain: true })], 9e15);
+    expect(got).toBe(Math.min(born(a), born(b)));
+  });
+
+  test("a worktree whose directory is gone is skipped, and none left means `now`: open PRs only", () => {
+    expect(oldestWorktreeMs([rec(join(scratchDir("gone"), "missing"))], 12345)).toBe(12345);
+    expect(oldestWorktreeMs([rec("/x", { isMain: true })], 12345)).toBe(12345);
   });
 });
 

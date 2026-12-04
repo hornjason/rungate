@@ -587,3 +587,93 @@ describe("#2022: the session-start hook starts the sweep", () => {
     expect(gate === -1 || gateEnd < at, "spawnSweep must not sit inside the PROJECT_ROOT gate").toBe(true);
   });
 });
+
+describe("#3588: the sweep reads open plus recently closed pull requests, once per N minutes", () => {
+  /** A repo with one linked worktree and a GitHub origin URL (nothing is ever fetched), and a `gh` that logs and answers empty pages. */
+  function fixture(tag: string, ghBody = `case "$2" in *state=open*) echo '[0,null]';; *state=closed*) echo '[0,null]';; *) exit 1;; esac`) {
+    const box = realpathSync(mkdtempSync(join(tmpdir(), `rg-3588-${tag}-`)));
+    scratch.push(box);
+    const repo = join(box, "repo");
+    mkdirSync(repo);
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, "a.ts"), "export const a = 1;\n");
+    git(repo, "add", "-A");
+    commit(repo, "base");
+    git(repo, "remote", "add", "origin", "https://github.com/o/r.git");
+    git(repo, "worktree", "add", "-q", "-b", "feature/x", join(box, "wt-x"));
+    const bin = join(box, "bin");
+    mkdirSync(bin);
+    const calls = join(box, "gh-calls.txt");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${calls}"\n${ghBody}\n`);
+    writeFileSync(join(bin, "claude"), "#!/bin/sh\necho '[]'\n");
+    chmodSync(join(bin, "gh"), 0o755);
+    chmodSync(join(bin, "claude"), 0o755);
+    const cache = join(box, "cache");
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNGATE_SWEEP_CACHE_DIR: cache };
+    const sweep = () => spawnSync("bun", [SCRIPT, "--under", repo, "--older-than", "7d"], { cwd: box, encoding: "utf-8", env });
+    const asked = () => (existsSync(calls) ? readFileSync(calls, "utf-8").split("\n").filter(Boolean) : []);
+    return { box, repo, cache, sweep, asked };
+  }
+
+  test("no request is state=all: the open list, then the closed list newest-updated first", () => {
+    const f = fixture("shape");
+    const r = f.sweep();
+    expect(r.status).toBe(0);
+    const urls = f.asked().map(l => l.split(" ")[1]);
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.some(u => u.includes("state=all"))).toBe(false);
+    expect(urls[0]).toContain("state=open");
+    expect(urls.slice(1).every(u => u.includes("state=closed&sort=updated&direction=desc"))).toBe(true);
+  });
+
+  test("the log line says how many calls the read spent", () => {
+    const f = fixture("log");
+    const out = f.sweep().stdout;
+    expect(out).toContain(`WORKTREE sweep [${f.repo}]`);
+    expect(out).toMatch(/read 2 call\(s\)/);
+  });
+
+  test("a second sweep inside N minutes asks for nothing, and its line says so", () => {
+    const f = fixture("again");
+    f.sweep();
+    const first = f.asked().length;
+    expect(first).toBe(2);
+    const second = f.sweep();
+    expect(f.asked().length, "the second sweep called gh again").toBe(first);
+    expect(second.stdout).toMatch(/read 0 call\(s\)/);
+  });
+
+  test("a read older than N minutes is taken again", () => {
+    const f = fixture("expired");
+    f.sweep();
+    const file = join(f.cache, readdirSync(f.cache)[0]);
+    const body = JSON.parse(readFileSync(file, "utf-8"));
+    body.readAtMs -= 11 * 60_000;
+    writeFileSync(file, JSON.stringify(body));
+    const before = f.asked().length;
+    f.sweep();
+    expect(f.asked().length).toBeGreaterThan(before);
+  });
+
+  test("a cached read that stops short of the oldest worktree is not reused", () => {
+    const f = fixture("short");
+    f.sweep();
+    const file = join(f.cache, readdirSync(f.cache)[0]);
+    const body = JSON.parse(readFileSync(file, "utf-8"));
+    body.sinceMs = Date.now() + 60_000; // it only reached back to the future
+    writeFileSync(file, JSON.stringify(body));
+    const before = f.asked().length;
+    f.sweep();
+    expect(f.asked().length).toBeGreaterThan(before);
+  });
+
+  test("a read that failed is never cached: UNMEASURED today must not stay UNMEASURED for N minutes", () => {
+    const f = fixture("failed", "echo 'HTTP 403: rate limit' >&2; exit 1");
+    const first = f.sweep();
+    expect(first.stdout).toContain("HTTP 403: rate limit");
+    expect(existsSync(f.cache) ? readdirSync(f.cache) : []).toEqual([]);
+    const before = f.asked().length;
+    f.sweep();
+    expect(f.asked().length).toBeGreaterThan(before);
+  });
+});
