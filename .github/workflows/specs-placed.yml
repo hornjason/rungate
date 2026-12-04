@@ -1,4 +1,4 @@
-# generated-sha: 44ac6c1c2442c014
+# generated-sha: 94cfd066b40d3c7c
 # Managed by rungate — do not edit. Opt a spec in with
 # board: { scope: active, prefix: <Name> } in its frontmatter and give it a
 # placement table; nothing here names a spec.
@@ -90,7 +90,7 @@ jobs:
       - id: families
         name: Which specs are on the board?
         run: |
-          bunx rungate@0.8.55 plan-issues --families > families.tsv
+          bunx rungate@0.8.56-drill.1 plan-issues --families > families.tsv
           echo "Opted-in families:"
           cat families.tsv
           if [ -s families.tsv ]; then echo "any=true" >> "$GITHUB_OUTPUT"; else echo "any=false" >> "$GITHUB_OUTPUT"; fi
@@ -105,7 +105,7 @@ jobs:
           while IFS=$'\t' read -r prefix spec <&3; do
             [ -n "$prefix" ] || continue
             echo "== $prefix ($spec)"
-            if ! bunx rungate@0.8.55 plan-spec "$spec" --repo "$GITHUB_REPOSITORY" --prefix "$prefix" --write; then
+            if ! bunx rungate@0.8.56-drill.1 plan-spec "$spec" --repo "$GITHUB_REPOSITORY" --prefix "$prefix" --write; then
               refused="$refused [$prefix]"
             fi
           done 3< families.tsv
@@ -118,7 +118,7 @@ jobs:
         if: steps.families.outputs.any == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bunx rungate@0.8.55 plan-issues --place --repo "$GITHUB_REPOSITORY" --write
+        run: bunx rungate@0.8.56-drill.1 plan-issues --place --repo "$GITHUB_REPOSITORY" --write
 
       # `!cancelled()`: each of these reads the whole tracker and writes only
       # what is missing, so it never depends on an earlier step succeeding
@@ -133,7 +133,7 @@ jobs:
           while IFS=$'\t' read -r prefix spec <&3; do
             [ -n "$prefix" ] || continue
             echo "== $prefix ($spec)"
-            if ! bunx rungate@0.8.55 plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$prefix" --write; then
+            if ! bunx rungate@0.8.56-drill.1 plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$prefix" --write; then
               refused="$refused [$prefix]"
             fi
           done 3< families.tsv
@@ -146,7 +146,7 @@ jobs:
         if: ${{ !cancelled() && steps.families.outputs.any == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bunx rungate@0.8.55 board-mirror --queue-label --repo "$GITHUB_REPOSITORY" --write
+        run: bunx rungate@0.8.56-drill.1 board-mirror --queue-label --repo "$GITHUB_REPOSITORY" --write
 
       - name: Criteria column on the board
         if: ${{ !cancelled() && steps.families.outputs.any == 'true' }}
@@ -158,7 +158,7 @@ jobs:
           if [ -z "$project" ]; then
             err="$RUNNER_TEMP/board-id.stderr"
             code=0
-            project=$(bunx rungate@0.8.55 board-id 2>"$err") || code=$?
+            project=$(bunx rungate@0.8.56-drill.1 board-id 2>"$err") || code=$?
             cat "$err" >&2
             if [ "$code" -ne 0 ] && grep -q '^UNMEASURED: no board' "$err"; then
               echo "::warning title=Criteria column::UNMEASURED — no board is configured (board.id in the rungate config, or the RUNGATE_PROJECT_ID variable), so there is no board to write. Set board.id and this runs."
@@ -166,4 +166,4 @@ jobs:
             fi
             [ "$code" -eq 0 ] || exit "$code"
           fi
-          bunx rungate@0.8.55 board-mirror --project "$project" --write
+          bunx rungate@0.8.56-drill.1 board-mirror --project "$project" --write

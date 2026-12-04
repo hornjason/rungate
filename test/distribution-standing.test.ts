@@ -117,7 +117,7 @@ const live = {
 };
 
 /** A final, or a release candidate `X-rc.N` (ADR-036). `latest` itself stays a plain final. */
-const VERSION_OR_CANDIDATE = /^\d+\.\d+\.\d+(-rc\.\d+)?$/;
+const VERSION_OR_CANDIDATE = /^\d+\.\d+\.\d+(-(rc|drill)\.\d+)?$/;
 
 /** A registry reading for the cases that plant one. */
 const registry = (
