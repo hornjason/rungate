@@ -7,6 +7,9 @@
         "SUCCESS.md",
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
         ".claude/rungate/release-drill.json",
+        "docs/guides/RELEASING.md",
+        "test/release-drill.test.ts",
+        "test/pre-pr-evidence-reading.test.ts",
         ".github/workflows/adr-accepted.yml",
         ".github/workflows/ai-review-answered.yml",
         ".github/workflows/ai-review-unmeasured.yml",
@@ -20,8 +23,7 @@
         ".github/workflows/criterion-label.yml",
         ".github/workflows/gates.yml",
         ".github/workflows/intake.yml",
-        ".github/workflows/specs-placed.yml",
-        "docs/guides/RELEASING.md"
+        ".github/workflows/specs-placed.yml"
       ],
       "issue": 3712
     }
