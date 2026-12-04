@@ -54,14 +54,13 @@
       "issue": 3368
     },
     {
-      "owner": "w/3562-rg-w279",
+      "owner": "w/3583-rg-w294",
       "paths": [
-        ".github/workflows/release.yml",
-        "test/distribution-contents-refusal.test.ts",
-        "test/release-guard.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "test/work-loop-command.test.ts"
       ],
-      "issue": 3562
+      "issue": 3583
     }
   ]
 }
