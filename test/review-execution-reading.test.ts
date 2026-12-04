@@ -1008,6 +1008,100 @@ describe("#3253: the scope reading's report names the outcome and every path out
 });
 
 /**
+ * #3673: a read the reviewer attempted and the runtime REFUSED is not a read.
+ *
+ * The confine step (#3642) withdraws Grep and Glob and refuses every tracked
+ * file outside the scope, so a round that tried `lib/repo-path.ts` was told
+ * no. The transcript still holds the attempted `tool_use` — the ledger read
+ * #3674's rounds 3 to 6 WIDENED on exactly that one path — and the action's
+ * result message lists the refusal in `permission_denials`, keyed by
+ * `tool_use_id`. Counting the attempt as a read makes confinement read as
+ * its own failure. A call with no denial listed is still a read, and a
+ * transcript with no result message cannot show a denial, so it is still
+ * read as before: the error runs toward WIDENED.
+ */
+function sessionWithDenials(
+  calls: Array<{ name: string; input: Record<string, unknown> }>,
+  denied: number[],
+  result: Record<string, unknown> | null = {},
+): string {
+  return JSON.stringify([
+    { type: "system", subtype: "init" },
+    ...calls.map((c, i) => ({
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: `t${i}`, name: c.name, input: c.input }] },
+    })),
+    ...(result === null
+      ? []
+      : [
+          {
+            type: "result",
+            subtype: "success",
+            permission_denials: denied.map(i => ({
+              tool_name: calls[i].name,
+              tool_use_id: `t${i}`,
+              tool_input: calls[i].input,
+            })),
+            ...result,
+          },
+        ]),
+  ]);
+}
+
+describe("#3673: a read the runtime refused is counted as a refusal, not as a read outside the scope", () => {
+  const OTHER = { name: "Read", input: { file_path: `${ROOT}/lib/other.ts` } };
+
+  test("ND-1: the only out-of-scope call was refused, so the round is CONFINED and says it was refused once", () => {
+    const calls = [...CONFINED_CALLS, OTHER];
+    const r = scopeReadsReading({ executionFileRaw: sessionWithDenials(calls, [calls.length - 1]), ...SCOPE });
+    expect(r.outcome).toBe("CONFINED");
+    expect(r.outsideScope).toEqual([]);
+    expect(r.denied).toBe(1);
+    expect(scopeReadsReport(r)).toContain("refused: 1");
+  });
+
+  test("ND-2: the same call with no denial listed is a read and WIDENED — the refusal list is what decides", () => {
+    const calls = [...CONFINED_CALLS, OTHER];
+    const r = scopeReadsReading({ executionFileRaw: sessionWithDenials(calls, []), ...SCOPE });
+    expect(r.outcome).toBe("WIDENED");
+    expect(r.outsideScope).toEqual([{ tool: "Read", path: "lib/other.ts" }]);
+    expect(r.denied).toBe(0);
+  });
+
+  test("ND-3: a refusal of one call does not excuse another read of the same file that was not refused", () => {
+    const calls = [OTHER, ...CONFINED_CALLS, OTHER];
+    const r = scopeReadsReading({ executionFileRaw: sessionWithDenials(calls, [0]), ...SCOPE });
+    expect(r.outcome).toBe("WIDENED");
+    expect(r.outsideScope).toEqual([{ tool: "Read", path: "lib/other.ts" }]);
+    expect(r.denied).toBe(1);
+  });
+
+  test("ND-4: no result message means no refusal can be shown, so the attempt still reads WIDENED", () => {
+    const calls = [...CONFINED_CALLS, OTHER];
+    const r = scopeReadsReading({ executionFileRaw: sessionWithDenials(calls, [], null), ...SCOPE });
+    expect(r.outcome).toBe("WIDENED");
+    expect(r.denied).toBe(0);
+  });
+
+  test("ND-5: a round whose in-scope reads were all refused is UNMEASURED, not CONFINED", () => {
+    const calls = [{ name: "Read", input: { file_path: `${ROOT}/lib/a.ts` } }, OTHER];
+    const r = scopeReadsReading({ executionFileRaw: sessionWithDenials(calls, [0, 1]), ...SCOPE });
+    expect(r.outcome).toBe("UNMEASURED");
+    expect(r.reasons).toEqual(["NO_READ_IN_SCOPE"]);
+    expect(r.denied).toBe(2);
+  });
+
+  test("ND-6: a denial naming an id no call carries, or a malformed denial entry, refuses nothing", () => {
+    const calls = [...CONFINED_CALLS, OTHER];
+    const raw = JSON.parse(sessionWithDenials(calls, []));
+    raw[raw.length - 1].permission_denials = [{ tool_use_id: "nope" }, null, "t8", { tool_use_id: 8 }];
+    const r = scopeReadsReading({ executionFileRaw: JSON.stringify(raw), ...SCOPE });
+    expect(r.outcome).toBe("WIDENED");
+    expect(r.denied).toBe(0);
+  });
+});
+
+/**
  * #3253: the CLI takes the scope reading's inputs, through the bin, as the
  * job's persist step will call it. `--scope-json` prints the reading alone,
  * as one JSON line, for a step that records it; without it, the report gains
