@@ -15,6 +15,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { execFileSync, spawnSync } from "child_process";
 import { tmpdir } from "os";
 import { join } from "path";
+import { boundMs, DEFAULT_BOUND_MS } from "../lib/session-cleanup-guard";
 
 setDefaultTimeout(90_000);
 const HOOK = join(import.meta.dir, "..", "hooks", "StaleTTLCleanup.hook.ts");
@@ -93,6 +94,15 @@ describe("#3658: RUNGATE_SKIP_SESSION_CLEANUP", () => {
       runHook(fx, { RUNGATE_SKIP_SESSION_CLEANUP: v });
       expect(await waitForLog(fx, /WORKTREE sweep/, 40_000)).toMatch(/WORKTREE sweep/);
     }
+  });
+});
+
+describe("#3658: the bound is read safely", () => {
+  test("a positive override at or under the default is used; anything else is the default", () => {
+    const B = "RUNGATE_SESSION_CLEANUP_BOUND_MS";
+    expect(boundMs({ [B]: "1500" })).toBe(1500);
+    for (const bad of [undefined, "", "0", "-5", "abc", "1.5", "3000000000"]) expect(boundMs({ [B]: bad })).toBe(DEFAULT_BOUND_MS);
+    expect(DEFAULT_BOUND_MS).toBeLessThan(600_000);
   });
 });
 

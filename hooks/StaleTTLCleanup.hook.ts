@@ -35,7 +35,7 @@ const result = cleanStaleFiles(PAI_WORK, FOUR_HOURS_MS, SEVEN_DAYS_MS); // core 
 let deletedCount = result.deleted;
 for (const msg of result.logs) log(msg);
 if (skipSessionCleanup()) {
-  log(`SESSION cleanup skipped: ${SKIP_ENV} is set — no worktree sweep, scratch cleanup, branch pruning or stranded-branch rescue this session`);
+  log(`SESSION cleanup skipped: ${SKIP_ENV} is set — no worktree sweep, scratch cleanup, branch pruning, stranded-branch rescue, orphan reap or gap scan this session`);
   console.log(deletedCount > 0 ? `Stale TTL cleanup: ${deletedCount} removed` : 'Stale TTL cleanup: no stale files found');
   process.exit(0);
 }

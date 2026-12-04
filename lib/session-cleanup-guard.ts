@@ -24,10 +24,12 @@ export function skipSessionCleanup(env: NodeJS.ProcessEnv = process.env): boolea
   return v !== "" && v !== "0";
 }
 
-/** The bound in ms: the override when it is a positive integer, else the default. */
+/** The bound in ms: the override when it is a positive integer no larger than the default, else the default.
+ *  The kill is SIGKILL: no handler runs, the hook exits 137 with no stdout, and a detached sweep it spawned keeps going. */
 export function boundMs(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env[BOUND_ENV]);
-  return Number.isInteger(n) && n > 0 ? n : DEFAULT_BOUND_MS;
+  // Above the default is refused too: setTimeout clamps a value past 2^31-1 ms to 1 ms, which would kill the hook at once.
+  return Number.isInteger(n) && n > 0 && n <= DEFAULT_BOUND_MS ? n : DEFAULT_BOUND_MS;
 }
 
 const WATCHDOG_SOURCE = `
