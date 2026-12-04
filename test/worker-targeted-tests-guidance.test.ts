@@ -16,10 +16,14 @@ describe("worker test guidance (#3587)", () => {
     const start = md.search(/^1\.\s/m);
     const end = md.search(/^2\.\s/m);
     expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
     const step1 = md.slice(start, end);
     expect(step1).toContain("scripts/agent-test.ts");
     expect(step1).toContain("scripts/census-routing.ts");
     expect(step1).not.toContain("Run `bun test`");
+    // DA-02 (lib/transcript-checker.ts) matches /\bbun test\b/ in a Bash command: the
+    // step must route the worker to a targeted `bun test <files>` line.
+    expect(step1).toContain("`bun test <files>`");
   });
 
   for (const brief of ["marcus", "quinn"]) {
@@ -28,6 +32,8 @@ describe("worker test guidance (#3587)", () => {
       expect(md).not.toContain("Run `bun test` —");
       expect(md).not.toContain("Run the full suite");
       expect(md).toContain("scripts/agent-test.ts");
+      expect(md).toContain("scripts/census-routing.ts");
+      expect(read(`.claude/agents/${brief}.md`)).toContain("scripts/census-routing.ts");
     });
   }
 });

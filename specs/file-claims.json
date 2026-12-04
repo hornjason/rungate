@@ -70,7 +70,8 @@
         "templates/agent-briefs/marcus.md",
         "templates/agent-briefs/quinn.md",
         ".claude/agents/marcus.md",
-        ".claude/agents/quinn.md"
+        ".claude/agents/quinn.md",
+        "test/worker-targeted-tests-guidance.test.ts"
       ],
       "issue": 3587
     }
