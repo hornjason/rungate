@@ -324,8 +324,10 @@ export interface PullState {
  * - `pulls === null` — the tracker could not be read. UNMEASURED. This does
  *   not fall through to landed; an unread tracker is not an empty one.
  * - any pull is `OPEN` — LIVE. Draft counts: a draft is someone working.
- * - pulls exist and none is open — LANDED, merged or abandoned alike. Both
- *   mean nobody is writing those files under this name any more.
+ * - pulls exist and none is open — LANDED, merged or abandoned alike, when the
+ *   branch ref is gone or its tip is a head one of those pulls carried: nobody
+ *   is writing under this name any more. A tip no pull carries is LIVE (pushed
+ *   again), and a ref nobody refreshed is UNMEASURED, never landed.
  * - no pull at all, but the ref is on the remote — LIVE. A pushed branch with
  *   no pull request yet is the EARLIEST moment a claim matters, and it is
  *   exactly when a second agent is deciding whether to start.
@@ -358,7 +360,7 @@ export function ownerState(
     }
     // A tip that matches proves "landed" only if the ref is current: a stale local ref can hold
     // the merged tip while the remote has moved on (ai-review round 4).
-    if (refExists && refTip !== null && !refsRefreshed) {
+    if (!refsRefreshed && (refExists ? refTip !== null : true)) {
       return {
         state: "unmeasured",
         why: "the remote refs were not refreshed, so the branch tip may be older than the remote's",

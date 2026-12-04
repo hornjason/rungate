@@ -37,8 +37,10 @@
  *
  * Liveness is resolved rather than trusted from the registry: an owner is
  * live while its branch has an open pull request, or while the branch is on
- * the remote with no pull request yet. A claim whose pull request merged or
- * closed is reported DEAD and holds nothing, so an entry nobody pruned costs
+ * the remote with no pull request yet, or while its tip is a commit no merged
+ * or closed pull request carries (pushed again). A claim whose pull requests all
+ * merged or closed, with the branch at the last of their heads, is reported DEAD
+ * and holds nothing, so an entry nobody pruned costs
  * a line of output rather than a file nobody may ever work on again.
  *
  * ## Every lookup in this file, and what it does when it cannot resolve
@@ -602,6 +604,9 @@ function readLocal(project: string) {
  */
 export function pruneClaims(project: string, landed: ReadonlySet<string>, keep?: string): string[] {
   const reading = readLocal(project);
+  if (reading.status === "unreadable") {
+    throw new Error(`the claim files cannot be pruned: ${reading.reason ?? reading.path}`);
+  }
   if (reading.status !== "read") return [];
   const gone = reading.claims.map(c => c.owner).filter(o => landed.has(o) && o !== keep);
   for (const owner of gone) rmSync(join(project, claimFilePath(owner)));

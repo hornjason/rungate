@@ -392,6 +392,8 @@ describe("#1413: liveness comes from the tracker, not from the commit graph", ()
     expect(ownerState(merged, true, false, "aaa").state).toBe("unmeasured");
     // a deleted ref has no tip to compare
     expect(ownerState(merged, false, true, null).state).toBe("landed");
+    // a ref this tree never fetched is not a deleted one (--no-fetch, ai-review round 6)
+    expect(ownerState(merged, false, false, null).state).toBe("unmeasured");
   });
 
   test("one open among several closed keeps the owner live", () => {
@@ -433,7 +435,8 @@ describe("#1413: liveness comes from the tracker, not from the commit graph", ()
     for (const refExists of [true, false]) {
       for (const refreshed of [true, false]) {
         expect(ownerState(OPEN, refExists, refreshed).state).toBe("live");
-        expect(ownerState(MERGED, refExists, refreshed).state).toBe("landed");
+        // an unrefreshed missing ref is not a deleted one (ai-review round 6)
+        expect(ownerState(MERGED, refExists, refreshed).state).toBe(!refExists && !refreshed ? "unmeasured" : "landed");
       }
     }
   });
