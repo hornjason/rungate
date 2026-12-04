@@ -271,7 +271,7 @@ describe("#365 SC-826: the parts the decision is built from", () => {
     // a wrapper chain that deep is not an accident — but an unbounded
     // recursion over attacker-shaped input is its own problem.
     const deep = Array.from({ length: 12 }).reduce<string>(
-      acc => `bash -c "${acc.replace(/"/g, '\\"')}"`,
+      acc => `bash -c "${acc.replace(/[\\"]/g, "\\$&")}"`,
       "gh issue create --label bug",
     );
     expect(() => clauses(deep)).not.toThrow();

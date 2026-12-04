@@ -373,7 +373,7 @@ describe("#2292 / SC-2781: re-scaffold writes the current value of an authored p
       expect(
         onBlock(content),
         `${name} kept the bare trigger, so the generated activity types never reach a consumer that has the file`,
-      ).toMatch(new RegExp(`pull_request:\\n(?:\\s*#.*\\n)*\\s*${line.replace(/[[\]]/g, "\\$&")}`));
+      ).toMatch(new RegExp(`pull_request:\\n(?:\\s*#.*\\n)*\\s*${line.replace(/[\\[\]]/g, "\\$&")}`));
       expect(
         revoked.map(r => `${r.section}.${r.key}:${r.reason}`),
         "the rewrite is not recorded, so the scaffold cannot name it",
