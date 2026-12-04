@@ -118,7 +118,9 @@ jobs:
           # spec's `board.prefix`; test/board-conformance-job.test.ts binds
           # the two. A run that is short names every hand edit in the log.
           edits=0
-          bun scripts/hand-edits.ts --prefix Convergence --repo hornjason/rungate || edits=$?
+          # #3595: the hand-edit reading reads board events (ProjectV2), which the
+          # job's built-in GITHUB_TOKEN cannot see, so this one command gets the PAT.
+          GITHUB_TOKEN="${RUNGATE_BOARD_TOKEN:-}" bun scripts/hand-edits.ts --prefix Convergence --repo hornjason/rungate || edits=$?
           if [ "$edits" -eq 2 ]; then
             # #3598: exit 2 is hand-edits reaching GitHub's cap on how far back
             # the events feed pages. UNMEASURED by that alone, so a warning:

@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { resolveGitHubToken } from "../lib/github";
-import { boardGhEnv } from "../lib/live-issues";
+import { boardGhEnv, readProjectFieldIdentity, readProjectFieldValues } from "../lib/live-issues";
 
 const root = join(import.meta.dir, "..");
 const read = (p: string) => readFileSync(join(root, p), "utf-8");
@@ -76,4 +76,20 @@ describe("#3595 the workflows hand over both tokens, each under its own name", (
       expect(read(file)).toMatch(/^\s*GITHUB_TOKEN: \$\{\{ (github\.token|secrets\.GITHUB_TOKEN) \}\}/m);
     });
   }
+});
+
+describe("#3595 the board readers use the board credential by default", () => {
+  test("readProjectFieldIdentity and readProjectFieldValues default to ghForBoard, not ghWithoutGhToken", () => {
+    for (const fn of [readProjectFieldIdentity, readProjectFieldValues]) {
+      const src = fn.toString();
+      expect(src, `${fn.name} lost its ghForBoard default, so CI board reads spend the repository token again`).toContain("ghForBoard");
+      expect(src).not.toContain("ghWithoutGhToken");
+    }
+  });
+
+  test("board-conformance.yml's hand-edits command, which reads board events, gets the board token", () => {
+    expect(read(".github/workflows/board-conformance.yml")).toContain(
+      'GITHUB_TOKEN="${RUNGATE_BOARD_TOKEN:-}" bun scripts/hand-edits.ts',
+    );
+  });
 });
