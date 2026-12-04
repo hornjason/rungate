@@ -1873,7 +1873,12 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
     finding[f.failureScenario] !== undefined ? shown(String(finding[f.failureScenario])) : null;
 
   const head = severity === null ? summary : `**${severity}** — ${summary}`;
-  const told = scenario === null ? head : `${head}\n\n${scenario}`;
+  // #3586: how many of the round's runs raised it, so a reader of the thread can
+  // tell one run's finding from three runs' agreement. Written by this function
+  // from the merge's counts, never from the model's text.
+  const runs = raisedByOneRun(finding);
+  const told0 = scenario === null ? head : `${head}\n\n${scenario}`;
+  const told = runs === null ? told0 : `${told0}\n\n_${runs.raised} of ${runs.total} review runs raised this._`;
   // #2855: where a finding off the diff was placed, after its own text so the
   // summary stays the first line. Written by `placementNote`, never the model.
   const said = placed === undefined ? told : `${told}\n\n${placed}`;
@@ -2373,6 +2378,33 @@ function tagsForPayload(
 }
 
 /**
+ * #3586 (CRC-B11). The two counts `mergeDrafts` stamps on a finding: how many
+ * of the round's runs raised it, and how many the round planned. The total is
+ * stamped only when every run parsed, so a finding with no total was merged
+ * from a partial round and is never demoted: a partial round may establish a
+ * block, never a pass. Declared here, beside the reader, because
+ * `lib/ai-review-drafts.ts` imports this module and not the other way round.
+ */
+export const RUNS_RAISED_KEY = "runs_raised";
+export const RUNS_TOTAL_KEY = "runs_total";
+
+/**
+ * The counts of a finding only ONE of several runs raised, or `null`. The only
+ * place "raised by one run" is decided: a finding counts when `runs_raised` is
+ * exactly 1 and `runs_total` is an integer of 2 or more. Anything else — a
+ * missing, fractional, negative or string count, a single-run round — is
+ * `null`, which keeps the finding blocking: the direction this is allowed to
+ * be wrong in. A reviewer cannot raise the counts for itself: they are written
+ * by the merge after the drafts, and a draft carrying them is overwritten.
+ */
+export function raisedByOneRun(finding: Record<string, unknown>): { raised: number; total: number } | null {
+  const raised = finding[RUNS_RAISED_KEY];
+  const total = finding[RUNS_TOTAL_KEY];
+  if (raised !== 1 || typeof total !== "number" || !Number.isInteger(total) || total < 2) return null;
+  return { raised, total };
+}
+
+/**
  * Findings that are reported on EVERY round, whatever an earlier round said.
  *
  * ## This is the whole of CRC-N4's safety, and it is named for what it protects
@@ -2442,7 +2474,19 @@ export function findingMustAlwaysBeReported(finding: unknown): boolean {
  * be a SECOND derivation of that identity over a list already produced in
  * order, and two findings sharing a key would share a verdict.
  */
+/** #3586. Positional over the candidates, like the repeat reading. */
+export type AiReviewCarriedReading =
+  | { status: "MEASURED"; earlierRounds: boolean; carried: readonly boolean[] }
+  | { status: "UNMEASURED"; reason: string };
+
 export interface AiReviewSuppressionGate {
+  /**
+   * #3586: whether an earlier round's thread already carries each finding, and
+   * whether any earlier round posted a finding thread at all. Optional, and
+   * absent means nothing is demoted for being raised by one run: a gate that
+   * cannot answer leaves a blocker blocking.
+   */
+  carried?: (candidates: readonly unknown[]) => AiReviewCarriedReading;
   (candidates: readonly unknown[]): {
     /**
      * One entry per candidate, IN INPUT ORDER: the sentence saying an earlier
@@ -2820,6 +2864,39 @@ function readPayload(
   suppressionOut.unmeasured = suppressionUnmeasured;
   const kept = list.filter((_, i) => repeatOf[i] === null);
 
+  // #3586 (CRC-B11, CRC-N4): from round 2, a NEW blocker only one run raised
+  // is reported as advisory. "From round 2" is read as "an earlier round posted
+  // a finding thread", the one reading the adjudicator already holds, and
+  // "new" as "no earlier thread carries it" (the repeat reader's own key and
+  // anchor rules), so a blocker an earlier round posted keeps blocking on one
+  // run's re-report. A reading that cannot be made is a sentence and no
+  // demotion: it fails toward blocking.
+  let carriedReading: AiReviewCarriedReading | null = null;
+  if (suppress !== null && suppress.carried !== undefined) {
+    const wantsIt = kept.some(
+      item =>
+        item !== null &&
+        typeof item === "object" &&
+        !Array.isArray(item) &&
+        raisedByOneRun(item as Record<string, unknown>) !== null &&
+        severityBlocks((item as Record<string, unknown>)[AI_REVIEW_SEVERITY_KEY]) === true,
+    );
+    if (wantsIt) {
+      try {
+        const asked = suppress.carried(kept);
+        carriedReading =
+          asked.status === "MEASURED" && asked.carried.length !== kept.length
+            ? {
+                status: "UNMEASURED",
+                reason: `the reader answered about ${asked.carried.length} finding(s) and was handed ${kept.length}`,
+              }
+            : asked;
+      } catch (e) {
+        carriedReading = { status: "UNMEASURED", reason: `the reader threw: ${(e as Error).message}` };
+      }
+    }
+  }
+
   kept.forEach((item, i) => {
     if (item === null || typeof item !== "object" || Array.isArray(item)) {
       reasons.push("FINDING_NOT_AN_OBJECT");
@@ -3040,6 +3117,27 @@ function readPayload(
             `source and not an observation. It is reported and does not block`,
         );
         return;
+      }
+      // #3586, LAST of the demotions: the most evidence-light one, so a finding
+      // that is also pre-existing or unrun is reported as that, as above. It
+      // demotes on the terms CRC-B8 set: the finding stays in `reported`, is
+      // counted in `demoted`, and still gets its thread.
+      const single = raisedByOneRun(finding);
+      if (single !== null && carriedReading !== null) {
+        if (carriedReading.status === "UNMEASURED") {
+          detail.push(
+            `finding ${i} was raised by ${single.raised} of ${single.total} runs and whether an earlier round carries ` +
+              `it is UNMEASURED: ${carriedReading.reason}. It keeps blocking`,
+          );
+        } else if (carriedReading.earlierRounds && carriedReading.carried[i] === false) {
+          demoted += 1;
+          detail.push(
+            `finding ${i} is new on this round and only ${single.raised} of ${single.total} runs raised it. It is ` +
+              `reported as advisory and does not block. It is not dropped: a second run, or a later round raising it ` +
+              `again, makes it block`,
+          );
+          return;
+        }
       }
       blocking.push(item);
       // Tagged through the same binding every other render uses. By here the

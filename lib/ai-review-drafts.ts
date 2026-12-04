@@ -3,8 +3,11 @@
  *
  * One round of the generated review runs the reviewer three times, each a
  * separate action invocation writing its own draft payload. The round's
- * findings are the union of the drafts with duplicates removed: a finding one
- * run raised blocks exactly as it would have alone, and nothing is voted away.
+ * findings are the union of the drafts with duplicates and near-duplicates
+ * merged, and nothing is voted away HERE: the merge records how many runs
+ * raised each finding (`runs_raised`, #3586) and the adjudicator decides, from
+ * round 2, what a finding only one run raised does (it reports it as advisory;
+ * see `readAiReviewFindings`). Round 1 and a carried blocker are unchanged.
  *
  * ## Two rules, one function each
  *
@@ -25,6 +28,20 @@
  *   this adds no second answer to that. Undeclared sits between because the
  *   adjudicator reads it `SEVERITY_UNRECOGNISED`, UNMEASURED: weaker than a
  *   block (round 1), stronger than a pass.
+ *
+ * ## Near-duplicates: `nearDuplicate`, the third decider (#3586)
+ *
+ * PR3466's round 2 posted one defect four times because the three runs
+ * anchored it on lines 552 and 553 and worded it differently, and
+ * `findingIdentity` keeps those apart on purpose. `nearDuplicate` is the one
+ * answer to "the same defect, worded or anchored differently": the same file,
+ * lines within `NEAR_LINE_WINDOW` of each other (an unlocated finding — no
+ * line, or line 1 — matches any line), and enough shared words in the
+ * summaries. It is tried only after the exact identity, only ACROSS runs
+ * (a run's own list is never collapsed), and each earlier finding absorbs at
+ * most one finding per run. A merged finding keeps the strictest copy and
+ * names the wordings it absorbed in `merged_wordings`, so a wrong merge is
+ * readable rather than a silent drop.
  *
  * ## The union is of occurrences, and nothing within one run is merged
  *
@@ -54,6 +71,8 @@
  */
 
 import {
+  RUNS_RAISED_KEY,
+  RUNS_TOTAL_KEY,
   severityBlocks,
   AI_REVIEW_BLOCK_VERDICT,
   AI_REVIEW_FINDINGS_KEY,
@@ -83,6 +102,8 @@ export interface MergedDrafts {
   kept: number;
   /** Findings dropped as an exact duplicate of one already kept. */
   duplicates: number;
+  /** Of `duplicates`, how many were near-duplicates (`nearDuplicate`) rather than exact (#3586). */
+  near: number;
 }
 
 /**
@@ -95,6 +116,65 @@ export interface DraftInput {
   path: string;
   text: string | null;
   readError?: string;
+}
+
+// The two counts the merge stamps live beside the adjudicator that reads them (#3586).
+export { RUNS_RAISED_KEY, RUNS_TOTAL_KEY };
+/** The wordings a near-duplicate merge absorbed, so a wrong merge is visible. */
+export const MERGED_WORDINGS_KEY = "merged_wordings";
+
+/** Lines this close, in one file, may be one defect. Measured on PR3466 R2: 552/553 and 606/611. */
+export const NEAR_LINE_WINDOW = 10;
+/** Of the shorter summary's words, the share the other must contain. */
+export const NEAR_CONTAINMENT = 0.33;
+/** Shared words over all words. Together with the above: PR3466 R2's two true pairs score 0.50/0.25 and 0.50/0.33, its 19 other pairs at most 0.22/0.12. */
+export const NEAR_JACCARD = 0.17;
+
+const STOP_WORDS = new Set(
+  ("the and for with from that this these those are was were been its not but then than which when where while into onto over under only " +
+    "any all each every both either also still does did has have had will would can could may might must should one two more most less " +
+    "other such same own via per").split(" "),
+);
+
+/** The words of a summary that carry meaning: lower-cased, 3+ characters, no stop words. */
+function summaryWords(summary: unknown): Set<string> {
+  const words = String(summary ?? "")
+    .toLowerCase()
+    .match(/[a-z0-9_.-]+/g);
+  const out = new Set<string>();
+  for (const w of words ?? []) {
+    const t = w.replace(/^[.-]+|[.-]+$/g, "");
+    if (t.length >= 3 && !STOP_WORDS.has(t)) out.add(t);
+  }
+  return out;
+}
+
+function locatedLine(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v > 1 ? v : null;
+}
+
+/**
+ * Whether two findings are plausibly one defect worded or anchored
+ * differently. The only place this is decided. The file must match exactly
+ * (as `findingIdentity` reads it); two located lines must be within
+ * `NEAR_LINE_WINDOW`; the summaries must share words by both measures.
+ */
+export function nearDuplicate(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const f = AI_REVIEW_FINDING_FIELDS;
+  if (String(a[f.file] ?? "").trim() !== String(b[f.file] ?? "").trim()) return false;
+  // Identical wording on different lines stays two findings: that is two
+  // instances of one defect, and merging them dropped the second (PR #2656
+  // round 3). Only DIFFERENT wording is a near-duplicate.
+  if (findingIdentity({ ...a, [f.line]: null }) === findingIdentity({ ...b, [f.line]: null })) return false;
+  const la = locatedLine(a[f.line]);
+  const lb = locatedLine(b[f.line]);
+  if (la !== null && lb !== null && Math.abs(la - lb) > NEAR_LINE_WINDOW) return false;
+  const wa = summaryWords(a[f.summary]);
+  const wb = summaryWords(b[f.summary]);
+  if (wa.size === 0 || wb.size === 0) return false;
+  let shared = 0;
+  for (const w of wa) if (wb.has(w)) shared++;
+  return shared / Math.min(wa.size, wb.size) >= NEAR_CONTAINMENT && shared / (wa.size + wb.size - shared) >= NEAR_JACCARD;
 }
 
 /**
@@ -160,17 +240,25 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
   const drafts = parsed.map(p => p.reading);
   const objs = parsed.map(p => p.obj).filter((o): o is Record<string, unknown> => o !== null);
   if (objs.length === 0) {
-    return { payload: null, withheld: "no draft parsed", drafts, kept: 0, duplicates: 0 };
+    return { payload: null, withheld: "no draft parsed", drafts, kept: 0, duplicates: 0, near: 0 };
   }
 
-  // Identity → the indices in `kept` holding its occurrences, so the union
-  // holds as many as the most any one draft listed, and a stricter copy can
-  // take an earlier one's place.
-  const slots = new Map<string, number[]>();
+  // One slot per finding in the union: where it sits in `kept`, its exact
+  // identity, which parsed drafts raised it, and the wordings it absorbed. A
+  // draft can fill a slot only once, which is what keeps a run's own list
+  // uncollapsed and lets the union hold as many occurrences as the most any
+  // one draft listed.
+  interface Slot {
+    at: number;
+    key: string;
+    runs: Set<number>;
+    absorbed: string[];
+  }
+  const slots: Slot[] = [];
   const kept: unknown[] = [];
   let duplicates = 0;
-  for (const obj of objs) {
-    const inThisDraft = new Map<string, number>();
+  let near = 0;
+  objs.forEach((obj, run) => {
     for (const finding of obj[AI_REVIEW_FINDINGS_KEY] as unknown[]) {
       // A finding that is not an object has no key; it is kept as written so
       // the adjudicator refuses it by name, as it would in a single draft.
@@ -180,20 +268,45 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
       }
       const record = finding as Record<string, unknown>;
       const key = findingIdentity(record);
-      const nth = inThisDraft.get(key) ?? 0;
-      inThisDraft.set(key, nth + 1);
-      const held = slots.get(key) ?? [];
-      if (nth < held.length) {
-        // An earlier draft already holds this occurrence.
-        duplicates++;
-        const at = held[nth];
-        if (severityStrictness(record) < severityStrictness(kept[at] as Record<string, unknown>)) kept[at] = finding;
+      // The exact identity first, then the near-duplicate rule, and only in
+      // slots this draft has not filled.
+      const slot =
+        slots.find(sl => sl.key === key && !sl.runs.has(run)) ??
+        slots.find(sl => !sl.runs.has(run) && nearDuplicate(kept[sl.at] as Record<string, unknown>, record));
+      if (slot === undefined) {
+        slots.push({ at: kept.length, key, runs: new Set([run]), absorbed: [] });
+        kept.push(finding);
         continue;
       }
-      held.push(kept.length);
-      slots.set(key, held);
-      kept.push(finding);
+      duplicates++;
+      slot.runs.add(run);
+      const held = kept[slot.at] as Record<string, unknown>;
+      const exact = slot.key === key;
+      if (!exact) near++;
+      const stricter = severityStrictness(record) < severityStrictness(held);
+      if (!exact) {
+        const loser = stricter ? held : record;
+        slot.absorbed.push(String(loser[AI_REVIEW_FINDING_FIELDS.summary] ?? ""));
+      }
+      if (stricter) kept[slot.at] = finding;
     }
+  });
+  // The counts are the merge's to write and nobody else's: a draft that carried
+  // them has them removed first, so a reviewer cannot demote its own finding.
+  // Stamped only when the round planned more than one run (one draft merges to
+  // itself unchanged), and the total only when every run parsed, so a partial
+  // round (which may establish a block, never a pass) carries none.
+  const everyRunParsed = objs.length === inputs.length;
+  for (const sl of slots) {
+    const { [RUNS_RAISED_KEY]: _raised, [RUNS_TOTAL_KEY]: _total, [MERGED_WORDINGS_KEY]: _words, ...own } = kept[sl.at] as Record<string, unknown>;
+    if (inputs.length <= 1) {
+      kept[sl.at] = _raised === undefined && _total === undefined && _words === undefined ? kept[sl.at] : own;
+      continue;
+    }
+    const stamped: Record<string, unknown> = { ...own, [RUNS_RAISED_KEY]: sl.runs.size };
+    if (everyRunParsed) stamped[RUNS_TOTAL_KEY] = inputs.length;
+    if (sl.absorbed.length > 0) stamped[MERGED_WORDINGS_KEY] = sl.absorbed;
+    kept[sl.at] = stamped;
   }
 
   // A partial round establishes a block or nothing.
@@ -207,6 +320,7 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
       drafts,
       kept: kept.length,
       duplicates,
+      near,
     };
   }
 
@@ -226,10 +340,10 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
     // summary, so the summary reading stays OPENS_WITH_COUNT after a merge.
     [AI_REVIEW_SUMMARY_KEY]:
       `${kept.length} finding(s), the union of ${objs.length} of ${inputs.length} review run(s)` +
-      (duplicates > 0 ? `, ${duplicates} duplicate(s) removed.` : "."),
+      (duplicates > 0 ? `, ${duplicates} duplicate(s) removed${near > 0 ? ` (${near} near-duplicate)` : ""}.` : "."),
   };
   if (verdict !== undefined) payload[AI_REVIEW_VERDICT_KEY] = verdict;
-  return { payload, drafts, kept: kept.length, duplicates };
+  return { payload, drafts, kept: kept.length, duplicates, near };
 }
 
 /**
@@ -295,7 +409,7 @@ export function mergeReport(m: MergedDrafts): string[] {
     `drafts: ${parsedCount} of ${m.drafts.length} parsed; ` +
     (m.payload === null
       ? `no payload written: ${m.withheld}, so the round is decided by the no-payload routes`
-      : `${m.kept} finding(s) kept, ${m.duplicates} duplicate(s) removed`);
+      : `${m.kept} finding(s) kept, ${m.duplicates} duplicate(s) removed` + (m.near > 0 ? ` (${m.near} near-duplicate)` : ""));
   const rest = m.drafts
     .filter(d => d.status !== "parsed")
     .map(d => (d.status === "absent" ? `draft ${d.path}: ABSENT — that run wrote no payload` : `draft ${d.path}: UNREADABLE — ${d.why}`));

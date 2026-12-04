@@ -85,6 +85,7 @@ import type {
 } from "./scaffold/ai-review-findings";
 import {
   findingsUnanswered,
+  type AiReviewCarriedReading,
   populationOwed,
   type AiReviewRecurrenceGate,
   type CitedLines,
@@ -211,7 +212,7 @@ function uniqueAnchor(
  * nothing".
  */
 export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSuppressionGate {
-  return (candidates: readonly unknown[]) => {
+  const gate = (candidates: readonly unknown[]) => {
     const prior = priorKeysFrom(inputs.threads);
     if (prior.status === "UNMEASURED") {
       return { repeat: candidates.map(() => null), unmeasured: prior.reason };
@@ -281,7 +282,7 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
       // 5 of 60 anchors in the corpus — 8.3% — recur in their own file. An
       // unreadable file counts as NOT unique, because "I could not look" and
       // "it appears once" must not be the same reading.
-      if (anchor !== null && anchors.has(anchor) && uniqueAnchor(inputs, f, anchor)) {
+      if (anchorCarried(inputs, anchors, f, anchor)) {
         return (
           `${where}: ${what} — an earlier round of this pull request already ` +
           `raised a finding at the same line of text in this file, in different words, ` +
@@ -322,6 +323,41 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
         : null;
     return { repeat, unmeasured };
   };
+  return Object.assign(gate, { carried: (candidates: readonly unknown[]) => carriedByEarlierThreads(inputs, candidates) });
+}
+
+/**
+ * The anchor half of "an earlier round already raised this", shared by the
+ * repeat reader and `carriedByEarlierThreads` so the two cannot disagree: the
+ * wording differs, the anchor does not, and the anchor names ONE line of the
+ * file (#1861).
+ */
+function anchorCarried(inputs: SuppressionInputs, anchors: ReadonlySet<string>, finding: ReviewFinding, anchor: string | null): boolean {
+  return anchor !== null && anchors.has(anchor) && uniqueAnchor(inputs, finding, anchor);
+}
+
+/**
+ * #3586: whether an earlier round's thread carries each candidate, by the key
+ * or the anchor the repeat reader uses, and whether any earlier round posted a
+ * finding thread at all. A candidate that cannot be keyed reads as carried:
+ * "cannot be shown new" must not demote a blocker. An unreadable thread list is
+ * UNMEASURED, never "no earlier rounds".
+ */
+export function carriedByEarlierThreads(inputs: SuppressionInputs, candidates: readonly unknown[]): AiReviewCarriedReading {
+  const prior = priorKeysFrom(inputs.threads);
+  if (prior.status === "UNMEASURED") return { status: "UNMEASURED", reason: prior.reason };
+  const priorSet = new Set<string>(prior.keys);
+  const anchors = new Set<string>();
+  for (const k of prior.keys) {
+    const a = anchorOnlyKey(k);
+    if (a !== null) anchors.add(a);
+  }
+  const carried = candidates.map(c => {
+    const key = carryKey(c, inputs.lineTextFor(c as ReviewFinding));
+    if (key === null) return true;
+    return priorSet.has(key) || anchorCarried(inputs, anchors, c as ReviewFinding, anchorOnlyKey(key));
+  });
+  return { status: "MEASURED", earlierRounds: prior.keys.length > 0, carried };
 }
 
 /**

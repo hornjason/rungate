@@ -20,8 +20,27 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findingIdentity, mergeDrafts, mergeReport, roundRepresentative, severityStrictness } from "../lib/ai-review-drafts";
-import { advisoryKey, severityBlocks, summaryReading } from "../lib/scaffold/ai-review-findings";
+import {
+  findingIdentity,
+  MERGED_WORDINGS_KEY,
+  mergeDrafts,
+  mergeReport,
+  nearDuplicate,
+  roundRepresentative,
+  RUNS_RAISED_KEY,
+  RUNS_TOTAL_KEY,
+  severityStrictness,
+} from "../lib/ai-review-drafts";
+import { aiReviewSuppressionGate } from "../lib/ai-review-suppression";
+import { carryKey } from "../lib/ai-review-rounds";
+import {
+  advisoryKey,
+  AI_REVIEW_BLOCK_VERDICT,
+  readAiReviewFindings,
+  severityBlocks,
+  summaryReading,
+  threadBody,
+} from "../lib/scaffold/ai-review-findings";
 import { MERGE_DRAFTS_REFUSED_EXIT } from "../scripts/ai-review-merge-drafts";
 
 const finding = (file: string, summary: string, severity = "high", line = 1) => ({
@@ -200,7 +219,7 @@ describe("#2648: one identity, one ranking", () => {
   // advisoryKey, a 32-bit hash, two different findings that collide were one,
   // and the second was dropped with no line naming it. This pair was found by
   // brute force and collides today; the first assertion proves it still does.
-  test("two summaries whose 32-bit advisoryKey collides are two findings", () => {
+  test("two summaries whose 32-bit advisoryKey collides are two identities, and the near-duplicate rule names the merge", () => {
     const a = f("lib/a.ts", 10, "token logged 4978");
     const b = f("lib/a.ts", 10, "token logged 374420");
     expect(advisoryKey(a), "the fixture no longer collides, so this case witnesses nothing").toBe(advisoryKey(b));
@@ -209,8 +228,13 @@ describe("#2648: one identity, one ranking", () => {
       { path: "d1", text: draft([{ ...a, failure_scenario: "x" }]) },
       { path: "d2", text: draft([{ ...b, failure_scenario: "x" }]) },
     ]);
-    expect((m.payload!.findings as unknown[]).length).toBe(2);
-    expect(m.duplicates).toBe(0);
+    // #3586: the identity still tells them apart, but they are the same file, within
+    // the line window, and share two words of three, so the near-duplicate rule
+    // merges them AND names the wording it absorbed: a merge is never a silent drop.
+    const merged = m.payload!.findings as Record<string, unknown>[];
+    expect(merged.length).toBe(1);
+    expect(m.near).toBe(1);
+    expect(merged[0][MERGED_WORDINGS_KEY]).toEqual(["token logged 374420"]);
   });
 
   test("the ranking is one order, strictest first: blocking, then undeclared, then advisory", () => {
@@ -326,7 +350,11 @@ describe("#2648: the merge's contract, over generated drafts", () => {
         withheld += drafts.length > 0 ? 1 : 0;
         continue;
       }
-      const merged = m.payload!.findings as Record<string, unknown>[];
+      // #3586: the merge stamps how many runs raised each finding; the union rules below read the findings without it.
+      const merged = (m.payload!.findings as Record<string, unknown>[]).map(x => {
+        const { [RUNS_RAISED_KEY]: _r, [RUNS_TOTAL_KEY]: _t, [MERGED_WORDINGS_KEY]: _w, ...rest } = x;
+        return rest;
+      });
 
       if (drafts.length === 1 && planned === 1) expect(merged, `${at}: one draft merges to itself`).toEqual(drafts[0]);
 
@@ -580,5 +608,194 @@ describe("#2648: rungate ai-review-merge-drafts", () => {
     expect(source.split("MERGE_DRAFTS_REFUSED_EXIT = ").length - 1, "the constant is declared more than once").toBe(1);
     expect(source, "a write that can throw out of main").not.toMatch(/^\s*if \(merged\.payload !== null\) writeFileSync/m);
     expect(source, "a refusal inlines its own literal").not.toMatch(/return [1-9];|process\.exit\([1-9]\)/);
+  });
+});
+
+// #3586 (CRC-B11, CRC-N4). The summaries below are the real ones: PR3466's round 2
+// (the review comments of 2026-12-03 00:52Z, lines as posted) and PR3501's
+// readsLiveBoard threads. The first sentence of each, nothing else changed.
+const R2 = [
+  { line: 553, severity: "high", summary: "A pull request whose file list is cut at 100 is recorded as a stderr note, so its files past the hundredth are never held and a candidate can be seated on one of them." },
+  { line: 606, severity: "medium", summary: "Board items from every repository on the project are looked up by issue number in the `--repo` repository alone, so a candidate or incumbent from another repository takes the files of an unrelated same-numbered issue and its real holders are never read." },
+  { line: 1, severity: "low", summary: "selectReady keeps `claims = null` as a default, so any future caller that omits the argument fills the lane without the file check, which is the defect #3283 fixes." },
+  { line: 1, severity: "low", summary: "The --json output omits a candidate passed over for a file collision, so it appears in none of readyWritable, readyHeldByCap or readySkipped, while the text output prints it." },
+  { line: 977, severity: "low", summary: "readReadyFileClaims is described as the claims scripts/board-ready.ts builds, but board-mirror drops demoted Ready incumbents from the held files and board-ready keeps them, so the two Ready writers can answer the same board differently." },
+  { line: 611, severity: "medium", summary: "The file claims are read only from the --repo repository, so on a board that spans repositories an in-progress or Ready card from another repository never holds its files, and a candidate is matched to a same-numbered issue of the wrong repository." },
+  { line: 552, severity: "low", summary: "A pull request changing more than 100 files is held only by its first 100 files, and the run still writes, with the truncation reported only as a note." },
+].map(x => ({ ...finding("scripts/board-mirror.ts", x.summary, x.severity, x.line) }));
+// The two defects PR3466's round 2 posted twice each: the 100-file cut (553, 552) and the --repo-only read (606, 611).
+const R2_PAIRS = new Set(["0,6", "1,5"]);
+
+const PR3501 = [
+  { line: 1, severity: "medium", summary: "readsLiveBoard matches any mention of the board script's path, so a tree-only done item that merely greps or reads scripts/board-conformance.ts is classed as a live reading and leaves every gate ADR-042 Decision 1 would remove it from." },
+  { line: 1, severity: "high", summary: "readsLiveBoard matches any mention of scripts/board-conformance.ts in a verify command, and its (?!.*--list-readings) lookahead classes a whole chained verify as not live whenever --list-readings appears after the match; ADR-042 Decision 1 uses this function to decide which items leave the PR test gate." },
+  { line: 40, severity: "low", summary: "Approach: the branch is an ADR whose Decision 1 names readsLiveBoard as the defective classifier, while the code that defect lives in is left untouched and deferred to Decomposition row 1, so the same regex line has drawn a finding in rounds 12 through 14." },
+  { line: 40, severity: "info", summary: "Approach, not a defect at this line: the readsLiveBoard substring match has been raised in four rounds on the same unchanged line, and this ADR accepts that classifier as the membership test while deferring the narrowing to Decomposition row 1." },
+].map(x => ({ ...finding("docs/adr/ADR-042-live-board-readings-off-the-pr-gate.md", x.summary, x.severity, x.line) }));
+
+describe("#3586: near-duplicates merge across runs, on more than the exact line and summary", () => {
+  test("PR3466 round 2: of its seven findings exactly the two same-defect pairs are near-duplicates", () => {
+    const pairs: string[] = [];
+    R2.forEach((a, i) => R2.forEach((b, k) => k > i && nearDuplicate(a, b) && pairs.push(`${i},${k}`)));
+    expect(new Set(pairs)).toEqual(R2_PAIRS);
+    expect(pairs.length).toBe(R2_PAIRS.size);
+  });
+
+  test("PR3466 round 2 through three runs: seven findings become five, the pairs name how many runs raised them", () => {
+    const m = mergeDrafts([
+      { path: "d1", text: draft([R2[0], R2[1], R2[2]]) },
+      { path: "d2", text: draft([R2[6], R2[5], R2[3]]) },
+      { path: "d3", text: draft([R2[4]]) },
+    ]);
+    const kept = m.payload!.findings as Record<string, unknown>[];
+    expect(kept.length).toBe(5);
+    expect(m.near).toBe(2);
+    expect(m.duplicates).toBe(2);
+    expect(kept.map(x => x[RUNS_RAISED_KEY])).toEqual([2, 2, 1, 1, 1]);
+    expect(kept.every(x => x[RUNS_TOTAL_KEY] === 3)).toBe(true);
+    // The stricter copy is kept, and the other wording is named, not dropped.
+    expect(kept[0].severity).toBe("high");
+    expect(kept[0][MERGED_WORDINGS_KEY]).toEqual([R2[6].summary]);
+    expect(kept[1].severity).toBe("medium");
+    expect(kept[1][MERGED_WORDINGS_KEY]).toEqual([R2[5].summary]);
+    expect(mergeReport(m)[0]).toContain("2 near-duplicate");
+  });
+
+  test("PR3501: the readsLiveBoard restatements merge, each pair at its strictest severity", () => {
+    expect(nearDuplicate(PR3501[0], PR3501[1])).toBe(true);
+    expect(nearDuplicate(PR3501[2], PR3501[3])).toBe(true);
+    expect(nearDuplicate(PR3501[0], PR3501[2])).toBe(false);
+    const m = mergeDrafts([
+      { path: "d1", text: draft([PR3501[0], PR3501[3]]) },
+      { path: "d2", text: draft([PR3501[1], PR3501[2]]) },
+    ]);
+    const kept = m.payload!.findings as Record<string, unknown>[];
+    expect(kept.map(x => x.severity)).toEqual(["high", "low"]);
+    expect(kept.map(x => x[RUNS_RAISED_KEY])).toEqual([2, 2]);
+  });
+
+  test("each row says why two findings are or are not near-duplicates", () => {
+    const a = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
+    const worded = (summary: string, extra: Record<string, unknown> = {}) => ({ ...a, summary, ...extra });
+    const rows: [string, Record<string, unknown>, boolean][] = [
+      ["reworded, same file, same line", worded("The error path logs the token"), true],
+      ["reworded, 10 lines away", worded("The error path logs the token", { line: 110 }), true],
+      ["reworded, 11 lines away", worded("The error path logs the token", { line: 111 }), false],
+      ["reworded, the other has no located line", worded("The error path logs the token", { line: null }), true],
+      ["reworded, a different file", worded("The error path logs the token", { file: "lib/b.ts" }), false],
+      ["identical wording on another line is two instances, as findingIdentity says", worded(a.summary, { line: 105 }), false],
+      ["an unrelated summary", worded("Off by one in the retry counter"), false],
+      ["no summary at all", worded(""), false],
+    ];
+    for (const [why, b, expected] of rows) expect(nearDuplicate(a, b), why).toBe(expected);
+  });
+
+  test("a run's own list is never collapsed, and one finding in each of two runs is one", () => {
+    const x = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
+    const y = { ...x, summary: "The error path logs the token", line: 101 };
+    const alone = mergeDrafts([{ path: "d1", text: draft([x, y]) }, { path: "d2", text: draft([]) }]);
+    expect((alone.payload!.findings as unknown[]).length).toBe(2);
+    const both = mergeDrafts([{ path: "d1", text: draft([x]) }, { path: "d2", text: draft([y]) }]);
+    expect((both.payload!.findings as unknown[]).length).toBe(1);
+  });
+
+  test("a finding absorbs at most one finding per run: two reworded findings in one run stay two", () => {
+    const x = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
+    const y = { ...x, summary: "The error path logs the token", line: 101 };
+    const z = { ...x, summary: "The token is logged by the error path", line: 102 };
+    const m = mergeDrafts([{ path: "d1", text: draft([x]) }, { path: "d2", text: draft([y, z]) }]);
+    expect((m.payload!.findings as unknown[]).length).toBe(2);
+  });
+
+  test("the counts are the merge's: stamped on a multi-run round, absent from a single draft, never taken from a draft", () => {
+    const own = { ...finding("lib/a.ts", "One"), [RUNS_RAISED_KEY]: 1, [RUNS_TOTAL_KEY]: 3, [MERGED_WORDINGS_KEY]: ["x"] };
+    const single = mergeDrafts([{ path: "d1", text: draft([own]) }]);
+    expect(single.payload!.findings).toEqual([finding("lib/a.ts", "One")]);
+    const two = mergeDrafts([{ path: "d1", text: draft([own]) }, { path: "d2", text: draft([own]) }]);
+    expect(two.payload!.findings).toEqual([{ ...finding("lib/a.ts", "One"), [RUNS_RAISED_KEY]: 2, [RUNS_TOTAL_KEY]: 2 }]);
+  });
+
+  test("a partial round stamps the runs that raised a finding and no total, so nothing is demoted on it", () => {
+    const m = mergeDrafts([
+      { path: "d1", text: draft([finding("lib/a.ts", "One")]) },
+      { path: "d2", text: null },
+      { path: "d3", text: draft([]) },
+    ]);
+    const [only] = m.payload!.findings as Record<string, unknown>[];
+    expect(only[RUNS_RAISED_KEY]).toBe(1);
+    expect(RUNS_TOTAL_KEY in only).toBe(false);
+  });
+});
+
+// #3586: from round 2 a NEW blocker one run raised is advisory; two runs, a carried
+// blocker, or round 1 keep it blocking. These run the real merge, the real
+// repeat reader over a thread list built by the real poster, and the real adjudicator.
+describe("#3586: a new blocker needs two runs to agree, from round 2", () => {
+  const blocker = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
+  const other = finding("lib/zzz.ts", "Retry counter overflows", "high", 30);
+  const NO_LINE = () => undefined;
+  const threadsFor = (...findings: Record<string, unknown>[]) =>
+    JSON.stringify(findings.map(f => ({ isResolved: false, body: threadBody(f, carryKey(f, undefined)) })));
+  const adjudicate = (drafts: Record<string, unknown>[][], threads: string | null) => {
+    const merged = mergeDrafts(drafts.map((d, i) => ({ path: `d${i}`, text: draft(d, d.some(x => x.severity === "high") ? "BLOCK" : "PASS") })));
+    const gate = aiReviewSuppressionGate({ threads, lineTextFor: NO_LINE });
+    return readAiReviewFindings(JSON.stringify(merged.payload), undefined, gate);
+  };
+  const round2 = threadsFor(other);
+
+  test("round 2: a new blocker one of three runs raised is reported as advisory, with its count, and not dropped", () => {
+    const r = adjudicate([[blocker], [], []], round2);
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.blocked).toBe(false);
+    expect(r.reported).toHaveLength(1);
+    expect(r.detail.join("\n")).toContain("only 1 of 3 runs raised it");
+    expect(threadBody(r.reported![0] as Record<string, unknown>)).toContain("1 of 3 review runs raised this.");
+  });
+
+  test("round 2: the same blocker raised by two runs blocks, even reworded and moved a line", () => {
+    const reworded = { ...blocker, summary: "The error path logs the token", line: 101 };
+    expect(adjudicate([[blocker], [reworded], []], round2).outcome).toBe("BLOCKED");
+    expect(adjudicate([[blocker], [blocker], []], round2).outcome).toBe("BLOCKED");
+  });
+
+  test("round 1 does not change: with no earlier thread a blocker one run raised blocks", () => {
+    const r = adjudicate([[blocker], [], []], "[]");
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.blocked).toBe(true);
+  });
+
+  test("CRC-N4: a blocker an earlier round posted keeps blocking on one run's re-report", () => {
+    const r = adjudicate([[blocker], [], []], threadsFor(other, blocker));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("an unreadable thread list keeps the blocker blocking and says so", () => {
+    const r = adjudicate([[blocker], [], []], null);
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).toContain("UNMEASURED");
+  });
+
+  test("a partial round, a single run and a finding with no counts keep blocking", () => {
+    const partial = mergeDrafts([{ path: "d1", text: draft([blocker]) }, { path: "d2", text: null }, { path: "d3", text: draft([]) }]);
+    const gate = aiReviewSuppressionGate({ threads: round2, lineTextFor: NO_LINE });
+    expect(readAiReviewFindings(JSON.stringify(partial.payload), undefined, gate).outcome).toBe("BLOCKED");
+    expect(adjudicate([[blocker]], round2).outcome).toBe("BLOCKED");
+    const unstamped = JSON.stringify({ verdict: AI_REVIEW_BLOCK_VERDICT, findings: [blocker] });
+    expect(readAiReviewFindings(unstamped, undefined, gate).outcome).toBe("BLOCKED");
+  });
+
+  test("counts a reviewer wrote itself are not trusted: a draft claiming 1 of 3 cannot demote its own blocker in a single-run round", () => {
+    const claims = { ...blocker, [RUNS_RAISED_KEY]: 1, [RUNS_TOTAL_KEY]: 3 };
+    const m = mergeDrafts([{ path: "d1", text: draft([claims]) }]);
+    const gate = aiReviewSuppressionGate({ threads: round2, lineTextFor: NO_LINE });
+    expect(readAiReviewFindings(JSON.stringify(m.payload), undefined, gate).outcome).toBe("BLOCKED");
+  });
+
+  test("an advisory finding is untouched by the rule, and a gate with no `carried` reader demotes nothing", () => {
+    const nit = finding("lib/a.ts", "Naming nit", "low", 5);
+    expect(adjudicate([[nit], [], []], round2).outcome).toBe("CLEAN");
+    const merged = mergeDrafts([{ path: "d1", text: draft([blocker]) }, { path: "d2", text: draft([]) }, { path: "d3", text: draft([]) }]);
+    const bare = (c: readonly unknown[]) => ({ repeat: c.map(() => null), unmeasured: null });
+    expect(readAiReviewFindings(JSON.stringify(merged.payload), undefined, bare).outcome).toBe("BLOCKED");
   });
 });
