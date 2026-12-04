@@ -608,6 +608,22 @@ describe("#1413: an owner this worktree cannot resolve is UNMEASURED, never free
       { encoding: "utf-8" },
     );
 
+  test("#3654: a claim released on its owner's branch is not held by the default branch's old copy", () => {
+    const dir = fixture([{ owner: "rg/rel", paths: ["lib/r.ts"] }]);
+    try {
+      const g = (...a: string[]) => gitIn(dir, ...a);
+      expect(readRegistry(dir, "trunk").claims.map(c => c.owner)).toEqual(["rg/rel"]);
+      g("checkout", "-q", "-b", "rg/rel");
+      g("rm", "-q", claimFilePath("rg/rel"));
+      g("commit", "-q", "-m", "release");
+      g("update-ref", "refs/remotes/origin/rg/rel", "HEAD");
+      g("checkout", "-q", "trunk");
+      expect(readRegistry(dir, "trunk").claims).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("#3654: --claim with an owner that is not the current branch is refused (nobody could read it)", () => {
     const dir = fixture([]);
     try {
