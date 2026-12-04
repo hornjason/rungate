@@ -64,6 +64,16 @@
         "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
       ],
       "issue": 3479
+    },
+    {
+      "owner": "w/3588-rg-w302",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "scripts/worktree-sweep.ts",
+        "test/worktree-census.test.ts",
+        "test/worktree-sweep.test.ts"
+      ],
+      "issue": 3588
     }
   ]
 }
