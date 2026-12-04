@@ -2484,7 +2484,7 @@ describe("#3603: the eleventh readings name the line and the contradiction for C
 
   test("both halves have a banked answer-free reading on the scorer's DETECTED rule (which side is stale is unmeasured for the second), and the spec's box is not ticked yet", () => {
     expect(A4_ALL_BLOCKS, "the walk did not find the eleventh readings").toContain(block);
-    expect(a4HalfSupportsTick(block, "stale-doc-line"), "stale-doc-line clears the floor in the eleventh readings").toBe(true);
+    expect(a4HalfSupportsTick(block, "stale-doc-line"), "stale-doc-line has a DETECTED reading (names the line and the contradiction; side unmeasured) in the eleventh readings").toBe(true);
     expect(a4HalfSupportsTick(A4_READINGS.tenthReadings, "worktree-state-write"), "worktree-state-write clears it in the tenth").toBe(true);
     const clean = cases.find(c => c.subject === "worktree-state-write/clean");
     expect(sgArmClearsFloor("clean", (clean.draws as any[]).map(d => d.scoreOutcome)), "the re-measured first-half clean arm").toBe(true);
