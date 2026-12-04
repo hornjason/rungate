@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3695-nuc-w14",
+      "paths": [
+        "test/project-state-currency.test.ts",
+        "scripts/board-live-readings.ts",
+        "lib/board-live-readings.ts",
+        "lib/live-board-items.ts",
+        "test/board-live-readings.test.ts"
+      ],
+      "issue": 3695
+    }
+  ]
+}

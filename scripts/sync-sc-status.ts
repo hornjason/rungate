@@ -875,7 +875,12 @@ export function testTitleAt(source: string, at: number): string | undefined {
   for (const m of line.matchAll(/\b(?:describe|test|it)\b[^(]*\(\s*(["'`])((?:\\.|(?!\1).)*)\1/g)) {
     // m[0] ends at the closing delimiter, so the opening one sits two before the content.
     const open = m.index! + m[0].length - m[2].length - 2;
-    if (col > open && col <= open + m[2].length) return m[2];
+    if (col > open && col <= open + m[2].length) {
+      // #3716: the string's value, not its source. A template literal with a
+      // `${…}` has no value without running it, so it keeps its source text.
+      if (m[1] === "`" && m[2].includes("${")) return m[2];
+      return m[2].replace(/\\(['"`\\])/g, "$1");
+    }
   }
   return undefined;
 }
@@ -894,26 +899,39 @@ export function proofsFor(
   // Spelled with ?? on purpose: the || spelling is the anchor test/sync-sc-todo-outranks-comment.test.ts cuts findTestFilesForSCs on.
   const root = testDir ?? TEST_DIR;
   const out = new Map<string, string>();
-  for (const [file, credits] of testFileMap) {
-    const live = credits.filter(c => passing.has(scopedKey(c.specFile, c.id)) && !out.has(scopedKey(c.specFile, c.id)));
-    if (live.length === 0) continue;
+  // #3716: a passing file whose claim is a describe/test/it title outranks one
+  // whose claim is a comment only; between two of the same kind the map's
+  // order stands. So a file that only cross-references an id cannot take the
+  // proof from the file whose test title carries it.
+  const files = [...testFileMap].map(([file, credits]) => {
+    const live = credits.filter(c => passing.has(scopedKey(c.specFile, c.id)));
+    if (live.length === 0) return null;
     const source = readFileSync(join(root, file), "utf-8");
-    const sites = coverageClaimSites(source);
-    for (const c of live) {
-      // Review of #2492: an id two specs declare can be claimed in one file by
-      // two titles, one per spec, and each criterion must cite its own. So a
-      // title naming this credit's spec wins, then one qualified by the window
-      // the credit rule itself uses, then the first.
-      const titled = sites
-        .filter(s => s.id === c.id && s.kind === "title")
-        .map(s => ({ s, title: testTitleAt(source, s.at) }));
-      const tokens = qualifierTokens(c.specFile).map(t => t.toLowerCase());
-      const pick =
-        titled.find(t => t.title !== undefined && tokens.some(k => t.title!.toLowerCase().includes(k))) ??
-        titled.find(t => isQualifiedBy(source, t.s.at, c.specFile)) ??
-        titled[0];
-      const title = pick?.title;
-      out.set(scopedKey(c.specFile, c.id), `test/${file}${title ? ` "${title}"` : ""}`);
+    return { file, live, source, sites: coverageClaimSites(source) };
+  });
+  for (const pass of ["title", "any"] as const) {
+    for (const f of files) {
+      if (!f) continue;
+      const { file, source, sites } = f;
+      for (const c of f.live) {
+        const key = scopedKey(c.specFile, c.id);
+        if (out.has(key)) continue;
+        // Review of #2492: an id two specs declare can be claimed in one file by
+        // two titles, one per spec, and each criterion must cite its own. So a
+        // title naming this credit's spec wins, then one qualified by the window
+        // the credit rule itself uses, then the first.
+        const titled = sites
+          .filter(s => s.id === c.id && s.kind === "title")
+          .map(s => ({ s, title: testTitleAt(source, s.at) }));
+        if (pass === "title" && titled.length === 0) continue;
+        const tokens = qualifierTokens(c.specFile).map(t => t.toLowerCase());
+        const pick =
+          titled.find(t => t.title !== undefined && tokens.some(k => t.title!.toLowerCase().includes(k))) ??
+          titled.find(t => isQualifiedBy(source, t.s.at, c.specFile)) ??
+          titled[0];
+        const title = pick?.title;
+        out.set(key, `test/${file}${title ? ` "${title}"` : ""}`);
+      }
     }
   }
   return out;

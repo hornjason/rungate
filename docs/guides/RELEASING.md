@@ -1,7 +1,7 @@
 ---
 doc-type: guide
 status: active
-updated: 2026-11-30
+updated: 2026-12-04
 ---
 
 # Releasing rungate
@@ -14,10 +14,91 @@ three of its steps are counter-intuitive and none of them is enforced.
 On 2026-11-04 (v0.8.11) and again on 2026-11-13 (v0.8.18), a release was cut,
 failed, and had to be re-cut under a new version number. Every cause is below.
 
+## Every release is cut twice from one tree
+
+Decided in ADR-036 (#3139): a release reaches `latest` only after this
+repository has run it. So each release is two cuts of one tree, and "The
+sequence" below is run once for each.
+
+| | Candidate | Final |
+|---|---|---|
+| Version and tag | `X.Y.Z-rc.N`, tag `vX.Y.Z-rc.N` | `X.Y.Z`, tag `vX.Y.Z` |
+| Worktree branches off | `origin/main` | the last candidate's tag, `vX.Y.Z-rc.N` (step 2) |
+| Published to | `next`; `latest` does not move | `latest` |
+| Step 6 reads | `release-wait.ts --version X.Y.Z-rc.N` | `release-wait.ts --version X.Y.Z` |
+| Release issue and PR | its own, `Fixes #<issue>` | its own, `Fixes #<issue>` |
+
+**The candidate.** `release.yml` publishes a prerelease with `--tag next`, and
+`scripts/release-guard.ts --phase dist-tag` decides that, so `latest` still
+names the previous final and no consumer moves. Step 3's `scaffold . --fix`
+pins every workflow at the candidate, and the candidate's PR merges, so every
+workflow on `main` runs it. The standing line names the candidate on both
+halves once it is on `next`. A consumer that wants to go first, ahead of the
+soak, runs `bunx rungate@next scaffold . --fix`; `ci.reviewPin` still holds one
+job at one version.
+
+**The soak.** A candidate has soaked when three pull requests merged into `main`
+while `main`'s workflows were the candidate's own. The guard counts them from
+git: merges after the candidate's tag whose parent commit's
+`.github/workflows/` is byte-identical to the tag's. The candidate's own merge
+does not count, and neither does a merge after a generator change has rewritten
+the workflow text, whatever its pins say. So a change to `.github/workflows/`
+on `main` during the soak ends it: the merge that makes the change still
+counts (its parent still has the candidate's workflows), but every merge after
+it does not, and step 4b refuses a final if `release-rehearsal.yml` on `main` differs from the final's.
+Cut a new candidate. The count cannot see two things: a
+merge labelled `ai-review-override` counts though no review ran, and it judges no
+run green or red beyond the required checks every merge already passed.
+
+**The candidate's PR merges with a merge commit, not a squash.** The guard
+counts merges against the candidate's tag, and it refuses a final whose
+candidate tag is not on `main` (`<tag> is not on origin/main`). Step 5 tags a
+branch commit, and a squash merge leaves that commit on no path to `main`. A
+merge commit puts it there. So the candidate's step 9 is
+`gh pr merge <N> -R hornjason/rungate --merge --match-head-commit "$SHA"`. The
+final's PR is not read by this check, and merges as step 9 says.
+
+**The final.** Cut from the last candidate's commit, not from `main`. Step 2's
+worktree line for it is
+`git worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ vX.Y.Z-rc.N`.
+The final's tree must equal the candidate's with every occurrence of the candidate's version
+replaced by the final's. That is every file that holds the candidate's version
+string, `package.json` and the workflow pins among them: after step 3,
+`git grep -l 'X.Y.Z-rc.N'` must list nothing. `SUCCESS.md`'s standing line is
+the one other difference, which step 3 rewrites.
+`release.yml` refuses any other difference, and a final tagged from `main`
+differs by whatever merged since the candidate. It also refuses a final with
+fewer than the three soak merges
+(`lib/release-soak.ts`, run by `scripts/release-guard.ts --phase preflight`).
+Work merged during the soak is not in the final. It goes into the next
+candidate. The same holds for `release.yml` and the guard themselves: the
+final runs the copies in the candidate's tree.
+
+**A failed soak cuts a new candidate, never a patched final.** The fix merges to
+`main` and ships as `vX.Y.Z-rc.N+1`, and the soak starts over, because the final
+must match the last candidate's tree. A release that goes red for a reason
+outside the tree (the live board, see "A failed release costs a version
+number") needs no tree change: re-cut it from the same candidate under the next
+patch number of the same MAJOR.MINOR. A re-cut that changes MAJOR.MINOR changes
+the harness dependency range, so it is a new candidate.
+
+**Not yet measured.** That a merge commit is accepted on `main` and that
+`verify-merge-ref.ts --after-merge` reads one as it reads a squash: the
+repository allows the strategy, and neither reading has been taken on a release
+PR. Whether npm's trusted publishing accepts
+`npm publish --tag next` has not been read. The first candidate's release run is
+that reading. If it is refused, the run fails at the Publish step after the
+suite and spends that candidate's number, not a final's. There is no expedite
+path: a security fix that cannot wait for three merges has none, and a final with
+no soaked candidate is refused.
+
 ## The sequence
 
 Do these in order. Every step below has failed at least once when it was
-skipped or reordered. `X.Y.Z` is the version you are cutting. `<T>` stands for
+skipped or reordered. `X.Y.Z` is the version you are cutting; for a candidate it
+reads `X.Y.Z-rc.N` (the table above says which cut changes which step), and `XYZ`
+in a branch or worktree name is that version without its punctuation, with `rcN`
+added for a candidate. `<T>` stands for
 `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)"`. It is for
 the `bun` scripts, which read `GITHUB_TOKEN`, a variable a shell does not
 normally set; without it they come back UNMEASURED. Plain `gh` commands use
@@ -33,14 +114,20 @@ the wrapper when you copy a step.
 #    closing-references refuses it. File from ~/Projects/rungate, without
 #    --repo. The body needs the sections the filing gate asks for and the line
 #    "This serves no criterion: a release." #2195 is a worked example.
+#    File one per cut: a candidate's PR and the final's PR each close one.
 
 # 1. What the registry serves now = PUBLISHED below
 npm view rungate version
 
-# 2. Branch off main in a worktree (never the primary checkout), and install
+# 2. Branch off main in a worktree (never the primary checkout), and install.
+#    This is where the two cuts part. A candidate branches off origin/main. A
+#    final branches off the last candidate's tag, so its tree is the one that
+#    soaked: set BASE to that tag, `BASE=vX.Y.Z-rc.N`. A final branched off
+#    main differs from the candidate by whatever merged since, and is refused.
 ( set -euo pipefail
-  git -C ~/Projects/rungate fetch -q origin
-  git -C ~/Projects/rungate worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ origin/main
+  BASE=origin/main                      # a candidate; a final: BASE=vX.Y.Z-rc.N
+  git -C ~/Projects/rungate fetch -q origin --tags
+  git -C ~/Projects/rungate worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ "$BASE"
   cd ~/Projects/rg-wt-rel-XYZ && bun install --frozen-lockfile )
 
 # 2b. The pre-flight, IN that worktree: the red that costs a version number
@@ -57,6 +144,10 @@ npm view rungate version
 #    it, because a cd inside one step's subshell does not carry to the next.
 #    package.json  "version": "X.Y.Z"
 #    SUCCESS.md    - **Distribution standing (<today>)** — tree `X.Y.Z`, published `rungate@<PUBLISHED>`.
+#    A final also holds to the soak's rule: no other change. Every file naming
+#    the candidate's version gets the final's, so `git grep -l 'X.Y.Z-rc.N'`
+#    must list nothing before you commit, and `git checkout --` below must not
+#    undo one of them.
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
   bun bin/rungate.ts scaffold . --fix   # moves every `bunx rungate@` pin
@@ -149,7 +240,9 @@ npm view rungate version
 (cd ~/Projects/rg-wt-rel-XYZ && bun scripts/release-wait.ts --version X.Y.Z)
 
 # 7. Published half: set SUCCESS.md's line to published `rungate@X.Y.Z`,
-#    then commit and push
+#    then commit and push. For a candidate that is `rungate@X.Y.Z-rc.N`, which
+#    the standing line accepts while `next` names it. After a final publishes,
+#    its PR is where that line stops naming the candidate.
 
 # 8. Open the PR, labelled when you open it, closing the step-0 issue
 gh pr create -R hornjason/rungate --label ai-review-override \
@@ -160,9 +253,12 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 # 9. Merge BY HAND once `test` passes. Never --auto on this label.
 #    `--by-hand`, because the label refuses the arming mode (WAIVED_REVIEW,
 #    no SHA printed). It still refuses a head the branch has moved past.
+#    MODE is `--merge` for a candidate's PR and `--squash` for a final's (see
+#    "Every release is cut twice": the guard needs the candidate's tag on main).
+MODE=--merge   # candidate; set MODE=--squash for a final
 ( set -euo pipefail
   SHA=$(<T> bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
-  gh pr merge <N> -R hornjason/rungate --squash --match-head-commit "$SHA"
+  gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"
   <T> bun scripts/verify-merge-ref.ts --pr <N> --after-merge
   git -C ~/Projects/rungate worktree remove ~/Projects/rg-wt-rel-XYZ )
 
@@ -238,6 +334,7 @@ version, not as a second attempt at the same one.
 
 `v0.8.11` exists and published nothing. `v0.8.12` is the release that carried
 the same change. That is the expected shape of a failure, not debris to tidy.
+A failed candidate spends its `-rc.N` the same way: the next is `-rc.N+1`.
 
 ## What runs before anything is published
 

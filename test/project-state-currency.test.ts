@@ -30,9 +30,11 @@
  */
 import { describe, test, expect } from "bun:test";
 import { execFileSync, spawnSync } from "child_process";
-import { readFileSync, existsSync } from "fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 
+import { currencyCaseRuns, CURRENCY_READING_ENV, CURRENCY_READING_VALUE } from "../lib/live-board-items";
 import { localCalendarDay } from "../lib/local-calendar-day";
 import { PROJECT_STATE_ZONE, readSession, selectRecentSessions, sessionAheadOfStamp } from "../lib/project-state-shape";
 
@@ -230,7 +232,89 @@ function prsLandedAfter(dateStr: string): string[] | null {
   return landedAfter(r.merges, dateStr);
 }
 
+/**
+ * ADR-042 Decision 6 (#3695): the comparison below leaves the pull-request
+ * gate. A clock and main's history decide it, a pull request cannot clear it
+ * and a worktree may not write the file that would (#296), so it reddened main
+ * and parked every open PR on the first merge of each day. It runs in
+ * `board-live-readings.yml`'s reading, where a stale file reads red on the one
+ * reading issue instead of blocking merges. The skip is printed, never silent.
+ */
+const CASE_GATE = currencyCaseRuns(process.env);
+if (!CASE_GATE.run) console.log(`project-state currency: comparison NOT RUN here: ${CASE_GATE.why}`);
+
 describe("project-state currency", () => {
+  describe("#3695: where the comparison runs", () => {
+    const at = (env: Record<string, string | undefined>) => currencyCaseRuns(env);
+    test("a pull_request, a merge_group and a push to main do not run it, and say why", () => {
+      for (const env of [
+        { GITHUB_EVENT_NAME: "pull_request" },
+        { GITHUB_EVENT_NAME: "merge_group" },
+        { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_REF_TYPE: "branch" },
+      ]) {
+        const g = at(env);
+        expect(g.run, JSON.stringify(env)).toBe(false);
+        expect(g.why).toContain("live-board reading");
+      }
+    });
+    test("a release tag push and the release rehearsal keep it: release.yml publishes on them", () => {
+      for (const env of [
+        { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3", GITHUB_REF_TYPE: "tag" },
+        { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3" },
+        { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "Release rehearsal" },
+      ]) {
+        expect(at(env).run, JSON.stringify(env)).toBe(true);
+      }
+    });
+    test("outside those events it runs: a dispatched ci.yml run, a local run, an unknown event", () => {
+      expect(at({}).run).toBe(true);
+      expect(at({ GITHUB_EVENT_NAME: "workflow_dispatch" }).run).toBe(true);
+      expect(at({ GITHUB_EVENT_NAME: "schedule" }).run).toBe(true);
+    });
+    test("the reading's env makes it run on the very events that skip it", () => {
+      const reading = { [CURRENCY_READING_ENV]: CURRENCY_READING_VALUE };
+      expect(at({ ...reading, GITHUB_EVENT_NAME: "push" }).run).toBe(true);
+      expect(at({ ...reading, GITHUB_EVENT_NAME: "pull_request" }).run).toBe(true);
+      expect(at({ [CURRENCY_READING_ENV]: "yes", GITHUB_EVENT_NAME: "push" }).run).toBe(false);
+    });
+    test("a stale file on a pull-request run passes the suite; the same tree runs the comparison in the reading", () => {
+      // A scratch tree: this test, its libs and the real state file, beside a git history whose one
+      // merge is dated 2099, so the state file's newest session is stale whatever day this runs.
+      const dir = mkdtempSync(join(tmpdir(), "currency-stale-"));
+      try {
+        mkdirSync(join(dir, "test"));
+        cpSync(join(ROOT, "lib"), join(dir, "lib"), { recursive: true });
+        cpSync(join(ROOT, "test/project-state-currency.test.ts"), join(dir, "test/project-state-currency.test.ts"));
+        cpSync(STATE, join(dir, "project-state.json"));
+        const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], {
+          cwd: dir, encoding: "utf-8", env: { ...process.env, GIT_COMMITTER_DATE: "2099-01-01T12:00:00Z", GIT_AUTHOR_DATE: "2099-01-01T12:00:00Z" },
+        });
+        g("init", "-q");
+        g("commit", "-q", "--allow-empty", "-m", "a landed change (#1)");
+        g("update-ref", "refs/remotes/origin/main", "HEAD");
+        const run = (env: Record<string, string>) => {
+          const clean = { ...process.env } as Record<string, string | undefined>;
+          for (const k of ["GITHUB_EVENT_NAME", "GITHUB_WORKFLOW", "GITHUB_REF", "GITHUB_REF_TYPE", CURRENCY_READING_ENV]) delete clean[k];
+          const r = spawnSync("bun", ["test", "test/project-state-currency.test.ts", "-t", "no PR has landed since the last recorded session"], {
+            cwd: dir, encoding: "utf-8", env: { ...clean, ...env },
+          });
+          return { status: r.status, out: `${r.stdout}${r.stderr}` };
+        };
+        const local = run({});
+        expect(local.status, "the scratch tree really is stale, so the skip below is what passes it\n" + local.out).not.toBe(0);
+        expect(local.out).toContain("these PRs landed after it");
+        const onPr = run({ GITHUB_EVENT_NAME: "pull_request" });
+        expect(onPr.status, onPr.out).toBe(0);
+        expect(onPr.out).toContain("comparison NOT RUN here");
+        const inReading = run({ GITHUB_EVENT_NAME: "push", [CURRENCY_READING_ENV]: CURRENCY_READING_VALUE });
+        expect(inReading.status, inReading.out).not.toBe(0);
+        expect(inReading.out).toContain("these PRs landed after it");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
   test("#2814: the newest session reaches the window arithmetic as its day, whatever follows it", () => {
     // The writer accepts "YYYY-MM-DD session N" for the top-level session; the
     // whole text is no day, and the window arithmetic refuses it.
@@ -344,7 +428,7 @@ describe("project-state currency", () => {
       .not.toContain(MERGES_ONLY);
   });
 
-  test("no PR has landed since the last recorded session", () => {
+  test.skipIf(!CASE_GATE.run)("no PR has landed since the last recorded session", () => {
     // The whole point, and narrower than the first version of it.
     //
     // That version demanded every landed PR be mentioned BY NUMBER somewhere
@@ -361,7 +445,9 @@ describe("project-state currency", () => {
     // day of granularity, and CLAUDE.md already requires the DA to update
     // after every merge.
     const after = prsLandedAfter(latestDate);
-    if (after === null) return; // reported by the readability case
+    // An unreadable history fails THIS case too: returning here would count a comparison that never ran as passed.
+    expect(after, "git could not be read for the comparison, so it did not run (UNMEASURED, not current)").not.toBeNull();
+    if (after === null) return;
     expect(
       after,
       `project-state.json's newest session is dated ${latestDate} and these PRs landed after it. ` +

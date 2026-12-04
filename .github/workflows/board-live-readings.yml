@@ -20,6 +20,12 @@
 # no `continue-on-error`, no `|| true` and no `if:` (a skipped step reports
 # SKIPPED, which reads as satisfied; `.claude/rules/config-access.md`).
 #
+# The project-state currency check (test/project-state-currency.test.ts) is
+# taken in the same reading as one more item, CURRENCY (ADR-042 Decision 6,
+# #3695): it reads no board, but a clock and main's history decide it and no
+# pull request can clear it, so it left the pull-request gate and a stale
+# state file reads SHORT here instead of blocking merges.
+#
 # It writes ONE open issue (found by fixed title and label), edited in place,
 # so it adds nothing to the backlog (AGENTS.md rule 7).
 #
