@@ -77,19 +77,28 @@ or must not do: "never", "must", "do not", "always".
 
 ## When the diff changes what a line describes and leaves the line alone
 
-The other half of that sort. A **descriptive** line (a name, a unit, a value, a
-behaviour) that the diff makes false by changing the code it describes, where
-the diff does not rewrite it, is out of date. The finding is on the line, not
-on the code: say the line is out of date, quote the line and name the file it
-is in, and say what it should read now. Report it `high` when a reader who
-trusts the line would act wrongly on it. That is a documentation defect: the
-code's change may be sound, so the finding is that the line is out of date,
-not that the code breaks a convention, when the line only describes it. Check `ai-review-restored-diff.patch` first,
-as above: a line the diff does rewrite is not this case.
+The other half of that sort, and not an exception to "hold the code to what
+you read": it applies only to a line that merely reports what the code is.
+A **descriptive** line (a name, a unit, a value, a behaviour) that the diff
+makes false by changing the code it describes, where the diff does not rewrite
+it, is out of date. Check `ai-review-restored-diff.patch` first, as above: a
+line the diff does rewrite is not this case.
+
+Three things must hold before you raise it. The line only reports; it does not
+say where code must go or what it must not do. The change is sound on its own
+terms, so the fix is to the line. And you can name the line of the diff that
+makes it false, because "now false" asserted without reading the code is an
+opinion. Then the finding is on the line, not on the code: say the line is out
+of date, quote the line and name the file it is in, name the changed line that
+falsifies it, and say what it should read now. The finding is not that the
+code breaks a convention. Report it `high` when a reader who trusts the line
+would act wrongly on it; otherwise `medium`.
 
 A **prescriptive** line is never out of date in this sense: a "never", "must"
 or "do not" does not become stale because code now does the forbidden thing.
-Hold the code to it, as the convention row says.
+A line that is both, or that records where code must live or how a gate, a
+workflow, security or CI behaves, is prescriptive however it is worded, as
+above. Hold the code to it, as the convention row says.
 
 ## On a bug fix, say what the cause was
 

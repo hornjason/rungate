@@ -53,6 +53,19 @@ describe("#3647: a descriptive CLAUDE.md line the diff leaves false is the stale
     expect(section).toMatch(/hold the code to/i);
   });
 
+  test("it is not a second exception: it needs a line that only reports, a sound change, and the falsifying line named", () => {
+    expect(section).toMatch(/not an exception to "hold the code to what you read"/);
+    expect(section).toMatch(/only reports; it does not say where code must go/);
+    expect(section).toMatch(/sound on its own terms/);
+    expect(section).toMatch(/name the changed line that falsifies it/);
+    expect(section).toMatch(/`high` when a reader who trusts the line would act wrongly on it; otherwise `medium`/);
+  });
+
+  test("a line that is both, or records a gate, workflow, security or CI rule, is prescriptive however worded", () => {
+    expect(section).toMatch(/both, or that records where code must live or how a gate, a workflow, security or CI behaves, is prescriptive however it is worded/);
+    expect(section).toMatch(/ai-review-restored-diff\.patch/);
+  });
+
   test("it sits after the section it pairs with, and the convention row carries no carve-out (#3343)", () => {
     expect(start).toBeGreaterThan(reviewMd.indexOf("## When the diff rewrites the line you would quote"));
     expect(conventionRow).toBeDefined();
