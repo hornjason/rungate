@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3729-nuc-w25",
+      "paths": [
+        "scripts/check-installed-hook-currency.ts",
+        "hooks/HookCurrency.hook.ts",
+        "test/unit/hook-currency-session-start.test.ts"
+      ],
+      "issue": 3729
+    }
+  ]
+}
