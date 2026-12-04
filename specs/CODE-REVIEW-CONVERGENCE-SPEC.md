@@ -425,11 +425,9 @@ check proving it can fail against this file and not against a fixture.
       placement: Phase 4
       proved-by: test/claude-md-contract.test.ts "CRC-A3: each part is required on its own"
       fingerprint: e717564b
-- [x] CRC-A4: The reviewer flags code breaking a `CLAUDE.md` convention, AND changes that make a line in it out of date.
+- [ ] CRC-A4: The reviewer flags code breaking a `CLAUDE.md` convention, AND changes that make a line in it out of date.
       needs: test
       placement: Phase 3
-      proved-by: test/review-negative-control.test.ts "#1507 / CRC-A4: the convention-break subject proves its own premise"
-      fingerprint: eaf13714
 - [x] CRC-A5: `REVIEW.md` exists per owned area, written by code owners. (shipped, #1167)
       needs: test
       proved-by: test/ai-review-conventions.test.ts (AC-C10) — 371 pass, 0 fail, 2026-10-28
