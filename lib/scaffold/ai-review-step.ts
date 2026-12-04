@@ -6556,8 +6556,8 @@ if [ -n "\${${AI_REVIEW_PR_NUMBER_VAR}:-}" ]; then
       "\${AI_REVIEW_ROUNDS_API}/repos/\${AI_REVIEW_ROUNDS_REPO}/pulls/\${${AI_REVIEW_PR_NUMBER_VAR}}" 2>/dev/null) \\
     && command -v jq >/dev/null 2>&1 \\
     && printf '%s' "\${pr_json}" | jq -e 'type == "object" and has("title") and has("body")' >/dev/null 2>&1; then
-    ${AI_REVIEW_PR_TITLE_VAR}=\$(printf '%s' "\${pr_json}" | jq -r '.title // ""')
-    ${AI_REVIEW_PR_BODY_VAR}=\$(printf '%s' "\${pr_json}" | jq -r '.body // ""')
+    ${AI_REVIEW_PR_TITLE_VAR}=\$(printf '%s' "\${pr_json}" | jq -r '.title // ""') || ${AI_REVIEW_PR_TITLE_VAR}=''
+    ${AI_REVIEW_PR_BODY_VAR}=\$(printf '%s' "\${pr_json}" | jq -r '.body // ""') || ${AI_REVIEW_PR_BODY_VAR}=''
   else
     ${AI_REVIEW_PR_TITLE_VAR}=''
     ${AI_REVIEW_PR_BODY_VAR}=''
@@ -6565,7 +6565,11 @@ if [ -n "\${${AI_REVIEW_PR_NUMBER_VAR}:-}" ]; then
       ${AI_REVIEW_PR_TITLE_VAR}=\$(jq -r '.pull_request.title // ""' "\${GITHUB_EVENT_PATH}" 2>/dev/null) || ${AI_REVIEW_PR_TITLE_VAR}=''
       ${AI_REVIEW_PR_BODY_VAR}=\$(jq -r '.pull_request.body // ""' "\${GITHUB_EVENT_PATH}" 2>/dev/null) || ${AI_REVIEW_PR_BODY_VAR}=''
     fi
-    intent_note="UNMEASURED: the pull request's current title and body could not be read from the API (#3730), so the intent is the title and body as they were when this run was triggered. A body edited since then is not reflected here."
+    if [ -n "\${${AI_REVIEW_PR_TITLE_VAR}:-}" ] || [ -n "\${${AI_REVIEW_PR_BODY_VAR}:-}" ]; then
+      intent_note="UNMEASURED: the pull request's current title and body could not be read from the API (#3730), so the intent is the title and body as they were when this run was triggered. A body edited since then is not reflected here."
+    else
+      intent_note="UNMEASURED: the pull request's title and body could not be read from the API, and the event payload gave neither (#3730), so this run has no stated intent."
+    fi
     echo "::warning title=AI review intent UNMEASURED::\${intent_note}"
     if [ -n "\${GITHUB_STEP_SUMMARY:-}" ]; then
       printf '%s\\n' "\${intent_note}" >> "\${GITHUB_STEP_SUMMARY}"
@@ -7765,6 +7769,9 @@ cites a line of the title or body and that line is no longer between the
 markers, its premise is gone: do not re-report it, and say in a non-blocking
 finding that you dropped it for that reason (#3730). The body is read when
 this run starts, so an edit made after an earlier round is the text you see.
+This applies ONLY when the file holds the BEGIN and END markers. If it holds
+${AI_REVIEW_INTENT_UNMEASURED} instead, the text could not be read: no line is
+"gone", so keep every such finding carried.
 
 SAY WHICH OF YOUR FINDINGS ARE RE-EMISSIONS. On a finding you are
 re-reporting off that list, add the member \`${AI_REVIEW_CARRY_MARK}\` whose

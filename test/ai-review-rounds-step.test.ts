@@ -1406,6 +1406,35 @@ describe("AC-S8 (CRC-B1): the intent reaches the reviewer, and the body never re
     }
   });
 
+  test("AC-S8b6: a failed read with an empty payload is UNMEASURED and the note says there is no intent (#3730)", () => {
+    // Both fallbacks fail: the API answers a 200 with no title or body, and
+    // the payload path does not exist. Nothing was read, and the note must
+    // not claim the old payload was used.
+    const r = runRounds(
+      { [AI_REVIEW_PR_NUMBER_VAR]: "42", GITHUB_EVENT_PATH: "/nonexistent/event.json" },
+      "1",
+      buildRoundsScript(),
+      JSON.stringify({ message: "Server Error" }),
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.intentFile?.trim()).toBe(AI_REVIEW_INTENT_UNMEASURED);
+    expect(r.outputs[AI_REVIEW_INTENT_OUTPUT]).toBe(AI_REVIEW_INTENT_NONE);
+    expect(r.stdout).toContain("::warning title=AI review intent UNMEASURED");
+    expect(r.stdout).toContain("has no stated intent");
+    expect(r.stdout).not.toContain("as they were when this run was triggered");
+  });
+
+  test("AC-S8b7: the prompt drops a carried finding only when the fence is present (#3730)", () => {
+    // The drop rule fails open if it also fires on an unreadable body: every
+    // body-premised finding would read as gone. The paragraph must name both
+    // halves.
+    const prompt = buildReviewPrompt();
+    expect(prompt).toContain("A CARRIED FINDING WHOSE PREMISE IS THE AUTHOR'S TEXT");
+    expect(prompt).toContain("ONLY when the file holds the BEGIN and END markers");
+    expect(prompt).toContain(`If it holds\n${AI_REVIEW_INTENT_UNMEASURED} instead`);
+    expect(prompt).toContain("keep every such finding carried");
+  });
+
   test("AC-S8b5: a body from the API that would be a shell injection is still data (#3730)", () => {
     const nasty = '"; touch /tmp/rg-3730-pwned; echo $(whoami) `id` ${HOME}';
     const r = runRounds(
