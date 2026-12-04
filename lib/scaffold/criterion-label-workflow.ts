@@ -122,7 +122,9 @@ function addFiledToBoardRun(): string {
 }
 
 /**
- * #3726: the one issue a `opened` or `edited` event names, put on the board
+ * #3726: the one issue an `opened` event names (never `edited`: any issue
+ * author can raise that, and the board token must not sit behind it, as
+ * phase-order.yml's header says), put on the board
  * before its Criteria cell is written. `board-intake.yml` adds it on the same
  * event in a separate workflow, so nothing orders the two, and `board-mirror`
  * writes only cards already there: a mirror that wins the race writes nothing
@@ -337,7 +339,7 @@ ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project 
       # on the board first: board-intake.yml does it on the same event, in a
       # separate workflow, and the mirror writes only cards already there.
       - name: Put the issue just placed on the board
-        if: \${{ !cancelled() && github.event_name == 'issues' && (github.event.action == 'opened' || github.event.action == 'edited') }}
+        if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'opened' }}
         env:
           GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
           READ_TOKEN: \${{ secrets.GITHUB_TOKEN }}
@@ -347,7 +349,7 @@ ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project 
 ${indent(`${projectTokenGuard()}\n${boardProjectRun(cli, "Criteria column", addPlacedToBoardRun())}`)}
 
       - name: Criteria column on the issue just placed
-        if: \${{ !cancelled() && github.event_name == 'issues' && (github.event.action == 'opened' || github.event.action == 'edited') }}
+        if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'opened' }}
         env:
           GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
           PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}

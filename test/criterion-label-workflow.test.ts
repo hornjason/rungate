@@ -383,12 +383,12 @@ describe("#3726: the run that places an issue writes its Criteria cell (SC-2779)
     expect(step.env).toEqual({ GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN }}", PROJECT_ID: "${{ vars.RUNGATE_PROJECT_ID }}" });
   });
 
-  test("#3726: it runs on the events that place, and after a refused placement, never after a cancel", () => {
+  test("#3726: it runs on opened only (never edited: any author can raise it, and the board token must not sit behind it), after a refused placement, never after a cancel", () => {
     const cond = steps()[placedMirror()]?.if ?? "";
     expect(cond).toContain("!cancelled()");
     expect(cond).toContain("github.event_name == 'issues'");
     expect(cond).toContain("github.event.action == 'opened'");
-    expect(cond).toContain("github.event.action == 'edited'");
+    expect(cond).not.toContain("edited");
     expect(cond).not.toMatch(/closed|reopened|schedule|workflow_dispatch/);
   });
 
