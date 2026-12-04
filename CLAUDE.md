@@ -23,6 +23,8 @@ STOP. Do NOT read source code, edit files, or write code until all 4 steps are d
 1. Run the tests your change touches — `bun scripts/agent-test.ts`, plus the
    `bun test <files>` line `bun scripts/census-routing.ts` prints for your diff (run it
    again once the diff exists) — and confirm 0 failures. If any fail, fix them first.
+   On a branch with no diff yet, `agent-test.ts` exits 2 ("ran nothing"): that is no
+   failure and nothing to run, so go on, and run it again once your first change exists.
    CI's `test` job runs the full suite; do not run a bare `bun test` here (#3587), and
    `lib/transcript-checker.ts` DA-02 still matches the targeted `bun test <files>` line.
    If the guard blocks you because other sessions are running suites, wait or run
