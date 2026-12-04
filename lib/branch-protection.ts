@@ -1374,8 +1374,10 @@ export interface AnsweredWorkflowReading {
 }
 
 /**
- * Is `ai-review-answered.yml` in this tree? Presence decides (ADR-045 decision
- * 8: "a tree whose generated workflows include" it). The stat's ENOENT is the
+ * Does this tree owe the `ai-review-answered` status? Both `ai-review-answered.yml`
+ * and `ai-review.yml` must be present (ADR-045 decision 8: "a tree whose generated
+ * workflows include" it): the status is written from an AI Review run, so a tree
+ * that deleted AI Review owes nothing. The stat's ENOENT is the
  * only absence; any other error is a reading not taken, never "owes nothing".
  */
 export function readAnsweredWorkflow(root: string): AnsweredWorkflowReading {
