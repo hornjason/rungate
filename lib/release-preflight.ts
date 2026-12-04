@@ -298,6 +298,20 @@ export function postflightVerdict(
     // `next` is caught up while `latest` correctly still names the final.
     const tag = distTagFor(treeVersion);
     const at = tag === "latest" ? state.latest : (state.distTags?.[tag] ?? null);
+    // A candidate is confirmed only once `next` names it: in the versions list
+    // under another tag, or with `next` not yet moved, it is not what ADR-036
+    // row 3 publishes, so the poll keeps reading and ends UNMEASURED, never green.
+    if (tag === "next" && at !== treeVersion) {
+      return {
+        published: false,
+        note: null,
+        unmeasured:
+          `UNMEASURED: ${pkg}@${treeVersion} is in the registry's versions list but ` +
+          `dist-tags.next is ${at ?? "unset"} after ${reads}. A candidate is confirmed only ` +
+          `once next names it: the publish used another tag, or the tag has not ` +
+          `propagated. Settle it with \`npm view ${pkg} dist-tags --json\`.`,
+      };
+    }
     return {
       published: true,
       note:

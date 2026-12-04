@@ -1874,11 +1874,12 @@ describe("#3592 ADR-036 row 3: a prerelease is published to next and read back f
     expect(d.message).toContain("latest stays 0.8.54");
   });
 
-  test("a candidate whose next tag has not moved is reported against next, not latest", () => {
+  test("a candidate whose next tag has not moved is not confirmed, and is reported against next", () => {
     const r = rcReading({ latest: "0.8.54", next: "0.9.0-rc.0" }, ["0.8.54", "0.9.0-rc.0", RC]);
-    expect(r.verdict.published).toBe(true);
-    expect(r.verdict.note).toContain("dist-tags.next");
-    expect(r.verdict.note).not.toContain("dist-tags.latest");
+    expect(r.verdict.published, "a candidate under the wrong tag was confirmed").toBe(false);
+    expect(r.verdict.unmeasured).toContain("dist-tags.next is 0.9.0-rc.0");
+    expect(r.verdict.unmeasured).not.toContain("dist-tags.latest");
+    expect(postflightDecision("rungate", RC, r, null).outcome).not.toBe("confirmed");
   });
 
   test("a final is still judged against latest, wording unchanged", () => {
