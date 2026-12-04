@@ -19,7 +19,7 @@ Content from AGENTS.md and the governing spec is injected into your prompt via "
 - Changing public interfaces
 
 ## Testing Rules
-- Run only the tests your change touches: `${TARGETED_TEST_CMD}` (or one test file while iterating). CI's `test` job runs the full suite; do not run the whole suite yourself. A per-worker rate limit (`DEFAULT_MAX_RUNS_PER_WORKER` in rungate's test-suite lock) REFUSES repeated full runs.
+- Run only the tests your change touches: `${TARGETED_TEST_CMD}` (or `${TEST_CMD} <file>` while iterating). CI's `test` job runs the full suite; do not run the whole suite yourself. A per-worker rate limit (`DEFAULT_MAX_RUNS_PER_WORKER` in rungate's test-suite lock) REFUSES repeated full runs.
 - Run `bunx tsc --noEmit` before reporting done
 - Read each file ONCE — don't re-read injected context
 
