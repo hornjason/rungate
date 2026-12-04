@@ -400,7 +400,7 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     expect(unpinned.out).toContain("--recorded needs --version");
   }, 60_000);
 
-  // CRC-M15 (#3627): the refusal is RECORDED by the job that found the mismatch, before any
+  // For #3627, which serves criterion CRC-M15 without completing it: the refusal is RECORDED by the job that found the mismatch, before any
   // step that can fail, and the rollback job only reads it. Route B of the Decisions ruling on #3562.
   test("the release job records the refusal as the first thing after a STALE reading, and the rollback job writes no record", () => {
     const yml = readYml();
