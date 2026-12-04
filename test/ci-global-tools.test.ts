@@ -175,7 +175,7 @@ describe("AC-1: one declaration, and it is a pin", () => {
       // bump") without declaring it. So inside one, only a declaration counts:
       // the package beside its version, `"pkg": "v"` or `pkg@v` (#2861, review
       // round 1). Everywhere else every mention counts, as before.
-      const declares = new RegExp(`${pkg.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}["']?\\s*[:@=]\\s*["']?${version.replace(/\./g, "\\.")}(?![\\w.])`);
+      const declares = new RegExp(`${pkg.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}["']?\\s*[:@=]\\s*["']?${version.replace(/[.\\]/g, "\\$&")}(?![\\w.])`);
       const hits = lines
         .map(l => {
           const file = l.slice(0, l.indexOf(":"));

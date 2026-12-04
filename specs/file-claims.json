@@ -54,17 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3585-rg-w299",
-      "paths": [
-        "lib/scaffold/ai-review-step.ts",
-        ".github/workflows/ai-review.yml",
-        "test/ai-review-workflow.test.ts",
-        "test/ai-review-unchanged-diff.test.ts",
-        "test/ai-review-workflow-size.test.ts"
-      ],
-      "issue": 3585
-    },
-    {
       "owner": "w/3636-rg-w308",
       "paths": [
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
