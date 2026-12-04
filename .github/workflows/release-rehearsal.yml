@@ -62,9 +62,11 @@ jobs:
 
       - run: bun install
 
+      # #3672: `shell:` writes bun's report to a file and prints it afterwards;
+      # bun 1.3.14 drops a pipe-bound report's tail (oven-sh/bun#41782).
       - run: bun test
+        shell: bash scripts/suite-shell.sh {0}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           RELEASE_RUN_TOKEN: ${{ github.token }}
           AILS_API_KEY: ${{ secrets.AILS_API_KEY }}

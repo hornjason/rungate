@@ -48,6 +48,9 @@ npm view rungate version
 #    the tree being released; the primary checkout can be far behind (#2207).
 #    If it is red, nothing is tagged and nothing is spent: fix the board and
 #    re-run only this line. The worktree from the block above stays.
+#    2b stays as written (ADR-042 Decision 1): run by hand there is no
+#    GITHUB_EVENT_NAME, so the live-board items still run here. Only
+#    release.yml's own `bun test` (a push of the tag) stops running them.
 (cd ~/Projects/rg-wt-rel-XYZ && <T> bun test test/stage-ladder.test.ts)
 
 # 3. In the worktree: bump, standing line, pins. Steps 3 to 6 each cd into
@@ -110,7 +113,14 @@ npm view rungate version
 #    whose log cannot be read reads UNMEASURED, and UNMEASURED means no tag. It
 #    removes any earlier marker first and writes the accepted SHA to
 #    `$(git rev-parse --git-path release-rehearsal-accepted)` last, only on
-#    ACCEPTED: step 5 tags that SHA. A run that took over 30 minutes: stop and
+#    ACCEPTED: step 5 tags that SHA. A failed run whose log has no closing
+#    ` N fail` / `Ran N tests` summary also reads UNMEASURED: a ` 0 fail` with
+#    test lines after it is a nested run's, not the suite's (#3672). bun 1.3.14
+#    drops a pipe-bound report's tail (oven-sh/bun#41782), so both suite steps
+#    run under `shell: bash scripts/suite-shell.sh {0}`, which writes the report
+#    to a file and prints it when the suite ends; a log still cut short wants a
+#    re-run, never a hand reading (the reader refuses or reads UNMEASURED, and
+#    either is no tag). A run that took over 30 minutes: stop and
 #    look before tagging, the reader does not time it. Do not run this suite on
 #    the laptop to get the answer.
 #    The three suites that read this Mac's own state are a separate reading,
