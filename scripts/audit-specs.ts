@@ -406,7 +406,7 @@ function findClosestPattern(statement: string): ClosestPattern | null {
  * `findClosestPattern`'s old last resort, removed by #2040, turned a whole
  * criterion into `foo.ts exists`.
  */
-function leadingFileToken(statement: string): string | null {
+export function leadingFileToken(statement: string): string | null {
   // The leading run of non-space characters, when something follows it and it
   // holds a `.` or `/`. Cut by index: `^(\S*[./]\S*)\s` lets `.` match both the
   // required character and `\S*` (CodeQL js/polynomial-redos, #3643).
@@ -417,7 +417,7 @@ function leadingFileToken(statement: string): string | null {
 }
 
 /** The prose after the em dash — the part that says why the criterion exists. */
-function rationaleOf(statement: string): string | null {
+export function rationaleOf(statement: string): string | null {
   // The first em dash with whitespace either side and, after it, text that
   // runs to the end without a line break. By index: `/\s+—\s+(.+)$/` retries
   // its leading `\s+` from every whitespace character (js/polynomial-redos, #3643).

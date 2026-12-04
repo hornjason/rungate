@@ -13,7 +13,7 @@ import { titleCall } from "../lib/sc-claim-forms";
 import { parseCriteria } from "../lib/spec-evidence";
 import { ciJunitOutfile } from "../lib/test-command-positions";
 import { ISSUE_SECTIONS, headingFor } from "../lib/issue-shape";
-import { alreadyStructured, decideRewrite } from "../scripts/audit-specs";
+import { alreadyStructured, decideRewrite, leadingFileToken, rationaleOf } from "../scripts/audit-specs";
 
 /** Milliseconds `fn` takes; the budget is one second for inputs the old patterns needed minutes for. */
 function took(fn: () => unknown): number {
@@ -39,7 +39,8 @@ describe("hooks/lib/comment-template.ts — alert 10", () => {
 
 describe("lib/conformity.ts — alerts 2 and 3", () => {
   test("alert 2: a frontmatter value of tabs is read fast", () => {
-    const text = `---\nk:${"\t".repeat(N)}\n---\n`;
+    // A trailing \r is what made the old line pattern fail late: `.` skips it, `$` cannot match before it.
+    const text = `---\nk:${"\t".repeat(N)}\r\n---\n`;
     expect(took(() => parseFrontmatter(text))).toBeLessThan(BUDGET_MS);
   });
   test("frontmatter values still read, trimmed", () => {
@@ -86,17 +87,21 @@ describe("lib/sc-claim-forms.ts — alert 11", () => {
   test("a modifier chain of tab-and-dot runs is read fast", () => {
     expect(took(() => titleCall(`it${"\t.0".repeat(40)}x`))).toBeLessThan(BUDGET_MS);
   });
+  test("a long run of unclosed modifier calls is read fast", () => {
+    expect(took(() => titleCall("it.x(".repeat(N)))).toBeLessThan(BUDGET_MS);
+  });
   test("title calls still classify", () => {
     expect(titleCall("test(")).toBe("runs");
     expect(titleCall("it.each([1, 2])  (")).toBe("runs");
     expect(titleCall("describe.skip(")).toBe("never-runs");
     expect(titleCall("test.only (")).toBe("runs");
+    expect(titleCall("test.each([[1, (2)]])(")).toBe("runs");
   });
 });
 
 describe("lib/spec-evidence.ts — alerts 4 and 5", () => {
   test("a criterion line and annotation line of tabs are read fast", () => {
-    const content = `- [ ] A-0:${"\t".repeat(N)}\n  proved-by:${"\t".repeat(N)}\n${"\t".repeat(N)}x\n`;
+    const content = `- [ ] A-0:${"\t".repeat(N)}x\r\n  proved-by:${"\t".repeat(N)}x\r\n`;
     expect(took(() => parseCriteria(content))).toBeLessThan(BUDGET_MS);
   });
   test("a criterion and its annotation still parse", () => {
@@ -113,10 +118,21 @@ describe("lib/test-command-positions.ts — alert 16", () => {
 
 describe("scripts/audit-specs.ts — alerts 6, 7 and 8", () => {
   test("dots, tabs and brackets in a statement are read fast", () => {
-    for (const s of [".".repeat(N), "\t".repeat(N), "[".repeat(N), `a${"\t—".repeat(N / 2)}`]) {
+    for (const s of [".".repeat(N), "\t".repeat(N), "[".repeat(N)]) {
       expect(took(() => alreadyStructured(s))).toBeLessThan(BUDGET_MS);
       expect(took(() => decideRewrite(s, null))).toBeLessThan(BUDGET_MS);
     }
+  });
+  test("a statement of tabs before a dash that has no text after it is read fast", () => {
+    expect(took(() => rationaleOf(`${"\t".repeat(N)}—\t\n`))).toBeLessThan(BUDGET_MS);
+    expect(took(() => leadingFileToken(".".repeat(N)))).toBeLessThan(BUDGET_MS);
+  });
+  test("the rationale is the text after the first spaced dash, and a file token needs a . or /", () => {
+    expect(rationaleOf("lib/a.ts exists — because it must")).toBe("because it must");
+    expect(rationaleOf("no dash here")).toBeNull();
+    expect(rationaleOf("a—b — c")).toBe("c");
+    expect(leadingFileToken("lib/a.ts exists")).toBe("lib/a.ts");
+    expect(leadingFileToken("word exists")).toBeNull();
   });
   test("a leading file token and a bracket list still make a statement structured", () => {
     expect(alreadyStructured("lib/a.ts contains [x]")).toBe(true);
