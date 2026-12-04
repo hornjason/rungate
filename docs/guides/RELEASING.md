@@ -486,10 +486,12 @@ drill's pins, standing line and marker off `main`, and the real `X.Y.Z` unspent.
 `scripts/release-drill.ts` reads the marker; for
 that version only, the run publishes under the `drill` dist-tag (never `latest`)
 with `README.md` altered after the pack record, so the Contents step reads STALE,
-writes `refused-<x-y-z>`, and `rollback` runs. The release job ends red by design.
-`latest` never moves, so `rollback` re-points `latest` at the version it already
-names: the live run shows the STALE reading, the OIDC `refused-` write and the job's
-run, not a `latest` that moved and came back. The marker lives only on the throwaway
+writes `refused-<x-y-z>`. The release job ends red by design. `rollback` does NOT
+run on this route: `release.yml`'s `rollback` job is skipped for any version
+containing `-` (a prerelease never moves `latest`, ADR-036 #3592), so a
+`X.Y.Z-rc.0` drill proves the STALE reading and the OIDC `refused-` write, and the
+`rollback` job's own live run (CRC-M15's remaining half) needs a different route,
+owed by a successor. The first drill showed exactly this (run 47389410183). The marker lives only on the throwaway
 branch, so nothing on `main` needs deleting. The drill spends its prerelease version
 (`X.Y.Z-rc.0`) and no other: the next real release is still `X.Y.Z`. It is named
 `rc.0` because three test patterns accept only `-rc.N` as a prerelease
