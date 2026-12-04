@@ -36,6 +36,7 @@ import { loadRungateConfig } from "../lib/config-loader";
 import {
   awaitRegistryServes,
   confirmCommand,
+  distTagFor,
   NPM_REGISTRY,
   POSTFLIGHT_BUDGET_MS,
   POSTFLIGHT_DELAY_MS,
@@ -1802,5 +1803,121 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const noUnm = real.replace(/UNMEASURED/g, "unknown");
     expect(noUnm).not.toBe(real);
     expect(step4bViolations(noUnm).join("\n")).toContain("UNMEASURED");
+  });
+});
+
+/**
+ * Covers CRC-F2 (CODE-REVIEW-CONVERGENCE-SPEC.md), row 3 of ADR-036 (#3592):
+ * a prerelease publishes to `next`, and the postflight reports `next` rather
+ * than `latest`. This row does not complete the criterion; #3139 ticks it.
+ */
+describe("#3592 ADR-036 row 3: a prerelease is published to next and read back from next", () => {
+  const RC = "0.9.0-rc.1";
+  const rcState = (distTags: Record<string, string>, versions: string[]) => ({
+    versions,
+    latest: distTags.latest ?? null,
+    distTags,
+  });
+  const rcReading = (distTags: Record<string, string>, versions: string[]) => {
+    const state = rcState(distTags, versions);
+    const read = { attempts: 1, waitedMs: 0 };
+    return {
+      latest: state.latest,
+      attempts: 1,
+      waitedMs: 0,
+      verdict: postflightVerdict("rungate", RC, state, read),
+    };
+  };
+
+  test("distTagFor names next for a prerelease and latest for a final", () => {
+    expect(distTagFor("0.9.0-rc.1")).toBe("next");
+    expect(distTagFor("0.9.0-beta")).toBe("next");
+    expect(distTagFor("0.9.0")).toBe("latest");
+    // build metadata is not a prerelease
+    expect(distTagFor("0.9.0+build.5")).toBe("latest");
+  });
+
+  test("the guard prints the tag the workflow publishes with, from package.json", () => {
+    const rc = run(SCRIPT, ["--phase", "dist-tag", "--root", fakeRoot(RC)]);
+    const fin = run(SCRIPT, ["--phase", "dist-tag", "--root", fakeRoot("0.9.0")]);
+    expect(rc.code).toBe(0);
+    expect(rc.out.trim()).toBe("next");
+    expect(fin.code).toBe(0);
+    expect(fin.out.trim()).toBe("latest");
+    // a tree whose version npm would refuse gets no tag at all
+    const bad = run(SCRIPT, ["--phase", "dist-tag", "--root", fakeRoot("not-a-version")]);
+    expect(bad.code, "a version npm refuses was given a dist-tag").not.toBe(0);
+  }, 180_000);
+
+  test("the Publish step passes the guard's tag, so a prerelease cannot reach latest", () => {
+    const src = workflowSteps(readFileSync(WORKFLOW, "utf-8"));
+    const at = src.indexOf("npm publish");
+    expect(at).toBeGreaterThan(-1);
+    const line = src.slice(at, src.indexOf("\n", at));
+    expect(line, "npm publish passes no --tag, so npm refuses a prerelease").toContain('--tag "$DIST_TAG"');
+    expect(src, "DIST_TAG is not read from the guard").toMatch(
+      /DIST_TAG="\$\(bun scripts\/release-guard\.ts --phase dist-tag\)"/,
+    );
+  });
+
+  test("a candidate on next reads as caught up: no propagation note, and the tag is named", () => {
+    const r = rcReading({ latest: "0.8.54", next: RC }, ["0.8.54", RC]);
+    expect(r.verdict.published).toBe(true);
+    expect(r.verdict.note, "a candidate on next was reported as lagging").toBeNull();
+    const d = postflightDecision("rungate", RC, r, null);
+    expect(d.outcome).toBe("confirmed");
+    expect(d.message).toContain("dist-tags.next");
+    expect(d.message).toContain("latest stays 0.8.54");
+  });
+
+  test("a candidate whose next tag has not moved is reported against next, not latest", () => {
+    const r = rcReading({ latest: "0.8.54", next: "0.9.0-rc.0" }, ["0.8.54", "0.9.0-rc.0", RC]);
+    expect(r.verdict.published).toBe(true);
+    expect(r.verdict.note).toContain("dist-tags.next");
+    expect(r.verdict.note).not.toContain("dist-tags.latest");
+  });
+
+  test("a final is still judged against latest, wording unchanged", () => {
+    const v = postflightVerdict("rungate", "0.9.0", rcState({ latest: "0.8.54", next: RC }, ["0.9.0"]), {
+      attempts: 1,
+      waitedMs: 0,
+    });
+    expect(v.note).toContain("dist-tags.latest is 0.8.54");
+  });
+
+  test("a prerelease that latest points at is refused by name", () => {
+    const r = rcReading({ latest: RC, next: RC }, [RC]);
+    const d = postflightDecision("rungate", RC, r, null);
+    expect(d.outcome).toBe("refused");
+    expect(d.label).toBe("PRERELEASE ON LATEST");
+    expect(d.message).toContain("latest");
+  });
+
+  test("the postflight script exits 0 for a candidate on next and 1 for one on latest", () => {
+    const base = ["--phase", "postflight", "--root", fakeRoot(RC), "--budget-ms", "0"];
+    const ok = run(SCRIPT, [...base, "--registry", fakeRegistry({
+      versions: { "0.8.54": {}, [RC]: {} },
+      "dist-tags": { latest: "0.8.54", next: RC },
+    })]);
+    expect(ok.code, ok.out).toBe(0);
+    expect(ok.out).toContain("dist-tags.next");
+    const badArgs = [...base, "--registry", fakeRegistry({
+      versions: { "0.8.54": {}, [RC]: {} },
+      "dist-tags": { latest: RC, next: RC },
+    })];
+    const bad = run(SCRIPT, badArgs);
+    expect(bad.code, bad.out).toBe(1);
+    expect(bad.out).toContain("PRERELEASE ON LATEST");
+    expect(run(mutantScript(), badArgs).code, "zeroing REFUSE_EXIT changed nothing").toBe(0);
+  }, 180_000);
+
+  test("registryState reads every dist-tag, not only latest", async () => {
+    const base = fakeRegistry({
+      versions: { [RC]: {} },
+      "dist-tags": { latest: "0.8.54", next: RC },
+    });
+    const s = await registryState("rungate", fetch, base);
+    expect(s.distTags?.next).toBe(RC);
+    expect(s.latest).toBe("0.8.54");
   });
 });

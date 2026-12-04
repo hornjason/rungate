@@ -82,6 +82,16 @@
         "test/redos-slice-c.test.ts"
       ],
       "issue": 3643
+    },
+    {
+      "owner": "w/3592-rg-w318",
+      "paths": [
+        ".github/workflows/release.yml",
+        "lib/release-preflight.ts",
+        "scripts/release-guard.ts",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3592
     }
   ]
 }
