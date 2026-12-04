@@ -4088,7 +4088,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     const round = r.rounds![0];
     expect(round[AI_REVIEW_CARRY_SCOPE_KEY]).toBe("diff");
     expect(round[AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
-      { run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0 },
+      { run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0, denied: 0 },
     ]);
   });
 
@@ -4096,7 +4096,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     const r = runPersist({ ...base, everyRunList: [confined, widened], scope: diff() });
     expect(r.status, r.stderr).toBe(0);
     const [one, two] = r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD];
-    expect(one).toEqual({ run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0 });
+    expect(one).toEqual({ run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0, denied: 0 });
     expect(two.run).toBe(2);
     expect(two.outcome).toBe("WIDENED");
     expect(two.reasons).toEqual([]);
@@ -4111,6 +4111,31 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     ]);
   });
 
+  test("LS-2b (#3685): a refused out-of-scope read is counted in `denied`, and does not widen the run", () => {
+    const calls = [
+      { name: "Read", input: { file_path: "@WORK@/lib/a.ts" } },
+      { name: "Read", input: { file_path: "@WORK@/lib/other.ts" } },
+    ];
+    const refused = JSON.stringify([
+      { type: "system", subtype: "init" },
+      ...calls.map((c, i) => ({
+        type: "assistant",
+        message: { content: [{ type: "tool_use", id: `t${i}`, name: c.name, input: c.input }] },
+      })),
+      {
+        type: "result",
+        subtype: "success",
+        num_turns: 3,
+        permission_denials: [{ tool_name: "Read", tool_use_id: "t1", tool_input: calls[1].input }],
+      },
+    ]);
+    const r = runPersist({ ...base, everyRunList: [refused], scope: diff() });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
+      { run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0, denied: 1 },
+    ]);
+  });
+
   test("LS-3: a run whose transcript is missing records UNMEASURED, never CONFINED", () => {
     const r = runPersist({ ...base, everyRunList: ["", confined], scope: diff() });
     expect(r.status, r.stderr).toBe(0);
@@ -4121,6 +4146,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
       reasons: ["EXECUTION_FILE_ABSENT"],
       outside_scope: [],
       outside_scope_count: 0,
+      denied: null,
     });
     expect(reads[1].outcome).toBe("CONFINED");
   });
@@ -4130,7 +4156,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     expect(r.status, r.stderr).toBe(0);
     expect(r.bunxCalls).toHaveLength(1);
     expect(r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
-      { run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_SCOPE_READER_FAILED], outside_scope: [], outside_scope_count: 0 },
+      { run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_SCOPE_READER_FAILED], outside_scope: [], outside_scope_count: 0, denied: null },
     ]);
     expect(r.stdout).toContain(`::warning title=${AI_REVIEW_PERSIST_TITLE}::`);
     expect(r.stdout).toContain(AI_REVIEW_SCOPE_READER_FAILED);
@@ -4140,7 +4166,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     const r = runPersist({ ...base, everyRunList: [confined], scope: diff("census") });
     expect(r.status, r.stderr).toBe(0);
     expect(r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
-      { run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_SCOPE_READER_FAILED], outside_scope: [], outside_scope_count: 0 },
+      { run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_SCOPE_READER_FAILED], outside_scope: [], outside_scope_count: 0, denied: null },
     ]);
     // Its error annotation was captured, never printed as this step's.
     expect(r.stdout).not.toContain("::error title=Claude review UNMEASURED::");

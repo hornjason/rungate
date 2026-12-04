@@ -146,7 +146,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // 37: SC-2835 (#3477) is ticked by test/package-worktrees.test.ts, which has no reading in this census yet.
 // 39: SC-2836 (#3478) is ticked by test/package-review.test.ts, which has no reading in this census yet.
 // 40: SC-2838 (#3479) is ticked by test/package-board.test.ts, which has no reading in this census yet.
-const UNMEASURED_RATCHET = 40;
+// 41: SC-2839 (#3664) is ticked by test/live-board-diff-decision.test.ts, which has no reading in this census yet.
+// 43: SC-2840 (#3665) is ticked by test/board-live-readings.test.ts, which has no reading in this census yet.
+// 42: SC-2841 (#3666) is ticked by test/live-board-items.test.ts, which has no reading in this census yet.
+const UNMEASURED_RATCHET = 43;
 
 const SPECS = join(import.meta.dir, "..", "specs");
 

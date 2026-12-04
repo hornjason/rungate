@@ -2710,6 +2710,15 @@ export const AI_REVIEW_FINDINGS_DIR_SUFFIX = ".d";
 export const AI_REVIEW_FINDINGS_DIR_OUTPUT = "dir";
 
 /**
+ * The variable `ledgerPath()` (lib/issue-filing-gate.ts) reads first, and the
+ * file name the prepare step puts under `RUNNER_TEMP` for it (#3660). Without
+ * it the job's ledger rows land in `~/.rungate/` and the outside-the-checkout
+ * guard fails the job for them.
+ */
+export const AI_REVIEW_LEDGER_ENV = "RUNGATE_FINDING_LEDGER";
+export const AI_REVIEW_LEDGER_BASENAME = "finding-ledger.jsonl";
+
+/**
  * The tool grant handed to the reviewer, as one constant.
  *
  * Wave 2 shipped `--allowedTools Read,Grep,Glob,Write` and nothing else. Three
@@ -5125,9 +5134,16 @@ export const AI_REVIEW_LEDGER_VERSION_FIELD = "version";
  *   `null` when no carry file was readable or it stated no scope. A reader
  *   then counts the narrowed rounds without replaying the gates.
  * - `AI_REVIEW_LEDGER_SCOPE_READS_FIELD`: on a `diff` round, one entry per
- *   review run, `{run, outcome, reasons, outside_scope, outside_scope_count}`,
+ *   review run, `{run, outcome, reasons, outside_scope, outside_scope_count, denied}`,
  *   read by `rungate read-review-execution --scope-json`. On any other round,
  *   `null`: no reading is owed, and the scope word beside it says why.
+ *
+ * `denied` (#3685) is how many of the run's calls the runtime REFUSED, which the
+ * reader leaves out of the reads (#3673): a confined round (#3642) attempts
+ * reads it is then told no to, and without the count a CONFINED reading cannot
+ * be told from a reviewer that never tried. `null` means there is no count to
+ * trust: the reader did not report it (a pin that predates #3681), or the run
+ * is UNMEASURED (a missing transcript has no refusals to count), never `0`.
  *
  * A run whose reading could not be taken is UNMEASURED and names why: the
  * reader's own reason (a missing transcript is `EXECUTION_FILE_ABSENT`), or
@@ -9704,6 +9720,16 @@ echo "ai-review findings path: \${path}"
 echo "path=\${path}" >> "\${GITHUB_OUTPUT}"
 echo "${AI_REVIEW_FINDINGS_DIR_OUTPUT}=\${dir}" >> "\${GITHUB_OUTPUT}"
 
+# #3660. Every later step's finding-ledger rows land under RUNNER_TEMP, never
+# in the runner's HOME: \`ledgerPath()\` falls back to \`~/.rungate/\` when
+# ${AI_REVIEW_LEDGER_ENV} is unset, and the outside-the-checkout guard below
+# then fails the job for rungate's own write (a shared self-hosted HOME made it
+# a sibling runner's write too). The guard is unchanged: any other write to
+# HOME still fails it. Written here, before the reviewer, from RUNNER_TEMP,
+# which this step has already refused to run without. A reviewer able to
+# rewrite GITHUB_ENV can redirect it, as it can any variable.
+echo "${AI_REVIEW_LEDGER_ENV}=\${RUNNER_TEMP}/${AI_REVIEW_LEDGER_BASENAME}" >> "\${GITHUB_ENV}"
+
 # #1428. The disarm step's CLI is resolved HERE and not there, because this
 # step runs before the reviewer and the reviewer can write \`GITHUB_PATH\`.
 # See \`AI_REVIEW_DISARM_CLI_OUTPUT\` for the whole argument.
@@ -13748,11 +13774,11 @@ ${roundTranscriptsShell("scope_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
           and (.outcome == "CONFINED" or .outcome == "WIDENED" or .outcome == "UNMEASURED")
           and (.outsideScope | type) == "array" and (.reasons | type) == "array")
         | ([.outsideScope[] | .path? | strings] | unique) as \$paths
-        | {run: \$k, outcome, reasons, outside_scope: [\$paths[:\$max][] | .[0:${AI_REVIEW_LEDGER_SCOPE_PATH_CHARS}]], outside_scope_count: (\$paths | length)}' 2>/dev/null) \\
+        | {run: \$k, outcome, reasons, outside_scope: [\$paths[:\$max][] | .[0:${AI_REVIEW_LEDGER_SCOPE_PATH_CHARS}]], outside_scope_count: (\$paths | length), denied: (if .outcome != "UNMEASURED" and (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \\
       || [ -z "\${scope_one}" ]; then
       # \`printf -v\` and no substitution: this is the fallback, and under
       # \`bash -e\` a failing \`\$(…)\` here would abort the recorder (#1110).
-      printf -v scope_one '{"run":%s,"outcome":"UNMEASURED","reasons":["%s"],"outside_scope":[],"outside_scope_count":0}' "\${scope_k}" '${AI_REVIEW_SCOPE_READER_FAILED}'
+      printf -v scope_one '{"run":%s,"outcome":"UNMEASURED","reasons":["%s"],"outside_scope":[],"outside_scope_count":0,"denied":null}' "\${scope_k}" '${AI_REVIEW_SCOPE_READER_FAILED}'
       ledger_note "the scope reader printed no reading for review run \${scope_k} (${AI_REVIEW_SCOPE_READER_FAILED}): this step was handed no published version, or that version's ${AI_REVIEW_READING_COMMAND} has no --scope-json, or bunx could not run it. That run's reads are recorded as UNMEASURED, not as CONFINED."
     fi
     if ! scope_reads=\$(printf '%s' "\${scope_reads}" | jq -c --argjson one "\${scope_one}" '. + [\$one]'); then

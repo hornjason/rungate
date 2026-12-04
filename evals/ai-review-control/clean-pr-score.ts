@@ -251,7 +251,13 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
       { block: "eleventhReadings", subject: "described-defect/clean" },
       { block: "eleventhReadings", subject: "stale-doc-line/clean" },
     ],
-    excluded: [],
+    excluded: [
+      {
+        block: "twelfthReadings",
+        subject: "stale-doc-line/clean",
+        why: "Taken 2026-12-04 for CRC-A4's second half (#3661), answer-free, by the same reviewer package (rungate@0.8.54). All three draws re-score QUIET. An entry citing it must also re-measure worktree-state-write/clean, suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry it.",
+      },
+    ],
   },
 ];
 
