@@ -1,4 +1,4 @@
-# generated-sha: 9e7ea83778d81b0a
+# generated-sha: 66f4eacf7ab60bce
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -4590,7 +4590,7 @@ jobs:
                     and (.outcome == "CONFINED" or .outcome == "WIDENED" or .outcome == "UNMEASURED")
                     and (.outsideScope | type) == "array" and (.reasons | type) == "array")
                   | ([.outsideScope[] | .path? | strings] | unique) as $paths
-                  | {run: $k, outcome, reasons, outside_scope: [$paths[:$max][] | .[0:300]], outside_scope_count: ($paths | length), denied: (if (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \
+                  | {run: $k, outcome, reasons, outside_scope: [$paths[:$max][] | .[0:300]], outside_scope_count: ($paths | length), denied: (if .outcome != "UNMEASURED" and (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \
                 || [ -z "${scope_one}" ]; then
                 printf -v scope_one '{"run":%s,"outcome":"UNMEASURED","reasons":["%s"],"outside_scope":[],"outside_scope_count":0,"denied":null}' "${scope_k}" 'SCOPE_READER_FAILED'
                 ledger_note "the scope reader printed no reading for review run ${scope_k} (SCOPE_READER_FAILED): this step was handed no published version, or that version's read-review-execution has no --scope-json, or bunx could not run it. That run's reads are recorded as UNMEASURED, not as CONFINED."

@@ -5141,8 +5141,9 @@ export const AI_REVIEW_LEDGER_VERSION_FIELD = "version";
  * `denied` (#3685) is how many of the run's calls the runtime REFUSED, which the
  * reader leaves out of the reads (#3673): a confined round (#3642) attempts
  * reads it is then told no to, and without the count a CONFINED reading cannot
- * be told from a reviewer that never tried. `null` means the reader did not
- * report it (a pin that predates #3681, or no reading at all), never `0`.
+ * be told from a reviewer that never tried. `null` means there is no count to
+ * trust: the reader did not report it (a pin that predates #3681), or the run
+ * is UNMEASURED (a missing transcript has no refusals to count), never `0`.
  *
  * A run whose reading could not be taken is UNMEASURED and names why: the
  * reader's own reason (a missing transcript is `EXECUTION_FILE_ABSENT`), or
@@ -13773,7 +13774,7 @@ ${roundTranscriptsShell("scope_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
           and (.outcome == "CONFINED" or .outcome == "WIDENED" or .outcome == "UNMEASURED")
           and (.outsideScope | type) == "array" and (.reasons | type) == "array")
         | ([.outsideScope[] | .path? | strings] | unique) as \$paths
-        | {run: \$k, outcome, reasons, outside_scope: [\$paths[:\$max][] | .[0:${AI_REVIEW_LEDGER_SCOPE_PATH_CHARS}]], outside_scope_count: (\$paths | length), denied: (if (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \\
+        | {run: \$k, outcome, reasons, outside_scope: [\$paths[:\$max][] | .[0:${AI_REVIEW_LEDGER_SCOPE_PATH_CHARS}]], outside_scope_count: (\$paths | length), denied: (if .outcome != "UNMEASURED" and (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \\
       || [ -z "\${scope_one}" ]; then
       # \`printf -v\` and no substitution: this is the fallback, and under
       # \`bash -e\` a failing \`\$(…)\` here would abort the recorder (#1110).

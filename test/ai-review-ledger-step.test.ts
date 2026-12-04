@@ -4146,7 +4146,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
       reasons: ["EXECUTION_FILE_ABSENT"],
       outside_scope: [],
       outside_scope_count: 0,
-      denied: 0,
+      denied: null,
     });
     expect(reads[1].outcome).toBe("CONFINED");
   });
