@@ -75,11 +75,13 @@ jobs:
     # v0.8.14 (2026-11-07, green on 24.04) and v0.8.15 (2026-11-14), and 23
     # tests that pass on 24.04 failed there: v0.8.15 published nothing.
     runs-on: "ubuntu-24.04"
-    # CRC-M15 (#3427): the `rollback` job below (a refusal; it moves nothing) runs only when the Contents step
+    # CRC-M15 (#3427, #3627): the `rollback` job below runs only when the Contents step
     # found the served tarball differs from what was packed. Outputs survive a
-    # failed job, which is what lets a failed release hand it the version.
+    # failed job, which is what lets a failed release hand it the version, and
+    # whether the refusal record was written (`recorded`).
     outputs:
       mismatch: ${{ steps.contents.outputs.mismatch }}
+      recorded: ${{ steps.contents.outputs.recorded }}
       version: ${{ steps.contents.outputs.version }}
     permissions:
       contents: read
@@ -188,9 +190,13 @@ jobs:
           # makes this argument for every `uses:`; it applies at least as
           # strongly to a package manager installed at job time. Raise the pin
           # deliberately. Found by the commit security review.
-          npm install -g npm@11.16.0
+          #
+          # 11.21.0, not the 11.16.0 this was: `npm dist-tag` over OIDC (the refusal
+          # record below, and the rollback job) needs 11.21.0 or later (#3627). The
+          # install runs before the publish, so a failure here costs nothing.
+          npm install -g npm@11.21.0
           have="$(npm --version)"
-          floor="11.5.1"
+          floor="11.21.0"
           # `sort -V` picks the lower of the two; if that is not the floor then
           # the installed npm is below it. The check refuses rather than warns:
           # an unmeasured npm version is the whole failure mode above.
@@ -198,7 +204,7 @@ jobs:
             echo "npm $have cannot publish via OIDC; $floor is the floor" >&2
             exit 1
           fi
-          echo "npm $have supports OIDC"
+          echo "npm $have supports OIDC and dist-tag over OIDC"
 
       - run: bun install
 
@@ -300,7 +306,7 @@ jobs:
       # acceptable and whose CONTENTS differ from the tree is refused, by name.
       # It reads contents, not a version string: the tarball npm serves for this
       # version must hold exactly the bytes recorded before the publish. On a
-      # mismatch the `rollback` job below refuses it by name (it does not move `latest`);
+      # mismatch this step records the refusal and the `rollback` job below moves `latest` back;
       # this step still runs after the publish and cannot stop the package from
       # being installed in the minutes before that.
       #
@@ -336,8 +342,19 @@ jobs:
             # record's. A version is immutable, so waiting cannot fix it: hand the
             # `rollback` job the mismatch now. Any other refusal (a tarball not
             # served yet) is retried and never raises it.
+            #
+            # THE REFUSAL RECORD IS WRITTEN HERE, FIRST (#3627): one `refused-<x-y-z>`
+            # dist-tag on the version, before any read or step that can fail. The
+            # rollback job picks its target from versions that carry no such tag, so a
+            # record written there, after its own fallible reads, was missing exactly
+            # when that job failed, and the next STALE release rolled `latest` onto this
+            # version. Here the record exists whether or not any rollback runs. If this
+            # write itself fails the step fails with `mismatch` set and `recorded`
+            # unset, and the rollback job then moves nothing.
             if grep -qx 'distribution currency: STALE' "$RUNNER_TEMP/contents.log"; then
               echo "mismatch=true" >> "$GITHUB_OUTPUT"
+              npm dist-tag add "rungate@${VERSION}" "refused-$(printf '%s' "$VERSION" | tr . -)"
+              echo "recorded=true" >> "$GITHUB_OUTPUT"
               exit 1
             fi
             echo "attempt $attempt of 20 refused; waiting for the registry" >&2
@@ -345,16 +362,15 @@ jobs:
           done
           exit 1
 
-  # CRC-M15 (#3562): a package whose contents are not the tagged tree is refused
-  # LOUDLY. This job fails by name, with the version, and moves nothing: `latest`
-  # stays where it is. It holds no credential (no `id-token`, no token) and runs no
-  # repository code, so no code path here picks a rollback target.
-  #
-  # Automatic rollback (moving `latest` back with `npm dist-tag` over OIDC) is the
-  # successor issue's: its target selection needs a refusal record written before
-  # any fallible step, which widens the OIDC credential, a separate change (the
-  # Decisions agent's ruling on #3562, AGENTS.md rule 5). This PR does not complete
-  # CRC-M15. Until then a person moves the tag: see docs/guides/RELEASING.md.
+  # CRC-M15 (#3562, #3627): a package whose contents are not the tagged tree is
+  # refused: `latest` moves back to the previous stable version that no STALE reading
+  # has refused, authenticated by OIDC ("Allow npm dist-tag" ticked on rungate's
+  # trusted publisher). The refusal record (`refused-<x-y-z>`) was written by the
+  # release job's Contents step before anything here could fail, so this job only
+  # READS it: it picks a target among versions without one and never writes one.
+  # When `recorded` is not `true` the record is missing, so a target chosen now could
+  # be a version a failed rollback left unrecorded: the job moves nothing and fails
+  # by name. This job runs no repository code and reads no secret.
   # The release job FAILS on a mismatch, so `always()` is what lets this run.
   rollback:
     needs: release
@@ -362,20 +378,80 @@ jobs:
     runs-on: "ubuntu-24.04"
     permissions:
       contents: read
+      id-token: write # the OIDC credential `npm dist-tag` authenticates with
     steps:
-      - name: Refuse — a mismatched package is published and latest was NOT moved back
+      - name: Rollback — node for the pinned npm
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Rollback — latest goes back to the previous stable version
         env:
           VERSION: ${{ needs.release.outputs.version }}
+          RECORDED: ${{ needs.release.outputs.recorded }}
           SERVER_URL: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           # The version is an output of another job: data, so it is checked for shape
-          # before it reaches a log line.
+          # before it reaches a command line.
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::a mismatched package is published and its version '${VERSION}' is empty or not x.y.z; latest was NOT moved back" >&2
+            echo "::error::cannot roll back: the version '${VERSION}' is empty or not x.y.z, so latest stays on a mismatched package" >&2
             exit 1
           fi
-          echo "::error::rungate@${VERSION} has contents that are not the tagged tree and is what npm install rungate gets while latest points at it, and this job did NOT move latest back. Move it by hand (docs/guides/RELEASING.md). Run: ${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}" >&2
+          if [ "$RECORDED" != "true" ]; then
+            echo "::error::rungate@${VERSION} has contents that are not the tagged tree, and its refusal record was NOT written, so latest was NOT moved back (a rollback target chosen without the record could be a refused version). Move it by hand (docs/guides/RELEASING.md). Run: ${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}" >&2
+            exit 1
+          fi
+          # An EXACT npm version, for the reason the release job gives. Dist-tag over
+          # OIDC needs 11.21.0 or later; below it npm looks for a token and fails
+          # in a way that reads like a missing secret.
+          npm install -g npm@11.21.0
+          have="$(npm --version)"
+          floor="11.21.0"
+          if [ "$(printf '%s\n%s\n' "$have" "$floor" | sort -V | head -n1)" != "$floor" ]; then
+            echo "::error::npm $have cannot dist-tag via OIDC; $floor is the floor" >&2
+            exit 1
+          fi
+          LATEST="$(npm view rungate dist-tags.latest --prefer-online)"
+          if [ -z "$LATEST" ]; then
+            echo "::error::UNMEASURED: npm returned no latest for rungate, so nothing was rolled back" >&2
+            exit 1
+          fi
+          # A `latest` newer than this version (a backport was cut) is not ours to move.
+          # A `latest` equal to it, or older (the packument lags the publish), is.
+          if [ "$(printf '%s\n%s\n' "$LATEST" "$VERSION" | sort -V | tail -n1)" != "$VERSION" ]; then
+            echo "::notice::latest is ${LATEST}, newer than the mismatched ${VERSION}: nothing to roll back"
+            exit 0
+          fi
+          # Every version a STALE reading refused carries `refused-<x-y-z>`, written by
+          # the release job before any step here: this job never lands `latest` on one.
+          TAGS="$(npm view rungate dist-tags --json --prefer-online)"
+          PREVIOUS="$(npm view rungate versions --json --prefer-online | VERSION="$VERSION" TAGS="$TAGS" node -e '
+            const v = process.env.VERSION;
+            const key = (s) => s.split(".").map(Number);
+            const cmp = (a, b) => { const x = key(a), y = key(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+            const tags = JSON.parse(process.env.TAGS || "{}");
+            const refused = (s) => Object.prototype.hasOwnProperty.call(tags, "refused-" + s.replace(/\./g, "-"));
+            let all = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (!Array.isArray(all)) all = [all];
+            const lower = all.filter((s) => /^[0-9]+\.[0-9]+\.[0-9]+$/.test(s) && cmp(s, v) < 0 && !refused(s)).sort(cmp);
+            if (lower.length === 0) { console.error("no stable, unrefused version below " + v); process.exit(1); }
+            console.log(lower[lower.length - 1]);
+          ')"
+          echo "rolling latest back from ${LATEST} to ${PREVIOUS}; ${VERSION} stays installable by exact version"
+          npm dist-tag add "rungate@${PREVIOUS}" latest
+          # The packument is eventually consistent (v0.8.1 took about 16 minutes): read it
+          # back until it agrees, and say UNMEASURED, never done, when it does not.
+          for attempt in $(seq 1 20); do
+            NOW="$(npm view rungate dist-tags.latest --prefer-online)"
+            if [ "$NOW" = "$PREVIOUS" ]; then
+              echo "::notice::latest is ${PREVIOUS}: rungate@${VERSION} is not what npm install rungate gets (${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID})"
+              exit 0
+            fi
+            echo "attempt $attempt of 20: latest reads ${NOW}, not ${PREVIOUS} yet" >&2
+            sleep 60
+          done
+          echo "::error::UNMEASURED: npm dist-tag add returned, but latest still reads ${NOW} after 20 minutes" >&2
           exit 1

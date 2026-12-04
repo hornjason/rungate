@@ -44,7 +44,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -400,19 +400,70 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     expect(unpinned.out).toContain("--recorded needs --version");
   }, 60_000);
 
-  // The criterion (#3562), narrowed by the Decisions ruling: the job refuses loudly and moves nothing.
-  test("the refusal job: own job, only on a mismatch, no credential, no repository code, never moves a tag", () => {
+  // CRC-M15 (#3627): the refusal is RECORDED by the job that found the mismatch, before any
+  // step that can fail, and the rollback job only reads it. Route B of the Decisions ruling on #3562.
+  test("the release job records the refusal as the first thing after a STALE reading, and the rollback job writes no record", () => {
+    const yml = readYml();
+    const release = jobText(yml, "release");
+    expect(release).toMatch(/recorded: \$\{\{ steps\.contents\.outputs\.recorded \}\}/);
+    const shell = (contentsStep().split(/\n {8}run: \|\n/)[1] ?? "").replace(/^\s*#.*$/gm, "");
+    const stale = shell.slice(shell.indexOf("distribution currency: STALE"));
+    const lines = stale.split("\n").map((l) => l.trim()).filter(Boolean);
+    // After the STALE test: raise mismatch, then the tag write, then `recorded` — no read in between.
+    expect(lines[1]).toBe('echo "mismatch=true" >> "$GITHUB_OUTPUT"');
+    expect(lines[2], "the record is the first fallible command after the reading").toMatch(/^npm dist-tag add "rungate@\$\{VERSION\}" "refused-\$\(printf '%s' "\$VERSION" \| tr \. -\)"$/);
+    expect(lines[3]).toBe('echo "recorded=true" >> "$GITHUB_OUTPUT"');
+    const rollback = jobText(yml, "rollback").replace(/^\s*#.*$/gm, "");
+    expect(rollback, "the rollback job must only READ the record").not.toMatch(/dist-tag add "rungate@\$\{VERSION\}"/);
+    expect(rollback).not.toContain("refused-$(");
+  });
+
+  /** Run the Contents step's shell with a fake bun that reads STALE and a fake npm that records its calls, optionally failing the dist-tag write. */
+  function runRecord(failTag: boolean) {
+    const body = contentsStep().split(/\n {8}run: \|\n/)[1];
+    const dir = mkdtempSync(join(tmpdir(), "crc-m15-rec-"));
+    made.push(dir);
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "rungate", version: "9.9.9" }));
+    writeFileSync(join(dir, "bin", "bun"), `#!/bin/sh\necho "distribution currency: STALE"\nexit 1\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "bin", "npm"), `#!/bin/sh\necho "$@" >> "${dir}/npm.log"\n${failTag ? "exit 1" : "exit 0"}\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "bin", "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const out = join(dir, "github-output");
+    writeFileSync(out, "");
+    const r = spawnSync("bash", ["-c", body], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, GITHUB_OUTPUT: out, RUNNER_TEMP: dir },
+    });
+    const log = existsSync(join(dir, "npm.log")) ? readFileSync(join(dir, "npm.log"), "utf8") : "";
+    return { status: r.status, output: readFileSync(out, "utf8"), log };
+  }
+
+  test("a STALE reading writes refused-9-9-9 on the version and says recorded; a failed write says mismatch and NOT recorded", () => {
+    const ok = runRecord(false);
+    expect(ok.status).toBe(1);
+    expect(ok.log.trim()).toBe("dist-tag add rungate@9.9.9 refused-9-9-9");
+    expect(ok.output).toContain("mismatch=true");
+    expect(ok.output).toContain("recorded=true");
+    // The pair varies only whether the tag write succeeds: the rollback must then refuse to move anything.
+    const bad = runRecord(true);
+    expect(bad.status).toBe(1);
+    expect(bad.output).toContain("mismatch=true");
+    expect(bad.output).not.toContain("recorded=true");
+  }, 60_000);
+
+  test("the rollback job: own job, only on a mismatch, OIDC only (no secret), no repository code, moves latest and nothing else", () => {
     const yml = readYml();
     const job = jobText(yml, "rollback");
-    expect(job, "no refusal job").not.toBe("");
+    expect(job, "no rollback job").not.toBe("");
     const code = yml.replace(/^\s*#.*$/gm, "");
     const jobCode = job.replace(/^\s*#.*$/gm, "");
     expect(job).toContain("needs: release");
     // The release job FAILS on a mismatch, so a plain `needs` would never run this.
     expect(job).toMatch(/if: \$\{\{ always\(\) && needs\.release\.outputs\.mismatch == 'true' \}\}/);
     expect(jobCode).toContain("needs.release.outputs.version");
-    expect(jobCode, "no code path may pick a rollback target").not.toContain("dist-tag");
-    expect(jobCode).not.toContain("id-token");
+    expect(jobCode).toContain("needs.release.outputs.recorded");
+    expect(jobCode).toContain("id-token: write");
     expect(jobCode).not.toContain("secrets.");
     expect(jobCode, "a refusal must fail the job, not pass").not.toContain("continue-on-error");
     expect(jobCode).not.toContain("actions/checkout");
@@ -421,32 +472,94 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     expect(code).not.toContain("NPM_DEPRECATE_TOKEN");
     expect(code).not.toContain("NODE_AUTH_TOKEN");
     expect(code).not.toContain("secrets.NPM_TOKEN");
-    // Only the release job holds the credential that can publish.
-    expect(code.match(/id-token: write/g)?.length, "a second job gained the credential that can publish").toBe(1);
+    // Two jobs hold the OIDC credential: the one that publishes and the one that moves a tag.
+    expect(code.match(/id-token: write/g)?.length).toBe(2);
     expect(jobText(yml, "release")).toContain("id-token: write");
+    // dist-tag over OIDC needs npm 11.21.0, in both jobs that use it.
+    expect(jobText(yml, "release")).toContain("npm install -g npm@11.21.0");
+    expect(jobCode).toContain("npm install -g npm@11.21.0");
   });
 
-  /** Run the refusal job's own `run:` body under bash. */
-  function runRefusal(version: string) {
+  /** Run the rollback job's own `run:` body with a fake npm over a fake registry. */
+  function runRollback(opts: { recorded: string; latest: string; versions: string[]; tags: Record<string, string>; version?: string }) {
     const job = jobText(readYml(), "rollback");
     const body = job.split(/\n {8}run: \|\n/)[1];
-    expect(body, "the refusal step has no run: block").toBeTruthy();
-    return spawnSync("bash", ["-c", body], {
+    expect(body, "the rollback step has no run: block").toBeTruthy();
+    const dir = mkdtempSync(join(tmpdir(), "crc-m15-rb-"));
+    made.push(dir);
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "latest"), opts.latest);
+    writeFileSync(join(dir, "tags.json"), JSON.stringify(opts.tags));
+    writeFileSync(join(dir, "versions.json"), JSON.stringify(opts.versions));
+    writeFileSync(
+      join(dir, "bin", "npm"),
+      `#!/bin/sh
+echo "$@" >> "${dir}/npm.log"
+case "$1 $2" in
+  "install -g") exit 0 ;;
+  "view rungate") case "$3" in dist-tags.latest) cat "${dir}/latest" ;; dist-tags) cat "${dir}/tags.json" ;; versions) cat "${dir}/versions.json" ;; esac ;;
+  "dist-tag add") case "$4" in latest) printf '%s' "\${3#rungate@}" > "${dir}/latest" ;; esac ;;
+  *) [ "$1" = "--version" ] && echo 11.21.0 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(join(dir, "bin", "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const r = spawnSync("bash", ["-c", body], {
+      cwd: dir,
       encoding: "utf8",
-      env: { ...process.env, VERSION: version, SERVER_URL: "https://x", REPOSITORY: "o/r", RUN_ID: "1" },
+      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, VERSION: opts.version ?? "0.8.54", RECORDED: opts.recorded, SERVER_URL: "https://x", REPOSITORY: "o/r", RUN_ID: "1" },
     });
+    const log = existsSync(join(dir, "npm.log")) ? readFileSync(join(dir, "npm.log"), "utf8") : "";
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), log, latest: readFileSync(join(dir, "latest"), "utf8") };
   }
 
-  test("the refusal's own shell fails by name, with the version, and says latest was not moved", () => {
-    const r = runRefusal("0.8.54");
-    const out = (r.stdout ?? "") + (r.stderr ?? "");
-    expect(r.status, out).toBe(1);
-    expect(out).toContain("rungate@0.8.54");
-    expect(out).toContain("did NOT move latest back");
-    // The pair varies only the shape of the version: a non-x.y.z value is refused too, never echoed as a version.
-    const bad = runRefusal("0.8.54; rm -rf /");
+  const VERSIONS = ["0.8.50", "0.8.52", "0.8.53", "0.8.54"];
+
+  test("rollback with a record moves latest to the highest unrefused version below, and never writes a tag", () => {
+    const r = runRollback({ recorded: "true", latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54", "refused-0-8-54": "0.8.54" } });
+    expect(r.status, r.out).toBe(0);
+    expect(r.log).toContain("dist-tag add rungate@0.8.53 latest");
+    expect(r.log, "the rollback only moves latest").not.toMatch(/dist-tag add rungate@\S+ refused-/);
+    expect(r.latest).toBe("0.8.53");
+  }, 60_000);
+
+  // The finding behind #3627: 0.8.53 read STALE and its rollback failed, but the release job had already
+  // written its record, so 0.8.54's rollback skips it. The pair varies only that tag.
+  test("an earlier version whose rollback failed is skipped because its record exists; without the record it would be chosen", () => {
+    const withRecord = runRollback({ recorded: "true", latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54", "refused-0-8-54": "0.8.54", "refused-0-8-53": "0.8.53" } });
+    expect(withRecord.status, withRecord.out).toBe(0);
+    expect(withRecord.latest).toBe("0.8.52");
+    const without = runRollback({ recorded: "true", latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54", "refused-0-8-54": "0.8.54" } });
+    expect(without.latest, "the record is what excludes 0.8.53").toBe("0.8.53");
+  }, 60_000);
+
+  test("no record written means nothing moves: the job fails by name and runs no npm command", () => {
+    for (const recorded of ["", "false", "TRUE"]) {
+      const r = runRollback({ recorded, latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54" } });
+      expect(r.status, r.out).toBe(1);
+      expect(r.out).toContain("rungate@0.8.54");
+      expect(r.out).toContain("latest was NOT moved back");
+      expect(r.log, "nothing may touch the registry without a record").toBe("");
+      expect(r.latest).toBe("0.8.54");
+    }
+  }, 60_000);
+
+  test("a version that is not x.y.z is refused before it reaches a command; a newer latest is left alone", () => {
+    const bad = runRollback({ recorded: "true", version: "0.8.54; rm -rf /", latest: "0.8.54", versions: VERSIONS, tags: {} });
     expect(bad.status).toBe(1);
-    expect((bad.stderr ?? "") + (bad.stdout ?? "")).toContain("not x.y.z");
+    expect(bad.out).toContain("not x.y.z");
+    expect(bad.log).toBe("");
+    const newer = runRollback({ recorded: "true", latest: "0.9.0", versions: [...VERSIONS, "0.9.0"], tags: { "refused-0-8-54": "0.8.54" } });
+    expect(newer.status, newer.out).toBe(0);
+    expect(newer.latest).toBe("0.9.0");
+  }, 60_000);
+
+  test("no unrefused stable version below is a refusal, not a silent pass", () => {
+    const r = runRollback({ recorded: "true", latest: "0.8.54", versions: ["0.8.54"], tags: { "refused-0-8-54": "0.8.54" } });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("no stable, unrefused version below");
+    expect(r.latest).toBe("0.8.54");
   }, 60_000);
 
   // For #3506 (criterion CRC-M15 stays unticked): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.

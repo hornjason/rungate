@@ -355,10 +355,14 @@ flag. `release.yml`'s header documents the constraints that come with it
 (npm >= 11.5.1, node >= 22.14.0, an exact `repository.url`). Nothing in this
 guide changes any of that.
 
-A mismatched package (CRC-M15, #3562): the `rollback` job in `release.yml` fails
-by name and moves nothing back: the publish has already moved `latest` onto the
-mismatched version, and it stays there. It holds no credential.
-A person moves the tag back (`npm dist-tag add rungate@<previous good> latest`)
-until the successor issue adds an automatic rollback that records its refusals
-first. The old `NPM_DEPRECATE_TOKEN` repository secret is no longer read by any
-workflow and can be deleted.
+A mismatched package (CRC-M15, #3562, #3627): when the Contents step reads the
+served tarball as STALE, the release job writes a `refused-<x-y-z>` dist-tag on
+that version first, before any other step that can fail. The `rollback` job then
+moves `latest` back with `npm dist-tag add`, over OIDC, to the highest stable
+version below it that carries no such tag; the mismatched version stays
+installable by exact version. It needs "Allow npm dist-tag" ticked on rungate's
+trusted publisher on npmjs.com. When the record could not be written the job
+moves nothing and fails by name: then move the tag yourself
+(`npm dist-tag add rungate@<previous good> latest`, choosing a version no
+`refused-` tag marks). The old `NPM_DEPRECATE_TOKEN` repository secret is no
+longer read by any workflow and can be deleted.
