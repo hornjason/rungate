@@ -391,7 +391,7 @@ describe("#3512: the producer's scope agrees, and a command with $ renders verba
 
 });
 
-// #3583 (CRC-B8): step 7 treated a blocking thread and an advisory one the
+// #3583, toward CRC-B8 without claiming it: step 7 treated a blocking thread and an advisory one the
 // same, so every advisory finding bought a push and another ai-review round.
 describe("#3583: step 7 pushes for a blocking finding and only replies to an advisory one", () => {
   const step7 = (command: string) => structuralCut(command, "7. **Merge pinned:**", { endAnchor: "\n8. " }).replace(/\s+/g, " ");
