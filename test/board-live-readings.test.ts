@@ -350,6 +350,12 @@ describe("the project-state currency check is taken in this reading (ADR-042 Dec
     expect(o.status).toBe("short");
     expect(o.why).toContain("2026-12-03");
   });
+  test("the comparison case failing without a stale-date line (git unreadable, undated session) is UNMEASURED, never SHORT", () => {
+    for (const msg of ["error: git could not be read for the comparison, so it did not run", "error: windowStart: unparseable session day \"\""]) {
+      const o = classifyTake(CURRENCY_ID, currencyTake(take(1, "", `${msg}\n(fail) project-state currency > no PR has landed since the last recorded session\n`)));
+      expect(o.status, msg).toBe("unmeasured");
+    }
+  });
   test("a pass with no cases run (a renamed or filtered-out case) is UNMEASURED, never met", () => {
     expect(classifyTake(CURRENCY_ID, currencyTake(take(0, "", "0 pass\n"))).status).toBe("unmeasured");
     expect(classifyTake(CURRENCY_ID, currencyTake(take(0, "", "\n 1 pass\n 0 fail\n"))).status).toBe("unmeasured");

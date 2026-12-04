@@ -82,7 +82,9 @@ export function currencyTake(t: Take): Take {
   const unmeasured = (msg: string): Take => ({ status: 1, stdout: `UNMEASURED project-state currency: ${msg}\n`, stderr: "" });
   if (lines.some(l => /^\(fail\).*no PR has landed since the last recorded session/.test(l.trim()))) {
     const said = lines.map(l => l.trim()).find(l => /^error: .*newest session is dated/.test(l));
-    return short(said?.replace(/^error: /, "") ?? "the newest session is dated before PRs that landed on main");
+    // SHORT only when the comparison itself said the date is behind; any other failure of the case never read the date.
+    if (said) return short(said.replace(/^error: /, ""));
+    return unmeasured(`the comparison case failed without reporting a stale date, so it was not measured\n${refusalExcerpt(t.stdout, t.stderr)}`);
   }
   if (t.status !== 0) return unmeasured(`the currency test exited ${t.status} without failing the comparison\n${refusalExcerpt(t.stdout, t.stderr)}`);
   if (lines.some(l => /project-state currency: UNMEASURED/.test(l))) return unmeasured("the clone has no origin/main history to read");
