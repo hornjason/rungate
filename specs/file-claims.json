@@ -67,29 +67,14 @@
       "issue": 3574
     },
     {
-      "owner": "w/3643-rg-w310",
+      "owner": "w/3511-rg-w315",
       "paths": [
-        "hooks/lib/comment-template.ts",
-        "lib/conformity.ts",
-        "lib/derived-spec.ts",
-        "lib/issue-file-overlap.ts",
-        "lib/sc-claim-forms.ts",
-        "lib/spec-evidence.ts",
-        "lib/test-command-positions.ts",
-        "scripts/audit-specs.ts",
-        "test/board-conformance-job.test.ts",
-        "test/board-ready-fanout.test.ts",
-        "test/redos-slice-c.test.ts"
+        ".github/workflows/board-live-readings.yml",
+        "scripts/board-live-readings.ts",
+        "lib/board-live-readings.ts",
+        "test/board-live-readings.test.ts"
       ],
-      "issue": 3643
-    },
-    {
-      "owner": "w/3647-nuc-w3",
-      "paths": [
-        "REVIEW.md",
-        "test/review-md-stale-descriptive-line.test.ts"
-      ],
-      "issue": 3647
+      "issue": 3511
     }
   ]
 }
