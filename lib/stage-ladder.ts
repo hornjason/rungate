@@ -106,6 +106,163 @@ export function readsLiveBoard(verify: string): boolean {
   return /(?:\bbin\/rungate\.ts board-conformance\b|\bscripts\/board-conformance\.ts\b)(?!.*--list-readings)/.test(verify);
 }
 
+/**
+ * ADR-042 Decision 4 (#3664, SC-2839): which paths keep the live-board done
+ * items in a pull request's `test`. A pull request whose diff touches none of
+ * them is not what made the board short, and cannot clear it, so it does not
+ * run them; one that touches any of them, or whose diff cannot be read, does.
+ * The decision is made inside the run from the diff, never by a workflow
+ * `if:` (a skipped job reads as satisfied).
+ */
+/** Data the live readings take as input (the criteria in `specs/`, the ADRs, the deferral bank), beside the code that runs them. */
+export const BOARD_PIPELINE_PREFIXES: readonly string[] = ["lib/board-", "scripts/board-", ".github/workflows/board-", "specs/", "docs/adr/", ".claude/spec-deferral-ratchet.json"];
+/**
+ * Exact files: `lib/stage-ladder.ts`, which runs the plan, and the import
+ * closure of what the live commands execute: `bin/rungate.ts`, the script it
+ * runs (`scripts/board-conformance.ts`) and the producer that script SPAWNS
+ * (`scripts/board-snapshot.ts`), whose imports are most of this list. The
+ * `board-` files in `lib/` and `scripts/` are matched by prefix. A test
+ * walks that closure and refuses a file that is not here, so a new import
+ * cannot fall off the list.
+ */
+export const BOARD_PIPELINE_FILES: readonly string[] = [
+  "lib/stage-ladder.ts",
+  "bin/rungate.ts",
+  "lib/branch-cleanup.ts",
+  "lib/cli-commands.ts",
+  "lib/config-loader.ts",
+  "lib/config-readers.ts",
+  "lib/consumer-triage.ts",
+  "lib/content-hash.ts",
+  "lib/derived-spec.ts",
+  "lib/failure-intake.ts",
+  "lib/finding-arbiter.ts",
+  "lib/finding-jury.ts",
+  "lib/frontmatter.ts",
+  "lib/git-isolation.ts",
+  "lib/github.ts",
+  "lib/harness-identity.ts",
+  "lib/install-integrity.ts",
+  "lib/issue-decomposition.ts",
+  "lib/issue-file-overlap.ts",
+  "lib/issue-repair.ts",
+  "lib/issue-shape.ts",
+  "lib/js-top-level-code.ts",
+  "lib/live-issues.ts",
+  "lib/markdown-fence.ts",
+  "lib/milestone-title.ts",
+  "lib/package-boundaries.ts",
+  "lib/package-closure.ts",
+  "lib/package-dispatch.ts",
+  "lib/path-probe.ts",
+  "lib/rule-promotion.ts",
+  "lib/rungate-schema.ts",
+  "lib/sc-ids.ts",
+  "lib/scaffold/ai-review-step.ts",
+  "lib/spec-deps.ts",
+  "lib/spec-evidence.ts",
+  "lib/spec-placement.ts",
+  "lib/spec-source.ts",
+  "lib/strip-js-comments.ts",
+  "lib/ts-ast.ts",
+];
+/** The plan: the source of the live items' commands. It counts only when the diff changes one of them. */
+export const PLAN_FILE = "project-state.json";
+
+export function touchesBoardPipeline(path: string): boolean {
+  return BOARD_PIPELINE_FILES.includes(path) || BOARD_PIPELINE_PREFIXES.some((p) => path.startsWith(p));
+}
+
+/**
+ * Whether the live-board items' commands differ between two readings of the
+ * plan. A plan that cannot be parsed, or a base that could not be read, is a
+ * change: a gate that cannot tell does not skip.
+ */
+export function liveVerifyChanged(baseRaw: string | null, headRaw: string): boolean {
+  const live = (raw: string): Set<string> => {
+    const out = new Set<string>();
+    const doc = JSON.parse(raw) as { stages?: { items?: { id?: string; done?: boolean; verify?: string | null }[] }[] };
+    for (const st of doc.stages ?? []) {
+      for (const i of st.items ?? []) {
+        // `done` is part of the key: only done items run, so ticking one done changes what runs.
+        if (typeof i.verify === "string" && readsLiveBoard(i.verify)) out.add(`${i.id}\t${i.done === true}\t${i.verify}`);
+      }
+    }
+    return out;
+  };
+  if (baseRaw === null) return true;
+  try {
+    const a = live(baseRaw);
+    const b = live(headRaw);
+    return a.size !== b.size || [...a].some((x) => !b.has(x));
+  } catch {
+    return true;
+  }
+}
+
+export interface LiveBoardDecision {
+  /** Whether the live-board done items run in this `test`. */
+  run: boolean;
+  /** One line for the run's output: which diff it read, and why it did or did not run them. */
+  why: string;
+}
+
+/** What `git diff --name-only origin/main...HEAD` returned, and the plan comparison it needs. */
+export type DiffReading =
+  | { read: true; range: string; base: string; files: readonly string[]; planVerifyChanged: boolean }
+  | { read: false; why: string };
+
+export function liveBoardDecision(d: DiffReading): LiveBoardDecision {
+  if (!d.read) return { run: true, why: `live-board done items: RUN — the diff could not be read (${d.why}), and a gate that cannot tell does not skip` };
+  const hits = d.files.filter((f) => (f === PLAN_FILE ? d.planVerifyChanged : touchesBoardPipeline(f)));
+  const read = `diff read: ${d.range} at ${d.base.slice(0, 8)}, ${d.files.length} file(s)`;
+  if (hits.length > 0) {
+    return { run: true, why: `live-board done items: RUN — ${read}; touches the board pipeline: ${hits.slice(0, 5).join(", ")}${hits.length > 5 ? `, +${hits.length - 5} more` : ""}` };
+  }
+  return { run: false, why: `live-board done items: SKIPPED — ${read}; none is a board-pipeline path (ADR-042 Decision 4)` };
+}
+
+/** One git invocation's result, as the reader needs it: injected so a test can plant either side. */
+export type GitRun = (args: string[]) => { status: number | null; stdout: string };
+
+/**
+ * Read the pull request's diff against main and decide. Every way of not
+ * reading it is `read: false`, which {@link liveBoardDecision} runs: a
+ * non-zero git (a shallow clone has no merge base), a missing merge base, a
+ * plan that cannot be read at either end, and an EMPTY diff, which is what a
+ * push to main, a release run or a local run on main reads, not a pull
+ * request's. ADR-042 Decision 4 limits the skip to pull requests; the push and
+ * release skips are Decision 1's and another change's. Renames are listed as a
+ * delete and an add, so a board file moved away still counts. The plan is read
+ * from HEAD, the same commits the diff is, never from the working tree.
+ */
+export function readLiveBoardDiff(
+  git: GitRun,
+  range = "origin/main...HEAD",
+  event: string | undefined = process.env.GITHUB_EVENT_NAME,
+): DiffReading {
+  // A CI run that is not a pull request (a release tag cut from a release branch reads a
+  // non-empty diff with no board path) is not what Decision 4 lets skip: it runs the items.
+  if (event !== undefined && event !== "" && event !== "pull_request") {
+    return { read: false, why: `the run is a ${event} event, not a pull request` };
+  }
+  const names = git(["diff", "--name-only", "-z", "--no-renames", range]);
+  if (names.status !== 0) return { read: false, why: `git diff ${range} exited ${names.status}` };
+  const mb = git(["merge-base", "origin/main", "HEAD"]);
+  const base = mb.stdout.trim();
+  if (mb.status !== 0 || base === "") return { read: false, why: "no merge base with origin/main" };
+  const files = names.stdout.split("\0").filter((l) => l !== "");
+  if (files.length === 0) return { read: false, why: `${range} is empty, so it is not a pull request's diff` };
+  let planVerifyChanged = false;
+  if (files.includes(PLAN_FILE)) {
+    const head = git(["show", `HEAD:${PLAN_FILE}`]);
+    if (head.status !== 0) return { read: false, why: `${PLAN_FILE} could not be read at HEAD` };
+    const old = git(["show", `${base}:${PLAN_FILE}`]);
+    planVerifyChanged = liveVerifyChanged(old.status === 0 ? old.stdout : null, head.stdout);
+  }
+  return { read: true, range, base, files, planVerifyChanged };
+}
+
 /** How many times a still-short live reading is re-taken, each after {@link LIVE_BOARD_REREAD_WAIT_MS}. */
 export const LIVE_BOARD_REREADS = 4;
 /** What a re-read waits first, so the automation has time to act: 4 x 30s is two minutes in all. */

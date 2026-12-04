@@ -54,15 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3642-rg-w316",
-      "paths": [
-        "lib/scaffold/ai-review-step.ts",
-        "test/ai-review-confine.test.ts",
-        ".github/workflows/ai-review.yml"
-      ],
-      "issue": 3642
-    },
-    {
       "owner": "w/3574-rg-w283",
       "paths": [
         "lib/scaffold/ai-review-answered-workflow.ts",
@@ -76,13 +67,18 @@
       "issue": 3574
     },
     {
-      "owner": "w/3658-rg-w324",
+      "owner": "w/3664-rg-w320",
       "paths": [
-        "hooks/StaleTTLCleanup.hook.ts",
-        "lib/session-cleanup-guard.ts",
-        "test/stale-ttl-cleanup-hook.test.ts"
+        "lib/stage-ladder.ts",
+        "test/stage-ladder.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "test/ticked-sc-cover.test.ts",
+        "test/behavioral-sc-ratchet.test.ts",
+        "test/sc-binding-split.test.ts",
+        "test/live-board-diff-decision.test.ts",
+        "test/behavioral-unmeasured-census.test.ts"
       ],
-      "issue": 3658
+      "issue": 3664
     }
   ]
 }
