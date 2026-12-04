@@ -1791,6 +1791,18 @@ export function reviewThreadPlan(
     if (!offDiff && spelt !== null) {
       const path = diffSpelling.get(spelt.toLowerCase()) ?? spelt;
       requests.push({ path, line, body: threadBody(finding, keyFor?.(finding)) });
+      // #3586: a merge never hides a defect from the gate: each absorbed finding on a
+      // different located line keeps its own thread.
+      const own = findingCitedLine(finding);
+      const seen = new Set<number>(own === null ? [] : [own]);
+      for (const loc of mergedLocations(finding)) {
+        if (seen.has(loc.line)) continue;
+        seen.add(loc.line);
+        const sub: Record<string, unknown> = { ...finding, [f.summary]: loc.summary, [f.line]: loc.line };
+        delete sub[MERGED_WORDINGS_KEY];
+        delete sub[MERGED_LOCATIONS_KEY];
+        requests.push({ path, line: loc.line, body: threadBody(sub, keyFor?.(sub)) });
+      }
       continue;
     }
 
@@ -2398,6 +2410,8 @@ export const RUNS_RAISED_KEY = "runs_raised";
 export const RUNS_TOTAL_KEY = "runs_total";
 /** The wordings a near-duplicate merge absorbed (#3586), shown on the finding's thread. */
 export const MERGED_WORDINGS_KEY = "merged_wordings";
+/** Located lines of the findings a near-duplicate merge absorbed, each with its own wording (#3586): one thread per distinct line. */
+export const MERGED_LOCATIONS_KEY = "merged_locations";
 
 /**
  * The counts of a finding only ONE of several runs raised, or `null`. The only
@@ -4007,4 +4021,17 @@ export function main(
 
 if (import.meta.main) {
   process.exit(main(process.argv.slice(2)));
+}
+
+/** The absorbed findings' own located lines and wordings, read defensively from a merged finding (#3586). */
+export function mergedLocations(finding: Record<string, unknown>): { line: number; summary: string }[] {
+  const raw = finding[MERGED_LOCATIONS_KEY];
+  if (!Array.isArray(raw)) return [];
+  const out: { line: number; summary: string }[] = [];
+  for (const x of raw) {
+    if (x === null || typeof x !== "object") continue;
+    const { line, summary } = x as Record<string, unknown>;
+    if (typeof line === "number" && Number.isInteger(line) && line > 1 && typeof summary === "string") out.push({ line, summary });
+  }
+  return out;
 }

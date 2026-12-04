@@ -34,7 +34,7 @@ import {
   unreasonedResolutions,
 } from "../lib/ai-review-threads";
 import type { AiReviewFindingsReading, AiReviewThreadRequest } from "../lib/scaffold/ai-review-findings";
-import { readAiReviewFindings, threadBody } from "../lib/scaffold/ai-review-findings";
+import { readAiReviewFindings, reviewThreadRequests, threadBody } from "../lib/scaffold/ai-review-findings";
 import { mergeDrafts } from "../lib/ai-review-drafts";
 import { REPLY_CONVENTION, replyDisposition } from "../lib/finding-reply-disposition";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
@@ -1427,5 +1427,28 @@ describe("#3137: every finding thread ends by saying how to reply", () => {
     await postReviewThreads(reading(two), async req => (sent.push(req), { ok: true }));
     for (const s of sent) expect(s.body.length).toBeLessThanOrEqual(THREAD_BODY_BUDGET);
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe("#3586: a near-duplicate merge keeps one located thread per distinct line", () => {
+  const a = { severity: "high", file: "lib/a.ts", line: 100, summary: "The board lookup reads only the repo given, so a card from another repository takes the files of a same-numbered issue", failure_scenario: "x" };
+  const b = { ...a, line: 104, severity: "medium", summary: "The board lookup reads only the repo given, so another repository's card is matched to the wrong same-numbered issue" };
+  const d = (fs: unknown[]) => JSON.stringify({ verdict: "BLOCK", findings: fs, review_summary: "r" });
+
+  test("the absorbed finding's line is posted as its own thread, with its own wording", () => {
+    const m = mergeDrafts([{ path: "d1", text: d([a]) }, { path: "d2", text: d([b]) }]);
+    expect(m.near).toBe(1);
+    const merged = m.payload!.findings as Record<string, unknown>[];
+    expect(merged.length).toBe(1);
+    const req = reviewThreadRequests(reading(merged));
+    expect(req.map(r => r.line)).toEqual([100, 104]);
+    expect(req[1].body).toContain("matched to the wrong same-numbered issue");
+    expect(req[1].body).not.toContain("Merged as the same defect");
+  });
+
+  test("an absorbed finding on the same line adds no second thread", () => {
+    const m = mergeDrafts([{ path: "d1", text: d([a]) }, { path: "d2", text: d([{ ...b, line: 100 }]) }]);
+    const req = reviewThreadRequests(reading(m.payload!.findings as unknown[]));
+    expect(req.map(r => r.line)).toEqual([100]);
   });
 });

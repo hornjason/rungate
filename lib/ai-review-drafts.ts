@@ -71,6 +71,7 @@
  */
 
 import {
+  MERGED_LOCATIONS_KEY,
   MERGED_WORDINGS_KEY,
   RUNS_RAISED_KEY,
   RUNS_TOTAL_KEY,
@@ -121,7 +122,7 @@ export interface DraftInput {
 
 // The two counts the merge stamps live beside the adjudicator that reads them (#3586).
 export { RUNS_RAISED_KEY, RUNS_TOTAL_KEY };
-export { MERGED_WORDINGS_KEY };
+export { MERGED_WORDINGS_KEY, MERGED_LOCATIONS_KEY };
 
 /** Lines this close, in one file, may be one defect. Measured on PR3466 R2: 552/553 and 606/611. */
 export const NEAR_LINE_WINDOW = 10;
@@ -259,6 +260,7 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
     key: string;
     runs: Set<number>;
     absorbed: string[];
+    absorbedAt: { line: number; summary: string }[];
   }
   const slots: Slot[] = [];
   const kept: unknown[] = [];
@@ -280,7 +282,7 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
         slots.find(sl => sl.key === key && !sl.runs.has(run)) ??
         slots.find(sl => !sl.runs.has(run) && nearDuplicate(kept[sl.at] as Record<string, unknown>, record));
       if (slot === undefined) {
-        slots.push({ at: kept.length, key, runs: new Set([run]), absorbed: [] });
+        slots.push({ at: kept.length, key, runs: new Set([run]), absorbed: [], absorbedAt: [] });
         kept.push(finding);
         continue;
       }
@@ -293,6 +295,8 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
       if (!exact) {
         const loser = stricter ? held : record;
         slot.absorbed.push(String(loser[AI_REVIEW_FINDING_FIELDS.summary] ?? ""));
+        const ll = locatedLine(loser[AI_REVIEW_FINDING_FIELDS.line]);
+        if (ll !== null) slot.absorbedAt.push({ line: ll, summary: String(loser[AI_REVIEW_FINDING_FIELDS.summary] ?? "") });
       }
       if (stricter) kept[slot.at] = finding;
     }
@@ -304,14 +308,19 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
   // round (which may establish a block, never a pass) carries none.
   const everyRunParsed = objs.length === inputs.length;
   for (const sl of slots) {
-    const { [RUNS_RAISED_KEY]: _raised, [RUNS_TOTAL_KEY]: _total, [MERGED_WORDINGS_KEY]: _words, ...own } = kept[sl.at] as Record<string, unknown>;
+    const { [RUNS_RAISED_KEY]: _raised, [RUNS_TOTAL_KEY]: _total, [MERGED_WORDINGS_KEY]: _words, [MERGED_LOCATIONS_KEY]: _locs, ...own } = kept[sl.at] as Record<string, unknown>;
     if (inputs.length <= 1) {
-      kept[sl.at] = _raised === undefined && _total === undefined && _words === undefined ? kept[sl.at] : own;
+      kept[sl.at] = _raised === undefined && _total === undefined && _words === undefined && _locs === undefined ? kept[sl.at] : own;
       continue;
     }
     const stamped: Record<string, unknown> = { ...own, [RUNS_RAISED_KEY]: sl.runs.size };
     if (everyRunParsed) stamped[RUNS_TOTAL_KEY] = inputs.length;
     if (sl.absorbed.length > 0) stamped[MERGED_WORDINGS_KEY] = sl.absorbed;
+    // Each absorbed finding on a line other than the kept one keeps its own thread (#3586).
+    const keptLine = locatedLine(own[AI_REVIEW_FINDING_FIELDS.line]);
+    const seenLines = new Set<number>(keptLine === null ? [] : [keptLine]);
+    const locs = sl.absorbedAt.filter(a => !seenLines.has(a.line) && seenLines.add(a.line));
+    if (locs.length > 0) stamped[MERGED_LOCATIONS_KEY] = locs;
     kept[sl.at] = stamped;
   }
 
