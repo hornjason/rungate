@@ -409,10 +409,12 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     const shell = (contentsStep().split(/\n {8}run: \|\n/)[1] ?? "").replace(/^\s*#.*$/gm, "");
     const stale = shell.slice(shell.indexOf("distribution currency: STALE"));
     const lines = stale.split("\n").map((l) => l.trim()).filter(Boolean);
-    // After the STALE test: raise mismatch, then the tag write, then `recorded` — no read in between.
+    // After the STALE test: raise mismatch, then the (retried) tag write, then `recorded` only when it landed — no read in between.
     expect(lines[1]).toBe('echo "mismatch=true" >> "$GITHUB_OUTPUT"');
-    expect(lines[2], "the record is the first fallible command after the reading").toMatch(/^npm dist-tag add "rungate@\$\{VERSION\}" "refused-\$\(printf '%s' "\$VERSION" \| tr \. -\)"$/);
-    expect(lines[3]).toBe('echo "recorded=true" >> "$GITHUB_OUTPUT"');
+    expect(lines[2], "no read between the reading and the write").toBe("wrote=false");
+    expect(lines[3]).toBe("for try in 1 2 3; do");
+    expect(lines[4], "the record is the first fallible command after the reading").toMatch(/^if npm dist-tag add "rungate@\$\{VERSION\}" "refused-\$\(printf '%s' "\$VERSION" \| tr \. -\)"; then wrote=true; break; fi$/);
+    expect(stale).toContain('if [ "$wrote" = "true" ]; then echo "recorded=true" >> "$GITHUB_OUTPUT"; fi');
     const rollback = jobText(yml, "rollback").replace(/^\s*#.*$/gm, "");
     expect(rollback, "the rollback job must only READ the record").not.toMatch(/dist-tag add "rungate@\$\{VERSION\}"/);
     expect(rollback).not.toContain("refused-$(");
@@ -450,6 +452,8 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     expect(bad.status).toBe(1);
     expect(bad.output).toContain("mismatch=true");
     expect(bad.output).not.toContain("recorded=true");
+    // A transient error is retried: the write is tried three times before it gives up.
+    expect(bad.log.trim().split("\n")).toHaveLength(3);
   }, 60_000);
 
   test("the rollback job: own job, only on a mismatch, OIDC only (no secret), no repository code, moves latest and nothing else", () => {
@@ -555,10 +559,16 @@ esac
     expect(newer.latest).toBe("0.9.0");
   }, 60_000);
 
+  test("a backport that read STALE rolls latest to the newest good release, not to the one just under the backport", () => {
+    const r = runRollback({ recorded: "true", version: "0.8.50", latest: "0.8.50", versions: VERSIONS, tags: { latest: "0.8.50", "refused-0-8-50": "0.8.50" } });
+    expect(r.status, r.out).toBe(0);
+    expect(r.latest).toBe("0.8.54");
+  }, 60_000);
+
   test("no unrefused stable version below is a refusal, not a silent pass", () => {
     const r = runRollback({ recorded: "true", latest: "0.8.54", versions: ["0.8.54"], tags: { "refused-0-8-54": "0.8.54" } });
     expect(r.status).toBe(1);
-    expect(r.out).toContain("no stable, unrefused version below");
+    expect(r.out).toContain("no stable, unrefused version other than");
     expect(r.latest).toBe("0.8.54");
   }, 60_000);
 

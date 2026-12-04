@@ -360,8 +360,15 @@ jobs:
             # unset, and the rollback job then moves nothing.
             if grep -qx 'distribution currency: STALE' "$RUNNER_TEMP/contents.log"; then
               echo "mismatch=true" >> "$GITHUB_OUTPUT"
-              npm dist-tag add "rungate@${VERSION}" "refused-$(printf '%s' "$VERSION" | tr . -)"
-              echo "recorded=true" >> "$GITHUB_OUTPUT"
+              # Three tries: a transient registry error must not leave this version
+              # unrecorded, because the next STALE release's rollback would choose it.
+              wrote=false
+              for try in 1 2 3; do
+                if npm dist-tag add "rungate@${VERSION}" "refused-$(printf '%s' "$VERSION" | tr . -)"; then wrote=true; break; fi
+                echo "refusal record write $try of 3 failed" >&2
+                sleep 5
+              done
+              if [ "$wrote" = "true" ]; then echo "recorded=true" >> "$GITHUB_OUTPUT"; fi
               exit 1
             fi
             echo "attempt $attempt of 20 refused; waiting for the registry" >&2
@@ -432,8 +439,11 @@ jobs:
             echo "::notice::latest is ${LATEST}, newer than the mismatched ${VERSION}: nothing to roll back"
             exit 0
           fi
-          # Every version a STALE reading refused carries `refused-<x-y-z>`, written by
-          # the release job before any step here: this job never lands `latest` on one.
+          # A version a STALE reading refused carries `refused-<x-y-z>`, written by the release
+          # job before any step here (a failed write fails that job red, by name): this job
+          # never lands `latest` on a tagged one. The target is the highest stable unrefused
+          # version other than this one, so a backport cut late rolls forward to the newest
+          # good release, not to the one just under the backport.
           TAGS="$(npm view rungate dist-tags --json --prefer-online)"
           PREVIOUS="$(npm view rungate versions --json --prefer-online | VERSION="$VERSION" TAGS="$TAGS" node -e '
             const v = process.env.VERSION;
@@ -443,8 +453,8 @@ jobs:
             const refused = (s) => Object.prototype.hasOwnProperty.call(tags, "refused-" + s.replace(/\./g, "-"));
             let all = JSON.parse(require("fs").readFileSync(0, "utf8"));
             if (!Array.isArray(all)) all = [all];
-            const lower = all.filter((s) => /^[0-9]+\.[0-9]+\.[0-9]+$/.test(s) && cmp(s, v) < 0 && !refused(s)).sort(cmp);
-            if (lower.length === 0) { console.error("no stable, unrefused version below " + v); process.exit(1); }
+            const lower = all.filter((s) => /^[0-9]+\.[0-9]+\.[0-9]+$/.test(s) && s !== v && !refused(s)).sort(cmp);
+            if (lower.length === 0) { console.error("no stable, unrefused version other than " + v); process.exit(1); }
             console.log(lower[lower.length - 1]);
           ')"
           echo "rolling latest back from ${LATEST} to ${PREVIOUS}; ${VERSION} stays installable by exact version"
