@@ -67,6 +67,7 @@ const UNPINNED = "UNPINNED";
 // #3114 added rungate-upgrade.yml, which runs the published scaffold on a pull request that changes the pin (only where package.json pins rungate).
 const GENERATED = [
   "adr-accepted.yml",
+  "ai-review-answered.yml",
   "ai-review-unmeasured.yml",
   "ai-review.yml",
   "board-flow.yml",

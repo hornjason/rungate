@@ -1,0 +1,505 @@
+/**
+ * The last round's finding threads are held to an answer by a commit status
+ * (ADR-045 row 1, #3574).
+ *
+ * `findingsUnanswered` and `populationOwed` refuse the NEXT round while a
+ * finding thread has no reply from a person, so they never run after the last
+ * one. A thread resolved with no reply passes GitHub's own merge rule, which
+ * asks for resolved and not for answered. The status `ai-review-answered`
+ * reads the same two readers on every review and every reply, so the last
+ * round is held too.
+ *
+ * Four groups, each about a different way this can read green while holding
+ * nothing:
+ *
+ *  - `answeredStatus`, the decision, over planted threads and head facts. Each
+ *    refusal has a control beside it that differs only in the thing the
+ *    refusal reads, so a decision that returned `success` for everything would
+ *    fail the refusal and one that refused everything would fail the control.
+ *  - the generated workflow's text: who triggers it, what it may write, and
+ *    that it runs no pull-request code.
+ *  - the script end to end, through a stub `gh` on PATH that records the one
+ *    call that writes: the status it sets is what a pull request shows.
+ *  - the scaffold: the file is written, owned, and the command is registered.
+ *
+ * This change adds a status and does not tick the criterion: the finding that
+ * never became a thread is still held to nothing (ADR-045 decision 9).
+ */
+
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  AI_REVIEW_ANSWERED_CONTEXT,
+  AI_REVIEW_ANSWERED_DESCRIPTION_MAX,
+  AI_REVIEW_THREAD_POPULATION_MARKER,
+  answeredStatus,
+  type AnsweredHeadFacts,
+  type AnsweredThread,
+} from "../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_THREAD_KEY_MARKER, AI_REVIEW_THREAD_UNKEYED_MARKER } from "../lib/scaffold/ai-review-step";
+import {
+  AI_REVIEW_ANSWERED_COMMAND,
+  AI_REVIEW_ANSWERED_JOB,
+  AI_REVIEW_ANSWERED_WORKFLOW_FILE,
+  buildAiReviewAnsweredWorkflow,
+} from "../lib/scaffold/ai-review-answered-workflow";
+import { OWNED_FILES } from "../lib/scaffold/owned-files";
+import { CLI_COMMANDS } from "../lib/cli-commands";
+
+const ROOT = join(import.meta.dir, "..");
+const HEAD = "a".repeat(40);
+const OLD = "b".repeat(40);
+
+function finding(title: string, opts: { commit?: string; replies?: AnsweredThread["replies"]; classOf?: number } = {}): AnsweredThread {
+  const marker = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(title).toString("base64")} -->`;
+  const cls = opts.classOf === undefined ? "" : `\n<!-- ${AI_REVIEW_THREAD_POPULATION_MARKER} ${opts.classOf} -->`;
+  return {
+    body: `**blocking** — ${title}\n\n${marker}${cls}`,
+    replies: opts.replies ?? [],
+    commitOid: opts.commit ?? HEAD,
+  };
+}
+
+const person = (body: string) => ({ body, bot: false });
+const bot = (body: string) => ({ body, bot: true });
+
+/** A head the review covered: one finished run, a measured round, nothing odd. */
+const COVERED: AnsweredHeadFacts = { completedConclusions: ["success"], roundMeasured: true };
+
+describe("ai-review-answered: the decision", () => {
+  test("a final-round finding thread with no reply from a person is failure", () => {
+    const d = answeredStatus({ trigger: "review", threads: [finding("Missing null check")], head: COVERED, headSha: HEAD });
+    expect(d.write).toBe(true);
+    if (!d.write) return;
+    expect(d.state).toBe("failure");
+    expect(d.description).toContain("Missing null check");
+  });
+
+  test("control: the same thread answered by a person is success", () => {
+    const d = answeredStatus({
+      trigger: "review",
+      threads: [finding("Missing null check", { replies: [person("fixed in 1234abc")] })],
+      head: COVERED,
+      headSha: HEAD,
+    });
+    expect(d).toEqual({ write: true, state: "success", description: expect.any(String) });
+  });
+
+  test("a bot's reply answers nothing", () => {
+    const d = answeredStatus({
+      trigger: "review",
+      threads: [finding("Missing null check", { replies: [bot("thanks")] })],
+      head: COVERED,
+      headSha: HEAD,
+    });
+    expect(d.write && d.state).toBe("failure");
+  });
+
+  test("a class thread whose reply states no population is failure; stating it is success", () => {
+    const owed = answeredStatus({
+      trigger: "review",
+      threads: [finding("Same bug in every handler", { classOf: 4, replies: [person("fixed the one line")] })],
+      head: COVERED,
+      headSha: HEAD,
+    });
+    expect(owed.write && owed.state).toBe("failure");
+
+    const stated = answeredStatus({
+      trigger: "review",
+      threads: [
+        finding("Same bug in every handler", {
+          classOf: 4,
+          replies: [person("population: 4 sites, 4 defective — search: grep -rn handle( src")],
+        }),
+      ],
+      head: COVERED,
+      headSha: HEAD,
+    });
+    expect(stated.write && stated.state).toBe("success");
+  });
+
+  test("a thread from an earlier round, answered by nobody, is held too", () => {
+    const d = answeredStatus({
+      trigger: "review",
+      threads: [finding("Round one finding", { commit: OLD }), finding("Round two finding", { replies: [person("ok")] })],
+      head: COVERED,
+      headSha: HEAD,
+    });
+    expect(d.write && d.state).toBe("failure");
+  });
+
+  test("a thread list that could not be read is error, never success", () => {
+    const d = answeredStatus({ trigger: "review", threads: null, threadsReason: "GraphQL answered 502", head: COVERED, headSha: HEAD });
+    expect(d.write && d.state).toBe("error");
+    expect(d.write && d.description).toContain("502");
+  });
+
+  test("a thread whose replies were not carried is error, and a named unanswered thread still wins as failure", () => {
+    const unread: AnsweredThread = { ...finding("Unread"), replies: undefined };
+    expect(answeredStatus({ trigger: "review", threads: [unread], head: COVERED, headSha: HEAD })).toMatchObject({
+      write: true,
+      state: "error",
+    });
+    expect(
+      answeredStatus({ trigger: "review", threads: [unread, finding("Silent")], head: COVERED, headSha: HEAD }),
+    ).toMatchObject({ write: true, state: "failure" });
+  });
+
+  test("a person's own review comment, with no marker, is not held", () => {
+    const own: AnsweredThread = { body: "nit: rename this", replies: [], commitOid: HEAD };
+    const d = answeredStatus({ trigger: "review", threads: [own], head: COVERED, headSha: HEAD });
+    expect(d.write && d.state).toBe("success");
+  });
+
+  test("a description never passes GitHub's 140-character cap", () => {
+    const long = "x".repeat(400);
+    const threads = [finding(long), finding(long + "2")];
+    const d = answeredStatus({ trigger: "review", threads, head: COVERED, headSha: HEAD });
+    expect(d.write && d.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+    const e = answeredStatus({ trigger: "review", threads: null, threadsReason: long, head: COVERED, headSha: HEAD });
+    expect(e.write && e.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+  });
+});
+
+describe("ai-review-answered: whether the review covered the head", () => {
+  const answered = [finding("Done", { replies: [person("fixed")] })];
+
+  test("a reply on a head whose review has not finished writes nothing", () => {
+    const d = answeredStatus({ trigger: "reply", threads: answered, head: { completedConclusions: [], roundMeasured: false }, headSha: HEAD });
+    expect(d.write).toBe(false);
+  });
+
+  test("but an unanswered thread is failure at once, review finished or not", () => {
+    const d = answeredStatus({
+      trigger: "reply",
+      threads: [finding("Open")],
+      head: { completedConclusions: [], roundMeasured: false },
+      headSha: HEAD,
+    });
+    expect(d.write && d.state).toBe("failure");
+  });
+
+  test("a success run that reviewed nothing (no measured round) is error naming it", () => {
+    const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: ["success"], roundMeasured: false }, headSha: HEAD });
+    expect(d.write && d.state).toBe("error");
+    expect(d.write && d.description).toContain("no review ran");
+  });
+
+  test("a failed run that posted nothing on this head is error naming the conclusion", () => {
+    const older = [finding("Done", { commit: OLD, replies: [person("fixed")] })];
+    const d = answeredStatus({ trigger: "review", threads: older, head: { completedConclusions: ["failure"], roundMeasured: false }, headSha: HEAD });
+    expect(d.write && d.state).toBe("error");
+    expect(d.write && d.description).toContain("failure");
+  });
+
+  test("a failed run is never success, even with an answered thread posted on this head", () => {
+    const d = answeredStatus({
+      trigger: "review",
+      threads: [finding("Blocking", { replies: [person("fixed")] })],
+      head: { completedConclusions: ["failure"], roundMeasured: false },
+      headSha: HEAD,
+    });
+    expect(d.write && d.state).toBe("error");
+  });
+
+  test("a thread from an older head does not show a failed run covered this one", () => {
+    const d = answeredStatus({
+      trigger: "review",
+      threads: [finding("Old", { commit: OLD, replies: [person("fixed")] })],
+      head: { completedConclusions: ["failure"], roundMeasured: false },
+      headSha: HEAD,
+    });
+    expect(d.write && d.state).toBe("error");
+  });
+
+  test("a cancelled sibling cannot overwrite the success another run on the head earned", () => {
+    const d = answeredStatus({
+      trigger: "review",
+      threads: answered,
+      head: { completedConclusions: ["cancelled", "success"], roundMeasured: true },
+      headSha: HEAD,
+    });
+    expect(d.write && d.state).toBe("success");
+  });
+
+  test("every conclusion that is not success leaves the head uncovered", () => {
+    for (const c of ["cancelled", "timed_out", "startup_failure", "skipped", "neutral", "action_required", "stale", "surprise"]) {
+      const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: [c], roundMeasured: true }, headSha: HEAD });
+      expect(d.write && d.state).toBe("error");
+      expect(d.write && d.description).toContain(c);
+    }
+  });
+
+  test("a review-trigger run with no AI Review run on the head at all is error", () => {
+    const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: [], roundMeasured: false }, headSha: HEAD });
+    expect(d.write && d.state).toBe("error");
+  });
+});
+
+describe("ai-review-answered: the generated workflow", () => {
+  const yml = buildAiReviewAnsweredWorkflow({
+    runsOn: '"ubuntu-latest"',
+    setupBun: "oven-sh/setup-bun@abc",
+    setupBunWith: "          bun-version: 1.3.0",
+    setupBunEnv: "",
+    version: "9.9.9",
+  });
+  // Structural assertions read the YAML without its comments, which say what
+  // the file does not do and so name the very triggers it must not have.
+  const code = yml.split("\n").filter(l => !/^\s*#/.test(l)).join("\n");
+
+  test("it triggers on a reply and on a finished AI Review, and on nothing with no pull request", () => {
+    expect(yml).toContain("pull_request_review_comment:");
+    expect(yml).toContain("types: [created, edited, deleted]");
+    expect(yml).toContain('workflows: ["AI Review"]');
+    expect(yml).toContain("types: [completed]");
+    expect(code).not.toContain("merge_group");
+    expect(code).not.toMatch(/^\s+push:/m);
+  });
+
+  test("it may read pull requests and runs and write statuses, and nothing else", () => {
+    const perms = /^permissions:\n((?:  .+\n)+)/m.exec(code)![1]!;
+    const keys = perms.split("\n").filter(l => /^  \S/.test(l)).map(l => l.trim().replace(/\s+#.*$/, ""));
+    expect(keys.sort()).toEqual(["actions: read", "pull-requests: read", "statuses: write"]);
+  });
+
+  test("it checks out nothing and runs no pull-request code", () => {
+    expect(code).not.toContain("actions/checkout");
+    expect(code).not.toContain("pull_request_target");
+  });
+
+  test("it serialises per pull request without cancelling a run", () => {
+    expect(yml).toContain("concurrency:");
+    expect(yml).toContain("cancel-in-progress: false");
+  });
+
+  test("it runs the registered command at the generating version, and the job and file are named", () => {
+    expect(yml).toContain(`bunx rungate@9.9.9 ${AI_REVIEW_ANSWERED_COMMAND}`);
+    expect(CLI_COMMANDS[AI_REVIEW_ANSWERED_COMMAND]?.script).toBe("scripts/ai-review-answered.ts");
+    expect(yml).toContain(`${AI_REVIEW_ANSWERED_JOB}:`);
+    expect(AI_REVIEW_ANSWERED_WORKFLOW_FILE).toBe("ai-review-answered.yml");
+  });
+
+  test("a comment body is never interpolated into the shell", () => {
+    expect(yml).not.toContain("comment.body");
+    expect(yml).not.toContain("github.event.comment");
+  });
+
+  test("the committed copy in this repository is the generated workflow (the scaffold conformity suite holds the bytes)", () => {
+    const committed = readFileSync(join(ROOT, ".github/workflows", AI_REVIEW_ANSWERED_WORKFLOW_FILE), "utf8");
+    expect(committed).toContain(`bunx rungate@`);
+    expect(committed).toContain(`name: AI Review Answered`);
+  });
+});
+
+/**
+ * A stub `gh` that serves fixtures and records the write. It is a bash
+ * script on PATH, so the script under test calls it exactly as it calls the
+ * real one, and what is asserted is the status that would reach GitHub.
+ */
+function runScript(opts: {
+  threads: unknown;
+  runs: unknown;
+  comments: unknown;
+  trigger: "reply" | "review";
+  graphqlFails?: boolean;
+  runsFail?: boolean;
+  postFails?: boolean;
+  noPr?: boolean;
+}): { code: number | null; status: Record<string, string> | null; out: string } {
+  const dir = mkdtempSync(join(tmpdir(), "ai-review-answered-"));
+  try {
+    writeFileSync(join(dir, "threads.json"), JSON.stringify(opts.threads));
+    writeFileSync(join(dir, "runs.json"), JSON.stringify(opts.runs));
+    writeFileSync(join(dir, "comments.json"), JSON.stringify(opts.comments));
+    const stub = `#!/bin/bash
+D="${dir}"
+case "$*" in
+  *graphql*) ${opts.graphqlFails ? 'echo "boom" >&2; exit 1' : 'cat "$D/threads.json"'} ;;
+  *actions/workflows/ai-review.yml/runs*) ${opts.runsFail ? 'echo boom >&2; exit 1' : 'cat "$D/runs.json"'} ;;
+  *issues/*/comments*) cat "$D/comments.json" ;;
+  *statuses/*) ${opts.postFails ? 'echo denied >&2; exit 1' : 'printf \'%s\\n\' "$@" >> "$D/status.log"'} ;;
+  *) echo "unexpected gh call: $*" >&2; exit 9 ;;
+esac
+`;
+    writeFileSync(join(dir, "gh"), stub);
+    chmodSync(join(dir, "gh"), 0o755);
+    const args = ["scripts/ai-review-answered.ts", "--repo", "o/r", "--sha", HEAD, "--trigger", opts.trigger];
+    if (!opts.noPr) args.push("--pr", "7");
+    const r = spawnSync("bun", args, {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+    });
+    let status: Record<string, string> | null = null;
+    try {
+      const lines = readFileSync(join(dir, "status.log"), "utf8").trim().split("\n");
+      status = {};
+      for (const l of lines) {
+        const m = /^(state|context|description)=(.*)$/.exec(l);
+        if (m) status[m[1]!] = m[2]!;
+      }
+    } catch {
+      status = null;
+    }
+    return { code: r.status, status, out: `${r.stdout}${r.stderr}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const graphqlThreads = (threads: AnsweredThread[]) => ({
+  data: {
+    repository: {
+      pullRequest: {
+        reviewThreads: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: threads.map(t => ({
+            id: "T",
+            isResolved: true,
+            comments: {
+              nodes: [
+                { body: t.body, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: t.commitOid } },
+                ...(t.replies ?? []).map(r => ({
+                  body: r.body,
+                  author: { __typename: r.bot ? "Bot" : "User", login: "x" },
+                  originalCommit: { oid: t.commitOid },
+                })),
+              ],
+            },
+          })),
+        },
+      },
+    },
+  },
+});
+
+const LEDGER = (sha: string) => ({
+  id: 1,
+  body:
+    "<!-- rungate:ai-review-ledger:v1 -->\n```json\n" +
+    JSON.stringify({ rounds: [{ round: 1, sha, findings: [], verdict: "pass" }] }) +
+    "\n```",
+  user: { login: "github-actions[bot]", type: "Bot" },
+});
+
+describe("ai-review-answered: the script sets the status", () => {
+  const ranOk = { workflow_runs: [{ name: "AI Review", status: "completed", conclusion: "success" }] };
+
+  test("a final-round finding resolved with no reply sets failure on the head", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Resolved silently")]),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+    });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.status).toMatchObject({ state: "failure", context: AI_REVIEW_ANSWERED_CONTEXT });
+    expect(r.status!.description).toContain("Resolved silently");
+    expect(r.code).toBe(0);
+  });
+
+  test("control: a reply from a person flips the same pull request to success", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Resolved silently", { replies: [person("fixed in abc1234")] })]),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "reply",
+    });
+    expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+  });
+
+  test("an unreadable thread list sets error, and exits 0 because the status carries the reading", () => {
+    const r = runScript({ threads: {}, runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", graphqlFails: true });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.code).toBe(0);
+  });
+
+  test("a ledger with no round for this head leaves it uncovered even on a success run", () => {
+    const r = runScript({
+      threads: graphqlThreads([]),
+      runs: ranOk,
+      comments: [[LEDGER(OLD)]],
+      trigger: "review",
+    });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("no review ran");
+  });
+
+  test("a reply on a head whose review has not finished sets nothing", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered", { replies: [person("ok")] })]),
+      runs: { workflow_runs: [{ name: "AI Review", status: "in_progress", conclusion: null }] },
+      comments: [[LEDGER(OLD)]],
+      trigger: "reply",
+    });
+    expect(r.status).toBeNull();
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("writes nothing");
+  });
+
+  test("an unreadable run list sets error on a reply too, and does not leave the head silently pending", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered", { replies: [person("ok")] })]),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "reply",
+      runsFail: true,
+    });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("not read");
+  });
+
+  test("a null reply node is an unread reply, so the thread is error and never answered", () => {
+    const g: any = graphqlThreads([finding("Answered", { replies: [person("ok")] })]);
+    g.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes.push(null);
+    const r = runScript({ threads: g, runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review" });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("not read");
+  });
+
+  test("a keyless finding thread posted by the review reads as unanswered, not invisible", () => {
+    const g: any = graphqlThreads([finding("Keyless")]);
+    g.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0].body = `**high** — no file, no summary key\n\n<!-- ${AI_REVIEW_THREAD_UNKEYED_MARKER} -->`;
+    const r = runScript({ threads: g, runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review" });
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a keyless thread by someone other than the review is not a finding", () => {
+    const g: any = graphqlThreads([finding("Keyless")]);
+    const c = g.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0];
+    c.body = "a person's own thread";
+    c.author = { __typename: "User", login: "someone" };
+    const r = runScript({ threads: g, runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review" });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("a status that cannot be written exits non-zero, so the job is red", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Open")]),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+      postFails: true,
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("could not set the status");
+  });
+
+  test("an event with no pull request sets nothing, and says so", () => {
+    const r = runScript({ threads: graphqlThreads([]), runs: ranOk, comments: [[]], trigger: "review", noPr: true });
+    expect(r.status).toBeNull();
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("no pull request");
+  });
+});
+
+describe("ai-review-answered: the scaffold owns it", () => {
+  test("the file is an owned file", () => {
+    expect(OWNED_FILES.some(f => f.path === `.github/workflows/${AI_REVIEW_ANSWERED_WORKFLOW_FILE}`)).toBe(true);
+  });
+});

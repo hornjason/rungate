@@ -13,7 +13,7 @@
     ],
     "worktrees": ["claim-files", "verify-merge-ref", "pr-wait"],
     "review": [
-      "ai-review-findings", "ai-review-threads", "ai-review-merge-drafts",
+      "ai-review-findings", "ai-review-threads", "ai-review-merge-drafts", "ai-review-answered",
       "record-ai-review-unmeasured", "read-review-execution", "arbitrate-finding"
     ],
     "board": [

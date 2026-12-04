@@ -63,6 +63,19 @@
         "test/harness-version.test.ts"
       ],
       "issue": 3591
+    },
+    {
+      "owner": "w/3574-rg-w283",
+      "paths": [
+        "lib/scaffold/ai-review-answered-workflow.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        ".github/workflows/ai-review-answered.yml",
+        "test/ai-review-answered.test.ts"
+      ],
+      "issue": 3574
     }
   ]
 }
