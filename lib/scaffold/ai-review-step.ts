@@ -5414,6 +5414,19 @@ export const AI_REVIEW_OPTIONAL_FINDING_FIELDS: readonly string[] = [
 export const AI_REVIEW_THREAD_KEY_MARKER = "rungate:ai-review-finding-key:v1";
 
 /**
+ * #3648 (CRC-B8): what a finding thread carries when its finding has no key to
+ * carry — `carryKey` returns null for a finding with neither file nor summary.
+ * It holds no payload, so `threadKeyFrom` still reads such a thread as unkeyed
+ * and it can never suppress anything; its only reader is `findingsUnanswered`,
+ * which holds the thread to a reply from a person exactly as it holds a keyed
+ * one. Written only when the caller TRIED to key the finding and got nothing,
+ * never when no keying function was supplied, so "this round recorded no key"
+ * and "this round could not key it" stay different bytes. Declared beside the
+ * key marker for the same reason: this module has no relative imports.
+ */
+export const AI_REVIEW_THREAD_UNKEYED_MARKER = "rungate:ai-review-finding-unkeyed:v1";
+
+/**
  * The key the verifier group's ballot hangs its per-finding votes off
  * (CRC-B4, #1476).
  *

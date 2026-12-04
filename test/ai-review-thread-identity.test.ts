@@ -33,6 +33,9 @@
  * TI-5 goes red if the writer and the reader stop agreeing on the marker.
  * TI-6 goes red if a caller that supplies no key still gets a marker, which
  * would make "no key recorded" and "key recorded" the same bytes.
+ * TI-7 goes red if a finding the caller tried and failed to key carries
+ * neither a key nor the unkeyed marker (#3648), which is how it escaped
+ * `findingsUnanswered`.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
@@ -44,7 +47,7 @@ import {
   threadKeyFrom,
   type AiReviewFindingsReading,
 } from "../lib/scaffold/ai-review-findings.ts";
-import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step.ts";
+import { AI_REVIEW_THREAD_KEY_MARKER, AI_REVIEW_THREAD_UNKEYED_MARKER } from "../lib/scaffold/ai-review-step.ts";
 import { carryKey } from "../lib/ai-review-rounds.ts";
 import { postReviewThreads } from "../lib/ai-review-threads.ts";
 
@@ -160,6 +163,7 @@ describe("a posted thread carries the key it was raised under", () => {
     const without = reviewThreadRequests(reading([FINDING]));
     expect(without).toHaveLength(1);
     expect(without[0]!.body).not.toContain(AI_REVIEW_THREAD_KEY_MARKER);
+    expect(without[0]!.body, "no key function is not the same as one that returned null").not.toContain(AI_REVIEW_THREAD_UNKEYED_MARKER);
     expect(threadKeyFrom(without[0]!.body)).toBeNull();
 
     const with_ = reviewThreadRequests(reading([FINDING]), f => carryKey(f, "some line text"));
@@ -172,10 +176,12 @@ describe("a posted thread carries the key it was raised under", () => {
     expect(with_[0]!.body.startsWith(without[0]!.body)).toBe(true);
   });
 
-  test("TI-7: an unkeyable finding posts a thread with no marker rather than no thread", () => {
+  test("TI-7: an unkeyable finding posts a thread with the unkeyed marker, not a key and not no thread", () => {
     // `carryKey` returns null for a finding with neither file nor summary.
     // The thread must still be posted — the direction of error is toward
-    // reporting — and it must be honestly markerless.
+    // reporting — and it carries what an unkeyable finding carries instead
+    // of a key (#3648): the unkeyed marker, with no payload, so it can never
+    // suppress a finding yet `findingsUnanswered` can still hold it to a reply.
     const bare = { severity: "Nit", file: "lib/widget.ts", line: 3 };
     const out = reviewThreadRequests(reading([bare]), f => carryKey(f, undefined));
     expect(out, "a finding that cannot be keyed is still a finding").toHaveLength(1);
@@ -184,7 +190,9 @@ describe("a posted thread carries the key it was raised under", () => {
     const unkeyable = { severity: "Nit", file: "lib/widget.ts", line: 3 };
     const out2 = reviewThreadRequests(reading([unkeyable]), () => null);
     expect(out2).toHaveLength(1);
-    expect(threadKeyFrom(out2[0]!.body), "null from keyFor means no marker").toBeNull();
+    expect(threadKeyFrom(out2[0]!.body), "null from keyFor means no key").toBeNull();
+    expect(out2[0]!.body, "null from keyFor means the unkeyed marker").toContain(AI_REVIEW_THREAD_UNKEYED_MARKER);
+    expect(out[0]!.body, "a keyed thread does not carry it").not.toContain(AI_REVIEW_THREAD_UNKEYED_MARKER);
   });
 });
 
