@@ -672,8 +672,12 @@ describe("the run proof recorder (ADR-046)", () => {
     });
     expect(r.exitCode).toBe(1);
     expect(r.stderr.toString()).not.toContain("gh pr list");
-    expect(r.stderr.toString()).toContain("not recorded: the window starts");
-    expect(r.stderr.toString()).toContain("before the check reached CI");
+    expect(r.stderr.toString()).toContain("not recorded: ");
+    // While a release awaits its start (RUN_PROOF_WINDOW_START null) the refusal is the "not in CI yet" one, which is
+    // also before any fetch; once the start is set it is the window-before-start one. Either way nothing is recorded.
+    expect(r.stderr.toString()).toContain(
+      RUN_PROOF_WINDOW_START === null ? "the check is not in CI yet" : "before the check reached CI",
+    );
   });
 
   test("--record beside --from is refused: a saved page is not a reading that can be taken again", () => {

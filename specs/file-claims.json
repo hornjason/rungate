@@ -78,7 +78,24 @@
     {
       "owner": "w/3672-rg-w323",
       "paths": [
-        ".github/workflows/adr-accepted.yml .github/workflows/ai-review-answered.yml .github/workflows/ai-review-unmeasured.yml .github/workflows/ai-review.yml .github/workflows/board-flow.yml .github/workflows/board-intake.yml .github/workflows/board-ready.yml .github/workflows/ci-reading.yml .github/workflows/closing-references.yml .github/workflows/consumer-intake.yml .github/workflows/criterion-label.yml .github/workflows/gates.yml .github/workflows/intake.yml .github/workflows/specs-placed.yml SUCCESS.md lib/pre-pr-evidence-reading.ts package.json test/pre-pr-evidence-reading.test.ts "
+        "package.json",
+        "SUCCESS.md",
+        "lib/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts",
+        ".github/workflows/adr-accepted.yml",
+        ".github/workflows/ai-review-answered.yml",
+        ".github/workflows/ai-review-unmeasured.yml",
+        ".github/workflows/ai-review.yml",
+        ".github/workflows/board-flow.yml",
+        ".github/workflows/board-intake.yml",
+        ".github/workflows/board-ready.yml",
+        ".github/workflows/ci-reading.yml",
+        ".github/workflows/closing-references.yml",
+        ".github/workflows/consumer-intake.yml",
+        ".github/workflows/criterion-label.yml",
+        ".github/workflows/gates.yml",
+        ".github/workflows/intake.yml",
+        ".github/workflows/specs-placed.yml"
       ],
       "issue": 3672
     }
