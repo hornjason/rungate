@@ -414,6 +414,14 @@ describe("#3583: step 7 pushes for a blocking finding and only replies to an adv
     }
   });
 
+  test("step 8's held-by-review remedy pushes only for a blocking thread (#3583 review)", () => {
+    const installed = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8");
+    const s8 = structuralCut(installed, "8. **Wait for it:**", { endAnchor: "\n9. " }).replace(/\s+/g, " ");
+    expect(s8).toMatch(/open and blocking, push the fix/);
+    expect(s8).toMatch(/advisory, reply and resolve it without a push/);
+    expect(s8).not.toMatch(/if one is open, push the fix/);
+  });
+
   test("this repository's installed copy carries the same step 7", () => {
     const installed = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8");
     expect(step7(installed)).toMatch(/advisory finding[^.]*reply/i);

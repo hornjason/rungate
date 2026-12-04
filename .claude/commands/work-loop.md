@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 3cba3a6224b42dfb
+generated-sha: b1aedd1879315875
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -57,12 +57,12 @@ remote.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
-   A finding is blocking when the ai-review check fails on it (its adjudicator exits non-zero), and advisory
-   when the check passes. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
+   A finding is blocking when the ai-review check fails on it, and advisory when the check passes or its
+   `ai-review findings scope:` line reads `allowed to block: 0`. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
    finding: reply, then resolve the thread, and never push only for it, because every push starts another
    ai-review round. Every reply starts with one word, **Fixed** (only when the fix rode on a push made for a
-   blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; or it names the follow-up
-   recorded in the PR body under `## Follow-ups`.
+   blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; a reply that defers the
+   finding starts with **Unimportant** and names its line under `## Follow-ups` in the PR body, which you add.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `bun bin/rungate.ts pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, push,
@@ -72,8 +72,8 @@ remote.
    still waits; read the line's reason for which hold it is. `changes
    requested by <who>`: a reviewer clears it, no push does: say so and stop.
    `REST cannot say why`: look at the pull request's threads yourself: if one
-   is open, push the fix, arm again from step 7, then reply and resolve; if
-   none is, a missing approval or another rule holds it, which no push
+   is open and blocking, push the fix, arm again from step 7, then reply and resolve; if it is
+   advisory, reply and resolve it without a push; if none is, a missing approval or another rule holds it, which no push
    fixes: say so and stop). Go on only on `STATE merged`.
 9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR> --after-merge`.
    Only when it passes, remove the worktree with `git worktree remove ../<worktree>`.
