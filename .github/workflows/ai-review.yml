@@ -1,4 +1,4 @@
-# generated-sha: ab40e9112e5eb66d
+# generated-sha: 904f47f360cafc39
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1522,10 +1522,10 @@ jobs:
               sub(/\/\*\*$/, "", base)
               if (base !~ /^[A-Za-z0-9._\/@=+-]+$/) { print "!" rule; next }
               print rule
-            }' "$tracked_list" | sort -u)
+            }' "$tracked_list" | sort -u) || unconfined "the refusal list could not be built."
           rm -f "$scope_list" "$tracked_list"
-          unsafe=$(printf '%s\n' "$rules" | grep -c '^!')
-          deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | sed 's|.*|Read(./&)|' | paste -sd, -)
+          unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
+          deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | sed 's|.*|Read(./&)|' | paste -sd, -) || true
           deny="Grep,Glob,Read(./.git/**),$deny"
           deny="${deny%,}"
           if [ "${#deny}" -gt 100000 ]; then
@@ -2134,7 +2134,7 @@ jobs:
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allowed_bots: "renovate[bot]"
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-creds-relocate.outputs.denyread }}${{ steps.ai-review-confine.outputs.deny }}
+          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: ${{ steps.ai-review-prompt.outputs.prompt }}
       - name: Keep run 1's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-1
@@ -2511,7 +2511,7 @@ jobs:
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allowed_bots: "renovate[bot]"
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-creds-relocate.outputs.denyread }}${{ steps.ai-review-confine.outputs.deny }}
+          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: ${{ steps.ai-review-prompt.outputs.prompt }}
       - name: Keep run 2's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-2
@@ -2888,7 +2888,7 @@ jobs:
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allowed_bots: "renovate[bot]"
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-creds-relocate.outputs.denyread }}${{ steps.ai-review-confine.outputs.deny }}
+          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: ${{ steps.ai-review-prompt.outputs.prompt }}
       - name: Keep run 3's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-3
@@ -3734,7 +3734,7 @@ jobs:
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allowed_bots: "renovate[bot]"
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-creds-relocate.outputs.denyread }}${{ steps.ai-review-confine.outputs.deny }}
+          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: ${{ steps.ai-review-retry-decide.outputs.prompt }}
       - name: Keep run 4's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-4

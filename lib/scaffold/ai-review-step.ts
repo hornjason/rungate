@@ -3826,11 +3826,13 @@ export function aiReviewClaudeArgs(vertex: VertexCiDecision, depth: ReviewDepthD
     // says, and the leading comma lives inside the step output so that an
     // unresolved expression appends nothing rather than a trailing comma.
     `--disallowedTools ${AI_REVIEW_DISALLOWED_TOOLS},${AI_REVIEW_WORKSPACE_WRITE_DENY}` +
+    // CRC-N2 (#3642): empty on every round but a `diff` one; see `buildConfineScript`.
+    // BEFORE the credential expression: that one must stay the last thing in the
+    // args (AC-3d, #893), so nothing trails it.
+    `\${{ steps.${AI_REVIEW_CONFINE_STEP_ID}.outputs.${AI_REVIEW_CONFINE_DENY_OUTPUT} }}` +
     (vertex.config === null
       ? ""
-      : `\${{ steps.${AI_REVIEW_CREDS_RELOCATE_STEP_ID}.outputs.${AI_REVIEW_CREDS_DENY_OUTPUT} }}`) +
-    // CRC-N2 (#3642): empty on every round but a `diff` one; see `buildConfineScript`.
-    `\${{ steps.${AI_REVIEW_CONFINE_STEP_ID}.outputs.${AI_REVIEW_CONFINE_DENY_OUTPUT} }}`
+      : `\${{ steps.${AI_REVIEW_CREDS_RELOCATE_STEP_ID}.outputs.${AI_REVIEW_CREDS_DENY_OUTPUT} }}`)
   );
 }
 
@@ -13083,10 +13085,10 @@ rules=$(awk -v scope="$scope_list" '
     sub(/\/\*\*$/, "", base)
     if (base !~ /^[A-Za-z0-9._\/@=+-]+$/) { print "!" rule; next }
     print rule
-  }' "$tracked_list" | sort -u)
+  }' "$tracked_list" | sort -u) || unconfined "the refusal list could not be built."
 rm -f "$scope_list" "$tracked_list"
-unsafe=$(printf '%s\n' "$rules" | grep -c '^!')
-deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | sed 's|.*|Read(./&)|' | paste -sd, -)
+unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
+deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | sed 's|.*|Read(./&)|' | paste -sd, -) || true
 deny="Grep,Glob,Read(./.git/**),$deny"
 deny="$${'{'}deny%,}"
 if [ "$${'{'}#deny}" -gt ${AI_REVIEW_CONFINE_MAX_CHARS} ]; then

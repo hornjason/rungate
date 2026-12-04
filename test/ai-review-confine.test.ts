@@ -27,7 +27,7 @@ import {
 const NO_VERTEX = { config: null } as never;
 
 function sh(cwd: string, cmd: string): void {
-  const r = Bun.spawnSync(["bash", "-c", cmd], { cwd });
+  const r = Bun.spawnSync(["bash", "-e", "-c", cmd], { cwd });
   if (r.exitCode !== 0) throw new Error(`${cmd}: ${r.stderr.toString()}`);
 }
 
@@ -70,7 +70,9 @@ function runConfine(opts: {
       writeFileSync(cf, opts.changed.join("\n") + (opts.changed.length ? "\n" : ""));
       env[AI_REVIEW_CHANGED_FILES_PATH_VAR] = cf;
     }
-    const r = Bun.spawnSync(["bash", "-c", opts.script ?? buildConfineScript()], { cwd: repo, env });
+    // GitHub runs every step as `bash -e {0}`: drive the same shell, so a pipeline
+    // that exits 1 on an empty match (grep) aborts here as it would there.
+    const r = Bun.spawnSync(["bash", "-e", "-c", opts.script ?? buildConfineScript()], { cwd: repo, env });
     const o = readFileSync(out, "utf8");
     const m = o.match(new RegExp(`^${AI_REVIEW_CONFINE_DENY_OUTPUT}=(.*)$`, "m"));
     return {
@@ -122,6 +124,12 @@ describe("CRC-N2 confine step: a diff round's reads", () => {
     const r = runConfine({ scope: "diff", changed: ["a.ts"], carried: ["  - [round 2] (no file):? [low] — x"] });
     expect(r.code).toBe(0);
     expect(rules(r.deny)).toContain("Grep");
+  });
+
+  test("every tracked file in scope: only Grep, Glob and .git are refused, and the step does not abort under bash -e", () => {
+    const r = runConfine({ scope: "diff", changed: ["a.ts", "b.ts"], files: ["a.ts", "b.ts"] });
+    expect(r.code).toBe(0);
+    expect(r.deny).toBe(",Grep,Glob,Read(./.git/**)");
   });
 
   test("a full round writes no refusal (negative control)", () => {
