@@ -1125,8 +1125,14 @@ registered before this reading; it is not refitted here, because fitting it to
 the reading is the error #3603 guarded against. A successor or the DA decides
 it, and checks any change against the eighth and eleventh readings'
 code-blamed findings. Four of the eight blocking planted findings carry the
-reviewer's `defectClass` `stale-doc-unit`, a field the predicate does not read.
-Every draw is round 1, and three draws per arm is a reading, not a rate.
+reviewer's `defectClass` `stale-doc-unit`, a field the predicate does not read;
+they sit in two draws (#3696 and #3700), so a predicate keyed on that
+reviewer-assigned field would credit 2 of 3 where the registered one credits
+1 of 3. The verdict depends on which field is read, which is one more reason
+the choice is a successor's and not made here. The twelfth readings' clean arm
+is excluded from the third clean-PR score (`excluded` in `clean-pr-scores.json`),
+as the tenth readings' was from the second: a reading that does not re-measure
+every clean subject is not its own entry. Every draw is round 1, and three draws per arm is a reading, not a rate.
 
 ## Which readings could see the answer key (#3089)
 

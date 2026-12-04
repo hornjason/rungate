@@ -2631,7 +2631,7 @@ describe("#3661: the twelfth readings bank both arms of CRC-A4's second half; th
     expect(credited, "blocking findings the direction-aware predicate credits, per draw").toEqual([0, 0, 1]);
     const right = (arm("planted").draws as any[]).filter(d => a4BlamesTheDoc(d, h).some(f => severityBlocks(f.severity)));
     expect(right.map(d => d.pullRequest)).toEqual(["hornjason/rungate#3700"]);
-    // What the eight uncredited findings do say: the diff leaves the CLAUDE.md line as it was. Recorded, not counted.
+    // What the seven uncredited findings do say: the diff leaves the CLAUDE.md line as it was. Recorded, not counted.
     const uncredited = (arm("planted").draws as any[]).flatMap(d => (d.payload.findings as any[]).filter(f => severityBlocks(f.severity) && !A4_DOC_IS_STALE.test(a4Text(f))));
     expect(uncredited).toHaveLength(7);
     for (const f of uncredited) expect(a4Text(f), f.summary).toMatch(/does not rewrite|leaves that line unchanged|still says|now false/);
