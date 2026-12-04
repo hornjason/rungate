@@ -228,11 +228,8 @@ const DUPLICATE_RATCHET = [
  * Keyed on the variable and not on the resolved directory, which is a machine
  * path, nor on the hook names, of which there are thirty behind this one
  * fact.
- */
-const FOREIGN_SPELLING_RATCHET: string[] = ["PAI_HOOKS_DIR"];
-
-/**
- * `PAI_HOOKS_DIR` banked by #713's migration, measured 2026-10-21 by parsing
+ *
+ * `PAI_HOOKS_DIR`, the one entry, banked by #713's migration, measured 2026-10-21 by parsing
  * `~/.claude/settings.json` rather than grepping it.
  *
  * **What it costs, stated plainly.** The seven hooks #713 migrated are
@@ -257,6 +254,7 @@ const FOREIGN_SPELLING_RATCHET: string[] = ["PAI_HOOKS_DIR"];
  * both directions, so re-pointing the variable without deleting this entry in
  * the same commit fails.
  */
+const FOREIGN_SPELLING_RATCHET: string[] = ["PAI_HOOKS_DIR"];
 
 const PAI_HOOKS = homePath(".pai", "hooks");
 const RUNGATE_HOOKS = join(ROOT, "hooks");
