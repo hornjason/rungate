@@ -322,8 +322,8 @@ export type ScopeReadsReading = {
   namesOnly: number;
   unresolved: number;
   /** Reading calls the runtime refused (#3673): attempted, never performed,
-   * so sorted nowhere else. */
-  denied: number;
+   * so sorted nowhere else. null when no transcript was read at all. */
+  denied: number | null;
   /** Why the reading is UNMEASURED; empty otherwise. */
   reasons: ScopeReadsUnmeasuredReason[];
 };
@@ -395,7 +395,7 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     outsideCheckout: 0,
     namesOnly: 0,
     unresolved: 0,
-    denied: 0,
+    denied: null,
     reasons: [reason],
   });
   if (input.executionFileRaw === null) return empty("EXECUTION_FILE_ABSENT");
@@ -529,7 +529,7 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
 export function scopeReadsReport(r: ScopeReadsReading): string {
   const counts =
     `in scope: ${r.inScope.length} file(s); outside the scope: ${r.outsideScope.length}; ` +
-    `job inputs: ${r.outsideCheckout}; names only: ${r.namesOnly}; unresolved: ${r.unresolved}; refused: ${r.denied}`;
+    `job inputs: ${r.outsideCheckout}; names only: ${r.namesOnly}; unresolved: ${r.unresolved}; refused: ${r.denied ?? "UNMEASURED"}`;
   const lines = [`scope reads: ${r.outcome} — ${counts}`];
   if (r.inScope.length > 0) lines.push(`  in scope: ${r.inScope.join(", ")}`);
   for (const o of r.outsideScope) lines.push(`  outside the scope: ${o.tool} ${o.path}`);

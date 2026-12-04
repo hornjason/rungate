@@ -8,7 +8,7 @@
  * Broken to prove each can fail: setting DRILL_REFUSED_EXIT to 0 makes the
  * "latest tag" and "unreadable marker" cases stop refusing (the mutant row
  * below); dropping `--tag drill` from the drill branch of the Publish step, or
- * adding any `--tag` to its real-release branch, fails the Publish cases; and
+ * making its real-release branch name `drill` fails the Publish cases; and
  * pointing the alteration at a file outside the pack fails the README case.
  * Each of those cases runs the step's own shell, not a search of its text.
  */
@@ -137,7 +137,7 @@ describe("release.yml wires the drill in the only safe order", () => {
     const steps = Object.values(doc.jobs).flatMap((j) => j.steps ?? []);
     const alter = steps.find((s) => s.name === "Drill — make the published tarball differ from the record");
     expect(alter?.run).toContain(">> README.md");
-    expect(steps.find((s) => s.name === "Publish")?.run).toContain("--tag drill");
+    expect(steps.find((s) => s.name === "Publish")?.run).toContain("DIST_TAG=drill");
   });
 
   test("no run script holds an Actions expression opener GitHub cannot parse, comments included (run 47352541633: 'Line: 289, Col: 14: An expression was expected')", () => {
@@ -200,6 +200,8 @@ describe("release.yml wires the drill in the only safe order", () => {
     try {
       mkdirSync(join(dir, "bin"));
       writeFileSync(join(dir, "bin", "npm"), '#!/bin/bash\necho "$@" >> "$FAKE_NPM_LOG"\n', { mode: 0o755 });
+      // A fake bun answers the guard's `--phase dist-tag` as ADR-036 does for a final release.
+      writeFileSync(join(dir, "bin", "bun"), '#!/bin/bash\n[ "$*" = "scripts/release-guard.ts --phase dist-tag" ] && echo latest\n', { mode: 0o755 });
       const log = join(dir, "npm.log");
       const env: Record<string, string> = {
         PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
@@ -214,10 +216,10 @@ describe("release.yml wires the drill in the only safe order", () => {
     }
   }
 
-  test("a real release publishes with no --tag at all, so a prerelease or a backport never takes `latest`", () => {
+  test("a real release publishes under the tag the guard names (ADR-036), never `drill`", () => {
     const r = publish("false");
     expect(r.code).toBe(0);
-    expect(r.log).toBe("publish --access public\n");
+    expect(r.log).toBe("publish --access public --tag latest\n");
   });
 
   test("a drill publishes under `drill`, and a Publish step the drill step never decided for publishes nothing", () => {

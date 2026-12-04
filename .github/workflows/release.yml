@@ -176,7 +176,7 @@ jobs:
         run: |
           set -uo pipefail
           status=0
-          npm install -g 'agnix@0.59.0' '@reporails/cli@0.6.9' || status=$?
+          npm install -g 'agnix@0.59.0' '@reporails/cli@0.6.10' || status=$?
           if [ "$status" -ne 0 ]; then
             echo "::warning title=Global tools UNMEASURED::npm install -g exited $status, so the tools pinned by ci.globalTools are absent from this runner and the compliance checks that shell out to them will report it."
           fi
@@ -226,7 +226,10 @@ jobs:
 
       # The published artifact is the thing claim 5 is about, so it is tested
       # before it ships and not only on main.
+      # #3672: `shell:` writes bun's report to a file and prints it afterwards;
+      # bun 1.3.14 drops a pipe-bound report's tail (oven-sh/bun#41782).
       - run: bun test
+        shell: bash scripts/suite-shell.sh {0}
         env:
           # ADR-042 Decision 1 (#3666): this run is a push of the tag, and the
           # suite does not execute the live-board DONE items on a push
@@ -308,18 +311,19 @@ jobs:
         id: publish
         run: |
           set -euo pipefail
-          # A real release is published exactly as before, with no `--tag`, so npm
-          # keeps choosing the tag itself (a prerelease or a backport never takes
-          # `latest`). Only the drill names a tag, and it is `drill`. A value that is
-          # neither `true` nor `false` (the drill step did not run) is refused.
+          # ADR-036 (#3592): a prerelease publishes to `next`, a final to `latest`. The guard
+          # decides (lib/release-preflight.ts distTagFor); npm 11 refuses a prerelease with no --tag.
+          # Only the drill overrides it, and then the tag is `drill`, never `latest`. A value
+          # that is neither `true` nor `false` (the drill step did not run) is refused.
           if [ "$DRILL_RUN" = "true" ]; then
-            npm publish --access public --tag drill 2>&1 | tee "$RUNNER_TEMP/publish.log"
+            DIST_TAG=drill
           elif [ "$DRILL_RUN" = "false" ]; then
-            npm publish --access public 2>&1 | tee "$RUNNER_TEMP/publish.log"
+            DIST_TAG="$(bun scripts/release-guard.ts --phase dist-tag)"
           else
             echo "::error::the drill step did not decide (DRILL_RUN='${DRILL_RUN:-}'), so nothing was published" >&2
             exit 1
           fi
+          npm publish --access public --tag "$DIST_TAG" 2>&1 | tee "$RUNNER_TEMP/publish.log"
 
       # The half that cannot be satisfied by doing nothing.
       #
@@ -434,7 +438,11 @@ jobs:
   # The release job FAILS on a mismatch, so `always()` is what lets this run.
   rollback:
     needs: release
-    if: ${{ always() && needs.release.outputs.mismatch == 'true' }}
+    # ADR-036 (#3592): a prerelease publishes to `next` and never moves `latest`, so there is
+    # nothing here to move back; the release job still fails and the Contents step has already
+    # written the `refused-` record on the version. `next` is left on the refused candidate
+    # until the next candidate ships (a follow-up on the PR).
+    if: ${{ always() && needs.release.outputs.mismatch == 'true' && !contains(needs.release.outputs.version, '-') }}
     runs-on: "ubuntu-24.04"
     permissions:
       contents: read
