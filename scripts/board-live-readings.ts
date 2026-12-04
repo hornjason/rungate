@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveGitHubToken } from "../lib/github";
 import {
   LIVE_READING_LABEL,
   LIVE_READING_TITLE,
@@ -34,12 +35,12 @@ const COMMAND_BUDGET_MS = 120_000;
 function exec(verify: string): Take {
   const r = spawnSync("bash", ["-c", verify], { encoding: "utf-8", timeout: COMMAND_BUDGET_MS, maxBuffer: 16 * 1024 * 1024 });
   // The output goes onto an issue body, which Actions does not mask: scrub every credential first.
-  const secrets = [process.env.RUNGATE_BOARD_TOKEN, process.env.GITHUB_TOKEN, process.env.GH_TOKEN];
+  const secrets = [process.env.RUNGATE_BOARD_TOKEN, resolveGitHubToken(), resolveGitHubToken({ ...process.env, GITHUB_TOKEN: "" })];
   return { status: r.status, stdout: redact(r.stdout ?? "", secrets), stderr: redact(r.stderr ?? "", secrets) };
 }
 
 /** The tracker's own credential: the built-in token, given to `gh` only, never to a reading's command. */
-const ghEnv = () => ({ ...process.env, GH_TOKEN: process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN });
+const ghEnv = () => ({ ...process.env, GH_TOKEN: resolveGitHubToken() });
 
 function gh(args: string[]): string {
   const r = spawnSync("gh", args, { encoding: "utf-8", env: ghEnv() });

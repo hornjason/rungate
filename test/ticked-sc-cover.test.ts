@@ -379,6 +379,9 @@ const BARE_SYNC_BANKED: readonly string[] = [
   // A claim or a conformity pass that may say less than the criterion asks.
   "GATE-CONTRACTS-SPEC.md::SC-2770",
   "HARNESS-STANDARD.md::SC-2767",
+  // Claimed by test/board-live-readings.test.ts, but the workflow has produced no
+  // reading on main yet (#3511 row 2), so the box stays open until it has.
+  "SPEC-TO-BOARD-PIPELINE-SPEC.md::SC-2840",
   // The conformity engine passes it although #1256 unticked it: the fields it
   // names appear in no file but a ratchet's own JSON. No test title to reword.
   "bootstrap-data-flow/success-criteria.md::SC-237",
