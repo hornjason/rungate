@@ -1292,7 +1292,7 @@ describe("#3588: readPullRequests reads open plus recently closed pages over RES
     });
   });
 
-  test("a PR the narrow read misses can only KEEP a worktree: its branch reads NO_PR, never ABANDONED", () => {
+  test("a PR the narrow read misses never removes a worktree through the merge reading: its branch reads NO_PR, never ABANDONED", () => {
     // The merged PR for feature/old was updated before `sinceMs`, so the read
     // above never returned it; only an unrelated open PR came back.
     withGh([["state=open", [`[1,"${NEW}"]`, '[9,"feature/other","ooo","open",null]']], ["state=closed", [`[0,null]`]]], (_l, read) => {
