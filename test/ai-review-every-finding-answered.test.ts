@@ -11,6 +11,14 @@
  * nothing, that reads a posted thread as answered, or that ignores a person's
  * reply fails one of the three.
  *
+ * What this does NOT cover, and why CRC-B8 stays unticked: the round helper below
+ * passes no conversation poster and no pending-review clear, so a finding that
+ * GitHub refuses at file level on a one-file pull request (posted on the
+ * conversation) and a pending-review lock the clear cannot free
+ * (`BLOCKED_BY_PENDING_REVIEW`, exit 0) are not driven here. In both the finding
+ * is in no thread and `ai-review-answered` does not hold it. This file proves
+ * the thread path, not the criterion.
+ *
  * Scope, decided by Jason on 2026-12-04 (#3573): a pull request from a fork is
  * outside CRC-B8. Its read-only token cannot post a thread, and neither
  * consumer of this scaffold takes fork pull requests. The last test pins that
