@@ -63,6 +63,13 @@
         "test/ai-review-workflow-size.test.ts"
       ],
       "issue": 3585
+    },
+    {
+      "owner": "w/3636-rg-w308",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3636
     }
   ]
 }
