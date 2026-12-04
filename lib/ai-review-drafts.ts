@@ -31,17 +31,15 @@
  *
  * ## Near-duplicates: `nearDuplicate`, the third decider (#3586)
  *
- * PR3466's round 2 posted one defect four times because the three runs
- * anchored it on lines 552 and 553 and worded it differently, and
- * `findingIdentity` keeps those apart on purpose. `nearDuplicate` is the one
- * answer to "the same defect, worded or anchored differently": the same file,
- * lines within `NEAR_LINE_WINDOW` of each other (an unlocated finding — no
- * line, or line 1 — matches any line), and enough shared words in the
- * summaries. It is tried only after the exact identity, only ACROSS runs
- * (a run's own list is never collapsed), and each earlier finding absorbs at
- * most one finding per run. A merged finding keeps the strictest copy and
- * names the wordings it absorbed in `merged_wordings`, so a wrong merge is
- * readable rather than a silent drop.
+ * PR3466's round 2 posted one defect twice because two runs anchored it on
+ * lines 552 and 553, and `findingIdentity` keeps those apart on purpose.
+ * `nearDuplicate` is the one answer to "the same defect, anchored a line off":
+ * the same file, the same wording, both lines located and one apart. A
+ * reworded finding is never merged (the Decisions ruling on #3586). It is
+ * tried only after the exact identity, only ACROSS runs (a run's own list is
+ * never collapsed), and each earlier finding absorbs at most one finding per
+ * run. A merged finding keeps the strictest copy and records the copy it
+ * absorbed in `merged_wordings` and `merged_locations`, so a merge is readable.
  *
  * ## The union is of occurrences, and nothing within one run is merged
  *
@@ -132,64 +130,27 @@ export interface DraftInput {
 export { RUNS_RAISED_KEY, RUNS_TOTAL_KEY };
 export { MERGED_WORDINGS_KEY, MERGED_LOCATIONS_KEY };
 
-/** Lines this close, in one file, may be one defect. Measured on PR3466 R2: 552/553 and 606/611. */
-export const NEAR_LINE_WINDOW = 10;
-/** Of the shorter summary's words, the share the other must contain. */
-export const NEAR_CONTAINMENT = 0.33;
-/** Shared words over all words. Together with the above: PR3466 R2's two true pairs score 0.50/0.25 and 0.50/0.33, its 19 other pairs at most 0.22/0.12. */
-export const NEAR_JACCARD = 0.17;
-
-const STOP_WORDS = new Set(
-  ("the and for with from that this these those are was were been its not but then than which when where while into onto over under only " +
-    "any all each every both either also still does did has have had will would can could may might must should one two more most less " +
-    "other such same own via per").split(" "),
-);
-
-/** The words of a summary that carry meaning: lower-cased, 3+ characters, no stop words. */
-function summaryWords(summary: unknown): Set<string> {
-  const words = String(summary ?? "")
-    .toLowerCase()
-    .match(/[a-z0-9_.-]+/g);
-  const out = new Set<string>();
-  for (const w of words ?? []) {
-    const t = w.replace(/^[.-]+|[.-]+$/g, "");
-    if (t.length >= 3 && !STOP_WORDS.has(t)) out.add(t);
-  }
-  return out;
-}
-
 function locatedLine(v: unknown): number | null {
   return typeof v === "number" && Number.isInteger(v) && v > 1 ? v : null;
 }
 
 /**
- * Whether two findings are plausibly one defect worded or anchored
- * differently. The only place this is decided. The file must match exactly
- * (as `findingIdentity` reads it); two located lines must be within
- * `NEAR_LINE_WINDOW`; the summaries must share words by both measures.
+ * Whether two findings are one defect anchored a line apart. The only place
+ * this is decided. The file must match exactly (as `findingIdentity` reads
+ * it); the wording must be identical once the line is ignored; and both lines
+ * must be located and one apart, as PR3466 round 2 had at 552 and 553.
+ * Identical wording on lines further apart is two instances, and merging them
+ * dropped the second (PR #2656 round 3). A reworded finding is never merged
+ * here: a word-overlap rule decides identity on text similarity, and the
+ * Decisions ruling on #3586 dropped it.
  */
 export function nearDuplicate(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const f = AI_REVIEW_FINDING_FIELDS;
   if (String(a[f.file] ?? "").trim() !== String(b[f.file] ?? "").trim()) return false;
-  // Identical wording on different lines is two instances of one defect, and
-  // merging them dropped the second (PR #2656 round 3), so it stays two
-  // findings unless both lines are located and one apart: the same defect
-  // anchored a line off, as PR3466 round 2 did at 552 and 553.
-  const sameWording = findingIdentity({ ...a, [f.line]: null }) === findingIdentity({ ...b, [f.line]: null });
-  if (sameWording) {
-    const x = locatedLine(a[f.line]);
-    const y = locatedLine(b[f.line]);
-    return x !== null && y !== null && Math.abs(x - y) <= 1;
-  }
-  const la = locatedLine(a[f.line]);
-  const lb = locatedLine(b[f.line]);
-  if (la !== null && lb !== null && Math.abs(la - lb) > NEAR_LINE_WINDOW) return false;
-  const wa = summaryWords(a[f.summary]);
-  const wb = summaryWords(b[f.summary]);
-  if (wa.size === 0 || wb.size === 0) return false;
-  let shared = 0;
-  for (const w of wa) if (wb.has(w)) shared++;
-  return shared / Math.min(wa.size, wb.size) >= NEAR_CONTAINMENT && shared / (wa.size + wb.size - shared) >= NEAR_JACCARD;
+  if (findingIdentity({ ...a, [f.line]: null }) !== findingIdentity({ ...b, [f.line]: null })) return false;
+  const x = locatedLine(a[f.line]);
+  const y = locatedLine(b[f.line]);
+  return x !== null && y !== null && Math.abs(x - y) <= 1;
 }
 
 /**

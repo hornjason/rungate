@@ -219,7 +219,7 @@ describe("#2648: one identity, one ranking", () => {
   // advisoryKey, a 32-bit hash, two different findings that collide were one,
   // and the second was dropped with no line naming it. This pair was found by
   // brute force and collides today; the first assertion proves it still does.
-  test("two summaries whose 32-bit advisoryKey collides are two identities, and the near-duplicate rule names the merge", () => {
+  test("two summaries whose 32-bit advisoryKey collides are two identities, and they are not merged: only identical wording is", () => {
     const a = f("lib/a.ts", 10, "token logged 4978");
     const b = f("lib/a.ts", 10, "token logged 374420");
     expect(advisoryKey(a), "the fixture no longer collides, so this case witnesses nothing").toBe(advisoryKey(b));
@@ -228,13 +228,9 @@ describe("#2648: one identity, one ranking", () => {
       { path: "d1", text: draft([{ ...a, failure_scenario: "x" }]) },
       { path: "d2", text: draft([{ ...b, failure_scenario: "x" }]) },
     ]);
-    // #3586: the identity still tells them apart, but they are the same file, within
-    // the line window, and share two words of three, so the near-duplicate rule
-    // merges them AND names the wording it absorbed: a merge is never a silent drop.
-    const merged = m.payload!.findings as Record<string, unknown>[];
-    expect(merged.length).toBe(1);
-    expect(m.near).toBe(1);
-    expect(merged[0][MERGED_WORDINGS_KEY]).toEqual(["token logged 374420"]);
+    // #3586: the near-duplicate rule merges identical wording one line apart and nothing else.
+    expect((m.payload!.findings as unknown[]).length).toBe(2);
+    expect(m.near).toBe(0);
   });
 
   test("the ranking is one order, strictest first: blocking, then undeclared, then advisory", () => {
@@ -634,77 +630,74 @@ const PR3501 = [
   { line: 40, severity: "info", summary: "Approach, not a defect at this line: the readsLiveBoard substring match has been raised in four rounds on the same unchanged line, and this ADR accepts that classifier as the membership test while deferring the narrowing to Decomposition row 1." },
 ].map(x => ({ ...finding("docs/adr/ADR-042-live-board-readings-off-the-pr-gate.md", x.summary, x.severity, x.line) }));
 
-describe("#3586: near-duplicates merge across runs, on more than the exact line and summary", () => {
-  test("PR3466 round 2: of its seven findings exactly the two same-defect pairs are near-duplicates", () => {
+describe("#3586: identical wording one line apart merges across runs; nothing reworded does", () => {
+  test("PR3466 round 2: its seven reworded findings are no near-duplicates (the Decisions ruling dropped the word-overlap rule)", () => {
     const pairs: string[] = [];
     R2.forEach((a, i) => R2.forEach((b, k) => k > i && nearDuplicate(a, b) && pairs.push(`${i},${k}`)));
-    expect(new Set(pairs)).toEqual(R2_PAIRS);
-    expect(pairs.length).toBe(R2_PAIRS.size);
-  });
-
-  test("PR3466 round 2 through three runs: seven findings become five, the pairs name how many runs raised them", () => {
+    expect(pairs).toEqual([]);
     const m = mergeDrafts([
       { path: "d1", text: draft([R2[0], R2[1], R2[2]]) },
       { path: "d2", text: draft([R2[6], R2[5], R2[3]]) },
       { path: "d3", text: draft([R2[4]]) },
     ]);
-    const kept = m.payload!.findings as Record<string, unknown>[];
-    expect(kept.length).toBe(5);
-    expect(m.near).toBe(2);
-    expect(m.duplicates).toBe(2);
-    expect(kept.map(x => x[RUNS_RAISED_KEY])).toEqual([2, 2, 1, 1, 1]);
-    expect(kept.every(x => x[RUNS_TOTAL_KEY] === 3)).toBe(true);
-    // The stricter copy is kept, and the other wording is named, not dropped.
-    expect(kept[0].severity).toBe("high");
-    expect(kept[0][MERGED_WORDINGS_KEY]).toEqual([R2[6].summary]);
-    expect(kept[1].severity).toBe("medium");
-    expect(kept[1][MERGED_WORDINGS_KEY]).toEqual([R2[5].summary]);
-    expect(mergeReport(m)[0]).toContain("2 near-duplicate");
+    expect((m.payload!.findings as unknown[]).length).toBe(7);
+    expect(m.near).toBe(0);
   });
 
-  test("PR3501: the readsLiveBoard restatements merge, each pair at its strictest severity", () => {
-    expect(nearDuplicate(PR3501[0], PR3501[1])).toBe(true);
-    expect(nearDuplicate(PR3501[2], PR3501[3])).toBe(true);
-    expect(nearDuplicate(PR3501[0], PR3501[2])).toBe(false);
+  test("PR3466 round 2's 552/553 anchoring, worded alike, merges at its strictest severity and shows both lines", () => {
+    const x = { ...R2[6], line: 553, severity: "high" };
+    const y = { ...R2[6], line: 552, severity: "medium" };
+    expect(nearDuplicate(x, y)).toBe(true);
+    const m = mergeDrafts([{ path: "d1", text: draft([x]) }, { path: "d2", text: draft([y]) }, { path: "d3", text: draft([]) }]);
+    const kept = m.payload!.findings as Record<string, unknown>[];
+    expect(kept.length).toBe(1);
+    expect(m.near).toBe(1);
+    expect(kept[0].severity).toBe("high");
+    expect(kept[0][RUNS_RAISED_KEY]).toBe(2);
+    expect(kept[0][RUNS_TOTAL_KEY]).toBe(3);
+    expect(mergeReport(m)[0]).toContain("1 near-duplicate");
+  });
+
+  test("PR3501: the readsLiveBoard restatements are worded differently, so they stay four findings", () => {
+    expect(nearDuplicate(PR3501[0], PR3501[1])).toBe(false);
+    expect(nearDuplicate(PR3501[2], PR3501[3])).toBe(false);
     const m = mergeDrafts([
       { path: "d1", text: draft([PR3501[0], PR3501[3]]) },
       { path: "d2", text: draft([PR3501[1], PR3501[2]]) },
     ]);
-    const kept = m.payload!.findings as Record<string, unknown>[];
-    expect(kept.map(x => x.severity)).toEqual(["high", "low"]);
-    expect(kept.map(x => x[RUNS_RAISED_KEY])).toEqual([2, 2]);
+    expect((m.payload!.findings as unknown[]).length).toBe(4);
   });
 
   test("each row says why two findings are or are not near-duplicates", () => {
     const a = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
     const worded = (summary: string, extra: Record<string, unknown> = {}) => ({ ...a, summary, ...extra });
     const rows: [string, Record<string, unknown>, boolean][] = [
-      ["reworded, same file, same line", worded("The error path logs the token"), true],
-      ["reworded, 10 lines away", worded("The error path logs the token", { line: 110 }), true],
-      ["reworded, 11 lines away", worded("The error path logs the token", { line: 111 }), false],
-      ["reworded, the other has no located line", worded("The error path logs the token", { line: null }), true],
-      ["reworded, a different file", worded("The error path logs the token", { file: "lib/b.ts" }), false],
+      ["reworded, same file, same line", worded("The error path logs the token"), false],
+      ["reworded, one line off", worded("The error path logs the token", { line: 101 }), false],
       ["identical wording on another line is two instances, as findingIdentity says", worded(a.summary, { line: 105 }), false],
+      ["identical wording two lines off is two instances", worded(a.summary, { line: 102 }), false],
       ["identical wording one line off is one defect anchored twice (PR3466 552/553)", worded(a.summary, { line: 101 }), true],
+      ["identical wording one line off the other way", worded(a.summary, { line: 99 }), true],
+      ["identical wording one line off in a different file", worded(a.summary, { line: 101, file: "lib/b.ts" }), false],
       ["identical wording where one copy has no located line stays as findingIdentity reads it", worded(a.summary, { line: null }), false],
-      ["an unrelated summary", worded("Off by one in the retry counter"), false],
-      ["no summary at all", worded(""), false],
     ];
     for (const [why, b, expected] of rows) expect(nearDuplicate(a, b), why).toBe(expected);
+    expect(nearDuplicate({ ...a, line: 1 }, worded(a.summary, { line: 2 })), "line 1 is unlocated").toBe(false);
   });
 
   test("a merge is visible on the thread: the absorbed wording is shown", () => {
     const x = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
-    const y = { ...x, summary: "The error path logs the token", line: 101 };
+    const y = { ...x, line: 101, severity: "medium" };
     const m = mergeDrafts([{ path: "d1", text: draft([x]) }, { path: "d2", text: draft([y]) }, { path: "d3", text: draft([]) }]);
-    const body = threadBody((m.payload!.findings as Record<string, unknown>[])[0]);
-    expect(body).not.toContain("review runs raised this"); // the count is written for a finding one run raised
-    expect(body).toContain('also worded: "The error path logs the token"');
+    const merged = m.payload!.findings as Record<string, unknown>[];
+    expect(merged.length).toBe(1);
+    expect(threadBody(merged[0])).not.toContain("review runs raised this"); // the count is written for a finding one run raised
+    expect(merged[0][MERGED_WORDINGS_KEY]).toEqual([x.summary]);
   });
 
   test("a run's own list is never collapsed, and one finding in each of two runs is one", () => {
     const x = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
-    const y = { ...x, summary: "The error path logs the token", line: 101 };
+    const y = { ...x, line: 101 };
     const alone = mergeDrafts([{ path: "d1", text: draft([x, y]) }, { path: "d2", text: draft([]) }]);
     expect((alone.payload!.findings as unknown[]).length).toBe(2);
     const both = mergeDrafts([{ path: "d1", text: draft([x]) }, { path: "d2", text: draft([y]) }]);
@@ -713,8 +706,8 @@ describe("#3586: near-duplicates merge across runs, on more than the exact line 
 
   test("a finding absorbs at most one finding per run: two reworded findings in one run stay two", () => {
     const x = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
-    const y = { ...x, summary: "The error path logs the token", line: 101 };
-    const z = { ...x, summary: "The token is logged by the error path", line: 102 };
+    const y = { ...x, line: 101 };
+    const z = { ...x, line: 100 + 2 };
     const m = mergeDrafts([{ path: "d1", text: draft([x]) }, { path: "d2", text: draft([y, z]) }]);
     expect((m.payload!.findings as unknown[]).length).toBe(2);
   });

@@ -1269,17 +1269,17 @@ describe("#2838: findings that share a file and line post as one thread", () => 
     expect(r.result.detail.at(-1)).toBe("posted 1 review comment, 3 findings posted together as 1 thread because they share a file and line");
   });
 
-  test("the consumer's three wordings of one defect (#2838) are now one finding, and post as one thread of one", async () => {
+  test("the consumer's three wordings of one defect (#2838) stay three findings: a reworded finding is never merged", async () => {
     const wordings = [
       at(FILE, 75, "The gate names the wrong secret"),
       at(FILE, 75, "This step reads a secret the gate never sets"),
       at(FILE, 75, "Wrong secret name: the token read here is not the one configured"),
     ];
     const r = await round(wordings);
-    expect(r.merged.kept).toBe(1);
-    expect(r.merged.near).toBe(2);
+    expect(r.merged.kept).toBe(3);
+    expect(r.merged.near).toBe(0);
     expect(r.sent).toHaveLength(1);
-    expect(r.result).toMatchObject({ outcome: "POSTED", attempted: 1, posted: 1, together: 0 });
+    expect(r.result).toMatchObject({ outcome: "POSTED", attempted: 1, posted: 1, together: 3 });
   });
 
   test("CONTROL: the same three findings on three different lines post three threads", async () => {
@@ -1432,17 +1432,17 @@ describe("#3137: every finding thread ends by saying how to reply", () => {
 
 describe("#3586: a near-duplicate merge keeps one located thread per distinct line", () => {
   const a = { severity: "high", file: "lib/a.ts", line: 100, summary: "The board lookup reads only the repo given, so a card from another repository takes the files of a same-numbered issue", failure_scenario: "x" };
-  const b = { ...a, line: 104, severity: "medium", summary: "The board lookup reads only the repo given, so another repository's card is matched to the wrong same-numbered issue" };
+  const b = { ...a, line: 101, severity: "medium" };
   const d = (fs: unknown[]) => JSON.stringify({ verdict: "BLOCK", findings: fs, review_summary: "r" });
 
-  test("the absorbed finding's line is posted as its own thread, with its own wording", () => {
+  test("the absorbed finding's line is posted as its own thread", () => {
     const m = mergeDrafts([{ path: "d1", text: d([a]) }, { path: "d2", text: d([b]) }]);
     expect(m.near).toBe(1);
     const merged = m.payload!.findings as Record<string, unknown>[];
     expect(merged.length).toBe(1);
     const req = reviewThreadRequests(reading(merged));
-    expect(req.map(r => r.line)).toEqual([100, 104]);
-    expect(req[1].body).toContain("matched to the wrong same-numbered issue");
+    expect(req.map(r => r.line)).toEqual([100, 101]);
+    expect(req[1].body).toContain(a.summary);
     expect(req[1].body).not.toContain("Merged as the same defect");
   });
 
