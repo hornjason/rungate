@@ -51,6 +51,8 @@ import {
   type DistributionStanding,
 } from "../lib/distribution-standing";
 import {
+  candidateOnNext,
+  previousFinalPublished,
   previousPublished,
   publishState,
   readPackument,
@@ -110,21 +112,32 @@ const live = {
   }),
   latest: packument.latest,
   previous: previousPublished(packument),
+  next: candidateOnNext(packument),
+  previousFinal: previousFinalPublished(packument),
 };
 
+/** A final, or a release candidate `X-rc.N` (ADR-036). `latest` itself stays a plain final. */
+const VERSION_OR_CANDIDATE = /^\d+\.\d+\.\d+(-rc\.\d+)?$/;
+
 /** A registry reading for the cases that plant one. */
-const registry = (state: PublishState, latest: string | null, previous: string | null) => ({
+const registry = (
+  state: PublishState,
+  latest: string | null,
+  previous: string | null,
+  extra: { next?: string | null; previousFinal?: string | null } = {},
+) => ({
   state,
   latest,
   previous,
+  ...extra,
 });
 
 describe("#366 SC-822: SUCCESS.md says which software its numbers describe", () => {
   test("the standing line is there and parses", () => {
     const s = parseDistributionStanding(SUCCESS);
     expect(s, "SUCCESS.md records no distribution standing at all").not.toBeNull();
-    expect(s!.tree).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(s!.published).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(s!.tree).toMatch(VERSION_OR_CANDIDATE);
+    expect(s!.published).toMatch(VERSION_OR_CANDIDATE);
     expect(s!.measured).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
@@ -155,7 +168,7 @@ describe("#366 SC-823: the recorded versions are checked, not just present", () 
     // release and `main` went red on every one of them.
     const s = parseDistributionStanding(SUCCESS)!;
     expect(
-      [live.latest, live.previous],
+      [live.latest, live.previous, live.next, live.previousFinal],
       `SUCCESS.md says ${s.published} is published; the registry serves ${live.latest} ` +
         `and served ${live.previous} before it — a line two releases behind is not a lag, it is stale`,
     ).toContain(s.published);
@@ -310,5 +323,69 @@ describe("#366 SC-824: the check the issue asked for can fail", () => {
     expect(published, "the registry returned nothing usable for rungate").toMatch(
       /^\d+\.\d+\.\d+$/,
     );
+  });
+});
+
+describe("#3590: the standing line follows a release candidate through its soak (ADR-036)", () => {
+  // The tree is the candidate; `latest` is still the prior final. Nothing here
+  // completes the criterion the ADR serves: four more rows land after this one.
+  const soak = (published: string) => ({ measured: "2026-12-04", tree: "0.9.0-rc.1", published });
+  const onNext = registry("CANDIDATE", "0.8.1", "0.8.0", { next: "0.9.0-rc.1", previousFinal: "0.8.0" });
+
+  test("the tree half is the candidate and the published half is the candidate on next", () => {
+    expect(distributionViolations(soak("0.9.0-rc.1"), "0.9.0-rc.1", onNext)).toEqual([]);
+  });
+
+  test("the published half may still name the final `latest` serves during the soak", () => {
+    expect(distributionViolations(soak("0.8.1"), "0.9.0-rc.1", onNext)).toEqual([]);
+  });
+
+  test("a hotfix final shipped mid-soak does not hide the candidate", () => {
+    // 0.8.2 is newer in time than 0.9.0-rc.1 and older in semver.
+    const p = {
+      latest: "0.8.2",
+      next: "0.9.0-rc.1",
+      versions: ["0.8.1", "0.9.0-rc.1", "0.8.2"],
+      time: { "0.8.1": "2026-12-01T00:00:00Z", "0.9.0-rc.1": "2026-12-02T00:00:00Z", "0.8.2": "2026-12-03T00:00:00Z" },
+    };
+    const r = registry("CANDIDATE", p.latest, previousPublished(p), {
+      next: candidateOnNext(p),
+      previousFinal: previousFinalPublished(p),
+    });
+    expect(distributionViolations(soak("0.9.0-rc.1"), "0.9.0-rc.1", r)).toEqual([]);
+  });
+
+  test("a candidate the registry never put on next is refused", () => {
+    const v = distributionViolations(soak("0.9.0-rc.9"), "0.9.0-rc.1", onNext);
+    expect(v.length, "an invented candidate read as a reading").toBe(1);
+    expect(v[0]).toContain("stale");
+  });
+
+  test("a candidate left on next by an earlier cycle is not one the line may name", () => {
+    // `next` is null here: candidateOnNext drops a tag older than latest.
+    const after = registry("PUBLISHED", "0.9.0", "0.9.0-rc.1", { next: null, previousFinal: "0.8.1" });
+    const v = distributionViolations(
+      { measured: "2026-12-04", tree: "0.9.1", published: "0.9.0-rc.0" },
+      "0.9.1",
+      after,
+    );
+    expect(v.length).toBe(1);
+  });
+
+  test("once the final publishes, a line naming the prior final is not stale until the final's PR merges", () => {
+    // latest 0.9.0; by publish time the release before it is the candidate.
+    const published = registry("CANDIDATE", "0.9.0", "0.9.0-rc.1", { next: null, previousFinal: "0.8.1" });
+    expect(distributionViolations(soak("0.8.1"), "0.9.0-rc.1", published)).toEqual([]);
+  });
+
+  test("the previous final is one release deep too", () => {
+    const published = registry("CANDIDATE", "0.9.0", "0.9.0-rc.1", { next: null, previousFinal: "0.8.1" });
+    const v = distributionViolations(soak("0.8.0"), "0.9.0-rc.1", published);
+    expect(v.length, "a line two finals behind read as a lag").toBe(1);
+  });
+
+  test("a candidate the registry does not serve, with no release in flight, is still never published", () => {
+    const v = distributionViolations(soak("0.8.1"), "0.9.0-rc.1", registry("NEVER_PUBLISHED", "0.8.1", "0.8.0"));
+    expect(v.some(m => m.includes("no consumer can install"))).toBe(true);
   });
 });

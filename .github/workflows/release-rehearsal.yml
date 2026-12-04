@@ -8,7 +8,7 @@
 # release branch (`gh workflow run release-rehearsal.yml --ref rg/release-XYZ`).
 #
 # It is a REHEARSAL: it never tags, never publishes and never writes. It has no
-# `id-token`, no `npm publish` and no deprecate token, and
+# `id-token`, no `npm publish`, no `npm dist-tag` and no token, and
 # test/release-guard.test.ts refuses the file if it gains one.
 #
 # Every step below is a copy of the release.yml step of the same name, and a
