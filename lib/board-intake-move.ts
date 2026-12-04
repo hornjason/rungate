@@ -109,8 +109,8 @@ const INDEX_QUERY = `query($project: ID!, $q: String!, $after: String) {
  * How many 100-item pages of the search index one read pages through (#3684).
  * Past it the item's membership is UNMEASURED (INDEX_TRUNCATED), which the
  * script reports as an error (exit 1): a status holding more than this many
- * items (1,000 here) is a reading this check could not take. Making that
- * non-fatal is a successor of #3684.
+ * items (1,000 here) is a reading this check could not take, and it fails
+ * the step rather than passing it.
  */
 export const MAX_INDEX_PAGES = 10;
 
