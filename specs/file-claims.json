@@ -60,6 +60,15 @@
         "test/review-md-restored-rewrite.test.ts"
       ],
       "issue": 3603
+    },
+    {
+      "owner": "w/3585-rg-w299",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-workflow.test.ts"
+      ],
+      "issue": 3585
     }
   ]
 }
