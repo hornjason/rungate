@@ -7,8 +7,18 @@
  * bun scripts/claim-files.ts --claim lib/scaffold/ai-review-step.ts --owner rg/my-branch --issue 1405
  * bun scripts/claim-files.ts --release --owner rg/my-branch
  * bun scripts/claim-files.ts --list
- * bun scripts/claim-files.ts --resolve   # after a merge conflicts in specs/file-claims.json
+ * bun scripts/claim-files.ts --prune     # delete the claim files of branches that merged
  * ```
+ *
+ * ## One file per claim (#3654)
+ *
+ * A claim is `.claude/file-claims/<owner>.json` (`/` in the owner written as `~`),
+ * a path only its own branch writes, so two branches that each add a claim never
+ * conflict when one of them merges. `--claim` and `--release` write and delete
+ * that one file; `--claim` also prunes the claims of branches whose pull request
+ * merged, so a landed claim is removed by the tool and never by hand. A branch
+ * still holding an edit to the retired `specs/file-claims.json` conflicts once
+ * (modify/delete): `git rm` it and run `--claim` again.
  *
  * **Exit 0 from `--check` means nobody live holds those paths.** Any other
  * exit means do not branch yet, and the reason is on stdout. A refusal is
@@ -47,7 +57,7 @@
  * | `pullsForBranch` via gh       | null -> UNMEASURED  | —           |
  * | `headsIn` open/merged listing | null -> nothing dropped | #3596   |
  * | `readFromRemote` ref resolve  | UNMEASURED          | 5 (high)    |
- * | `readFromRemote` path read    | absent only on a resolved ref | 5 (high) |
+ * | `readFromRemote` dir listing  | absent only on a resolved ref | 5 (high) |
  * | `readLocal`                   | ENOENT absent, else throws | —    |
  * | `writeStore` round trip       | refuses to write    | 1 (medium)  |
  *
@@ -66,20 +76,20 @@
  */
 
 import { spawnSync } from "child_process";
-import { readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 
 import {
   FILE_CLAIMS_CONTROL_KEY,
-  FILE_CLAIMS_PATH,
+  FILE_CLAIMS_DIR,
   allClaims,
+  claimFilePath,
   contention,
   ownerState,
-  readFileClaims,
+  readClaimFiles,
   type FileClaim,
   type PullState,
 } from "../lib/file-claims.ts";
-import { resolveConflict } from "../lib/file-claims-resolve.ts";
 import { normaliseRepoPath } from "../lib/repo-path.ts";
 
 /** The one exit code every refusal travels through. */
@@ -90,7 +100,7 @@ const FLAGS = new Set([
   "claim",
   "release",
   "list",
-  "resolve",
+  "prune",
   "owner",
   "issue",
   "note",
@@ -109,7 +119,7 @@ export interface Args {
   claim: string[];
   release: boolean;
   list: boolean;
-  resolve: boolean;
+  prune: boolean;
   owner?: string;
   issue?: number;
   note?: string;
@@ -120,14 +130,14 @@ export interface Args {
 }
 
 export function parseArgs(argv: string[]): Args {
-  const out: Args = { check: [], claim: [], release: false, list: false, resolve: false, project: ".", fetch: true };
+  const out: Args = { check: [], claim: [], release: false, list: false, prune: false, project: ".", fetch: true };
   for (let i = 0; i < argv.length; i++) {
     const m = /^--([a-z][a-z-]*)$/.exec(argv[i]);
     if (!m || !FLAGS.has(m[1])) throw new Error(`unexpected argument "${String(argv[i]).slice(0, 80)}"`);
     const flag = m[1];
     if (flag === "release") { out.release = true; continue; }
     if (flag === "list") { out.list = true; continue; }
-    if (flag === "resolve") { out.resolve = true; continue; }
+    if (flag === "prune") { out.prune = true; continue; }
     if (flag === "no-fetch") { out.fetch = false; continue; }
     // A repeated `--check a --check b` and a run of values after one flag are
     // the same claim; both are accepted because a caller assembling paths in
@@ -271,7 +281,7 @@ function headsIn(slug: string, state: "open" | "merged"): Set<string> | null {
 
 /**
  * Which of `owners` have a MERGED pull request and no open one (#3596): their claim protects
- * nothing, so `--resolve` drops it. Two listings, not one `gh` call per owner: the registry holds
+ * nothing, so `--prune` drops it. Two listings, not one `gh` call per owner: the registry holds
  * ~170 owners and a lookup is about a second. Only a complete reading drops anything: no resolvable
  * repository, a failed or truncated listing, leaves every owner in the file. CLOSED-unmerged does
  * not count, because that branch may still be revived.
@@ -405,7 +415,7 @@ export function readFromRemote(project: string, ref: string) {
   if (resolved.status !== 0) {
     return {
       status: "unreadable" as const,
-      path: FILE_CLAIMS_PATH,
+      path: FILE_CLAIMS_DIR,
       claims: [],
       reason:
         `the ref ${ref} does not resolve in this tree, so the registry was never read. ` +
@@ -414,21 +424,29 @@ export function readFromRemote(project: string, ref: string) {
     };
   }
 
-  const r = spawnSync("git", ["-C", project, "show", `${ref}:${FILE_CLAIMS_PATH}`], {
+  // The ref resolved, so a failure now is about the directory. `ls-tree` on a
+  // resolved commit succeeds with no output for a directory that is not in it,
+  // which is the one reading that may say "nobody has declared"; a non-zero
+  // exit is a reading nobody took and refuses.
+  const listed = spawnSync("git", ["-C", project, "ls-tree", "-r", "--name-only", "-z", ref, "--", `${FILE_CLAIMS_DIR}/`], {
     encoding: "utf-8",
   });
-  // The ref resolved, so a failure now is about the path. A path that does
-  // not exist on that ref and a `git show` that could not run are still
-  // different facts: the first is an absent registry, the second is a
-  // reading nobody took. Only the first may read as "nobody has declared".
-  if (r.status !== 0) {
-    const why = (r.stderr ?? "").trim().split("\n")[0];
-    if (/does not exist|exists on disk, but not in/i.test(why)) {
-      return readFileClaims(null);
-    }
-    return { status: "unreadable" as const, path: FILE_CLAIMS_PATH, claims: [], reason: `git show failed: ${why}` };
+  if (listed.status !== 0) {
+    const why = (listed.stderr ?? "").trim().split("\n")[0];
+    return { status: "unreadable" as const, path: FILE_CLAIMS_DIR, claims: [], reason: `git ls-tree failed: ${why}` };
   }
-  return readFileClaims(r.stdout);
+  const paths = (listed.stdout ?? "").split("\0").filter(p => p !== "");
+  const files: { path: string; raw: string }[] = [];
+  for (const path of paths) {
+    // A file the listing just named that cannot be read is not an absent
+    // claim: it refuses, naming the file.
+    const shown = git(project, "show", `${ref}:${path}`);
+    if (!shown.ok) {
+      return { status: "unreadable" as const, path, claims: [], reason: `git show ${ref}:${path} failed` };
+    }
+    files.push({ path, raw: shown.out });
+  }
+  return readClaimFiles(files);
 }
 
 /**
@@ -449,29 +467,54 @@ export function readFromRemote(project: string, ref: string) {
  * nothing; it asks the only question that matters, which is whether the next
  * reader can read the file.
  */
-function writeStore(project: string, claims: FileClaim[]): void {
-  const path = join(project, FILE_CLAIMS_PATH);
-  const bytes = `${JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: claims }, null, 2)}\n`;
-  const back = readFileClaims(bytes, path);
+function writeStore(project: string, claim: FileClaim): void {
+  const rel = claimFilePath(claim.owner);
+  const bytes = `${JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: [claim] }, null, 2)}\n`;
+  const back = readClaimFiles([{ path: rel, raw: bytes }]);
   if (back.status !== "read") {
     throw new Error(
       `refusing to write a registry the reader cannot read — ${back.reason ?? back.status}. ` +
         "Nothing was written; one bad entry would make every path UNMEASURED for every session.",
     );
   }
-  writeFileSync(path, bytes);
+  mkdirSync(join(project, FILE_CLAIMS_DIR), { recursive: true });
+  writeFileSync(join(project, rel), bytes);
 }
 
+/** The claim files in this working tree. A missing directory is absent; any other read failure throws. */
 function readLocal(project: string) {
-  const path = join(project, FILE_CLAIMS_PATH);
-  let raw: string | null;
+  let names: string[];
   try {
-    raw = readFileSync(path, "utf-8");
+    names = readdirSync(join(project, FILE_CLAIMS_DIR)).sort();
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") raw = null;
-    else throw e;
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return readClaimFiles(null);
+    throw e;
   }
-  return readFileClaims(raw, path);
+  return readClaimFiles(
+    names.map(n => ({ path: `${FILE_CLAIMS_DIR}/${n}`, raw: readFileSync(join(project, FILE_CLAIMS_DIR, n), "utf-8") })),
+  );
+}
+
+/**
+ * Delete the claim files of owners in `landed` (their pull request merged), except `keep`'s.
+ * Returns the owners removed. The decision, which owners merged, is `mergedOwners`'s and is an
+ * input here, so a caller that could not read the tracker passes the empty set and nothing goes.
+ */
+export function pruneClaims(project: string, landed: ReadonlySet<string>, keep?: string): string[] {
+  const reading = readLocal(project);
+  if (reading.status !== "read") return [];
+  const gone = reading.claims.map(c => c.owner).filter(o => landed.has(o) && o !== keep);
+  for (const owner of gone) rmSync(join(project, claimFilePath(owner)));
+  return gone;
+}
+
+/** Prune the landed owners' claim files from this tree, say which, and return how many. */
+function prunePass(project: string, keep?: string): number {
+  const reading = readLocal(project);
+  if (reading.status !== "read") return 0;
+  const gone = pruneClaims(project, mergedOwners(project, reading.claims.map(c => c.owner)), keep);
+  for (const o of gone) console.log(`pruned ${claimFilePath(o)}: ${o}'s pull request merged.`);
+  return gone.length;
 }
 
 if (import.meta.main) {
@@ -485,11 +528,11 @@ if (import.meta.main) {
     const baseRef = () => args.ref ?? `origin/${requireDefaultBranch(args.project)}`;
     // One refresh for the whole run, and whether it worked is an input to
     // every liveness answer below. See `ownerLiveness`.
-    // `--resolve` reads the index's stages and no ref: no fetch, and no other mode beside it.
-    if (args.resolve && (args.check.length > 0 || args.claim.length > 0 || args.release || args.list)) {
-      throw new Error("--resolve runs alone: it cannot be combined with --check, --claim, --release or --list");
+    // `--prune` reads the local claim files and the tracker, never a ref: no fetch, and no other mode beside it.
+    if (args.prune && (args.check.length > 0 || args.claim.length > 0 || args.release || args.list)) {
+      throw new Error("--prune runs alone: it cannot be combined with --check, --claim, --release or --list");
     }
-    const fetched = args.fetch && !args.resolve ? refreshRefs(args.project) : false;
+    const fetched = args.fetch && !args.prune ? refreshRefs(args.project) : false;
 
     if (args.check.length > 0) {
       // THE THIRD AXIS (#1458). Two refusals below guard an unreadable
@@ -558,7 +601,7 @@ if (import.meta.main) {
         // mechanism has not reached this ref yet.
         console.log(
           reading.status === "absent"
-            ? `free: there is no registry at ${FILE_CLAIMS_PATH} on ${base} yet, so nothing is declared`
+            ? `free: there is no registry at ${FILE_CLAIMS_DIR}/ on ${base} yet, so nothing is declared`
             : `free: no live writer among ${reading.claims.length} claim(s) on ${base}` +
                 (dead.length > 0 ? ` (${dead.length} DEAD claim(s) here, owner branch merged or gone)` : ""),
         );
@@ -575,27 +618,23 @@ if (import.meta.main) {
       }
     } else if (args.claim.length > 0) {
       if (!args.owner) throw new Error("--claim needs --owner <branch>");
-      const reading = readLocal(args.project);
-      if (reading.status === "unreadable") throw new Error(`the local registry is unreadable: ${reading.reason}`);
-      const kept = reading.claims.filter(c => c.owner !== args.owner);
       const entry: FileClaim = { owner: args.owner, paths: args.claim };
       if (args.issue !== undefined) entry.issue = args.issue;
       if (args.note !== undefined) entry.note = args.note;
-      writeStore(args.project, [...kept, entry]);
+      // The owner's own file is the whole write: a second claim by the same owner replaces the first.
+      writeStore(args.project, entry);
       console.log(`claimed ${args.claim.length} path(s) for ${args.owner}.`);
-      console.log(`Commit and PUSH ${FILE_CLAIMS_PATH} now — an unpushed claim is invisible, which is the whole defect.`);
+      const pruned = prunePass(args.project, args.owner);
+      console.log(`Commit and PUSH ${claimFilePath(args.owner)}${pruned > 0 ? " (and the deletions above)" : ""} now — an unpushed claim is invisible, which is the whole defect.`);
     } else if (args.release) {
       if (!args.owner) throw new Error("--release needs --owner <branch>");
-      const reading = readLocal(args.project);
-      if (reading.status === "unreadable") throw new Error(`the local registry is unreadable: ${reading.reason}`);
-      const kept = reading.claims.filter(c => c.owner !== args.owner);
-      writeStore(args.project, kept);
-      console.log(`released ${reading.claims.length - kept.length} claim(s) for ${args.owner}.`);
-    } else if (args.resolve) {
-      // #3408: the merge is by owner; `lib/file-claims-resolve.ts` holds it, so this file adds no lookup.
-      const r = resolveConflict(args.project, owners => mergedOwners(args.project, owners));
-      if (r.status === "refused") throw new Error(r.reason);
-      console.log(`resolved ${FILE_CLAIMS_PATH}: ${r.owners} claim(s), merged by owner, merged branches' claims dropped. Read the diff, then git add it and commit.`);
+      const file = join(args.project, claimFilePath(args.owner));
+      const had = existsSync(file);
+      if (had) rmSync(file);
+      console.log(`released ${had ? 1 : 0} claim(s) for ${args.owner}.`);
+    } else if (args.prune) {
+      const pruned = prunePass(args.project);
+      if (pruned === 0) console.log("pruned 0 claim file(s): no owner has a merged pull request (or the tracker could not be read in full)");
     } else if (args.list) {
       const base = baseRef();
       const reading = readFromRemote(args.project, base);
@@ -609,7 +648,7 @@ if (import.meta.main) {
       // different next actions, and one line for both is how a reader stops
       // being able to tell.
       if (reading.status === "absent") {
-        console.log(`no registry at ${FILE_CLAIMS_PATH} on ${base} — nothing has been declared yet`);
+        console.log(`no registry at ${FILE_CLAIMS_DIR}/ on ${base} — nothing has been declared yet`);
       } else if (reading.claims.length === 0) {
         console.log("the registry is present and declares no claims");
       }
@@ -622,7 +661,7 @@ if (import.meta.main) {
         if (unmeasured.has(c.owner)) console.log(`        ${unmeasured.get(c.owner)}`);
       }
     } else {
-      throw new Error("one of --check, --claim, --release, --list or --resolve is required");
+      throw new Error("one of --check, --claim, --release, --list or --prune is required");
     }
   } catch (e) {
     console.log(`claim-files: ${e instanceof Error ? e.message : String(e)}`);

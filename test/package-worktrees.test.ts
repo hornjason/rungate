@@ -36,7 +36,7 @@ const git = (cwd: string, ...args: string[]) => {
   if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.err}`);
 };
 
-/** A clone of an empty bare origin with a claims registry pushed to main: nothing of rungate's in it. */
+/** A clone of an empty bare origin with one commit pushed to main (no claims yet): nothing of rungate's in it. */
 function consumerRepo(): string {
   const origin = join(scratch, "origin.git");
   git(scratch, "init", "-q", "--bare", "-b", "main", origin);
@@ -44,8 +44,7 @@ function consumerRepo(): string {
   git(scratch, "clone", "-q", origin, work);
   git(scratch, "-C", work, "config", "user.email", "t@example.com");
   git(scratch, "-C", work, "config", "user.name", "t");
-  mkdirSync(join(work, "specs"));
-  writeFileSync(join(work, "specs/file-claims.json"), '{"claims":[]}\n');
+  writeFileSync(join(work, "README.md"), "a consumer with no claims yet\n");
   git(work, "add", ".");
   git(work, "commit", "-qm", "init");
   git(work, "push", "-q", "origin", "main");
@@ -88,7 +87,7 @@ describe("it runs claim-files and verify-merge-ref on its own", () => {
     expect(claim.err).toBe("");
     expect(claim.code).toBe(0);
     expect(claim.out).toContain("claimed 1 path(s) for w/t");
-    git(consumer, "add", "specs/file-claims.json");
+    git(consumer, "add", ".claude/file-claims/w~t.json");
     git(consumer, "commit", "-qm", "claim");
     git(consumer, "push", "-q", "origin", "main");
     const list = sh([process.execPath, BIN, "claim-files", "--list"], consumer);
