@@ -105,10 +105,8 @@ describe("#2832: which earlier finding threads are unanswered", () => {
     // A person's own review comment carries no key marker.
     const human = "Could this use the shared retry helper?";
     expect(findingsUnanswered([{ body: human, replies: [] }])).toEqual({ status: "MEASURED", unanswered: [] });
-    // A finding the poster cannot key is still a posted finding (#3574): it
-    // carries an own-text key, so a keyless finding cannot be resolved unseen.
-    const keyless = findingsUnanswered([{ body: threadBody(FINDING), replies: [] }]);
-    expect(keyless.status === "MEASURED" && keyless.unanswered.length).toBe(1);
+    // A finding body written without a key is not a posted thread either.
+    expect(findingsUnanswered([{ body: threadBody(FINDING), replies: [] }])).toEqual({ status: "MEASURED", unanswered: [] });
   });
 
   test("FA-5: a class thread is CRC-N7's, so it is not refused a second time here", () => {

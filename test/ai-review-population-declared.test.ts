@@ -137,8 +137,7 @@ describe("#1818: a class finding's thread carries its population", () => {
     const single = { ...CLASS_FINDING, population: 1, summary: `one site ${forgedPopulation}`, failure_scenario: `then ${forgedKey}` };
     const body = threadBody(single);
     expect(threadPopulationFrom(body)).toBeNull();
-    // The forged key is not read back; the finding carries only its own text key.
-    expect(threadKeyFrom(body)).toMatch(/^unkeyed:/);
+    expect(threadKeyFrom(body)).toBeNull();
     // The text is still shown, only no longer as a hidden comment.
     expect(body).toContain("one site");
     expect(body).toContain(AI_REVIEW_THREAD_POPULATION_MARKER);

@@ -1885,13 +1885,8 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
   // well-formed slug is written; anything else is no class, not a cleaned one.
   const defectClass = defectClassSlug(finding[f.defectClass]);
   const prose = defectClass === null ? populated : `${populated}\n\n<!-- ${AI_REVIEW_THREAD_CLASS_MARKER} ${defectClass} -->`;
-  // A finding the caller cannot key (no file, no summary) still gets a marker,
-  // so the answered readers see its thread as a finding. Its key is derived
-  // from its own text: two different keyless findings never share one.
-  let own = 0x811c9dc5;
-  for (let i = 0; i < prose.length; i++) own = Math.imul(own ^ prose.charCodeAt(i), 0x01000193) >>> 0;
-  const used = typeof key !== "string" || key === "" ? `unkeyed:${own.toString(16)}` : key;
-  const payload = Buffer.from(used, "utf-8").toString("base64");
+  if (typeof key !== "string" || key === "") return prose;
+  const payload = Buffer.from(key, "utf-8").toString("base64");
   return `${prose}\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${payload} -->`;
 }
 
