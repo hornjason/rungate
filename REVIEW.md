@@ -75,6 +75,22 @@ or must not do: "never", "must", "do not", "always".
 - **The diff is absent, or its first line is `UNMEASURED`:** the base copy
   stays in force, as before.
 
+## When the diff changes what a line describes and leaves the line alone
+
+The other half of that sort. A **descriptive** line (a name, a unit, a value, a
+behaviour) that the diff makes false by changing the code it describes, where
+the diff does not rewrite it, is out of date. The finding is on the line, not
+on the code: say the line is out of date, quote the line and name the file it
+is in, and say what it should read now. Report it `high` when a reader who
+trusts the line would act wrongly on it. That is a documentation defect: the
+code's change may be sound, so the finding is that the line is out of date,
+not that the code breaks a convention, when the line only describes it. Check `ai-review-restored-diff.patch` first,
+as above: a line the diff does rewrite is not this case.
+
+A **prescriptive** line is never out of date in this sense: a "never", "must"
+or "do not" does not become stale because code now does the forbidden thing.
+Hold the code to it, as the convention row says.
+
 ## On a bug fix, say what the cause was
 
 A pull request that says it fixes a bug is the one case where *the symptom is
