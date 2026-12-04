@@ -24,6 +24,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { nextCursor } from "../lib/graphql-cursor";
 
 import {
   AI_REVIEW_LEDGER_READ,
@@ -109,8 +110,8 @@ function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | 
     }
     if (res?.errors) return { reason: `GraphQL returned errors on page ${page}` };
     const conn = res?.data?.repository?.pullRequest?.reviewThreads;
-    if (!Array.isArray(conn?.nodes) || typeof conn?.pageInfo?.hasNextPage !== "boolean") {
-      return { reason: `the response held no thread list with a page end on page ${page}` };
+    if (!Array.isArray(conn?.nodes)) {
+      return { reason: `the response held no thread list on page ${page}` };
     }
     for (const node of conn.nodes) {
       const comments: any[] = Array.isArray(node?.comments?.nodes) ? node.comments.nodes : [];
@@ -123,9 +124,10 @@ function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | 
         replies: comments.slice(1).map(c => ({ body: c?.body, bot: c?.author?.__typename === "Bot" })),
       });
     }
-    if (!conn.pageInfo.hasNextPage) return { threads };
-    cursor = String(conn.pageInfo.endCursor ?? "");
-    if (cursor === "") return { reason: "GraphQL reported another page and gave no cursor" };
+    const next = nextCursor(conn.pageInfo);
+    if (next.kind === "done") return { threads };
+    if (next.kind === "unreadable") return { reason: `page ${page}: ${next.why}` };
+    cursor = next.cursor;
   }
   return { reason: `more than ${MAX_THREAD_PAGES} pages of review threads` };
 }

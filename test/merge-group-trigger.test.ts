@@ -185,6 +185,7 @@ describe("#765: a merge queue cannot hang on a check that never reports", () => 
 
     expect(Object.keys(sharded).sort()).toEqual([
       "adr-accepted.yml",
+      "ai-review-answered.yml",
       "ai-review-unmeasured.yml",
       "ai-review.yml",
       "board-flow.yml",
@@ -225,8 +226,9 @@ describe("#765: a merge queue cannot hang on a check that never reports", () => 
       // criterion-label.yml since #2467: issue events, a schedule and dispatch, never a pull request.
       // board-flow.yml since #2481: issue events and pull_request_target, which reports no status a queue waits for.
       // ci-reading.yml since #1046: pull_request_target on close, which reports no status a queue waits for.
+      // ai-review-answered.yml since #3574: it runs on review-comment events and after AI Review completes, and sets a commit status itself, so it is never a required check.
       // rungate-upgrade.yml since #3114: pull_request filtered by `paths: [package.json]`, so it skips most pull requests and is never required.
-    ).toEqual(["adr-accepted.yml", "ai-review-unmeasured.yml", "board-flow.yml", "board-intake.yml", "board-ready.yml", "ci-reading.yml", "consumer-intake.yml", "criterion-label.yml", "intake.yml", "rungate-upgrade.yml", "specs-placed.yml"]);
+    ).toEqual(["adr-accepted.yml", "ai-review-answered.yml", "ai-review-unmeasured.yml", "board-flow.yml", "board-intake.yml", "board-ready.yml", "ci-reading.yml", "consumer-intake.yml", "criterion-label.yml", "intake.yml", "rungate-upgrade.yml", "specs-placed.yml"]);
 
     // The two bodies must actually differ, or this file is testing one thing
     // twice and the sharded/unsharded distinction is unmeasured.
