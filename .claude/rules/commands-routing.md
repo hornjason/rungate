@@ -1,6 +1,6 @@
 ---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
-generated-sha: edc14cfa86bde029
+generated-sha: 426182830916da2a
 ---
 
 ## Command Routing
