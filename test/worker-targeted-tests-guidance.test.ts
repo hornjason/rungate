@@ -1,0 +1,30 @@
+/**
+ * #3587 — a worker session runs only the tests its change touches; CI's `test`
+ * job runs the full suite. The gate in CLAUDE.md and the harness-mode briefs
+ * must not ask for a bare `bun test`.
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const ROOT = join(import.meta.dir, "..");
+const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
+
+describe("worker test guidance (#3587)", () => {
+  test("CLAUDE.md gate step 1 asks for the targeted tests, not the full suite", () => {
+    const md = read("CLAUDE.md");
+    const step1 = md.split("\n").find((l) => /^1\.\s/.test(l)) ?? "";
+    expect(step1).toContain("scripts/agent-test.ts");
+    expect(step1).toContain("scripts/census-routing.ts");
+    expect(step1).not.toContain("Run `bun test`");
+  });
+
+  for (const brief of ["marcus", "quinn"]) {
+    test(`templates/agent-briefs/${brief}.md does not ask for the full suite`, () => {
+      const md = read(`templates/agent-briefs/${brief}.md`);
+      expect(md).not.toContain("Run `bun test` —");
+      expect(md).not.toContain("Run the full suite");
+      expect(md).toContain("scripts/agent-test.ts");
+    });
+  }
+});
