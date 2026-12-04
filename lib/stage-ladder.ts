@@ -128,7 +128,8 @@ export function readsLiveBoard(verify: string): boolean {
  * The decision is made inside the run from the diff, never by a workflow
  * `if:` (a skipped job reads as satisfied).
  */
-export const BOARD_PIPELINE_PREFIXES: readonly string[] = ["lib/board-", "scripts/board-", ".github/workflows/board-"];
+/** Data the live readings take as input (the criteria in `specs/`, the ADRs, the deferral bank), beside the code that runs them. */
+export const BOARD_PIPELINE_PREFIXES: readonly string[] = ["lib/board-", "scripts/board-", ".github/workflows/board-", "specs/", "docs/adr/", ".claude/spec-deferral-ratchet.json"];
 /**
  * Exact files: `lib/stage-ladder.ts`, which runs the plan, and the import
  * closure of what the live commands execute: `bin/rungate.ts`, the script it
@@ -194,10 +195,11 @@ export function touchesBoardPipeline(path: string): boolean {
 export function liveVerifyChanged(baseRaw: string | null, headRaw: string): boolean {
   const live = (raw: string): Set<string> => {
     const out = new Set<string>();
-    const doc = JSON.parse(raw) as { stages?: { items?: { id?: string; verify?: string | null }[] }[] };
+    const doc = JSON.parse(raw) as { stages?: { items?: { id?: string; done?: boolean; verify?: string | null }[] }[] };
     for (const st of doc.stages ?? []) {
       for (const i of st.items ?? []) {
-        if (typeof i.verify === "string" && readsLiveBoard(i.verify)) out.add(`${i.id}\t${i.verify}`);
+        // `done` is part of the key: only done items run, so ticking one done changes what runs.
+        if (typeof i.verify === "string" && readsLiveBoard(i.verify)) out.add(`${i.id}\t${i.done === true}\t${i.verify}`);
       }
     }
     return out;
@@ -248,13 +250,22 @@ export type GitRun = (args: string[]) => { status: number | null; stdout: string
  * delete and an add, so a board file moved away still counts. The plan is read
  * from HEAD, the same commits the diff is, never from the working tree.
  */
-export function readLiveBoardDiff(git: GitRun, range = "origin/main...HEAD"): DiffReading {
-  const names = git(["diff", "--name-only", "--no-renames", range]);
+export function readLiveBoardDiff(
+  git: GitRun,
+  range = "origin/main...HEAD",
+  event: string | undefined = process.env.GITHUB_EVENT_NAME,
+): DiffReading {
+  // A CI run that is not a pull request (a release tag cut from a release branch reads a
+  // non-empty diff with no board path) is not what Decision 4 lets skip: it runs the items.
+  if (event !== undefined && event !== "" && event !== "pull_request") {
+    return { read: false, why: `the run is a ${event} event, not a pull request` };
+  }
+  const names = git(["diff", "--name-only", "-z", "--no-renames", range]);
   if (names.status !== 0) return { read: false, why: `git diff ${range} exited ${names.status}` };
   const mb = git(["merge-base", "origin/main", "HEAD"]);
   const base = mb.stdout.trim();
   if (mb.status !== 0 || base === "") return { read: false, why: "no merge base with origin/main" };
-  const files = names.stdout.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  const files = names.stdout.split("\0").filter((l) => l !== "");
   if (files.length === 0) return { read: false, why: `${range} is empty, so it is not a pull request's diff` };
   let planVerifyChanged = false;
   if (files.includes(PLAN_FILE)) {
