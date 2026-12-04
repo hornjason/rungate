@@ -72,7 +72,8 @@ describe('archiveAndPurge', () => {
   // The test below used to assert the bug: it created a brand-new directory
   // and expected `archived` to be 1.
   test('does NOT archive an orphaned directory that was just created', () => {
-    const slug = 'orphaned-but-live';
+    // Run-shaped, so the shape check (#3733) passes and only the age check can skip it.
+    const slug = '20261204-090000_orphaned-but-live';
     const dir = join(testDir, slug);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'PRD.md'), '# a run in progress');
