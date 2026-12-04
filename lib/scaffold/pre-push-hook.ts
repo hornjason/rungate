@@ -186,19 +186,19 @@ while read -r _lref lsha _rref _rsha; do
     # hundreds of KB (rg-w322 measured ~470KB), and an agent that pushes keeps
     # it in context whether the push passed or not. So: a verdict line when it
     # passed; the failing tests and bun's summary when it failed; the whole
-    # output only when the failing tests cannot be found (an unresolvable
+    # output when the run is UNMEASURED or the failing tests cannot be found (an unresolvable
     # import, a suite that ran nothing), because then the output is the cause.
     if [ "$unmeasured" -ne 0 ] || [ "$conformity" -ne 0 ]; then
       failing=$(echo "$out" | grep -E '^\\(fail\\)')
-      if [ -n "$failing" ]; then
+      if [ -n "$failing" ] && [ "$unmeasured" -eq 0 ]; then
         echo "$failing" >&2
         echo "$out" | grep -E '^[[:space:]]*[0-9]+ (pass|fail|error)|^Ran ' >&2
       else
         echo "$out" >&2
       fi
     else
-      npass=$(echo "$out" | grep -E '^[[:space:]]*[0-9]+ pass' | grep -oE '[0-9]+' | head -1)
-      nfail=$(echo "$out" | grep -E '^[[:space:]]*[0-9]+ fail' | grep -oE '[0-9]+' | head -1)
+      npass=$(echo "$out" | grep -E '^[[:space:]]*[0-9]+ pass' | grep -oE '[0-9]+' | tail -1)
+      nfail=$(echo "$out" | grep -E '^[[:space:]]*[0-9]+ fail' | grep -oE '[0-9]+' | tail -1)
       echo "pre-push: conformity suite passed (\${npass:-0} pass / \${nfail:-0} fail)" >&2
     fi
   fi
