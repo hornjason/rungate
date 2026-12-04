@@ -74,6 +74,14 @@
         "test/ai-review-ledger-home.test.ts"
       ],
       "issue": 3660
+    },
+    {
+      "owner": "w/3673-nuc-w7",
+      "paths": [
+        "lib/review-execution-reading.ts",
+        "test/review-execution-reading.test.ts"
+      ],
+      "issue": 3673
     }
   ]
 }
