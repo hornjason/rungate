@@ -2,6 +2,7 @@
 // named drop a form of input they used to pass through.
 import { describe, expect, test } from "bun:test";
 import { visibleText } from "../lib/claude-md-contract";
+import { generatedMarker } from "../lib/hand-typed-scan";
 import { cell } from "../scripts/criterion-inventory";
 
 describe("sanitization-family fixes (#3638 slice B)", () => {
@@ -18,5 +19,10 @@ describe("sanitization-family fixes (#3638 slice B)", () => {
     // Unescaped, `a\|b` read as `a\` then a cell break.
     expect(cell("a\\|b")).toBe("a\\\\\\|b");
     expect(cell("a|b")).toBe("a\\|b");
+  });
+
+  test("a doc comment closed by `--!>` does not leave later prose inside a comment", () => {
+    const doc = "<!-- reviewed --!>\nAuto-generated counts below.\nThere are 14 rules.\n";
+    expect(generatedMarker(doc, "doc").generated).toBe(false);
   });
 });

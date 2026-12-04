@@ -280,14 +280,16 @@ function commentLines(lines: readonly string[], kind: "doc" | "source", roles: r
   const opens = kind === "doc" ? /^\s*<!--/ : /^\s*\/\*/;
   const single = kind === "doc" ? null : /^\s*(\/\/|\*)/;
   let inside = false;
+  // An HTML parser also ends a comment at `--!>`; the doc kind accepts both.
+  const closes = (line: string, from = 0) => line.includes(close, from) || (kind === "doc" && line.includes("--!>", from));
   return lines.map((line, i) => {
     if (roles !== null && roles[i] !== "prose") return null;
     if (inside) {
-      if (line.includes(close)) inside = false;
+      if (closes(line)) inside = false;
       return "inside";
     }
     if (opens.test(line)) {
-      if (!line.includes(close, line.indexOf(open) + open.length)) inside = true;
+      if (!closes(line, line.indexOf(open) + open.length)) inside = true;
       return "opens";
     }
     return single?.test(line) ? "opens" : null;
