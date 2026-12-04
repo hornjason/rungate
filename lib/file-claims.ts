@@ -278,6 +278,8 @@ export interface PullState {
   number: number;
   /** `OPEN`, `CLOSED` or `MERGED`. A draft pull request is `OPEN`. */
   state: string;
+  /** The branch tip when the pull request left open; compared with the ref's tip. */
+  headRefOid?: string;
 }
 
 /**
@@ -335,6 +337,7 @@ export function ownerState(
   pulls: readonly PullState[] | null,
   refExists: boolean,
   refsRefreshed: boolean,
+  refTip: string | null = null,
 ): { state: OwnerState; why: string } {
   if (pulls === null) {
     return { state: "unmeasured", why: "the tracker could not be read for this branch" };
@@ -344,6 +347,14 @@ export function ownerState(
     return { state: "live", why: `open pull request ${open.map(p => `#${p.number}`).join(", ")}` };
   }
   if (pulls.length > 0) {
+    // A branch pushed again after its last pull request closed is somebody writing. A merged
+    // branch's ref is never deleted here, so the ref's existence cannot tell the two apart; its
+    // tip can: the closed or merged head is the tip the branch had when that pull request left,
+    // and any other tip is a commit no pull request carries. Unknown (`null`) keeps the
+    // pull-request-only reading, since a tip nobody read is not a branch that moved.
+    if (refExists && refTip !== null && !pulls.some(p => p.headRefOid === refTip)) {
+      return { state: "live", why: "branch was pushed after its last pull request closed, and no pull request carries that commit" };
+    }
     return {
       state: "landed",
       why: `no open pull request (${pulls.map(p => `#${p.number} ${p.state.toLowerCase()}`).join(", ")})`,

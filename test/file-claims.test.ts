@@ -37,7 +37,7 @@ import {
   type PullState,
 } from "../lib/file-claims";
 import { underPrefix } from "../lib/repo-path";
-import { pruneClaims, repoSlug } from "../scripts/claim-files";
+import { pruneClaims, readRegistry, repoSlug } from "../scripts/claim-files";
 
 const REPO = join(import.meta.dir, "..");
 const PAIR = ["lib/scaffold/ai-review-step.ts", ".github/workflows/ai-review.yml"];
@@ -380,6 +380,17 @@ describe("#1413: liveness comes from the tracker, not from the commit graph", ()
     expect(ownerState([{ number: 9, state: "CLOSED" }], true, true).state).toBe("landed");
   });
 
+  test("a merged branch pushed AGAIN (ref tip is not the merged head) is LIVE", () => {
+    // ai-review rounds 1-3: the ref exists for merged branches too, so only the tip tells them apart.
+    const merged: PullState[] = [{ number: 5, state: "MERGED", headRefOid: "aaa" }];
+    expect(ownerState(merged, true, true, "bbb").state).toBe("live");
+    expect(ownerState(merged, true, true, "aaa").state).toBe("landed");
+    // a tip nobody read is not a branch that moved
+    expect(ownerState(merged, true, true, null).state).toBe("landed");
+    // a deleted ref has no tip to compare
+    expect(ownerState(merged, false, true, null).state).toBe("landed");
+  });
+
   test("one open among several closed keeps the owner live", () => {
     const r = ownerState(
       [{ number: 9, state: "CLOSED" }, { number: 10, state: "OPEN" }, { number: 11, state: "MERGED" }],
@@ -590,6 +601,38 @@ describe("#1413: an owner this worktree cannot resolve is UNMEASURED, never free
       [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--ref", "trunk", ...args],
       { encoding: "utf-8" },
     );
+
+  test("#3654: a claim pushed on its owner's branch is read before that branch merges", () => {
+    // ai-review rounds 1-3: only the default branch was read, so an unmerged claim read free.
+    const dir = fixture([]);
+    try {
+      const g = (...a: string[]) => gitIn(dir, ...a);
+      g("checkout", "-q", "-b", "rg/pending");
+      mkdirSync(join(dir, FILE_CLAIMS_DIR), { recursive: true });
+      writeFileSync(
+        join(dir, claimFilePath("rg/pending")),
+        JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: [{ owner: "rg/pending", paths: ["lib/p.ts"] }] }),
+      );
+      g("add", "-A");
+      g("commit", "-q", "-m", "claim");
+      g("update-ref", "refs/remotes/origin/rg/pending", "HEAD");
+      g("checkout", "-q", "trunk");
+      const reading = readRegistry(dir, "trunk");
+      expect(reading.status).toBe("read");
+      expect(reading.claims.map(c => c.owner)).toEqual(["rg/pending"]);
+      // break it: a branch file naming another owner refuses the whole reading
+      g("checkout", "-q", "rg/pending");
+      writeFileSync(
+        join(dir, claimFilePath("rg/pending")),
+        JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: [{ owner: "rg/other", paths: ["lib/p.ts"] }] }),
+      );
+      g("commit", "-q", "-a", "-m", "bad");
+      g("update-ref", "refs/remotes/origin/rg/pending", "HEAD");
+      expect(readRegistry(dir, "trunk").status).toBe("unreadable");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   test("#3654: --check run from a subdirectory still reads the registry at the repo root", () => {
     // `ls-tree` without --full-tree lists relative to the cwd, so from lib/ the
@@ -838,6 +881,7 @@ describe("#1413: no lookup in claim-files.ts may default to the safe-looking ans
     "pullsForBranch",
     "headsIn",
     "readFromRemote",
+    "readRegistry",
     "readLocal",
     "writeStore",
   ] as const;
@@ -858,10 +902,10 @@ describe("#1413: no lookup in claim-files.ts may default to the safe-looking ans
     const spawns = [...SCRIPT.matchAll(/\bspawnSync\(/g)].length;
     expect(
       spawns,
-      `claim-files.ts now makes ${spawns} spawnSync calls; the audit table in its header covers 5 ` +
-        "(git, gh, git show, rev-parse, gh listing). Add the new one to the table and to LOOKUPS here, " +
+      `claim-files.ts now makes ${spawns} spawnSync calls; the audit table in its header covers 7 ` +
+        "(git, gh, git show, rev-parse, gh listing, branch listing, batch read). Add the new one to the table and to LOOKUPS here, " +
         "and say what it does when it cannot resolve.",
-    ).toBe(5);
+    ).toBe(7);
   });
 
   test("defaultBranch refuses rather than assuming main", () => {
