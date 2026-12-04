@@ -106,7 +106,7 @@ if (recordPath === undefined) {
   let recorded: PackReading | undefined;
   if (recordedPath !== undefined) {
     // A malformed record must refuse HERE, once: entries without a hash would read as
-    // every file differing, which is STALE, and STALE deprecates the package.
+    // every file differing, which is STALE, and STALE rolls `latest` back (CRC-M15, #3562).
     const parsed = JSON.parse(readFileSync(recordedPath, "utf8")) as Partial<PackReading>;
     const wellFormed =
       typeof parsed.name === "string" &&
