@@ -37,6 +37,9 @@ import {
   AI_REVIEW_ANSWERED_DESCRIPTION_MAX,
   AI_REVIEW_THREAD_POPULATION_MARKER,
   answeredStatus,
+  findingsUnanswered,
+  threadBody,
+  threadKeyFrom,
   type AnsweredHeadFacts,
   type AnsweredThread,
 } from "../lib/scaffold/ai-review-findings";
@@ -501,5 +504,21 @@ describe("ai-review-answered: the script sets the status", () => {
 describe("ai-review-answered: the scaffold owns it", () => {
   test("the file is an owned file", () => {
     expect(OWNED_FILES.some(f => f.path === `.github/workflows/${AI_REVIEW_ANSWERED_WORKFLOW_FILE}`)).toBe(true);
+  });
+});
+
+describe("ai-review-answered: a finding the poster cannot key is still a finding", () => {
+  test("threadBody with no key still writes a marker, so findingsUnanswered sees the thread", () => {
+    const body = threadBody({ severity: "high", summary: "no file, no key" }, null);
+    expect(body).toContain(`<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `);
+    const r = findingsUnanswered([{ body, replies: [] }]);
+    expect(r.status === "MEASURED" && r.unanswered.length).toBe(1);
+  });
+
+  test("two different keyless findings get different keys", () => {
+    const a = threadBody({ severity: "high", summary: "one" }, null);
+    const b = threadBody({ severity: "high", summary: "two" }, null);
+    expect(threadKeyFrom(a)).not.toBeNull();
+    expect(threadKeyFrom(a)).not.toBe(threadKeyFrom(b));
   });
 });
