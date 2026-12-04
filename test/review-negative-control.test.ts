@@ -2796,18 +2796,25 @@ describe("#3705: the thirteenth readings bank CRC-A4's second-half planted arm, 
     expect(a4ArmClears(brokenClean, "stale-doc-line", "clean")).toBe(false);
   });
 
-  test("the ai-review workflow and REVIEW.md the planted arm ran on differ from the twelfth's only by the version pin", () => {
-    expect(String(block.reviewerReadFrom)).toContain("differs only in that version pin");
+  // What this does and does not check: that the pairing's limits are stated in all three places a reader meets it. It does
+  // not re-derive "the two bases differ only in the pin" from git, which a shallow CI clone cannot do; that comparison was
+  // run once, with the command in `reviewerReadFrom`.
+  test("the pairing's limits are stated where it is read: the clean arm was not re-drawn, the versions differ, the package change was not compared", () => {
     expect((block.gaps as string[]).some(g => /clean arm was not re-drawn/.test(g) && /0\.8\.54/.test(g) && /0\.8\.55/.test(g)), "the gaps name the pairing's reviewer versions").toBe(true);
+    expect(String(block.reviewerReadFrom)).toMatch(/git diff e20d2fbd f1f2982f/);
+    expect(String(block.reviewerReadFrom)).toContain("was not compared");
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/\s+/g, " ");
+    expect(readme).toContain("what its adjudicator and scorer do differently was not compared");
+    expect(spec()).toContain("changed in #3704 in ways not compared");
   });
 
   test("the box is ticked only on readings that support both halves, the spec's entry says why, and it says what the tick does not claim", () => {
     const s = spec();
     const line = s.split("\n").find(l => l.startsWith(`- [ ] ${A4_CRITERION}:`) || l.startsWith(`- [x] ${A4_CRITERION}:`));
     expect(line, `${A4_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
-    // The tick itself is `sync-sc-status`'s, from a passing run of this file, so the case permits either box and refuses an unsupported tick.
-    expect(A4_HALVES.every(x => a4HalfSupportedNow(x.subject)), "both halves are supported, so the tick is owed").toBe(true);
-    expect(!line!.startsWith("- [x]") || A4_HALVES.every(x => a4HalfSupportedNow(x.subject)), `${A4_CRITERION} is ticked and the readings do not support both halves`).toBe(true);
+    // Ticked by `sync-sc-status` from a passing run of this file (#3705), so the box is now required: reverting the tick reddens this case.
+    expect(A4_HALVES.every(x => a4HalfSupportedNow(x.subject)), "both halves are supported by the readings on file").toBe(true);
+    expect(line!.startsWith("- [x]"), `${A4_CRITERION} is not ticked, and the readings support it`).toBe(true);
     expect(s).toContain("What the tick does not claim");
     expect(s).toContain("Read a thirteenth time 2026-12-04");
     expect(String(block.theReading)).toContain("3 of 3");

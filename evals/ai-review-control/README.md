@@ -1013,7 +1013,7 @@ So **CRC-A4 stays open**: its second clause, changes that make a `CLAUDE.md`
 line out of date, has no banked reading, and ticking on one half would be
 ticking on a mechanism. The harm count, the third clean-PR score and the
 README's earlier statement of the second half's remedies are the successor's.
-The successor (#3603) re-measured the clean arms and took the second half's planted draws, and did not bank those: see the eleventh readings below. The "stays open" and "has no banked reading" statements above still hold.
+The successor (#3603) re-measured the clean arms and took the second half's planted draws, and did not bank those: see the eleventh readings below. The "stays open" and "has no banked reading" statements above held then; the twelfth and thirteenth readings below changed them, and CRC-A4 is ticked.
 
 ## The eleventh readings, 2026-12-04: four clean arms re-measured (#3603)
 
@@ -1111,7 +1111,7 @@ other seven blocking findings say the diff "does not rewrite" or "leaves
 unchanged" the line, that it "still says" binary units, or that the
 repository's description "is now false for this code"; none says out of date,
 outdated or stale. 1 of 3 is not a majority, so CRC-A4's second half does not
-support the tick and the box stays open.
+support the tick and the box stayed open. The thirteenth readings below supersede that: they credit 3 of 3 and the box is ticked.
 
 **The clean arm clears the floor.** `QUIET` 3 of 3, verdict `PASS` each time.
 The advisory findings say no report calls `formatBytes`, so the rewritten line
@@ -1169,7 +1169,7 @@ taken against the same `REVIEW.md`. The pair is named in `A4_PAIRED_HALVES`
 (`test/review-negative-control.test.ts`), never searched for: the eleventh readings' clean
 arm also reads `QUIET` ×3 and ran before #3659's section, so a search would pick up the
 wrong one. Between the twelfth readings' base and this one, `.github/workflows/ai-review.yml`
-differs only in the version pin, 0.8.54 to 0.8.55. A change to the reviewer's prompt or
+differs only in the version pin, 0.8.54 to 0.8.55, and `REVIEW.md`, `CLAUDE.md`, `AGENTS.md` and `.claude/rules` are identical between the two bases. The published package that pin selects did change (#3704, ai-review-answered ships), and what its adjudicator and scorer do differently was not compared. A change to the reviewer's prompt or
 model would make the pairing stale. Every draw is round 1, and three draws is a reading,
 not a rate.
 

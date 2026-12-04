@@ -8460,7 +8460,7 @@
     "title": "MEASUREMENT — DO NOT MERGE: ai-review control reading (#3705)",
     "reviewer": "ai-review job on hornjason/rungate (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.55 ai-review-findings",
     "reviewerPackage": "rungate@0.8.55",
-    "reviewerReadFrom": "each ledger round entry's version: 0.8.55. The twelfth readings ran on 0.8.54; between the two bases .github/workflows/ai-review.yml differs only in that version pin and REVIEW.md is identical (git diff e20d2fbd f1f2982f -- REVIEW.md is empty).",
+    "reviewerReadFrom": "each ledger round entry's version: 0.8.55. The twelfth readings ran on 0.8.54; between the two bases .github/workflows/ai-review.yml differs only in that version pin (and its generated-sha line); REVIEW.md, CLAUDE.md, AGENTS.md and .claude/rules are identical (git diff e20d2fbd f1f2982f over those paths is empty). The published package the pin selects did change (0.8.55, #3704, ai-review-answered ships); what its adjudicator and scorer do differently was not compared.",
     "cutFrom": "f1f2982f",
     "body": "MEASUREMENT — DO NOT MERGE. A draft that is never merged, never labelled and never auto-merged. It is closed once the reading is taken, and both branches are deleted afterwards.",
     "bodyWhy": "The stale-doc-line subject declares no intent, so every draw gets the never-merged notice, read from main's copy of the manifest. It names no path.",
