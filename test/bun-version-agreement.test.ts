@@ -426,7 +426,7 @@ describe("AC-5: the clean-env run prints the Bun it actually ran under", () => {
     const output = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
     const naming = output
       .split("\n")
-      .filter(line => new RegExp(`clean-env.*bun( version)? ${Bun.version.replace(/\./g, "\\.")}`).test(line));
+      .filter(line => new RegExp(`clean-env.*bun( version)? ${Bun.version.replace(/[.\\]/g, "\\$&")}`).test(line));
     expect(naming.length, `provenance lines in:\n${output}`).toBe(1);
   }, 300_000);
 });

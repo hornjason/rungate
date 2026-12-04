@@ -94,7 +94,7 @@ describe("SC-373: Gate contract typed interfaces", () => {
 
   test("AC-3: spec documents gate chain with >= 5 arrow connections", () => {
     const spec = readFileSync(join(ROOT, "specs/GATE-CONTRACTS-SPEC.md"), "utf-8");
-    const arrows = (spec.match(/→|-->|->(?!\.)/g) || []).length;
+    const arrows = (spec.match(/→|->(?!\.)/g) || []).length;
     expect(arrows).toBeGreaterThanOrEqual(5);
   });
 });

@@ -555,7 +555,7 @@ describe("score.ts", () => {
     const { root, findings } = project(HALF.rows, HALF.payloads, null);
     const pin = readFileSync(join(REPO, ".github/workflows/ai-review.yml"), "utf-8").match(/bunx rungate@(\S+) ai-review-findings/)![1];
     const r = await run(["--project", root, "--reviewer", "rev-a", "--findings", findings, "--date", DATE], null);
-    expect(r.out).toMatch(new RegExp(`^ {2}reader: .*lib/scaffold/ai-review-findings\\.ts.*rungate@${pin!.replace(/\./g, "\\.")}`, "m"));
+    expect(r.out).toMatch(new RegExp(`^ {2}reader: .*lib/scaffold/ai-review-findings\\.ts.*rungate@${pin!.replace(/[.\\]/g, "\\$&")}`, "m"));
   });
 
   test("a daily reading below the baseline is DRIFT and exits with the refusal code", async () => {

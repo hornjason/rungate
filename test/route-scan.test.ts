@@ -178,7 +178,8 @@ describe("#2974: scanRoutesAndPages, called from lib", () => {
     const contents = [
       `export const COMPUTED = ${JSON.stringify(COMPUTED)};`,
       `export const COMPUTED_SEGMENT = ${JSON.stringify(COMPUTED_SEGMENT)};`,
-      `export function scanRoutesAndPages() { return ${JSON.stringify(stub)}; }`,
+      // The stub travels in the environment, so no data is spliced into code.
+      `export function scanRoutesAndPages() { return JSON.parse(process.env.ROUTE_SCAN_STUB!); }`,
     ].join("\n");
     const preload = join(mkdtempSync(join(scratch, "stub-")), "stub.ts");
     const filter = `^${LIB.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`;
@@ -188,7 +189,10 @@ describe("#2974: scanRoutesAndPages, called from lib", () => {
         `plugin({ name: "route-scan-stub", setup(build) { build.onLoad({ filter: new RegExp(${JSON.stringify(filter)}) }, () => ({ contents: ${JSON.stringify(contents)}, loader: "ts" })); } });\n`,
     );
     const root = plant(TREE);
-    const gen = Bun.spawnSync(["bun", "--preload", preload, GENERATOR, root], { cwd: REPO_ROOT });
+    const gen = Bun.spawnSync(["bun", "--preload", preload, GENERATOR, root], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, ROUTE_SCAN_STUB: JSON.stringify(stub) },
+    });
     expect(gen.exitCode, gen.stderr.toString()).toBe(0);
     const md = readFileSync(join(root, "CODE-MAP.md"), "utf-8");
 

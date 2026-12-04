@@ -4057,6 +4057,11 @@ export function buildThreadsScript(version: string): string {
     `  exit 0`,
     `fi`,
     ``,
+    `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then`,
+    `  echo "${AI_REVIEW_THREADS_COMMAND}: no review ran on this push (the diff is unchanged), so no threads were posted"`,
+    `  exit 0`,
+    `fi`,
+    ``,
     `if [ ! -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ]; then`,
     `  echo "::warning title=AI review threads::UNMEASURED - no findings payload was written, so no review threads were posted. This is not a review that found nothing."`,
     `  exit 0`,
@@ -4283,7 +4288,7 @@ export function buildRetryDecideScript(): string {
     `set -uo pipefail`,
     `retry=""`,
     `mode="\${AI_REVIEW_MODE:-}"`,
-    `if [ -n "$mode" ] && [ "$mode" != "${AI_REVIEW_MODE_NONE}" ]; then`,
+    `if [ -n "$mode" ] && [ "$mode" != "${AI_REVIEW_MODE_NONE}" ] && [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" != yes ]; then`,
     `  for k in ${runs.join(" ")}; do`,
     `    outcome_var="AI_REVIEW_RUN_\${k}_OUTCOME"; exec_var="AI_REVIEW_RUN_\${k}_EXECUTION_FILE"; draft_var="AI_REVIEW_RUN_\${k}_DRAFT_SHA"`,
     `    if [ "\${!outcome_var:-}" = failure ] && [ -z "\${!exec_var:-}" ] && [ -z "\${!draft_var:-}" ]; then retry="$k"; break; fi`,
@@ -4307,6 +4312,202 @@ export function buildRetryDecideScript(): string {
     `{ printf 'prompt<<AI_REVIEW_RETRY_PROMPT_OUTPUT\\n'; printf '%s\\n' "$prompt"; printf 'AI_REVIEW_RETRY_PROMPT_OUTPUT\\n'; } >> "\${GITHUB_OUTPUT}"`,
     `exit 0`,
   ].join("\n");
+}
+
+/**
+ * #3585 (CRC-N2): a push that leaves the pull request's own diff unchanged is
+ * not reviewed again. A merge of the base branch in, or a rebase onto it,
+ * moves the head and leaves what the pull request changes where it was, and
+ * the round that reviewed that diff already said what it thought.
+ *
+ * ONE step decides, before the round is counted: the digest of the diff, the
+ * last round's digest from the ledger, and the answer. Every later step reads
+ * the answer from this step's OUTPUTS, never from a file: a file in the
+ * findings directory is writable by the reviewer, and an output is not.
+ *
+ * No step carries an `if:` (a skipped required check can read as satisfied),
+ * so "no reviewer run starts" is the existing mechanism for a run that must
+ * not start: the prompt the action is given is empty, and the action skips
+ * itself with no model call. The report step then repeats the earlier round's
+ * conclusion under the title below.
+ */
+export const AI_REVIEW_UNCHANGED_STEP_ID = "ai-review-unchanged";
+export const AI_REVIEW_UNCHANGED_STEP_NAME = "Compare this pull request's diff with the last round's";
+/** The step outputs. `unchanged` is `yes` or `no`, nothing else. */
+export const AI_REVIEW_UNCHANGED_OUTPUT = "unchanged";
+export const AI_REVIEW_UNCHANGED_OF_OUTPUT = "of_round";
+export const AI_REVIEW_UNCHANGED_CONCLUSION_OUTPUT = "conclusion";
+export const AI_REVIEW_UNCHANGED_DIGEST_OUTPUT = "digest";
+export const AI_REVIEW_UNCHANGED_SKIPPED_OUTPUT = "skipped";
+/** The variables the later steps read those outputs through. */
+export const AI_REVIEW_UNCHANGED_VAR = "AI_REVIEW_UNCHANGED";
+export const AI_REVIEW_UNCHANGED_OF_VAR = "AI_REVIEW_UNCHANGED_OF";
+export const AI_REVIEW_UNCHANGED_CONCLUSION_VAR = "AI_REVIEW_UNCHANGED_CONCLUSION";
+export const AI_REVIEW_DIFF_DIGEST_VAR = "AI_REVIEW_DIFF_DIGEST";
+export const AI_REVIEW_UNCHANGED_SKIPPED_VAR = "AI_REVIEW_UNCHANGED_SKIPPED";
+export const AI_REVIEW_EVENT_ACTION_VAR = "AI_REVIEW_EVENT_ACTION";
+/** The ledger entry's own fields: the digest the round reviewed, and how many later pushes repeated it. */
+export const AI_REVIEW_LEDGER_DIGEST_FIELD = "digest";
+export const AI_REVIEW_LEDGER_UNCHANGED_FIELD = "unchanged";
+/** The check's title on a push that is not reviewed again; `N` is the round it repeats. */
+export const aiReviewUnchangedTitle = (round: string): string => `diff unchanged since round ${round}: not reviewed again`;
+
+/**
+ * A prompt that is empty when the diff is unchanged (#3585), so the action
+ * skips itself with no model call: the same mechanism the reviewer runs use,
+ * for a prompt that is written in the workflow and not by a step. The text is
+ * the argument of `format()`, because it carries `${{ }}` expressions of its
+ * own and an expression cannot be nested in a string literal: each becomes a
+ * `{n}` argument, and every other `{`, `}` and `'` is doubled the way
+ * `format()` and a string literal read them. `unchanged` is the whole
+ * `${{ steps.<decide>.outputs.unchanged }}` expression; what comes back is the
+ * prompt's lines, for the caller to indent.
+ */
+export function aiReviewGatedPrompt(text: string, unchanged: string): string[] {
+  const exprs: string[] = [];
+  const marked = text.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_m, e: string) => {
+    exprs.push(e);
+    return `\u0000${exprs.length - 1}\u0000`;
+  });
+  const body = marked
+    .replaceAll("'", "''")
+    .replaceAll("{", "{{")
+    .replaceAll("}", "}}")
+    .replace(/\u0000(\d+)\u0000/g, "{$1}");
+  const gate = unchanged.replace(/^\$\{\{\s*/, "").replace(/\s*\}\}$/, "");
+  const args = exprs.map(e => `, ${e}`).join("");
+  return `\${{ ${gate} != 'yes' && format('${body}'${args}) || '' }}`.split("\n");
+}
+
+/**
+ * The script of the step above. It always exits 0: a digest it cannot read,
+ * a ledger it cannot read, a prior round it cannot place or a conclusion it
+ * cannot read each leave `unchanged=no`, and the round runs as it does today.
+ * The digest is `git patch-id --verbatim` of `git diff <built-on> HEAD`: the
+ * checkout is the merge ref, and its first parent is the base the merge was
+ * built on, so that diff is what the pull request changes whatever the base did
+ * since (#2970). A patch id keys on the changed lines and their context and
+ * not on line numbers, so a base that moved elsewhere in the same file does not
+ * change it; `--verbatim` keeps whitespace in it.
+ */
+export function buildUnchangedScript(): string {
+  const template = String.raw`set -uo pipefail
+
+emit() { printf '%s=%s\n' "$1" "$2" >> "@{GITHUB_OUTPUT}"; }
+decided=no; of_round=""; conclusion=""; digest=""; skipped=""
+finish() {
+  emit @UNCHANGED@ "@{decided}"; emit @OF@ "@{of_round}"; emit @CONCLUSION@ "@{conclusion}"
+  emit @DIGEST@ "@{digest}"; emit @SKIPPED@ "@{skipped}"
+  if [ -n "@{1:-}" ]; then echo "::notice title=AI review diff digest::$1"; fi
+  exit 0
+}
+
+if [ "@{@EVENT@:-}" != pull_request ] || [ -z "@{@PR@:-}" ]; then finish ""; fi
+
+base="@{@BUILT_ON@:-}"
+if [ -z "@{base}" ]; then finish "the commit the merge ref was built on is unknown, so the diff has no digest and this round runs in full."; fi
+digest=$(@ISOLATED@ diff --no-ext-diff --no-textconv --binary "@{base}" HEAD 2>/dev/null | @ISOLATED@ patch-id --verbatim 2>/dev/null | cut -d' ' -f1) || digest=""
+case "@{digest}" in ""|*[!0-9a-f]*) digest=""; finish "the diff against the base could not be digested, so this round runs in full." ;; esac
+
+if [ -z "@{@TOKEN@:-}" ] || [ -z "@{@REPO@:-}" ] || ! command -v jq >/dev/null 2>&1; then finish "the ledger could not be read here, so this round runs in full."; fi
+api="@{@API@:-https://api.github.com}"
+
+selected=""; page=1; complete=no
+while [ "@{page}" -le @MAXPAGES@ ]; do
+  if ! body=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/issues/@{@PR@}/comments?per_page=100&page=@{page}"); then finish "the pull request's comments could not be read, so this round runs in full."; fi
+  if ! printf '%s' "@{body}" | jq -e 'type == "array"' >/dev/null 2>&1; then finish "the pull request's comments were not a list, so this round runs in full."; fi
+  if ! found=$(printf '%s' "@{body}" | jq -c --arg m '@MARKER@' --arg login '@LOGIN@' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null and (.body | contains($m)))] | first // empty'); then finish "the ledger could not be searched for, so this round runs in full."; fi
+  if [ -n "@{found}" ]; then selected="@{found}"; complete=yes; break; fi
+  count=$(printf '%s' "@{body}" | jq -r 'length') || count=100
+  if [ "@{count}" -lt 100 ]; then complete=yes; break; fi
+  page=$((page + 1))
+done
+if [ "@{complete}" != yes ]; then finish ""; fi
+if [ -z "@{selected}" ]; then skipped=0; finish ""; fi
+
+if ! fenced=$(printf '%s' "@{selected}" | jq -r --arg m '@MARKER@' --arg f '` + "```json" + String.raw`' '
+    (.body // "") as $b | ($b | split($m)) as $mp
+    | (if ($mp | length) < 2 then error("marker") else ($mp[1:] | join($m)) end) as $after
+    | ($after | split($f)) as $fp
+    | (if ($fp | length) < 2 then error("fence") else ($fp[1:] | join($f)) end) as $block
+    | ($block | split("\n")) as $lp
+    | (if ($lp | length) < 2 then error("fence") else ($lp[1:] | join("\n")) end) as $rest
+    | ($rest | split("\n` + "```" + String.raw`")) as $cp
+    | if ($cp | length) < 2 then error("unterminated") else $cp[0] end' 2>/dev/null); then
+  finish "the ledger's JSON block could not be read, so this round runs in full."
+fi
+if ! reading=$(printf '%s' "@{fenced}" | jq -r --arg d "@{digest}" '
+    (if type == "array" then . elif (type == "object" and ((.rounds | type) == "array")) then .rounds else error("shape") end)
+    | [ .[] | select(type == "object") ] as $r
+    | ([ $r[] | (.@UNCHANGEDFIELD@ | if type == "array" then length else 0 end) ] | add // 0) as $skipped
+    | ([ $r[] | select((.round | type) == "number") ] | sort_by(.round) | last // null) as $last
+    | [ ($skipped | floor | tostring),
+        (if $last == null then "-" else ($last.round | floor | tostring) end),
+        (if $last != null and $last.verdict == "@BLOCK@" then "yes" else "no" end),
+        (if $last != null and ($last.@DIGESTFIELD@ | type) == "string" and $last.@DIGESTFIELD@ == $d and ($last.verdict | type) == "string" and ($last.run | type) == "string" and $last.run != "" then $last.run else "-" end)
+      ] | join(" ")' 2>/dev/null); then
+  finish "the ledger's rounds could not be read, so this round runs in full."
+fi
+read -r skipped last_round blocking last_run <<< "@{reading}"
+if [ "@{last_round}" = - ]; then last_round=""; fi
+if [ "@{last_run}" = - ]; then last_run=""; fi
+case "@{skipped}" in ""|*[!0-9]*) skipped=""; finish "the ledger's count of repeated pushes could not be read, so this round runs in full." ;; esac
+
+if [ "@{@EVENTACTION@:-}" != synchronize ] || [ -z "@{last_run}" ]; then finish ""; fi
+case "@{last_run}@{last_round}" in *[!0-9]*|"") finish "the earlier round could not be placed, so this round runs in full." ;; esac
+if ! prior=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/actions/runs/@{last_run}" | jq -r '.conclusion // ""'); then finish "round @{last_round}'s conclusion could not be read, so this round runs in full."; fi
+case "@{prior}" in success|failure) ;; *) finish "round @{last_round} has no readable conclusion (@{prior:-none}), so this round runs in full." ;; esac
+# A red is repeated only when the round itself blocked. A run that went red for a
+# reason that is not a finding (a failed API call after the ledger was written)
+# says nothing about the diff, and the diff is reviewed.
+if [ "@{prior}" = failure ] && [ "@{blocking}" != yes ]; then finish "round @{last_round} failed without a blocking verdict, so this round runs in full."; fi
+
+# Recorded BEFORE it is decided, on the round it repeats, as the id of THIS run:
+# the round counter subtracts these runs, and a list of ids is not counted twice
+# when this job is re-run. A record that did not land means the run is NOT
+# skipped, so every skipped run is one the counter can subtract.
+cid=$(printf '%s' "@{selected}" | jq -r '.id // empty') || cid=""
+case "@{cid}@{GITHUB_RUN_ID:-}" in *[!0-9]*|"") finish "the ledger comment or this run could not be identified, so this round runs in full." ;; esac
+doc=$(mktemp) && next=$(mktemp) || finish "no temporary file for the ledger, so this round runs in full."
+if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "@{last_round}" '
+    def bump: . as $a
+      | ([range(0; length) | select(($a[.] | type) == "object" and ($a[.].round | type) == "number")] | sort_by($a[.].round) | last) as $i
+      | if $i == null or ($a[$i].round | floor) != $at then $a
+        else $a | .[$i].@UNCHANGEDFIELD@ = ((((.[$i].@UNCHANGEDFIELD@ | if type == "array" then . else [] end) + [$run])) | unique) end;
+    if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
+  || ! printf '%s' "@{selected}" | jq -r --arg c "@{fenced}" --rawfile n "@{doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "@{next}" 2>/dev/null \
+  || [ "$(wc -c < "@{next}")" -ge 65000 ]; then
+  rm -f "@{doc}" "@{next}"; finish "this push could not be written onto round @{last_round}'s ledger entry, so this round runs in full."
+fi
+if ! jq -n --rawfile b "@{next}" '{body: $b}' | curl -sS -f -X PATCH -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" --data-binary @- "@{api}/repos/@{@REPO@}/issues/comments/@{cid}" >/dev/null 2>&1; then
+  rm -f "@{doc}" "@{next}"; finish "the ledger could not be updated, so this round runs in full."
+fi
+rm -f "@{doc}" "@{next}"
+
+decided=yes; of_round="@{last_round}"; conclusion="@{prior}"
+finish ""
+`;
+  return template
+    .replaceAll("@{", "${")
+    .replaceAll("@UNCHANGED@", AI_REVIEW_UNCHANGED_OUTPUT)
+    .replaceAll("@OF@", AI_REVIEW_UNCHANGED_OF_OUTPUT)
+    .replaceAll("@CONCLUSION@", AI_REVIEW_UNCHANGED_CONCLUSION_OUTPUT)
+    .replaceAll("@DIGEST@", AI_REVIEW_UNCHANGED_DIGEST_OUTPUT)
+    .replaceAll("@SKIPPED@", AI_REVIEW_UNCHANGED_SKIPPED_OUTPUT)
+    .replaceAll("@ISOLATED@", AI_REVIEW_GIT_ISOLATED)
+    .replaceAll("@MARKER@", AI_REVIEW_LEDGER_MARKER)
+    .replaceAll("@LOGIN@", AI_REVIEW_LEDGER_BOT_LOGIN)
+    .replaceAll("@MAXPAGES@", String(AI_REVIEW_LEDGER_MAX_PAGES))
+    .replaceAll("@BLOCK@", AI_REVIEW_BLOCK_VERDICT)
+    .replaceAll("@UNCHANGEDFIELD@", AI_REVIEW_LEDGER_UNCHANGED_FIELD)
+    .replaceAll("@DIGESTFIELD@", AI_REVIEW_LEDGER_DIGEST_FIELD)
+    .replaceAll("@EVENTACTION@", AI_REVIEW_EVENT_ACTION_VAR)
+    .replaceAll("@EVENT@", AI_REVIEW_EVENT_VAR)
+    .replaceAll("@PR@", AI_REVIEW_LEDGER_PR_VAR)
+    .replaceAll("@TOKEN@", AI_REVIEW_LEDGER_TOKEN_VAR)
+    .replaceAll("@REPO@", AI_REVIEW_LEDGER_REPO_VAR)
+    .replaceAll("@API@", AI_REVIEW_LEDGER_API_VAR)
+    .replaceAll("@BUILT_ON@", AI_REVIEW_BUILT_ON_VAR);
 }
 
 /** The line that ends the prompt heredoc in the prompt step's script. */
@@ -4334,6 +4535,7 @@ export function buildPromptStepScript(): string {
   return [
     `set -uo pipefail`,
     `prompt=""`,
+    `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then echo "::notice title=AI review::no reviewer run starts: the diff is unchanged since round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}, so the reviewer is given no prompt (#3585)"; printf 'prompt=\\n' >> "\${GITHUB_OUTPUT}"; exit 0; fi`,
     ...names.map(n => `if [ -z "\${${n}:-}" ]; then echo "::warning title=AI review prompt::no path for ${n}, so the reviewer is given no prompt and the round is UNMEASURED"; printf 'prompt=\\n' >> "\${GITHUB_OUTPUT}"; exit 0; fi`),
     `shopt -u patsub_replacement 2>/dev/null || true`,
     `IFS= read -r -d '' prompt <<'${AI_REVIEW_PROMPT_DELIMITER}' || true`,
@@ -4397,6 +4599,8 @@ export function buildMergeDraftsScript(version: string): string {
     `kept="\${dir}${AI_REVIEW_KEPT_DIR_SUFFIX}"`,
     `# Only the merge writes the round's payload; anything already there is not it.`,
     `rm -f "$payload"`,
+    // #3585: no run started, so there is no draft to merge and no failure to report.
+    `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then echo "AI review drafts: no reviewer run started on this push (the diff is unchanged), so there is nothing to merge"; exit 0; fi`,
     `# A kept file is read only if it is exactly what its run's keep step recorded.`,
     `# Sets REPLY to the path, or to "" — naming any file that changed after its run.`,
     `check() {`,
@@ -5400,6 +5604,12 @@ set -uo pipefail
 
 ${AI_REVIEW_ANNOTATION_ESCAPE}
 
+# #3585: no review ran on this push, so there is nothing for the verifiers to read.
+if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
+  echo "AI review evidence: the diff is unchanged since the last round, so no evidence is written and no verifier runs"
+  exit 0
+fi
+
 if [ -z "\${RUNNER_TEMP:-}" ] || [ -z "\${GITHUB_OUTPUT:-}" ]; then
   ${unmeasured("RUNNER_TEMP or GITHUB_OUTPUT is unset, so no evidence directory was made")}
   exit 0
@@ -6199,6 +6409,18 @@ case "\${total}" in
 esac
 
 round="\${total}"
+# #3585: a push whose diff was unchanged since the last round ran no review, and
+# is no round. The decide step before this one read how many such runs the
+# ledger holds; the Actions count above still includes them. Never below 1.
+repeated="\${${AI_REVIEW_UNCHANGED_SKIPPED_VAR}:-}"
+if [ -z "\${repeated}" ]; then
+  echo "::warning title=${AI_REVIEW_ROUNDS_TITLE}::UNMEASURED - the ledger's count of pushes that were not reviewed again could not be read, so this round number counts every run of this workflow and may be higher than the number of reviews (#3585)."
+  repeated=0
+fi
+case "\${repeated}" in ''|*[!0-9]*) repeated=0 ;; esac
+if [ "\${repeated}" -lt "\${round}" ]; then
+  round=$((round - repeated))
+fi
 at_cap=
 if [ "\${round}" -gt ${cap} ]; then
   at_cap=1
@@ -8693,6 +8915,22 @@ ${roundTranscriptsShell("reading_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
 # \`::warning\` and not \`::notice\`: nothing reviewed this ref, and this
 # file's standing convention is that an unmeasured result is named as
 # unmeasured rather than reported as clean.
+# #3585 (CRC-N2): a push whose diff is unchanged since the last round started
+# no reviewer run, and this repeats that round's conclusion: red stays red,
+# green stays green. The answer is the decide step's OUTPUT, which no step the
+# reviewer can influence writes. \`::error\` goes to the same exit as every
+# refusal here. The colon in the title is escaped as an annotation property
+# requires.
+if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
+  unchanged_round="\${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}"
+  if [ "\${${AI_REVIEW_UNCHANGED_CONCLUSION_VAR}:-}" = success ]; then
+    echo "::notice title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
+    exit 0
+  fi
+  echo "::error title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
+  exit ${AI_REVIEW_REQUIRED_EXIT}
+fi
+
 if [ "\${${AI_REVIEW_EVENT_VAR}:-}" = ${AI_REVIEW_QUEUE_EVENT} ]; then
   echo "::warning title=${AI_REVIEW_UNMEASURED_TITLE}::${queueEntry}"
   if [ "\${${AI_REVIEW_REQUIRE_VAR}:-}" = "${AI_REVIEW_REQUIRE_VALUE}" ]; then
@@ -13092,6 +13330,14 @@ if [ -z "\${${AI_REVIEW_LEDGER_PR_VAR}:-}" ]; then
   exit 0
 fi
 
+# A push whose diff is unchanged since the last round ran no review (#3585),
+# so it has no round to record: the decide step already wrote the run's id onto
+# the round it repeats, which is how the round counter leaves it out.
+if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
+  echo "AI review ledger: the diff is unchanged since round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}, so this push is not a round and nothing is recorded"
+  exit 0
+fi
+
 if [ -z "\${${AI_REVIEW_LEDGER_TOKEN_VAR}:-}" ] || [ -z "\${${AI_REVIEW_LEDGER_REPO_VAR}:-}" ]; then
   ledger_note "this round's findings were not recorded: the API token or the repository name is missing from this step's environment, so there is nowhere to write the ledger. The round is lost to the history this cap depends on."
   exit 0
@@ -13384,12 +13630,13 @@ if ! entry=\$(printf '%s\\n' "\${findings}" | jq -nc \\
   --arg attempt "\${GITHUB_RUN_ATTEMPT:-}" \\
   --arg identity '${AI_REVIEW_LEDGER_IDENTITY_V1}' \\
   --arg version "\${${AI_REVIEW_LEDGER_VERSION_VAR}:-}" \\
+  --arg digest "\${${AI_REVIEW_DIFF_DIGEST_VAR}:-}" \\
   --argjson round "\${round}" \\
   --argjson turns "\${turns}" \\
   --argjson verdict "\${verdict}" \\
   --argjson review_scope "\${review_scope}" \\
   --argjson scope_reads "\${scope_reads}" \\
-  'input as \$findings | {at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, ${AI_REVIEW_LEDGER_VERSION_FIELD}:(if \$version == "" then null else \$version end), round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_CARRY_SCOPE_KEY}:\$review_scope, ${AI_REVIEW_LEDGER_SCOPE_READS_FIELD}:\$scope_reads, ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
+  'input as \$findings | {at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, ${AI_REVIEW_LEDGER_VERSION_FIELD}:(if \$version == "" then null else \$version end), round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_CARRY_SCOPE_KEY}:\$review_scope, ${AI_REVIEW_LEDGER_SCOPE_READS_FIELD}:\$scope_reads, ${AI_REVIEW_LEDGER_DIGEST_FIELD}:(if \$digest == "" then null else \$digest end), ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
   ledger_note "this round's entry could not be assembled, so nothing was recorded."
   exit 0
 fi
@@ -13950,6 +14197,29 @@ export function buildReviewRunStep(
   // that continued would hand the prompt an EMPTY round, and an empty round
   // is round 1 as far as the two ternaries below are concerned — which is
   // the bound silently resetting, dressed as a successful read.
+  // #3585: before the count, which subtracts what this step finds, and after
+  // the restore, which names the commit the merge ref was built on.
+  const unchangedOut = (output: string) => `\${{ steps.${AI_REVIEW_UNCHANGED_STEP_ID}.outputs.${output} }}`;
+  const unchangedStep = [
+    `- name: ${AI_REVIEW_UNCHANGED_STEP_NAME}`,
+    `  id: ${AI_REVIEW_UNCHANGED_STEP_ID}`,
+    `  env:`,
+    `    ${AI_REVIEW_EVENT_VAR}: \${{ github.event_name }}`,
+    `    ${AI_REVIEW_EVENT_ACTION_VAR}: \${{ github.event.action }}`,
+    `    ${AI_REVIEW_LEDGER_PR_VAR}: \${{ github.event.pull_request.number }}`,
+    `    ${AI_REVIEW_LEDGER_TOKEN_VAR}: \${{ secrets.GITHUB_TOKEN }}`,
+    `    ${AI_REVIEW_LEDGER_REPO_VAR}: \${{ github.repository }}`,
+    `    ${AI_REVIEW_LEDGER_API_VAR}: \${{ github.api_url }}`,
+    `    ${AI_REVIEW_BUILT_ON_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`,
+    `  run: |`,
+    ...runBody(buildUnchangedScript()),
+  ];
+  // The two readings every consumer takes, spelled once.
+  const unchangedFlag = [
+    `    ${AI_REVIEW_UNCHANGED_VAR}: ${unchangedOut(AI_REVIEW_UNCHANGED_OUTPUT)}`,
+    `    ${AI_REVIEW_UNCHANGED_OF_VAR}: ${unchangedOut(AI_REVIEW_UNCHANGED_OF_OUTPUT)}`,
+  ];
+
   const rounds = [
     `- name: ${AI_REVIEW_ROUNDS_STEP_NAME}`,
     `  id: ${AI_REVIEW_ROUNDS_STEP_ID}`,
@@ -13959,6 +14229,7 @@ export function buildReviewRunStep(
     // bash, and the script hands it to `curl --data-urlencode` rather than
     // splicing it into a URL.
     `    AI_REVIEW_ROUNDS_BRANCH: \${{ github.event.pull_request.head.ref }}`,
+    `    ${AI_REVIEW_UNCHANGED_SKIPPED_VAR}: ${unchangedOut(AI_REVIEW_UNCHANGED_SKIPPED_OUTPUT)}`,
     // A branch NAME is not a pull request (#1281). Branch names are reused —
     // reopened work, a deleted branch recreated — and the runs API has no
     // `pull_request=` filter, so a branch-only query hands this PR the
@@ -14082,6 +14353,7 @@ export function buildReviewRunStep(
     `  id: ${AI_REVIEW_PROMPT_STEP_ID}`,
     `  env:`,
     ...Object.entries(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(([name, expression]) => `    ${name}: ${expression}`),
+    ...unchangedFlag,
     `  run: |`,
     ...runBody(buildPromptStepScript()),
   ];
@@ -14101,6 +14373,7 @@ export function buildReviewRunStep(
     }),
     // CRC-B14: which run the spare repeated, from the decide step.
     `    ${AI_REVIEW_RETRY_FOR_VAR}: \${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.retry_for }}`,
+    ...unchangedFlag,
     `  run: |`,
     ...runBody(buildMergeDraftsScript(version)),
   ];
@@ -14169,6 +14442,7 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_FINDINGS_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.path }}`,
     // #2970's built-on commit, the one decider for which commit the base is.
     `    ${AI_REVIEW_BUILT_ON_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`,
+    ...unchangedFlag,
     `  run: |`,
     ...runBody(buildVerifierEvidenceScript()),
   ];
@@ -14191,7 +14465,7 @@ export function buildReviewRunStep(
     `    github_token: \${{ secrets.GITHUB_TOKEN }}`,
     `    claude_args: ${verifierClaudeArgs(vertex, k, depth)}`,
     `    prompt: |`,
-    ...buildVerifierPrompt(k).trimEnd().split("\n").map(l => (l ? `      ${l}` : "")),
+    ...aiReviewGatedPrompt(buildVerifierPrompt(k).trimEnd(), unchangedOut(AI_REVIEW_UNCHANGED_OUTPUT)).map(l => (l ? `      ${l}` : "")),
   ];
 
   // BEFORE the baseline, and that order is the whole of #836. The reviewing
@@ -14352,6 +14626,7 @@ export function buildReviewRunStep(
       `    ${aiReviewRunDigestVar(i + 1, "DRAFT")}: \${{ steps.${AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i]}.outputs.draft_sha }}`,
     ]),
     ...Object.entries(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(([name, expression]) => `    ${name}: ${expression}`),
+    ...unchangedFlag,
     `  run: |`,
     ...runBody(buildRetryDecideScript()),
   ];
@@ -14428,6 +14703,9 @@ export function buildReviewRunStep(
     // output. See `AI_REVIEW_INTENT_OUTPUT` — reading the state back off
     // disk let the subject of the check edit the check's own input.
     `    ${AI_REVIEW_INTENT_STATE_VAR}: \${{ steps.${AI_REVIEW_ROUNDS_STEP_ID}.outputs.${AI_REVIEW_INTENT_OUTPUT} }}`,
+    // #3585: the answer the decide step gave, and the conclusion it repeats.
+    ...unchangedFlag,
+    `    ${AI_REVIEW_UNCHANGED_CONCLUSION_VAR}: ${unchangedOut(AI_REVIEW_UNCHANGED_CONCLUSION_OUTPUT)}`,
     `    ${AI_REVIEW_REQUIRE_VAR}: \${{ vars.${AI_REVIEW_REQUIRE_VAR} }}`,
     // #867. Set by the runner, not by the repository — the branch it selects
     // exits 0, so a reading a consumer could configure would be a switch for
@@ -14551,6 +14829,10 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_LEDGER_REPO_VAR}: \${{ github.repository }}`,
     `    ${AI_REVIEW_LEDGER_API_VAR}: \${{ github.api_url }}`,
     `    ${AI_REVIEW_LEDGER_TOKEN_VAR}: \${{ secrets.GITHUB_TOKEN }}`,
+    // #3585. The digest of the diff this round reviewed, recorded on its
+    // entry; and whether this push is one that was not reviewed at all.
+    `    ${AI_REVIEW_DIFF_DIGEST_VAR}: ${unchangedOut(AI_REVIEW_UNCHANGED_DIGEST_OUTPUT)}`,
+    ...unchangedFlag,
     `  run: |`,
     ...runBody(buildPersistScript()),
   ];
@@ -14579,6 +14861,7 @@ export function buildReviewRunStep(
     // pull request to comment on. Read from the event rather than from a
     // second `github.event_name` test, so there is one decider.
     `    ${AI_REVIEW_THREADS_PR_VAR}: \${{ github.event.pull_request.number }}`,
+    ...unchangedFlag,
     // The HEAD sha, because `commit_id` anchors a review comment and a
     // comment anchored to the wrong commit is 422 or, worse, lands outdated.
     // Not `GITHUB_SHA`: on a `pull_request` event that is the merge ref, not
@@ -14661,6 +14944,7 @@ export function buildReviewRunStep(
     // after the baseline is taken lands in the REVIEWER's column in the
     // drift reading.
     indented(setupBun, indent) +
+    indented(unchangedStep, indent) +
     indented(rounds, indent) +
     // #1356's changed-file list and #1470's ledger carry both land here, and
     // the order between them is arbitrary: each writes only into RUNNER_TEMP,

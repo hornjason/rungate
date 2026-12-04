@@ -63,7 +63,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
       }
       expect(command, "a consumer has no bin/ or scripts/ of rungate's").not.toMatch(/\bbun (bin|scripts)\//);
       expect(command, "census-routing does not ship (ADR-023)").not.toContain("census-routing");
-      const repoFlags = spans(command).filter(s => /(^|\s)(--repo|-R)(\s|=|$)/.test(s) || s.includes("github.com/"));
+      const repoFlags = spans(command).filter(s => /(^|\s)(--repo|-R)(\s|=|$)/.test(s) || /github\.com\//.test(s));
       expect(repoFlags, "the loop works on the repository it sits in").toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
