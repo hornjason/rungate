@@ -442,7 +442,7 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     const out = (r.stdout ?? "") + (r.stderr ?? "");
     expect(r.status, out).toBe(1);
     expect(out).toContain("rungate@0.8.54");
-    expect(out).toContain("latest was NOT moved");
+    expect(out).toContain("did NOT move latest back");
     // The pair varies only the shape of the version: a non-x.y.z value is refused too, never echoed as a version.
     const bad = runRefusal("0.8.54; rm -rf /");
     expect(bad.status).toBe(1);

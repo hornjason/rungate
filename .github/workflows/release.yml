@@ -363,7 +363,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Refuse — a mismatched package is published and latest has NOT moved
+      - name: Refuse — a mismatched package is published and latest was NOT moved back
         env:
           VERSION: ${{ needs.release.outputs.version }}
           SERVER_URL: ${{ github.server_url }}
@@ -374,8 +374,8 @@ jobs:
           # The version is an output of another job: data, so it is checked for shape
           # before it reaches a log line.
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::a mismatched package is published and its version '${VERSION}' is empty or not x.y.z; latest was NOT moved" >&2
+            echo "::error::a mismatched package is published and its version '${VERSION}' is empty or not x.y.z; latest was NOT moved back" >&2
             exit 1
           fi
-          echo "::error::rungate@${VERSION} has contents that are not the tagged tree and is still what npm install rungate may get; latest was NOT moved. Move it by hand (docs/guides/RELEASING.md). Run: ${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}" >&2
+          echo "::error::rungate@${VERSION} has contents that are not the tagged tree and is what npm install rungate gets while latest points at it, and this job did NOT move latest back. Move it by hand (docs/guides/RELEASING.md). Run: ${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}" >&2
           exit 1
