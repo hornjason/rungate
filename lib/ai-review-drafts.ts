@@ -66,6 +66,12 @@
  *   silent run reads today. Writing the union here would turn two silent
  *   runs into a measured pass, a check passing on review that never ran.
  *
+ * A payload written from a partial round carries `runs_heard` and
+ * `runs_planned` (CRC-B14, #3682). The block that let it be written may be
+ * demoted by the adjudicator (a file outside the diff, past the end), and
+ * what remains would read as a pass; `readAiReviewFindings` reads the stamp
+ * and answers UNMEASURED (`ROUND_PARTIAL`) instead of CLEAN.
+ *
  * No draft parsed is the last case with nothing at all. The counts are
  * always printed, so "1 of 3" is visible either way.
  */
@@ -79,6 +85,8 @@ import {
   AI_REVIEW_BLOCK_VERDICT,
   AI_REVIEW_FINDINGS_KEY,
   AI_REVIEW_PASS_VERDICT,
+  AI_REVIEW_RUNS_HEARD_KEY,
+  AI_REVIEW_RUNS_PLANNED_KEY,
   AI_REVIEW_VERDICT_KEY,
 } from "./scaffold/ai-review-findings";
 import { AI_REVIEW_FINDING_FIELDS, AI_REVIEW_SEVERITIES, AI_REVIEW_SUMMARY_KEY } from "./scaffold/ai-review-step";
@@ -358,6 +366,14 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
       (duplicates > 0 ? `, ${duplicates} duplicate(s) removed${near > 0 ? ` (${near} near-duplicate)` : ""}.` : "."),
   };
   if (verdict !== undefined) payload[AI_REVIEW_VERDICT_KEY] = verdict;
+  // CRC-B14 (#3682): the partial rule above reads the union BEFORE the
+  // adjudicator demotes a finding outside the diff, so a blocker standing here
+  // may not stand there. Say how many runs were heard, and the adjudicator
+  // refuses a pass it would otherwise read from what is left.
+  if (objs.length < inputs.length) {
+    payload[AI_REVIEW_RUNS_HEARD_KEY] = objs.length;
+    payload[AI_REVIEW_RUNS_PLANNED_KEY] = inputs.length;
+  }
   return { payload, drafts, kept: kept.length, duplicates, near };
 }
 

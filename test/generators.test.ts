@@ -317,6 +317,21 @@ describe("ProjectScan types", () => {
   });
 });
 
+describe("#3676: a consumer gets commands-routing.md scoped, with every command named in AGENTS.md", () => {
+  test("the rule carries paths, and the generated AGENTS.md names each command", async () => {
+    const { generateScopedRules, generateAgentsMd } = await import("../lib/generators/agents-md");
+    const { mockProjectScan } = await import("../lib/generators/types");
+    const { commandNamed, publishedCommands, COMMANDS_RULE_PATHS } = await import("../lib/cli-commands");
+    const scan = mockProjectScan({ name: "consumer" });
+    const rule = generateScopedRules(scan).find(r => r.filename === "commands-routing.md");
+    expect(rule, "commands-routing.md must still be generated for every project").toBeDefined();
+    for (const p of COMMANDS_RULE_PATHS) expect(rule!.content).toContain(`  - "${p}"`);
+    const agents = generateAgentsMd(scan, "2026-12-04");
+    const missing = publishedCommands().filter(c => !commandNamed(agents, c));
+    expect(missing, "commands the scoped rule left unnamed at launch").toEqual([]);
+  });
+});
+
 describe("parallel-sessions rule reaches every consumer project", () => {
   // These rules exist because of what went wrong on 2026-10-06 across three
   // concurrent sessions, and the point is that CONSUMERS inherit them. Writing

@@ -39,6 +39,9 @@
  * claiming at once conflict on a JSON array, which is a conflict a person may
  * resolve, unlike the generated YAML this exists to protect.
  *
+ * (#3654 later removed even that conflict: a claim is its own file under
+ * {@link FILE_CLAIMS_DIR}, so two agents claiming at once touch different paths.)
+ *
  * ## Liveness is resolved, never trusted
  *
  * `specs/sc-reservations.json` asks owners to delete their entry when the
@@ -50,13 +53,38 @@
  * DEAD regardless of what the file says.
  */
 
-import { underPrefix } from "./repo-path.ts";
+import { underPrefix, normaliseRepoPath } from "./repo-path.ts";
 
 /** The key that tells a store apart from an empty object. See {@link readFileClaims}. */
 export const FILE_CLAIMS_CONTROL_KEY = "claims";
 
-/** Repository-relative path of the registry. */
-export const FILE_CLAIMS_PATH = "specs/file-claims.json";
+/**
+ * Repository-relative directory of the registry: ONE FILE PER CLAIM (#3654).
+ *
+ * The registry used to be one JSON file every claim commit edited at the same
+ * lines, so whenever main moved every open lane branch conflicted on it —
+ * five merges, five conflicts on one branch. A claim now lives in
+ * `.claude/file-claims/<owner>.json`, a path only its own branch ever writes, so
+ * two branches that each add a claim never touch the same file and git has
+ * nothing to conflict on.
+ */
+export const FILE_CLAIMS_DIR = ".claude/file-claims";
+
+/**
+ * Where an owner's claim lives. `/` becomes `~`, which git forbids in a ref
+ * name, so two owners can never share a file; any other character outside
+ * `[A-Za-z0-9._~-]` is refused rather than escaped, because a filename this
+ * function cannot reproduce from the owner is a claim the reader would refuse.
+ * An owner holding `~` itself is refused for the same reason, so the mapping is one-to-one.
+ */
+export function claimFilePath(owner: string): string {
+  const name = owner.replaceAll("/", "~");
+  // The owner itself may not hold `~`: that is what keeps `/` -> `~` one-to-one.
+  if (!/^[A-Za-z0-9._/-]+$/.test(owner) || /^\.+$/.test(name)) {
+    throw new Error(`the owner ${JSON.stringify(owner)} cannot name a claim file: use a branch name ([A-Za-z0-9._/-])`);
+  }
+  return `${FILE_CLAIMS_DIR}/${name}.json`;
+}
 
 /** One declared writer. */
 export interface FileClaim {
@@ -111,6 +139,11 @@ function claimFault(raw: unknown, index: number): string | null {
     // will ever produce, so they would silently never match.
     if (p.startsWith("/")) return `${at} (${who}) paths[${i}] is absolute: ${p}`;
     if (p.split("/").includes("..")) return `${at} (${who}) paths[${i}] escapes the repository: ${p}`;
+    // The reader matches through normaliseRepoPath; a claim it cannot read
+    // (`.`, `./`, a quoted string) would be written and then cover nothing.
+    if (normaliseRepoPath(p.replace(/\/+$/, "")) === null) {
+      return `${at} (${who}) paths[${i}] cannot be matched (not a plain repo-relative path): ${p}`;
+    }
   }
   if (c.issue !== undefined && (typeof c.issue !== "number" || !Number.isSafeInteger(c.issue))) {
     return `${at} (${who}) has a non-integer issue`;
@@ -134,7 +167,7 @@ function claimFault(raw: unknown, index: number): string | null {
  * separates them. The first is a file that has lost its contents; the second
  * is a registry saying, deliberately, that nobody holds anything.
  */
-export function readFileClaims(raw: string | null, path = FILE_CLAIMS_PATH): FileClaimReading {
+export function readFileClaims(raw: string | null, path = FILE_CLAIMS_DIR): FileClaimReading {
   if (raw === null) {
     return { status: "absent", path, claims: [], reason: "no registry at this path" };
   }
@@ -169,6 +202,43 @@ export function readFileClaims(raw: string | null, path = FILE_CLAIMS_PATH): Fil
 }
 
 /**
+ * Read the registry from the claim files in {@link FILE_CLAIMS_DIR}.
+ *
+ * `files` is every entry of the directory, or `null` when the directory is not
+ * there: no directory is ABSENT, a directory of claims is READ. Each file is
+ * one store holding exactly one claim, at the path {@link claimFilePath}
+ * derives from its owner. Anything else — a second claim in one file, a file
+ * named for a different owner, an entry that is not a `.json` claim — makes
+ * the whole registry UNREADABLE, never partly read: a claim dropped is a lock
+ * released, and a file whose name and owner disagree is one a branch could
+ * overwrite by claiming under that name.
+ */
+export function readClaimFiles(files: ReadonlyArray<{ path: string; raw: string }> | null): FileClaimReading {
+  if (files === null || files.length === 0) {
+    return { status: "absent", path: FILE_CLAIMS_DIR, claims: [], reason: "no claim files at this path" };
+  }
+  const claims: FileClaim[] = [];
+  for (const f of files) {
+    const refuse = (reason: string): FileClaimReading => ({ status: "unreadable", path: f.path, claims: [], reason });
+    if (!f.path.startsWith(`${FILE_CLAIMS_DIR}/`) || !f.path.endsWith(".json")) {
+      return refuse(`${f.path} is not a claim file (${FILE_CLAIMS_DIR}/<owner>.json)`);
+    }
+    const one = readFileClaims(f.raw, f.path);
+    if (one.status !== "read") return refuse(one.reason ?? one.status);
+    if (one.claims.length !== 1) return refuse(`${f.path} holds ${one.claims.length} claims; a claim file holds exactly one`);
+    let expected: string;
+    try {
+      expected = claimFilePath(one.claims[0].owner);
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    if (expected !== f.path) return refuse(`${f.path} holds the claim of ${one.claims[0].owner}, whose file is ${expected}`);
+    claims.push(one.claims[0]);
+  }
+  return { status: "read", path: FILE_CLAIMS_DIR, claims };
+}
+
+/**
  * Does `claimed` cover `path`? A directory covers everything beneath it.
  *
  * This is `underPrefix` and nothing else. It used to be four lines of
@@ -197,7 +267,8 @@ export function readFileClaims(raw: string | null, path = FILE_CLAIMS_PATH): Fil
  * passes under both, which is why the suite was green (#1436 review).
  */
 export function claimCovers(claimed: string, path: string): boolean {
-  return underPrefix(path, claimed);
+  // Both directions: a checked DIRECTORY that holds a claimed file is contended too (ai-review round 4).
+  return underPrefix(path, claimed) || underPrefix(claimed, path);
 }
 
 /** What a declared owner's branch is doing. Three states, never two. */
@@ -208,6 +279,8 @@ export interface PullState {
   number: number;
   /** `OPEN`, `CLOSED` or `MERGED`. A draft pull request is `OPEN`. */
   state: string;
+  /** The branch tip when the pull request left open; compared with the ref's tip. */
+  headRefOid?: string;
 }
 
 /**
@@ -251,8 +324,10 @@ export interface PullState {
  * - `pulls === null` — the tracker could not be read. UNMEASURED. This does
  *   not fall through to landed; an unread tracker is not an empty one.
  * - any pull is `OPEN` — LIVE. Draft counts: a draft is someone working.
- * - pulls exist and none is open — LANDED, merged or abandoned alike. Both
- *   mean nobody is writing those files under this name any more.
+ * - pulls exist and none is open — LANDED, merged or abandoned alike, when the
+ *   branch ref is gone or its tip is a head one of those pulls carried: nobody
+ *   is writing under this name any more. A tip no pull carries is LIVE (pushed
+ *   again), and a ref nobody refreshed is UNMEASURED, never landed.
  * - no pull at all, but the ref is on the remote — LIVE. A pushed branch with
  *   no pull request yet is the EARLIEST moment a claim matters, and it is
  *   exactly when a second agent is deciding whether to start.
@@ -265,6 +340,7 @@ export function ownerState(
   pulls: readonly PullState[] | null,
   refExists: boolean,
   refsRefreshed: boolean,
+  refTip: string | null = null,
 ): { state: OwnerState; why: string } {
   if (pulls === null) {
     return { state: "unmeasured", why: "the tracker could not be read for this branch" };
@@ -274,6 +350,22 @@ export function ownerState(
     return { state: "live", why: `open pull request ${open.map(p => `#${p.number}`).join(", ")}` };
   }
   if (pulls.length > 0) {
+    // A branch pushed again after its last pull request closed is somebody writing. A merged
+    // branch's ref is never deleted here, so the ref's existence cannot tell the two apart; its
+    // tip can: the closed or merged head is the tip the branch had when that pull request left,
+    // and any other tip is a commit no pull request carries. Unknown (`null`) keeps the
+    // pull-request-only reading, since a tip nobody read is not a branch that moved.
+    if (refExists && refTip !== null && !pulls.some(p => p.headRefOid === refTip)) {
+      return { state: "live", why: "branch was pushed after its last pull request closed, and no pull request carries that commit" };
+    }
+    // A tip that matches proves "landed" only if the ref is current: a stale local ref can hold
+    // the merged tip while the remote has moved on (ai-review round 4).
+    if (!refsRefreshed && (refExists ? refTip !== null : true)) {
+      return {
+        state: "unmeasured",
+        why: "the remote refs were not refreshed, so the branch tip may be older than the remote's",
+      };
+    }
     return {
       state: "landed",
       why: `no open pull request (${pulls.map(p => `#${p.number} ${p.state.toLowerCase()}`).join(", ")})`,

@@ -887,7 +887,31 @@ export type AiReviewUnmeasuredReason =
    * the rows that happened to survive would let the damage decide which
    * findings block, so it refuses.
    */
-  | "LINE_COUNTS_UNREADABLE";
+  | "LINE_COUNTS_UNREADABLE"
+  /**
+   * CRC-B14 (#3682). The round heard from fewer runs than it planned, and
+   * every blocker its union carried was demoted after the merge decided.
+   * What is left reads as a pass; a pass is never measured from fewer runs.
+   */
+  | "ROUND_PARTIAL";
+
+/** The merge's stamp of how many runs a partial round heard. Written only by `mergeDrafts`, on a partial round. */
+export const AI_REVIEW_RUNS_HEARD_KEY = "runs_heard";
+/** The merge's stamp of how many runs the round planned. */
+export const AI_REVIEW_RUNS_PLANNED_KEY = "runs_planned";
+
+/**
+ * The runs a payload says it was merged from, when that is fewer than planned
+ * — or a stamp that cannot be read, which fails closed. `null`: no stamp, or
+ * a full round. The one decider of "was this round partial".
+ */
+export function partialRoundStamp(obj: Record<string, unknown>): { heard: unknown; planned: unknown } | null {
+  if (!(AI_REVIEW_RUNS_HEARD_KEY in obj) && !(AI_REVIEW_RUNS_PLANNED_KEY in obj)) return null;
+  const heard = obj[AI_REVIEW_RUNS_HEARD_KEY];
+  const planned = obj[AI_REVIEW_RUNS_PLANNED_KEY];
+  const readable = Number.isInteger(heard) && Number.isInteger(planned);
+  return readable && (heard as number) >= (planned as number) ? null : { heard, planned };
+}
 
 /**
  * The fields a BLOCKING finding must carry, derived from the one contract map
@@ -2690,12 +2714,45 @@ export function readAiReviewFindings(
     suppressionReasons: suppression.reasons,
     suppressionUnmeasured: suppression.unmeasured,
   };
+  // CRC-B14 (#3682). The merge decides a partial round from the union, before
+  // the demotions above run. A round that heard fewer runs than it planned may
+  // establish a block and never a pass, so a CLEAN left standing after those
+  // demotions is refused here, where the final reading is known.
+  const partial = composed.outcome === "CLEAN" ? partialStampOf(raw) : null;
+  if (partial !== null) {
+    const stamp = `${String(partial.heard)} of ${String(partial.planned)}`;
+    return {
+      ...composed,
+      outcome: "UNMEASURED",
+      blocked: null,
+      blockingReported: null,
+      unmeasuredReasons: ["ROUND_PARTIAL"],
+      detail: [
+        ...composed.detail,
+        `the round heard ${stamp} planned review runs, and nothing it reported still blocks after the ` +
+          `demotions. A pass is never measured from fewer runs than the round planned`,
+      ],
+      identifierDemotions: [],
+      identifierDemotedReported: [],
+    };
+  }
   // An UNMEASURED round refused its own verdict: a demotion recorded on the way
   // to that refusal is not a decision, so it reaches no ledger row and skips no
   // thread (#3546, round 4 finding at the ledger write).
   return composed.outcome === "UNMEASURED"
     ? { ...composed, identifierDemotions: [], identifierDemotedReported: [] }
     : composed;
+}
+
+/** `partialRoundStamp` over a raw payload; `null` when it is not a readable object (those readings are UNMEASURED already). */
+function partialStampOf(raw: string | null): { heard: unknown; planned: unknown } | null {
+  if (raw === null) return null;
+  try {
+    const doc: unknown = JSON.parse(raw);
+    return doc !== null && typeof doc === "object" && !Array.isArray(doc) ? partialRoundStamp(doc as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

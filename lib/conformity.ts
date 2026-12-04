@@ -2741,13 +2741,15 @@ export function runAgentFileValidation(root: string) {
       const content = readFileSync(agentsMdPath, "utf-8");
       const lineCount = content.trimEnd().split("\n").length;
       const consumerLines = (content.match(/^- \w/gm) || []).length;
-      const cap = 100 + Math.max(0, consumerLines - 10);
+      // 100 until #3676, which added the one Commands-table row that names every
+      // CLI command so `commands-routing.md` could be scoped (4.9 KB off launch).
+      const cap = 101 + Math.max(0, consumerLines - 10);
       if (lineCount > cap) {
         addFinding({
           ruleId: "AGENTS-MD-LINECOUNT",
           severity: "FAIL",
           file: "AGENTS.md",
-          message: `AGENTS.md is ${lineCount} lines, exceeds ${cap}-line cap (base 100 + ${Math.max(0, consumerLines - 10)} consumer lines). Move reference tables to .claude/rules/`,
+          message: `AGENTS.md is ${lineCount} lines, exceeds ${cap}-line cap (base 101 + ${Math.max(0, consumerLines - 10)} consumer lines). Move reference tables to .claude/rules/`,
         });
       }
       expect(lineCount).toBeLessThanOrEqual(cap);

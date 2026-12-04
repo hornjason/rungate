@@ -559,7 +559,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     script: "scripts/claim-files.ts",
     summary: "Claim the files an issue will change, so parallel agents don't collide",
     usage:
-      "rungate claim-files [--check <path>] [--claim <path> --owner <branch> --issue <N>] [--release --owner <branch>] [--list]",
+      "rungate claim-files [--check <path>] [--claim <path> --owner <branch> --issue <N>] [--release --owner <branch>] [--list] [--prune]",
   },
   // Registered so the GENERATED ai-review workflow has something to run. The
   // reader has existed and been tested since #631 and nothing executed it:
@@ -758,8 +758,9 @@ export function helpText(): string {
  * ## No usage strings here, deliberately
  *
  * `helpText()` carries them and `--help` prints them. This table is the
- * always-loaded surface, which is at 93% of `SURFACE_BUDGET_BYTES` — adding
- * ten usage lines would cost ~600 bytes to save one `--help`, and the thing
+ * rule that loads when an agent edits the CLI (#3676: it left the launch
+ * surface, which `SURFACE_BUDGET_BYTES` still bounds) — adding ten usage
+ * lines would cost ~600 bytes to save one `--help`, and the thing
  * an agent cannot discover by running a command is that the command EXISTS.
  * The summary is what makes `audit-specs` findable by someone thinking "which
  * criteria are covered"; the arguments are one invocation away.
@@ -769,6 +770,29 @@ export function commandRoutingTable(): string {
     ([name, c]) => `| \`${name}\` | ${c.summary} |`,
   );
   return ["| Command | What it does |", "|---------|--------------|", ...rows].join("\n");
+}
+
+/**
+ * The files whose edit loads `commands-routing.md` (#3676).
+ *
+ * The rule is 4.9 KB and was in every session's launch surface. What an agent
+ * must have BEFORE its first edit is that each command exists, which
+ * `commandNamesLine()` carries in AGENTS.md; the summaries load when the agent
+ * is working on the CLI, its package pin or the specs the commands read.
+ */
+export const COMMANDS_RULE_PATHS = ["bin/**", "lib/cli-commands.ts", "package.json", "specs/**"];
+
+/**
+ * The Commands-table cell naming every command, for AGENTS.md (#3676).
+ *
+ * #1309's defect was a command no always-loaded file names. Scoping the rule
+ * with the table moves the table out of launch, so this line keeps the names
+ * there; `commandRoutingReading` over the launch surface reads this line, so a
+ * command added to `CLI_COMMANDS` and not regenerated is still refused.
+ */
+export function commandNamesLine(): string {
+  const names = Object.keys(CLI_COMMANDS).map(n => `\`${n}\``).join(", ");
+  return `${names}; each is described in the commands-routing rule, which loads when you edit bin/, lib/cli-commands.ts, package.json or specs/ (--help prints arguments)`;
 }
 
 /**

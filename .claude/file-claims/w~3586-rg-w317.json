@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3586-rg-w317",
+      "paths": [
+        "lib/ai-review-drafts.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ai-review-drafts-merge.test.ts",
+        "test/ai-review-threads.test.ts"
+      ],
+      "issue": 3586
+    }
+  ]
+}
