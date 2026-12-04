@@ -1396,7 +1396,12 @@ export function readAnsweredWorkflow(root: string): AnsweredWorkflowReading {
  * no reply merges whatever the status reads. Like PROTECT-3, a tree without
  * the workflow PASSES and says why, and everything unread is UNMEASURED.
  */
-export function readAnsweredGate(facts: ProtectionFacts, wf: AnsweredWorkflowReading): DispositionReading {
+export function readAnsweredGate(
+  facts: ProtectionFacts,
+  wf: AnsweredWorkflowReading,
+  /** `review.answeredStatusPending`: why this tree has not required the context yet, or null. */
+  pending: string | null = null,
+): DispositionReading & { waived?: true } {
   if (wf.unmeasured) {
     return {
       verdict: "UNMEASURED",
@@ -1429,6 +1434,19 @@ export function readAnsweredGate(facts: ProtectionFacts, wf: AnsweredWorkflowRea
       remedy: "",
     };
   }
+  if (pending) {
+    // The one tree this is for is the one whose owner has not yet taken the settings step:
+    // a FAIL there would redden every pull request and main. The conformity probe turns this
+    // into a WARN that names the reason on every run, so the waiver is read, not forgotten.
+    return {
+      verdict: "PASS",
+      waived: true,
+      reason:
+        `${AI_REVIEW_ANSWERED_CONTEXT} is not a required context (required: ${facts.contexts.join(", ") || "none"}) and ` +
+        `review.answeredStatusPending says why: ${pending}. Delete that key once the context is required.`,
+      remedy: "",
+    };
+  }
   const confirm =
     `Require \`${AI_REVIEW_ANSWERED_CONTEXT}\` on this branch. Confirm its exact name from a head SHA first ` +
     "(`gh api repos/{owner}/{repo}/commits/<sha>/statuses --jq '.[].context'`): a required context that never reports blocks every merge. ";
@@ -1452,4 +1470,21 @@ export function readAnsweredGate(facts: ProtectionFacts, wf: AnsweredWorkflowRea
       "merges with a finding thread nobody replied to.",
     remedy,
   };
+}
+
+/**
+ * `review.answeredStatusPending` from the resolved config: a non-empty string is a
+ * reason the context is not required yet. Anything else — absent, empty, a
+ * non-string, a config that cannot be resolved — is null, so the waiver never
+ * hides a refusal by accident.
+ */
+export function readAnsweredPending(root: string): string | null {
+  try {
+    const r = resolveConfig(root);
+    if (r.status === "absent") return null;
+    const v = ((r.config as { review?: { answeredStatusPending?: unknown } }).review ?? {}).answeredStatusPending;
+    return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+  } catch {
+    return null;
+  }
 }

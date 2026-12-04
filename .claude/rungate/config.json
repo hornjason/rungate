@@ -2,7 +2,8 @@
   "project": "rungate",
   "repo": "hornjason/rungate",
   "review": {
-    "agentLogins": ["hornjason", "rungate-bot"]
+    "agentLogins": ["hornjason", "rungate-bot"],
+    "answeredStatusPending": "ai-review-answered is not a required context on main yet; requiring it is Jason's step 2 in ADR-045 (#3575)"
   },
   "issueRepo": "hornjason/rungate",
   "board": {

@@ -52,6 +52,7 @@ import {
   readPushCi,
   readThreadProducer,
   readAnsweredGate,
+  readAnsweredPending,
   readAnsweredWorkflow,
   readSecurityGate,
   readSecurityPass,
@@ -5328,13 +5329,16 @@ export function runBranchProtectionValidation(
       }
 
       const facts = await factsFor(slug);
-      const gate = readAnsweredGate(facts, readAnsweredWorkflow(root));
+      const gate = readAnsweredGate(facts, readAnsweredWorkflow(root), readAnsweredPending(root));
 
       if (gate.verdict === "UNMEASURED") {
         addFinding({ ruleId: "PROTECT-4", severity: "WARN", file: "", message: gate.reason });
         return;
       }
-      if (gate.verdict === "PASS") return;
+      if (gate.verdict === "PASS") {
+        if (gate.waived) addFinding({ ruleId: "PROTECT-4", severity: "WARN", file: "", message: gate.reason });
+        return;
+      }
 
       addFinding({
         ruleId: "PROTECT-4",

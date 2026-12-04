@@ -60,6 +60,7 @@ import {
   protectionFactsFromPayload,
   EVENT_RESTRICTED_ACTIONS,
   readAnsweredGate,
+  readAnsweredPending,
   readAnsweredWorkflow,
   readFindingDisposition,
   readMergeSerialisation,
@@ -1526,6 +1527,39 @@ describe("ADR-045: PROTECT-4 goes red when the answered status is generated and 
       expect(remedy(sc), sc).toContain("Settings → Branches");
       expect(remedy(sc), sc).not.toContain("-X POST");
     }
+  });
+
+  test("a config that says the context is pending turns the refusal into a WARN that names why, and only while it is unrequired", () => {
+    const pendingCfg = JSON.stringify({ review: { answeredStatusPending: "Jason has not taken step 2" } });
+    const root = project({
+      ".github/workflows/ci.yml": PUSH_CI,
+      ".github/workflows/ai-review-answered.yml": "name: AI review answered\n",
+      ".claude/rungate/config.json": pendingCfg,
+    });
+    const waived = protect1(root, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-4");
+    expect(waived.red, waived.fails.join("\n")).toBe(false);
+    expect(waived.fails).toHaveLength(0);
+    expect(waived.warns).toHaveLength(1);
+    expect(waived.warns[0]).toContain("Jason has not taken step 2");
+    // Control: the same tree without the key is the refusal.
+    const bare = answered();
+    expect(protect1(bare, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-4").red).toBe(true);
+    // Once required, the waiver is silent.
+    const done = protect1(root, dispositionFacts({ contexts: ["test", "ai-review-answered"] }), "PROTECT-4");
+    expect(done.warns).toHaveLength(0);
+    expect(done.red).toBe(false);
+  });
+
+  test("readAnsweredPending: only a non-empty string waives; empty, non-string and no config do not", () => {
+    const cfg = (v: unknown) => project({ ".claude/rungate/config.json": JSON.stringify({ review: { answeredStatusPending: v } }) });
+    expect(readAnsweredPending(cfg("why"))).toBe("why");
+    for (const v of ["", "  ", true, 1, null, ["x"]]) expect(readAnsweredPending(cfg(v)), String(v)).toBeNull();
+    expect(readAnsweredPending(project({}))).toBeNull();
+    // The waiver is not a verdict by itself: a missing workflow or an unreadable reading is unchanged.
+    const f = dispositionFacts({ contexts: [] });
+    expect(readAnsweredGate(f, { present: true, unmeasured: null }, "why").waived).toBe(true);
+    expect(readAnsweredGate(f, { present: true, unmeasured: null }, null).verdict).toBe("FAIL");
+    expect(readAnsweredGate(unreadableFacts("a/b", "403"), { present: true, unmeasured: null }, "why").verdict).toBe("UNMEASURED");
   });
 
   test("readAnsweredWorkflow: the file is the reading; an unexaminable path is UNMEASURED, never absent", () => {

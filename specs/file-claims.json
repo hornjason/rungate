@@ -86,11 +86,7 @@
     {
       "owner": "w/3575-nuc-w4",
       "paths": [
-        "lib/branch-protection.ts",
-        "lib/conformity.ts",
-        "lib/scaffold/human-steps.ts",
-        "test/branch-protection-gate.test.ts",
-        "test/human-steps.test.ts"
+        ".claude/rungate/config.json"
       ],
       "issue": 3575
     }
