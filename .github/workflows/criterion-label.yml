@@ -1,4 +1,4 @@
-# generated-sha: cf58d4f74c8d2a50
+# generated-sha: 4baae0a7e8e3169a
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
@@ -175,6 +175,32 @@ jobs:
 
       - name: Criteria column on the board
         if: ${{ !cancelled() && (steps.successor.outputs.filed == 'true' || steps.sweep.outputs.filed == 'true') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          PROJECT_ID: ${{ vars.RUNGATE_PROJECT_ID }}
+        run: |
+          project="$PROJECT_ID"
+          if [ -z "$project" ]; then
+            err="$RUNNER_TEMP/board-id.stderr"
+            code=0
+            project=$(bunx rungate@0.8.55 board-id 2>"$err") || code=$?
+            cat "$err" >&2
+            if [ "$code" -ne 0 ] && grep -q '^UNMEASURED: no board' "$err"; then
+              echo "::warning title=Criteria column::UNMEASURED — no board is configured (board.id in the rungate config, or the RUNGATE_PROJECT_ID variable), so there is no board to write. Set board.id and this runs."
+              exit 0
+            fi
+            [ "$code" -eq 0 ] || exit "$code"
+          fi
+          bunx rungate@0.8.55 board-mirror --project "$project" --write
+
+      # #3726 (SC-2779): the milestone the placement step wrote used the job's
+      # own token, which fires no `milestoned` event, so phase-order.yml never
+      # ran for it and the issue's Criteria cell stayed empty until a person
+      # edited a milestone. The cell is written here, in the run that placed
+      # the issue. After a refused placement too: the issue is still on the
+      # board, and its cell does not depend on its milestone.
+      - name: Criteria column on the issue just placed
+        if: ${{ !cancelled() && github.event_name == 'issues' && (github.event.action == 'opened' || github.event.action == 'edited') }}
         env:
           GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           PROJECT_ID: ${{ vars.RUNGATE_PROJECT_ID }}

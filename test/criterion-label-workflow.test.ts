@@ -363,6 +363,43 @@ describe("SC-2832: an issue is placed from its criterion when it is opened or ed
   });
 });
 
+/**
+ * #3726, serving SC-2779 and SC-2777: the milestone this job writes with
+ * GITHUB_TOKEN fires no `milestoned` event, so `phase-order.yml` never ran for
+ * it and the issue's board Criteria cell stayed empty until a person edited a
+ * milestone. The job writes the cell itself, in the run that placed the issue.
+ */
+describe("#3726: the run that places an issue writes its Criteria cell (SC-2779)", () => {
+  const steps = () => doc().jobs[CRITERION_LABEL_JOB]!.steps;
+  const placeIdx = () => steps().findIndex(s => (s.run ?? "").includes("plan-issues"));
+  const placedMirror = () => steps().findIndex(s => s.name === "Criteria column on the issue just placed");
+
+  test("#3726: a Criteria mirror step follows the placement step", () => {
+    expect(placeIdx(), "no placement step").toBeGreaterThanOrEqual(0);
+    const at = placedMirror();
+    expect(at, "no step writes the Criteria cell of the placed issue").toBeGreaterThan(placeIdx());
+    const step = steps()[at]!;
+    expect(step.run ?? "").toContain('bunx rungate@9.9.9 board-mirror --project "$project" --write');
+    expect(step.env).toEqual({ GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN }}", PROJECT_ID: "${{ vars.RUNGATE_PROJECT_ID }}" });
+  });
+
+  test("#3726: it runs on the events that place, and after a refused placement, never after a cancel", () => {
+    const cond = steps()[placedMirror()]?.if ?? "";
+    expect(cond).toContain("!cancelled()");
+    expect(cond).toContain("github.event_name == 'issues'");
+    expect(cond).toContain("github.event.action == 'opened'");
+    expect(cond).toContain("github.event.action == 'edited'");
+    expect(cond).not.toMatch(/closed|reopened|schedule|workflow_dispatch/);
+  });
+
+  test("#3726: the board's token is in no step that takes an issue event's text, and not in the placement step", () => {
+    const place = steps()[placeIdx()]!;
+    expect(JSON.stringify(place.env)).not.toContain("RUNGATE_PROJECT_TOKEN");
+    const label = steps().find(s => (s.run ?? "").includes("criterion-label "))!;
+    expect(JSON.stringify(label.env)).not.toContain("RUNGATE_PROJECT_TOKEN");
+  });
+});
+
 describe("SC-2832: the placement step's probe reads text the CLI really prints", () => {
   test("SC-2832: plan-issues --help names --issue, so the probe in the generated step can match", () => {
     const r = Bun.spawnSync(["bun", "bin/rungate.ts", "plan-issues", "--help"], { cwd: join(import.meta.dir, "..") });

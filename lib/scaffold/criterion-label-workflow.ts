@@ -298,5 +298,19 @@ ${indent(boardProjectRun(cli, "Criteria column", addFiledToBoardRun()))}
           PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
         run: |
 ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project "$project" --write`))}
+
+      # #3726 (SC-2779): the milestone the placement step wrote used the job's
+      # own token, which fires no \`milestoned\` event, so phase-order.yml never
+      # ran for it and the issue's Criteria cell stayed empty until a person
+      # edited a milestone. The cell is written here, in the run that placed
+      # the issue. After a refused placement too: the issue is still on the
+      # board, and its cell does not depend on its milestone.
+      - name: Criteria column on the issue just placed
+        if: \${{ !cancelled() && github.event_name == 'issues' && (github.event.action == 'opened' || github.event.action == 'edited') }}
+        env:
+          GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
+        run: |
+${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project "$project" --write`))}
 `;
 }
