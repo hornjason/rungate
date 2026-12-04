@@ -369,3 +369,11 @@ describe("#3684: the index check pages the query, and past its bound warns inste
     }
   });
 });
+
+// Pre-PR review of #3684: a competing writer must not be hidden by an index past its bound.
+test("#3684: a read-back that is not the column stays OVERWRITTEN when the index is past its bound, never INDEX_TRUNCATED", async () => {
+  const endless = Array.from({ length: MAX_INDEX_PAGES + 5 }, (_, i) => indexPage(["PVTI_x"], true, `c${i}`));
+  const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage("Backlog")], index: endless });
+  expect(reason(r.result)).toBe("OVERWRITTEN");
+  expect(r.calls.filter(c => c.kind === "write")).toHaveLength(3);
+});

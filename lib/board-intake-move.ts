@@ -264,6 +264,10 @@ export async function moveToColumn(input: MoveInput, deps: MoveDeps): Promise<Mo
         indexed = present(index).some(n => n.id === itemId);
         if (indexed || !truncated(index)) break;
         const cursor = index.pageInfo?.endCursor;
+        // A read-back that is not the column is a competing writer, which the
+        // attempt loop retries and then names OVERWRITTEN; the index cannot
+        // change that, so its truncation must not turn it into a warning.
+        if (current !== column) break;
         if (pageNo >= MAX_INDEX_PAGES || !cursor) {
           throw new Refused(
             "INDEX_TRUNCATED",
