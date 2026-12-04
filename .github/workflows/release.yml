@@ -283,7 +283,10 @@ jobs:
         id: publish
         run: |
           set -euo pipefail
-          npm publish --access public 2>&1 | tee "$RUNNER_TEMP/publish.log"
+          # ADR-036 (#3592): a prerelease publishes to `next`, a final to `latest`. The guard
+          # decides (lib/release-preflight.ts distTagFor); npm 11 refuses a prerelease with no --tag.
+          DIST_TAG="$(bun scripts/release-guard.ts --phase dist-tag)"
+          npm publish --access public --tag "$DIST_TAG" 2>&1 | tee "$RUNNER_TEMP/publish.log"
 
       # The half that cannot be satisfied by doing nothing.
       #
@@ -398,7 +401,11 @@ jobs:
   # The release job FAILS on a mismatch, so `always()` is what lets this run.
   rollback:
     needs: release
-    if: ${{ always() && needs.release.outputs.mismatch == 'true' }}
+    # ADR-036 (#3592): a prerelease publishes to `next` and never moves `latest`, so there is
+    # nothing here to move back; the release job still fails and the Contents step has already
+    # written the `refused-` record on the version. `next` is left on the refused candidate
+    # until the next candidate ships (a follow-up on the PR).
+    if: ${{ always() && needs.release.outputs.mismatch == 'true' && !contains(needs.release.outputs.version, '-') }}
     runs-on: "ubuntu-24.04"
     permissions:
       contents: read
