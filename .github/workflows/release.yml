@@ -176,7 +176,7 @@ jobs:
         run: |
           set -uo pipefail
           status=0
-          npm install -g 'agnix@0.59.0' '@reporails/cli@0.6.9' || status=$?
+          npm install -g 'agnix@0.59.0' '@reporails/cli@0.6.10' || status=$?
           if [ "$status" -ne 0 ]; then
             echo "::warning title=Global tools UNMEASURED::npm install -g exited $status, so the tools pinned by ci.globalTools are absent from this runner and the compliance checks that shell out to them will report it."
           fi
@@ -226,7 +226,10 @@ jobs:
 
       # The published artifact is the thing claim 5 is about, so it is tested
       # before it ships and not only on main.
+      # #3672: `shell:` writes bun's report to a file and prints it afterwards;
+      # bun 1.3.14 drops a pipe-bound report's tail (oven-sh/bun#41782).
       - run: bun test
+        shell: bash scripts/suite-shell.sh {0}
         env:
           # ADR-042 Decision 1 (#3666): this run is a push of the tag, and the
           # suite does not execute the live-board DONE items on a push

@@ -247,6 +247,34 @@ describe("AC-1: one declaration, and it is a pin", () => {
     expect(yml.indexOf("npm install -g")).toBeLessThan(yml.indexOf("- run: bun test"));
   });
 
+  // #3686: reporails' diagnostics service refuses @reporails/cli below its floor (FLOOR)
+  // (the check step exits on "ails update" and grades nothing), so the pin is
+  // a floor as well as an exact version, in the config and in every workflow
+  // that installs it.
+  test("@reporails/cli is pinned at or above its floor, in the config and in all three workflows (#3686)", () => {
+    const FLOOR = [0, 6, 10];
+    const atOrAboveFloor = (v: string): boolean => {
+      const parts = v.split(/[.+-]/).slice(0, 3).map(Number);
+      for (let i = 0; i < 3; i++) {
+        if ((parts[i] ?? 0) !== FLOOR[i]) return (parts[i] ?? 0) > FLOOR[i];
+      }
+      return true;
+    };
+    const config = tryLoadRungateConfig(REPO_ROOT) as { ci?: { globalTools?: Record<string, string> } } | null;
+    const declared = config?.ci?.globalTools?.["@reporails/cli"] ?? "";
+    expect(atOrAboveFloor(declared), `ci.globalTools pins @reporails/cli@${declared || "(absent)"}, below the ${FLOOR.join(".")} floor`).toBe(true);
+
+    for (const file of ["ci.yml", "release.yml", "release-rehearsal.yml"]) {
+      const yml = readFileSync(join(REPO_ROOT, ".github", "workflows", file), "utf-8");
+      const installed = [...yml.matchAll(/'@reporails\/cli@([^']+)'/g)].map(m => m[1]);
+      expect(installed.length, `${file} installs @reporails/cli nowhere`).toBeGreaterThan(0);
+      for (const version of installed) {
+        expect(atOrAboveFloor(version), `${file} installs @reporails/cli@${version}, below the ${FLOOR.join(".")} floor`).toBe(true);
+        expect(version, `${file} installs a version other than the declared ${declared}`).toBe(declared);
+      }
+    }
+  });
+
   // #2419: release.yml is hand-maintained, not generated, so a bump of
   // ci.globalTools would regenerate ci.yml and leave release.yml installing the
   // old versions with nothing failing (review of #2420). The release job must
