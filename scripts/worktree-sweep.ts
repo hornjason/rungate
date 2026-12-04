@@ -58,13 +58,15 @@
  */
 
 import { execFileSync, spawn } from "child_process";
-import { closeSync, existsSync, lstatSync, openSync, readdirSync, realpathSync } from "fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "fs";
+import { homedir } from "os";
 import { dirname, isAbsolute, join } from "path";
 import { gitIsolatedArgs, gitIsolatedEnv } from "../lib/git-isolation";
 import { parseAgents } from "../lib/fleet-view";
 import {
   census,
   couldNotRead,
+  oldestWorktreeMs,
   parseDuration,
   parseWorktreeList,
   readLsof,
@@ -295,16 +297,101 @@ export function originSlug(url: string): string | null {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
-function pullsFor(repo: string): Measured<PullRequest[]> {
+/** How long one read of a repository's pull requests is reused, in minutes (#3588). */
+export const PULLS_CACHE_MINUTES = 10;
+
+/** Where reads are kept, one file per repository. `RUNGATE_SWEEP_CACHE_DIR` moves it (tests). */
+function pullsCacheDir(): string {
+  return process.env.RUNGATE_SWEEP_CACHE_DIR || join(homedir(), ".rungate", "sweep-cache");
+}
+
+interface PullsCache {
+  readAtMs: number;
+  /** How far back the closed list was read; null means to its end. */
+  sinceMs: number | null;
+  pulls: PullRequest[];
+}
+
+const isPull = (p: unknown): p is PullRequest => {
+  const r = p as PullRequest | null;
+  return !!r && typeof r.number === "number" && typeof r.headRefName === "string" &&
+    typeof r.headRefOid === "string" && typeof r.state === "string";
+};
+
+/**
+ * A read of this repository taken less than `PULLS_CACHE_MINUTES` ago that
+ * reaches back at least as far as `sinceMs` does. Anything else is no cache:
+ * an unreadable, malformed or too-short file costs one more read, which is the
+ * safe direction.
+ */
+function readPullsCache(file: string, sinceMs: number | null, nowMs: number): PullsCache | null {
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf-8");
+  } catch {
+    return null;
+  }
+  let c: PullsCache;
+  try {
+    c = JSON.parse(raw) as PullsCache;
+  } catch {
+    return null;
+  }
+  if (!c || typeof c.readAtMs !== "number" || !Array.isArray(c.pulls) || !c.pulls.every(isPull)) return null;
+  const age = nowMs - c.readAtMs;
+  if (age < 0 || age >= PULLS_CACHE_MINUTES * 60_000) return null;
+  // `null` reaches back to the beginning; a number reaches back to that time.
+  const reaches = c.sinceMs === null || (sinceMs !== null && typeof c.sinceMs === "number" && c.sinceMs <= sinceMs);
+  return reaches ? c : null;
+}
+
+/** Write through a temporary name so a concurrent sweep never reads half a file. A write that fails costs the next sweep a read, nothing else. */
+function writePullsCache(file: string, c: PullsCache): void {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(c));
+    renameSync(tmp, file);
+  } catch {
+    // Not an error: see above.
+  }
+}
+
+/** What the sweep's pull request read gave, and what it cost. */
+export interface PullsRead {
+  pulls: Measured<PullRequest[]>;
+  /** `gh` calls spent; 0 when the read came from the cache. */
+  calls: number;
+}
+
+/**
+ * The pull requests the census needs for `repo`: the open ones plus those
+ * closed since its oldest linked worktree was cut, reused for
+ * `PULLS_CACHE_MINUTES` (#3588). Only a MEASURED read is kept: a rate-limited
+ * read must not stay UNMEASURED for ten minutes after the limit lifts.
+ *
+ * A cached read can be up to ten minutes behind. That cannot remove a
+ * worktree early on its own: a PR opened for a merged branch in that window
+ * leaves a worktree whose files changed after the merge, and the clean, held
+ * and age readings still have to agree.
+ */
+export function pullsFor(repo: string, nowMs: number = Date.now()): PullsRead {
   let url = "";
   try {
     url = sweepGit(["-C", repo, "remote", "get-url", "origin"]);
   } catch {
-    return couldNotRead<PullRequest[]>("no origin remote, so no pull request can be asked about");
+    return { pulls: couldNotRead<PullRequest[]>("no origin remote, so no pull request can be asked about"), calls: 0 };
   }
   const slug = originSlug(url);
-  if (!slug) return couldNotRead<PullRequest[]>(`origin ${url} is not a GitHub remote`);
-  return readPullRequests(slug);
+  if (!slug) return { pulls: couldNotRead<PullRequest[]>(`origin ${url} is not a GitHub remote`), calls: 0 };
+  const since = oldestWorktreeMs(parseWorktreeList(readWorktreeList(repo)), nowMs);
+  const file = join(pullsCacheDir(), `${slug.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+  const cached = readPullsCache(file, since, nowMs);
+  if (cached) return { pulls: took(cached.pulls), calls: 0 };
+  const tally = { calls: 0 };
+  const pulls = readPullRequests(slug, undefined, { sinceMs: since ?? undefined, tally });
+  if (pulls.measured) writePullsCache(file, { readAtMs: nowMs, sinceMs: since, pulls: pulls.value });
+  return { pulls, calls: tally.calls };
 }
 
 /**
@@ -371,7 +458,7 @@ export function main(argv: string[]): number {
     try {
       swept = sweepRepo(
         repo,
-        { olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo), lsof, grace },
+        { olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo).pulls, lsof, grace },
         target,
       );
     } catch (e) {
@@ -391,13 +478,13 @@ export function main(argv: string[]): number {
   let removed = 0;
   for (const repo of reposToSweep(under)) {
     try {
-      const pulls = pullsFor(repo);
+      const { pulls, calls } = pullsFor(repo);
       const { census: c, outcome } = sweepRepo(repo, {
         olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls, lsof, grace,
       });
       removed += outcome.removed.length;
       const unmeasured = c.counts.unmeasured;
-      if (outcome.removed.length || outcome.refused.length || unmeasured || !live.measured) {
+      if (outcome.removed.length || outcome.refused.length || unmeasured || !live.measured || calls > 0) {
         const byReading = Object.entries(c.unmeasuredByReading)
           .filter(([, n]) => n > 0)
           .map(([k, n]) => `${k}=${n}`)
@@ -409,6 +496,7 @@ export function main(argv: string[]): number {
             outcome.refused.map(r => ` [${r.path}: ${r.why}]`).join("") +
             `, ${unmeasured} UNMEASURED of ${c.counts.total}` +
             (byReading ? ` (by reading: ${byReading})` : "") +
+            ` read ${calls} call(s)` +
             (pulls.measured ? "" : ` [pull requests not read: ${pulls.why}]`) +
             (live.measured ? "" : ` [short grace off, ${live.why}]`) +
             "\n",

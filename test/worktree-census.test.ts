@@ -1153,7 +1153,7 @@ describe("#3588: readPullRequests reads open plus recently closed pages over RES
     const branches = pages.map(([key, lines], i) => {
       const file = join(bin, `page-${i}.txt`);
       writeFileSync(file, lines.join("\n") + "\n");
-      return `  *${key}*) cat "${file}";;`;
+      return `  *${key.replace(/&/g, "\\&")}*) cat "${file}";;`;
     });
     writeFileSync(
       join(bin, "gh"),
@@ -1198,10 +1198,10 @@ describe("#3588: readPullRequests reads open plus recently closed pages over RES
     withGh(
       [
         ["state=open", ["[0,null]"]],
-        ["state=closed*page=1", [`[100,"${NEW}"]`]],
-        ["state=closed*page=2", [`[100,"${NEW}"]`]],
-        ["state=closed*page=3", [`[100,"${OLD}"]`]],
-        ["state=closed*page=4", ["[0,null]"]],
+        ["state=closed*&page=1", [`[100,"${NEW}"]`]],
+        ["state=closed*&page=2", [`[100,"${NEW}"]`]],
+        ["state=closed*&page=3", [`[100,"${OLD}"]`]],
+        ["state=closed*&page=4", ["[0,null]"]],
       ],
       (log, read) => {
         const { r, tally } = read("o/r", { sinceMs: SINCE });
@@ -1225,8 +1225,8 @@ describe("#3588: readPullRequests reads open plus recently closed pages over RES
     withGh(
       [
         ["state=open", ["[0,null]"]],
-        ["state=closed*page=1", [`[100,"${OLD}"]`]],
-        ["state=closed*page=2", [`[1,"${OLD}"]`]],
+        ["state=closed*&page=1", [`[100,"${OLD}"]`]],
+        ["state=closed*&page=2", [`[1,"${OLD}"]`]],
       ],
       (log, read) => {
         read("o/r", {});

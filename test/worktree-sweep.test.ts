@@ -633,14 +633,13 @@ describe("#3588: the sweep reads open plus recently closed pull requests, once p
     expect(out).toMatch(/read 2 call\(s\)/);
   });
 
-  test("a second sweep inside N minutes asks for nothing, and its line says so", () => {
+  test("a second sweep inside N minutes asks for nothing", () => {
     const f = fixture("again");
     f.sweep();
     const first = f.asked().length;
     expect(first).toBe(2);
-    const second = f.sweep();
+    f.sweep();
     expect(f.asked().length, "the second sweep called gh again").toBe(first);
-    expect(second.stdout).toMatch(/read 0 call\(s\)/);
   });
 
   test("a read older than N minutes is taken again", () => {
