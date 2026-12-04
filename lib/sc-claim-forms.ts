@@ -274,7 +274,7 @@ export type TitleCall = "runs" | "never-runs";
 const NON_RUNNING = /\.(?:todo|skip|skipIf|todoIf)\b/;
 
 /** Opens a `describe`/`test`/`it` title, allowing `.each(...)`, `.only`, `.skip`, `.todo`. */
-const TITLE_CALL = /\b(?:describe|test|it)\s*((?:\.\w+\s*(?:\([^)]*\))?\s*)*)\(\s*$/;
+const TITLE_CALL = /\b(?:describe|test|it)\s*((?:\.\w+\s*(?:\([^)]*\)\s*)?)*)\(\s*$/;
 
 /**
  * THE single exported predicate for whether a title call declares coverage,

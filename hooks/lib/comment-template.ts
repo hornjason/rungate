@@ -56,7 +56,7 @@ export function extractCommentBody(
     }
   }
 
-  const quoted = command.match(/(?:--body|-b)\s+["']([^"']*(?:(?:\\.)[^"']*)*)['"]/);
+  const quoted = command.match(/(?:--body|-b)\s+["']((?:[^"'\\]|\\.)*)['"]/);
   return quoted ? quoted[1] : '';
 }
 

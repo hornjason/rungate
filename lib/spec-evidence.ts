@@ -256,12 +256,12 @@ export function parseCriteria(content: string): ParsedCriterion[] {
   const out: ParsedCriterion[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^- \[([ xX])\] ([A-Z]+(?:-[A-Z]?\d+)+):\s*(.*)$/);
+    const m = lines[i].match(/^- \[([ xX])\] ([A-Z]+(?:-[A-Z]?\d+)+):(.*)$/);
     if (!m) continue;
 
     const annotations = new Map<string, string>();
     const placements: { value: string; line: number }[] = [];
-    let text = m[3];
+    let text = m[3].trimStart();
     let last = i;
 
     for (let j = i + 1; j < lines.length; j++) {
@@ -286,7 +286,7 @@ export function parseCriteria(content: string): ParsedCriterion[] {
       // #1639 by the required reviewer. A closed set is the fix that cannot
       // be wrong about prose, because prose is everything the set does not
       // name.
-      const kv = next.match(/^\s{2,}([a-z-]+):\s*(.*)$/);
+      const kv = next.match(/^\s{2,}([a-z-]+):(.*)$/);
       if (kv && (ANNOTATION_KEYS as readonly string[]).includes(kv[1])) {
         if (kv[1] === "placement") placements.push({ value: kv[2].trim(), line: j + 1 });
         annotations.set(kv[1], kv[2].trim());

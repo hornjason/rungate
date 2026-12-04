@@ -2988,7 +2988,7 @@ describe("#2047: board-ready.yml is generated and names no board", () => {
   // the committed `on:` block drifted from the generator's with this row
   // green. The `on:` block takes no option, so it is compared whole.
   test("the committed on: block is the generator's, trigger for trigger and in order", () => {
-    const onBlock = (text: string) => /^on:\n((?:[ \t]+.*\n|\n)*?)(?=^\S)/m.exec(text)?.[1]?.trimEnd() ?? null;
+    const onBlock = (text: string) => /^on:\n((?:[ \t].*\n|\n)*?)(?=^\S)/m.exec(text)?.[1]?.trimEnd() ?? null;
     const generated = buildBoardReadyWorkflow({
       runsOn: '"ubuntu-24.04"',
       checkout: "actions/checkout@v4",

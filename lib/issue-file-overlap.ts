@@ -178,7 +178,14 @@ function pathsOnLine(line: string): string[] {
 function isPath(candidate: string): boolean {
   if (candidate === "" || /\s/.test(candidate)) return false;
   if (candidate.includes("://")) return false; // a URL, not a file
-  return candidate.includes("/") && /[A-Za-z][^/]*\.[A-Za-z]{2,5}$/.test(candidate);
+  if (!candidate.includes("/")) return false;
+  // A letter, then anything but `/`, then a dot and two to five letters at the
+  // end: all of it lies in the last segment, and the extension is the only dot
+  // with nothing but letters after it. Read in two steps because the single
+  // pattern rescans the segment from every letter (js/polynomial-redos, #3643).
+  const segment = candidate.slice(candidate.lastIndexOf("/") + 1);
+  const ext = /\.[A-Za-z]{2,5}$/.exec(segment);
+  return ext !== null && /[A-Za-z]/.test(segment.slice(0, ext.index));
 }
 
 /**
