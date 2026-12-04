@@ -40,7 +40,7 @@ import {
   type AnsweredHeadFacts,
   type AnsweredThread,
 } from "../lib/scaffold/ai-review-findings";
-import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
+import { AI_REVIEW_THREAD_KEY_MARKER, AI_REVIEW_THREAD_UNKEYED_MARKER } from "../lib/scaffold/ai-review-step";
 import {
   AI_REVIEW_ANSWERED_COMMAND,
   AI_REVIEW_ANSWERED_JOB,
@@ -464,7 +464,7 @@ describe("ai-review-answered: the script sets the status", () => {
 
   test("a keyless finding thread posted by the review reads as unanswered, not invisible", () => {
     const g: any = graphqlThreads([finding("Keyless")]);
-    g.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0].body = "**high** — no file, no summary key";
+    g.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0].body = `**high** — no file, no summary key\n\n<!-- ${AI_REVIEW_THREAD_UNKEYED_MARKER} -->`;
     const r = runScript({ threads: g, runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review" });
     expect(r.status).toMatchObject({ state: "failure" });
   });

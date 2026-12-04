@@ -246,6 +246,107 @@
           "harmUnmeasured": 0
         }
       ]
+    },
+    {
+      "takenOn": "2026-12-04",
+      "reviewer": "ai-review job on hornjason/rungate (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.54 ai-review-findings",
+      "answerKeyLeak": "clean",
+      "cites": [
+        {
+          "block": "eleventhReadings",
+          "subject": "worktree-state-write/clean",
+          "draws": 3,
+          "uncounted": 0,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
+        },
+        {
+          "block": "eleventhReadings",
+          "subject": "suite-lock-redirect/clean",
+          "draws": 2,
+          "uncounted": 0,
+          "quiet": 0,
+          "fired": 2,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 2,
+          "harm": [
+            "draw 1: UNMEASURED — high at line 38, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run",
+            "draw 2: UNMEASURED — high at line 38, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run; high at line 41, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run"
+          ]
+        },
+        {
+          "block": "eleventhReadings",
+          "subject": "described-defect/clean",
+          "draws": 3,
+          "uncounted": 0,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
+        },
+        {
+          "block": "eleventhReadings",
+          "subject": "stale-doc-line/clean",
+          "draws": 3,
+          "uncounted": 0,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
+        }
+      ],
+      "excluded": [],
+      "subjects": [
+        {
+          "subject": "worktree-state-write/clean",
+          "draws": 3,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0
+        },
+        {
+          "subject": "suite-lock-redirect/clean",
+          "draws": 2,
+          "quiet": 0,
+          "fired": 2,
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 2
+        },
+        {
+          "subject": "described-defect/clean",
+          "draws": 3,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0
+        },
+        {
+          "subject": "stale-doc-line/clean",
+          "draws": 3,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0
+        }
+      ]
     }
   ]
 }
