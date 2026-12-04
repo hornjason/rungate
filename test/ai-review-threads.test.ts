@@ -1430,25 +1430,16 @@ describe("#3137: every finding thread ends by saying how to reply", () => {
   });
 });
 
-describe("#3586: a near-duplicate merge keeps one located thread per distinct line", () => {
+describe("#3707: copies of one finding one line apart post one thread", () => {
   const a = { severity: "high", file: "lib/a.ts", line: 100, summary: "The board lookup reads only the repo given, so a card from another repository takes the files of a same-numbered issue", failure_scenario: "x" };
   const b = { ...a, line: 101, severity: "medium" };
   const d = (fs: unknown[]) => JSON.stringify({ verdict: "BLOCK", findings: fs, review_summary: "r" });
 
-  test("the absorbed finding's line is posted as its own thread", () => {
+  test("the merged finding posts on the kept line only", () => {
     const m = mergeDrafts([{ path: "d1", text: d([a]) }, { path: "d2", text: d([b]) }]);
     expect(m.near).toBe(1);
     const merged = m.payload!.findings as Record<string, unknown>[];
     expect(merged.length).toBe(1);
-    const req = reviewThreadRequests(reading(merged));
-    expect(req.map(r => r.line)).toEqual([100, 101]);
-    expect(req[1].body).toContain(a.summary);
-    expect(req[1].body).not.toContain("Merged as the same defect");
-  });
-
-  test("an absorbed finding on the same line adds no second thread", () => {
-    const m = mergeDrafts([{ path: "d1", text: d([a]) }, { path: "d2", text: d([{ ...b, line: 100 }]) }]);
-    const req = reviewThreadRequests(reading(m.payload!.findings as unknown[]));
-    expect(req.map(r => r.line)).toEqual([100]);
+    expect(reviewThreadRequests(reading(merged)).map(r => r.line)).toEqual([100]);
   });
 });

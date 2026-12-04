@@ -22,7 +22,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   findingIdentity,
-  MERGED_WORDINGS_KEY,
   mergeDrafts,
   mergeReport,
   nearDuplicate,
@@ -45,6 +44,7 @@ import {
   applyOneRunRule,
   blocksAfterDemotion,
   readAiReviewFindingsFile,
+  reviewThreadRequests,
   readReviewRound,
   scopeMeasured,
   type AiReviewLineCountReading,
@@ -356,7 +356,7 @@ describe("#2648: the merge's contract, over generated drafts", () => {
       }
       // #3586: the merge stamps how many runs raised each finding; the union rules below read the findings without it.
       const merged = (m.payload!.findings as Record<string, unknown>[]).map(x => {
-        const { [RUNS_RAISED_KEY]: _r, [RUNS_TOTAL_KEY]: _t, [MERGED_WORDINGS_KEY]: _w, ...rest } = x;
+        const { [RUNS_RAISED_KEY]: _r, [RUNS_TOTAL_KEY]: _t, ...rest } = x;
         return rest;
       });
 
@@ -693,14 +693,26 @@ describe("#3586: identical wording one line apart merges across runs; nothing re
     expect(nearDuplicate({ ...a, line: 1 }, worded(a.summary, { line: 2 })), "line 1 is unlocated").toBe(false);
   });
 
-  test("a merge is visible on the thread: the absorbed wording is shown", () => {
+  test("a merge is one finding on one thread, with no sub-thread for the copy it absorbed", () => {
     const x = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
     const y = { ...x, line: 101, severity: "medium" };
     const m = mergeDrafts([{ path: "d1", text: draft([x]) }, { path: "d2", text: draft([y]) }, { path: "d3", text: draft([]) }]);
     const merged = m.payload!.findings as Record<string, unknown>[];
     expect(merged.length).toBe(1);
+    expect(Object.keys(merged[0]).sort()).toEqual([...Object.keys(x), RUNS_RAISED_KEY, RUNS_TOTAL_KEY].sort());
     expect(threadBody(merged[0])).not.toContain("review runs raised this"); // the count is written for a finding one run raised
-    expect(merged[0][MERGED_WORDINGS_KEY]).toEqual([x.summary]);
+    const planned = reviewThreadRequests(readAiReviewFindings(JSON.stringify(m.payload), scopeMeasured(["lib/a.ts"])));
+    expect(planned.map(r => r.line)).toEqual([100]);
+  });
+
+  test("three runs anchoring one wording on lines 10, 11 and 12 are one finding raised by 3, whichever run comes first", () => {
+    const at = (line: number) => finding("lib/a.ts", "Token is logged in the error path", "high", line);
+    for (const order of [[10, 11, 12], [12, 11, 10], [11, 10, 12], [11, 12, 10]]) {
+      const m = mergeDrafts(order.map((line, i) => ({ path: `d${i}`, text: draft([at(line)]) })));
+      const kept = m.payload!.findings as Record<string, unknown>[];
+      expect(kept.length, order.join()).toBe(1);
+      expect(kept[0][RUNS_RAISED_KEY], order.join()).toBe(3);
+    }
   });
 
   test("a run's own list is never collapsed, and one finding in each of two runs is one", () => {
@@ -721,7 +733,7 @@ describe("#3586: identical wording one line apart merges across runs; nothing re
   });
 
   test("the counts are the merge's: stamped on a multi-run round, absent from a single draft, never taken from a draft", () => {
-    const own = { ...finding("lib/a.ts", "One"), [RUNS_RAISED_KEY]: 1, [RUNS_TOTAL_KEY]: 3, [MERGED_WORDINGS_KEY]: ["x"] };
+    const own = { ...finding("lib/a.ts", "One"), [RUNS_RAISED_KEY]: 1, [RUNS_TOTAL_KEY]: 3 };
     const single = mergeDrafts([{ path: "d1", text: draft([own]) }]);
     expect(single.payload!.findings).toEqual([finding("lib/a.ts", "One")]);
     const two = mergeDrafts([{ path: "d1", text: draft([own]) }, { path: "d2", text: draft([own]) }]);
@@ -914,6 +926,27 @@ describe("#3707: from round 2 a new blocker needs two runs to block", () => {
     const partial = mergeDrafts([{ path: "d1", text: draft([newBlocker]) }, { path: "d2", text: draft([]) }, { path: "d3", text: null }]);
     expect(partial.payload).not.toBeNull();
     expect(read(JSON.stringify(partial.payload), 2).outcome).toBe("BLOCKED");
+  });
+
+  test("round 2: a blocker only one run raised does not stand in the merge's verdict, so a failed run is not passed over for it", () => {
+    const runs = [
+      { outcome: "success", execution: "/x/e1.json" },
+      { outcome: "success", execution: "/x/e2.json" },
+      { outcome: "failure", execution: "" },
+    ];
+    const drafts = [{ path: "d1", text: draft([newBlocker]) }, { path: "d2", text: draft([]) }, { path: "d3", text: draft([]) }];
+    expect(roundRepresentative(mergeDrafts(drafts, { round: 2 }), runs).run).toBe(2);
+    expect(roundRepresentative(mergeDrafts(drafts, { round: 1 }), runs).run).toBe(0);
+    // a blocker two runs raised still stands, in round 2
+    const two = [{ path: "d1", text: draft([newBlocker]) }, { path: "d2", text: draft([newBlocker]) }, { path: "d3", text: draft([]) }];
+    expect(mergeDrafts(two, { round: 2 }).blocks).toBe(true);
+  });
+
+  test("a finding posted as advisory in an earlier round is an earlier thread: raised by one run again, it blocks (a thread is a thread)", () => {
+    const earlier = { ...newBlocker, severity: "medium" };
+    const key = carryKey(earlier, LINE);
+    const g = aiReviewSuppressionGate({ threads: JSON.stringify([{ isResolved: false, body: threadBody(earlier, key) }]), lineTextFor: () => LINE });
+    expect(readAiReviewFindings(round([[newBlocker], [], []]), scope, g, null, undefined, 3).outcome).toBe("BLOCKED");
   });
 
   test("the round comes from the round file beside the payload", () => {

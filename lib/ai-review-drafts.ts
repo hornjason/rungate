@@ -38,8 +38,8 @@
  * reworded finding is never merged (the Decisions ruling on #3586). It is
  * tried only after the exact identity, only ACROSS runs (a run's own list is
  * never collapsed), and each earlier finding absorbs at most one finding per
- * run. A merged finding keeps the strictest copy and records the copy it
- * absorbed in `merged_wordings` and `merged_locations`, so a merge is readable.
+ * run. A merged finding is ONE finding on ONE thread: it keeps the best copy
+ * (`outranks`) and counts the runs that raised it (`runs_raised`).
  *
  * ## The union is of occurrences, and nothing within one run is merged
  *
@@ -75,13 +75,12 @@
  */
 
 import {
-  MERGED_LOCATIONS_KEY,
-  MERGED_WORDINGS_KEY,
   RUNS_RAISED_KEY,
   RUNS_TOTAL_KEY,
   blocksAfterDemotion,
   findingLineCitable,
   lineCountsNotSupplied,
+  raisedByOneRun,
   scopeNotSupplied,
   type AiReviewLineCountReading,
   type AiReviewScopeReading,
@@ -134,6 +133,13 @@ export interface MergedDrafts {
 export interface MergeContext {
   scope?: AiReviewScopeReading;
   lineCounts?: AiReviewLineCountReading;
+  /**
+   * The review round, from the round file. From round 2 a blocker only one run
+   * raised may be posted as advisory by the adjudicator (`applyOneRunRule`), which
+   * alone knows the earlier threads; so `blocks` does not count one, and a run
+   * whose step failed is never passed over for it (`roundRepresentative`).
+   */
+  round?: number | null;
 }
 
 /**
@@ -150,7 +156,6 @@ export interface DraftInput {
 
 // The two counts the merge stamps live beside the adjudicator that reads them (#3586).
 export { RUNS_RAISED_KEY, RUNS_TOTAL_KEY };
-export { MERGED_WORDINGS_KEY, MERGED_LOCATIONS_KEY };
 
 function locatedLine(v: unknown): number | null {
   return typeof v === "number" && Number.isInteger(v) && v > 1 ? v : null;
@@ -243,17 +248,16 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
     return { payload: null, withheld: "no draft parsed", drafts, kept: 0, duplicates: 0, near: 0, blocks: false };
   }
 
-  // One slot per finding in the union: where it sits in `kept`, its exact
-  // identity, which parsed drafts raised it, and the wordings it absorbed. A
-  // draft can fill a slot only once, which is what keeps a run's own list
-  // uncollapsed and lets the union hold as many occurrences as the most any
-  // one draft listed.
+  // One slot per finding in the union: where it sits in `kept`, which parsed
+  // drafts raised it, and every copy it has absorbed. A draft can fill a slot
+  // only once, which is what keeps a run's own list uncollapsed and lets the
+  // union hold as many occurrences as the most any one draft listed. A copy
+  // joins a slot when it is identical to ANY copy the slot holds (exactly, or
+  // one line apart), so the result does not depend on the order of the runs.
   interface Slot {
     at: number;
-    key: string;
     runs: Set<number>;
-    absorbed: string[];
-    absorbedAt: { line: number; summary: string }[];
+    members: Record<string, unknown>[];
   }
   const slots: Slot[] = [];
   const kept: unknown[] = [];
@@ -269,29 +273,21 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
       }
       const record = finding as Record<string, unknown>;
       const key = findingIdentity(record);
-      // The exact identity first, then the near-duplicate rule, and only in
-      // slots this draft has not filled.
-      const slot =
-        slots.find(sl => sl.key === key && !sl.runs.has(run)) ??
-        slots.find(sl => !sl.runs.has(run) && nearDuplicate(kept[sl.at] as Record<string, unknown>, record));
+      // The exact identity first, then the one-line rule, and only in slots
+      // this draft has not filled.
+      const free = slots.filter(sl => !sl.runs.has(run));
+      const exact = free.find(sl => sl.members.some(m => findingIdentity(m) === key));
+      const slot = exact ?? free.find(sl => sl.members.some(m => nearDuplicate(m, record)));
       if (slot === undefined) {
-        slots.push({ at: kept.length, key, runs: new Set([run]), absorbed: [], absorbedAt: [] });
+        slots.push({ at: kept.length, runs: new Set([run]), members: [record] });
         kept.push(finding);
         continue;
       }
       duplicates++;
       slot.runs.add(run);
-      const held = kept[slot.at] as Record<string, unknown>;
-      const exact = slot.key === key;
-      if (!exact) near++;
-      const stricter = outranks(record, held, scope, lineCounts);
-      if (!exact) {
-        const loser = stricter ? held : record;
-        slot.absorbed.push(String(loser[AI_REVIEW_FINDING_FIELDS.summary] ?? ""));
-        const ll = locatedLine(loser[AI_REVIEW_FINDING_FIELDS.line]);
-        if (ll !== null) slot.absorbedAt.push({ line: ll, summary: String(loser[AI_REVIEW_FINDING_FIELDS.summary] ?? "") });
-      }
-      if (stricter) kept[slot.at] = finding;
+      slot.members.push(record);
+      if (exact === undefined) near++;
+      if (outranks(record, kept[slot.at] as Record<string, unknown>, scope, lineCounts)) kept[slot.at] = finding;
     }
   });
   // The counts are the merge's to write and nobody else's: a draft that carried
@@ -301,24 +297,18 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
   // round (which may establish a block, never a pass) carries none.
   const everyRunParsed = objs.length === inputs.length;
   for (const sl of slots) {
-    const { [RUNS_RAISED_KEY]: _raised, [RUNS_TOTAL_KEY]: _total, [MERGED_WORDINGS_KEY]: _words, [MERGED_LOCATIONS_KEY]: _locs, ...own } = kept[sl.at] as Record<string, unknown>;
+    const { [RUNS_RAISED_KEY]: _raised, [RUNS_TOTAL_KEY]: _total, ...own } = kept[sl.at] as Record<string, unknown>;
     if (inputs.length <= 1) {
-      kept[sl.at] = _raised === undefined && _total === undefined && _words === undefined && _locs === undefined ? kept[sl.at] : own;
+      kept[sl.at] = _raised === undefined && _total === undefined ? kept[sl.at] : own;
       continue;
     }
     const stamped: Record<string, unknown> = { ...own, [RUNS_RAISED_KEY]: sl.runs.size };
     if (everyRunParsed) stamped[RUNS_TOTAL_KEY] = inputs.length;
-    if (sl.absorbed.length > 0) stamped[MERGED_WORDINGS_KEY] = sl.absorbed;
-    // Each absorbed finding on a line other than the kept one keeps its own thread (#3586).
-    const keptLine = locatedLine(own[AI_REVIEW_FINDING_FIELDS.line]);
-    const seenLines = new Set<number>(keptLine === null ? [] : [keptLine]);
-    const locs = sl.absorbedAt.filter(a => !seenLines.has(a.line) && seenLines.add(a.line));
-    if (locs.length > 0) stamped[MERGED_LOCATIONS_KEY] = locs;
     kept[sl.at] = stamped;
   }
 
   // A partial round establishes a block or nothing.
-  const blocks = findingsBlock(kept, scope, lineCounts);
+  const blocks = findingsBlock(kept, scope, lineCounts, context.round ?? null);
   if (objs.length < inputs.length && !blocks) {
     return {
       payload: null,
@@ -373,8 +363,14 @@ export function findingsBlock(
   findings: readonly unknown[],
   scope: AiReviewScopeReading = scopeNotSupplied(),
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
+  round: number | null = null,
 ): boolean {
-  return findings.some(f => blocksAfterDemotion(f, scope, lineCounts) === true);
+  return findings.some(
+    f =>
+      blocksAfterDemotion(f, scope, lineCounts) === true &&
+      // #3707: from round 2 a one-run blocker may read advisory downstream, so it does not establish a block here.
+      !(round !== null && round >= 2 && raisedByOneRun(f as Record<string, unknown>) !== null),
+  );
 }
 
 /**

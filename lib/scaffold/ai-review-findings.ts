@@ -1818,18 +1818,6 @@ export function reviewThreadPlan(
     if (!offDiff && spelt !== null) {
       const path = diffSpelling.get(spelt.toLowerCase()) ?? spelt;
       requests.push({ path, line, body: threadBody(finding, keyFor?.(finding)) });
-      // #3586: a merge never hides a defect from the gate: each absorbed finding on a
-      // different located line keeps its own thread.
-      const own = findingCitedLine(finding);
-      const seen = new Set<number>(own === null ? [] : [own]);
-      for (const loc of mergedLocations(finding)) {
-        if (seen.has(loc.line)) continue;
-        seen.add(loc.line);
-        const sub: Record<string, unknown> = { ...finding, [f.summary]: loc.summary, [f.line]: loc.line };
-        delete sub[MERGED_WORDINGS_KEY];
-        delete sub[MERGED_LOCATIONS_KEY];
-        requests.push({ path, line: loc.line, body: threadBody(sub, keyFor?.(sub)) });
-      }
       continue;
     }
 
@@ -1917,17 +1905,8 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
   // tell one run's finding from three runs' agreement. Written by this function
   // from the merge's counts, never from the model's text.
   const runs = raisedByOneRun(finding);
-  const told0 = scenario === null ? head : `${head}\n\n${scenario}`;
-  const counted = runs === null ? told0 : `${told0}\n\n_${runs.raised} of ${runs.total} review runs raised this._`;
-  // #3586: wordings the merge absorbed into this finding, so a wrong merge is
-  // visible on the thread and not only in the payload. Strings only.
-  const absorbed = Array.isArray(finding[MERGED_WORDINGS_KEY])
-    ? (finding[MERGED_WORDINGS_KEY] as unknown[]).filter((w): w is string => typeof w === "string" && w !== "")
-    : [];
-  const told =
-    absorbed.length === 0
-      ? counted
-      : `${counted}\n\n_Merged as the same defect, also worded: ${absorbed.map(w => `"${shown(w)}"`).join("; ")}_`;
+  const body = scenario === null ? head : `${head}\n\n${scenario}`;
+  const told = runs === null ? body : `${body}\n\n_${runs.raised} of ${runs.total} review runs raised this._`;
   // #2855: where a finding off the diff was placed, after its own text so the
   // summary stays the first line. Written by `placementNote`, never the model.
   const said = placed === undefined ? told : `${told}\n\n${placed}`;
@@ -2474,8 +2453,6 @@ function tagsForPayload(
  */
 export const RUNS_RAISED_KEY = "runs_raised";
 export const RUNS_TOTAL_KEY = "runs_total";
-/** The wordings a near-duplicate merge absorbed (#3586), shown on the finding's thread. */
-export const MERGED_WORDINGS_KEY = "merged_wordings";
 /** Located lines of the findings a near-duplicate merge absorbed, each with its own wording (#3586): one thread per distinct line. */
 export const MERGED_LOCATIONS_KEY = "merged_locations";
 
@@ -4270,17 +4247,4 @@ export function main(
 
 if (import.meta.main) {
   process.exit(main(process.argv.slice(2)));
-}
-
-/** The absorbed findings' own located lines and wordings, read defensively from a merged finding (#3586). */
-export function mergedLocations(finding: Record<string, unknown>): { line: number; summary: string }[] {
-  const raw = finding[MERGED_LOCATIONS_KEY];
-  if (!Array.isArray(raw)) return [];
-  const out: { line: number; summary: string }[] = [];
-  for (const x of raw) {
-    if (x === null || typeof x !== "object") continue;
-    const { line, summary } = x as Record<string, unknown>;
-    if (typeof line === "number" && Number.isInteger(line) && line > 1 && typeof summary === "string") out.push({ line, summary });
-  }
-  return out;
 }
