@@ -64,6 +64,21 @@
         "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
       ],
       "issue": 3479
+    },
+    {
+      "owner": "w/3595-rg-w303",
+      "paths": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/board-conformance.yml",
+        "lib/github.ts",
+        "lib/live-issues.ts",
+        "lib/scaffold/steps.ts",
+        "test/ci-shard.test.ts",
+        "test/token-host-allowlist.test.ts",
+        "test/live-issues.test.ts"
+      ],
+      "issue": 3595
     }
   ]
 }
