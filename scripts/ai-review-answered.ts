@@ -37,6 +37,7 @@ import {
   type AnsweredHeadFacts,
   type AnsweredThread,
 } from "../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
 import { AI_REVIEW_WORKFLOW_NAME } from "../lib/scaffold/ai-review-unmeasured-workflow";
 
 /** The one exit code for "a status was due and was not written". */
@@ -92,6 +93,15 @@ function gh(args: string[]) {
 const THREADS_QUERY =
   "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id isResolved comments(first:50){nodes{body author{__typename login} originalCommit{oid}}}}}}}}";
 
+/**
+ * The review posts no key marker for a finding with neither file nor summary,
+ * so the shared reader would skip that thread and a keyless finding resolved
+ * with no reply would read answered. A thread the review's own account opened
+ * is a finding whatever it carries, so it is read under a placeholder key.
+ */
+const KEYLESS_KEY = Buffer.from("keyless").toString("base64");
+const reviewPosted = (c: any): boolean => typeof c?.body === "string" && c?.author?.login === "github-actions";
+
 /** Every thread on the pull request, or why they could not be read. */
 function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | { reason: string } {
   const [owner, name] = repo.split("/") as [string, string];
@@ -123,7 +133,9 @@ function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | 
       threads.push({
         // A null thread keeps its slot with a null body, so the readers count
         // it as unread rather than skipping it.
-        body: first?.body ?? null,
+        body: reviewPosted(first) && !String(first.body).includes(`<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `)
+          ? `${first.body}\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${KEYLESS_KEY} -->`
+          : first?.body ?? null,
         commitOid: first?.originalCommit?.oid ?? null,
         replies: comments.slice(1).map(c => ({ body: c?.body, bot: c?.author?.__typename === "Bot" })),
       });

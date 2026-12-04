@@ -462,6 +462,22 @@ describe("ai-review-answered: the script sets the status", () => {
     expect(r.status!.description).toContain("not read");
   });
 
+  test("a keyless finding thread posted by the review reads as unanswered, not invisible", () => {
+    const g: any = graphqlThreads([finding("Keyless")]);
+    g.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0].body = "**high** — no file, no summary key";
+    const r = runScript({ threads: g, runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review" });
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a keyless thread by someone other than the review is not a finding", () => {
+    const g: any = graphqlThreads([finding("Keyless")]);
+    const c = g.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0];
+    c.body = "a person's own thread";
+    c.author = { __typename: "User", login: "someone" };
+    const r = runScript({ threads: g, runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review" });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
   test("a status that cannot be written exits non-zero, so the job is red", () => {
     const r = runScript({
       threads: graphqlThreads([finding("Open")]),
