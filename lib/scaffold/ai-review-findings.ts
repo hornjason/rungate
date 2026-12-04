@@ -1912,7 +1912,14 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
   // #3276: the class the reviewer named, so a later round can count it. Only a
   // well-formed slug is written; anything else is no class, not a cleaned one.
   const defectClass = defectClassSlug(finding[f.defectClass]);
-  const prose = defectClass === null ? populated : `${populated}\n\n<!-- ${AI_REVIEW_THREAD_CLASS_MARKER} ${defectClass} -->`;
+  const classed = defectClass === null ? populated : `${populated}\n\n<!-- ${AI_REVIEW_THREAD_CLASS_MARKER} ${defectClass} -->`;
+  // #3584: the declared severity, read back by `populationOwed`. Only a word the
+  // table declares is written; anything else is no severity, not a cleaned one.
+  const rawSeverity = finding[f.severity];
+  const prose =
+    typeof rawSeverity === "string" && /^[a-z]+$/.test(rawSeverity) && severityBlocks(rawSeverity) !== null
+      ? `${classed}\n\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} ${rawSeverity} -->`
+      : classed;
   if (key === null) return `${prose}\n\n<!-- ${AI_REVIEW_THREAD_UNKEYED_MARKER} -->`;
   if (typeof key !== "string" || key === "") return prose;
   const payload = Buffer.from(key, "utf-8").toString("base64");
@@ -2019,10 +2026,11 @@ export interface PopulationThread {
  *
  * Resolved threads count: resolving is the step the criterion says cannot
  * come first. Read thread by thread: a thread whose replies were not read is
- * unknown, and only it. Any thread known to owe refuses, whatever else the
+ * unknown, and only it. Any thread known to owe is named, whatever else the
  * list holds; only when none is known to owe does an unread one make the
- * reading UNMEASURED, so a consumer on an older carry step is warned, not
- * blocked (#2570 review).
+ * reading UNMEASURED, so a consumer on an older carry step is warned (#2570
+ * review). Since #3584 a round only warns about either, and the
+ * `ai-review-answered` status holds the reply.
  */
 export type PopulationOwedReading =
   | { status: "MEASURED"; owed: string[] }
@@ -2033,14 +2041,27 @@ export const POPULATION_REPLIES_NOT_READ =
   "so whether their population was stated cannot be read";
 
 /**
- * What `severityBlocks` answers for the severity a thread was posted under, read
- * from the bold word `threadBody` opens its first line with, or `null` when the
- * thread names none. The word is the finding's own severity field written
- * verbatim, so the same table decides it: no second list of severity words.
+ * #3584: the marker a thread carries when its finding's severity is one the
+ * contract declares. Read from a marker and never from the bold word the first
+ * line opens with, because that line is the model's own text: a summary
+ * spelling `**info** — x` on a finding with no severity would read as advisory.
+ * The `<!--` opener in model text is escaped by `threadBody`, so this marker
+ * cannot be forged. A thread without one (older, or an undeclared severity)
+ * is never advisory.
+ */
+export const AI_REVIEW_THREAD_SEVERITY_MARKER = "rungate:ai-review-severity:v1";
+
+/**
+ * What `severityBlocks` answers for the severity a thread was posted under, or
+ * `null` when the thread carries no severity marker. The same table decides
+ * it: no second list of severity words.
  */
 function threadSeverityBlocks(body: unknown): boolean | null {
   if (typeof body !== "string") return null;
-  const m = /^\*\*([^*]+)\*\* — /.exec(body);
+  const open = `<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} `;
+  const at = body.lastIndexOf(open);
+  if (at === -1) return null;
+  const m = /^([a-z]+) -->/.exec(body.slice(at + open.length));
   return m === null ? null : severityBlocks(m[1]);
 }
 
@@ -2070,7 +2091,7 @@ export function populationOwed(threads: readonly PopulationThread[]): Population
   return { status: "MEASURED", owed };
 }
 
-/** The annotation title a population owed is refused under (CRC-N7). */
+/** The annotation title a population owed is warned under (CRC-N7). */
 export const AI_REVIEW_POPULATION_OWED_TITLE = "AI review population owed";
 /** The title the owed reading's UNMEASURED state is named under. */
 export const AI_REVIEW_POPULATION_OWED_UNMEASURED_TITLE = "AI review population owed UNMEASURED";
@@ -2104,9 +2125,9 @@ export function populationOwedRefusal(owed: readonly string[]): string {
  *
  * A re-run of a round reads the threads its own earlier attempt posted, since
  * the carry step lists every thread on the pull request. So a re-run on the
- * same head refuses until those are answered too. That is intended: a thread
+ * same head names those too until they are answered. That is intended: a thread
  * must be answered before the merge whichever attempt posted it (review of
- * #2851).
+ * #2851); the status holds that, not the round (#3584).
  */
 export type FindingsUnansweredReading =
   | { status: "MEASURED"; unanswered: string[] }
@@ -2143,7 +2164,7 @@ export function findingsUnanswered(threads: readonly PopulationThread[]): Findin
   return { status: "MEASURED", unanswered };
 }
 
-/** The annotation title an unanswered finding is refused under (CRC-B8). */
+/** The annotation title an unanswered finding is warned under (CRC-B8). */
 export const AI_REVIEW_FINDING_UNANSWERED_TITLE = "AI review finding unanswered";
 /** The title the unanswered reading's UNMEASURED state is named under. */
 export const AI_REVIEW_FINDING_UNANSWERED_UNMEASURED_TITLE = "AI review finding unanswered UNMEASURED";
@@ -2204,7 +2225,8 @@ function cutDescription(text: string): string {
  * threads to an answer.
  *
  * `findingsUnanswered` and `populationOwed` run inside a review round, so they
- * refuse the next round and never run after the last one. This is the same two
+ * name a thread owing a reply (a `::warning` since #3584) and never run after
+ * the last round. This is the same two
  * readers, called again from `ai-review-answered.yml` on every review and every
  * reply, and the result written as a status on the head SHA. The readers are
  * not restated: a second decider over the same threads could disagree with the

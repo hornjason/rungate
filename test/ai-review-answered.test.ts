@@ -36,6 +36,7 @@ import {
   AI_REVIEW_ANSWERED_CONTEXT,
   AI_REVIEW_ANSWERED_DESCRIPTION_MAX,
   AI_REVIEW_THREAD_POPULATION_MARKER,
+  AI_REVIEW_THREAD_SEVERITY_MARKER,
   answeredStatus,
   type AnsweredHeadFacts,
   type AnsweredThread,
@@ -162,6 +163,27 @@ describe("ai-review-answered: the decision", () => {
     expect(d.write && d.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
     const e = answeredStatus({ trigger: "review", threads: null, threadsReason: long, head: COVERED, headSha: HEAD });
     expect(e.write && e.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+  });
+});
+
+// #3584: the status reads the same `populationOwed`, so it inherits "an advisory
+// class thread owes no population". Both rows must hold: an advisory class
+// thread with a plain reply is success, and the same thread BLOCKING is failure.
+describe("ai-review-answered: only a blocking class thread owes a population (#3584)", () => {
+  const classThread = (severity: string): AnsweredThread => ({
+    body: `**${severity}** — Five reads are unpaginated\n\n<!-- ${AI_REVIEW_THREAD_POPULATION_MARKER} 5 -->\n\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} ${severity} -->\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from("k").toString("base64")} -->`,
+    replies: [person("Unimportant: a nit")],
+    commitOid: HEAD,
+  });
+
+  test("an advisory class thread with a plain reply from a person is success", () => {
+    const d = answeredStatus({ trigger: "review", threads: [classThread("medium")], head: COVERED, headSha: HEAD });
+    expect(d.write && d.state).toBe("success");
+  });
+
+  test("the same class thread, blocking, with the same plain reply is failure", () => {
+    const d = answeredStatus({ trigger: "review", threads: [classThread("high")], head: COVERED, headSha: HEAD });
+    expect(d.write && d.state).toBe("failure");
   });
 });
 
