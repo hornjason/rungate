@@ -385,7 +385,7 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md is readable by the pipeline it governs"
       .filter(l => !/^\s*#/.test(l))
       .join("\n");
     const detectorRuns =
-      existsSync(join(ROOT, "scripts/hand-edits.ts")) && /^\s*bun scripts\/hand-edits\.ts /m.test(job);
+      existsSync(join(ROOT, "scripts/hand-edits.ts")) && /^\s*(?:GITHUB_TOKEN="[^"]*" )?bun scripts\/hand-edits\.ts /m.test(job);
     if (lines[line].startsWith("- [x]")) {
       expect(
         detectorRuns,
