@@ -54,33 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3358-rg-w79",
-      "paths": [
-        "evals/ai-review-control/baselines/review-control-readings.json",
-        "evals/ai-review-control/README.md",
-        "test/review-negative-control.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "evals/ai-review-control/clean-pr-score.ts",
-        "evals/ai-review-control/baselines/clean-pr-scores.json",
-        "test/clean-pr-score.test.ts"
-      ],
-      "issue": 3358
-    },
-    {
-      "owner": "w/3550-rg-w278",
-      "paths": [
-        "lib/scaffold/intake-workflow.ts",
-        "lib/scaffold/steps.ts",
-        "lib/scaffold/ai-review-step.ts",
-        ".github/workflows/intake.yml",
-        "test/intake-workflow.test.ts",
-        "test/ai-review-workflow-size.test.ts",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
-        "test/sc-binding-split.test.ts"
-      ],
-      "issue": 3550
-    },
-    {
       "owner": "w/3479-rg-w297",
       "paths": [
         "config/package-boundaries.json",
