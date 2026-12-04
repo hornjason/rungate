@@ -1,5 +1,5 @@
 /**
- * CRC-B8, end to end (#3573): every finding is answered.
+ * The thread path for every-finding-answered, end to end (#3573), toward the criterion without ticking it.
  *
  * The parts are proved elsewhere, each on its own: a finding is posted as a
  * review thread (`ai-review-threads.test.ts`), the last round's threads are
@@ -11,7 +11,7 @@
  * nothing, that reads a posted thread as answered, or that ignores a person's
  * reply fails one of the three.
  *
- * What this does NOT cover, and why CRC-B8 stays unticked: the round helper below
+ * What this does NOT cover, and why the criterion stays unticked: the round helper below
  * passes no conversation poster and no pending-review clear, so a finding that
  * GitHub refuses at file level on a one-file pull request (posted on the
  * conversation) and a pending-review lock the clear cannot free
@@ -20,7 +20,7 @@
  * the thread path, not the criterion.
  *
  * Scope, decided by Jason on 2026-12-04 (#3573): a pull request from a fork is
- * outside CRC-B8. Its read-only token cannot post a thread, and neither
+ * outside the criterion. Its read-only token cannot post a thread, and neither
  * consumer of this scaffold takes fork pull requests. The last test pins that
  * the fork case still says so rather than passing silently, so the scope is
  * a stated exclusion and not a hole nobody reads.
@@ -67,7 +67,7 @@ const decide = (threads: AnsweredThread[]) =>
   answeredStatus({ trigger: "review", threads, head: COVERED, headSha: HEAD });
 
 describe("every finding is answered", () => {
-  test("CRC-B8: every finding is answered — posted as a thread, held while unanswered, cleared by a person's reply", async () => {
+  test("the thread path: a finding is posted as a thread, held while unanswered, cleared by a person's reply", async () => {
     const { result, sent, threads } = await round([finding]);
 
     // 1. The finding is not dropped: it is a thread on the pull request.
@@ -91,7 +91,7 @@ describe("every finding is answered", () => {
     expect(cleared).toMatchObject({ write: true, state: "success" });
   });
 
-  test("CRC-B8: two findings are two threads, and answering one leaves the head held by the other", async () => {
+  test("the thread path: two findings are two threads, and answering one leaves the head held by the other", async () => {
     const other = { file: "src/b.ts", line: 3, summary: "unchecked cast", failure_scenario: "x is null" };
     const { sent, threads } = await round([finding, other]);
     expect(sent).toHaveLength(2);
@@ -108,7 +108,7 @@ describe("every finding is answered", () => {
     expect(half.description).not.toContain("off-by-one");
   });
 
-  test("CRC-B8 scope: a fork's read-only token posts no thread, and says the finding is outside the answer rule", async () => {
+  test("fork scope: a fork's read-only token posts no thread, and says the finding is outside the answer rule", async () => {
     const post: AiReviewThreadPoster = async () => ({ ok: false, status: 403, message: "Resource not accessible" });
     const result = await postReviewThreads(reading([finding]), post, undefined, true);
     expect(result.outcome).toBe("DEGRADED_NO_WRITE");
