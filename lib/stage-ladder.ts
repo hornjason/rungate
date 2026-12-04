@@ -114,7 +114,8 @@ export function readsLiveBoard(verify: string): boolean {
  * The decision is made inside the run from the diff, never by a workflow
  * `if:` (a skipped job reads as satisfied).
  */
-export const BOARD_PIPELINE_PREFIXES: readonly string[] = ["lib/board-", "scripts/board-", ".github/workflows/board-"];
+/** Data the live readings take as input (the criteria in `specs/`, the ADRs, the deferral bank), beside the code that runs them. */
+export const BOARD_PIPELINE_PREFIXES: readonly string[] = ["lib/board-", "scripts/board-", ".github/workflows/board-", "specs/", "docs/adr/", ".claude/spec-deferral-ratchet.json"];
 /**
  * Exact files: `lib/stage-ladder.ts`, which runs the plan, and the import
  * closure of what the live commands execute: `bin/rungate.ts`, the script it
@@ -245,12 +246,12 @@ export function readLiveBoardDiff(
   if (event !== undefined && event !== "" && event !== "pull_request") {
     return { read: false, why: `the run is a ${event} event, not a pull request` };
   }
-  const names = git(["diff", "--name-only", "--no-renames", range]);
+  const names = git(["diff", "--name-only", "-z", "--no-renames", range]);
   if (names.status !== 0) return { read: false, why: `git diff ${range} exited ${names.status}` };
   const mb = git(["merge-base", "origin/main", "HEAD"]);
   const base = mb.stdout.trim();
   if (mb.status !== 0 || base === "") return { read: false, why: "no merge base with origin/main" };
-  const files = names.stdout.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  const files = names.stdout.split("\0").filter((l) => l !== "");
   if (files.length === 0) return { read: false, why: `${range} is empty, so it is not a pull request's diff` };
   let planVerifyChanged = false;
   if (files.includes(PLAN_FILE)) {

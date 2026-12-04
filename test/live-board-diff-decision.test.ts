@@ -76,11 +76,11 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     const diffOnly = (names: string): GitRun => (a) =>
       a[0] === "merge-base" ? { status: 0, stdout: "abc\n" } : a[0] === "diff" ? { status: 0, stdout: names } : { status: 128, stdout: "" };
     const planAt = (head: { status: number; stdout: string }, base: { status: number; stdout: string }): GitRun => (a) =>
-      a[0] === "merge-base" ? { status: 0, stdout: "abc\n" } : a[0] === "diff" ? { status: 0, stdout: "project-state.json\n" } : a[1] === "HEAD:project-state.json" ? head : base;
+      a[0] === "merge-base" ? { status: 0, stdout: "abc\n" } : a[0] === "diff" ? { status: 0, stdout: "project-state.json\0" } : a[1] === "HEAD:project-state.json" ? head : base;
     const goodPlan = JSON.stringify({ stages: [{ items: [{ id: "B1", verify: "bun bin/rungate.ts board-conformance --produce" }] }] });
     const cases: [string, GitRun, RegExp][] = [
       ["git diff failing (no origin/main)", () => ({ status: 128, stdout: "" }), /exited 128/],
-      ["no merge base", (a) => (a[0] === "merge-base" ? { status: 1, stdout: "" } : { status: 0, stdout: "docs/a.md\n" }), /no merge base/],
+      ["no merge base", (a) => (a[0] === "merge-base" ? { status: 1, stdout: "" } : { status: 0, stdout: "docs/a.md\0" }), /no merge base/],
       ["an empty diff (a push, a release run)", diffOnly(""), /empty/],
       ["a plan that cannot be read at HEAD", planAt({ status: 128, stdout: "" }, { status: 0, stdout: goodPlan }), /could not be read at HEAD/],
       ["a plan that will not parse", planAt({ status: 0, stdout: "not json" }, { status: 0, stdout: goodPlan }), /project-state\.json/],
@@ -92,13 +92,13 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
       expect(d.why, `${name} ran them for another reason`).toMatch(why);
     }
     // The control: a readable diff of the same shape skips, so the rows above are not run for an unrelated reason.
-    expect(liveBoardDecision(readPr(diffOnly("docs/a.md\n"))).run).toBe(false);
+    expect(liveBoardDecision(readPr(diffOnly("docs/a.md\0"))).run).toBe(false);
     // And the plan in the diff with a live command unchanged skips, so a plan that reads is not what runs them.
     expect(liveBoardDecision(readPr(planAt({ status: 0, stdout: goodPlan }, { status: 0, stdout: goodPlan }))).run).toBe(false);
   });
 
   test("SC-2839: a run that is not a pull request runs the live items, even on a non-empty diff with no board path", () => {
-    const git: GitRun = (a) => (a[0] === "merge-base" ? { status: 0, stdout: "abc\n" } : { status: 0, stdout: "package.json\nSUCCESS.md\n" });
+    const git: GitRun = (a) => (a[0] === "merge-base" ? { status: 0, stdout: "abc\n" } : { status: 0, stdout: "package.json\0SUCCESS.md\0" });
     for (const event of ["push", "release", "merge_group", "workflow_dispatch"]) {
       const d = liveBoardDecision(readLiveBoardDiff(git, "origin/main...HEAD", event));
       expect(d.run, `a ${event} run skipped the live items on a release-shaped diff`).toBe(true);
@@ -151,6 +151,21 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
       const docs = readPr(g);
       expect(docs.read && docs.files).toEqual(["README.md"]);
       expect(liveBoardDecision(docs).run, "a docs-only diff ran the live items").toBe(false);
+      // Data the readings take as input counts: a spec or an ADR changed alone is not a docs-only diff.
+      mkdirSync(join(repo, "specs"), { recursive: true });
+      writeFileSync(join(repo, "specs/X-SPEC.md"), "- [ ] SC-1: x\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "spec only");
+      expect(liveBoardDecision(readPr(g)).run, "a diff touching only specs/ skipped the live items").toBe(true);
+      git("reset", "-q", "--hard", "HEAD~1");
+      // A board file whose name git would quote (non-ASCII) still matches the prefix: -z leaves names raw.
+      writeFileSync(join(repo, "lib/board-é.ts"), "export {};\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "non-ascii board file");
+      const quoted = readPr(g);
+      expect(quoted.read && quoted.files).toContain("lib/board-é.ts");
+      expect(liveBoardDecision(quoted).run, "a quoted non-ASCII board path skipped the live items").toBe(true);
+      git("reset", "-q", "--hard", "HEAD~1");
       writeFileSync(join(repo, "lib/board-x.ts"), "export {};\n");
       git("add", "-A");
       git("commit", "-q", "-m", "board file");
