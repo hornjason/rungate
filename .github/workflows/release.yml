@@ -291,9 +291,9 @@ jobs:
           VERSION="$(node -p "require('./package.json').version")"
           OUT="$(bun scripts/release-drill.ts --marker .claude/rungate/release-drill.json --version "$VERSION")"
           printf '%s\n' "$OUT" >> "$GITHUB_OUTPUT"
-          # The Publish step reads DIST_TAG from the job env, not from a `${{ }}`
+          # The Publish step reads DRILL_RUN from the job env, not from a `${{ }}`
           # inside its script (test/release-guard.test.ts, #472).
-          printf 'DIST_TAG=%s\n' "$(printf '%s\n' "$OUT" | sed -n 's/^dist_tag=//p')" >> "$GITHUB_ENV"
+          printf 'DRILL_RUN=%s\n' "$(printf '%s\n' "$OUT" | sed -n 's/^drill=//p')" >> "$GITHUB_ENV"
 
       # Only on a drill, and AFTER the record: appending to README.md (npm always
       # packs it) makes the published bytes differ from what was recorded.
@@ -305,13 +305,18 @@ jobs:
         id: publish
         run: |
           set -euo pipefail
-          # `latest` is spelled out for a real release and `drill` for the drill; an
-          # empty value (the drill step did not run) is refused rather than defaulted.
-          if [ "$DIST_TAG" != "latest" ] && [ "$DIST_TAG" != "drill" ]; then
-            echo "::error::no dist-tag was decided (got '${DIST_TAG}'), so nothing was published" >&2
+          # A real release is published exactly as before, with no `--tag`, so npm
+          # keeps choosing the tag itself (a prerelease or a backport never takes
+          # `latest`). Only the drill names a tag, and it is `drill`. A value that is
+          # neither `true` nor `false` (the drill step did not run) is refused.
+          if [ "$DRILL_RUN" = "true" ]; then
+            npm publish --access public --tag drill 2>&1 | tee "$RUNNER_TEMP/publish.log"
+          elif [ "$DRILL_RUN" = "false" ]; then
+            npm publish --access public 2>&1 | tee "$RUNNER_TEMP/publish.log"
+          else
+            echo "::error::the drill step did not decide (DRILL_RUN='${DRILL_RUN:-}'), so nothing was published" >&2
             exit 1
           fi
-          npm publish --access public --tag "$DIST_TAG" 2>&1 | tee "$RUNNER_TEMP/publish.log"
 
       # The half that cannot be satisfied by doing nothing.
       #

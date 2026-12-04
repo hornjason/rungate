@@ -7,11 +7,13 @@
  *
  * Broken to prove each can fail: setting DRILL_REFUSED_EXIT to 0 makes the
  * "latest tag" and "unreadable marker" cases stop refusing (the mutant row
- * below); replacing `--tag "$DIST_TAG"` in release.yml with a bare
- * `npm publish --access public` fails the publish-line case.
+ * below); dropping `--tag drill` from the drill branch of the Publish step, or
+ * adding any `--tag` to its real-release branch, fails the Publish cases; and
+ * pointing the alteration at a file outside the pack fails the README case.
+ * Each of those cases runs the step's own shell, not a search of its text.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -85,33 +87,130 @@ describe("scripts/release-drill.ts decides the dist-tag", () => {
   });
 });
 
-describe("release.yml wires the drill in the only safe order", () => {
-  const yml = readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8");
-  const at = (needle: string) => {
-    const i = yml.indexOf(needle);
-    expect(i, `release.yml has no ${needle}`).toBeGreaterThan(-1);
-    return i;
-  };
+const YML = readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8");
 
+/** One step's text: from its `- name:` to the next step (or the job's end). */
+function stepText(name: string): string {
+  const at = YML.indexOf(`- name: ${name}`);
+  expect(at, `release.yml has no step named "${name}"`).toBeGreaterThan(-1);
+  const rest = YML.slice(at + 1);
+  const next = rest.search(/\n {6}- |\n {2}\S/);
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+/** A step's shell, as the runner would hand it to bash (block or one-line `run:`). */
+function stepShell(name: string): string {
+  const step = stepText(name);
+  const block = step.split(/\n {8}run: \|\n/)[1];
+  if (block !== undefined) return block.replace(/^ {10}/gm, "");
+  const one = step.match(/\n {8}run: (.*)/)?.[1];
+  expect(one, `step "${name}" has no run:`).toBeDefined();
+  return one as string;
+}
+
+function bash(script: string, cwd: string, env: Record<string, string>) {
+  const r = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: process.env.PATH ?? "", ...env } });
+  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+}
+
+describe("release.yml wires the drill in the only safe order", () => {
   test("the pack is recorded first, then the drill is decided and the tarball altered, then the publish", () => {
-    const record = at("--record \"$RUNNER_TEMP/pack-record.json\"");
-    const decide = at("bun scripts/release-drill.ts");
-    const alter = at("this tarball deliberately differs from its record");
-    const publish = at("npm publish --access public");
+    const at = (needle: string) => {
+      const i = YML.indexOf(needle);
+      expect(i, `release.yml has no ${needle}`).toBeGreaterThan(-1);
+      return i;
+    };
+    const record = at("- name: Record — what npm publish will pack");
+    const decide = at("- name: Drill — is this run the rollback drill");
+    const alter = at("- name: Drill — make the published tarball differ from the record");
+    const publish = at("- name: Publish");
     expect(record).toBeLessThan(decide);
     expect(decide).toBeLessThan(alter);
     expect(alter).toBeLessThan(publish);
+    expect(stepText("Drill — make the published tarball differ from the record")).toContain("if: ${{ steps.drill.outputs.drill == 'true' }}");
   });
 
-  test("the alteration runs only on a drill, and the publish names its dist-tag from the drill step, refusing an empty one", () => {
-    expect(yml).toContain("if: ${{ steps.drill.outputs.drill == 'true' }}");
-    expect(yml).toContain("DIST_TAG=%s");
-    expect(yml).toContain('npm publish --access public --tag "$DIST_TAG"');
-    expect(yml).toContain('[ "$DIST_TAG" != "latest" ] && [ "$DIST_TAG" != "drill" ]');
-    expect(yml).not.toMatch(/^\s+npm publish --access public 2>&1/m);
+  // The drill step, run for real in a scratch tree: the script, a package.json, and a marker or none.
+  function decide(marker: string | null, version: string) {
+    const dir = mkdtempSync(join(tmpdir(), "release-drill-step-"));
+    try {
+      mkdirSync(join(dir, "scripts"));
+      writeFileSync(join(dir, "scripts", "release-drill.ts"), readFileSync(SCRIPT, "utf8"));
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ version }));
+      mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+      if (marker !== null) writeFileSync(join(dir, ".claude", "rungate", "release-drill.json"), marker);
+      const out = join(dir, "out");
+      const envf = join(dir, "env");
+      writeFileSync(out, "");
+      writeFileSync(envf, "");
+      const r = bash(stepShell("Drill — is this run the rollback drill"), dir, { GITHUB_OUTPUT: out, GITHUB_ENV: envf });
+      return { code: r.code, output: readFileSync(out, "utf8"), env: readFileSync(envf, "utf8") };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("the drill step hands the Publish step DRILL_RUN: true for the marked version only", () => {
+    expect(decide(null, "0.8.56").env).toBe("DRILL_RUN=false\n");
+    expect(decide('{"version":"0.8.55","tag":"drill"}', "0.8.56").env).toBe("DRILL_RUN=false\n");
+    const d = decide('{"version":"0.8.56","tag":"drill"}', "0.8.56");
+    expect(d.env).toBe("DRILL_RUN=true\n");
+    expect(d.output).toContain("drill=true");
+    expect(decide('{"version":"0.8.56","tag":"latest"}', "0.8.56").code).not.toBe(0);
+  });
+
+  test("the alteration step appends to README.md, a file npm always packs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-drill-alter-"));
+    try {
+      writeFileSync(join(dir, "README.md"), "# rungate\n");
+      const r = bash(stepShell("Drill — make the published tarball differ from the record"), dir, { GITHUB_RUN_ID: "4242" });
+      expect(r.code).toBe(0);
+      const readme = readFileSync(join(dir, "README.md"), "utf8");
+      expect(readme.startsWith("# rungate\n")).toBe(true);
+      expect(readme).toContain("release drill 4242");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The Publish step, run against a fake npm that records its arguments.
+  function publish(drillRun: string | null) {
+    const dir = mkdtempSync(join(tmpdir(), "release-drill-publish-"));
+    try {
+      mkdirSync(join(dir, "bin"));
+      writeFileSync(join(dir, "bin", "npm"), '#!/bin/bash\necho "$@" >> "$FAKE_NPM_LOG"\n', { mode: 0o755 });
+      const log = join(dir, "npm.log");
+      const env: Record<string, string> = {
+        PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
+        RUNNER_TEMP: dir,
+        FAKE_NPM_LOG: log,
+      };
+      if (drillRun !== null) env.DRILL_RUN = drillRun;
+      const r = bash(stepShell("Publish"), dir, env);
+      return { code: r.code, out: r.out, log: existsSync(log) ? readFileSync(log, "utf8") : "" };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("a real release publishes with no --tag at all, so a prerelease or a backport never takes `latest`", () => {
+    const r = publish("false");
+    expect(r.code).toBe(0);
+    expect(r.log).toBe("publish --access public\n");
+  });
+
+  test("a drill publishes under `drill`, and a Publish step the drill step never decided for publishes nothing", () => {
+    const d = publish("true");
+    expect(d.code).toBe(0);
+    expect(d.log).toBe("publish --access public --tag drill\n");
+    for (const bad of [null, "", "latest", "TRUE"]) {
+      const r = publish(bad);
+      expect(r.code, `DRILL_RUN=${JSON.stringify(bad)}`).not.toBe(0);
+      expect(r.log, `DRILL_RUN=${JSON.stringify(bad)}`).toBe("");
+    }
   });
 
   test("no marker file is committed on the branch that adds the mechanism", () => {
-    expect(Bun.file(join(ROOT, ".claude", "rungate", "release-drill.json")).size).toBe(0);
+    expect(existsSync(join(ROOT, ".claude", "rungate", "release-drill.json"))).toBe(false);
   });
 });
