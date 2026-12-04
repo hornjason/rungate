@@ -563,8 +563,9 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
   });
 
   // The wiring the live case uses, end to end through the real runner: a
-  // planted stage whose live-board verify command is a script. `: bin/rungate.ts
-  // board-conformance` is a no-op that makes the command read as a live board.
+  // planted stage whose live-board verify is a script carrying an id the set
+  // names (B1..B4): the id, not the command text, makes it a live-board item.
+  // The `: bin/rungate.ts board-conformance` prefix is only a label.
   const planted = (id: string, body: string): Stage[] => [
     ok({ items: [{ id, what: "a planted live reading", done: true, verify: `: bin/rungate.ts board-conformance; ${body}` }] }),
   ];
@@ -597,7 +598,7 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
       const waits: number[] = [];
       const r = verifyDoneItems(planted("B2", body), run, (ms) => void waits.push(ms));
       expect(r.failed.length, "a genuinely short board passed because it was re-read").toBe(1);
-      expect(r.failed[0]).toContain("X2 exited 1");
+      expect(r.failed[0]).toContain("B2 exited 1");
       expect(r.failed[0], "the report must carry the last re-read's output, not the first take's").toMatch(new RegExp(`take\\s+${1 + LIVE_BOARD_REREADS}\\b`));
       expect(r.failed[0]).toContain("still short");
       expect(waits.length, "every round waits first").toBe(LIVE_BOARD_REREADS);

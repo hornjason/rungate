@@ -24,7 +24,7 @@ export function isLiveBoardItem(id: string): boolean {
 
 /**
  * What a run does with the live items:
- *  - `skip`: not executed. A dispatched run (`release-rehearsal.yml`, which must
+ *  - `skip`: not executed. The release rehearsal (`release-rehearsal.yml`, which must
  *    read what `release.yml` reads), a push (to main, or the tag push `release.yml` runs
  *    on) and a `merge_group` run (the pull request was measured against its
  *    own diff when it was queued) have no pull-request diff to keep them for.
@@ -34,6 +34,9 @@ export function isLiveBoardItem(id: string): boolean {
  *    gate that cannot tell does not skip.
  */
 export type LiveBoardRunMode = "skip" | "diff" | "run";
+
+/** `name:` of .github/workflows/release-rehearsal.yml; a test reads the file and compares. A dispatched `ci.yml` run is NOT skipped. */
+export const RELEASE_REHEARSAL_WORKFLOW = "Release rehearsal";
 
 export interface LiveBoardRunReading {
   mode: LiveBoardRunMode;
@@ -52,8 +55,8 @@ function liveBoardModeOf(env: Record<string, string | undefined>): { mode: LiveB
   if (event === "push") {
     return { mode: "skip", why: "a push to main or a release tag has no pull-request diff; the live-board readings run as their own reading (ADR-042 Decision 1)" };
   }
-  if (event === "workflow_dispatch") {
-    return { mode: "skip", why: "a dispatched run is no pull request's required check; release-rehearsal.yml is dispatched and must read what release.yml reads (ADR-042 Decision 1)" };
+  if (env.GITHUB_WORKFLOW === RELEASE_REHEARSAL_WORKFLOW) {
+    return { mode: "skip", why: "the release rehearsal is dispatched and must read what release.yml reads, which does not execute them (ADR-042 Decision 1)" };
   }
   if (event === "merge_group") {
     return { mode: "skip", why: "a merge_group run: the pull request was measured against its own diff when it was queued (ADR-042 Decision 4)" };

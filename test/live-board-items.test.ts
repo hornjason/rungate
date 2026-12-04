@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { LIVE_BOARD_ITEM_IDS, isLiveBoardItem, liveBoardRunMode } from "../lib/live-board-items";
+import { LIVE_BOARD_ITEM_IDS, RELEASE_REHEARSAL_WORKFLOW, isLiveBoardItem, liveBoardRunMode } from "../lib/live-board-items";
 import { readsLiveBoard } from "../lib/stage-ladder";
 
 interface PlanItem {
@@ -31,7 +31,7 @@ describe("SC-2841: the classification is data, pinned to the IDs the ADR names",
     expect(new Set(LIVE_BOARD_ITEM_IDS).size, "an id listed twice hides a dropped one").toBe(LIVE_BOARD_ITEM_IDS.length);
   });
 
-  test("isLiveBoardItem reads the set, so an item the command text would match but the set omits is not live", () => {
+  test("isLiveBoardItem reads the set: an id it names is live, any other is not", () => {
     expect(isLiveBoardItem("B1")).toBe(true);
     expect(isLiveBoardItem("F2")).toBe(true);
     expect(isLiveBoardItem("B5")).toBe(false);
@@ -47,12 +47,6 @@ describe("SC-2841: the classification is data, pinned to the IDs the ADR names",
       expect(item, `${id} is in LIVE_BOARD_ITEM_IDS and is not in the plan`).toBeDefined();
       expect(item!.verify && readsLiveBoard(item!.verify), `${id} is in LIVE_BOARD_ITEM_IDS and its command does not read the board`).toBe(true);
     }
-  });
-
-  test("every other done, non-machine item is not live, so it still runs", () => {
-    const others = items.filter(i => i.done && i.scope !== "machine" && !LIVE_BOARD_ITEM_IDS.includes(i.id as never));
-    expect(others.length).toBeGreaterThan(20);
-    for (const i of others) expect(isLiveBoardItem(i.id)).toBe(false);
   });
 });
 
@@ -76,6 +70,18 @@ describe("SC-2841: readsLiveBoard reads the command position, not the text", () 
     expect(readsLiveBoard("grep -q 'rungate board-conformance' SUCCESS.md")).toBe(false);
     expect(readsLiveBoard("out=$(bun bin/rungate.ts board-conformance --list-readings) && echo ok")).toBe(false);
     expect(readsLiveBoard("true")).toBe(false);
+  });
+
+  test("the spellings a verify may use at command position are live too", () => {
+    const live = "bin/rungate.ts board-conformance --produce";
+    expect(readsLiveBoard(`bun run ${live}`)).toBe(true);
+    expect(readsLiveBoard(`bun ./${live}`)).toBe(true);
+    expect(readsLiveBoard(`timeout 60 bun ${live}`)).toBe(true);
+    expect(readsLiveBoard(`FOO=bar bun ${live}`)).toBe(true);
+    expect(readsLiveBoard(`if true; then bun ${live}; else bun ${live}; fi`)).toBe(true);
+    expect(readsLiveBoard("rungate board-conformance --produce")).toBe(true);
+    expect(readsLiveBoard("bunx rungate board-conformance --produce")).toBe(true);
+    expect(readsLiveBoard("rungate board-conformance --list-readings")).toBe(false);
   });
 
   test("the live forms are live", () => {
@@ -118,8 +124,17 @@ describe("SC-2841: the run's event decides whether the suite executes the live i
     expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "merge_group" }).mode).toBe("skip");
   });
 
-  test("a workflow_dispatch run skips them: release-rehearsal.yml is dispatched and must read what release.yml reads, and a dispatched run is no pull request's required check", () => {
-    expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "workflow_dispatch" }).mode).toBe("skip");
+  test("the release rehearsal skips them, and a dispatched ci.yml run does not", () => {
+    const rehearsal = { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW };
+    expect(liveBoardRunMode(rehearsal).mode).toBe("skip");
+    // ci.yml's workflow_dispatch trigger (#940) re-runs a pull request's own `test`: not skipped.
+    expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "CI" }).mode).toBe("run");
+  });
+
+  test("RELEASE_REHEARSAL_WORKFLOW is the `name:` of release-rehearsal.yml, and that workflow hands the suite no board PAT", () => {
+    const yml = readFileSync(".github/workflows/release-rehearsal.yml", "utf-8");
+    expect(yml).toMatch(new RegExp(`^name: ${RELEASE_REHEARSAL_WORKFLOW}$`, "m"));
+    expect(yml, "the rehearsal hands the suite the board PAT again").not.toMatch(/^\s*RUNGATE_BOARD_TOKEN:/m);
   });
 
   test("a pull_request run leaves the decision to the diff, which is ADR-042 Decision 4 (#3664)", () => {
@@ -132,7 +147,7 @@ describe("SC-2841: the run's event decides whether the suite executes the live i
   });
 
   test("`run` is false for a skip and for nothing else — it is the field verifyDoneItems reads", () => {
-    for (const [event, run] of [["push", false], ["merge_group", false], ["workflow_dispatch", false], ["pull_request", true], ["schedule", true], ["", true]] as const) {
+    for (const [event, run] of [["push", false], ["merge_group", false], ["workflow_dispatch", true], ["pull_request", true], ["schedule", true], ["", true]] as const) {
       expect(liveBoardRunMode({ GITHUB_EVENT_NAME: event }).run, event || "no event").toBe(run);
     }
   });

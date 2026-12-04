@@ -111,11 +111,12 @@ export function refusalExcerpt(stdout: string | null | undefined, stderr: string
  */
 export function readsLiveBoard(verify: string): boolean {
   return verify
-    .split(/&&|\|\||[;|\n()`]|\bdo\b|\bthen\b/)
+    .split(/&&|\|\||[;|\n()`]|\bdo\b|\bthen\b|\belse\b/)
     .some(
       (cmd) =>
-        /^\s*(?:\w+=\S*\s+)*bun\s+(?:bin\/rungate\.ts\s+board-conformance|scripts\/board-conformance\.ts)\b/.test(cmd) &&
-        !/--list-readings/.test(cmd),
+        /^\s*(?:\w+=\S*\s+)*(?:timeout\s+\d+\S*\s+)?(?:bunx?\s+(?:run\s+)?)?(?:(?:\.\/)?bin\/rungate\.ts\s+board-conformance|(?:\.\/)?scripts\/board-conformance\.ts|rungate\s+board-conformance)\b/.test(
+          cmd,
+        ) && !/--list-readings/.test(cmd),
     );
 }
 
