@@ -1843,7 +1843,8 @@ export function reviewThreadPlan(
 /**
  * What a placed thread says about where it was placed (#2855). Written into
  * the body after the finding's own text, so the summary stays the first line
- * — `findingsUnanswered` quotes that line when it refuses.
+ * — `findingsUnanswered` quotes that line in its warning (#3584), and the
+ * ai-review-answered status in its description.
  */
 function placementNote(cited: string | null, anchor: string): string {
   const what =
@@ -3789,7 +3790,7 @@ export function main(
 ): number {
   const read = readArgv(argv, suppress, citedLines, lineCounts);
   // A population owed, or a finding unanswered, is a `::warning` and decides
-  // nothing (ADR-045 decision 1, #3584): `ai-review` says whether the reviewer
+  // nothing (ADR-045 decision 2, #3584): `ai-review` says whether the reviewer
   // ran and found a blocking finding, and the `ai-review-answered` status holds
   // replies. A reply gate that turned CLEAN into BLOCKED cost a full round of
   // three reviewer runs per reply, and 57 of 117 red rounds in a 15-PR study
