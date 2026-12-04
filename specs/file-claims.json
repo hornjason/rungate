@@ -54,16 +54,14 @@
       "issue": 3368
     },
     {
-      "owner": "w/3590-rg-w301",
+      "owner": "w/3562-rg-w279",
       "paths": [
-        "lib/distribution-standing.ts",
-        "test/distribution-standing.test.ts",
-        "lib/publish-window.ts",
-        "test/publish-window.test.ts",
-        "test/phase-0.test.ts",
-        "test/review-negative-control.test.ts"
+        ".github/workflows/release.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "test/release-guard.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
-      "issue": 3590
+      "issue": 3562
     }
   ]
 }
