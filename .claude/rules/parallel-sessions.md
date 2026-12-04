@@ -37,7 +37,7 @@ and a `--repo` filing gets no queue raise.
 Add your entry to `specs/sc-reservations.json` in the PR that consumes the ids,
 then allocate out of it: `bun scripts/create-sc.ts --spec specs/MY-SPEC.md --pattern file-exists --params '{...}'`.
 Any path that writes an `SC-<N>` is an allocation, including a renumber and a
-fixture id; an `FG` or `AR` id is reserved the same way, with a `"namespace"`.
+fixture id; an `FG` or `AR` id is reserved the same way, with `"namespace": "FG"` or `"AR"` (absent means `SC`).
 Delete your entry when your branch merges. The namespaces, the allocator's
 refusals and the 2026-10-19 collisions: `reference/parallel-sessions-on-demand.md`.
 

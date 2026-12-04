@@ -447,9 +447,9 @@ describe("SC-2446: this repository is inside its own budget", () => {
     // for the worst possible reason.
     const reading = measureSurface(REPO_ROOT);
     const loaded = reading.entries.filter(e => !e.excluded);
-    // 8 until #3676 scoped commands-routing.md, which left 8 launch files; a walk
+    // 9 launch files until #3676 scoped commands-routing.md, which left 8 launch files; a walk
     // that lost the tree finds 1-2, so the floor stays well above that.
-    expect(loaded.length, "too few files in the population — the walk is broken").toBeGreaterThan(6);
+    expect(loaded.length, "too few files in the population — the walk is broken").toBeGreaterThan(7);
     expect(reading.totalBytes, "the total is implausibly small").toBeGreaterThan(20_000);
     expect(loaded.map(e => e.file)).toContain("CLAUDE.md");
     // #3150 scoped checks-must-be-able-to-fail.md to the files it governs, and #3676 trimmed it;
