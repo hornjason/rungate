@@ -56,6 +56,7 @@ on:
 permissions:
   contents: read
   issues: write
+  pull-requests: read # #3595: the job's own token reads the pull requests
 
 concurrency:
   group: status-issue
@@ -76,8 +77,11 @@ jobs:
 
       - name: Read every source and render the view
         env:
-          GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN || secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN || secrets.GITHUB_TOKEN }}
+          # #3595: repository reads (issues, milestones, pull requests) use the job's
+          # own token; the PAT is the board reading's, under its own name.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
         run: bun scripts/status-view.ts --markdown --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/status.md"
 
       - name: Write it into the pinned issue

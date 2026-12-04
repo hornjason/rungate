@@ -1849,7 +1849,7 @@
             "what": "The engine's own board is verifiable by CI, not only by an operator holding a PAT.",
             "mechanism": "`ci.trackerTokenSecret` names the secret the suite reads the tracker with, and the scaffold emits it into the generated test step. Absent means the built-in token, so no consumer's pipeline moves; a MALFORMED name throws rather than falling back, because a silent fallback hands the suite a credential that authenticates perfectly and cannot see a board — and the pattern is also the injection guard, since the value is interpolated into a ${{ }} expression. Jason created a read:project token and added it as RUNGATE_PROJECT_TOKEN on 2026-11-02; B4 is back on the default scope and CREDENTIALED_ALLOWED is 0, so CI executes B4's verify like any other item.",
             "status": "in-place",
-            "verify": "s=$(bun -e 'const c=await Bun.file(\".claude/rungate/config.json\").json(); process.stdout.write(c.ci?.trackerTokenSecret ?? \"\")') && [ -n \"$s\" ] && grep -q \"GITHUB_TOKEN: \\${{ secrets.$s }}\" .github/workflows/ci.yml"
+            "verify": "s=$(bun -e 'const c=await Bun.file(\".claude/rungate/config.json\").json(); process.stdout.write(c.ci?.trackerTokenSecret ?? \"\")') && [ -n \"$s\" ] && grep -q \"RUNGATE_BOARD_TOKEN: \\${{ secrets.$s }}\" .github/workflows/ci.yml"
           },
           {
             "what": "A finding naming one member of a population is checked for whether it IS a population before the sweep is called done.",

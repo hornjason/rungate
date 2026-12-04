@@ -46,7 +46,7 @@ describe("#2097: the status workflow", () => {
     const holders = steps.filter(s => JSON.stringify(s.env ?? {}).includes("secrets.RUNGATE_PROJECT_TOKEN"));
     expect(holders, "exactly one step holds the board token").toEqual([reader()]);
     expect(doc.jobs.status.env, "no job-level env, so no step inherits a token").toBeUndefined();
-    expect(doc.permissions).toEqual({ contents: "read", issues: "write" });
+    expect(doc.permissions).toEqual({ contents: "read", issues: "write", "pull-requests": "read" });
   });
 
   test("no step reads the firing event, and no expression is interpolated into a script line", () => {
