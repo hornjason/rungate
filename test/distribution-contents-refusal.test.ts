@@ -400,136 +400,53 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     expect(unpinned.out).toContain("--recorded needs --version");
   }, 60_000);
 
-  // The criterion (#3562): Jason chose rollback over `npm deprecate` on 2026-12-03, so the refusal needs no token.
-  test("the rollback job: own job, only on a mismatch, OIDC and no token, no repository code, pinned npm", () => {
+  // The criterion (#3562), narrowed by the Decisions ruling: the job refuses loudly and moves nothing.
+  test("the refusal job: own job, only on a mismatch, no credential, no repository code, never moves a tag", () => {
     const yml = readYml();
     const job = jobText(yml, "rollback");
-    expect(job, "no rollback job").not.toBe("");
+    expect(job, "no refusal job").not.toBe("");
     const code = yml.replace(/^\s*#.*$/gm, "");
     const jobCode = job.replace(/^\s*#.*$/gm, "");
     expect(job).toContain("needs: release");
     // The release job FAILS on a mismatch, so a plain `needs` would never run this.
     expect(job).toMatch(/if: \$\{\{ always\(\) && needs\.release\.outputs\.mismatch == 'true' \}\}/);
-    expect(jobCode).toContain("id-token: write");
-    expect(jobCode).toContain("npm dist-tag add");
-    expect(jobCode, "dist-tag over OIDC needs npm 11.21.0").toContain("npm install -g npm@11.21.0");
     expect(jobCode).toContain("needs.release.outputs.version");
-    expect(jobCode, "a failed rollback must fail the job, not pass").not.toContain("continue-on-error");
-    // The job holds the credential that can publish, so it runs no repository code.
-    expect(jobCode, "no checkout beside an OIDC credential").not.toContain("actions/checkout");
+    expect(jobCode, "no code path may pick a rollback target").not.toContain("dist-tag");
+    expect(jobCode).not.toContain("id-token");
+    expect(jobCode).not.toContain("secrets.");
+    expect(jobCode, "a refusal must fail the job, not pass").not.toContain("continue-on-error");
+    expect(jobCode).not.toContain("actions/checkout");
     expect(jobCode).not.toContain("bun install");
-    // setup-node with registry-url writes a token line that npm prefers over OIDC.
-    expect(jobCode).not.toContain("registry-url");
-    for (const use of jobCode.match(/uses: \S+/g) ?? []) expect(use, "an action pinned by tag, not SHA").toMatch(/@[0-9a-f]{40}$/);
-    // The deprecate route and its token are gone from the whole file, and the names release-guard keeps out stay out.
     expect(code).not.toContain("npm deprecate");
     expect(code).not.toContain("NPM_DEPRECATE_TOKEN");
     expect(code).not.toContain("NODE_AUTH_TOKEN");
     expect(code).not.toContain("secrets.NPM_TOKEN");
-    expect(job).not.toContain("secrets.");
-    // Exactly two jobs hold id-token: the release job and this one.
-    expect(code.match(/id-token: write/g)?.length, "a third job gained the credential that can publish").toBe(2);
+    // Only the release job holds the credential that can publish.
+    expect(code.match(/id-token: write/g)?.length, "a second job gained the credential that can publish").toBe(1);
     expect(jobText(yml, "release")).toContain("id-token: write");
   });
 
-  /** Run the rollback job's own `run:` body under bash against a fake `npm`/`node` registry. */
-  function runRollback(opts: { version: string; latest: string; versions: string[]; tagTakes?: boolean; npmVersion?: string; refused?: string[] }) {
+  /** Run the refusal job's own `run:` body under bash. */
+  function runRefusal(version: string) {
     const job = jobText(readYml(), "rollback");
     const body = job.split(/\n {8}run: \|\n/)[1];
-    expect(body, "the rollback step has no run: block").toBeTruthy();
-    const dir = mkdtempSync(join(tmpdir(), "crc-m15-rollback-"));
-    made.push(dir);
-    mkdirSync(join(dir, "bin"));
-    const state = join(dir, "latest");
-    const calls = join(dir, "calls");
-    writeFileSync(state, opts.latest);
-    writeFileSync(calls, "");
-    // A fake npm: `install` and `--version` succeed, `view` reads the state file, `dist-tag add` writes it (or not).
-    writeFileSync(
-      join(dir, "bin", "npm"),
-      `#!/bin/sh
-echo "npm $*" >> "${calls}"
-case "$1" in
-  --version) echo ${opts.npmVersion ?? "11.21.0"} ;;
-  install) ;;
-  view) case "$3" in
-          dist-tags.latest) cat "${state}" ;;
-          versions) echo '${JSON.stringify(opts.versions)}' ;;
-          dist-tags) echo '${JSON.stringify(Object.fromEntries((opts.refused ?? []).map((v) => ["refused-" + v.replace(/\./g, "-"), v])))}' ;;
-        esac ;;
-  dist-tag) if [ "$4" = latest ]; then ${opts.tagTakes === false ? "true" : `echo "\${3#rungate@}" > "${state}"`}; fi ;;
-esac
-`,
-      { mode: 0o755 },
-    );
-    writeFileSync(join(dir, "bin", "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    const r = spawnSync("bash", ["-c", body], {
-      cwd: dir,
+    expect(body, "the refusal step has no run: block").toBeTruthy();
+    return spawnSync("bash", ["-c", body], {
       encoding: "utf8",
-      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, VERSION: opts.version, SERVER_URL: "https://x", REPOSITORY: "o/r", RUN_ID: "1" },
+      env: { ...process.env, VERSION: version, SERVER_URL: "https://x", REPOSITORY: "o/r", RUN_ID: "1" },
     });
-    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), calls: readFileSync(calls, "utf8"), latest: readFileSync(state, "utf8").trim() };
   }
 
-  test("the rollback's own shell: latest on the mismatched version goes back to the previous STABLE version", () => {
-    const r = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.9", "0.8.10", "0.8.53", "0.8.54", "0.8.55-rc.1", "0.8.54-rc.1"] });
-    expect(r.out).toContain("rolling latest back from 0.8.54 to 0.8.53");
-    expect(r.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
-    expect(r.latest).toBe("0.8.53");
-    expect(r.status, r.out).toBe(0);
-    // Numeric, not lexical: 0.8.10 is above 0.8.9.
-    const numeric = runRollback({ version: "0.8.11", latest: "0.8.11", versions: ["0.8.9", "0.8.10", "0.8.11"] });
-    expect(numeric.calls).toContain("npm dist-tag add rungate@0.8.10 latest");
-  }, 60_000);
-
-  test("a version already refused is never the rollback target, and a rollback records its own refusal", () => {
-    // The pair varies only the refused tag: 0.8.53 was refused by an earlier rollback, so 0.8.52 is the target.
-    const skip = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.52", "0.8.53", "0.8.54"], refused: ["0.8.53"] });
-    expect(skip.status, skip.out).toBe(0);
-    expect(skip.calls).toContain("npm dist-tag add rungate@0.8.52 latest");
-    expect(skip.calls).not.toContain("rungate@0.8.53 latest");
-    const plain = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.52", "0.8.53", "0.8.54"] });
-    expect(plain.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
-    // The rollback writes the tag the next run reads.
-    expect(plain.calls).toContain("npm dist-tag add rungate@0.8.54 refused-0-8-54");
-    // The record is written BEFORE latest moves, so a failure between the two cannot leave a refusal unrecorded.
-    expect(plain.calls.indexOf("refused-0-8-54"), "refusal written after latest moved").toBeLessThan(plain.calls.indexOf("rungate@0.8.53 latest"));
-    // Every earlier version refused: nothing to roll back to, no write.
-    const none = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.53", "0.8.54"], refused: ["0.8.53"] });
-    expect(none.status).toBe(1);
-    expect(none.calls).not.toContain("dist-tag add");
-  }, 60_000);
-
-  test("a latest newer than the mismatched version is not moved, and a tag that never moves is UNMEASURED, not done", () => {
-    const newer = runRollback({ version: "0.8.54", latest: "0.8.60", versions: ["0.8.53", "0.8.54", "0.8.60"] });
-    expect(newer.status, newer.out).toBe(0);
-    expect(newer.calls).not.toContain("dist-tag add");
-    expect(newer.latest).toBe("0.8.60");
-    // The pair varies only whether the registry takes the write: a tag that reads unchanged must fail by name.
-    const stuck = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.53", "0.8.54"], tagTakes: false });
-    expect(stuck.status).toBe(1);
-    expect(stuck.out).toContain("UNMEASURED");
-    expect(stuck.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
-  }, 60_000);
-
-  test("an npm below the dist-tag floor is refused before any write, and a latest older than the version is moved to the previous one", () => {
-    const old = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.53", "0.8.54"], npmVersion: "11.16.0" });
-    expect(old.status).toBe(1);
-    expect(old.out).toContain("11.21.0 is the floor");
-    expect(old.calls).not.toContain("dist-tag");
-    // The packument lags the publish: latest still reads the older release.
-    const lag = runRollback({ version: "0.8.54", latest: "0.8.52", versions: ["0.8.52", "0.8.53", "0.8.54"] });
-    expect(lag.status, lag.out).toBe(0);
-    expect(lag.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
-  }, 60_000);
-
-  test("a version that is not x.y.z, or has no earlier stable version, is refused before any write", () => {
-    const bad = runRollback({ version: "0.8.54; rm -rf /", latest: "0.8.54", versions: ["0.8.53"] });
+  test("the refusal's own shell fails by name, with the version, and says latest was not moved", () => {
+    const r = runRefusal("0.8.54");
+    const out = (r.stdout ?? "") + (r.stderr ?? "");
+    expect(r.status, out).toBe(1);
+    expect(out).toContain("rungate@0.8.54");
+    expect(out).toContain("latest was NOT moved");
+    // The pair varies only the shape of the version: a non-x.y.z value is refused too, never echoed as a version.
+    const bad = runRefusal("0.8.54; rm -rf /");
     expect(bad.status).toBe(1);
-    expect(bad.calls).not.toContain("dist-tag");
-    const first = runRollback({ version: "0.1.0", latest: "0.1.0", versions: ["0.1.0", "0.2.0-rc.1"] });
-    expect(first.status).toBe(1);
-    expect(first.calls).not.toContain("dist-tag add");
+    expect((bad.stderr ?? "") + (bad.stdout ?? "")).toContain("not x.y.z");
   }, 60_000);
 
   // For #3506 (criterion CRC-M15 stays unticked): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.

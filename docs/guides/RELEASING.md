@@ -355,10 +355,9 @@ flag. `release.yml`'s header documents the constraints that come with it
 (npm >= 11.5.1, node >= 22.14.0, an exact `repository.url`). Nothing in this
 guide changes any of that.
 
-One more setting rides on the same trusted publisher (CRC-M15, #3562): the
-`rollback` job in `release.yml` moves `latest` back with `npm dist-tag`, and npm
-allows that over OIDC only when **"Allow npm dist-tag"** is ticked on rungate's
-trusted publisher (npm CLI >= 11.21.0). It is off by default. Unticked, the first
-mismatched release fails the job by name and `latest` stays on the bad version.
-The old `NPM_DEPRECATE_TOKEN` repository secret is no longer read by any workflow
-and can be deleted.
+A mismatched package (CRC-M15, #3562): the `rollback` job in `release.yml` fails
+by name and moves nothing; `latest` stays where it was. It holds no credential.
+A person moves the tag back (`npm dist-tag add rungate@<previous good> latest`)
+until the successor issue adds an automatic rollback that records its refusals
+first. The old `NPM_DEPRECATE_TOKEN` repository secret is no longer read by any
+workflow and can be deleted.
