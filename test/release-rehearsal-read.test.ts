@@ -40,11 +40,20 @@ const WORKFLOW = "Release rehearsal";
 /** A bun-in-CI log: every line carries gh's `job<TAB>step<TAB>timestamp` prefix. */
 function logText(
   names: string[],
-  opt: { fails?: number | null; errors?: number; summaryRepeat?: boolean } = {},
+  opt: { fails?: number | null; errors?: number; summaryRepeat?: boolean; nested?: boolean } = {},
 ): string {
   const stamp = (i: number) => `rehearse\tbun test\t2026-12-03T10:00:${String(i).padStart(2, "0")}.1234567Z `;
   const lines: string[] = [];
   let i = 0;
+  if (opt.nested) {
+    // A test that drives `bun test` on one file: its summary lands mid-log, tests follow it.
+    lines.push(stamp(i++) + "(pass) a nested run > inner case [1.00ms]");
+    lines.push(stamp(i++) + " 1 pass");
+    lines.push(stamp(i++) + " 0 fail");
+    lines.push(stamp(i++) + " 1 error");
+    lines.push(stamp(i++) + "Ran 1 test across 1 file. [5.00ms]");
+    lines.push(stamp(i++) + "(pass) the next outer test [1.00ms]");
+  }
   for (const n of names) {
     lines.push(stamp(i++) + "error: expect(received).toEqual(expected)");
     lines.push(stamp(i++) + `(fail) ${n} [${(i * 1.7).toFixed(2)}ms]`);
@@ -83,6 +92,20 @@ describe("readFailures: what the log says failed", () => {
   });
   test("an error count is read", () => {
     expect(readFailures(logText([CASE_A], { errors: 1 })).errorCount).toBe(1);
+  });
+  // #3672: the 2026-12-04 rehearsal logs lost bun's closing summary, and the only
+  // ` 0 fail` left was a test's own nested `bun test`, mid-log.
+  test("a nested summary with test lines after it is not the outer run's: null count", () => {
+    const r = readFailures(logText([CASE_A, CASE_B], { nested: true, fails: null }));
+    expect(r.names.length).toBe(2); // the two (fail) lines were read ...
+    expect(r.failCount, "the nested ` 0 fail` was read as the outer summary").toBeNull(); // ... the count was not
+  });
+  test("the control: a nested summary mid-log, then the real outer summary, reads the outer count", () => {
+    const r = readFailures(logText([CASE_A, CASE_B], { nested: true }));
+    expect(r.failCount).toBe(2);
+  });
+  test("a nested error count is dropped with the nested summary", () => {
+    expect(readFailures(logText([CASE_A, CASE_B], { nested: true })).errorCount).toBe(0);
   });
 });
 
@@ -289,6 +312,7 @@ describe("the script: every refusal exits non-zero with no marker", () => {
     ["a failed run with no (fail) line", { log: logText([]) }, "REFUSED"],
     ["a summary count of 3 over 2 lines", { log: logText([CASE_A, CASE_B], { fails: 3 }) }, "REFUSED"],
     ["an error outside a test", { log: logText([CASE_A, CASE_B], { errors: 1 }) }, "REFUSED"],
+    ["a log whose only summary is a nested run's (#3672)", { log: logText([CASE_A, CASE_B], { nested: true, fails: null }) }, "UNMEASURED"],
     ["a cancelled run with the two lines in its log", { conclusion: "cancelled" }, "UNMEASURED"],
     ["a timed-out run", { conclusion: "timed_out" }, "UNMEASURED"],
     ["a run with no conclusion yet", { status: "in_progress", conclusion: null }, "UNMEASURED"],

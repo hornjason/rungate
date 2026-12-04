@@ -9,11 +9,12 @@
  *
  * The commands are the plan's own (`project-state.json`'s `verify`), so the
  * plan stays the one place a done-condition lives (AGENTS.md rule 10). Which
- * items read the board is `readsLiveBoard`'s call until ADR-042 row 1 gives
- * the plan a field; this file asks that function and restates nothing.
+ * items read the board is `LIVE_BOARD_ITEM_IDS` in lib/live-board-items.ts
+ * (ADR-042 row 1, #3666); this file asks that and restates nothing.
  */
 
-import { LIVE_BOARD_REREADS, COMMAND_NOT_FOUND, readsLiveBoard, refusalExcerpt, rereadShort } from "./stage-ladder";
+import { LIVE_BOARD_REREADS, COMMAND_NOT_FOUND, refusalExcerpt, rereadShort } from "./stage-ladder";
+import { isLiveBoardItem } from "./live-board-items";
 
 /** The one issue's title: how the reading finds it again. */
 export const LIVE_READING_TITLE = "Board live readings: latest reading (edited in place by board-live-readings.yml)";
@@ -48,7 +49,7 @@ export function liveItems(
   for (const stage of stages) {
     for (const item of stage.items) {
       if (!item.done || item.scope === "machine" || !item.verify) continue;
-      if (readsLiveBoard(item.verify)) out.push({ id: item.id, what: item.what, verify: item.verify });
+      if (isLiveBoardItem(item.id)) out.push({ id: item.id, what: item.what, verify: item.verify });
     }
   }
   return out;

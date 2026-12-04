@@ -1,5 +1,10 @@
 ---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
+paths:
+  - "bin/**"
+  - "lib/cli-commands.ts"
+  - "package.json"
+  - "specs/**"
 generated-sha: 426182830916da2a
 ---
 

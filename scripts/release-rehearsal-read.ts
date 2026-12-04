@@ -74,8 +74,17 @@ export function readFailures(log: string): Failures {
     const f = body.match(/^\(fail\) (.*?)(?: \[[\d.]+m?s\])?\s*$/);
     if (f) {
       names.add(f[1]);
-      continue;
     }
+    // A summary only counts when no test line follows it. A test that drives
+    // `bun test` on one file prints a ` 0 fail` mid-log, and when the outer
+    // run's own summary is missing that nested one would be taken for it
+    // (#3672): read here as the outer count, it said "a failure with no (fail)
+    // line". A test line after a summary proves the summary was nested.
+    if (/^\((?:pass|fail|skip|todo)\) /.test(body)) {
+      failCount = null;
+      errorCount = 0;
+    }
+    if (f) continue;
     const c = body.match(/^\s*(\d+) fail\s*$/);
     if (c) failCount = Number(c[1]);
     const e = body.match(/^\s*(\d+) errors?\s*$/);

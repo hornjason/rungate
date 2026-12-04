@@ -412,10 +412,11 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
         "`ai-review-threads` (holds back a finding it cannot anchor, " +
         "#1612), `ai-review-plan-evidence` (finds the changed ADRs, " +
         "#2924) and `ai-review-persist` (the scope reading's changed files, " +
-        "#3253). If you added or removed a consumer, update this number and " +
+        "#3253) and `ai-review-confine` (sorts tracked files against the scope, " +
+        "CRC-N2, #3642). If you added or removed a consumer, update this number and " +
         "name it in the comment above; if you did not, a binding has gone " +
         "missing and a step is about to read a path nothing set.",
-    ).toBe(6 + AI_REVIEW_RETRY_SLOT + 2);
+    ).toBe(6 + AI_REVIEW_RETRY_SLOT + 3);
     // And the prompt's own mention, asserted separately rather than folded
     // into the count above: the reviewer cannot read an environment variable
     // (`--allowedTools Read,Grep,Glob,Write`), so the path has to be in the

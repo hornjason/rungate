@@ -6,7 +6,6 @@
  * SC-371 (HOOK-ARCHITECTURE-SPEC): No hook exceeds 150 lines
  *
  * TRIGGER: SessionStart
- *
  * Enforces 4h TTL on ship artifacts, 7d hard TTL on active phases.
  * Thin trigger: delegates to lib/stale-cleanup.ts. Issue: #544
  */
@@ -15,6 +14,7 @@ import { existsSync, appendFileSync } from 'fs';
 import { join } from 'path';
 import { cleanStaleFiles } from '../lib/stale-cleanup';
 import { repoRootFrom } from '../lib/paths';
+import { armWatchdog, boundMs, skipSessionCleanup, SKIP_ENV } from '../lib/session-cleanup-guard';
 
 const PAI_WORK = process.env.RUNGATE_WORK_DIR || process.env.PAI_WORK_DIR || join(process.env.HOME!, '.rungate');
 const STALE_LOG = join(process.env.HOME!, '.claude', 'state', 'stale-cleanup.log');
@@ -28,10 +28,17 @@ function log(msg: string): void {
   try { appendFileSync(STALE_LOG, `${timestamp} ${msg}\n`); } catch {}
 }
 
-// Core cleanup
-const result = cleanStaleFiles(PAI_WORK, FOUR_HOURS_MS, SEVEN_DAYS_MS);
+// #3658: a run past its own bound is stopped and says so, well before the 600 s timeout cancels it silently;
+// and a fleet's sessions skip the per-session sweep, because its coordinators run it after each merge.
+armWatchdog(STALE_LOG, boundMs(), log);
+const result = cleanStaleFiles(PAI_WORK, FOUR_HOURS_MS, SEVEN_DAYS_MS); // core TTL cleanup
 let deletedCount = result.deleted;
 for (const msg of result.logs) log(msg);
+if (skipSessionCleanup()) {
+  log(`SESSION cleanup skipped: ${SKIP_ENV} is set — no worktree sweep, scratch cleanup, branch pruning, stranded-branch rescue, orphan reap or gap scan this session`);
+  console.log(deletedCount > 0 ? `Stale TTL cleanup: ${deletedCount} removed` : 'Stale TTL cleanup: no stale files found');
+  process.exit(0);
+}
 
 // Resolve the project root ONCE from the repo, not from wherever the terminal
 // happened to be (#68). A session opened in ~ used to skip worktree cleanup

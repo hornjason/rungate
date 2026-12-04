@@ -643,7 +643,7 @@ describe("the run proof recorder (ADR-046)", () => {
     // publishes), and release.yml runs this suite on that commit. So the release that moves the pin names itself
     // here with the start still null, and the first pull request after its merge sets the start and moves the
     // version to RELEASE_REACHED_CI below, in one edit. A pin in neither place fails.
-    const AWAITING_START = new Set<string>();
+    const AWAITING_START = new Set<string>(["0.8.55"]);
     const awaiting = AWAITING_START.has(pinned!);
     expect(RUN_PROOF_WINDOW_START === null).toBe(predates || awaiting);
     // A released pin is a deliberate pair: the version and the instant that release reached CI, written here by
@@ -672,8 +672,12 @@ describe("the run proof recorder (ADR-046)", () => {
     });
     expect(r.exitCode).toBe(1);
     expect(r.stderr.toString()).not.toContain("gh pr list");
-    expect(r.stderr.toString()).toContain("not recorded: the window starts");
-    expect(r.stderr.toString()).toContain("before the check reached CI");
+    expect(r.stderr.toString()).toContain("not recorded: ");
+    // While a release awaits its start (RUN_PROOF_WINDOW_START null) the refusal is the "not in CI yet" one, which is
+    // also before any fetch; once the start is set it is the window-before-start one. Either way nothing is recorded.
+    expect(r.stderr.toString()).toContain(
+      RUN_PROOF_WINDOW_START === null ? "the check is not in CI yet" : "before the check reached CI",
+    );
   });
 
   test("--record beside --from is refused: a saved page is not a reading that can be taken again", () => {

@@ -464,7 +464,10 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     const jobCode = job.replace(/^\s*#.*$/gm, "");
     expect(job).toContain("needs: release");
     // The release job FAILS on a mismatch, so a plain `needs` would never run this.
-    expect(job).toMatch(/if: \$\{\{ always\(\) && needs\.release\.outputs\.mismatch == 'true' \}\}/);
+    // ADR-036 (#3592): and not for a prerelease, which publishes to `next` and never moved `latest`.
+    expect(job).toMatch(
+      /if: \$\{\{ always\(\) && needs\.release\.outputs\.mismatch == 'true' && !contains\(needs\.release\.outputs\.version, '-'\) \}\}/,
+    );
     expect(jobCode).toContain("needs.release.outputs.version");
     expect(jobCode).toContain("needs.release.outputs.recorded");
     expect(jobCode).toContain("id-token: write");

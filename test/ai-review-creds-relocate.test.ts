@@ -783,10 +783,13 @@ describe("#893: the cloud credential gets its own directory, and a rule the revi
     expect(relocateAt, `no step has id ${AI_REVIEW_CREDS_RELOCATE_STEP_ID}`).toBeGreaterThan(-1);
     expect(relocateAt, "the credential is relocated AFTER the reviewer runs").toBeLessThan(reviewAt);
 
-    const named =
-      /--disallowedTools\s+\S*?\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)\s*\}\}/.exec(
-        String(steps[reviewAt]?.with?.claude_args ?? ""),
-      );
+    // The LAST expression in the flag: AC-3d holds the credential's the last thing
+    // in the args, and CRC-N2's confine expression (#3642) rides before it.
+    const claudeArgs = String(steps[reviewAt]?.with?.claude_args ?? "");
+    const denyFlag = claudeArgs.slice(claudeArgs.indexOf("--disallowedTools"));
+    const named = [
+      ...denyFlag.matchAll(/\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)\s*\}\}/g),
+    ].at(-1);
     expect(named, "the committed workflow carries no credential deny expression").not.toBeNull();
     expect(named![1]).toBe(AI_REVIEW_CREDS_RELOCATE_STEP_ID);
     expect(named![2]).toBe(AI_REVIEW_CREDS_DENY_OUTPUT);

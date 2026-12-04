@@ -18,29 +18,47 @@
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
 import {
   FILE_CLAIMS_CONTROL_KEY,
-  FILE_CLAIMS_PATH,
+  FILE_CLAIMS_DIR,
   allClaims,
   claimCovers,
+  claimFilePath,
   contention,
   liveClaims,
   ownerState,
+  readClaimFiles,
   readFileClaims,
   type FileClaim,
   type PullState,
 } from "../lib/file-claims";
 import { underPrefix } from "../lib/repo-path";
-import { repoSlug } from "../scripts/claim-files";
+import { pruneClaims, readRegistry, repoSlug } from "../scripts/claim-files";
 
 const REPO = join(import.meta.dir, "..");
 const PAIR = ["lib/scaffold/ai-review-step.ts", ".github/workflows/ai-review.yml"];
 
 const store = (claims: unknown[]) => JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: claims });
+/** The claim files of a working tree, as the reader takes them. */
+const readTree = (dir: string) => {
+  const d = join(dir, FILE_CLAIMS_DIR);
+  if (!existsSync(d)) return readClaimFiles(null);
+  return readClaimFiles(
+    readdirSync(d)
+      .sort()
+      .map(n => ({ path: `${FILE_CLAIMS_DIR}/${n}`, raw: readFileSync(join(d, n), "utf-8") })),
+  );
+};
+/** A scratch git repo with an identity, hooks and global config out of the way. */
+const gitIn = (dir: string, ...a: string[]) =>
+  spawnSync("git", ["-C", dir, ...a], {
+    encoding: "utf-8",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+  });
 const claim = (owner: string, paths: string[], over: Partial<FileClaim> = {}): FileClaim => ({
   owner,
   paths,
@@ -90,6 +108,9 @@ describe("#1413: three readings, and an unreadable registry is not an empty one"
     ["a non-string path", [{ owner: "b", paths: [7] }], "is not a path"],
     ["an absolute path", [{ owner: "b", paths: ["/etc/passwd"] }], "is absolute"],
     ["a path escaping the repo", [{ owner: "b", paths: ["../x"] }], "escapes the repository"],
+    ["a whole-repo dot path", [{ owner: "b", paths: ["."] }], "cannot be matched"],
+    ["a ./ path", [{ owner: "b", paths: ["./"] }], "cannot be matched"],
+    ["a quoted path", [{ owner: "b", paths: ['"lib/x.ts"'] }], "cannot be matched"],
     ["a non-integer issue", [{ owner: "b", paths: ["a"], issue: "7" }], "non-integer issue"],
   ])("one bad entry refuses the WHOLE store: %s", (_label, claims, fragment) => {
     // Dropping the entry instead would release a lock silently, which is the
@@ -120,7 +141,8 @@ describe("#1413: a directory claims what is beneath it, and nothing else", () =>
     ["a directory covers a grandchild", "lib", "lib/deep/a.ts", true],
     ["a prefix that is not a path boundary does NOT match", "lib", "library/a.ts", false],
     ["a sibling is not covered", "lib/a.ts", "lib/b.ts", false],
-    ["the parent of a claimed file is not covered", "lib/a.ts", "lib", false],
+    // A checked directory that holds a claimed file is contended (ai-review round 4).
+    ["the parent of a claimed file is contended", "lib/a.ts", "lib", true],
     // The rows that were missing, and the reason the suite was green while
     // three contended paths read FREE (#1436 review). Every fixture above is
     // already normalised, because that is how anybody writes a fixture by
@@ -359,6 +381,21 @@ describe("#1413: liveness comes from the tracker, not from the commit graph", ()
     expect(ownerState([{ number: 9, state: "CLOSED" }], true, true).state).toBe("landed");
   });
 
+  test("a merged branch pushed AGAIN (ref tip is not the merged head) is LIVE", () => {
+    // ai-review rounds 1-3: the ref exists for merged branches too, so only the tip tells them apart.
+    const merged: PullState[] = [{ number: 5, state: "MERGED", headRefOid: "aaa" }];
+    expect(ownerState(merged, true, true, "bbb").state).toBe("live");
+    expect(ownerState(merged, true, true, "aaa").state).toBe("landed");
+    // a tip nobody read is not a branch that moved
+    expect(ownerState(merged, true, true, null).state).toBe("landed");
+    // a matching tip from refs nobody refreshed proves nothing: the remote may have moved on
+    expect(ownerState(merged, true, false, "aaa").state).toBe("unmeasured");
+    // a deleted ref has no tip to compare
+    expect(ownerState(merged, false, true, null).state).toBe("landed");
+    // a ref this tree never fetched is not a deleted one (--no-fetch, ai-review round 6)
+    expect(ownerState(merged, false, false, null).state).toBe("unmeasured");
+  });
+
   test("one open among several closed keeps the owner live", () => {
     const r = ownerState(
       [{ number: 9, state: "CLOSED" }, { number: 10, state: "OPEN" }, { number: 11, state: "MERGED" }],
@@ -398,7 +435,8 @@ describe("#1413: liveness comes from the tracker, not from the commit graph", ()
     for (const refExists of [true, false]) {
       for (const refreshed of [true, false]) {
         expect(ownerState(OPEN, refExists, refreshed).state).toBe("live");
-        expect(ownerState(MERGED, refExists, refreshed).state).toBe("landed");
+        // an unrefreshed missing ref is not a deleted one (ai-review round 6)
+        expect(ownerState(MERGED, refExists, refreshed).state).toBe(!refExists && !refreshed ? "unmeasured" : "landed");
       }
     }
   });
@@ -473,13 +511,12 @@ describe("#1413: --claim refuses to write a registry the reader cannot read", ()
   test("an absolute path is refused and NOTHING is written", () => {
     const dir = mkdtempSync(join(tmpdir(), "rg1413-"));
     try {
-      mkdirSync(join(dir, "specs"));
       const r = run(dir, "--claim", "/etc/passwd", "--owner", "rg/x");
       expect(r.status, r.stdout).not.toBe(0);
       expect(r.stdout).toContain("refusing to write");
       expect(
-        existsSync(join(dir, FILE_CLAIMS_PATH)),
-        "a refused claim left a registry behind anyway",
+        existsSync(join(dir, claimFilePath("rg/x"))),
+        "a refused claim left a claim file behind anyway",
       ).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -489,10 +526,9 @@ describe("#1413: --claim refuses to write a registry the reader cannot read", ()
   test("a path escaping the repository is refused the same way", () => {
     const dir = mkdtempSync(join(tmpdir(), "rg1413-"));
     try {
-      mkdirSync(join(dir, "specs"));
       const r = run(dir, "--claim", "../elsewhere/x.ts", "--owner", "rg/x");
       expect(r.status).not.toBe(0);
-      expect(existsSync(join(dir, FILE_CLAIMS_PATH))).toBe(false);
+      expect(existsSync(join(dir, claimFilePath("rg/x")))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -503,10 +539,9 @@ describe("#1413: --claim refuses to write a registry the reader cannot read", ()
     // refuses everything, which is a lock nobody can take.
     const dir = mkdtempSync(join(tmpdir(), "rg1413-"));
     try {
-      mkdirSync(join(dir, "specs"));
       const r = run(dir, "--claim", "lib/a.ts", "--owner", "rg/x", "--issue", "1413");
       expect(r.status, r.stdout).toBe(0);
-      const back = readFileClaims(readFileSync(join(dir, FILE_CLAIMS_PATH), "utf-8"));
+      const back = readTree(dir);
       expect(back.status).toBe("read");
       expect(back.claims).toEqual([{ owner: "rg/x", paths: ["lib/a.ts"], issue: 1413 }]);
     } finally {
@@ -520,10 +555,9 @@ describe("#1413: --claim refuses to write a registry the reader cannot read", ()
     // find nothing.
     const dir = mkdtempSync(join(tmpdir(), "rg1413-"));
     try {
-      mkdirSync(join(dir, "specs"));
       run(dir, "--claim", "lib/a.ts", "--owner", "rg/x");
       run(dir, "--claim", "lib/b.ts", "--owner", "rg/x");
-      const back = readFileClaims(readFileSync(join(dir, FILE_CLAIMS_PATH), "utf-8"));
+      const back = readTree(dir);
       if (back.status !== "read") throw new Error(back.reason);
       expect(back.claims).toHaveLength(1);
       expect(back.claims[0].paths).toEqual(["lib/b.ts"]);
@@ -552,19 +586,16 @@ describe("#1413: an owner this worktree cannot resolve is UNMEASURED, never free
   /** A repo with a registry on a local branch, and no remote at all. */
   function fixture(claims: unknown[]): string {
     const dir = mkdtempSync(join(tmpdir(), "rg1413-live-"));
-    const g = (...a: string[]) =>
-      spawnSync("git", ["-C", dir, ...a], {
-        encoding: "utf-8",
-        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
-      });
+    const g = (...a: string[]) => gitIn(dir, ...a);
     g("init", "-q", "-b", "trunk", ".");
     g("config", "user.email", "t@t");
     g("config", "user.name", "t");
-    mkdirSync(join(dir, "specs"));
-    writeFileSync(
-      join(dir, FILE_CLAIMS_PATH),
-      `${JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: claims }, null, 2)}\n`,
-    );
+    // An empty registry is no claim files, which git cannot hold as a directory.
+    writeFileSync(join(dir, "README.md"), "a repo\n");
+    for (const c of claims as FileClaim[]) {
+      mkdirSync(join(dir, FILE_CLAIMS_DIR), { recursive: true });
+      writeFileSync(join(dir, claimFilePath(c.owner)), `${JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: [c] }, null, 2)}\n`);
+    }
     g("add", "-A");
     g("commit", "-q", "-m", "registry");
     return dir;
@@ -576,6 +607,102 @@ describe("#1413: an owner this worktree cannot resolve is UNMEASURED, never free
       [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--ref", "trunk", ...args],
       { encoding: "utf-8" },
     );
+
+  test("#3654: a branch with no file of its own never drops the default branch's claim for that owner", () => {
+    const dir = fixture([{ owner: "rg/rel", paths: ["lib/r.ts"] }]);
+    try {
+      const g = (...a: string[]) => gitIn(dir, ...a);
+      expect(readRegistry(dir, "trunk").claims.map(c => c.owner)).toEqual(["rg/rel"]);
+      g("checkout", "-q", "-b", "rg/rel");
+      g("rm", "-q", claimFilePath("rg/rel"));
+      g("commit", "-q", "-m", "release");
+      g("update-ref", "refs/remotes/origin/rg/rel", "HEAD");
+      g("checkout", "-q", "trunk");
+      // A branch cut before the claim was committed on trunk looks the same as one that released
+      // it; a wrong "held" is the safe error, a wrong "free" is not.
+      expect(readRegistry(dir, "trunk").claims.map(c => c.owner)).toEqual(["rg/rel"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3654: --claim with an owner that is not the current branch is refused (nobody could read it)", () => {
+    const dir = fixture([]);
+    try {
+      gitIn(dir, "checkout", "-q", "-b", "w/bar");
+      const r = spawnSync(
+        "bun",
+        [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--claim", "lib/x.ts", "--owner", "rg/foo", "--no-fetch"],
+        { encoding: "utf-8" },
+      );
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).toContain("is not this branch (w/bar)");
+      expect(existsSync(join(dir, claimFilePath("rg/foo")))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3654: a fetch that was asked for and failed refuses, rather than reading stale refs as free", () => {
+    const dir = fixture([]);
+    try {
+      const r = check(dir, "--check", "lib/a.ts"); // no remote, so `git fetch origin` fails
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).toContain("UNMEASURED: git fetch origin failed");
+      // the explicit opt-out still reads
+      expect(check(dir, "--check", "lib/a.ts", "--no-fetch").stdout).not.toContain("fetch origin failed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3654: a claim pushed on its owner's branch is read before that branch merges", () => {
+    // ai-review rounds 1-3: only the default branch was read, so an unmerged claim read free.
+    const dir = fixture([]);
+    try {
+      const g = (...a: string[]) => gitIn(dir, ...a);
+      g("checkout", "-q", "-b", "rg/pending");
+      mkdirSync(join(dir, FILE_CLAIMS_DIR), { recursive: true });
+      writeFileSync(
+        join(dir, claimFilePath("rg/pending")),
+        JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: [{ owner: "rg/pending", paths: ["lib/p.ts"] }] }),
+      );
+      g("add", "-A");
+      g("commit", "-q", "-m", "claim");
+      g("update-ref", "refs/remotes/origin/rg/pending", "HEAD");
+      g("checkout", "-q", "trunk");
+      const reading = readRegistry(dir, "trunk");
+      expect(reading.status).toBe("read");
+      expect(reading.claims.map(c => c.owner)).toEqual(["rg/pending"]);
+      // break it: a branch file naming another owner refuses the whole reading
+      g("checkout", "-q", "rg/pending");
+      writeFileSync(
+        join(dir, claimFilePath("rg/pending")),
+        JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: [{ owner: "rg/other", paths: ["lib/p.ts"] }] }),
+      );
+      g("commit", "-q", "-a", "-m", "bad");
+      g("update-ref", "refs/remotes/origin/rg/pending", "HEAD");
+      expect(readRegistry(dir, "trunk").status).toBe("unreadable");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3654: --check run from a subdirectory still reads the registry at the repo root", () => {
+    // `ls-tree` without --full-tree lists relative to the cwd, so from lib/ the
+    // directory was "absent" and every path read free.
+    const dir = fixture([{ owner: "rg/never-fetched", paths: ["lib/a.ts"], issue: 3654 }]);
+    try {
+      mkdirSync(join(dir, "lib"));
+      const r = check(join(dir, "lib"), "--check", "lib/a.ts", "--no-fetch");
+      expect(r.stdout, "run from a subdirectory the registry read as absent, which reads free").not.toContain(
+        "there is no registry",
+      );
+      expect(r.stdout).toContain("rg/never-fetched");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   test("--check REFUSES when the claimed owner's ref is not in this worktree", () => {
     const dir = fixture([{ owner: "rg/never-fetched", paths: ["lib/a.ts"], issue: 1413 }]);
@@ -808,6 +935,7 @@ describe("#1413: no lookup in claim-files.ts may default to the safe-looking ans
     "pullsForBranch",
     "headsIn",
     "readFromRemote",
+    "readRegistry",
     "readLocal",
     "writeStore",
   ] as const;
@@ -828,10 +956,10 @@ describe("#1413: no lookup in claim-files.ts may default to the safe-looking ans
     const spawns = [...SCRIPT.matchAll(/\bspawnSync\(/g)].length;
     expect(
       spawns,
-      `claim-files.ts now makes ${spawns} spawnSync calls; the audit table in its header covers 5 ` +
-        "(git, gh, git show, rev-parse, gh listing). Add the new one to the table and to LOOKUPS here, " +
+      `claim-files.ts now makes ${spawns} spawnSync calls; the audit table in its header covers 7 ` +
+        "(git, gh, git show, rev-parse, gh listing, branch listing, batch read). Add the new one to the table and to LOOKUPS here, " +
         "and say what it does when it cannot resolve.",
-    ).toBe(5);
+    ).toBe(7);
   });
 
   test("defaultBranch refuses rather than assuming main", () => {
@@ -858,11 +986,10 @@ describe("#1413: no lookup in claim-files.ts may default to the safe-looking ans
 });
 
 describe("#1413: the registry committed in this repository is readable", () => {
-  test("specs/file-claims.json parses and every entry is usable", () => {
+  test(".claude/file-claims/ parses and every claim file is usable", () => {
     // The instrument, pointed at the real artifact. A registry that ships
     // unreadable reports every path UNMEASURED and gets ignored within a day.
-    const raw = readFileSync(join(REPO, FILE_CLAIMS_PATH), "utf-8");
-    const r = readFileClaims(raw, FILE_CLAIMS_PATH);
+    const r = readTree(REPO);
     expect(r.status, `the committed registry is ${r.status}: ${r.reason ?? ""}`).toBe("read");
   });
 
@@ -870,7 +997,7 @@ describe("#1413: the registry committed in this repository is readable", () => {
     // A claim on a path that was renamed away locks nothing and reads as
     // coverage, which is the `every routed test exists on disk` lesson from
     // test/census-routing.test.ts applied to this registry.
-    const r = readFileClaims(readFileSync(join(REPO, FILE_CLAIMS_PATH), "utf-8"), FILE_CLAIMS_PATH);
+    const r = readTree(REPO);
     if (r.status !== "read") throw new Error(`registry unreadable: ${r.reason}`);
     const missing: string[] = [];
     for (const c of r.claims) {
@@ -887,5 +1014,180 @@ describe("#1413: the registry committed in this repository is readable", () => {
     // check looked at nothing" equally well.
     expect(existsSync(join(REPO, "lib/scaffold/ai-review-step.ts"))).toBe(true);
     expect(existsSync(join(REPO, "lib/scaffold/renamed-away.ts"))).toBe(false);
+  });
+});
+
+/**
+ * #3654: two branches that each add a claim never conflict on the registry.
+ *
+ * Four workers' final reports on 2026-12-03/04 named the same friction: the
+ * registry was one JSON file every claim commit edited at the same lines, so
+ * each move of main conflicted every open lane branch on it. The case below is
+ * the issue's own: two branches off one main, each running the real
+ * `--claim`, merged one after the other. Both claims are there afterwards and
+ * git reported no conflict.
+ *
+ * What was broken to make it fail: pointing `claimFilePath` at one shared path
+ * puts both claims in one file and the second merge conflicts (the CONTROL
+ * below does the same thing with a single-file store, so the case is seen to
+ * be able to fail).
+ */
+describe("#3654: one file per claim, so two claiming branches merge cleanly", () => {
+  const claim = (dir: string, owner: string, path: string) =>
+    spawnSync(
+      "bun",
+      [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--claim", path, "--owner", owner, "--no-fetch"],
+      { encoding: "utf-8" },
+    );
+
+  /** A repo whose main holds one commit; returns it. */
+  function mainRepo(): string {
+    const dir = mkdtempSync(join(tmpdir(), "rg3654-"));
+    gitIn(dir, "init", "-q", "-b", "main", ".");
+    gitIn(dir, "config", "user.email", "t@t");
+    gitIn(dir, "config", "user.name", "t");
+    writeFileSync(join(dir, "README.md"), "r\n");
+    gitIn(dir, "add", "-A");
+    gitIn(dir, "commit", "-qm", "init");
+    return dir;
+  }
+
+  test("both claims survive merging two branches that each added one off the same main", () => {
+    const dir = mainRepo();
+    try {
+      for (const [owner, path] of [
+        ["w/1-a", "lib/a.ts"],
+        ["w/2-b", "lib/b.ts"],
+      ]) {
+        gitIn(dir, "checkout", "-q", "-b", owner, "main");
+        const r = claim(dir, owner, path);
+        expect(r.status, r.stdout).toBe(0);
+        gitIn(dir, "add", "-A");
+        gitIn(dir, "commit", "-qm", `claim ${owner}`);
+      }
+      gitIn(dir, "checkout", "-q", "main");
+      const first = gitIn(dir, "merge", "--no-ff", "-qm", "merge a", "w/1-a");
+      const second = gitIn(dir, "merge", "--no-ff", "-qm", "merge b", "w/2-b");
+      expect(first.status, first.stdout + first.stderr).toBe(0);
+      expect(second.status, `the second merge conflicted: ${second.stdout}${second.stderr}`).toBe(0);
+      const back = readTree(dir);
+      if (back.status !== "read") throw new Error(back.reason);
+      expect(back.claims.map(c => c.owner).sort()).toEqual(["w/1-a", "w/2-b"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("CONTROL: the same two branches DO conflict when the claims share one file", () => {
+    // The old layout, built by hand. Without this the case above would be
+    // satisfied by a merge that could not conflict whatever the claims were.
+    const dir = mainRepo();
+    try {
+      const shared = join(dir, "registry.json");
+      writeFileSync(shared, `${JSON.stringify({ claims: [] }, null, 2)}\n`);
+      gitIn(dir, "add", "-A");
+      gitIn(dir, "commit", "-qm", "registry");
+      for (const owner of ["w/1-a", "w/2-b"]) {
+        gitIn(dir, "checkout", "-q", "-b", owner, "main");
+        writeFileSync(shared, `${JSON.stringify({ claims: [{ owner, paths: ["lib/x.ts"] }] }, null, 2)}\n`);
+        gitIn(dir, "commit", "-qam", `claim ${owner}`);
+      }
+      gitIn(dir, "checkout", "-q", "main");
+      expect(gitIn(dir, "merge", "--no-ff", "-qm", "a", "w/1-a").status).toBe(0);
+      expect(gitIn(dir, "merge", "--no-ff", "-qm", "b", "w/2-b").status, "the shared-file layout did not conflict").not.toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("each owner gets its own path, and no two owners can share one", () => {
+    expect(claimFilePath("w/3654-rg-w322")).toBe(".claude/file-claims/w~3654-rg-w322.json");
+    // `~` cannot be in a git ref name, and an owner holding one is refused, so `/` -> `~` is one-to-one.
+    expect(() => claimFilePath("a~b")).toThrow("cannot name a claim file");
+    expect(() => claimFilePath("a b")).toThrow("cannot name a claim file");
+    expect(() => claimFilePath("..")).toThrow("cannot name a claim file");
+  });
+
+  test.each([
+    ["a claim file holding two claims", [{ path: ".claude/file-claims/a.json", raw: store([claim0("a"), claim0("b")]) }], "exactly one"],
+    ["a claim file named for another owner", [{ path: ".claude/file-claims/b.json", raw: store([claim0("a")]) }], "whose file is"],
+    ["a file that is not a claim file", [{ path: ".claude/file-claims/README.md", raw: "x" }], "is not a claim file"],
+    ["a claim file that is not JSON", [{ path: ".claude/file-claims/a.json", raw: "{nope" }], "not JSON"],
+  ])("UNREADABLE, never partly read: %s", (_label, files, fragment) => {
+    const r = readClaimFiles(files);
+    expect(r.status).toBe("unreadable");
+    expect(r.reason).toContain(fragment);
+    expect(r.claims).toEqual([]);
+  });
+
+  test("CONTROL: one well-formed claim file per owner reads clean, and none reads absent", () => {
+    const ok = readClaimFiles([
+      { path: claimFilePath("a"), raw: store([claim0("a")]) },
+      { path: claimFilePath("w/b"), raw: store([claim0("w/b")]) },
+    ]);
+    expect(ok.status).toBe("read");
+    expect(ok.claims.map(c => c.owner)).toEqual(["a", "w/b"]);
+    expect(readClaimFiles(null).status).toBe("absent");
+  });
+
+  test("pruning removes the claim files of owners that merged, and no one else's", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg3654-prune-"));
+    try {
+      for (const o of ["w/1-a", "w/2-b", "w/3-c"]) claim(dir, o, "lib/a.ts");
+      const gone = pruneClaims(dir, new Set(["w/1-a", "w/3-c"]), "w/3-c");
+      expect(gone).toEqual(["w/1-a"]);
+      const left = readTree(dir);
+      if (left.status !== "read") throw new Error(left.reason);
+      // w/3-c merged too, but it is the caller's own claim and the caller keeps it.
+      expect(left.claims.map(c => c.owner).sort()).toEqual(["w/2-b", "w/3-c"]);
+      // Nothing merged (the tracker was not read in full): nothing goes.
+      expect(pruneClaims(dir, new Set())).toEqual([]);
+      expect(readTree(dir).claims).toHaveLength(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--release deletes the owner's file and leaves the others", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg3654-rel-"));
+    try {
+      claim(dir, "w/1-a", "lib/a.ts");
+      claim(dir, "w/2-b", "lib/b.ts");
+      const r = spawnSync("bun", [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--release", "--owner", "w/1-a", "--no-fetch"], {
+        encoding: "utf-8",
+      });
+      expect(r.stdout).toContain("released 1 claim(s) for w/1-a");
+      expect(readTree(dir).claims.map(c => c.owner)).toEqual(["w/2-b"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+function claim0(owner: string): FileClaim {
+  return { owner, paths: ["lib/a.ts"] };
+}
+
+describe("#3654: --prune runs on its own and refuses to mix with other modes", () => {
+  const run = (dir: string, ...args: string[]) =>
+    spawnSync("bun", [join(REPO, "scripts", "claim-files.ts"), "--project", dir, ...args], { encoding: "utf-8" });
+
+  test("with no tracker to read it deletes nothing and says why", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg3654-pr-"));
+    try {
+      run(dir, "--claim", "lib/a.ts", "--owner", "w/1-a", "--no-fetch");
+      const r = run(dir, "--prune");
+      expect(r.status, r.stdout).toBe(0);
+      expect(r.stdout).toContain("pruned 0 claim file(s)");
+      expect(existsSync(join(dir, claimFilePath("w/1-a")))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--prune beside --claim is refused", () => {
+    const r = run(mkdtempSync(join(tmpdir(), "rg3654-pr2-")), "--prune", "--claim", "lib/a.ts", "--owner", "w/1-a");
+    expect(r.status).not.toBe(0);
+    expect(r.stdout).toContain("--prune runs alone");
   });
 });

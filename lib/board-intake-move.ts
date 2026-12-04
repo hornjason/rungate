@@ -94,11 +94,11 @@ const VALUES_QUERY = `query($item: ID!) {
   }
 }`;
 
-const INDEX_QUERY = `query($project: ID!, $q: String!) {
+const INDEX_QUERY = `query($project: ID!, $q: String!, $after: String) {
   node(id: $project) {
     ... on ProjectV2 {
-      items(first: 100, query: $q) {
-        pageInfo { hasNextPage }
+      items(first: 100, query: $q, after: $after) {
+        pageInfo { hasNextPage endCursor }
         nodes { id }
       }
     }
@@ -106,7 +106,7 @@ const INDEX_QUERY = `query($project: ID!, $q: String!) {
 }`;
 
 interface Page<T> {
-  pageInfo?: { hasNextPage?: boolean } | null;
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
   nodes?: Array<T | null> | null;
 }
 
@@ -242,17 +242,35 @@ export async function moveToColumn(input: MoveInput, deps: MoveDeps): Promise<Mo
 
       // The field value is not what the board draws: the board renders from a
       // search index that can disagree with the item data.
-      const index = requireNode<{ id?: string }>(
-        await call(deps, INDEX_QUERY, { project: projectId, q: `status:"${column}"` }),
-        "items",
-        { what: `the search index for the '${column}' column`, id: projectId, names: "the project", input: "PROJECT_ID", type: "ProjectV2", wrote: true },
-      );
-      const indexed = present(index).some(n => n.id === itemId);
-      if (!indexed && truncated(index)) {
-        throw new Refused(
-          "INDEX_TRUNCATED",
-          `More than 100 items match '${column}' in the project's search index and this item was not in the first page, so its membership is UNMEASURED — it may well be indexed and rendering. Do not read this as a missing card. Page the index query.`,
+      // Paged by cursor until the item is found or the pages end (#3684). A page
+      // that says there is more but names no new cursor (none, or the one it was
+      // just read with) cannot be continued: that is a broken reply, INDEX_TRUNCATED,
+      // an error and exit 1. There is no page bound and no consumer switch: the
+      // loop ends at the item or the last page, and an API error fails the step.
+      let indexed = false;
+      let after: string | undefined;
+      const seen = new Set<string>();
+      for (let pageNo = 1; ; pageNo++) {
+        const index = requireNode<{ id?: string }>(
+          await call(deps, INDEX_QUERY, after === undefined ? { project: projectId, q: `status:"${column}"` } : { project: projectId, q: `status:"${column}"`, after }),
+          "items",
+          { what: `the search index for the '${column}' column`, id: projectId, names: "the project", input: "PROJECT_ID", type: "ProjectV2", wrote: true },
         );
+        indexed = present(index).some(n => n.id === itemId);
+        if (indexed || !truncated(index)) break;
+        const cursor = index.pageInfo?.endCursor;
+        // A read-back that is not the column is a competing writer, which the
+        // attempt loop retries and then names OVERWRITTEN; the index cannot
+        // change that, so paging on must not hide it behind INDEX_TRUNCATED.
+        if (current !== column) break;
+        if (!cursor || seen.has(cursor)) {
+          throw new Refused(
+            "INDEX_TRUNCATED",
+            `The search index for '${column}' said there were more items after page ${pageNo} but ${cursor ? "named a cursor it was already read with" : "named no cursor to read them with"}, and this item was not on the ${pageNo} page${pageNo === 1 ? "" : "s"} read, so its membership is UNMEASURED — it may well be indexed and rendering. Do not read this as a missing card.`,
+          );
+        }
+        seen.add(cursor);
+        after = cursor;
       }
 
       if (current === column && indexed) {

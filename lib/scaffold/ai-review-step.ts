@@ -2710,6 +2710,15 @@ export const AI_REVIEW_FINDINGS_DIR_SUFFIX = ".d";
 export const AI_REVIEW_FINDINGS_DIR_OUTPUT = "dir";
 
 /**
+ * The variable `ledgerPath()` (lib/issue-filing-gate.ts) reads first, and the
+ * file name the prepare step puts under `RUNNER_TEMP` for it (#3660). Without
+ * it the job's ledger rows land in `~/.rungate/` and the outside-the-checkout
+ * guard fails the job for them.
+ */
+export const AI_REVIEW_LEDGER_ENV = "RUNGATE_FINDING_LEDGER";
+export const AI_REVIEW_LEDGER_BASENAME = "finding-ledger.jsonl";
+
+/**
  * The tool grant handed to the reviewer, as one constant.
  *
  * Wave 2 shipped `--allowedTools Read,Grep,Glob,Write` and nothing else. Three
@@ -3826,6 +3835,10 @@ export function aiReviewClaudeArgs(vertex: VertexCiDecision, depth: ReviewDepthD
     // says, and the leading comma lives inside the step output so that an
     // unresolved expression appends nothing rather than a trailing comma.
     `--disallowedTools ${AI_REVIEW_DISALLOWED_TOOLS},${AI_REVIEW_WORKSPACE_WRITE_DENY}` +
+    // CRC-N2 (#3642): empty on every round but a `diff` one; see `buildConfineScript`.
+    // BEFORE the credential expression: that one must stay the last thing in the
+    // args (AC-3d, #893), so nothing trails it.
+    `\${{ steps.${AI_REVIEW_CONFINE_STEP_ID}.outputs.${AI_REVIEW_CONFINE_DENY_OUTPUT} }}` +
     (vertex.config === null
       ? ""
       : `\${{ steps.${AI_REVIEW_CREDS_RELOCATE_STEP_ID}.outputs.${AI_REVIEW_CREDS_DENY_OUTPUT} }}`)
@@ -5121,9 +5134,16 @@ export const AI_REVIEW_LEDGER_VERSION_FIELD = "version";
  *   `null` when no carry file was readable or it stated no scope. A reader
  *   then counts the narrowed rounds without replaying the gates.
  * - `AI_REVIEW_LEDGER_SCOPE_READS_FIELD`: on a `diff` round, one entry per
- *   review run, `{run, outcome, reasons, outside_scope, outside_scope_count}`,
+ *   review run, `{run, outcome, reasons, outside_scope, outside_scope_count, denied}`,
  *   read by `rungate read-review-execution --scope-json`. On any other round,
  *   `null`: no reading is owed, and the scope word beside it says why.
+ *
+ * `denied` (#3685) is how many of the run's calls the runtime REFUSED, which the
+ * reader leaves out of the reads (#3673): a confined round (#3642) attempts
+ * reads it is then told no to, and without the count a CONFINED reading cannot
+ * be told from a reviewer that never tried. `null` means there is no count to
+ * trust: the reader did not report it (a pin that predates #3681), or the run
+ * is UNMEASURED (a missing transcript has no refusals to count), never `0`.
  *
  * A run whose reading could not be taken is UNMEASURED and names why: the
  * reader's own reason (a missing transcript is `EXECUTION_FILE_ABSENT`), or
@@ -9700,6 +9720,16 @@ echo "ai-review findings path: \${path}"
 echo "path=\${path}" >> "\${GITHUB_OUTPUT}"
 echo "${AI_REVIEW_FINDINGS_DIR_OUTPUT}=\${dir}" >> "\${GITHUB_OUTPUT}"
 
+# #3660. Every later step's finding-ledger rows land under RUNNER_TEMP, never
+# in the runner's HOME: \`ledgerPath()\` falls back to \`~/.rungate/\` when
+# ${AI_REVIEW_LEDGER_ENV} is unset, and the outside-the-checkout guard below
+# then fails the job for rungate's own write (a shared self-hosted HOME made it
+# a sibling runner's write too). The guard is unchanged: any other write to
+# HOME still fails it. Written here, before the reviewer, from RUNNER_TEMP,
+# which this step has already refused to run without. A reviewer able to
+# rewrite GITHUB_ENV can redirect it, as it can any variable.
+echo "${AI_REVIEW_LEDGER_ENV}=\${RUNNER_TEMP}/${AI_REVIEW_LEDGER_BASENAME}" >> "\${GITHUB_ENV}"
+
 # #1428. The disarm step's CLI is resolved HERE and not there, because this
 # step runs before the reviewer and the reviewer can write \`GITHUB_PATH\`.
 # See \`AI_REVIEW_DISARM_CLI_OUTPUT\` for the whole argument.
@@ -12988,6 +13018,132 @@ export function vertexAuthLines(vertex: VertexCiDecision, authRef: string): stri
       ];
 }
 
+/**
+ * CRC-N2 (#3642): the step that CONFINES a `diff` round's reads.
+ *
+ * #1600 wrote the scope as a word and asked the reviewer to honour it. The
+ * readings (#3311, #3636) found it did not: 31 of 36 scope runs WIDENED, 20
+ * of them by a `Grep` with no path. A word is a request; this is the refusal.
+ * On a `diff` round it withdraws `Grep` and `Glob` and denies a `Read` of every
+ * tracked file outside the scope the reader (`scopeReadsReading`) sorts
+ * against: the changed files, the files the carried findings name, and
+ * REVIEW.md. A directory holding no in-scope file is denied once, as `dir/**`,
+ * so the rule list stays short. Every other round, and every round the list
+ * cannot be built for, emits nothing: today's grant, said aloud in a warning.
+ *
+ * The output is a `--disallowedTools` suffix with its leading comma inside it,
+ * appended by `aiReviewClaudeArgs` the way the credential deny is. A path
+ * with a character a rule cannot spell is left unrefused and counted in the
+ * notice, never quoted into a rule that would match something else.
+ */
+export const AI_REVIEW_CONFINE_STEP_ID = "ai-review-confine";
+export const AI_REVIEW_CONFINE_STEP_NAME = "Confine a diff round's reads to its scope";
+export const AI_REVIEW_CONFINE_DENY_OUTPUT = "deny";
+/** A rule list longer than this would not survive one argument (Linux's limit is 128 KiB). */
+export const AI_REVIEW_CONFINE_MAX_CHARS = 100000;
+
+export function buildConfineScript(): string {
+  return String.raw`# Generated by rungate: lib/scaffold/ai-review-step.ts. Do not edit.
+#
+# CRC-N2 (#3642). On a ${AI_REVIEW_SCOPE_DIFF_WORD} round, writes the --disallowedTools suffix that
+# keeps the reviewer's reads inside the scope. Every path exits 0 and writes
+# the output once: an empty value is today's grant.
+set -o pipefail
+out=/dev/null
+if [ -n "$GITHUB_OUTPUT" ]; then out="$GITHUB_OUTPUT"; fi
+finish() { printf '${AI_REVIEW_CONFINE_DENY_OUTPUT}=%s\n' "$1" >> "$out"; exit 0; }
+unconfined() {
+  echo "::warning title=AI review read scope::this ${AI_REVIEW_SCOPE_DIFF_WORD} round's reads are NOT confined: $1" >&2
+  finish ''
+}
+scope_word=""
+if [ -n "$${AI_REVIEW_CARRY_PATH_VAR}" ] && [ -f "$${AI_REVIEW_CARRY_PATH_VAR}" ]; then
+  scope_word=$(tr -d '\r' < "$${AI_REVIEW_CARRY_PATH_VAR}" | sed -n 's/^${AI_REVIEW_CARRY_SCOPE_KEY}=\([a-z][a-z]*\)$/\1/p' | head -n 1 || true)
+fi
+if [ "$scope_word" != '${AI_REVIEW_SCOPE_DIFF_WORD}' ]; then finish ''; fi
+if [ -z "$${AI_REVIEW_CHANGED_FILES_PATH_VAR}" ] || [ ! -s "$${AI_REVIEW_CHANGED_FILES_PATH_VAR}" ]; then
+  unconfined "the changed-file list is absent or empty, so there is no scope to confine to."
+fi
+tmpd="$RUNNER_TEMP"
+if [ -z "$tmpd" ]; then tmpd=/tmp; fi
+scope_list=$(mktemp "$tmpd/ai-review-scope.XXXXXX") || unconfined "no scratch file could be made."
+tracked_list=$(mktemp "$tmpd/ai-review-tracked.XXXXXX") || unconfined "no scratch file could be made."
+{
+  tr -d '\r' < "$${AI_REVIEW_CHANGED_FILES_PATH_VAR}"
+  echo '${AI_REVIEW_CONVENTIONS_FILE}'
+  if [ -f "$${AI_REVIEW_CARRY_PATH_VAR}" ]; then
+    tr -d '\r' < "$${AI_REVIEW_CARRY_PATH_VAR}" | awk '
+      /^  - \[round [^]]*\] / {
+        s = $0
+        sub(/^  - \[round [^]]*\] /, "", s)
+        for (i = 1; i <= length(s); i++) {
+          if (substr(s, i, 1) == ":" && substr(s, i + 1) ~ /^([0-9]+|\?) \[[^]]*\] [^ ]+ /) {
+            f = substr(s, 1, i - 1)
+            gsub(/\\/, "/", f)
+            sub(/:[0-9?]+$/, "", f)
+            gsub(/\/+/, "/", f)
+            sub(/^\//, "", f)
+            if (f != "(no file)") print f
+            break
+          }
+        }
+      }'
+  fi
+} | sed 's|^\./||' | sort -u > "$scope_list"
+if ! git -c core.quotepath=off ls-files > "$tracked_list" 2>/dev/null || [ ! -s "$tracked_list" ]; then
+  unconfined "the checkout's tracked files could not be listed."
+fi
+# The conventions the reviewer holds code against (REVIEW.md names them) stay readable.
+grep -E '^(CLAUDE\.md|AGENTS\.md|\.claude/rules/[^/]+\.md)$' "$tracked_list" >> "$scope_list" || true
+rules=$(awk -v scope="$scope_list" '
+  BEGIN {
+    while ((getline p < scope) > 0) {
+      keep[p] = 1
+      n = split(p, c, "/")
+      pre = ""
+      for (i = 1; i < n; i++) { pre = (i > 1 ? pre "/" : "") c[i]; keepdir[pre] = 1 }
+    }
+  }
+  {
+    if ($0 in keep) next
+    n = split($0, c, "/")
+    pre = ""
+    rule = $0
+    for (i = 1; i < n; i++) {
+      pre = (i > 1 ? pre "/" : "") c[i]
+      if (!(pre in keepdir)) { rule = pre "/**"; break }
+    }
+    base = rule
+    sub(/\/\*\*$/, "", base)
+    if (base !~ /^[A-Za-z0-9._\/@=+-]+$/) { print "!" rule; next }
+    print rule
+  }' "$tracked_list" | sort -u) || unconfined "the refusal list could not be built."
+rm -f "$scope_list" "$tracked_list"
+unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
+deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | sed 's|.*|Read(./&)|' | paste -sd, -) || true
+deny="Grep,Glob,Read(./.git/**),$deny"
+deny="$${'{'}deny%,}"
+if [ "$${'{'}#deny}" -gt ${AI_REVIEW_CONFINE_MAX_CHARS} ]; then
+  unconfined "the refusal list is $${'{'}#deny} characters, over the ${AI_REVIEW_CONFINE_MAX_CHARS} one argument may carry."
+fi
+echo "::notice title=AI review read scope::this ${AI_REVIEW_SCOPE_DIFF_WORD} round's reads are confined: Grep and Glob are withdrawn and $(printf '%s\n' "$deny" | tr ',' '\n' | grep -c '^Read(') Read rule(s) refuse every tracked file outside the scope; $unsafe path(s) with a character a rule cannot spell are not refused."
+finish ",$deny"
+`;
+}
+
+/** The step that confines a `diff` round's reads. Always present, and it emits nothing on any other round. */
+export function confineLines(): string[] {
+  return [
+    `- name: ${AI_REVIEW_CONFINE_STEP_NAME}`,
+    `  id: ${AI_REVIEW_CONFINE_STEP_ID}`,
+    `  env:`,
+    `    ${AI_REVIEW_CARRY_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_CARRY_BASENAME}`,
+    `    ${AI_REVIEW_CHANGED_FILES_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_CHANGED_FILES_BASENAME}`,
+    `  run: |`,
+    ...runBody(buildConfineScript()),
+  ];
+}
+
 /** The step that moves the federation's credential file out of the workspace; none without `ci.vertex`. */
 export function credsRelocateLines(vertex: VertexCiDecision): string[] {
   return vertex.config === null
@@ -13618,11 +13774,11 @@ ${roundTranscriptsShell("scope_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
           and (.outcome == "CONFINED" or .outcome == "WIDENED" or .outcome == "UNMEASURED")
           and (.outsideScope | type) == "array" and (.reasons | type) == "array")
         | ([.outsideScope[] | .path? | strings] | unique) as \$paths
-        | {run: \$k, outcome, reasons, outside_scope: [\$paths[:\$max][] | .[0:${AI_REVIEW_LEDGER_SCOPE_PATH_CHARS}]], outside_scope_count: (\$paths | length)}' 2>/dev/null) \\
+        | {run: \$k, outcome, reasons, outside_scope: [\$paths[:\$max][] | .[0:${AI_REVIEW_LEDGER_SCOPE_PATH_CHARS}]], outside_scope_count: (\$paths | length), denied: (if .outcome != "UNMEASURED" and (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \\
       || [ -z "\${scope_one}" ]; then
       # \`printf -v\` and no substitution: this is the fallback, and under
       # \`bash -e\` a failing \`\$(…)\` here would abort the recorder (#1110).
-      printf -v scope_one '{"run":%s,"outcome":"UNMEASURED","reasons":["%s"],"outside_scope":[],"outside_scope_count":0}' "\${scope_k}" '${AI_REVIEW_SCOPE_READER_FAILED}'
+      printf -v scope_one '{"run":%s,"outcome":"UNMEASURED","reasons":["%s"],"outside_scope":[],"outside_scope_count":0,"denied":null}' "\${scope_k}" '${AI_REVIEW_SCOPE_READER_FAILED}'
       ledger_note "the scope reader printed no reading for review run \${scope_k} (${AI_REVIEW_SCOPE_READER_FAILED}): this step was handed no published version, or that version's ${AI_REVIEW_READING_COMMAND} has no --scope-json, or bunx could not run it. That run's reads are recorded as UNMEASURED, not as CONFINED."
     fi
     if ! scope_reads=\$(printf '%s' "\${scope_reads}" | jq -c --argjson one "\${scope_one}" '. + [\$one]'); then
@@ -14969,6 +15125,10 @@ export function buildReviewRunStep(
     indented(restoredDiff, indent) +
     indented(planEvidence, indent) +
     indented(carry, indent) +
+    // CRC-N2 (#3642): reads the carry file this step just wrote and the
+    // changed-file list, so it comes after both; its output is the
+    // `--disallowedTools` suffix `aiReviewClaudeArgs` appends.
+    indented(confineLines(), indent) +
     // #3273: before the baseline, though it writes nothing to the workspace:
     // the prompt is the reviewer's input and belongs with the other inputs.
     indented(writePrompt, indent) +
