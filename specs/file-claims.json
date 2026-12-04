@@ -61,6 +61,16 @@
         "test/work-loop-command.test.ts"
       ],
       "issue": 3583
+    },
+    {
+      "owner": "w/3627-rg-w306",
+      "paths": [
+        ".github/workflows/release.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "docs/guides/RELEASING.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3627
     }
   ]
 }
