@@ -542,7 +542,6 @@ export function readRegistry(project: string, base: string) {
   }
   const out = batch.stdout as Buffer;
   const found: { path: string; raw: string; name: string }[] = [];
-  const released = new Set<string>();
   let at = 0;
   for (const b of branches) {
     const nl = out.indexOf(0x0a, at);
@@ -551,12 +550,10 @@ export function readRegistry(project: string, base: string) {
     }
     const header = out.subarray(at, nl).toString("utf-8");
     at = nl + 1;
-    if (header.endsWith(" missing")) {
-      // The branch exists and carries no file of its own: its owner released the claim there
-      // (ai-review round 8), so the base copy no longer speaks for it.
-      released.add(b.name);
-      continue;
-    }
+    // A branch with no file of its own does NOT release the base copy: a branch cut before a
+    // claim was committed on the default branch has none either, and a wrong "held" (a release
+    // that waits for the merge) is the safe error, a wrong "free" is not.
+    if (header.endsWith(" missing")) continue;
     const size = Number(header.split(" ")[2]);
     if (!/ blob \d+$/.test(header) || !Number.isFinite(size)) {
       return { status: "unreadable" as const, path: b.path, claims: [], reason: `origin/${b.name}:${b.path} could not be read (${header})` };
@@ -564,11 +561,11 @@ export function readRegistry(project: string, base: string) {
     found.push({ path: b.path, raw: out.subarray(at, at + size).toString("utf-8"), name: b.name });
     at += size + 1;
   }
-  if (found.length === 0 && released.size === 0) return reading;
+  if (found.length === 0) return reading;
 
-  const own = readClaimFiles(found.length === 0 ? null : found.map(f => ({ path: f.path, raw: f.raw })));
+  const own = readClaimFiles(found.map(f => ({ path: f.path, raw: f.raw })));
   if (own.status === "unreadable") return own;
-  const ownOwners = new Set([...own.claims.map(c => c.owner), ...released]);
+  const ownOwners = new Set(own.claims.map(c => c.owner));
   return {
     status: "read" as const,
     path: FILE_CLAIMS_DIR,

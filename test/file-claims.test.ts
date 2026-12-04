@@ -608,7 +608,7 @@ describe("#1413: an owner this worktree cannot resolve is UNMEASURED, never free
       { encoding: "utf-8" },
     );
 
-  test("#3654: a claim released on its owner's branch is not held by the default branch's old copy", () => {
+  test("#3654: a branch with no file of its own never drops the default branch's claim for that owner", () => {
     const dir = fixture([{ owner: "rg/rel", paths: ["lib/r.ts"] }]);
     try {
       const g = (...a: string[]) => gitIn(dir, ...a);
@@ -618,7 +618,9 @@ describe("#1413: an owner this worktree cannot resolve is UNMEASURED, never free
       g("commit", "-q", "-m", "release");
       g("update-ref", "refs/remotes/origin/rg/rel", "HEAD");
       g("checkout", "-q", "trunk");
-      expect(readRegistry(dir, "trunk").claims).toEqual([]);
+      // A branch cut before the claim was committed on trunk looks the same as one that released
+      // it; a wrong "held" is the safe error, a wrong "free" is not.
+      expect(readRegistry(dir, "trunk").claims.map(c => c.owner)).toEqual(["rg/rel"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
