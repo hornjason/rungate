@@ -300,8 +300,12 @@ describe("#362 SC-815: the existing skips still hold", () => {
 });
 
 /**
- * CRC-F2 (ADR-036 row 2, #3591): a release candidate and its final scaffold
- * ONE dependency range, and both versions satisfy it.
+ * ADR-036 row 2 (#3591), which serves the criterion CRC-F2 without completing
+ * it: a release candidate and its final scaffold ONE dependency range, and
+ * both versions satisfy it. This block names the criterion mid-sentence on
+ * purpose. ADR-036 decision 7 has #3139 tick it, once a release has gone
+ * candidate, soak, final, and a declaring claim here would make a bare
+ * sync-sc-status tick it now (test/ticked-sc-cover.test.ts refuses that).
  *
  * The range used to be `^X.Y.0`. npm's semver does not let a prerelease
  * satisfy a range with no prerelease in it — `Bun.semver.satisfies
@@ -313,7 +317,7 @@ describe("#362 SC-815: the existing skips still hold", () => {
  * test that asked only `satisfiesCaret` would pass for as long as that
  * function and the emitter agreed with each other, whatever npm does.
  */
-describe("CRC-F2: a candidate and its final scaffold one range that both satisfy", () => {
+describe("a candidate and its final scaffold one range that both satisfy (ADR-036 row 2)", () => {
   const PAIRS: Array<[string, string]> = [
     ["0.9.0-rc.1", "0.9.0"],
     ["0.9.0-rc.12", "0.9.3"],
