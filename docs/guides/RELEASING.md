@@ -354,3 +354,11 @@ OIDC trusted publishing — no token, no `NODE_AUTH_TOKEN`, no `--provenance`
 flag. `release.yml`'s header documents the constraints that come with it
 (npm >= 11.5.1, node >= 22.14.0, an exact `repository.url`). Nothing in this
 guide changes any of that.
+
+A mismatched package (CRC-M15, #3562): the `rollback` job in `release.yml` fails
+by name and moves nothing back: the publish has already moved `latest` onto the
+mismatched version, and it stays there. It holds no credential.
+A person moves the tag back (`npm dist-tag add rungate@<previous good> latest`)
+until the successor issue adds an automatic rollback that records its refusals
+first. The old `NPM_DEPRECATE_TOKEN` repository secret is no longer read by any
+workflow and can be deleted.
