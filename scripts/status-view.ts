@@ -41,6 +41,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs
 import { tmpdir } from "os";
 import { join } from "path";
 import { STATUS_VIEW_LABEL } from "../lib/board-ready-rule";
+import { boardGhEnv } from "../lib/live-issues";
 import { readBoardConfig, readBoardInputs, readQueueLabel } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
 import { readMilestoneTitle } from "../lib/milestone-title";
@@ -567,6 +568,21 @@ const liveGh: Gh = args => {
   return { ok: true, out: r.stdout };
 };
 
+/**
+ * The board reads (ProjectV2) take the board token under its own name (#3595):
+ * `GITHUB_TOKEN`/`GH_TOKEN` are the job's own token, which cannot see a board.
+ * An injected `gh` (a test's) is left alone.
+ */
+const liveBoardGh: Gh = args => {
+  const e = boardGhEnv();
+  if ("refused" in e) return { ok: false, why: e.refused };
+  const r = spawnSync("gh", args, { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024, env: e.env });
+  if (r.error) return { ok: false, why: `gh could not start: ${r.error.message}` };
+  if (r.status !== 0) return { ok: false, why: `gh ${args[0]} exited ${r.status}: ${(r.stderr ?? "").trim().split("\n")[0]}` };
+  return { ok: true, out: r.stdout };
+};
+const boardOf = (gh: Gh): Gh => (gh === liveGh ? liveBoardGh : gh);
+
 function ghJson<T>(gh: Gh, args: string[]): Reading<T> {
   const r = gh(args);
   if (!r.ok) return unmeasured(r.why);
@@ -706,7 +722,7 @@ export function gather(
   // under /users/, and the config does not say which (AI review of #2103).
   const boardConfig = readBoardConfig(root);
   if (boardConfig !== null) {
-    const r = ghJson<{ data?: { node?: { url?: string } } }>(gh, [
+    const r = ghJson<{ data?: { node?: { url?: string } } }>(boardOf(gh), [
       "api", "graphql", "-f", "query=query($p:ID!){node(id:$p){... on ProjectV2{url}}}", "-f", `p=${boardConfig.projectId}`,
     ]);
     const url = r.kind === "READ" ? r.value.data?.node?.url : undefined;
@@ -825,6 +841,7 @@ function readDecisions(gh: Gh, repo: string, items: Reading<OpenItem[]>): Readin
 
 /** The board's Ready lane: issues whose Status is `Ready`, in board order. */
 function readReady(gh: Gh, root: string, items: Reading<OpenItem[]>): Reading<WorkLine[]> {
+  gh = boardOf(gh);
   const board = readBoardConfig(root);
   if (board === null) return unmeasured("no board is configured (board.id and board.fields.Criteria)");
   if (items.kind === "UNMEASURED") return unmeasured(items.why);

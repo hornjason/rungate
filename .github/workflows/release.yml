@@ -89,6 +89,9 @@ jobs:
       # #1266: `bun test` reads this job's own release run with the job's own
       # token (RELEASE_RUN_TOKEN below). Read-only, and only this job.
       actions: read
+      # #3595: the suite's GITHUB_TOKEN is this job's own token, which answers
+      # the repository readings (issues) the PAT used to. Read-only.
+      issues: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
         with:
@@ -232,7 +235,11 @@ jobs:
           # cannot be cut — which is what happened to v0.8.9 (run
           # 41649310261), twice. The built-in token is repository-scoped and
           # cannot see a board, so it is not a substitute.
-          GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          # #3595: the suite's GITHUB_TOKEN is the job's own, for repository
+          # readings; only a board reading gets the PAT, under its own name.
+          # With the secret unset the board reading refuses by name.
+          GITHUB_TOKEN: ${{ github.token }}
+          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           # #1266: test/distribution-standing.test.ts reads this release's own
           # run from the Actions API, on every release. The job's own token can,
           # through the job's `actions: read`; nothing records whether the

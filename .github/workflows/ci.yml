@@ -1,4 +1,4 @@
-# generated-sha: af8f22b1710f1bdd
+# generated-sha: 1abc55f8b9263024
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -158,13 +158,14 @@ jobs:
       - run: bun test --shard=${{ matrix.shard }}/4 --reporter=junit --reporter-outfile=${{ runner.temp }}/rungate-junit-${{ matrix.shard }}.xml
         env:
           # ci.suiteReadsTracker, with ci.trackerTokenSecret naming the secret.
-          # NOT the built-in token: that one is repository-scoped and cannot see a
-          # ProjectV2 board at all, so a board reading came back UNMEASURED with
-          # milestones and issues passing beside it. The `issues: read` grant on
-          # the job above still applies to the built-in token and is kept for it.
-          # If this secret is unset the value is empty and the command refuses by
-          # name — it does not quietly fall back to a token that cannot answer.
-          GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          # The suite's own GITHUB_TOKEN is the job's built-in token, which answers
+          # every repository reading (issues, milestones, labels, contents) without
+          # spending the PAT's quota (#3595). It cannot see a ProjectV2 board, so a
+          # board reading takes the named secret under its OWN name below. If that
+          # secret is unset the value is empty and the board reading refuses by
+          # name — it does not quietly fall back to the built-in token.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           # ci.testSecrets — each named secret, handed to the suite under its own
           # name (#2594). Unset is empty, and the reader that needs it says so.
           AILS_API_KEY: ${{ secrets.AILS_API_KEY }}
