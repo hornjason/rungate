@@ -40,7 +40,7 @@
 #
 # Consequences a reader needs, each of which cost a failed run to learn:
 #
-#   - npm CLI >= 11.5.1 and Node >= 22.14.0. `setup-node` with node 22 ships
+#   - npm CLI >= 11.5.1 (this file pins 11.21.0, the floor for dist-tag over OIDC) and Node >= 22.14.0. `setup-node` with node 22 ships
 #     npm 10.x, which does NOT support OIDC, so npm is upgraded explicitly
 #     below. Without that step the publish falls back to looking for a token
 #     and fails for a reason that reads like a missing secret.
@@ -177,7 +177,7 @@ jobs:
             echo "::warning title=Global tools UNMEASURED::npm install -g exited $status, so the tools pinned by ci.globalTools are absent from this runner and the compliance checks that shell out to them will report it."
           fi
 
-      # OIDC needs npm >= 11.5.1 and node 22 ships 10.x. Asserted rather than
+      # OIDC needs npm >= 11.5.1 to publish and 11.21.0 to dist-tag and node 22 ships 10.x. Asserted rather than
       # assumed: an npm too old to speak OIDC does not say so, it looks for a
       # token, finds none and reports an auth failure that sends you to the
       # secrets page instead of to this line.

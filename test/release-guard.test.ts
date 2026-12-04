@@ -936,7 +936,7 @@ describe("#364 SC-832: the pipeline cannot report a release it did not make", ()
     expect(upgrade, "nothing raises npm above the version OIDC requires").toBeGreaterThan(-1);
     expect(upgrade, "npm is upgraded after the publish that needed it")
       .toBeLessThan(stepIndex(src, "npm publish"));
-    expect(src, "the floor is not checked, so a failed upgrade is invisible").toContain("11.5.1");
+    expect(src, "the floor is not checked, so a failed upgrade is invisible").toContain(`floor="11.21.0"`);
   });
 
   test("nothing mutable is installed into the job that can publish", () => {

@@ -352,7 +352,7 @@ it is published.
 
 OIDC trusted publishing — no token, no `NODE_AUTH_TOKEN`, no `--provenance`
 flag. `release.yml`'s header documents the constraints that come with it
-(npm >= 11.5.1, node >= 22.14.0, an exact `repository.url`). Nothing in this
+(npm >= 11.5.1 to publish, 11.21.0 to dist-tag, node >= 22.14.0, an exact `repository.url`). Nothing in this
 guide changes any of that.
 
 A mismatched package (CRC-M15, #3562, #3627): when the Contents step reads the
