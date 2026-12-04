@@ -58,8 +58,9 @@ bun scripts/worktree-census.ts --older-than 7d   # add --json for the full evide
 
 A worktree that fails any of its four readings is UNMEASURED, and the census
 deletes nothing for it. `git worktree prune` drops the registration of **any**
-worktree whose directory is gone, not only yours. The readings and the two
-sessions that lost work: `reference/parallel-sessions-on-demand.md`.
+worktree whose directory is gone, not only yours. The readings:
+`reference/parallel-sessions-on-demand.md`; the two sessions that lost work:
+`reference/parallel-sessions-worked-instances.md`.
 
 ## Push finished work. Do not park it waiting for review
 

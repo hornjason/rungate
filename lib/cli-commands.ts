@@ -758,8 +758,9 @@ export function helpText(): string {
  * ## No usage strings here, deliberately
  *
  * `helpText()` carries them and `--help` prints them. This table is the
- * always-loaded surface, which is at 93% of `SURFACE_BUDGET_BYTES` — adding
- * ten usage lines would cost ~600 bytes to save one `--help`, and the thing
+ * rule that loads when an agent edits the CLI (#3676: it left the launch
+ * surface, which `SURFACE_BUDGET_BYTES` still bounds) — adding ten usage
+ * lines would cost ~600 bytes to save one `--help`, and the thing
  * an agent cannot discover by running a command is that the command EXISTS.
  * The summary is what makes `audit-specs` findable by someone thinking "which
  * criteria are covered"; the arguments are one invocation away.
@@ -791,7 +792,7 @@ export const COMMANDS_RULE_PATHS = ["bin/**", "lib/cli-commands.ts", "package.js
  */
 export function commandNamesLine(): string {
   const names = Object.keys(CLI_COMMANDS).map(n => `\`${n}\``).join(", ");
-  return `${names}; each is described in the commands-routing rule, which loads when you edit bin/, package.json or specs/ (--help prints arguments)`;
+  return `${names}; each is described in the commands-routing rule, which loads when you edit bin/, lib/cli-commands.ts, package.json or specs/ (--help prints arguments)`;
 }
 
 /**
