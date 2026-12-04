@@ -9,17 +9,19 @@
  * anyone saying it was fixed or why it was not.
  *
  * From the next round on, the adjudicator reads every earlier finding thread
- * the carry step wrote. Any that no person has replied to refuses the round,
- * named. A reply is the stated reason: "fixed in <sha>" and "not fixing,
- * because ..." both count. A class thread is left to CRC-N7, whose reply must
- * also state the population, so one thread is never refused twice.
+ * the carry step wrote. Any that no person has replied to is named in a
+ * `::warning` (#3584: the round's exit code no longer reads it, and the
+ * `ai-review-answered` status holds the reply). A reply is the stated reason:
+ * "fixed in <sha>" and "not fixing, because ..." both count. A class thread is
+ * left to CRC-N7, whose reply must also state the population, so one thread is
+ * never named twice.
  *
- * What separates pass from fail: the same CLEAN payload exits 0 or refuses
- * depending only on whether the finding's thread has a reply from a person
- * (FA-8, FA-9). A mutant `findingsUnanswered` that counts a bot reply clears
- * FA-2. One that ignores the key marker reds FA-4. One that drops the
- * outcome override reds FA-8. The spawned script (FA-11) reds if the wrapper
- * stops passing the reading to `main`.
+ * What separates pass from fail: the reading's `unanswered` list (FA-1 to
+ * FA-7), and whether the round names it as a warning and still exits 0 (FA-8,
+ * FA-9). A mutant `findingsUnanswered` that counts a bot reply clears FA-2. One
+ * that ignores the key marker reds FA-4. Putting the outcome override back reds
+ * FA-8. The spawned script (FA-11) reds if the wrapper stops passing the
+ * reading to `main`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
@@ -38,7 +40,7 @@ import {
   reviewThreadRequests,
   threadBody,
 } from "../lib/scaffold/ai-review-findings";
-import { AI_REVIEW_OUTCOME_LINE, AI_REVIEW_REQUIRED_EXIT, AI_REVIEW_THREADS_PATH_VAR } from "../lib/scaffold/ai-review-step";
+import { AI_REVIEW_OUTCOME_LINE, AI_REVIEW_THREADS_PATH_VAR } from "../lib/scaffold/ai-review-step";
 
 let SCRATCH = "";
 beforeAll(() => {
@@ -190,7 +192,9 @@ describe("#3648: a finding the poster could not key is held to an answer too", (
     expect(unansweredOf(findingsUnansweredFromThreads(owing))).toHaveLength(1);
     const unanswered = findingsUnansweredFromThreads(owing);
     const r = captured(() => main([cleanPayload()], null, null, null, undefined, null, unanswered));
-    expect(r.code).toBe(AI_REVIEW_REQUIRED_EXIT);
+    expect(r.code).toBe(0);
+    expect(r.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} CLEAN`);
+    expect(r.lines.some(l => l.startsWith(`::warning title=${AI_REVIEW_FINDING_UNANSWERED_TITLE}::`))).toBe(true);
   });
 
   test("FA-17: a caller that supplied no key function still posts an unmarked thread, as before", () => {
@@ -210,19 +214,20 @@ describe("#2832: the adjudicator refuses while a finding is unanswered", () => {
     const notice = advisoryNotice(readAiReviewFindings(JSON.stringify({ findings: [FINDING], verdict: "PASS" })));
     expect(notice).not.toBeNull();
     expect(notice).not.toContain("nothing in this pipeline requires it to be fixed");
-    expect(notice).toContain("the next round refuses while a finding thread has no reply from a person");
+    expect(notice).toContain("the ai-review-answered status stays red while a finding thread has no reply from a person");
     // #2855: a finding off the diff is placed, not left unposted.
     expect(notice).toContain("goes on the first file it changes");
   });
 
-  test("FA-8: a clean payload refuses while an earlier finding has no reply, and names it", () => {
+  test("FA-8: a clean payload exits 0 while an earlier finding has no reply, and names it as a warning (#3584)", () => {
     const unanswered = findingsUnanswered([{ body: keyed(), replies: [] }]);
     const r = captured(() => main([cleanPayload()], null, null, null, undefined, null, unanswered));
-    expect(r.code).toBe(AI_REVIEW_REQUIRED_EXIT);
-    expect(r.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} BLOCKED`);
-    const error = r.lines.find(l => l.startsWith(`::error title=${AI_REVIEW_FINDING_UNANSWERED_TITLE}::`));
-    expect(error).toBeDefined();
-    expect(error).toContain("The retry loop never sleeps between attempts");
+    expect(r.code).toBe(0);
+    expect(r.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} CLEAN`);
+    const warning = r.lines.find(l => l.startsWith(`::warning title=${AI_REVIEW_FINDING_UNANSWERED_TITLE}::`));
+    expect(warning).toBeDefined();
+    expect(warning).toContain("The retry loop never sleeps between attempts");
+    expect(r.lines.some(l => l.startsWith("::error"))).toBe(false);
   });
 
   test("FA-9: the same payload passes once a person replies", () => {
@@ -256,9 +261,9 @@ describe("#2832: the adjudicator refuses while a finding is unanswered", () => {
       return { text: `${out}\n${err}`, code };
     };
     const blocked = await run(threads);
-    expect(blocked.text).toContain(`${AI_REVIEW_OUTCOME_LINE} BLOCKED`);
-    expect(blocked.text).toContain(AI_REVIEW_FINDING_UNANSWERED_TITLE);
-    expect(blocked.code).toBe(AI_REVIEW_REQUIRED_EXIT);
+    expect(blocked.text).toContain(`${AI_REVIEW_OUTCOME_LINE} CLEAN`);
+    expect(blocked.text).toContain(`::warning title=${AI_REVIEW_FINDING_UNANSWERED_TITLE}::`);
+    expect(blocked.code).toBe(0);
 
     writeFileSync(threads, JSON.stringify([{ isResolved: true, body: keyed(), replies: [{ body: "fixed", bot: false }] }]));
     const cleared = await run(threads);

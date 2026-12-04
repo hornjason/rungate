@@ -83,7 +83,8 @@
  * ships. The two were written against the same input on different branches;
  * this is the resolution, not an accident of the merge. Since #2855 the
  * demoted finding is still a thread to answer: it is placed on the first
- * changed file, and the next round refuses until a person replies. The
+ * changed file, and the ai-review-answered status holds the merge until a
+ * person replies (the round itself only warns, #3584). The
  * demotion stops it blocking as a defect of this diff; one reply saying it
  * predates the pull request clears it.
  *
@@ -829,8 +830,8 @@ export function advisoryNotice(reading: AiReviewFindingsReading): string | null 
     `in ${order} order. ` +
     `${rendered.join("; ")}. ` +
     unobserved +
-    `The threads step posts each one as a review thread, and the next round ` +
-    `refuses while a finding thread has no reply from a person (CRC-B8, #2832). ` +
+    `The threads step posts each one as a review thread, and the ` +
+    `ai-review-answered status stays red while a finding thread has no reply from a person (CRC-B8, #2832). ` +
     `When the changed-file list was read, a finding on code this pull request does ` +
     `not touch, or naming no file that can be placed, goes on the first file it ` +
     `changes, saying where it is (#2855); a finding that predates this change still ` +
@@ -1842,7 +1843,8 @@ export function reviewThreadPlan(
 /**
  * What a placed thread says about where it was placed (#2855). Written into
  * the body after the finding's own text, so the summary stays the first line
- * — `findingsUnanswered` quotes that line when it refuses.
+ * — `findingsUnanswered` quotes that line in its warning (#3584), and the
+ * ai-review-answered status in its description.
  */
 function placementNote(cited: string | null, anchor: string): string {
   const what =
@@ -1912,7 +1914,14 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
   // #3276: the class the reviewer named, so a later round can count it. Only a
   // well-formed slug is written; anything else is no class, not a cleaned one.
   const defectClass = defectClassSlug(finding[f.defectClass]);
-  const prose = defectClass === null ? populated : `${populated}\n\n<!-- ${AI_REVIEW_THREAD_CLASS_MARKER} ${defectClass} -->`;
+  const classed = defectClass === null ? populated : `${populated}\n\n<!-- ${AI_REVIEW_THREAD_CLASS_MARKER} ${defectClass} -->`;
+  // #3584: the declared severity, read back by `populationOwed`. Only a word the
+  // table declares is written; anything else is no severity, not a cleaned one.
+  const rawSeverity = finding[f.severity];
+  const prose =
+    typeof rawSeverity === "string" && /^[a-z]+$/.test(rawSeverity) && severityBlocks(rawSeverity) !== null
+      ? `${classed}\n\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} ${rawSeverity} -->`
+      : classed;
   if (key === null) return `${prose}\n\n<!-- ${AI_REVIEW_THREAD_UNKEYED_MARKER} -->`;
   if (typeof key !== "string" || key === "") return prose;
   const payload = Buffer.from(key, "utf-8").toString("base64");
@@ -2019,10 +2028,11 @@ export interface PopulationThread {
  *
  * Resolved threads count: resolving is the step the criterion says cannot
  * come first. Read thread by thread: a thread whose replies were not read is
- * unknown, and only it. Any thread known to owe refuses, whatever else the
+ * unknown, and only it. Any thread known to owe is named, whatever else the
  * list holds; only when none is known to owe does an unread one make the
- * reading UNMEASURED, so a consumer on an older carry step is warned, not
- * blocked (#2570 review).
+ * reading UNMEASURED, so a consumer on an older carry step is warned (#2570
+ * review). Since #3584 a round only warns about either, and the
+ * `ai-review-answered` status holds the reply.
  */
 export type PopulationOwedReading =
   | { status: "MEASURED"; owed: string[] }
@@ -2031,6 +2041,31 @@ export type PopulationOwedReading =
 export const POPULATION_REPLIES_NOT_READ =
   "carried no replies — a carry step older than CRC-N7 writes none — " +
   "so whether their population was stated cannot be read";
+
+/**
+ * #3584: the marker a thread carries when its finding's severity is one the
+ * contract declares. Read from a marker and never from the bold word the first
+ * line opens with, because that line is the model's own text: a summary
+ * spelling `**info** — x` on a finding with no severity would read as advisory.
+ * The `<!--` opener in model text is escaped by `threadBody`, so this marker
+ * cannot be forged. A thread without one (older, or an undeclared severity)
+ * is never advisory.
+ */
+export const AI_REVIEW_THREAD_SEVERITY_MARKER = "rungate:ai-review-severity:v1";
+
+/**
+ * What `severityBlocks` answers for the severity a thread was posted under, or
+ * `null` when the thread carries no severity marker. The same table decides
+ * it: no second list of severity words.
+ */
+function threadSeverityBlocks(body: unknown): boolean | null {
+  if (typeof body !== "string") return null;
+  const open = `<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} `;
+  const at = body.lastIndexOf(open);
+  if (at === -1) return null;
+  const m = /^([a-z]+) -->/.exec(body.slice(at + open.length));
+  return m === null ? null : severityBlocks(m[1]);
+}
 
 export function populationOwed(threads: readonly PopulationThread[]): PopulationOwedReading {
   const owed: string[] = [];
@@ -2044,7 +2079,11 @@ export function populationOwed(threads: readonly PopulationThread[]): Population
       unread++;
       continue;
     }
-    if (t.replies.some(r => !r.bot && populationDeclared(r.body))) continue;
+    // #3584: an advisory class thread owes no population, so any reply from a
+    // person answers it. Only a severity the table declares non-blocking is
+    // advisory: an absent or undeclared one reads `null` and still owes.
+    const advisory = threadSeverityBlocks(t.body) === false;
+    if (t.replies.some(r => !r.bot && (advisory || populationDeclared(r.body)))) continue;
     const first = String(t.body).split("\n")[0]!.replace(/^\*\*[^*]+\*\* — /, "");
     owed.push(`"${first.length > 160 ? `${first.slice(0, 157)}...` : first}" (declared population ${population})`);
   }
@@ -2054,7 +2093,7 @@ export function populationOwed(threads: readonly PopulationThread[]): Population
   return { status: "MEASURED", owed };
 }
 
-/** The annotation title a population owed is refused under (CRC-N7). */
+/** The annotation title a population owed is warned under (CRC-N7). */
 export const AI_REVIEW_POPULATION_OWED_TITLE = "AI review population owed";
 /** The title the owed reading's UNMEASURED state is named under. */
 export const AI_REVIEW_POPULATION_OWED_UNMEASURED_TITLE = "AI review population owed UNMEASURED";
@@ -2065,7 +2104,7 @@ export function populationOwedRefusal(owed: readonly string[]): string {
     `${owed.length} class finding(s) from an earlier round have no reply stating their population: ` +
     `${owed.join("; ")}. A finding that names a class is not resolved by fixing the one cited line ` +
     `(CRC-N7). Reply on each thread with "population: N sites, M defective — search: <what you ` +
-    `searched>", then re-run this check.`
+    `searched>"; the ai-review-answered status clears on the reply. This does not fail ai-review (#3584).`
   );
 }
 
@@ -2088,9 +2127,9 @@ export function populationOwedRefusal(owed: readonly string[]): string {
  *
  * A re-run of a round reads the threads its own earlier attempt posted, since
  * the carry step lists every thread on the pull request. So a re-run on the
- * same head refuses until those are answered too. That is intended: a thread
+ * same head names those too until they are answered. That is intended: a thread
  * must be answered before the merge whichever attempt posted it (review of
- * #2851).
+ * #2851); the status holds that, not the round (#3584).
  */
 export type FindingsUnansweredReading =
   | { status: "MEASURED"; unanswered: string[] }
@@ -2127,7 +2166,7 @@ export function findingsUnanswered(threads: readonly PopulationThread[]): Findin
   return { status: "MEASURED", unanswered };
 }
 
-/** The annotation title an unanswered finding is refused under (CRC-B8). */
+/** The annotation title an unanswered finding is warned under (CRC-B8). */
 export const AI_REVIEW_FINDING_UNANSWERED_TITLE = "AI review finding unanswered";
 /** The title the unanswered reading's UNMEASURED state is named under. */
 export const AI_REVIEW_FINDING_UNANSWERED_UNMEASURED_TITLE = "AI review finding unanswered UNMEASURED";
@@ -2138,7 +2177,7 @@ export function findingsUnansweredRefusal(unanswered: readonly string[]): string
     `${unanswered.length} finding(s) from an earlier round have no reply from a person: ` +
     `${unanswered.join("; ")}. Every finding is answered, fixed or given a reason, and a thread ` +
     `resolved with no reply answers nothing (CRC-B8). Reply on each thread, saying what fixed it ` +
-    `or why it stays, then re-run this check.`
+    `or why it stays; the ai-review-answered status clears on the reply. This does not fail ai-review (#3584).`
   );
 }
 
@@ -2188,7 +2227,8 @@ function cutDescription(text: string): string {
  * threads to an answer.
  *
  * `findingsUnanswered` and `populationOwed` run inside a review round, so they
- * refuse the next round and never run after the last one. This is the same two
+ * name a thread owing a reply (a `::warning` since #3584) and never run after
+ * the last round. This is the same two
  * readers, called again from `ai-review-answered.yml` on every review and every
  * reply, and the result written as a status on the head SHA. The readers are
  * not restated: a second decider over the same threads could disagree with the
@@ -2569,7 +2609,8 @@ function withScope(
  * file this pull request touched is tagged `Pre-existing` and does not block,
  * so a bug that was already on `main` does not read as the change's fault.
  * It still needs an answer: since #2855 it is a thread on the first changed
- * file, and the next round refuses until a person replies, if only to say
+ * file, and the ai-review-answered status holds the merge until a person
+ * replies (the round only warns, #3584), if only to say
  * it predates this change (CRC-B8 asks that of every finding).
  * `ai-review` reads the MERGE REF, so without this every defect on `main` is
  * reported against whichever pull request is standing closest — nine of them
@@ -2926,8 +2967,9 @@ function readPayload(
       // `reported`, so `advisoryReported` carries it into the notice and a
       // maintainer still sees it; it stops blocking as a defect the diff did
       // not introduce and cannot fix. It still needs an answer: since #2855
-      // it is a thread on the first changed file, and the next round refuses
-      // until a person replies, if only to say it predates this change.
+      // it is a thread on the first changed file, and the ai-review-answered
+      // status holds the merge until a person replies (the round only warns,
+      // #3584), if only to say it predates this change.
       if (touched !== null) {
         const declared = finding[AI_REVIEW_FINDING_FIELDS.file];
         // A non-string `file` is a CONTRACT violation, not a demotion input.
@@ -3747,14 +3789,16 @@ export function main(
   onDemotion: ((demotions: readonly IdentifierDemotion[]) => string[]) | null = null,
 ): number {
   const read = readArgv(argv, suppress, citedLines, lineCounts);
-  // A population owed, or a finding unanswered, refuses a round that would
-  // otherwise pass. Each decides through the outcome, so the outcome line and
-  // the exit code still agree.
+  // A population owed, or a finding unanswered, is a `::warning` and decides
+  // nothing (ADR-045 decision 2, #3584): `ai-review` says whether the reviewer
+  // ran and found a blocking finding, and the `ai-review-answered` status holds
+  // replies. A reply gate that turned CLEAN into BLOCKED cost a full round of
+  // three reviewer runs per reply, and 57 of 117 red rounds in a 15-PR study
+  // were red only for that. The exit code reads `read.outcome` and nothing else.
   const owing = owed !== null && owed.status === "MEASURED" && owed.owed.length > 0 ? owed.owed : null;
   const silent =
     unanswered !== null && unanswered.status === "MEASURED" && unanswered.unanswered.length > 0 ? unanswered.unanswered : null;
-  const reading: AiReviewFindingsReading =
-    (owing !== null || silent !== null) && read.outcome === "CLEAN" ? { ...read, outcome: "BLOCKED" } : read;
+  const reading: AiReviewFindingsReading = read;
 
   // CRC-B4, AFTER the reading and feeding nothing back into it.
   //
@@ -3876,7 +3920,7 @@ export function main(
     console.error(`::error title=${AI_REVIEW_FINDINGS_TITLE}::${escapeAnnotation(refusal)}`);
   }
   if (owing !== null) {
-    console.error(`::error title=${AI_REVIEW_POPULATION_OWED_TITLE}::${escapeAnnotation(populationOwedRefusal(owing))}`);
+    console.log(`::warning title=${AI_REVIEW_POPULATION_OWED_TITLE}::${escapeAnnotation(populationOwedRefusal(owing))}`);
   } else if (owed !== null && owed.status === "UNMEASURED") {
     console.log(
       `::warning title=${AI_REVIEW_POPULATION_OWED_UNMEASURED_TITLE}::${escapeAnnotation(
@@ -3899,7 +3943,7 @@ export function main(
     );
   }
   if (silent !== null) {
-    console.error(`::error title=${AI_REVIEW_FINDING_UNANSWERED_TITLE}::${escapeAnnotation(findingsUnansweredRefusal(silent))}`);
+    console.log(`::warning title=${AI_REVIEW_FINDING_UNANSWERED_TITLE}::${escapeAnnotation(findingsUnansweredRefusal(silent))}`);
   } else if (unanswered !== null && unanswered.status === "UNMEASURED") {
     console.log(
       `::warning title=${AI_REVIEW_FINDING_UNANSWERED_UNMEASURED_TITLE}::${escapeAnnotation(
