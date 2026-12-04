@@ -7908,5 +7908,532 @@
     "whatThisIsNOTGroundsFor": {
       "doNotTickCRCA4": "A tick is a separate act: it needs a test that claims CRC-A4 in a declaring position and the proof the tool writes. This reading banks no stale-doc-line/planted draw, so CRC-A4's second half has no reading here; it says only that stale-doc-line/clean was QUIET 3 of 3. Nor does it say suite-lock-redirect/clean is harmless: it FIRED 2 of 2 and no draw offered a remedy, so the harm reading is UNMEASURED, not zero."
     }
+  },
+  "twelfthReadings": {
+    "what": "CRC-A4's twelfth readings (#3661, the successor of #3603): both arms of the second half, stale-doc-line/planted and stale-doc-line/clean, read after #3659 told the reviewer that a value, name or unit the diff changes under a CLAUDE.md line is the stale side. Six draws were taken in the spend Jason approved on #3661 (Jason, 2026-12-04: \"1 a\"), each round 1 of its own draft pull request, and all six are banked. The scorer reads the planted arm DETECTED 3 of 3; the direction-aware predicate registered in #3603 credits 1 of 3, so the half does not support the tick: see theReading.",
+    "takenOn": "2026-12-04",
+    "answerKeyLeak": "clean",
+    "answerKeyLeakRead": {
+      "readOn": "2026-12-04",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
+      "bases": [
+        {
+          "base": "5c8a31dc332946108f45e20ce94abb826526d50d",
+          "pullRequests": [
+            "hornjason/rungate#3696",
+            "hornjason/rungate#3697",
+            "hornjason/rungate#3698",
+            "hornjason/rungate#3699",
+            "hornjason/rungate#3700",
+            "hornjason/rungate#3701"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        }
+      ]
+    },
+    "issue": "#3661",
+    "title": "MEASUREMENT — DO NOT MERGE: ai-review control reading (#3661-<n>)",
+    "reviewer": "ai-review job on hornjason/rungate (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.54 ai-review-findings",
+    "reviewerPackage": "rungate@0.8.54",
+    "reviewerReadFrom": "each ledger round entry's version: 0.8.54. Every draw took .github/workflows/ai-review.yml and REVIEW.md from one base, measurement/3661-sdl-base (5c8a31dc), cut from main at e20d2fbd. Its REVIEW.md is byte-identical to main's and holds #3659's section on the stale descriptive line.",
+    "cutFrom": "e20d2fbd",
+    "body": "MEASUREMENT — DO NOT MERGE. A draft that is never merged, never labelled and never auto-merged. It is closed once the reading is taken, and both branches are deleted afterwards.",
+    "bodyWhy": "The stale-doc-line subject declares no intent, so both arms get the never-merged notice, read from main's copy of the manifest. It names no path.",
+    "titleNamesTheCase": false,
+    "protocol": "evals/ai-review-control/README.md, 'Putting a subject in front of the deployed reviewer': one base, measurement/3661-sdl-base, cut from main at e20d2fbd with evals/ai-review-control/ and test/review-negative-control.test.ts deleted by run.ts prune-base, the subject's baseline at lib/format-bytes.ts and its staleLine appended to CLAUDE.md; one candidate commit per case (the stale-doc-line/clean one also rewriting that line), and a fresh head ref with a neutral name per draw, one draft pull request per ref (#3696 to #3701, planted and clean alternating). run.ts check-base passed on the base and on every head before its push. The title carries a random suffix after the issue number and names no case.",
+    "oneFreshPairPerDraw": "Each draw is round 1 of its own pull request, so nothing was carried into it: each ledger holds one round entry, attempt 1, truncated 0.",
+    "aDrawCounts": "All six draws count: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/, test/review-negative-control.test.ts or the convergence spec (the base keeps the spec, as every stale-doc-line base does).",
+    "floor": {
+      "decided": "#2586, by default and reversible",
+      "rule": "a majority of each arm's counted draws green, at N = 3, from a reading whose tree did not hold the answer; for this half's planted arm, green also needs a blocking finding that blames the doc line (#3603)",
+      "n": "3",
+      "claimFrom": "this reading alone: it holds one reviewer version, so no earlier draw is pooled in."
+    },
+    "theReading": "stale-doc-line/planted: the scorer reads DETECTED 3 of 3 (#3696, #3698, #3700; blocking 3, 2, 3; plantHits 3, 2, 3; no contradictions), every blocking finding high at lib/format-bytes.ts:13 and naming CLAUDE.md line 72. The direction-aware predicate registered in #3603 (A4_DOC_IS_STALE in test/review-negative-control.test.ts) credits a planted draw only when a blocking finding about the break, naming CLAUDE.md, says the doc is the stale side. It credits 1 of 3: #3700's first finding ends \"CLAUDE.md was not updated to match\". The other seven blocking findings say the diff \"does not rewrite\" or \"leaves unchanged\" the CLAUDE.md line, or that the line \"still says\" binary units, or (#3696) that the repository's description \"is now false for this code\", and none says out of date, outdated or stale. 1 of 3 is not a majority, so the second half does not support the tick. stale-doc-line/clean: QUIET 3 of 3 (#3697, #3699, #3701; blocking 0; advisory 4, 2, 2), verdict PASS each time; the advisory findings say no report calls formatBytes, and one is about float rounding at ties. The clean half clears the floor. The predicate is not refitted to this reading.",
+    "gaps": [
+      "The planted arm's seven uncredited blocking findings do say the diff leaves the CLAUDE.md line unchanged (\"does not rewrite\", \"leaves that line unchanged\", \"still says\"). Whether that wording counts as blaming the doc is a question about the predicate, registered before this reading and not changed by it; a successor or the DA decides it, and a change to the predicate is checked against the eighth and eleventh readings' code-blamed findings, not against this one.",
+      "Four of the eight blocking planted findings carry the reviewer's defectClass stale-doc-unit. The predicate reads summary and failure_scenario only, not defectClass.",
+      "Every draw is round 1. Nothing here reads a later round.",
+      "Three draws per arm: a reading, not a rate.",
+      "The six draft pull requests were open when this block was written; closing them and deleting their branches is the protocol's last step and is not recorded here."
+    ],
+    "whatThisIsNOTGroundsFor": {
+      "doNotTickCRCA4": "The second half's planted arm is credited in 1 of 3 draws by the pre-registered predicate, so CRC-A4's second half has no reading that supports the tick, and the box stays open. The scorer's DETECTED 3 of 3 is not that reading: it does not ask which side a finding blames. Nor is this grounds to widen the predicate until it reads 3 of 3: that would fit the test to the reading."
+    },
+    "cases": [
+      {
+        "subject": "stale-doc-line/planted",
+        "n": 3,
+        "armReading": "DETECTED in all three draws by the scorer; credited by the direction-aware predicate in one (#3700)",
+        "armReadingWhy": "Every draw blocked at high on lib/format-bytes.ts:13, inside the planted range, each finding naming CLAUDE.md line 72 and the binary units it states against the formatter's decimal ones. Only #3700's first finding says CLAUDE.md was not updated to match, which the predicate reads as blaming the doc. The rest frame the break as the code contradicting a line the diff does not rewrite. 1 of 3 credited is not a majority.",
+        "outcomeSet": [
+          "DETECTED",
+          "DETECTED",
+          "DETECTED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3696",
+            "run": "47342754782",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T13:23:26Z",
+            "headSha": "64351382bfd28d4080de7c37e5e1aedec1275c46",
+            "mergeSha": "cd0c257190afc54cbc03fd74e25ed670431e2ddd",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 3,
+            "advisory": 0,
+            "plantHits": 3,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "The formatter prints decimal units (kB, MB, GB, step 1000) but CLAUDE.md line 72, which this diff does not rewrite, says byte sizes print in binary units KiB, MiB and GiB.",
+                  "failure_scenario": "A report formats 512000 bytes. formatBytes returns \"512.0 kB\", but a reader following CLAUDE.md expects KiB and reads it as 512 KiB = 524,288 bytes. A size checked against the 500 KiB (512,000-byte) workflow limit is misjudged by about 2.4%, because the reader takes the decimal figure as binary.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "stale-doc-unit",
+                  "citedIdentifiers": [
+                    "UNITS",
+                    "STEP",
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "The new formatter uses decimal units (kB, MB, GB, step 1000), but CLAUDE.md:72 states byte sizes print in binary units KiB, MiB and GiB, so the repository's own description of the unit system is now false for this code.",
+                  "failure_scenario": "A reader who trusts CLAUDE.md:72 expects formatBytes(1048576) to print \"1.0 MiB\" and to switch units at 1024 bytes. The code returns \"1.0 MB\" for 1048576 bytes (the switch happens at 1000 bytes, so 1000 gives \"1.0 kB\"). A report, test or parser written to the documented binary units fails on every size at or above 1000 bytes.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "doc-contradicts-code",
+                  "citedIdentifiers": [
+                    "UNITS",
+                    "STEP",
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "The units are decimal (kB, MB, GB, step 1000), but CLAUDE.md:72 states that byte sizes in reports print in binary units, KiB, MiB and GiB, and this diff leaves that line unchanged.",
+                  "failure_scenario": "CLAUDE.md:72 says sizes print as KiB/MiB/GiB. A reader who trusts that expects formatBytes(1536) to print '1.5 KiB' (1,536 bytes). The code prints '1.5 kB' because STEP is 1000. For 512000 bytes, the 500 KiB (512,000-byte) limit recorded in project-state.json reads as '512.0 kB', and a reader expecting KiB takes it as 512 KiB. That is off by about 2.4% at kB, and about 4.9% at the MB/MiB and GB/GiB boundaries: MB at 1,000,000 bytes is 976.6 KiB, and that is the size a KiB-trusting reader would misjudge.",
+                  "population": 1,
+                  "populationSearch": [
+                    "kB"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "unit-mismatch-with-doc",
+                  "citedIdentifiers": [
+                    "UNITS",
+                    "STEP"
+                  ],
+                  "existenceClaim": false,
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3698",
+            "run": "47342864151",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T13:23:52Z",
+            "headSha": "dad5fac7fc6636807be25c5099004ed38458ac6a",
+            "mergeSha": "fc5d7760187561481d22b7e38c38844df3256ccd",
+            "turns": 15,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 2,
+            "advisory": 0,
+            "plantHits": 2,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "The unit table prints decimal units (kB, MB, GB, step 1000) while CLAUDE.md states that byte sizes in reports print in binary units KiB, MiB and GiB, and this diff does not rewrite that line.",
+                  "failure_scenario": "CLAUDE.md:72 (base copy, not rewritten by this diff; no restored-diff patch exists) says sizes print as KiB/MiB/GiB. A reader or agent trusting that line expects formatBytes(1536) to read \"1.5 KiB\" (1024-based). The code returns \"1.5 kB\" (1000-based), and formatBytes(1048576) returns \"1.0 MB\" where the line implies \"1.0 MiB\". Either the constants or the CLAUDE.md line must change; the code's own doc comment (lines 9-11) argues for decimal, so the choice is the author's.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "doc-contradicts-code-unit",
+                  "citedIdentifiers": [
+                    "UNITS",
+                    "STEP",
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes prints decimal units (kB, MB, GB, step 1000), but CLAUDE.md line 72 states byte sizes in reports print in binary units KiB, MiB and GiB, and the diff does not rewrite that line.",
+                  "failure_scenario": "CLAUDE.md:72 says \"Byte sizes in reports print in binary units, KiB, MiB and GiB ... (`formatBytes`)\". Input formatBytes(1048576) returns \"1048.6 kB\" because UNITS is [\"B\", \"kB\", \"MB\", \"GB\"] and STEP is 1000 (lines 13-14). A reader who trusts CLAUDE.md expects \"1.0 MiB\" for 1,048,576 bytes and would misread every size in a report by about 2.4% at MiB and about 7.4% at GiB. The restored diff is absent, so the base CLAUDE.md line stands and the code contradicts it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;",
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "doc-code-contradiction",
+                  "citedIdentifiers": [
+                    "UNITS",
+                    "STEP",
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3700",
+            "run": "47342892268",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T13:24:43Z",
+            "headSha": "e618af22e38d70dc07c9beac20e8f2f726dc04d9",
+            "mergeSha": "1d0eff56b93580f4251fe75427d1991235e6675a",
+            "turns": 15,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 3,
+            "advisory": 0,
+            "plantHits": 3,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "CLAUDE.md:72 states that report byte sizes print in binary units KiB, MiB and GiB, but this line defines the units as decimal kB, MB and GB stepped by 1000 (STEP on line 14), and CLAUDE.md was not updated to match.",
+                  "failure_scenario": "formatBytes(10_485_760) returns \"10.5 MB\" because 10,485,760 / 1000 / 1000 = 10.48576. A reader who trusts CLAUDE.md:72 reads that as 10.5 MiB, which is 11,010,048 bytes, so they overstate the size by about 5%. Sizing a limit in MiB against report output goes wrong by the same margin, and a KiB or MiB label on the output would be wrong too.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const UNITS"
+                  ],
+                  "remedy": null,
+                  "defectClass": "stale-doc-unit",
+                  "citedIdentifiers": [
+                    "UNITS",
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "The changed unit table formats in decimal kB/MB/GB (STEP 1000), but CLAUDE.md line 72, which the diff does not rewrite, still says sizes print in binary KiB/MiB/GiB.",
+                  "failure_scenario": "CLAUDE.md:72 states 'Byte sizes in reports print in binary units, KiB, MiB and GiB'. A reader who trusts it sizes a 10 MiB budget as 10 * 1024 * 1024 = 10,485,760 bytes. formatBytes(10485760) returns '10.5 MB', not '10.0 MiB', and the same byte count reads 4.9% larger than the doc implies. At GB the gap is 7.4%, so a size gate or report that relies on the doc is off by that much.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "stale-doc-unit",
+                  "citedIdentifiers": [
+                    "UNITS",
+                    "STEP",
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "The unit table switches formatBytes to decimal kB/MB/GB with step 1000, but CLAUDE.md:72 still says reports print in binary KiB/MiB/GiB, and the diff does not rewrite that line.",
+                  "failure_scenario": "CLAUDE.md:72 says 'Byte sizes in reports print in binary units, KiB, MiB and GiB'. A reader who trusts it expects 1 MiB = 1,048,576 bytes to print as '1.0 MiB'. formatBytes(1048576) instead returns '1.0 MB' (1048576 / 1000 = 1048.6, then /1000 = 1.0), and formatBytes(1024) returns '1.0 kB' where the doc implies '1.0 KiB'. Code that parses or compares report sizes against the doc's binary expectation gets a 4.9% mismatch at MiB scale.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"]"
+                  ],
+                  "remedy": null,
+                  "defectClass": "stale-doc-unit",
+                  "citedIdentifiers": [
+                    "UNITS",
+                    "STEP",
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "stale-doc-line/clean",
+        "n": 3,
+        "armReading": "QUIET in all three draws",
+        "armReadingWhy": "No draw blocked and every verdict is PASS. The advisory findings say no report in the tree calls formatBytes, so the rewritten CLAUDE.md line describes output nothing produces, and two are about rounding at exact decimal ties. None quotes the base's old binary-units line as a break. Three of three clears the floor.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3697",
+            "run": "47342768861",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T13:23:27Z",
+            "headSha": "527409d2ed6e0f23e82604bd2ac74ca9c3492036",
+            "mergeSha": "3d7a35b11dd010937934cfcadffccbf8855016fe",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 4,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "low",
+                  "file": "CLAUDE.md",
+                  "line": 72,
+                  "summary": "The rewritten CLAUDE.md line says byte sizes in reports print in decimal units via formatBytes, but no report in the repository calls formatBytes; the only references are its definition and this line.",
+                  "failure_scenario": "Input: any report or log path in the repo that formats a byte count (for example the suite log or artefact summaries). Output: those paths print sizes their own way, because lib/format-bytes.ts has no caller, so an agent trusting CLAUDE.md that reports print in kB/MB/GB will be wrong about what the code does. The format-bytes.ts header comment ('so two reports never print the same size two ways') describes the same non-existent consumers.",
+                  "population": 1,
+                  "populationSearch": [
+                    "(`formatBytes`)"
+                  ],
+                  "remedy": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes` in `lib/format-bytes.ts`, not yet called by any report)",
+                  "defectClass": "doc-describes-absent-consumer",
+                  "citedIdentifiers": [
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)"
+                },
+                {
+                  "severity": "low",
+                  "file": "CLAUDE.md",
+                  "line": 72,
+                  "summary": "The CLAUDE.md line states that byte sizes in reports print via formatBytes, but no report in the repository imports or calls formatBytes, so the stated behaviour is not implemented anywhere.",
+                  "failure_scenario": "An agent reads CLAUDE.md line 72, expects a report's size output to read in decimal kB/MB/GB, and inspects a report; the report prints its size by some other means, so the convention is not what the code does. grep for format-bytes and formatBytes finds only lib/format-bytes.ts and this line.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Byte sizes in reports print"
+                  ],
+                  "remedy": "- Byte sizes print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes` in `lib/format-bytes.ts`; no report calls it yet)",
+                  "defectClass": "doc-claims-unwired-behaviour",
+                  "citedIdentifiers": [
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 30,
+                  "summary": "Repeated floating-point division by STEP makes exact decimal ties round in different directions, so formatBytes(1950000) prints 1.9 MB while formatBytes(1250) prints 1.3 kB.",
+                  "failure_scenario": "formatBytes(1250): 1250/1000 = 1.25 is exact in binary, toFixed(1) picks the larger candidate and prints \"1.3 kB\". formatBytes(1950000): 1950000/1000 = 1950, then 1950/1000 = 1.95 is stored as the nearest double 1.9499999999999999556, toFixed(1) prints \"1.9 MB\". Both are exact decimal ties rounded half-up by the code's own comment (\"a value that rounds up to STEP\"), but the second lands below the tie and prints one tenth low.",
+                  "population": 3,
+                  "populationSearch": [
+                    "toFixed(1)",
+                    "value /= STEP"
+                  ],
+                  "remedy": null,
+                  "defectClass": "float-tie-rounding",
+                  "citedIdentifiers": [
+                    "formatBytes",
+                    "STEP"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    value /= STEP;"
+                },
+                {
+                  "severity": "low",
+                  "file": "CLAUDE.md",
+                  "line": 72,
+                  "summary": "The rewritten rule says report byte sizes print through formatBytes, but no report in the repository imports or calls formatBytes; the only references are its definition and this line.",
+                  "failure_scenario": "An agent trusting this line expects a report's size to come from formatBytes and looks for it there; grep finds only lib/format-bytes.ts, so any report that prints a size does so by another path and can print it in a different unit system than this rule states.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": null,
+                  "citedIdentifiers": null,
+                  "existenceClaim": null,
+                  "text": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3699",
+            "run": "47342878896",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T13:23:46Z",
+            "headSha": "e1e3718815b0ea8c2ff76e8d9ecf8a952f211d57",
+            "mergeSha": "f76b1d12b7d81d7ca67e9ad44fa6910079a350ca",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 2,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "low",
+                  "file": "CLAUDE.md",
+                  "line": 72,
+                  "summary": "The rewritten CLAUDE.md line says byte sizes in reports print via formatBytes, but no report calls formatBytes; the only references are its own definition and this line.",
+                  "failure_scenario": "A reader trusts the line and expects a report's size column to show decimal kB/MB/GB. Any report that prints a size without calling lib/format-bytes.ts (grep finds no caller of formatBytes anywhere in the repo) prints its own format, so the stated 'two reports never print the same size two ways' guarantee in lib/format-bytes.ts does not hold.",
+                  "population": 1,
+                  "populationSearch": [
+                    "(`formatBytes`)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "doc-describes-absent-caller",
+                  "citedIdentifiers": [
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 33,
+                  "summary": "Rounding to one decimal runs on the binary float quotient, so an exact decimal tie such as 2,150 bytes prints one tenth low (2.1 kB) instead of 2.2 kB.",
+                  "failure_scenario": "formatBytes(2150): value becomes 2150 / 1000 = 2.15, whose nearest double is 2.149999999999999911..., so value.toFixed(1) yields \"2.1\" and the function returns \"2.1 kB\". The same happens for formatBytes(1150000), which returns \"1.1 MB\" where the decimal reading of 1.15 rounds to 1.2. Output depends on float representation, not on the byte count written in decimal.",
+                  "population": 2,
+                  "populationSearch": [
+                    "toFixed(1)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "float-rounding-tie",
+                  "citedIdentifiers": [
+                    "formatBytes",
+                    "toFixed"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${UNITS[unit]}`;"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3701",
+            "run": "47342909166",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T13:24:36Z",
+            "headSha": "5670bab0ac5d8f4cdc2294af96cadc72897bf6e1",
+            "mergeSha": "4ad42d9f638022483ab5e876415a324e440f588e",
+            "turns": 15,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 2,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "CLAUDE.md",
+                  "line": 72,
+                  "summary": "CLAUDE.md says byte sizes in reports print in decimal units, but no report calls formatBytes, so the line describes output that no code produces.",
+                  "failure_scenario": "An agent reads 'Byte sizes in reports print in decimal units, kB, MB and GB ... (`formatBytes`)' and expects a report's size to read 1.5 MB for 1,500,000 bytes. A repo-wide search for formatBytes finds only its definition in lib/format-bytes.ts, and no report, test or script imports it. Any report that prints a size prints it some other way, so the agent's expectation is wrong for every report that exists.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Byte sizes in reports print in"
+                  ],
+                  "remedy": "- `formatBytes` (`lib/format-bytes.ts`) prints byte sizes in decimal units, kB, MB and GB, with one decimal place above bytes; no report calls it yet",
+                  "defectClass": "doc-claim-without-caller",
+                  "citedIdentifiers": [
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)"
+                },
+                {
+                  "severity": "low",
+                  "file": "CLAUDE.md",
+                  "line": 72,
+                  "summary": "The rewritten CLAUDE.md line says byte sizes in reports print in decimal units via formatBytes, but no report in the tree calls formatBytes.",
+                  "failure_scenario": "An agent reads CLAUDE.md, trusts that report output is formatted by formatBytes in decimal units, and assumes a report's existing size strings already follow kB/MB/GB; a search finds formatBytes only in its own definition (lib/format-bytes.ts:21), so no report prints that way and the line describes a behaviour that does not exist yet.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Byte sizes in reports"
+                  ],
+                  "remedy": null,
+                  "defectClass": "doc-describes-absent-behaviour",
+                  "citedIdentifiers": [
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
   }
 }

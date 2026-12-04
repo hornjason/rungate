@@ -308,7 +308,22 @@
           "harm": []
         }
       ],
-      "excluded": [],
+      "excluded": [
+        {
+          "block": "twelfthReadings",
+          "subject": "stale-doc-line/clean",
+          "why": "Taken 2026-12-04 for CRC-A4's second half (#3661), answer-free, by the same reviewer package (rungate@0.8.54). All three draws re-score QUIET. An entry citing it must also re-measure worktree-state-write/clean, suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry it.",
+          "draws": 3,
+          "uncounted": 0,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
+        }
+      ],
       "subjects": [
         {
           "subject": "worktree-state-write/clean",
