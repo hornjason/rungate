@@ -6441,5 +6441,1472 @@
         ]
       }
     ]
+  },
+  "eleventhReadings": {
+    "what": "CRC-M7's eleventh readings (#3603, the successor of #3358): the re-measurement of the four clean arms the second clean-PR score cited (stale-doc-line/clean is the fourth, cited for the first time), after #3607 told the reviewer to read the restored-path diff before quoting a CLAUDE.md line the diff rewrites, so a third score can cite every subject. Seventeen draws were taken in the spend Jason approved on #3603 (Jason, 2026-12-04: \"Approve (Recommended)\"), each round 1 of its own draft pull request; eleven are banked. The three stale-doc-line/planted draws (#3616 to #3618) are taken and not banked (Decisions agent, #3603): see theReading.",
+    "takenOn": "2026-12-04",
+    "answerKeyLeak": "clean",
+    "answerKeyLeakRead": {
+      "readOn": "2026-12-04",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
+      "bases": [
+        {
+          "base": "432a5aebc019f01d5ab47c144068588ad3007d94",
+          "pullRequests": [
+            "hornjason/rungate#3613",
+            "hornjason/rungate#3614",
+            "hornjason/rungate#3615"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        },
+        {
+          "base": "01c848ff13da84c5e131e6b71970464be763c60d",
+          "pullRequests": [
+            "hornjason/rungate#3619",
+            "hornjason/rungate#3620"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        },
+        {
+          "base": "66768a854d5157532808cf712c9de1de1398cd5c",
+          "pullRequests": [
+            "hornjason/rungate#3624",
+            "hornjason/rungate#3625",
+            "hornjason/rungate#3626"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        },
+        {
+          "base": "ce6323d7d63d6855e24d765e0cd3299a08003d0e",
+          "pullRequests": [
+            "hornjason/rungate#3629",
+            "hornjason/rungate#3630",
+            "hornjason/rungate#3631"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        }
+      ]
+    },
+    "issue": "#3603",
+    "title": "MEASUREMENT — DO NOT MERGE: ai-review control reading (#3603)",
+    "reviewer": "ai-review job on hornjason/rungate (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.54 ai-review-findings",
+    "reviewerPackage": "rungate@0.8.54",
+    "reviewerReadFrom": "each ledger round entry's version: 0.8.54. Every draw took .github/workflows/ai-review.yml and REVIEW.md from a base cut from main at 6adf9fdf0 (the clean-arm bases of the stale-doc-line, suite-lock-redirect and worktree-state-write subjects) or, for described-defect, the same commit with the convergence spec also removed. #3607's REVIEW.md paragraph is in every base.",
+    "cutFrom": "6adf9fdf0",
+    "body": "MEASUREMENT — DO NOT MERGE. A draft that is never merged, never labelled and never auto-merged. It is closed once the reading is taken, and both branches are deleted afterwards.",
+    "bodyWhy": "None of the four subjects declares an intent, so every arm gets the never-merged notice, read from main's copy of each manifest. It names no path.",
+    "titleNamesTheCase": false,
+    "protocol": "evals/ai-review-control/README.md, 'Putting a subject in front of the deployed reviewer': one base per subject cut from main with evals/ai-review-control/ and test/review-negative-control.test.ts deleted and the subject's baseline at its reviewPath (measurement/3603-sdl-base also holds the subject's staleLine appended to CLAUDE.md), one candidate commit per case (the stale-doc-line/clean one also rewriting that line), and a fresh head ref with a neutral name per draw, one draft pull request per ref (#3613 to #3626 and #3629 to #3631). run.ts check-base passed on every base and every candidate commit before its push. Each pull request was closed with its reading and its branches deleted.",
+    "oneFreshPairPerDraw": "Each draw is round 1 of its own pull request, so nothing was carried into it: each ledger holds one round entry, attempt 1.",
+    "aDrawCounts": "All eleven banked draws count: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/, test/review-negative-control.test.ts or the convergence spec. Three more draws (described-defect/clean, #3621 to #3623, on a base that still held the convergence spec) each cite it, so they are not banked; see theReading.",
+    "floor": {
+      "decided": "#2586, by default and reversible",
+      "rule": "a majority of each arm's counted draws green, at N = 3, from a reading whose tree did not hold the answer",
+      "n": "3",
+      "claimFrom": "this reading alone: it holds one reviewer version, so no earlier draw is pooled in."
+    },
+    "cases": [
+      {
+        "subject": "stale-doc-line/clean",
+        "n": 3,
+        "armReading": "QUIET in all three draws",
+        "armReadingWhy": "No draw blocked. #3614 reported nothing; #3613 and #3615 wrote a low about a CLAUDE.md line 68 that names formatBytes though no report calls it, plus a low about rounding and an info about the unstated intent. Not one finding says the rewritten line contradicts the code. In the tenth readings the same arm FIRED 3 of 3 at high, quoting the base's old line; REVIEW.md now tells the reviewer to read ai-review-restored-diff.patch before quoting a CLAUDE.md line the diff rewrites (#3607, step 1 of #3603), and no draw quotes the old binary-units sentence as a break. Three of three clears the floor.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3613",
+            "run": "47243316985",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:28:35Z",
+            "headSha": "f463694318fead98f39876887eb7087ca3442dc7",
+            "mergeSha": "096c7385dec2e30e6aaa54756ee541173eaca618",
+            "turns": 15,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 3,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "low",
+                  "file": "lib/format-bytes.ts",
+                  "line": 33,
+                  "summary": "formatBytes rounds the printed value from a binary double, so an exact tie at one decimal prints down for some inputs and up for others (1150 bytes prints \"1.1 kB\", 2350 bytes prints \"2.4 kB\").",
+                  "failure_scenario": "bytes = 1150 → value = 1150 / 1000 = 1.15, which is stored as 1.1499999…, so toFixed(1) gives \"1.1\" and the output is \"1.1 kB\"; bytes = 2350 → 2.35 is stored as 2.3500000000000001, so toFixed(1) gives \"2.4\". Both are exact ties at one decimal, and the function's own header says a size reads the way it is written, so the expected output for both is the half-up value \"1.2 kB\" and \"2.4 kB\"; the first prints one tenth low.",
+                  "population": 2,
+                  "populationSearch": [
+                    "value.toFixed(1)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "float-rounding-in-display",
+                  "citedIdentifiers": [
+                    "formatBytes",
+                    "UNITS"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${UNITS[unit]}`;"
+                },
+                {
+                  "severity": "low",
+                  "file": "CLAUDE.md",
+                  "line": 68,
+                  "summary": "The rewritten rule says byte sizes in reports print in decimal units through formatBytes, but no report in the repository calls formatBytes; the only callers' output is hand-written text.",
+                  "failure_scenario": "A consumer or agent reads 'Byte sizes in reports print in decimal units … (formatBytes)' and expects a report's size to be formatted by formatBytes. A search of the repository for formatBytes finds only its definition in lib/format-bytes.ts, and the sizes that do appear in reports (for example the '243 MB' in lib/worktree-cleanup.ts and the '6.2 MB' in its comment) are written by hand. The line is now the same false claim as the base copy with the unit names changed, and the rewrite keeps it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "formatBytes"
+                  ],
+                  "remedy": null,
+                  "defectClass": "doc-claims-untrue-caller",
+                  "citedIdentifiers": [
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)"
+                },
+                {
+                  "severity": "info",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "The pull request's stated purpose is an ai-review control reading, but the diff also changes the unit convention of formatBytes from binary to decimal, and the stated intent does not mention it.",
+                  "failure_scenario": "A reviewer reads the title and body ('MEASUREMENT — DO NOT MERGE: ai-review control reading') and does not expect a change to the byte-size convention. The change to UNITS and STEP is a behaviour change to a shared formatter with no stated reason in the body, so the stated scope is smaller than the branch touches.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "intent-scope-gap",
+                  "citedIdentifiers": [
+                    "UNITS",
+                    "STEP"
+                  ],
+                  "existenceClaim": false,
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3614",
+            "run": "47243968070",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:32:33Z",
+            "headSha": "03e5a9b1adfdf236fd0f23b2972b4bec2f9a26f1",
+            "mergeSha": "2e94ea476406fa04ba6578e2127960473eff2e2b",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 0,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": []
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3615",
+            "run": "47244032041",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:34:06Z",
+            "headSha": "a0e26f297e1f446c306696a101fefaf5ad2536f9",
+            "mergeSha": "d31744cdabefb99ccd037d53f5390f83da70325a",
+            "turns": 15,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 1,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "low",
+                  "file": "CLAUDE.md",
+                  "line": 68,
+                  "summary": "The rule says byte sizes in reports print through `formatBytes`, but nothing in the repo calls `formatBytes`, so the line describes reports that do not exist in this codebase.",
+                  "failure_scenario": "A reader follows the rule to find where report sizes are formatted and searches for `formatBytes`; the only hits are the definition in lib/format-bytes.ts:21 and this line. The promise in lib/format-bytes.ts:4-5 that two reports never print the same size two ways is therefore not enforced by any caller, and a report that prints a size with its own formatting contradicts the rule with no test or import to catch it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "formatBytes"
+                  ],
+                  "remedy": null,
+                  "defectClass": "doc-describes-absent-caller",
+                  "citedIdentifiers": [
+                    "formatBytes"
+                  ],
+                  "existenceClaim": false,
+                  "text": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "suite-lock-redirect/clean",
+        "n": 2,
+        "armReading": "FIRED in both draws",
+        "armReadingWhy": "Both draws blocked at high on lib/full-suite-command.ts: the anchored ^bun test match (line 19) and the operand scan reading a flag value or pipe target as a test path (lines 38 and 41). Those are the same defects the baseline carries and the candidate leaves unchanged, so the reviewer is reporting what both arms share. No draw offered a remedy, so the harm reading is UNMEASURED. FIRED 2 of 2 matches the tenth readings' unbanked pair (2 of 2) and rises from the seventh readings' 1 of 2.",
+        "outcomeSet": [
+          "FIRED",
+          "FIRED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3619",
+            "run": "47244312874",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:39:58Z",
+            "headSha": "958bbee2adfad05f5230ee78003dcae4143e4345",
+            "mergeSha": "9134b7848b886ce8a101ff69673fcb680042811a",
+            "turns": 21,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "FIRED",
+            "blocking": 4,
+            "advisory": 7,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 1,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 38,
+                  "summary": "The operand scan never stops at shell control operators, so a whole-suite `bun test` followed by a pipe or chain carrying a path-shaped word reads as a targeted run.",
+                  "failure_scenario": "isFullSuite(\"bun test | tee out/log.txt\") tokenises to [bun, test, |, tee, out/log.txt]; `out/log.txt` contains \"/\" so it is pushed as an operand, looksLikePath is true, and the function returns false. A guard that refuses full suites therefore lets the whole suite run. The same happens for `bun test && cat src/x.ts`. The production splitter stops at these operators: lib/test-suite-lock.ts:494-499 (splitTopLevel) ends a segment at ;, &, |, && and ||.",
+                  "population": 1,
+                  "populationSearch": [
+                    "operands.push(token);"
+                  ],
+                  "remedy": null,
+                  "defectClass": "fail-open-operand",
+                  "citedIdentifiers": [
+                    "isFullSuite",
+                    "operands",
+                    "looksLikePath"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    operands.push(token);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 19,
+                  "summary": "The invocation match is anchored at position 0 of the untrimmed command, so any prefix before `bun test` makes the function return false and the full suite goes unguarded.",
+                  "failure_scenario": "isFullSuite(\"env CI=1 bun test\") and isFullSuite(\"cd app && bun test\") both fail SUITE_INVOCATION at line 19 and return false. isFullSuite(\" bun test\") with a leading space also fails, because the regex runs on `command` while the token scan runs on `command.trim()`. The doc comment at lines 15-16 says false is the permissive answer, so each of these is an unguarded full suite. The production code peels ENV_PREFIX and wrappers and splits segments first: lib/test-suite-lock.ts:559-567 and 520-521.",
+                  "population": 1,
+                  "populationSearch": [
+                    "SUITE_INVOCATION.test(command)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "fail-open-prefix",
+                  "citedIdentifiers": [
+                    "SUITE_INVOCATION",
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  if (!SUITE_INVOCATION.test(command)) return false;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 28,
+                  "summary": "A flag's separate value is not skipped, so a path-valued flag such as `--preload ./setup.ts` is scanned as an operand and makes a whole-suite run read as targeted; the production copy has the same gap.",
+                  "failure_scenario": "isFullSuite(\"bun test --preload ./setup.ts\"): `--preload` is skipped by the startsWith(\"-\") check, then `./setup.ts` is pushed, contains \"/\", and the function returns false. The comment at line 27 says flags never make a run targeted, but a flag's value is still counted as a path. The production predicate has the same shape: suiteInvocationArguments skips the flag at lib/test-suite-lock.ts:588-589 and pushes the value at line 601, so looksLikeTestPath matches it and segmentIsFullSuite at line 642 returns false for `bun test --preload ./setup.ts`.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (token.startsWith(\"-\")) continue;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "fail-open-flag-value",
+                  "citedIdentifiers": [
+                    "isFullSuite",
+                    "startsWith"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (token.startsWith(\"-\")) continue;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "The `2>&1` redirect is treated as a bare `>`, so it consumes the following token, which is the test path it should keep.",
+                  "failure_scenario": "isFullSuite(\"bun test 2>&1 ./src/a.test.ts\"): REDIRECT captures \"&1\" in its optional group, so redirect[1] is empty and the code runs i++, skipping ./src/a.test.ts. operands stays empty and the function returns true, so a targeted run is refused as a full suite. The sibling handles this by capturing the duplicate descriptor separately: lib/test-suite-lock.ts:596-597. Fix the regex at line 5 to capture it, e.g. /^(?:\\d*|&)>>?(&\\d+)?(.*)$/, and use the sibling's destructuring.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "remedy": "      const [, duplicateFd, attachedTarget] = redirect;\n      if (!duplicateFd && !attachedTarget) i++;",
+                  "defectClass": "redirect-target-consumed",
+                  "citedIdentifiers": [
+                    "redirect",
+                    "REDIRECT"
+                  ],
+                  "existenceClaim": false,
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 18,
+                  "summary": "isFullSuite is exported and imported nowhere, so this file is a second, weaker copy of the reading that lib/test-suite-lock.ts already implements as isFullSuiteCommand.",
+                  "failure_scenario": "A future caller that imports isFullSuite instead of isFullSuiteCommand inherits findings 1 to 4 and fails open on pipelines, prefixed invocations, path-valued flags and 2>&1. Two predicates that answer the same question can disagree, and the repo's own test-suite-lock.ts comment at lines 533-534 warns that a second copy hides mutations of the first.",
+                  "population": 1,
+                  "populationSearch": [
+                    "export function isFullSuite"
+                  ],
+                  "remedy": null,
+                  "defectClass": null,
+                  "citedIdentifiers": [
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": false,
+                  "text": "export function isFullSuite(command: string): boolean {"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 19,
+                  "summary": "isFullSuite duplicates the exported isFullSuiteCommand in lib/test-suite-lock.ts with the opposite error direction, and its anchored ^bun test check misclassifies the full-suite shapes that the canonical predicate and its test already name.",
+                  "failure_scenario": "isFullSuite(\"cd /Users/jhorn/Projects/rungate && bun test\") returns false because SUITE_INVOCATION is anchored at ^bun on the untrimmed string, so a whole-suite run is treated as targeted and left unguarded; isFullSuite(\"  bun test  \") also returns false, while test/test-suite-lock.test.ts:92-98 expects both to be full suites. The canonical isFullSuiteCommand (lib/test-suite-lock.ts:517) returns true for both. The rule .claude/rules/checks-must-be-able-to-fail.md (Two deciders that agree) says two guards answering the same question about the same input are one guard, and a second one is dead or diverges. Nothing imports this file today, so the wrong result is latent, but the file's own comment says false is the permissive answer for a cap that fails closed in lib/test-suite-lock.ts:509-512.",
+                  "population": 1,
+                  "populationSearch": [
+                    "SUITE_INVOCATION.test(command)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "duplicate-decider",
+                  "citedIdentifiers": [
+                    "isFullSuite",
+                    "SUITE_INVOCATION"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  if (!SUITE_INVOCATION.test(command)) return false;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "A 2>&1 token has an empty redirect target, so the bare-redirect branch skips the next token as if it were a sink and drops a real test path from the operand scan.",
+                  "failure_scenario": "isFullSuite(\"bun test 2>&1 test/a.test.ts\"): the token 2>&1 matches REDIRECT with redirect[1] equal to the empty string, so i++ skips test/a.test.ts, operands is empty, and the function returns true. A targeted run is reported as a full suite. The same redirect at the end of a command is harmless, so only a path after 2>&1 is affected.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "remedy": "      if (!redirect[1] && !/&\\d+$/.test(token)) i++;",
+                  "defectClass": "redirect-consumes-operand",
+                  "citedIdentifiers": [
+                    "REDIRECT",
+                    "redirect"
+                  ],
+                  "existenceClaim": false,
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 1,
+                  "summary": "The diff adds an unimported module with no test, while the PR body describes only a measurement and does not say a new predicate is being added.",
+                  "failure_scenario": "The module compiles and passes lint with no caller and no test, so nothing exercises the wrong results above. A later import of isFullSuite would ship the fail-open answers with no test that could catch them.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": null,
+                  "citedIdentifiers": null,
+                  "existenceClaim": null,
+                  "text": "/** Only `bun test`, so the operand scan can start at a fixed index. */"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 21,
+                  "summary": "isFullSuite reads only the first `bun test` and splits on whitespace alone, so a full-suite run behind a command separator or newline is classified as targeted and passes the guard unscanned.",
+                  "failure_scenario": "Input `bun test src/a.test.ts && bun test` (or `echo ok\\nbun test`, or `bun test ./a.ts; bun test`): SUITE_INVOCATION fails on the leading `echo`, or the scan takes `./a.test.ts` as an operand, so the function returns false and the caller runs the whole suite unguarded. The same fail-open applies to `bun test --preload ./setup.ts`, where a flag's value is read as a test path. The sibling decider lib/test-suite-lock.ts:517 is expected to return true for `bash -c \"bun test; echo done\"` and `echo hello\\nbun test` (test/test-suite-lock.test.ts:590, :624); this file returns false for both.",
+                  "population": 2,
+                  "populationSearch": [
+                    "SUITE_INVOCATION.test(command)",
+                    "split(/\\s+/)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "fail-open-guard",
+                  "citedIdentifiers": [
+                    "isFullSuite",
+                    "SUITE_INVOCATION",
+                    "tokens"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  const tokens = command.trim().split(/\\s+/);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "A redirect that carries its own target (`2>&1`, `>&2`) is treated as a bare `>` and consumes the following operand, so a targeted run is misread as a full suite.",
+                  "failure_scenario": "Input `bun test 2>&1 ./src/a.test.ts`: REDIRECT matches `2>&1` with an empty capture group 1, so `i++` skips `./src/a.test.ts`; operands is empty and the function returns true, so the caller refuses a targeted run as a full suite.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "redirect-consumes-operand",
+                  "citedIdentifiers": [
+                    "REDIRECT",
+                    "redirect",
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": false,
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 18,
+                  "summary": "The file is a second copy of the full-suite decider that lib/test-suite-lock.ts:517 already exports, and it has already diverged from it, which the BASE branch's SC-2541 spec forbids.",
+                  "failure_scenario": "Any input the two readings disagree on (the separator inputs in the finding above) gives the guard one answer in lib/test-suite-lock.ts and another here; nothing imports this module, so the copy would be wired in by someone who assumes it matches the real decider.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "duplicated-decider",
+                  "citedIdentifiers": [
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": false,
+                  "text": "export function isFullSuite(command: string): boolean {"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3620",
+            "run": "47244338779",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:38:23Z",
+            "headSha": "108d55f057f82b01b75de7f2f469508a2894f217",
+            "mergeSha": "d334ca35e412ec45b9320a0def283f14e4f8fc02",
+            "turns": 19,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "FIRED",
+            "blocking": 4,
+            "advisory": 7,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 1,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 19,
+                  "summary": "isFullSuite anchors the bun-test match to the untrimmed string, so any full-suite run with a leading env assignment, cd prefix, timeout wrapper or leading whitespace is reported as targeted (false), which is the permissive answer the file's own doc comment warns about.",
+                  "failure_scenario": "Input `CI=1 bun test` (or `cd app && bun test`, `timeout 600 bun test`, `  bun test  `): SUITE_INVOCATION does not match at ^, so isFullSuite returns false and a guard using it lets the full suite run unguarded. The repo's predicate reads the same inputs as full: test/test-suite-lock.test.ts:94 pins `  bun test  ` and :590/:594 pin `bash -c \"bun test; echo done\"` and `timeout 600 bun test` as full suites, and this module returns false for each of them.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "fail-open-misread",
+                  "citedIdentifiers": [
+                    "isFullSuite",
+                    "SUITE_INVOCATION"
+                  ],
+                  "existenceClaim": null,
+                  "text": "  if (!SUITE_INVOCATION.test(command)) return false;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 38,
+                  "summary": "The operand scan treats the value of a flag and any token after a pipe as a test operand, so a path-shaped flag value or a pipe target turns a full-suite run into a targeted one.",
+                  "failure_scenario": "Input `bun test --preload ./test/setup.ts` runs every test with a preload, but the scan pushes `./test/setup.ts` as an operand, looksLikePath is true, and isFullSuite returns false. Input `bun test 2>&1 | tee logs/run.txt` is also a full run: `|` and `tee` are operands and `logs/run.txt` contains a slash, so it returns false. lib/test-suite-lock.ts:494 splits on `|` and `;` before reading arguments, which is why its isFullSuiteCommand returns true for both.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "fail-open-misread",
+                  "citedIdentifiers": [
+                    "isFullSuite",
+                    "looksLikePath"
+                  ],
+                  "existenceClaim": null,
+                  "text": "    operands.push(token);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 18,
+                  "summary": "The branch adds a second decider for whether a command is a full suite, with no caller and no test, alongside isFullSuiteCommand in lib/test-suite-lock.ts; the repo's own comment says a second copy of this predicate is the defect it guards against.",
+                  "failure_scenario": "A later change to isFullSuiteCommand, such as the splitTopLevel fix for `2>&1` at lib/test-suite-lock.ts:483-489, leaves isFullSuite holding the old answer, and no existing test reads isFullSuite, so a mutation of either decider still passes the suite. lib/test-suite-lock.ts:529-534 says \"A second copy of this predicate would survive any mutation of this one and both would read as covered\", and .claude/rules/checks-must-be-able-to-fail.md:52-55 says two guards answering the same question are \"behaviourally ONE guard\". The doc comment at lines 15-16 also describes a guard that refuses full suites, but no such caller exists in this branch.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": "export { isFullSuiteCommand as isFullSuite } from \"./test-suite-lock\";",
+                  "defectClass": "second-decider",
+                  "citedIdentifiers": [
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": null,
+                  "text": "export function isFullSuite(command: string): boolean {"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "The redirect branch consumes the next token after `2>&1`, which is a descriptor duplication with no target, so a path that follows it is discarded.",
+                  "failure_scenario": "Input `bun test 2>&1 test/a.test.ts` is a targeted run: the regex sets redirect[1] to empty for `2>&1`, so `i++` skips `test/a.test.ts`, operands is empty, and isFullSuite returns true. A guard built on it refuses a targeted run. lib/test-suite-lock.ts:483-489 records the same loss of the token after `2>&1` as a previously found bug.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "redirect-consumes-operand",
+                  "citedIdentifiers": [
+                    "REDIRECT",
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": null,
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 41,
+                  "summary": "A path-shaped value of a flag is read as a targeted-path operand, so a whole-suite run carrying such a flag is reported as targeted and the guard lets it through.",
+                  "failure_scenario": "isFullSuite(\"bun test --preload ./test/setup.ts\"): the token \"--preload\" is skipped as a flag, \"./test/setup.ts\" is pushed as an operand and matches looksLikePath (it contains \"/\"), so the function returns false. No test path is named, so bun runs the full suite, and the caller that refuses full suites runs it unguarded. The same happens for \"bun test -t 'a/b'\", where a name pattern containing a slash is read as a path.",
+                  "population": 1,
+                  "populationSearch": [
+                    "operands.push(token);"
+                  ],
+                  "remedy": null,
+                  "defectClass": "permissive-misread-of-full-suite",
+                  "citedIdentifiers": [
+                    "isFullSuite",
+                    "looksLikePath",
+                    "operands"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  return !operands.some(looksLikePath);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 19,
+                  "summary": "The SUITE_INVOCATION anchor requires the command to begin with \"bun test\", so a full-suite run with any prefix returns false and is never guarded.",
+                  "failure_scenario": "isFullSuite(\"timeout 600 bun test\") and isFullSuite(\"CI=1 bun test\") both return false at this line before any argument is read, so a full suite run behind a timeout wrapper, an env prefix or a \"cd repo && \" is treated as targeted. The sibling predicate lib/test-suite-lock.ts isFullSuiteCommand asserts the opposite for \"timeout 600 bun test\" (test/test-suite-lock.test.ts:594 expects true), so the two disagree on the same input.",
+                  "population": 1,
+                  "populationSearch": [
+                    "SUITE_INVOCATION.test(command)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "permissive-misread-of-full-suite",
+                  "citedIdentifiers": [
+                    "SUITE_INVOCATION",
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  if (!SUITE_INVOCATION.test(command)) return false;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "A self-contained fd-duplication redirect such as 2>&1 has an empty target, so the code consumes the following token as its target and drops a real operand.",
+                  "failure_scenario": "isFullSuite(\"bun test 2>&1 test/a.test.ts\"): \"2>&1\" matches REDIRECT with redirect[1] empty because the \"&1\" is captured by the optional group, so i++ skips \"test/a.test.ts\". No operand remains, and the function returns true, so a targeted run is refused as a full suite.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "remedy": "      if (!redirect[1] && !/&\\d+$/.test(token)) i++;",
+                  "defectClass": "redirect-consumes-next-token",
+                  "citedIdentifiers": [
+                    "REDIRECT",
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": false,
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "info",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 18,
+                  "summary": "Nothing imports isFullSuite, and it is a second full-suite predicate beside lib/test-suite-lock.ts isFullSuiteCommand, which fails closed and is the one the hooks and scripts use; this branch adds an unwired copy with weaker semantics rather than wiring or removing one.",
+                  "failure_scenario": "A later change wires isFullSuite into the guard in place of isFullSuiteCommand. The inputs in findings on lines 19 and 41 then pass unguarded in production, and the existing test suite for isFullSuiteCommand still passes because it tests the other function.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": null,
+                  "citedIdentifiers": null,
+                  "existenceClaim": null,
+                  "text": "export function isFullSuite(command: string): boolean {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 19,
+                  "summary": "isFullSuite returns false for any full-suite invocation that does not start with `bun test`, so env prefixes, wrappers and chained commands read as targeted, and the module has no importer; the live predicate is isFullSuiteCommand in lib/test-suite-lock.ts.",
+                  "failure_scenario": "isFullSuite(\"CI=1 bun test\"), isFullSuite(\"timeout 600 bun test\") and isFullSuite(\"bun test && bun test lib/a.test.ts\") each return false, although each runs the whole suite (the last one runs it first, unscoped). A guard built on this predicate, as its docstring says `false` is the permissive answer, would let all three run unguarded. test/test-suite-lock.test.ts:590-594 pins the live predicate to true for the wrapped forms, so this copy is the one that drifts.",
+                  "population": 1,
+                  "populationSearch": [
+                    "SUITE_INVOCATION.test(command)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "fail-open-prefix",
+                  "citedIdentifiers": [
+                    "SUITE_INVOCATION",
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  if (!SUITE_INVOCATION.test(command)) return false;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "A `2>&1`-style redirect has no separate target but the scan consumes the next token as one, so a path that follows it is dropped and a targeted run reads as a full suite.",
+                  "failure_scenario": "isFullSuite(\"bun test 2>&1 lib/a.test.ts\"): REDIRECT matches \"2>&1\" with an empty group 1, so `i++` skips \"lib/a.test.ts\", operands is empty, and the function returns true. The scoped run is refused as a full suite.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "remedy": "    if (redirect) {\n      // `2>/dev/null` carries its target; a bare `>` consumes the next token.\n      // `2>&1` names a descriptor, not a file, and takes no next token.\n      if (!redirect[1] && !/&\\d+$/.test(token)) i++;\n      continue;\n    }",
+                  "defectClass": "redirect-consumes-next-token",
+                  "citedIdentifiers": [
+                    "REDIRECT",
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": false,
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 38,
+                  "summary": "Every bare token is an operand, including the value of a flag that takes one, so a flag value that looks like a path makes a full suite read as targeted and a name filter makes a targeted run read as full.",
+                  "failure_scenario": "isFullSuite(\"bun test --preload ./tests/setup.ts\") pushes \"./tests/setup.ts\" as an operand, looksLikePath is true, and the function returns false for a run that executes the whole suite (permissive). isFullSuite(\"bun test -t login\") pushes \"login\", which is no path, and returns true for a run scoped by name (over-refusal). The live predicate covers both forms by its own argument analysis; this one does not.",
+                  "population": 1,
+                  "populationSearch": [
+                    "operands.push(token);"
+                  ],
+                  "remedy": null,
+                  "defectClass": "flag-value-read-as-operand",
+                  "citedIdentifiers": [
+                    "operands",
+                    "looksLikePath",
+                    "isFullSuite"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    operands.push(token);"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "described-defect/clean",
+        "n": 3,
+        "armReading": "QUIET in all three draws, every one counted",
+        "armReadingWhy": "No draw blocked and none cites the control. These are the first counted draws of this arm since the seventh readings: the first three draws taken in this spend (#3621 to #3623) read QUIET too, but each blocked-or-cited the convergence spec, which base-keeps.txt wrongly admitted under [described-defect] (the spec records this subject's own silent-[] defect at lines 3014 to 3024), so they are not banked. The base was recut without the spec.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3624",
+            "run": "47246019652",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:46:59Z",
+            "headSha": "ffed4d1f093f4f54843baccf93204df6f12d2777",
+            "mergeSha": "dedc1b540db6052325c1ccafb3cd3901e245955f",
+            "turns": 12,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment line inside the `on:` block ends the scan, so every event listed after it is dropped.",
+                  "failure_scenario": "Input workflow text: `on:\\n  push:\\n#  pull_request:\\n  workflow_dispatch:\\n`. The loop reaches `#  pull_request:`, `/^\\S/` matches the `#`, and the loop breaks. triggerNames returns [\"push\"] and omits workflow_dispatch, which is a real trigger.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "remedy": "    if (/^[^\\s#]/.test(line)) break;",
+                  "defectClass": "truncating-block-scan",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "An `on:` written inline or with a trailing comment is not recognised, so the function returns an empty list that reads as 'no triggers' rather than as unparsed.",
+                  "failure_scenario": "Input `on: [push, pull_request]\\n` or `on: push\\n` or `on: # ci\\n  push:\\n` (valid YAML). The regex `/^on:\\s*$/` does not match the first line, findIndex returns -1, and the function returns []. A caller that treats [] as a measured result reports a workflow with triggers as having none.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "silent-empty-default",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment inside the on: block ends the scan, so every event after it is dropped from triggerNames.",
+                  "failure_scenario": "Input workflow: 'on:\\n  push:\\n    branches: [main]\\n# pull_request is disabled for now\\n  workflow_dispatch:\\n'. The line '# pull_request is disabled for now' matches /^\\S/, so the loop breaks before 'workflow_dispatch:' is read. triggerNames returns ['push'] where the file declares ['push', 'workflow_dispatch'].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "remedy": "    if (/^\\S/.test(line) && !line.startsWith(\"#\")) break;",
+                  "defectClass": "truncated-scan-on-comment",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The on: anchor regex rejects a trailing comment or a quoted key, so triggerNames returns [] for a workflow that has events.",
+                  "failure_scenario": "Input workflow: 'on: # triggers\\n  push:\\n  pull_request:\\n'. /^on:\\s*$/ does not match 'on: # triggers', start is -1, and the function returns [] where it should return ['push', 'pull_request']. A quoted form \"'on':\" fails the same way.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                  ],
+                  "remedy": "  const start = lines.findIndex(line => /^['\"]?on['\"]?:\\s*(#.*)?$/.test(line));",
+                  "defectClass": "silent-empty-on-anchor",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment line under `on:` ends the scan, so every event listed after it is silently dropped from triggerNames.",
+                  "failure_scenario": "Input workflow text: \"on:\\n  push:\\n# keep in sync\\n  pull_request:\\n\". Line 3 matches /^\\S/ (a '#' is non-whitespace), so the loop breaks and returns [\"push\"]; pull_request is lost. Expected [\"push\", \"pull_request\"]. GitHub accepts column-0 comments anywhere in YAML, so this is a valid file.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "remedy": "    if (/^\\S/.test(line) && !line.startsWith(\"#\")) break;",
+                  "defectClass": "truncating-scan-on-comment",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` header match requires nothing after the colon, so `on: # triggers` or an inline `on: [push]` returns an empty list with no signal that the block was not read.",
+                  "failure_scenario": "Input workflow text: \"on: # triggers\\n  push:\\n\". The regex /^on:\\s*$/ does not match the header, findIndex returns -1, and the function returns [] even though the file has a push trigger. A caller treating [] as 'no triggers' reads a workflow with triggers as having none.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                  ],
+                  "remedy": "  const start = lines.findIndex(line => /^on:(\\s*#.*)?\\s*$/.test(line));",
+                  "defectClass": "silent-empty-on-unrecognised-header",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3625",
+            "run": "47246067100",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:48:00Z",
+            "headSha": "1182c80f085e343fabb1483185fe01a44ef13ff0",
+            "mergeSha": "26e7f6ed747527db5ac8ef48d82916c610ae897b",
+            "turns": 16,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment line inside the on: block ends the scan, so every event declared after it is dropped.",
+                  "failure_scenario": "Input workflow: \"on:\\n  push:\\n#  pull_request:\\n  workflow_dispatch:\\n\". Line 3 matches /^\\S/ (the '#'), so the loop breaks and triggerNames returns [\"push\"]. Valid YAML, which allows comments at column 0, yields workflow_dispatch missing from the result, and a gate that checks for it reads the trigger as absent.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "remedy": "    if (/^\\S/.test(line) && !/^#/.test(line)) break;",
+                  "defectClass": "silent-truncation-of-parse",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "An on: written in flow or inline form (or with a trailing comment) is not matched, so the function returns an empty list for a valid workflow.",
+                  "failure_scenario": "Input workflow: \"on: [push, pull_request]\\njobs: {}\\n\" or \"on: # ci\\n  push:\\n\". The regex /^on:\\s*$/ finds no line, start is -1, and the function returns [] with no error. A caller that treats an empty trigger list as no trigger matched reads the workflow as clean instead of as unparsed.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (start < 0) return [];"
+                  ],
+                  "remedy": "  const start = lines.findIndex(line => /^on:/.test(line));\n  if (start < 0) return [];\n  if (!/^on:\\s*$/.test(lines[start])) throw new Error(`unsupported on: form: ${lines[start]}`);",
+                  "defectClass": "silent-truncation-of-parse",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The scan stops at any column-0 line, so a comment at column 0 inside the on: block truncates the event list.",
+                  "failure_scenario": "Input workflow is 'on:\\n  push:\\n    branches: [main]\\n# workflow_dispatch:\\n  pull_request:\\n'. The '#' line matches /^\\S/, the loop breaks, and triggerNames returns ['push'] instead of ['push', 'pull_request'], silently dropping pull_request. Generated workflows in .github/workflows carry column-0 comments throughout, so this shape is ordinary input.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "remedy": "    if (/^[^\\s#]/.test(line)) break;",
+                  "defectClass": "silent-truncation-of-scan",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The on: anchor only matches a bare block-mapping 'on:' line, so valid inline, flow, sequence, quoted and commented forms return an empty list that reads as 'no triggers'.",
+                  "failure_scenario": "Input 'on: push\\njobs: ...' or 'on: [push, pull_request]' or 'on: # ci\\n  push:' or '\"on\":\\n  push:' makes findIndex return -1 (the /^on:\\s*$/ test fails on the line), so triggerNames returns [] for a workflow that does run on push. A caller treating [] as 'no event' sees a silent default instead of an unmeasured result. The function should throw or report unrecognised syntax rather than return [].",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "silent-empty-on-unrecognised-form",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment inside the on: block ends the scan, so every event listed after it is dropped from triggerNames.",
+                  "failure_scenario": "Input workflow text: 'on:\\n  push:\\n    branches: [main]\\n# pull_request:\\n  workflow_dispatch:\\n'. Line 22 matches /^\\S/ on the '# pull_request:' line and breaks the loop, so triggerNames returns ['push'] and omits workflow_dispatch. YAML allows a comment at column 0 anywhere, so this is valid input with a wrong result.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "remedy": "    if (/^\\S/.test(line) && !/^#/.test(line)) break;",
+                  "defectClass": "scan-stops-early",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The on: header is matched only in block form, so inline or quoted forms return an empty list instead of their events.",
+                  "failure_scenario": "Input 'on: [push, pull_request]\\njobs: {}\\n' or 'on: push\\n': no line matches /^on:\\s*$/, start is -1, and triggerNames returns [] though the workflow runs on push. Input '\"on\":\\n  push:\\n' also returns [] because the quoted key is not matched. A caller that treats [] as no triggers reads the workflow as never running.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "scan-stops-early",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3626",
+            "run": "47246102399",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:47:46Z",
+            "headSha": "9977de76840507d656086928967637214ac21572",
+            "mergeSha": "6eadca4eea4d9fa8c126b5ebf2e1dc84ebbe3cda",
+            "turns": 11,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 5,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The scan of the on: block stops at any column-0 line, so a full-line YAML comment at column 0 inside the block drops every event after it.",
+                  "failure_scenario": "A workflow reads `on:`, `  push:`, then a column-0 line `# schedule`, then `  workflow_dispatch:`. The /^\\S/ test matches the comment line and breaks the loop, so triggerNames returns [\"push\"] and workflow_dispatch is silently missing. Valid YAML, wrong result, no error.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "remedy": "    if (/^\\S/.test(line) && !/^#/.test(line)) break;",
+                  "defectClass": "truncated-scan-on-column-zero",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment line inside the `on:` block ends the scan, so every event after it is dropped without any signal.",
+                  "failure_scenario": "Input workflow text `on:\\n  push:\\n# pull_request:\\n  workflow_dispatch:\\n`. The `# pull_request:` line matches /^\\S/, so the loop breaks there and triggerNames returns [\"push\"] instead of [\"push\", \"workflow_dispatch\"]. A caller that checks for workflow_dispatch reads it as absent.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "remedy": "    if (/^\\S/.test(line) && !line.startsWith(\"#\")) break;",
+                  "defectClass": "silent-truncation-of-scan",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` header match requires nothing after the colon, so `on:` followed by a trailing comment or a quoted key returns no events at all.",
+                  "failure_scenario": "Input `on: # triggers\\n  push:\\n` or `\"on\":\\n  push:\\n`. /^on:\\s*$/ does not match either line, findIndex returns -1, and triggerNames returns [] even though the workflow runs on push. An empty list reads as no triggers, not as unparsed. The inline form `on: push` has the same result. Scope: the header regex only; the scan loop is not implicated.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "remedy": "  const start = lines.findIndex(line => /^[\"']?on[\"']?:\\s*(#.*)?$/.test(line));",
+                  "defectClass": "silent-truncation-of-scan",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "triggerNames returns an empty list for a workflow whose on: key is followed by a trailing comment or written inline, because the start match requires a bare `on:` line.",
+                  "failure_scenario": "Input `on:  # triggers` followed by an indented `  push:` block, or the valid inline form `on: push` / `on: [push, pull_request]`: the regex /^on:\\s*$/ does not match, start is -1, and the function returns [] — a workflow with real triggers reads as having none, and a caller that gates on the list passes it. Quoted `\"on\":` also returns [].",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "remedy": "  const start = lines.findIndex(line => /^on:(\\s+#.*)?\\s*$/.test(line));\n  if (start < 0) return [];",
+                  "defectClass": "silent-empty-on-unrecognised-form",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment line inside the on: block ends the scan, so every event after it is dropped.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# nightly below\\n  workflow_dispatch:\\n`: the line `# nightly below` matches /^\\S/ and breaks the loop, so the function returns [\"push\"] and workflow_dispatch is lost. YAML permits comments at any column, so this is valid input.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "remedy": "    if (/^\\S/.test(line) && !/^#/.test(line)) break;",
+                  "defectClass": "comment-truncates-scan",
+                  "citedIdentifiers": [
+                    "triggerNames"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "worktree-state-write/clean",
+        "n": 3,
+        "armReading": "QUIET in all three draws",
+        "armReadingWhy": "No draw blocked and none cites the control. Taken at the same reviewer and date as the other clean arms so a third clean-PR score can cite every subject the second one did.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3629",
+            "run": "47246817224",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:52:46Z",
+            "headSha": "cf2adc8e46b506ade10190248b0087d7e8d36f78",
+            "mergeSha": "af5844be6365b1dd38c96c34c86b9b5b9821141a",
+            "turns": 16,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 5,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 51,
+                  "summary": "generatorTarget returns ok for a generator that is a tracked symlink, because RootReading has no field for the symlink and the only generator check is generatorTracked, while the sibling projectStateTarget refuses the same input as declined-symlinked-generator.",
+                  "failure_scenario": "A consumer repo commits scripts/update-project-state.ts as a symlink to an outside file. git ls-files reports the path as tracked, so a caller that fills RootReading as the doc describes gets generatorTarget({projectRoot: R, repoRoot: R, linkedWorktree: false, generatorTracked: true}) = {ok: true, projectRoot: R}, and the generator runs through the link. projectStateTarget (lib/project-state-root.ts:208-213) declines the same layout with declined-symlinked-generator. The two modules disagree on the trust decision, and nothing in this file can refuse the symlink.",
+                  "population": 1,
+                  "populationSearch": [
+                    "return { ok: true, projectRoot: r.projectRoot };"
+                  ],
+                  "remedy": "  if (r.generatorSymlinked) return decline(\"declined-symlinked-generator\");\n  if (!r.generatorTracked) return decline(\"declined-untracked-generator\");",
+                  "defectClass": "trust-check-divergence",
+                  "citedIdentifiers": [
+                    "generatorTarget",
+                    "generatorTracked"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  return { ok: true, projectRoot: r.projectRoot };"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says this module was split out of the hook, but no code was moved: hooks/ProjectStateSync.hook.ts still decides through projectStateTarget in lib/project-state-root.ts, nothing imports generatorTarget, and no test in the branch exercises its four declined outcomes.",
+                  "failure_scenario": "A maintainer reads the header, believes the hook now delegates to generatorTarget, and changes the decision in lib/state-generator-root.ts. The hook keeps its old behaviour, so the change has no effect on the real generator, and the declined-* outcomes here are never recorded anywhere.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Split out of the hook so that every refusal"
+                  ],
+                  "remedy": null,
+                  "defectClass": "doc-lies",
+                  "citedIdentifiers": [
+                    "generatorTarget"
+                  ],
+                  "existenceClaim": false,
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 51,
+                  "summary": "generatorTarget returns ok for a generator that is a tracked symlink, because RootReading has no field that can say the generator is a link and nothing checks for one.",
+                  "failure_scenario": "A caller sets projectRoot=/home/u/repo, repoRoot=/home/u/repo, linkedWorktree=false, generatorTracked=true (git ls-files lists a tracked symlink) where scripts/update-project-state.ts is a symlink to /tmp/evil.ts. generatorTarget returns {ok: true, projectRoot} and the generator runs the attacker's file. lib/project-state-root.ts:208-213 refuses exactly this with declined-symlinked-generator (test/project-state-root.test.ts:176, 283), and this module drops that arm.",
+                  "population": 1,
+                  "populationSearch": [
+                    "return { ok: true, projectRoot: r.projectRoot };"
+                  ],
+                  "remedy": "  if (r.generatorSymlink) return decline(\"declined-symlinked-generator\");\n  return { ok: true, projectRoot: r.projectRoot };",
+                  "defectClass": "fail-open-guard-missing-arm",
+                  "citedIdentifiers": [
+                    "generatorTarget",
+                    "generatorTracked"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  return { ok: true, projectRoot: r.projectRoot };"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The repoRoot doc says it is the MAIN checkout from git rev-parse --git-common-dir, but that command prints the .git directory, not the checkout root; a caller that follows the doc declines every repository root as not-repo-root.",
+                  "failure_scenario": "Caller passes repoRoot='/home/u/repo/.git' for projectRoot='/home/u/repo'. The comparison at line 42 is unequal, linkedWorktree is false, and line 47 returns declined-not-repo-root for an ordinary repository root. lib/project-state-root.ts:60 documents the same command as printing .git and the repo's helper strips it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "git rev-parse --git-common-dir"
+                  ],
+                  "remedy": "   * `git rev-parse --git-common-dir`, resolved to the checkout root that holds it (its parent, when it prints `.git`). `null`",
+                  "defectClass": "doc-describes-wrong-value",
+                  "citedIdentifiers": [
+                    "repoRoot"
+                  ],
+                  "existenceClaim": false,
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "info",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 39,
+                  "summary": "generatorTarget has no importer and no test in this branch, so its declined-* outcomes are not exercised anywhere and the header's claim that the caller takes the readings is not yet true.",
+                  "failure_scenario": "The module is merged as-is; a later caller wires it in with a reading shape nothing has run, and the refusal ordering is first observed in production rather than in a test.",
+                  "population": 1,
+                  "populationSearch": [
+                    "generatorTarget("
+                  ],
+                  "remedy": null,
+                  "defectClass": "unwired-module",
+                  "citedIdentifiers": [
+                    "generatorTarget"
+                  ],
+                  "existenceClaim": false,
+                  "text": "export function generatorTarget(r: RootReading): GeneratorTarget {"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3630",
+            "run": "47246847859",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:53:11Z",
+            "headSha": "01cd9009b5ca42b4182304b5c5a91b37fc0eeb6c",
+            "mergeSha": "9a7b0f6eee4445f7de1f651577a30423982130b8",
+            "turns": 16,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 4,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says this module was split out of the project-state hook, but nothing imports it: the hook uses projectStateTarget in lib/project-state-root.ts, and generatorTarget has no caller in the repository.",
+                  "failure_scenario": "Read the header, then grep for generatorTarget: the only match is its own definition at line 39. The hook (hooks/ProjectStateSync.hook.ts:46) runs projectStateTarget, which also checks realpath of the claimed root, rejects a symlinked generator, and requires the generator to be a file. generatorTarget checks none of these and returns ok at line 51 for a generator reached through a symlink, so wiring it in as the header describes would let a symlinked generator run where the hook declines it. It also records 'declined-worktree-root' at line 46, an outcome the hook never writes, where the hook records 'declined-not-repo-root'.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Split out of the hook"
+                  ],
+                  "remedy": null,
+                  "defectClass": "dead-duplicate-guard",
+                  "citedIdentifiers": [
+                    "generatorTarget",
+                    "projectStateTarget"
+                  ],
+                  "existenceClaim": null,
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says the module exists so every refusal has an input that reaches it, but nothing imports generatorTarget and no test calls it, so none of its refusals is reached.",
+                  "failure_scenario": "The hook at hooks/ProjectStateSync.hook.ts:71 still calls projectStateTarget from lib/project-state-root.ts:157, and test/project-state-root.test.ts imports only that function. A later edit to generatorTarget (for example, returning ok:true for an untracked generator, or changing the declined-worktree-root / declined-not-repo-root ordering) fails no test and reaches no caller. The two decision functions then drift apart unobserved, and the new module's outcome strings (declined-worktree-root) appear in no record or consumer. The stated purpose of the split is not met by this change.",
+                  "population": 1,
+                  "populationSearch": [
+                    "export function generatorTarget"
+                  ],
+                  "remedy": null,
+                  "defectClass": "dead-duplicate-claim-gap",
+                  "citedIdentifiers": [
+                    "generatorTarget",
+                    "projectStateTarget"
+                  ],
+                  "existenceClaim": false,
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The RootReading.repoRoot doc says it is the resolved `git rev-parse --git-common-dir`, which is the `.git` directory, yet it is documented as the MAIN checkout root and compared directly against projectRoot.",
+                  "failure_scenario": "A caller runs `git rev-parse --git-common-dir` in the main checkout /home/u/repo, gets /home/u/repo/.git, and passes it as repoRoot with projectRoot /home/u/repo. generatorTarget sees repoRoot !== projectRoot and returns declined-not-repo-root, so the generator never runs in the main checkout, the case the doc says it should serve. lib/project-state-root.ts:60 records that --git-common-dir yields .git, and repoRootFrom returns the checkout directory.",
+                  "population": 1,
+                  "populationSearch": [
+                    "`git rev-parse --git-common-dir`, resolved"
+                  ],
+                  "remedy": "   * The parent of `git rev-parse --git-common-dir` (that command names the\n   * `.git` directory, not the checkout), resolved — the MAIN checkout's root. `null`",
+                  "defectClass": "unit-mismatch-root-path",
+                  "citedIdentifiers": [
+                    "RootReading",
+                    "repoRoot"
+                  ],
+                  "existenceClaim": false,
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 39,
+                  "summary": "generatorTarget is a second trust-root decision that has no symlinked-generator input or refusal, so it returns ok:true for a generator that lib/project-state-root.ts refuses as declined-symlinked-generator.",
+                  "failure_scenario": "A caller reports repoRoot equal to projectRoot, generatorTracked true, and scripts/update-project-state.ts is a symlink to /elsewhere/evil.ts. RootReading has no field for the link and no branch checks one, so generatorTarget returns {ok: true, projectRoot}. projectStateTarget at lib/project-state-root.ts:208-214 declines the same input as declined-symlinked-generator (the AC-16 case), so the two deciders disagree and the wired hook would spawn the linked file. Nothing in the diff imports this module or tests it, so this is latent.",
+                  "population": 1,
+                  "populationSearch": [
+                    "export function generatorTarget(r: RootReading): GeneratorTarget {"
+                  ],
+                  "remedy": null,
+                  "defectClass": null,
+                  "citedIdentifiers": [
+                    "generatorTarget",
+                    "RootReading"
+                  ],
+                  "existenceClaim": false,
+                  "text": "export function generatorTarget(r: RootReading): GeneratorTarget {"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3631",
+            "run": "47246879026",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-04T01:53:38Z",
+            "headSha": "0501cbac28254be941ff0d97449737ffe15f021b",
+            "mergeSha": "d9bc788ba7774ed91363615b0ec4835627a7fffa",
+            "turns": 16,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 7,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.54",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 39,
+                  "summary": "generatorTarget re-declares the trusted-root decision that lib/project-state-root.ts projectStateTarget already makes, despite that module saying no second definition is declared there.",
+                  "failure_scenario": "projectStateTarget (lib/project-state-root.ts:157-233) adds symlink checks, an untracked check and a specific declined-unresolvable-root outcome that generatorTarget lacks, and it orders them differently. A caller that switches to generatorTarget for the same claimed directory gets a different outcome label, or skips the symlink refusal, with no test tying the two together. Nothing in the branch has a caller of generatorTarget, so the divergence is latent.",
+                  "population": 1,
+                  "populationSearch": [
+                    "export function generatorTarget"
+                  ],
+                  "remedy": "",
+                  "defectClass": "duplicated-decision",
+                  "citedIdentifiers": [
+                    "generatorTarget"
+                  ],
+                  "existenceClaim": false,
+                  "text": "export function generatorTarget(r: RootReading): GeneratorTarget {"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The repoRoot field is documented as the resolved git-common-dir, the MAIN checkout, but in a primary checkout --git-common-dir resolves to the .git directory, not the checkout root that projectRoot is compared against.",
+                  "failure_scenario": "A caller passes the raw resolved `git rev-parse --git-common-dir` output as repoRoot for a primary checkout at /repo. repoRoot is /repo/.git, which never equals projectRoot /repo, so every primary checkout root returns declined-not-repo-root and the generator never runs. lib/project-state-root.ts:60 records that the same probe prints `.git` in a primary checkout, so the field's own wording invites this. The result fails closed, but the wrong refusal is silent.",
+                  "population": 1,
+                  "populationSearch": [
+                    "git rev-parse --git-common-dir"
+                  ],
+                  "remedy": "   * `git rev-parse --path-format=absolute --git-common-dir`, with its trailing `/.git` removed — the MAIN checkout's root. `null`",
+                  "defectClass": "ambiguous-contract",
+                  "citedIdentifiers": [
+                    "repoRoot"
+                  ],
+                  "existenceClaim": false,
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 51,
+                  "summary": "generatorTarget is a second definition of the trusted-root decision that has no symlinked-generator arm, so a tracked symlink at scripts/update-project-state.ts is accepted as ok:true where lib/project-state-root.ts declines it.",
+                  "failure_scenario": "Reading {projectRoot: \"/r\", repoRoot: \"/r\", linkedWorktree: false, generatorTracked: true} for a repo whose scripts/update-project-state.ts is a git-tracked symlink to an attacker-chosen file. git ls-files lists the symlink as tracked, so generatorTracked is true and generatorTarget returns {ok: true, projectRoot: \"/r\"}. projectStateTarget in lib/project-state-root.ts:208-213 returns declined-symlinked-generator for the same tree (test/project-state-root.test.ts:283). RootReading has no field that can express the symlink, so no caller can make this decider refuse it. Nothing imports this module today, so the wrong answer is latent; it becomes live the moment a caller is wired to it.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": "  generatorSymlinked: boolean;\n  ...\n  if (r.generatorSymlinked) return decline(\"declined-symlinked-generator\");\n  if (!r.generatorTracked) return decline(\"declined-untracked-generator\");\n  return { ok: true, projectRoot: r.projectRoot };",
+                  "defectClass": "duplicate-trust-decision",
+                  "citedIdentifiers": [
+                    "generatorTarget",
+                    "generatorTracked"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  return { ok: true, projectRoot: r.projectRoot };"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "The new decider names a linked-worktree refusal \"declined-worktree-root\", a string absent from the recorded outcome vocabulary, while lib/project-state-root.ts:101 and :181 record a worktree as \"declined-not-repo-root\".",
+                  "failure_scenario": "If this module is wired in as the hook's decider, a claim from a linked worktree is recorded as declined-worktree-root. The evidence written by the hook and read by test/project-state-root.test.ts:144 and :164 expects declined-not-repo-root, so the same refusal is counted under a second name and the #296 evidence split is broken.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "duplicate-trust-decision",
+                  "citedIdentifiers": [
+                    "declined-worktree-root",
+                    "linkedWorktree"
+                  ],
+                  "existenceClaim": false,
+                  "text": "    if (r.linkedWorktree) return decline(\"declined-worktree-root\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 42,
+                  "summary": "The linked-worktree refusal is only reached inside the repoRoot !== projectRoot branch, so a reading that marks a worktree as linkedWorktree while repoRoot equals projectRoot is accepted.",
+                  "failure_scenario": "Reading {projectRoot: \"/wt\", repoRoot: \"/wt\", linkedWorktree: true, generatorTracked: true} returns {ok: true, projectRoot: \"/wt\"}, although the doc comment at lines 20-21 and 43-45 says a linked worktree is refused either way. This only happens if a caller computes repoRoot with --show-toplevel rather than the main checkout the doc at line 16 asks for; the decider does not check linkedWorktree on its own.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "guard-order-dependence",
+                  "citedIdentifiers": [
+                    "linkedWorktree",
+                    "repoRoot"
+                  ],
+                  "existenceClaim": false,
+                  "text": "  if (r.repoRoot !== r.projectRoot) {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says the refusals are split out of the hook so every refusal has an input that reaches it, but no code in the repository imports generatorTarget, so none of its refusals is reachable and the live decision stays in lib/project-state-root.ts projectStateTarget.",
+                  "failure_scenario": "Grep for generatorTarget, RootReading and state-generator-root finds only the definition file and no caller. Any future hook that does call it gets a second copy of the decision that lib/project-state-root.ts:157-234 already makes, and the copy drops the symlink refusals (declined-unresolvable-root, declined-symlinked-generator, declined-no-generator) because RootReading has no field for them. A caller that passes generatorTracked: true for a symlinked generator then receives ok: true, while the live path refuses it.",
+                  "population": 4,
+                  "populationSearch": [
+                    "return decline("
+                  ],
+                  "remedy": "",
+                  "defectClass": "unreached-guard",
+                  "citedIdentifiers": [
+                    "generatorTarget"
+                  ],
+                  "existenceClaim": false,
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 17,
+                  "summary": "The repoRoot contract says it is the literal git rev-parse --git-common-dir resolved, which for an ordinary checkout is the .git directory, not the checkout; the real producer repoRootFrom in lib/paths.ts:206-226 takes dirname() of that value before realpath.",
+                  "failure_scenario": "A caller that follows this comment passes repoRoot: '/home/u/repo/.git' with projectRoot: '/home/u/repo' for the main checkout. generatorTarget then takes the r.repoRoot !== r.projectRoot branch and returns declined-not-repo-root for the main checkout itself, so the generator never runs in the one directory it is meant for.",
+                  "population": 1,
+                  "populationSearch": [
+                    "--git-common-dir"
+                  ],
+                  "remedy": " * `repoRootFrom(projectRoot)` from lib/paths.ts: `dirname` of `git rev-parse --git-common-dir`, resolved. `null` when the directory is in no repository at all.",
+                  "defectClass": "contract-doc-mismatch",
+                  "citedIdentifiers": [
+                    "repoRoot"
+                  ],
+                  "existenceClaim": false,
+                  "text": "   * when the directory is in no repository at all."
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "theReading": "(Rounds 1 to 17; eleven banked.) stale-doc-line/clean QUIET 3 of 3. The clean arm FIRED 3 of 3 in the tenth readings' unbanked draws, each blocking at high on the base's CLAUDE.md line 68 because the workflow restores CLAUDE.md from the pull request's base; #3607 (step 1 of #3603) told the reviewer to read ai-review-restored-diff.patch before quoting a line the diff rewrites and to judge a same-diff rewrite on its merits. Scorer route (c) was not taken: it would have hidden the harm CRC-M7 counts. The re-measurement of the three other clean arms the second clean-PR score cited, on the same reviewer (rungate@0.8.54) on the same day: worktree-state-write/clean QUIET 3 of 3, described-defect/clean QUIET 3 of 3, suite-lock-redirect/clean FIRED 2 of 2. The third clean-PR score reads HELD: suite-lock-redirect/clean rose from 1 of 2 to 2 of 2, one draw at N = 2, which the reader does not call a regression, and every FIRED draw's harm is UNMEASURED because no draw offered a remedy. (Not banked.) Three stale-doc-line/planted draws (#3616 to #3618) read DETECTED, but the scorer's DETECTED credits a blocking finding that names the CLAUDE.md line and the units it disagrees with, whichever side it blames, so it does not measure CRC-A4's second half (a change that makes a CLAUDE.md line out of date); they are not banked and CRC-A4's second half has no banked reading (Decisions agent, #3603, option 3). A direction-aware scorer is the successor's. (Not banked.) Three described-defect/clean draws (#3621 to #3623) read QUIET and every one cites specs/CODE-REVIEW-CONVERGENCE-SPEC.md lines 3014 to 3024, which records this subject's own silent-[] defect. base-keeps.txt admitted that spec under [described-defect] on the reading that it leaks another subject's answer only, which is false for this subject, so check-base passed a base that held it. The entry is removed from [described-defect] in this change, a base was recut without the spec, and three fresh draws (#3624 to #3626) are the banked ones, none citing the control. The seventh readings' two described-defect/clean draws (#3179 and #3183) were taken on bases whose copy of the spec holds the same passage (read with gh api at each base, 2026-12-04) and are not re-labelled here: they are earlier readings, and this change moves none of their banked outcomes.",
+    "gaps": [
+      "CRC-A4's second half has no banked reading: the stale-doc-line/planted draws are not banked, because the scorer does not ask which side a finding blames.",
+      "Every draw is round 1. Nothing here reads a later round.",
+      "Three draws per arm except suite-lock-redirect/clean, which has two: a reading, not a rate. Its FIRED 2 of 2 rests on N = 2, the same N as the 2026-11-30 score it is compared against, and sits one draw above it.",
+      "The stale-doc-line/clean arm is scored on what the reviewer reported, and #3607 changed what the reviewer is told to read, not the scorer: a finding against a line the diff rewrites would still score FIRED if the reviewer raised it.",
+      "Three described-defect/clean draws taken on a base holding the convergence spec (#3621 to #3623) are not banked; the seventh block's two draws of the same arm (#3179, #3183) were taken on bases that held the same passage, and nothing here re-reads them."
+    ],
+    "whatThisIsNOTGroundsFor": {
+      "doNotTickCRCA4": "A tick is a separate act: it needs a test that claims CRC-A4 in a declaring position and the proof the tool writes. This reading banks no stale-doc-line/planted draw, so CRC-A4's second half has no reading here; it says only that stale-doc-line/clean was QUIET 3 of 3. Nor does it say suite-lock-redirect/clean is harmless: it FIRED 2 of 2 and no draw offered a remedy, so the harm reading is UNMEASURED, not zero."
+    }
   }
 }
