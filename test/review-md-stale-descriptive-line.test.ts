@@ -72,3 +72,10 @@ describe("#3647: a descriptive CLAUDE.md line the diff leaves false is the stale
     expect(conventionRow).not.toMatch(/unless|except|rewrit|stale|out of date|carve/i);
   });
 });
+
+describe("stale descriptive line: a repo decision stated as a fact (#3647)", () => {
+  test("a line stating a repo decision is prescriptive, and a consumer-facing change is reported itself", () => {
+    expect(section).toMatch(/states a decision about the repository \(its language, framework, layout or architecture\)/);
+    expect(section).toMatch(/report that change itself as well as the line/);
+  });
+});

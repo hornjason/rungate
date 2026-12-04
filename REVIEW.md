@@ -100,6 +100,13 @@ A line that is both, or that records where code must live or how a gate, a
 workflow, security or CI behaves, is prescriptive however it is worded, as
 above. Hold the code to it, as the convention row says.
 
+So is a line that states a decision about the repository (its language,
+framework, layout or architecture) however plainly it reads as a fact: code
+that departs from it is the code breaking the line, and the finding is on the
+code, as the convention row says. If the change also alters a default or value
+that other code or consumers depend on, report that change itself as well as
+the line; "the line is out of date" is never the only finding then.
+
 ## On a bug fix, say what the cause was
 
 A pull request that says it fixes a bug is the one case where *the symptom is
