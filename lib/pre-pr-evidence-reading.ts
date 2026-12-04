@@ -351,9 +351,11 @@ export const RUN_PROOF_STREAK = 20;
  * (ADR-046, "CI does not annotate yet"), so no proof can be recorded. The
  * release that moves the pin sets this to the merge time of the pull request
  * that did — a stated fact about CI, never a number chosen from a reading.
- * Now set: #3589 moved the pin to 0.8.54 and merged at this instant.
+ * Now null again: the release PR for 0.8.55 (#3672) moves the pin, and its merge time
+ * cannot be written into the commit release.yml tags. The first pull request after
+ * it merges sets this to that merge time and moves 0.8.55 into RELEASE_REACHED_CI.
  */
-export const RUN_PROOF_WINDOW_START: string | null = "2026-12-03T21:38:15Z";
+export const RUN_PROOF_WINDOW_START: string | null = null;
 
 /** Why nothing can be recorded while the check is not in CI, or `null` once it is. */
 export function windowStartRefusal(start: string | null): string | null {
