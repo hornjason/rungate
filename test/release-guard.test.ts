@@ -30,7 +30,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { BUN_VERSION_FILE, declaredBunVersion, isPinnedBunVersion } from "../lib/bun-version";
 import { loadRungateConfig } from "../lib/config-loader";
 import {
@@ -576,6 +576,8 @@ function fakeRoot(version: unknown): string {
  * workflows alone, and HEAD on a final branch holding the candidate's tree with
  * only the version rewritten. `--main-ref main` points the guard at it.
  */
+const WORKFLOW_REL = ".github/workflows/ci.yml";
+
 function soakedRoot(version: string, merges: number): string {
   const dir = mkdtempSync(join(tmpdir(), "rungate-relsoak-"));
   scratch.push(dir);
@@ -585,9 +587,12 @@ function soakedRoot(version: string, merges: number): string {
   };
   const tree = (v: string, extra = "") => {
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "rungate", version: v }));
-    mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
-    writeFileSync(join(dir, ".github", "workflows", "ci.yml"), `uses: rungate@${v}\n`);
-    if (extra) writeFileSync(join(dir, extra), "x\n");
+    const put = (rel: string, body: string) => {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    };
+    put(WORKFLOW_REL, `uses: rungate@${v}\n`);
+    if (extra) put(extra, "x\n");
     git("add", "-A");
   };
   git("init", "-q", "-b", "main");
