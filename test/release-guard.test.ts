@@ -30,7 +30,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { BUN_VERSION_FILE, declaredBunVersion, isPinnedBunVersion } from "../lib/bun-version";
 import { loadRungateConfig } from "../lib/config-loader";
 import {
@@ -570,6 +570,45 @@ function fakeRoot(version: unknown): string {
   return dir;
 }
 
+/**
+ * A git repository the soak check can read (ADR-036 row 4, #3593): a candidate
+ * `v<version>-rc.1` on main, `merges` commits after it that leave the
+ * workflows alone, and HEAD on a final branch holding the candidate's tree with
+ * only the version rewritten. `--main-ref main` points the guard at it.
+ */
+const WORKFLOW_REL = ".github/workflows/ci.yml";
+
+function soakedRoot(version: string, merges: number): string {
+  const dir = mkdtempSync(join(tmpdir(), "rungate-relsoak-"));
+  scratch.push(dir);
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf-8" });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  };
+  const tree = (v: string, extra = "") => {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "rungate", version: v }));
+    const put = (rel: string, body: string) => {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    };
+    put(WORKFLOW_REL, `uses: rungate@${v}\n`);
+    if (extra) put(extra, "x\n");
+    git("add", "-A");
+  };
+  git("init", "-q", "-b", "main");
+  tree(`${version}-rc.1`);
+  git("commit", "-q", "-m", "candidate");
+  git("tag", `v${version}-rc.1`);
+  for (let i = 0; i < merges; i++) {
+    tree(`${version}-rc.1`, `m${i}.txt`);
+    git("commit", "-q", "-m", `merge ${i}`);
+  }
+  git("checkout", "-q", "-b", "final", `v${version}-rc.1`);
+  tree(version);
+  git("commit", "-q", "-m", "final");
+  return dir;
+}
+
 /** A file:// registry stub, so no case below touches the network. */
 function fakeRegistry(packument: unknown | null): string {
   const dir = mkdtempSync(join(tmpdir(), "rungate-relreg-"));
@@ -676,17 +715,65 @@ describe("#364 SC-831: every refusal travels through one exit code", () => {
   }, 180_000);
 
   test("allows a real release in both phases", () => {
-    const root = fakeRoot("0.3.0");
+    const root = soakedRoot("0.3.0", 3);
     const before = fakeRegistry({ versions: { "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } });
     const after = fakeRegistry({ versions: { "0.2.1": {}, "0.3.0": {} }, "dist-tags": { latest: "0.3.0" } });
 
-    const pre = run(SCRIPT, ["--phase", "preflight", "--root", root, "--registry", before]);
+    const pre = run(SCRIPT, ["--phase", "preflight", "--root", root, "--main-ref", "main", "--registry", before]);
     expect(pre.code, pre.out).toBe(0);
     expect(pre.out).toContain("preflight OK");
 
     const post = run(SCRIPT, ["--phase", "postflight", "--root", root, "--registry", after]);
     expect(post.code, post.out).toBe(0);
     expect(post.out).toContain("postflight OK");
+  }, 180_000);
+
+  test("ADR-036 row 4: a final with too few soaking merges refuses on the refusal exit, and the mutant does not", () => {
+    const args = [
+      "--phase", "preflight",
+      "--root", soakedRoot("0.3.0", 2),
+      "--main-ref", "main",
+      "--registry", fakeRegistry({ versions: { "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } }),
+    ];
+    const real = run(SCRIPT, args);
+    expect(real.code, real.out).toBe(1);
+    expect(real.out).toContain("soaked 2 of 3");
+    // the same root with the third merge is the positive control above; the
+    // mutant reaching "preflight OK" proves the refusal travelled through REFUSE_EXIT
+    const mutant = run(mutantScript(), args);
+    expect(mutant.code, mutant.out).toBe(0);
+    expect(mutant.out).toContain("soaked 2 of 3");
+  }, 180_000);
+
+  test("ADR-036 row 4: a final whose tree is not the candidate's refuses", () => {
+    const root = soakedRoot("0.3.0", 3);
+    writeFileSync(join(root, "slipped-in.txt"), "x\n");
+    spawnSync("git", ["-C", root, "add", "-A"]);
+    spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "extra"]);
+    const real = run(SCRIPT, [
+      "--phase", "preflight", "--root", root, "--main-ref", "main",
+      "--registry", fakeRegistry({ versions: { "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } }),
+    ]);
+    expect(real.code, real.out).toBe(1);
+    expect(real.out).toContain("slipped-in.txt");
+  }, 180_000);
+
+  test("ADR-036 row 4: a final read from a root git cannot read refuses, not passes", () => {
+    const real = run(SCRIPT, [
+      "--phase", "preflight", "--root", fakeRoot("0.3.0"),
+      "--registry", fakeRegistry({ versions: { "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } }),
+    ]);
+    expect(real.code, real.out).toBe(1);
+    expect(real.out).toContain("could not read the git history");
+  }, 180_000);
+
+  test("ADR-036 row 4: a candidate is not asked for a soak", () => {
+    const real = run(SCRIPT, [
+      "--phase", "preflight", "--root", fakeRoot("0.3.0-rc.1"),
+      "--registry", fakeRegistry({ versions: { "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } }),
+    ]);
+    expect(real.code, real.out).toBe(0);
+    expect(real.out).toContain("preflight OK");
   }, 180_000);
 
   test("an unreachable registry refuses rather than reporting a clean reading", () => {
@@ -1622,7 +1709,7 @@ const REQUIRED_REHEARSAL_STEPS: RegExp[] = [
 ];
 
 /** The release.yml steps that exist only to publish; the rehearsal leaves them out. */
-const PUBLISH_ONLY_STEP = /^      - (name: (Upgrade npm|Preflight|Record|Publish|Postflight|Contents|Rollback|Refuse)\b|run: bun scripts\/typecheck\.ts$)/;
+const PUBLISH_ONLY_STEP = /^      - (name: (Upgrade npm|Preflight|Record|Drill|Publish|Postflight|Contents|Rollback|Refuse)\b|run: bun scripts\/typecheck\.ts$)/;
 
 /** What is wrong with step 4b's text in RELEASING.md. Empty means nothing. */
 export function step4bViolations(step: string): string[] {

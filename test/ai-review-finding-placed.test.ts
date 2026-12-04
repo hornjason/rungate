@@ -170,6 +170,6 @@ describe("findings that were never posted are placed on the first changed file (
     expect(notice).not.toBeNull();
     expect(notice).not.toContain("is not posted: this annotation is the only place it survives the job");
     expect(notice).toContain("goes on the first file it changes");
-    expect(notice).toContain("the next round refuses while a finding thread has no reply from a person");
+    expect(notice).toContain("the ai-review-answered status stays red while a finding thread has no reply from a person");
   });
 });

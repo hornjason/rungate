@@ -279,13 +279,50 @@ jobs:
           PL="$(npm view rungate dist-tags.latest --prefer-online 2>/dev/null || true)"
           echo "previous_latest=${PL}" >> "$GITHUB_OUTPUT"
 
+      # CRC-M15 (#3646): the drill. A marker file bound to ONE version
+      # (.claude/rungate/release-drill.json, absent on main) makes this run publish
+      # under the `drill` dist-tag and never `latest`, with a tarball that differs
+      # from the record taken above, so the Contents step reads STALE and the
+      # `rollback` job runs against the live registry once, with no exposure for
+      # `npm install rungate`. No marker, or a marker for another version, is a real
+      # release: `dist_tag=latest`, nothing altered. scripts/release-drill.ts decides
+      # and refuses an unreadable marker or any tag but `drill`.
+      - name: Drill — is this run the rollback drill
+        id: drill
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          OUT="$(bun scripts/release-drill.ts --marker .claude/rungate/release-drill.json --version "$VERSION")"
+          printf '%s\n' "$OUT" >> "$GITHUB_OUTPUT"
+          # The Publish step reads DRILL_RUN from the job env, not from an Actions
+          # expression inside its script (test/release-guard.test.ts, #472). Never
+          # write that expression's delimiters in a comment here: GitHub parses a
+          # run block's text for them, comments included, and refuses the file.
+          printf 'DRILL_RUN=%s\n' "$(printf '%s\n' "$OUT" | sed -n 's/^drill=//p')" >> "$GITHUB_ENV"
+
+      # Only on a drill, and AFTER the record: appending to README.md (npm always
+      # packs it) makes the published bytes differ from what was recorded.
+      - name: Drill — make the published tarball differ from the record
+        if: ${{ steps.drill.outputs.drill == 'true' }}
+        run: |
+          printf '\n<!-- release drill %s: this tarball deliberately differs from its record -->\n' "$GITHUB_RUN_ID" >> README.md
+
       - name: Publish
         id: publish
         run: |
           set -euo pipefail
           # ADR-036 (#3592): a prerelease publishes to `next`, a final to `latest`. The guard
           # decides (lib/release-preflight.ts distTagFor); npm 11 refuses a prerelease with no --tag.
-          DIST_TAG="$(bun scripts/release-guard.ts --phase dist-tag)"
+          # Only the drill overrides it, and then the tag is `drill`, never `latest`. A value
+          # that is neither `true` nor `false` (the drill step did not run) is refused.
+          if [ "$DRILL_RUN" = "true" ]; then
+            DIST_TAG=drill
+          elif [ "$DRILL_RUN" = "false" ]; then
+            DIST_TAG="$(bun scripts/release-guard.ts --phase dist-tag)"
+          else
+            echo "::error::the drill step did not decide (DRILL_RUN='${DRILL_RUN:-}'), so nothing was published" >&2
+            exit 1
+          fi
           npm publish --access public --tag "$DIST_TAG" 2>&1 | tee "$RUNNER_TEMP/publish.log"
 
       # The half that cannot be satisfied by doing nothing.

@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3584-rg-w334",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "test/ai-review-finding-answered.test.ts",
+        "test/ai-review-population-declared.test.ts"
+      ],
+      "issue": 3584
+    }
+  ]
+}

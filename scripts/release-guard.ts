@@ -2,7 +2,9 @@
  * The release pipeline's two gates, as one refusing script (#364).
  *
  * Usage:
- *   bun scripts/release-guard.ts --phase preflight [--tag v0.2.3]
+ *   bun scripts/release-guard.ts --phase preflight [--tag v0.2.3] [--main-ref origin/main]
+ *                                                    # a final also refuses unless HEAD is a soaked
+ *                                                    # candidate's tree (ADR-036, lib/release-soak.ts)
  *   bun scripts/release-guard.ts --phase postflight
  *   bun scripts/release-guard.ts --phase dist-tag   # prints next or latest; no registry read;
  *                                                    # the workflow's Publish step uses it for --tag
@@ -41,6 +43,7 @@
  * merits.
  */
 
+import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
 import { join } from "path";
 import {
@@ -55,6 +58,7 @@ import {
   registryState,
   type PublishReceipt,
 } from "../lib/release-preflight";
+import { soakRefusal, type Git } from "../lib/release-soak";
 
 /** The one exit code every established refusal travels through. */
 export const REFUSE_EXIT = 1;
@@ -127,6 +131,25 @@ async function main(): Promise<void> {
     const tag = (arg("tag") ?? "").replace(/^refs\/tags\//, "") || null;
     const no = preflightRefusal(treeVersion!, tag, state!);
     if (no) refuse(no);
+
+    // ADR-036 row 4 (#3593): a final is a soaked candidate's tree. Git, not the
+    // registry, answers it; a history that cannot be read is a refusal, not a
+    // pass. A prerelease is the candidate and is not asked.
+    const git: Git = (args, okCodes = [0]) => {
+      const r = spawnSync("git", ["-C", root, ...args], { maxBuffer: 256 * 1024 * 1024 });
+      if (r.error || r.status === null || !okCodes.includes(r.status)) {
+        throw new Error(`git ${args.join(" ")} failed: ${r.error?.message ?? r.stderr?.toString().trim()}`);
+      }
+      return r.stdout;
+    };
+    const mainRef = arg("main-ref") ?? "origin/main";
+    let soak: string | null;
+    try {
+      soak = soakRefusal(git, treeVersion!, "HEAD", mainRef);
+    } catch (e) {
+      refuse(`could not read the git history to check the soak: ${(e as Error).message}`);
+    }
+    if (soak!) refuse(soak!);
     console.log(
       `preflight OK: ${PKG}@${treeVersion!} is not on the registry ` +
         `(${state!.versions.length} published, latest ${state!.latest ?? "none"})`,
