@@ -85,7 +85,7 @@ function runFallow(): FallowOutcome {
 // Read by `scanRoutesAndPages` in lib/route-scan.ts (#2974); rendered below.
 
 /** A value as one markdown table cell: no row break, no column break, no control character. */
-const cell = (v: string) => v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\|/g, "\\|");
+const cell = (v: string) => v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 
 // ── Directory structure ──────────────────────────────────────
 

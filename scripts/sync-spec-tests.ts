@@ -235,7 +235,7 @@ function generateTest(claims: Claim[]): string {
   if (shipClaims.length > 0) {
     lines.push(`describe("auto-spec: ship.js claims from HARNESS-SKILL-CHAIN.md", () => {`);
     for (const claim of shipClaims) {
-      const testName = `${claim.id}: ${claim.claim}`.replace(/"/g, '\\"');
+      const testName = `${claim.id}: ${claim.claim}`.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
       lines.push(`  // Spec line ${claim.spec_line}: ${claim.context}`);
       if (claim.assertion_type === "port") {
         lines.push(`  test("${testName}", () => {`);
@@ -255,7 +255,7 @@ function generateTest(claims: Claim[]): string {
   if (proveClaims.length > 0) {
     lines.push(`describe("auto-spec: prove.js claims from HARNESS-SKILL-CHAIN.md", () => {`);
     for (const claim of proveClaims) {
-      const testName = `${claim.id}: ${claim.claim}`.replace(/"/g, '\\"');
+      const testName = `${claim.id}: ${claim.claim}`.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
       lines.push(`  // Spec line ${claim.spec_line}: ${claim.context}`);
       if (claim.assertion_type === "port") {
         lines.push(`  test("${testName}", () => {`);
