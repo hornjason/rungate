@@ -4353,6 +4353,33 @@ export const AI_REVIEW_LEDGER_UNCHANGED_FIELD = "unchanged";
 export const aiReviewUnchangedTitle = (round: string): string => `diff unchanged since round ${round}: not reviewed again`;
 
 /**
+ * A prompt that is empty when the diff is unchanged (#3585), so the action
+ * skips itself with no model call: the same mechanism the reviewer runs use,
+ * for a prompt that is written in the workflow and not by a step. The text is
+ * the argument of `format()`, because it carries `${{ }}` expressions of its
+ * own and an expression cannot be nested in a string literal: each becomes a
+ * `{n}` argument, and every other `{`, `}` and `'` is doubled the way
+ * `format()` and a string literal read them. `unchanged` is the whole
+ * `${{ steps.<decide>.outputs.unchanged }}` expression; what comes back is the
+ * prompt's lines, for the caller to indent.
+ */
+export function aiReviewGatedPrompt(text: string, unchanged: string): string[] {
+  const exprs: string[] = [];
+  const marked = text.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_m, e: string) => {
+    exprs.push(e);
+    return `\u0000${exprs.length - 1}\u0000`;
+  });
+  const body = marked
+    .replaceAll("'", "''")
+    .replaceAll("{", "{{")
+    .replaceAll("}", "}}")
+    .replace(/\u0000(\d+)\u0000/g, "{$1}");
+  const gate = unchanged.replace(/^\$\{\{\s*/, "").replace(/\s*\}\}$/, "");
+  const args = exprs.map(e => `, ${e}`).join("");
+  return `\${{ ${gate} != 'yes' && format('${body}'${args}) || '' }}`.split("\n");
+}
+
+/**
  * The script of the step above. It always exits 0: a digest it cannot read,
  * a ledger it cannot read, a prior round it cannot place or a conclusion it
  * cannot read each leave `unchanged=no`, and the round runs as it does today.
@@ -4367,7 +4394,7 @@ export function buildUnchangedScript(): string {
   const template = String.raw`set -uo pipefail
 
 emit() { printf '%s=%s\n' "$1" "$2" >> "@{GITHUB_OUTPUT}"; }
-decided=no; of_round=""; conclusion=""; digest=""; skipped=0
+decided=no; of_round=""; conclusion=""; digest=""; skipped=""
 finish() {
   emit @UNCHANGED@ "@{decided}"; emit @OF@ "@{of_round}"; emit @CONCLUSION@ "@{conclusion}"
   emit @DIGEST@ "@{digest}"; emit @SKIPPED@ "@{skipped}"
@@ -4395,7 +4422,8 @@ while [ "@{page}" -le @MAXPAGES@ ]; do
   if [ "@{count}" -lt 100 ]; then complete=yes; break; fi
   page=$((page + 1))
 done
-if [ "@{complete}" != yes ] || [ -z "@{selected}" ]; then finish ""; fi
+if [ "@{complete}" != yes ]; then finish ""; fi
+if [ -z "@{selected}" ]; then skipped=0; finish ""; fi
 
 if ! fenced=$(printf '%s' "@{selected}" | jq -r --arg m '@MARKER@' --arg f '` + "```json" + String.raw`' '
     (.body // "") as $b | ($b | split($m)) as $mp
@@ -4414,18 +4442,25 @@ if ! reading=$(printf '%s' "@{fenced}" | jq -r --arg d "@{digest}" '
     | ([ $r[] | (.@UNCHANGEDFIELD@ | if type == "array" then length else 0 end) ] | add // 0) as $skipped
     | ([ $r[] | select((.round | type) == "number") ] | sort_by(.round) | last // null) as $last
     | [ ($skipped | floor | tostring),
-        (if $last == null then "" else ($last.round | floor | tostring) end),
-        (if $last != null and ($last.@DIGESTFIELD@ | type) == "string" and $last.@DIGESTFIELD@ == $d and ($last.verdict | type) == "string" and ($last.run | type) == "string" then $last.run else "" end)
+        (if $last == null then "-" else ($last.round | floor | tostring) end),
+        (if $last != null and $last.verdict == "@BLOCK@" then "yes" else "no" end),
+        (if $last != null and ($last.@DIGESTFIELD@ | type) == "string" and $last.@DIGESTFIELD@ == $d and ($last.verdict | type) == "string" and ($last.run | type) == "string" and $last.run != "" then $last.run else "-" end)
       ] | join(" ")' 2>/dev/null); then
   finish "the ledger's rounds could not be read, so this round runs in full."
 fi
-skipped="@{reading%% *}"; rest="@{reading#* }"; last_round="@{rest%% *}"; last_run="@{rest#* }"
-case "@{skipped}" in ""|*[!0-9]*) skipped=0; finish "the ledger's count of repeated pushes could not be read, so this round runs in full." ;; esac
+read -r skipped last_round blocking last_run <<< "@{reading}"
+if [ "@{last_round}" = - ]; then last_round=""; fi
+if [ "@{last_run}" = - ]; then last_run=""; fi
+case "@{skipped}" in ""|*[!0-9]*) skipped=""; finish "the ledger's count of repeated pushes could not be read, so this round runs in full." ;; esac
 
 if [ "@{@EVENTACTION@:-}" != synchronize ] || [ -z "@{last_run}" ]; then finish ""; fi
 case "@{last_run}@{last_round}" in *[!0-9]*|"") finish "the earlier round could not be placed, so this round runs in full." ;; esac
 if ! prior=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/actions/runs/@{last_run}" | jq -r '.conclusion // ""'); then finish "round @{last_round}'s conclusion could not be read, so this round runs in full."; fi
 case "@{prior}" in success|failure) ;; *) finish "round @{last_round} has no readable conclusion (@{prior:-none}), so this round runs in full." ;; esac
+# A red is repeated only when the round itself blocked. A run that went red for a
+# reason that is not a finding (a failed API call after the ledger was written)
+# says nothing about the diff, and the diff is reviewed.
+if [ "@{prior}" = failure ] && [ "@{blocking}" != yes ]; then finish "round @{last_round} failed without a blocking verdict, so this round runs in full."; fi
 
 # Recorded BEFORE it is decided, on the round it repeats, as the id of THIS run:
 # the round counter subtracts these runs, and a list of ids is not counted twice
@@ -4463,6 +4498,7 @@ finish ""
     .replaceAll("@MARKER@", AI_REVIEW_LEDGER_MARKER)
     .replaceAll("@LOGIN@", AI_REVIEW_LEDGER_BOT_LOGIN)
     .replaceAll("@MAXPAGES@", String(AI_REVIEW_LEDGER_MAX_PAGES))
+    .replaceAll("@BLOCK@", AI_REVIEW_BLOCK_VERDICT)
     .replaceAll("@UNCHANGEDFIELD@", AI_REVIEW_LEDGER_UNCHANGED_FIELD)
     .replaceAll("@DIGESTFIELD@", AI_REVIEW_LEDGER_DIGEST_FIELD)
     .replaceAll("@EVENTACTION@", AI_REVIEW_EVENT_ACTION_VAR)
@@ -5568,6 +5604,12 @@ set -uo pipefail
 
 ${AI_REVIEW_ANNOTATION_ESCAPE}
 
+# #3585: no review ran on this push, so there is nothing for the verifiers to read.
+if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
+  echo "AI review evidence: the diff is unchanged since the last round, so no evidence is written and no verifier runs"
+  exit 0
+fi
+
 if [ -z "\${RUNNER_TEMP:-}" ] || [ -z "\${GITHUB_OUTPUT:-}" ]; then
   ${unmeasured("RUNNER_TEMP or GITHUB_OUTPUT is unset, so no evidence directory was made")}
   exit 0
@@ -6370,7 +6412,11 @@ round="\${total}"
 # #3585: a push whose diff was unchanged since the last round ran no review, and
 # is no round. The decide step before this one read how many such runs the
 # ledger holds; the Actions count above still includes them. Never below 1.
-repeated="\${${AI_REVIEW_UNCHANGED_SKIPPED_VAR}:-0}"
+repeated="\${${AI_REVIEW_UNCHANGED_SKIPPED_VAR}:-}"
+if [ -z "\${repeated}" ]; then
+  echo "::warning title=${AI_REVIEW_ROUNDS_TITLE}::UNMEASURED - the ledger's count of pushes that were not reviewed again could not be read, so this round number counts every run of this workflow and may be higher than the number of reviews (#3585)."
+  repeated=0
+fi
 case "\${repeated}" in ''|*[!0-9]*) repeated=0 ;; esac
 if [ "\${repeated}" -lt "\${round}" ]; then
   round=$((round - repeated))
@@ -8881,7 +8927,7 @@ if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
     echo "::notice title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
     exit 0
   fi
-  echo "::error title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round did not pass, and this check repeats it: change the diff, or answer what round \${unchanged_round} raised.")" >&2
+  echo "::error title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
   exit ${AI_REVIEW_REQUIRED_EXIT}
 fi
 
@@ -14396,6 +14442,7 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_FINDINGS_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.path }}`,
     // #2970's built-on commit, the one decider for which commit the base is.
     `    ${AI_REVIEW_BUILT_ON_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`,
+    ...unchangedFlag,
     `  run: |`,
     ...runBody(buildVerifierEvidenceScript()),
   ];
@@ -14418,7 +14465,7 @@ export function buildReviewRunStep(
     `    github_token: \${{ secrets.GITHUB_TOKEN }}`,
     `    claude_args: ${verifierClaudeArgs(vertex, k, depth)}`,
     `    prompt: |`,
-    ...buildVerifierPrompt(k).trimEnd().split("\n").map(l => (l ? `      ${l}` : "")),
+    ...aiReviewGatedPrompt(buildVerifierPrompt(k).trimEnd(), unchangedOut(AI_REVIEW_UNCHANGED_OUTPUT)).map(l => (l ? `      ${l}` : "")),
   ];
 
   // BEFORE the baseline, and that order is the whole of #836. The reviewing

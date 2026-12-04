@@ -41,6 +41,7 @@ import {
   buildRoundsScript,
   buildThreadsScript,
   buildUnchangedScript,
+  buildVerifierPrompt,
 } from "../lib/scaffold/ai-review-step.ts";
 import { commitFixture, configureFixtureIdentity, initFixtureRepo } from "./helpers/git-fixture.ts";
 
@@ -254,6 +255,7 @@ describe("UD: the decide step", () => {
         ["no conclusion readable", () => { ledger(rig.dir, [entry(d0)]); rmSync(join(rig.dir, "conclusion.txt"), { force: true }); }, {}],
         ["conclusion cancelled", () => { ledger(rig.dir, [entry(d0)]); writeFileSync(join(rig.dir, "conclusion.txt"), "cancelled"); }, {}],
         ["round recorded no verdict", () => { ledger(rig.dir, [entry(d0, { verdict: null })]); writeFileSync(join(rig.dir, "conclusion.txt"), "failure"); }, {}],
+        ["red for a reason that is not a finding: the round's own verdict was PASS", () => { ledger(rig.dir, [entry(d0, { verdict: "PASS" })]); writeFileSync(join(rig.dir, "conclusion.txt"), "failure"); }, {}],
         ["round recorded no digest", () => { ledger(rig.dir, [entry(null)]); writeFileSync(join(rig.dir, "conclusion.txt"), "failure"); }, {}],
         ["ledger absent", () => { rmSync(join(rig.dir, "comments.json"), { force: true }); writeFileSync(join(rig.dir, "comments.json"), "[]"); }, {}],
         ["comments unreadable", () => { rmSync(join(rig.dir, "comments.json"), { force: true }); }, {}],
@@ -267,6 +269,20 @@ describe("UD: the decide step", () => {
         expect({ name, code: r.code, unchanged: r.outputs.unchanged }).toEqual({ name, code: 0, unchanged: "no" });
         expect({ name, patched: existsSync(join(rig.dir, "patch.json")) }).toEqual({ name, patched: false });
       }
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  test("UD-5: a count that could not be read is empty and a ledger that is absent is zero", () => {
+    const rig = makeRig();
+    try {
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      rmSync(join(rig.dir, "comments.json"), { force: true });
+      expect(run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1)).outputs.skipped).toBe("");
+      writeFileSync(join(rig.dir, "comments.json"), "[]");
+      expect(run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1)).outputs.skipped).toBe("0");
+      expect(run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1, { AI_REVIEW_BUILT_ON: "" })).outputs.skipped).toBe("");
     } finally {
       rmSync(join(rig.dir, "patch.json"), { force: true });
     }
@@ -316,7 +332,12 @@ describe("UD: what the rest of the job does with the answer", () => {
       // More repeated pushes than runs is a reading that cannot be right: the count stands.
       expect(at("5")).toBe("5");
       expect(at("junk")).toBe("5");
-      expect(readFileSync(join(rig.dir, "round.txt"), "utf8")).toContain("review_round=5");
+      // An unread count is said so, and the Actions count stands.
+      const unread = run(buildRoundsScript(), rig, { ...roundsEnv(""), PATH: `${bin5}:${process.env.PATH}` });
+      expect(unread.outputs.round).toBe("5");
+      expect(unread.stdout).toContain("could not be read");
+      expect(run(buildRoundsScript(), rig, { ...roundsEnv("2"), PATH: `${bin5}:${process.env.PATH}` }).stdout).not.toContain("could not be read");
+      expect(readFileSync(join(rig.dir, "round.txt"), "utf8")).toContain("review_round=3");
     } finally {
       rmSync(join(rig.dir, "patch.json"), { force: true });
     }
@@ -387,6 +408,7 @@ describe("UD: what the rest of the job does with the answer", () => {
       const red = run(buildReviewRunScript("0.0.0"), rig, { ...base, AI_REVIEW_UNCHANGED_CONCLUSION: "failure" });
       expect(red.code).toBe(AI_REVIEW_REQUIRED_EXIT);
       expect(red.stderr).toContain(`::error title=${title}::`);
+      expect(red.stderr).toContain("until the diff changes");
       // Without the answer the report step does what it did: a pull request with no payload is not green here.
       const not = run(buildReviewRunScript("0.0.0"), rig, { ...base, AI_REVIEW_UNCHANGED: "no", AI_REVIEW_UNCHANGED_CONCLUSION: "success" });
       expect(not.stdout + not.stderr).not.toContain("diff unchanged");
@@ -404,11 +426,26 @@ describe("UD: what the rest of the job does with the answer", () => {
     const reads = (id: string, name: string) => steps[at(id)]?.env?.[name];
     const out = (o: string) => `\${{ steps.${AI_REVIEW_UNCHANGED_STEP_ID}.outputs.${o} }}`;
     expect(reads(AI_REVIEW_ROUNDS_STEP_ID, "AI_REVIEW_UNCHANGED_SKIPPED")).toBe(out("skipped"));
-    for (const id of ["ai-review-prompt", "ai-review-retry-decide", "ai-review-merge", "ai-review-threads", "ai-review-persist", "ai-review-run"]) {
+    for (const id of ["ai-review-prompt", "ai-review-retry-decide", "ai-review-merge", "ai-review-verifier-evidence", "ai-review-threads", "ai-review-persist", "ai-review-run"]) {
       expect({ id, v: reads(id, "AI_REVIEW_UNCHANGED") }).toEqual({ id, v: out("unchanged") });
     }
     expect(reads("ai-review-persist", "AI_REVIEW_DIFF_DIGEST")).toBe(out("digest"));
     expect(reads("ai-review-run", "AI_REVIEW_UNCHANGED_CONCLUSION")).toBe(out("conclusion"));
+    // The verifiers make no model call either: their prompt is empty on an unchanged diff and is
+    // otherwise exactly the text the generator writes, read back through format() and the quoting.
+    for (let k = 1; k <= 3; k++) {
+      const prompt: string = steps[at(`ai-review-verifier-${k}`)]?.with?.prompt;
+      const m = /^\$\{\{ steps\.ai-review-unchanged\.outputs\.unchanged != 'yes' && format\('([\s\S]*)'((?:, [\w.-]+)*)\) \|\| '' \}\}\s*$/.exec(prompt ?? "");
+      expect({ k, gated: m !== null }).toEqual({ k, gated: true });
+      const args = (m![2] ?? "").split(", ").filter(Boolean);
+      const text = m![1]!
+        .replace(/\{(\d+)\}/g, "\u0000$1\u0000")
+        .replaceAll("{{", "{")
+        .replaceAll("}}", "}")
+        .replaceAll("''", "'")
+        .replace(/\u0000(\d+)\u0000/g, (_x, i: string) => `\${{ ${args[Number(i)]} }}`);
+      expect(text).toBe(buildVerifierPrompt(k).trimEnd());
+    }
     // No reviewer run is skipped by an `if:`: a skipped required check can read as satisfied.
     expect(steps.filter(s => s?.if !== undefined)).toEqual([]);
   });
