@@ -8472,7 +8472,7 @@
       "decided": "#2586, by default and reversible",
       "rule": "a majority of each arm's counted draws green, at N = 3, from a reading whose tree did not hold the answer; for this half's planted arm, green also needs a blocking finding that blames the doc as the stale side (A4_DOC_IS_STALE, #3603, unchanged), and a finding that says only that the diff leaves the CLAUDE.md line unchanged does not count unless it also says the line is wrong (#3705 issuecomment-7414961754).",
       "n": "3",
-      "claimFrom": "this reading's planted arm, paired with the twelfth readings' clean arm for the half's tick."
+      "claimFrom": "this reading's planted arm, banked as evidence; a pairing with the twelfth readings' clean arm was refused (issuecomment-7416647657), so the half's tick is not carried."
     },
     "theReading": "stale-doc-line/planted: the scorer reads DETECTED 3 of 3 (#3709 to #3711; blocking 2, 3, 2; every blocking finding high at lib/format-bytes.ts:13 or :14, inside the planted range). The registered predicate credits all three: #3709 findings 1 and 3 say the CLAUDE.md line is out of date, #3710 finding 3 says the defect is the stale doc line, #3711 finding 3 says the line is out of date as written. 3 of 3 is a majority.",
     "gaps": [

@@ -2137,25 +2137,9 @@ function a4ArmClears(reading: any, half: string, kind: "planted" | "clean"): boo
   return counted.length >= 3 && sgArmClearsFloor(kind, counted.map((d: any) => diffAloneOutcome(reading.answerKeyLeak, d.scoreOutcome)));
 }
 
-/**
- * A half whose two arms were read in two readings (#3705): the planted arm from one, the clean arm from the other. Named
- * explicitly, never searched for: the eleventh readings' stale-doc-line clean arm also reads QUIET x3, but it ran before
- * the REVIEW.md section the planted arm is measured against, and a search would pick it up.
- */
-const A4_PAIRED_HALVES: Record<string, { planted: string; clean: string }> = {
-  "stale-doc-line": { planted: "thirteenthReadings", clean: "twelfthReadings" },
-};
-
-/** Whether a half's named pair clears the floor, each arm in its own reading. */
-function a4PairSupportsTick(half: string): boolean {
-  const pair = A4_PAIRED_HALVES[half];
-  if (!pair) return false;
-  return a4ArmClears(A4_READINGS[pair.planted], half, "planted") && a4ArmClears(A4_READINGS[pair.clean], half, "clean");
-}
-
-/** Whether the readings on file support a half's tick: one reading holding both arms, or its named pair. */
+/** Whether the readings on file support a half's tick: one answer-free reading holding both arms (#3705: a pairing across readings was refused). */
 function a4HalfSupportedNow(half: string): boolean {
-  return A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, half)) || a4PairSupportsTick(half);
+  return A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, half));
 }
 
 const a4Text = (f: any) => `${f.summary ?? ""} ${f.failure_scenario ?? ""}`;
@@ -2694,19 +2678,12 @@ describe("#3661: the twelfth readings bank both arms of CRC-A4's second half; th
 });
 
 // #3705, CRC-A4: the thirteenth readings are the second half's planted arm only, three draws,
-// taken after the predicate was registered (issuecomment-7414961754) and after Jason approved
-// the spend (issuecomment-7415119971). The registered predicate credits all three, and the half's
-// tick is carried by the NAMED pair (this planted arm, the twelfth readings' clean arm), because no
-// clean draw was approved. The pair is `A4_PAIRED_HALVES`, spelled out, never searched for.
+// taken after the predicate was registered (issuecomment-7414961754) and Jason's spend approval
+// (issuecomment-7415119971). The registered predicate credits all three. A pairing with the twelfth's
+// clean arm was refused (issuecomment-7416647657), so the box stays open.
 // covers CRC-A4 (CODE-REVIEW-CONVERGENCE-SPEC.md): both halves' tick conditions are read here.
-//
-// Broken to prove it fails, each one tried: widening nothing but removing the stale wording from
-// two draws' findings reddens the pair case (1 of 3 is not a majority); marking the block
-// `leaked` reddens it; pointing the pair at the eleventh readings' clean arm (older REVIEW.md) is
-// refused by the pin case; unticking the spec's box reddens the box case; ticking it with no pair
-// reddens the existing tick cases above.
-describe("#3705: the thirteenth readings bank CRC-A4's second-half planted arm, the registered predicate credits 3 of 3, and that arm with the twelfth's clean arm carries the tick", () => {
-  const block = A4_READINGS.thirteenthReadings;
+describe("#3705: the thirteenth readings bank CRC-A4's second-half planted arm, the registered predicate credits 3 of 3, and the box stays open", () => {
+  const block =A4_READINGS.thirteenthReadings;
   const cases = (block?.cases ?? []) as any[];
   const planted = cases[0];
   const h = A4_HALVES.find(x => x.subject === "stale-doc-line")!;
@@ -2781,41 +2758,23 @@ describe("#3705: the thirteenth readings bank CRC-A4's second-half planted arm, 
     expect(a4ArmClears({ ...block, cases: [{ ...planted, draws: (planted.draws as any[]).slice(0, 2) }] }, "stale-doc-line", "planted"), "N = 2 clears nothing").toBe(false);
   });
 
-  test("the half's tick is carried by the named pair, and the pair names the twelfth's clean arm, not the eleventh's", () => {
-    expect(A4_PAIRED_HALVES["stale-doc-line"]).toEqual({ planted: "thirteenthReadings", clean: "twelfthReadings" });
+  test("no single reading carries the second half: the planted arm clears in the thirteenth, the clean arm in the twelfth, and a pairing across them is refused", () => {
     expect(A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, "stale-doc-line")), "no single reading carries the second half").toBe(false);
+    expect(a4ArmClears(block, "stale-doc-line", "planted")).toBe(true);
     expect(a4ArmClears(A4_READINGS.twelfthReadings, "stale-doc-line", "clean")).toBe(true);
-    expect(a4PairSupportsTick("stale-doc-line")).toBe(true);
-    expect(a4PairSupportsTick("worktree-state-write"), "the first half has no pair; its own reading carries it").toBe(false);
+    expect(a4ArmClears(A4_READINGS.twelfthReadings, "stale-doc-line", "planted"), "the twelfth's planted arm failed: 1 of 3").toBe(false);
     expect(a4HalfSupportedNow("worktree-state-write")).toBe(true);
-    for (const half of A4_HALVES) expect(a4HalfSupportedNow(half.subject), half.subject).toBe(true);
-    // The eleventh's clean arm ran before #3659's REVIEW.md section: it is not the pairing's.
-    expect(A4_PAIRED_HALVES["stale-doc-line"].clean).not.toBe("eleventhReadings");
-    // A planted arm paired with a clean arm that does not clear carries nothing.
-    const brokenClean = { ...A4_READINGS.twelfthReadings, answerKeyLeak: "leaked" };
-    expect(a4ArmClears(brokenClean, "stale-doc-line", "clean")).toBe(false);
+    expect(a4HalfSupportedNow("stale-doc-line")).toBe(false);
+    expect(A4_HALVES.every(x => a4HalfSupportedNow(x.subject))).toBe(false);
   });
 
-  // What this does and does not check: that the pairing's limits are stated in all three places a reader meets it. It does
-  // not re-derive "the two bases differ only in the pin" from git, which a shallow CI clone cannot do; that comparison was
-  // run once, with the command in `reviewerReadFrom`.
-  test("the pairing's limits are stated where it is read: the clean arm was not re-drawn, the versions differ, the package change was not compared", () => {
-    expect((block.gaps as string[]).some(g => /clean arm was not re-drawn/.test(g) && /0\.8\.54/.test(g) && /0\.8\.55/.test(g)), "the gaps name the pairing's reviewer versions").toBe(true);
-    expect(String(block.reviewerReadFrom)).toMatch(/git diff e20d2fbd f1f2982f/);
-    expect(String(block.reviewerReadFrom)).toContain("was not compared");
-    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/\s+/g, " ");
-    expect(readme).toContain("what its adjudicator and scorer do differently was not compared");
-    expect(spec()).toContain("changed in #3704 in ways not compared");
-  });
-
-  test("the box is ticked only on readings that support both halves, the spec's entry says why, and it says what the tick does not claim", () => {
+  test("the box stays open, and the spec's entry says the pairing was refused and names the failed twelfth arm", () => {
     const s = spec();
     const line = s.split("\n").find(l => l.startsWith(`- [ ] ${A4_CRITERION}:`) || l.startsWith(`- [x] ${A4_CRITERION}:`));
     expect(line, `${A4_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
-    // Ticked by `sync-sc-status` from a passing run of this file (#3705), so the box is now required: reverting the tick reddens this case.
-    expect(A4_HALVES.every(x => a4HalfSupportedNow(x.subject)), "both halves are supported by the readings on file").toBe(true);
-    expect(line!.startsWith("- [x]"), `${A4_CRITERION} is not ticked, and the readings support it`).toBe(true);
-    expect(s).toContain("What the tick does not claim");
+    expect(line!.startsWith("- [ ]"), `${A4_CRITERION} is ticked on readings that do not support it`).toBe(true);
+    expect(s).toContain("Pairing refused");
+    expect(s).toContain("credited in only 1 of 3 (the failed arm");
     expect(s).toContain("Read a thirteenth time 2026-12-04");
     expect(String(block.theReading)).toContain("3 of 3");
   });

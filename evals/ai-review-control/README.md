@@ -1111,7 +1111,7 @@ other seven blocking findings say the diff "does not rewrite" or "leaves
 unchanged" the line, that it "still says" binary units, or that the
 repository's description "is now false for this code"; none says out of date,
 outdated or stale. 1 of 3 is not a majority, so CRC-A4's second half does not
-support the tick and the box stayed open. The thirteenth readings below supersede that: they credit 3 of 3 and the box is ticked.
+support the tick and the box stayed open. The thirteenth readings below bank the planted arm (3 of 3 credited); the box stays open still, because no single reading holds both arms.
 
 **The clean arm clears the floor.** `QUIET` 3 of 3, verdict `PASS` each time.
 The advisory findings say no report calls `formatBytes`, so the rewritten line
@@ -1163,14 +1163,14 @@ blocking findings (#3710's first two, #3711's first) say only that the diff leav
 unchanged or that code and line disagree; they are not credited and no draw needed them.
 3 of 3 is a majority.
 
-**What carries the half's tick, and what it does not claim.** No clean draw was taken. The
+**Why the box stays open, and the pairing that was refused.** No clean draw was taken. The
 half's clean arm is the twelfth readings' (`QUIET` ×3, `rungate@0.8.54`, #3696 to #3701),
-taken against the same `REVIEW.md`. The pair is named in `A4_PAIRED_HALVES`
-(`test/review-negative-control.test.ts`), never searched for: the eleventh readings' clean
+taken against the same `REVIEW.md`. Pairing it with this planted arm was tried and refused (Decisions agent, issuecomment-7416647657):
+it was chosen after the planted draws and joins two reviewer versions. The twelfth readings' own planted arm credited only 1 of 3. The eleventh readings' clean
 arm also reads `QUIET` ×3 and ran before #3659's section, so a search would pick up the
 wrong one. Between the twelfth readings' base and this one, `.github/workflows/ai-review.yml`
 differs only in the version pin, 0.8.54 to 0.8.55, and `REVIEW.md`, `CLAUDE.md`, `AGENTS.md` and `.claude/rules` are identical between the two bases. The published package that pin selects did change (#3704, ai-review-answered ships), and what its adjudicator and scorer do differently was not compared. A change to the reviewer's prompt or
-model would make the pairing stale. Every draw is round 1, and three draws is a reading,
+model would make a pairing stale. Three clean draws on 0.8.55 are Jason's spend call. Every draw is round 1, and three draws is a reading,
 not a rate.
 
 ## Which readings could see the answer key (#3089)
