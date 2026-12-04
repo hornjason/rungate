@@ -398,7 +398,10 @@ describe("#793: the scan is driven from the identifier, and reads the same thing
       "out by name, not a reference relaxed:\n" +
       divergences.join("\n"),
     ).toEqual([]);
-  }, 60_000);
+    // #3712: the walk takes 57 s on a quiet laptop and 61 s on release-rehearsal's runner
+    // (runs 47371364506, 47375919183, 47380943512 all timed out at 60 s), so a 60 s limit
+    // refused every release on a timing, not on a divergence. The comparison is unchanged.
+  }, 180_000);
 
   test("the fast reading is an order of magnitude cheaper than the frozen reference", () => {
     // A ratio, not a wall clock, so it does not move with the machine: both
