@@ -3,10 +3,15 @@
  * files its diff changes, plus the `bun test` line `scripts/census-routing.ts`
  * prints. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>]
  *
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
+ *
+ * A run (#3663) prints the log path first, then one `agent-test: suite …` line as
+ * each test file finishes, so silence of a minute or two means a hang. The whole
+ * output goes to the log (`--log` names it; default a fresh temp dir). A failure
+ * ends on the failing test titles and the log path; bun's exit code passes through.
  *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
  *   - the census cannot read the diff (its own exit code is passed through
@@ -18,7 +23,8 @@
  * would quote is read whole. This file imports nothing relative, so a mutant
  * copy of it loads from a temp directory (checks-must-be-able-to-fail.md).
  */
-import { existsSync } from "fs";
+import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 
 /** The single refusal code: one site, so a mutant of it is one edit. */
@@ -86,5 +92,75 @@ if (argv.includes("--print")) {
   console.log(`bun test ${tests.map(arg).map(quote).join(" ")}`);
   process.exit(0);
 }
-const run = Bun.spawnSync(["bun", "test", ...tests.map(arg)], { cwd: top, stdout: "inherit", stderr: "inherit" });
-process.exit(run.exitCode ?? REFUSED);
+
+// #3663: stream one line per suite as it finishes, keep the whole output in a
+// log whose path is printed first, and end a failure on its titles + that path.
+// `bun test` hides passing tests and file headers when CLAUDECODE is set, which
+// would leave nothing to read a suite from, so the child runs without it.
+const logPath = flag("log") ?? join(mkdtempSync(join(tmpdir(), "rg-agent-test-")), "agent-test.log");
+writeFileSync(logPath, "");
+console.log(`agent-test: log ${logPath}`);
+
+const SUITE_HEADER = /^(\S.*\.[cm]?[jt]sx?):$/; // bun prints `path:` before a file's tests
+const stripTime = (t: string) => t.replace(/ \[[\d.]+m?s\]$/, "");
+const failedTitles: string[] = [];
+let suite: { name: string; pass: number; fail: number } | undefined;
+let totalPass = 0;
+let totalFail = 0;
+let suites = 0;
+const t0 = Date.now();
+
+function endSuite() {
+  if (!suite) return;
+  suites++;
+  totalPass += suite.pass;
+  totalFail += suite.fail;
+  const s = ((Date.now() - t0) / 1000).toFixed(0);
+  console.log(`agent-test: suite ${suite.fail ? "FAIL" : "ok  "} ${suite.name} — ${suite.pass} pass, ${suite.fail} fail (+${s}s)`);
+  suite = undefined;
+}
+
+function onLine(line: string) {
+  const header = SUITE_HEADER.exec(line);
+  if (header) {
+    endSuite();
+    suite = { name: header[1], pass: 0, fail: 0 };
+  } else if (suite && line.startsWith("(pass) ")) suite.pass++;
+  else if (suite && line.startsWith("(fail) ")) {
+    suite.fail++;
+    failedTitles.push(`${suite.name} > ${stripTime(line.slice(7))}`);
+  }
+}
+
+async function pump(stream: ReadableStream<Uint8Array>) {
+  const dec = new TextDecoder();
+  let buf = "";
+  for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) {
+    const text = dec.decode(chunk, { stream: true });
+    appendFileSync(logPath, text);
+    buf += text;
+    let i: number;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      onLine(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+    }
+  }
+  if (buf) onLine(buf);
+}
+
+async function runSuites(): Promise<{ exitCode: number }> {
+  const { CLAUDECODE: _quiet, ...env } = process.env;
+  const child = Bun.spawn(["bun", "test", ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
+  await Promise.all([pump(child.stdout), pump(child.stderr)]);
+  endSuite();
+  return { exitCode: (await child.exited) ?? REFUSED };
+}
+
+const run = await runSuites();
+console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
+if (run.exitCode !== 0) {
+  for (const t of failedTitles) console.log(`agent-test: failed ${t}`);
+  if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
+  console.log(`agent-test: full output in ${logPath}`);
+}
+process.exit(run.exitCode);

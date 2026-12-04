@@ -165,16 +165,17 @@ describe("#3486: agent-test runs the changed test files plus the census line", (
 // #3663: a real run streams one line per suite as it finishes, keeps the whole
 // output in a log whose path comes first, and ends a failure on the titles + path.
 const PASS = (t: string) => `import { test } from "bun:test";\ntest("${t} one", () => {});\ntest("${t} two", () => {});\n`;
-const STUB_CENSUS = (() => {
+// Routes nothing: only the diff's own test files run. Made per run, because afterEach removes `dirs`.
+function stubCensus(): string {
   const d = mkdtempSync(join(tmpdir(), "rg-agent-test-census-"));
   dirs.push(d);
   const f = join(d, "census.ts");
-  writeFileSync(f, 'console.log("bun test");\n'); // routes nothing: only the diff's own test files run
+  writeFileSync(f, 'console.log("bun test");\n');
   return f;
-})();
+}
 
 function spawnRun(dir: string, log: string) {
-  return Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", STUB_CENSUS, "--log", log], {
+  return Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
     stdout: "pipe",
     stderr: "pipe",
     env: { ...process.env, CLAUDECODE: "1" }, // bun hides passing tests under this; the script must still read each suite
@@ -202,15 +203,20 @@ describe("#3663: agent-test streams each suite and keeps a log", () => {
     const dir = fixture();
     const log = join(dir, "run.log");
     const release = join(dir, "release");
-    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
-    writeFileSync(join(dir, "b.test.ts"), PASS("beta"));
-    // The third suite cannot finish until the harness has SEEN the first two lines:
-    // a script that buffers to the end deadlocks here instead of passing.
-    writeFileSync(
-      join(dir, "c.test.ts"),
-      `import { test } from "bun:test";\nimport { existsSync } from "fs";\n` +
-        `test("gamma one", () => { for (let i = 0; i < 400 && !existsSync(${JSON.stringify(release)}); i++) Bun.sleepSync(50); });\n`,
-    );
+    // bun does not run bare-name arguments in the order they were given, so no suite is
+    // "the third" by name. Each suite marks its start; whichever finds all three marks is the
+    // last to run, and it cannot finish until the harness has SEEN the other two suites' lines
+    // (a script that buffers to the end deadlocks here instead of passing).
+    for (const [file, title, n] of [["a.test.ts", "alpha", 2], ["b.test.ts", "beta", 2], ["c.test.ts", "gamma", 1]] as const) {
+      const tests = Array.from({ length: n }, (_, i) => `test(${JSON.stringify(`${title} ${i ? "two" : "one"}`)}, gate, 30000);`).join("\n");
+      writeFileSync(
+        join(dir, file),
+        `import { test } from "bun:test";\nimport { existsSync, readdirSync, writeFileSync } from "fs";\n` +
+          `writeFileSync(${JSON.stringify(join(dir, "started-" + file))}, "");\n` +
+          `const gate = () => { if (readdirSync(${JSON.stringify(dir)}).filter(f => f.startsWith("started-")).length < 3) return;\n` +
+          `  for (let i = 0; i < 400 && !existsSync(${JSON.stringify(release)}); i++) Bun.sleepSync(50); };\n${tests}\n`,
+      );
+    }
     const p = spawnRun(dir, log);
     const seen: string[] = [];
     const outP = collect(p.stdout, (l, all) => {
@@ -253,7 +259,7 @@ describe("#3663: agent-test streams each suite and keeps a log", () => {
   test("a run that fails with no failing title still points at the log", async () => {
     const dir = fixture();
     const log = join(dir, "run.log");
-    writeFileSync(join(dir, "a.test.ts"), 'import { x } from "./no-such-module";\n');
+    writeFileSync(join(dir, "a.test.ts"), 'import { x } from "./no-such-module";\nconsole.log(x);\n');
     const p = spawnRun(dir, log);
     const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
     expect(code).not.toBe(0);
