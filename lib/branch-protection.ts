@@ -93,6 +93,8 @@ import { join } from "path";
 
 import { createGitHubClient, parseOwnerRepo, type GitHubClient } from "./github";
 import { AI_REVIEW_THREADS_STEP_ID } from "./scaffold/ai-review-step";
+import { AI_REVIEW_ANSWERED_CONTEXT } from "./scaffold/ai-review-findings";
+import { AI_REVIEW_ANSWERED_WORKFLOW_FILE } from "./scaffold/ai-review-answered-workflow";
 import { resolveConfig } from "./config-loader";
 import { CODEQL_LANGUAGES, CODEQL_RESULT_CHECK, SECURITY_REVIEW_JOB, SECURITY_REVIEW_WORKFLOW_FILE, codeqlEnabled, maskSecurityReview, GENERATED_SECURITY_REVIEW_SHAPE } from "./scaffold/security-review-workflow";
 import { originSlug } from "./verified-push";
@@ -1360,6 +1362,94 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
       `ci.codeql is set or ${SECURITY_REVIEW_WORKFLOW_FILE} exists, so CodeQL is expected to run (the gate reads that and the workflow's recognised shape), and ${CODEQL_RESULT_CHECK} is not a ` +
       `required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request merges with ` +
       "a critical or high security alert open, or before the analysis has reported.",
+    remedy,
+  };
+}
+
+/** Whether this tree generates the workflow that writes the `ai-review-answered` status. */
+export interface AnsweredWorkflowReading {
+  present: boolean;
+  /** Why the file could not be examined, or null. A read failure is not an absent workflow. */
+  unmeasured: string | null;
+}
+
+/**
+ * Is `ai-review-answered.yml` in this tree? Presence decides (ADR-045 decision
+ * 8: "a tree whose generated workflows include" it). The stat's ENOENT is the
+ * only absence; any other error is a reading not taken, never "owes nothing".
+ */
+export function readAnsweredWorkflow(root: string): AnsweredWorkflowReading {
+  const wf = join(root, ".github", "workflows", AI_REVIEW_ANSWERED_WORKFLOW_FILE);
+  try {
+    lstatSync(wf); // lstat: a dangling symlink exists, it is not absent
+    return { present: true, unmeasured: null };
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { present: false, unmeasured: null };
+    return { present: false, unmeasured: `${wf} could not be examined — ${(e as Error).message}` };
+  }
+}
+
+/**
+ * CRC-B8, ADR-045 decision 8 — is the `ai-review-answered` status a required
+ * context? The workflow sets the status and nothing else holds it: a context
+ * that is not required blocks no merge, so a final-round finding resolved with
+ * no reply merges whatever the status reads. Like PROTECT-3, a tree without
+ * the workflow PASSES and says why, and everything unread is UNMEASURED.
+ */
+export function readAnsweredGate(facts: ProtectionFacts, wf: AnsweredWorkflowReading): DispositionReading {
+  if (wf.unmeasured) {
+    return {
+      verdict: "UNMEASURED",
+      reason: `UNMEASURED: ${wf.unmeasured}. Whether this tree owes an ${AI_REVIEW_ANSWERED_CONTEXT} status is unestablished.`,
+      remedy: "",
+    };
+  }
+  if (!wf.present) {
+    return {
+      verdict: "PASS",
+      reason:
+        `this tree has no ${AI_REVIEW_ANSWERED_WORKFLOW_FILE}, so nothing sets an ${AI_REVIEW_ANSWERED_CONTEXT} status ` +
+        "and requiring it here would block every merge on a context that never reports.",
+      remedy: "",
+    };
+  }
+  if (facts.unreadable) {
+    return {
+      verdict: "UNMEASURED",
+      reason:
+        `UNMEASURED: this repo's protection could not be read — ${facts.unreadable}. Whether ` +
+        `${AI_REVIEW_ANSWERED_CONTEXT} is required is unestablished, which is not the same as fine.`,
+      remedy: "",
+    };
+  }
+  if (facts.contexts.includes(AI_REVIEW_ANSWERED_CONTEXT)) {
+    return {
+      verdict: "PASS",
+      reason: `${AI_REVIEW_ANSWERED_CONTEXT} is a required context, so a finding thread with no person's reply blocks the merge.`,
+      remedy: "",
+    };
+  }
+  const confirm =
+    `Require \`${AI_REVIEW_ANSWERED_CONTEXT}\` on this branch. Confirm its exact name from a head SHA first ` +
+    "(`gh api repos/{owner}/{repo}/commits/<sha>/statuses --jq '.[].context'`): a required context that never reports blocks every merge. ";
+  const state = facts.statusChecks ?? (facts.contexts.length > 0 ? "required-checks" : "no-required-checks");
+  const remedy =
+    state === "required-checks"
+      ? confirm +
+        "Adding one context needs no PUT of the whole rule: `gh api -X POST " +
+        "repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks/contexts -f " +
+        `'contexts[]=${AI_REVIEW_ANSWERED_CONTEXT}'` + "` works because this branch already requires checks."
+      : confirm +
+        `This branch ${state === "unprotected" ? "is unprotected" : "has no required checks"}, so the ` +
+        "one-context POST to required_status_checks/contexts returns 404 here and a PUT would replace the rest of " +
+        "the rule: in Settings → Branches, edit (or add) the rule, turn on \"Require status checks to pass\" and " +
+        `add ${AI_REVIEW_ANSWERED_CONTEXT}.`;
+  return {
+    verdict: "FAIL",
+    reason:
+      `${AI_REVIEW_ANSWERED_WORKFLOW_FILE} exists, so an ${AI_REVIEW_ANSWERED_CONTEXT} status is set on every pull request, and ` +
+      `${AI_REVIEW_ANSWERED_CONTEXT} is not a required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request ` +
+      "merges with a finding thread nobody replied to.",
     remedy,
   };
 }

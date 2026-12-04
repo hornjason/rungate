@@ -51,6 +51,8 @@ import {
   readMergeSerialisation,
   readPushCi,
   readThreadProducer,
+  readAnsweredGate,
+  readAnsweredWorkflow,
   readSecurityGate,
   readSecurityPass,
   unmeasuredPushCi,
@@ -5300,6 +5302,48 @@ export function runBranchProtectionValidation(
       });
       // Widened for the same reason as PROTECT-1: the narrowing makes the
       // comparison read as dead, and it is what turns the finding red.
+      expect(gate.verdict as string, `${gate.reason}\n\nREMEDY: ${gate.remedy}`).toBe("PASS");
+    });
+
+    /**
+     * PROTECT-4 (CRC-B8, ADR-045 decision 8) — a finding nobody replied to blocks the merge.
+     *
+     * The same probe and facts as PROTECT-3. A tree that generates
+     * `ai-review-answered.yml` has a status that goes red on a thread with no
+     * person's reply, and only requiring that context makes red mean blocked.
+     * FAILS, like its siblings.
+     */
+    test("PROTECT-4: a pull request cannot merge with a finding thread nobody replied to", async () => {
+      const slug = subject(root);
+      if (!slug) {
+        addFinding({
+          ruleId: "PROTECT-4",
+          severity: "WARN",
+          file: "",
+          message:
+            "UNMEASURED: this tree's origin remote names no owner/name, so there is no repo to " +
+            "read protection for. Nothing was checked, which is not the same as nothing being wrong.",
+        });
+        return;
+      }
+
+      const facts = await factsFor(slug);
+      const gate = readAnsweredGate(facts, readAnsweredWorkflow(root));
+
+      if (gate.verdict === "UNMEASURED") {
+        addFinding({ ruleId: "PROTECT-4", severity: "WARN", file: "", message: gate.reason });
+        return;
+      }
+      if (gate.verdict === "PASS") return;
+
+      addFinding({
+        ruleId: "PROTECT-4",
+        severity: "FAIL",
+        file: "",
+        message: `${gate.reason}\n\nREMEDY: ${gate.remedy}`,
+        // Reads. Never writes — the line PROTECT-1 to PROTECT-3 hold.
+        fixCommand: `gh api repos/${facts.slug}/branches/${facts.branch ?? "main"}/protection -q .required_status_checks.contexts`,
+      });
       expect(gate.verdict as string, `${gate.reason}\n\nREMEDY: ${gate.remedy}`).toBe("PASS");
     });
   });

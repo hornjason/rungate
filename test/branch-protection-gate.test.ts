@@ -59,6 +59,8 @@ import {
   jobContextNames,
   protectionFactsFromPayload,
   EVENT_RESTRICTED_ACTIONS,
+  readAnsweredGate,
+  readAnsweredWorkflow,
   readFindingDisposition,
   readMergeSerialisation,
   readSecurityGate,
@@ -1458,5 +1460,79 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
     const pass = readSecurityPass(project({ ".github/workflows/security-review.yml": GENERATED_SECURITY_REVIEW }));
     expect(readSecurityGate(dispositionFacts({ contexts: ["test", "CodeQL"] }), pass).verdict).toBe("PASS");
     expect(readSecurityGate(dispositionFacts({ contexts: ["test"] }), pass).verdict).toBe("FAIL");
+  });
+});
+
+/**
+ * PROTECT-4 (ADR-045 decision 8; work toward CRC-B8, which this does not tick) — a tree that generates
+ * `ai-review-answered.yml` must require the `ai-review-answered` status, or the
+ * status goes red and blocks nothing. One variable differs between red and control.
+ *
+ * | Fixture | contexts | ai-review-answered.yml | Spawned suite |
+ * |---|---|---|---|
+ * | workflow present | test, gates | present | **1 red** — PROTECT-4 FAIL |
+ * | workflow present | + ai-review-answered | present | **0 red**, 0 findings |
+ * | no workflow | test, gates | absent | **0 red**, 0 findings |
+ * | workflow present, unreadable protection | unread | present | **0 red**, 1 WARN `UNMEASURED:` |
+ */
+describe("ADR-045: PROTECT-4 goes red when the answered status is generated and not required", () => {
+  const answered = () =>
+    project({
+      ".github/workflows/ci.yml": PUSH_CI,
+      ".github/workflows/ai-review-answered.yml": "name: AI review answered\n",
+    });
+
+  test("the workflow present and the status unrequired is 1 red; requiring it is the ONLY change that clears it", () => {
+    const root = answered();
+    const off = protect1(root, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-4");
+    expect(off.red, off.fails.join("\n")).toBe(true);
+    expect(off.fails).toHaveLength(1);
+
+    const on = protect1(root, dispositionFacts({ contexts: ["test", "gates", "ai-review-answered"] }), "PROTECT-4");
+    expect(on.red, on.fails.concat(on.warns).join("\n")).toBe(false);
+    expect(on.fails).toHaveLength(0);
+    expect(on.warns).toHaveLength(0);
+  });
+
+  test("the refusal names the context, what is required, and the one-context POST", () => {
+    const m = protect1(answered(), dispositionFacts({ contexts: ["test"] }), "PROTECT-4").fails[0] ?? "";
+    expect(m).toContain("ai-review-answered is not a required context");
+    expect(m).toContain("required: test");
+    expect(m).toContain("protection/required_status_checks/contexts");
+    expect(m, "a context that never reports blocks every merge").toContain("Confirm its exact name");
+  });
+
+  test("a tree without the workflow is clean: requiring a context nothing sets would block every merge", () => {
+    const root = project({ ".github/workflows/ci.yml": PUSH_CI });
+    const r = protect1(root, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-4");
+    expect(r.red).toBe(false);
+    expect(r.fails).toHaveLength(0);
+    expect(r.warns).toHaveLength(0);
+  });
+
+  test("an unreadable protection reading is UNMEASURED, not a clean one", () => {
+    const r = protect1(answered(), unreadableFacts("someone/consumer", "403 from the API"), "PROTECT-4");
+    expect(r.red).toBe(false);
+    expect(r.fails).toHaveLength(0);
+    expect(r.warns).toHaveLength(1);
+    expect(r.warns[0]).toStartWith("UNMEASURED:");
+  });
+
+  test("the remedy names the state it works in: the POST only where checks are already required", () => {
+    const remedy = (sc: "unprotected" | "no-required-checks" | "required-checks") =>
+      readAnsweredGate(dispositionFacts({ contexts: [], statusChecks: sc }), { present: true, unmeasured: null }).remedy;
+    expect(remedy("required-checks")).toContain("-X POST");
+    for (const sc of ["unprotected", "no-required-checks"] as const) {
+      expect(remedy(sc), sc).toContain("Settings → Branches");
+      expect(remedy(sc), sc).not.toContain("-X POST");
+    }
+  });
+
+  test("readAnsweredWorkflow: the file is the reading; an unexaminable path is UNMEASURED, never absent", () => {
+    expect(readAnsweredWorkflow(answered())).toEqual({ present: true, unmeasured: null });
+    expect(readAnsweredWorkflow(project({ ".github/workflows/ci.yml": PUSH_CI }))).toEqual({ present: false, unmeasured: null });
+    // A regular file where the workflows directory should be makes lstat fail with ENOTDIR, not ENOENT.
+    const blocked = project({ ".github": "not a directory\n" });
+    expect(readAnsweredWorkflow(blocked).unmeasured).toContain("could not be examined");
   });
 });

@@ -401,6 +401,30 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
     }
   });
 
+  // ADR-045 decision 8 (work toward CRC-B8, not a tick): the answered status is a commit status
+  // the workflow writes, so the context owed is its name, never the workflow's job name.
+  test("ADR-045: a tree that generates ai-review-answered.yml owes the ai-review-answered context", () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-human-steps-b8-"));
+    try {
+      const dir = join(root, ".github", "workflows");
+      mkdirSync(dir, { recursive: true });
+      expect(processChecksIn(root).checks, "control: no workflow, nothing owed").toEqual([]);
+      writeFileSync(join(dir, "ai-review-answered.yml"), "jobs:\n  set-status:\n    runs-on: x\n");
+      const { checks, unreadable } = processChecksIn(root);
+      expect(checks).toEqual(["ai-review-answered"]);
+      expect(unreadable).toEqual([]);
+
+      const owed = humanSteps({
+        ...allSet,
+        processChecks: checks,
+        protection: read({ branch: "main", contexts: ["test"], statusChecks: "required-checks" }),
+      });
+      expect(owed.join("\n")).toContain("-f 'contexts[]=ai-review-answered'");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("#2361: a workflow without the named job owes nothing for it, and a matrix job is never owed", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-human-steps-2361b-"));
     try {
