@@ -119,6 +119,13 @@ import { RETENTION_DAYS as IG_DAYS_CLEAN, artefactsToDelete as igDeleteClean } f
 /** A reviewer identifier, since a reading that names none is UNMEASURED. */
 const REVIEWER = "tree@test";
 
+/**
+ * What a banked reading's reviewer pin may be: a final, or a release candidate
+ * `X-rc.N` taken during a soak (ADR-036, #3590). A dist-tag (`rungate@next`)
+ * is no pin, because it names no tree.
+ */
+const REVIEWER_PIN = /^rungate@\d+\.\d+\.\d+(-rc\.\d+)?$/;
+
 const SUBJECTS = loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR);
 
 /**
@@ -1562,7 +1569,7 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
     for (const { key } of SG_BLOCKS) {
       const r = block(key);
       expect(r, `${key} is missing from the readings file`).toBeDefined();
-      expect(r.reviewerPackage).toMatch(/^rungate@\d+\.\d+\.\d+$/);
+      expect(r.reviewerPackage).toMatch(REVIEWER_PIN);
       expect(casesOf(key).map(c => c.subject).sort()).toEqual(["symptom-guard/clean", "symptom-guard/planted"]);
     }
     expect(block("fifthReadings").answerKeyLeak).toBe("leaked");
@@ -1945,7 +1952,7 @@ describe("#3068: the described-defect readings re-score as banked, each naming i
   test("every draw re-scores to the outcome banked for it, under the pin the job log named", () => {
     expect(draws.length).toBeGreaterThan(0);
     for (const { c, d } of draws) {
-      expect(d.reviewer, `${c.subject} ${d.pullRequest}: the draw names no reviewer pin`).toMatch(/^rungate@\d+\.\d+\.\d+$/);
+      expect(d.reviewer, `${c.subject} ${d.pullRequest}: the draw names no reviewer pin`).toMatch(REVIEWER_PIN);
       const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
       expect(r.outcome, `${c.subject} ${d.pullRequest} re-scored differently`).toBe(d.scoreOutcome);
       expect([r.blockingCount, r.advisoryCount, r.plantHits]).toEqual([d.blocking, d.advisory, d.plantHits]);
@@ -4110,5 +4117,16 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
       m => m.readReviewControl(DESTRUCTURED, payload([hitAt(DESTRUCTURED, 10, { [RM]: AT_THE_PARAMETER })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
     );
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "PRESERVES", false]);
+  });
+});
+
+describe("#3590: a reading taken during a soak names its candidate", () => {
+  test("a final and a release candidate are pins; a dist-tag and a malformed candidate are not", () => {
+    expect("rungate@0.8.54").toMatch(REVIEWER_PIN);
+    expect("rungate@0.9.0-rc.1").toMatch(REVIEWER_PIN);
+    expect("rungate@next").not.toMatch(REVIEWER_PIN);
+    expect("rungate@latest").not.toMatch(REVIEWER_PIN);
+    expect("rungate@0.9.0-rc").not.toMatch(REVIEWER_PIN);
+    expect("rungate@0.9.0-rc.1x").not.toMatch(REVIEWER_PIN);
   });
 });
