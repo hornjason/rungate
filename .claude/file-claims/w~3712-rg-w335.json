@@ -6,24 +6,10 @@
         "package.json",
         "SUCCESS.md",
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        ".claude/rungate/release-drill.json",
         "docs/guides/RELEASING.md",
+        "scripts/release-drill.ts",
         "test/release-drill.test.ts",
-        "test/pre-pr-evidence-reading.test.ts",
-        ".github/workflows/adr-accepted.yml",
-        ".github/workflows/ai-review-answered.yml",
-        ".github/workflows/ai-review-unmeasured.yml",
-        ".github/workflows/ai-review.yml",
-        ".github/workflows/board-flow.yml",
-        ".github/workflows/board-intake.yml",
-        ".github/workflows/board-ready.yml",
-        ".github/workflows/ci-reading.yml",
-        ".github/workflows/closing-references.yml",
-        ".github/workflows/consumer-intake.yml",
-        ".github/workflows/criterion-label.yml",
-        ".github/workflows/gates.yml",
-        ".github/workflows/intake.yml",
-        ".github/workflows/specs-placed.yml"
+        "test/scratch-cleanup.test.ts"
       ],
       "issue": 3712
     }
