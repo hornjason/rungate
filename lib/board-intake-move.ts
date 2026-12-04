@@ -269,9 +269,12 @@ export async function moveToColumn(input: MoveInput, deps: MoveDeps): Promise<Mo
         // change that, so its truncation must not turn it into a warning.
         if (current !== column) break;
         if (pageNo >= MAX_INDEX_PAGES || !cursor) {
+          const why = pageNo >= MAX_INDEX_PAGES
+            ? `the bound is ${MAX_INDEX_PAGES} pages of 100`
+            : "the page said there was more but named no cursor to read it with";
           throw new Refused(
             "INDEX_TRUNCATED",
-            `More than ${pageNo * 100} items match '${column}' in the project's search index and this item was not in the first ${pageNo} page${pageNo === 1 ? "" : "s"} (the bound is ${MAX_INDEX_PAGES} pages of 100), so its membership is UNMEASURED — it may well be indexed and rendering. Do not read this as a missing card.`,
+            `More than ${pageNo * 100} items match '${column}' in the project's search index and this item was not in the first ${pageNo} page${pageNo === 1 ? "" : "s"} (${why}), so its membership is UNMEASURED — it may well be indexed and rendering. Do not read this as a missing card.`,
           );
         }
         after = cursor;

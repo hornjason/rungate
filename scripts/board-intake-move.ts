@@ -7,6 +7,8 @@
  *
  * Prints a `::notice` on success and a `::error` naming the cause on every
  * refusal, so a workflow step that runs it shows the reason as an annotation.
+ * The one exception is INDEX_TRUNCATED (the index could not be read to the end,
+ * #3684): that is UNMEASURED, not wrong, so it prints a `::warning` and exits 0.
  * An empty `--item` is accepted here and refused by the library as NO_ITEM,
  * which says which half of the intake failed.
  *
