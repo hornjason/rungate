@@ -14,7 +14,7 @@
  */
 
 import { LIVE_BOARD_REREADS, COMMAND_NOT_FOUND, refusalExcerpt, rereadShort } from "./stage-ladder";
-import { isLiveBoardItem } from "./live-board-items";
+import { isLiveBoardItem, CURRENCY_READING_ENV, CURRENCY_READING_VALUE } from "./live-board-items";
 
 /** The one issue's title: how the reading finds it again. */
 export const LIVE_READING_TITLE = "Board live readings: latest reading (edited in place by board-live-readings.yml)";
@@ -56,6 +56,45 @@ export function liveItems(
 }
 
 /**
+ * The project-state currency check, taken in this reading instead of on the
+ * pull-request gate (ADR-042 Decision 6, #3695). It is not a plan item (the
+ * plan file is the DA's, #296), so the reading adds it here and nothing
+ * else restates it. Two cases run, not one: the readability case is what
+ * stops an unreadable git log from reading as a pass in the comparison.
+ */
+export const CURRENCY_ID = "CURRENCY";
+export const CURRENCY_WHAT = "project-state.json's newest session is not behind main's newest day of merges";
+const CURRENCY_CASES = ["git is readable", "no PR has landed since the last recorded session"] as const;
+export const CURRENCY_VERIFY = `${CURRENCY_READING_ENV}=${CURRENCY_READING_VALUE} bun test test/project-state-currency.test.ts -t "(${CURRENCY_CASES.join("|")})"`;
+export const CURRENCY_ITEM: LiveItem = { id: CURRENCY_ID, what: CURRENCY_WHAT, verify: CURRENCY_VERIFY };
+
+/**
+ * Turn the currency test run's output into the reading lines {@link classifyTake}
+ * reads: a failure of the comparison is SHORT; a run that did not run both
+ * cases, or warned it could not read history, is UNMEASURED, because a pass
+ * count of zero is the silent pass this reading exists to refuse.
+ */
+export function currencyTake(t: Take): Take {
+  if (t.status === null || t.status === COMMAND_NOT_FOUND) return t;
+  const text = `${t.stdout}\n${t.stderr}`;
+  const lines = text.split("\n");
+  const short = (msg: string): Take => ({ status: 1, stdout: `SHORT project-state currency: ${msg}\n`, stderr: "" });
+  const unmeasured = (msg: string): Take => ({ status: 1, stdout: `UNMEASURED project-state currency: ${msg}\n`, stderr: "" });
+  if (lines.some(l => /^\(fail\).*no PR has landed since the last recorded session/.test(l.trim()))) {
+    const said = lines.map(l => l.trim()).find(l => /^error: .*newest session is dated/.test(l));
+    // SHORT only when the comparison itself said the date is behind; any other failure of the case never read the date.
+    if (said) return short(said.replace(/^error: /, ""));
+    return unmeasured(`the comparison case failed without reporting a stale date, so it was not measured\n${refusalExcerpt(t.stdout, t.stderr)}`);
+  }
+  if (t.status !== 0) return unmeasured(`the currency test exited ${t.status} without failing the comparison\n${refusalExcerpt(t.stdout, t.stderr)}`);
+  if (lines.some(l => /project-state currency: UNMEASURED/.test(l))) return unmeasured("the clone has no origin/main history to read");
+  // bun prints no per-test line for a pass when its output is not a terminal; its summary count is what is there.
+  const passed = Number(/^\s*(\d+) pass\s*$/m.exec(text)?.[1] ?? 0);
+  if (passed < CURRENCY_CASES.length) return unmeasured(`only ${passed} of ${CURRENCY_CASES.length} currency cases ran and passed`);
+  return { status: 0, stdout: "", stderr: "" };
+}
+
+/**
  * One take of one item. Exit 0 is met. A refusal that printed a `SHORT`
  * reading is short. Everything else that is not a pass (a refusal that read
  * nothing, a killed command, a missing program) is UNMEASURED: it never reads
@@ -94,7 +133,8 @@ export function takeReading(
   for (const it of items) {
     const o = classifyTake(it.id, exec(it.verify));
     byId.set(it.id, o);
-    if (o.status === "short") shorts.push(it);
+    // The currency check is not re-read: a tracker lags its automation, a state file does not catch up in 30 seconds.
+    if (o.status === "short" && it.id !== CURRENCY_ID) shorts.push(it);
   }
   rereadShort(
     shorts,

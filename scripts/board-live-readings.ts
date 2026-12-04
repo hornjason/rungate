@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveGitHubToken } from "../lib/github";
 import {
+  CURRENCY_ITEM,
+  currencyTake,
   LIVE_READING_LABEL,
   LIVE_READING_TITLE,
   RECORD_FAILED_EXIT,
@@ -33,6 +35,12 @@ import { LIVE_BOARD_REREAD_WAIT_MS } from "../lib/stage-ladder";
 const COMMAND_BUDGET_MS = 120_000;
 
 function exec(verify: string): Take {
+  const taken = run(verify);
+  // The currency check is a test run, not a refusing command: its output is read into reading lines.
+  return verify === CURRENCY_ITEM.verify ? currencyTake(taken) : taken;
+}
+
+function run(verify: string): Take {
   const r = spawnSync("bash", ["-c", verify], { encoding: "utf-8", timeout: COMMAND_BUDGET_MS, maxBuffer: 16 * 1024 * 1024 });
   // The output goes onto an issue body, which Actions does not mask: scrub every credential first.
   const secrets = [process.env.RUNGATE_BOARD_TOKEN, resolveGitHubToken(), resolveGitHubToken({ ...process.env, GITHUB_TOKEN: "" })];
@@ -83,7 +91,8 @@ function main(): number {
     return RECORD_FAILED_EXIT;
   }
   const doc = JSON.parse(readFileSync("project-state.json", "utf-8")) as { stages: Parameters<typeof liveItems>[0] };
-  const items = liveItems(doc.stages);
+  // The live-board items from the plan, then the currency check, which ADR-042 Decision 6 moved here off the pull-request gate (#3695).
+  const items = [...liveItems(doc.stages), CURRENCY_ITEM];
   console.log(`taking ${items.length} live-board reading(s): ${items.map(i => i.id).join(", ") || "none"}`);
   const outcomes = takeReading(items, exec, () => Bun.sleepSync(LIVE_BOARD_REREAD_WAIT_MS));
   for (const o of outcomes) console.log(`${o.status.toUpperCase().padEnd(10)} ${o.id}${o.why ? `\n${o.why.split("\n").map(l => `    ${l}`).join("\n")}` : ""}`);
