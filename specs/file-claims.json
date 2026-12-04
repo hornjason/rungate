@@ -79,6 +79,16 @@
         "test/ai-review-finding-answered.test.ts"
       ],
       "issue": 3648
+    },
+    {
+      "owner": "w/3511-rg-w315",
+      "paths": [
+        ".github/workflows/board-live-readings.yml",
+        "scripts/board-live-readings.ts",
+        "lib/board-live-readings.ts",
+        "test/board-live-readings.test.ts"
+      ],
+      "issue": 3511
     }
   ]
 }
