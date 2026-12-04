@@ -93,7 +93,9 @@
         "test/stage-ladder.test.ts",
         ".github/workflows/release.yml",
         "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
-        "docs/guides/RELEASING.md"
+        "docs/guides/RELEASING.md",
+        "lib/board-live-readings.ts",
+        "test/ci-credential-split.test.ts"
       ],
       "issue": 3666
     }

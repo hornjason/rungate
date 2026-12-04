@@ -84,6 +84,31 @@ describe("SC-2841: readsLiveBoard reads the command position, not the text", () 
   });
 });
 
+describe("SC-2841: release.yml's suite is not handed the board token, and ci.yml's still is", () => {
+  const stepEnv = (yml: string): string => {
+    const at = yml.indexOf("- run: bun test\n");
+    expect(at, "release.yml has no `- run: bun test` step, so this case witnessed nothing").toBeGreaterThan(-1);
+    const rest = yml.slice(at);
+    const next = rest.indexOf("\n      - ", 10);
+    return next === -1 ? rest : rest.slice(0, next);
+  };
+
+  test("the release `bun test` step sets no RUNGATE_BOARD_TOKEN", () => {
+    const step = stepEnv(readFileSync(".github/workflows/release.yml", "utf-8"));
+    expect(step).toContain("GITHUB_TOKEN: ${{ github.token }}");
+    expect(step, "release.yml hands the suite the board PAT again").not.toMatch(/^\s*RUNGATE_BOARD_TOKEN:/m);
+  });
+
+  test("the extraction reads a step that can fail: a workflow that does hand the token is seen", () => {
+    const planted = "      - run: bun test\n        env:\n          RUNGATE_BOARD_TOKEN: x\n      - run: other\n";
+    expect(stepEnv(planted)).toMatch(/^\s*RUNGATE_BOARD_TOKEN:/m);
+  });
+
+  test("ci.yml still hands it: a pull request that changes the board pipeline keeps the live readings (ADR-042 Decision 4)", () => {
+    expect(readFileSync(".github/workflows/ci.yml", "utf-8")).toContain("RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}");
+  });
+});
+
 describe("SC-2841: the run's event decides whether the suite executes the live items", () => {
   test("a push (to main, or a tag push — release.yml) skips them", () => {
     expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "push" }).mode).toBe("skip");
@@ -93,14 +118,23 @@ describe("SC-2841: the run's event decides whether the suite executes the live i
     expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "merge_group" }).mode).toBe("skip");
   });
 
+  test("a workflow_dispatch run skips them: release-rehearsal.yml is dispatched and must read what release.yml reads, and a dispatched run is no pull request's required check", () => {
+    expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "workflow_dispatch" }).mode).toBe("skip");
+  });
+
   test("a pull_request run leaves the decision to the diff, which is ADR-042 Decision 4 (#3664)", () => {
     expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "pull_request" }).mode).toBe("diff");
   });
 
   test("a run outside CI, or on an event this does not name, executes them as today: a gate that cannot tell does not skip", () => {
     expect(liveBoardRunMode({}).mode).toBe("run");
-    expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "workflow_dispatch" }).mode).toBe("run");
     expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "" }).mode).toBe("run");
+  });
+
+  test("`run` is false for a skip and for nothing else — it is the field verifyDoneItems reads", () => {
+    for (const [event, run] of [["push", false], ["merge_group", false], ["workflow_dispatch", false], ["pull_request", true], ["schedule", true], ["", true]] as const) {
+      expect(liveBoardRunMode({ GITHUB_EVENT_NAME: event }).run, event || "no event").toBe(run);
+    }
   });
 
   test("every mode says why, so a skip is printed and never silent", () => {
