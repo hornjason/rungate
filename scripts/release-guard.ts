@@ -4,6 +4,8 @@
  * Usage:
  *   bun scripts/release-guard.ts --phase preflight [--tag v0.2.3]
  *   bun scripts/release-guard.ts --phase postflight
+ *   bun scripts/release-guard.ts --phase dist-tag   # prints next or latest; no registry read;
+ *                                                    # the workflow's Publish step uses it for --tag
  *
  * Prints one line on stdout saying what it read; refusals go to stderr and
  * exit non-zero. The decision itself lives in `lib/release-preflight.ts` so

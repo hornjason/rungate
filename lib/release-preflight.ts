@@ -672,7 +672,7 @@ export function postflightDecision(
   // ADR-036 decision 2: `latest` must never point at a prerelease. Checked
   // on its own input (the final read's `latest`), after the receipt and before
   // any green reading, so a candidate that reached `latest` cannot pass.
-  if (distTagFor(treeVersion) === "next" && reading.latest !== null && distTagFor(reading.latest) === "next") {
+  if (reading.latest !== null && distTagFor(reading.latest) === "next") {
     return {
       outcome: "refused",
       label: "PRERELEASE ON LATEST",

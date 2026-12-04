@@ -1904,6 +1904,13 @@ describe("#3592 ADR-036 row 3: a prerelease is published to next and read back f
     expect(postflightDecision("rungate", RC, fine, null).outcome).toBe("confirmed");
   });
 
+  test("a final whose read finds a prerelease on latest is refused too", () => {
+    const stale = rcReading({ latest: RC, next: RC }, [RC, "0.9.0"]);
+    const d = postflightDecision("rungate", "0.9.0", stale, null);
+    expect(d.outcome).toBe("refused");
+    expect(d.label).toBe("PRERELEASE ON LATEST");
+  });
+
   test("the rollback job does not run for a prerelease, which never moved latest", () => {
     const src = readFileSync(WORKFLOW, "utf-8");
     const at = src.indexOf("\n  rollback:\n");
