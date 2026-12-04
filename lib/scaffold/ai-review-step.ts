@@ -9718,8 +9718,9 @@ echo "${AI_REVIEW_FINDINGS_DIR_OUTPUT}=\${dir}" >> "\${GITHUB_OUTPUT}"
 # ${AI_REVIEW_LEDGER_ENV} is unset, and the outside-the-checkout guard below
 # then fails the job for rungate's own write (a shared self-hosted HOME made it
 # a sibling runner's write too). The guard is unchanged: any other write to
-# HOME still fails it. Written here, before the reviewer, from a path this step
-# has just checked is under RUNNER_TEMP.
+# HOME still fails it. Written here, before the reviewer, from RUNNER_TEMP,
+# which this step has already refused to run without. A reviewer able to
+# rewrite GITHUB_ENV can redirect it, as it can any variable.
 echo "${AI_REVIEW_LEDGER_ENV}=\${RUNNER_TEMP}/${AI_REVIEW_LEDGER_BASENAME}" >> "\${GITHUB_ENV}"
 
 # #1428. The disarm step's CLI is resolved HERE and not there, because this
