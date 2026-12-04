@@ -156,7 +156,6 @@ while read -r _lref lsha _rref _rsha; do
   if [ "$unmeasured" -eq 0 ]; then
     out=$( cd "$tmp" && bun test ${PRE_PUSH_SUITE} 2>&1 )
     rc=$?
-    echo "$out" >&2
 
     # A suite that FAILED and a suite that never RAN both exit non-zero: a
     # missing file, an unresolvable import, and a red assertion are one exit
@@ -181,6 +180,26 @@ while read -r _lref lsha _rref _rsha; do
     else
       unmeasured=1
       why="the conformity suite ran no tests (the file is not in the pushed commit, or it declares none)"
+    fi
+
+    # What reaches the pusher's terminal (#3729). The suite's own output runs to
+    # hundreds of KB (rg-w322 measured ~470KB), and an agent that pushes keeps
+    # it in context whether the push passed or not. So: a verdict line when it
+    # passed; the failing tests and bun's summary when it failed; the whole
+    # output when the run is UNMEASURED or the failing tests cannot be found (an unresolvable
+    # import, a suite that ran nothing), because then the output is the cause.
+    if [ "$unmeasured" -ne 0 ] || [ "$conformity" -ne 0 ]; then
+      failing=$(echo "$out" | grep -E '^\\(fail\\)')
+      if [ -n "$failing" ] && [ "$unmeasured" -eq 0 ]; then
+        echo "$failing" >&2
+        echo "$out" | grep -E '^[[:space:]]*[0-9]+ (pass|fail|error)|^Ran ' >&2
+      else
+        echo "$out" >&2
+      fi
+    else
+      npass=$(echo "$out" | grep -E '^[[:space:]]*[0-9]+ pass' | grep -oE '[0-9]+' | tail -1)
+      nfail=$(echo "$out" | grep -E '^[[:space:]]*[0-9]+ fail' | grep -oE '[0-9]+' | tail -1)
+      echo "pre-push: conformity suite passed (\${npass:-0} pass / \${nfail:-0} fail)" >&2
     fi
   fi
 
