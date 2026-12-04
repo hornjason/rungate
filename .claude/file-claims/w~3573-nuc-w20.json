@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3573-nuc-w20",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ai-review-every-finding-answered.test.ts"
+      ],
+      "issue": 3573
+    }
+  ]
+}
