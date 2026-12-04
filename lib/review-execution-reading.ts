@@ -268,6 +268,9 @@ export function reviewReadingReport(r: ReviewExecutionReading): string {
  * - **Unresolved**: any other tool, a `Read`/`Grep`/`Glob` whose target is
  *   not a string, or a `Glob` whose pattern is absolute or climbs with `..`,
  *   which its path cannot place. Its reach cannot be read.
+ * - **Refused** (#3673): a call whose `tool_use_id` the result message lists
+ *   in `permission_denials`. It read nothing, so it is counted apart and
+ *   sorted into none of the above.
  *
  * The outcome errs toward NOT confined, because the two errors cost
  * different amounts: a false WIDENED sends someone to read a transcript; a

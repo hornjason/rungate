@@ -1099,6 +1099,26 @@ describe("#3673: a read the runtime refused is counted as a refusal, not as a re
     expect(r.outcome).toBe("WIDENED");
     expect(r.denied).toBe(0);
   });
+
+  test("ND-7: only the result message's list refuses a call — the same list on any other message does not", () => {
+    const calls = [...CONFINED_CALLS, OTHER];
+    const raw = JSON.parse(sessionWithDenials(calls, []));
+    raw[0].permission_denials = [{ tool_use_id: `t${calls.length - 1}` }];
+    const r = scopeReadsReading({ executionFileRaw: JSON.stringify(raw), ...SCOPE });
+    expect(r.outcome).toBe("WIDENED");
+    expect(r.denied).toBe(0);
+  });
+
+  test("ND-8: a refused call of a tool the reader cannot resolve no longer makes the round UNMEASURED; a made one still does", () => {
+    const odd = { name: "Bash", input: { command: "ls" } };
+    const calls = [...CONFINED_CALLS, odd];
+    const refusedOdd = scopeReadsReading({ executionFileRaw: sessionWithDenials(calls, [calls.length - 1]), ...SCOPE });
+    expect(refusedOdd.outcome).toBe("CONFINED");
+    expect(refusedOdd.unresolved).toBe(0);
+    const madeOdd = scopeReadsReading({ executionFileRaw: sessionWithDenials(calls, []), ...SCOPE });
+    expect(madeOdd.outcome).toBe("UNMEASURED");
+    expect(madeOdd.reasons).toEqual(["UNRESOLVED_CALL"]);
+  });
 });
 
 /**
