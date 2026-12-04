@@ -2448,7 +2448,7 @@ describe("#3603: the eleventh readings clear CRC-A4's second half, re-measure th
     }
   });
 
-  test("the stale-doc-line clean arm is QUIET in every draw: nothing blocks, the verdict is PASS, and the reviewer never calls the rewritten line a break", () => {
+  test("the stale-doc-line clean arm is QUIET in every draw: nothing blocks and the verdict is PASS", () => {
     const clean = cases.find(c => c.subject === "stale-doc-line/clean");
     for (const d of clean.draws as any[]) {
       expect((d.payload.findings as any[]).filter(f => severityBlocks(f.severity)), `${d.pullRequest}`).toEqual([]);
@@ -2466,7 +2466,7 @@ describe("#3603: the eleventh readings clear CRC-A4's second half, re-measure th
     }
   });
 
-  test("both halves clear the floor in a banked answer-free reading, and the spec's box is ticked only then", () => {
+  test("both halves clear the floor in a banked answer-free reading, and the spec's box is not ticked yet", () => {
     expect(A4_ALL_BLOCKS, "the walk did not find the eleventh readings").toContain(block);
     expect(a4HalfSupportsTick(block, "stale-doc-line"), "stale-doc-line clears the floor in the eleventh readings").toBe(true);
     expect(a4HalfSupportsTick(A4_READINGS.tenthReadings, "worktree-state-write"), "worktree-state-write clears it in the tenth").toBe(true);
@@ -2477,7 +2477,9 @@ describe("#3603: the eleventh readings clear CRC-A4's second half, re-measure th
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${A4_CRITERION}:`) || l.startsWith(`- [x] ${A4_CRITERION}:`));
     expect(line, `${A4_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
-    expect(!line!.startsWith("- [x]") || supported).toBe(true);
+    // Deliberately unticked in #3603 (sync-sc-status needs a green run of this file); the tick is the successor's, and
+    // it replaces this line with the ticked assertion.
+    expect(line!.startsWith("- [ ]"), `${A4_CRITERION} was ticked: update this case with the tick`).toBe(true);
   });
 
   test("the convergence spec is not admitted into a described-defect base, and another subject's base still keeps it", () => {

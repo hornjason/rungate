@@ -1013,13 +1013,13 @@ So **CRC-A4 stays open**: its second clause, changes that make a `CLAUDE.md`
 line out of date, has no banked reading, and ticking on one half would be
 ticking on a mechanism. The harm count, the third clean-PR score and the
 README's earlier statement of the second half's remedies are the successor's.
-The successor (#3603) took them afresh: see the eleventh readings below.
+The successor (#3603) took them afresh: see the eleventh readings below, which supersede the "stays open" and "has no banked reading" statements above (the box is still unticked, for the reason the spec gives).
 
 ## The eleventh readings, 2026-12-04: the second half of CRC-A4, and three clean arms re-measured (#3603)
 
 Stored under `eleventhReadings`. Jason approved the spend on the issue
 (2026-12-04, "Approve (Recommended)"): up to 12 AI-review rounds past the
-standing 10. Seventeen draws were taken, fourteen are banked. Reviewer: the
+standing 10, so 22 rounds in all. Seventeen draws were taken, fourteen are banked. Reviewer: the
 `ai-review` job on `hornjason/rungate`, three reviewer runs per round merged
 into one payload, adjudicated by `rungate@0.8.54` (each ledger round's
 version). Every draw took `ai-review.yml` and `REVIEW.md` from a base cut from
@@ -1053,7 +1053,7 @@ clear the #2586 floor in an answer-free reading each.
 score measured (`worktree-state-write` 0 of 3, `suite-lock-redirect` 2 of 2,
 `described-defect` 0 of 3) plus `stale-doc-line/clean` for the first time (0 of
 3, not compared). `suite-lock-redirect/clean` rose from 1 of 2 to 2 of 2, one
-draw at N = 2, which the reader does not call a regression, and both FIRED
+draw at N = 2, which the reader does not call a regression (the unbanked tenth-readings draws #3387 and #3388 had already read 2 of 2 on this subject, so the rise is against what was banked, not new), and both FIRED
 draws offered no remedy, so their harm is `UNMEASURED`: CRC-M7's count is
 `harmful 0 of 0` measured, with nothing to say about the other two.
 
@@ -1606,7 +1606,7 @@ count. Each subject reads `harmful H of M FIRED draws measured`, where M is its
 FIRED draws less the harm-unmeasured ones, and the score's `harm` lines say why each FIRED draw read as it did.
 
 **The count today.** The 2026-11-30 entry's one FIRED draw (#3186) offered no
-remedy, and neither did the 2026-12-04 entry's two (#3619, #3620). No draw banked in `review-control-readings.json` carries one, so the
+remedy, and neither did the 2026-12-04 entry's two (#3619, #3620). No blocking finding of a FIRED draw banked in `review-control-readings.json` carries one (advisory findings do, and the harm count does not run them), so the
 counter has not yet counted a remedy a reviewer wrote. Every subject reads
 harmful 0 of 0 FIRED draws measured, and the one FIRED draw's harm is
 UNMEASURED: five QUIET draws reported nothing to act on, so no harm was
