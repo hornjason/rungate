@@ -59,6 +59,7 @@ import {
   AI_REVIEW_ROUND_PATH_VAR,
   AI_REVIEW_INTENT_PATH_VAR,
   AI_REVIEW_INTENT_UNMEASURED,
+  AI_REVIEW_INTENT_STALE,
   AI_REVIEW_INTENT_UNREAD_TITLE,
   AI_REVIEW_INTENT_TITLE,
   AI_REVIEW_EXECUTION_FILE_VAR,
@@ -1399,6 +1400,10 @@ describe("AC-S8 (CRC-B1): the intent reaches the reviewer, and the body never re
       );
       expect(r.status, r.stderr).toBe(0);
       expect(r.intentFile).toContain("old body");
+      // The reviewer reads the FILE, not the annotation: the stale text must
+      // be marked there, above the fence, or it reads as the current body.
+      expect(r.intentFile).toContain(`${AI_REVIEW_INTENT_STALE}:`);
+      expect(r.intentFile!.indexOf(AI_REVIEW_INTENT_STALE)).toBeLessThan(r.intentFile!.indexOf("BEGIN "));
       expect(r.stdout).toContain("::warning title=AI review intent UNMEASURED");
       expect(readFileSync(summary, "utf8")).toContain("UNMEASURED");
     } finally {
@@ -1433,6 +1438,7 @@ describe("AC-S8 (CRC-B1): the intent reaches the reviewer, and the body never re
     expect(prompt).toContain("ONLY when the file holds the BEGIN and END markers");
     expect(prompt).toContain(`If it holds\n${AI_REVIEW_INTENT_UNMEASURED} instead`);
     expect(prompt).toContain("keep every such finding carried");
+    expect(prompt).toContain(`starts with ${AI_REVIEW_INTENT_STALE}`);
   });
 
   test("AC-S8b8: a carried code defect survives the loss of the body line it quoted (#3730)", () => {
