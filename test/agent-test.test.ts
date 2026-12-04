@@ -178,7 +178,8 @@ function spawnRun(dir: string, log: string) {
   return Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, CLAUDECODE: "1" }, // bun hides passing tests under this; the script must still read each suite
+    // bun hides passing tests under each of these; the script must still read every suite
+    env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" },
   });
 }
 

@@ -10,7 +10,9 @@
  *
  * A run (#3663) prints the log path first, then one `agent-test: suite …` line as
  * each test file finishes, so silence of a minute or two means a hang. The whole
- * output goes to the log (`--log` names it; default a fresh temp dir). A failure
+ * output goes to the log (`--log` names it; default a fresh temp dir). A suite's line
+ * prints when the next file's header arrives (the last, when bun exits); skipped and
+ * todo tests are not counted. A failure
  * ends on the failing test titles and the log path; bun's exit code passes through.
  *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
@@ -145,11 +147,13 @@ async function pump(stream: ReadableStream<Uint8Array>) {
       buf = buf.slice(i + 1);
     }
   }
+  buf += dec.decode();
   if (buf) onLine(buf);
 }
 
 async function runSuites(): Promise<{ exitCode: number }> {
-  const { CLAUDECODE: _quiet, ...env } = process.env;
+  // bun 1.3.14 switches to its quiet reporter for any of these three (checked one by one).
+  const { CLAUDECODE: _a, AGENT: _b, REPL_ID: _c, ...env } = process.env;
   const child = Bun.spawn(["bun", "test", ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
   await Promise.all([pump(child.stdout), pump(child.stderr)]);
   endSuite();
@@ -158,6 +162,7 @@ async function runSuites(): Promise<{ exitCode: number }> {
 
 const run = await runSuites();
 console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
+if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
 if (run.exitCode !== 0) {
   for (const t of failedTitles) console.log(`agent-test: failed ${t}`);
   if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
