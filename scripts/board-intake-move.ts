@@ -7,8 +7,6 @@
  *
  * Prints a `::notice` on success and a `::error` naming the cause on every
  * refusal, so a workflow step that runs it shows the reason as an annotation.
- * The one exception is INDEX_TRUNCATED (the index could not be read to the end,
- * #3684): that is UNMEASURED, not wrong, so it prints a `::warning` and exits 0.
  * An empty `--item` is accepted here and refused by the library as NO_ITEM,
  * which says which half of the intake failed.
  *
@@ -75,18 +73,13 @@ export async function main(argv: readonly string[]): Promise<number> {
 }
 
 /**
- * Print a result as its annotation and return the exit code. A reading the
- * check could not take (INDEX_TRUNCATED: the status holds more items than the
- * bound pages through) is a `::warning` and exit 0, so a real failure in the
- * same job does not read as noise (#3684); every other refusal is an `::error`.
+ * Print a result as its annotation and return the exit code: every refusal,
+ * INDEX_TRUNCATED included, is an `::error` and a non-zero exit. Whether an
+ * UNMEASURED index reading may be non-fatal is left to a successor of #3684.
  */
 export function report(result: Awaited<ReturnType<typeof moveToColumn>>, io: { out: (line: string) => void; err: (line: string) => void }): number {
   if (result.ok) {
     io.out(`::notice title=Board intake::${result.message}`);
-    return 0;
-  }
-  if (result.reason === "INDEX_TRUNCATED") {
-    io.out(`::warning title=Board intake::${result.message}`);
     return 0;
   }
   io.err(`::error title=Board intake::${result.message}`);

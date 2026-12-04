@@ -354,16 +354,12 @@ describe("#3684: the index check pages the query, and past its bound warns inste
     expect(r.result.ok ? "" : r.result.message).toContain(String(MAX_INDEX_PAGES));
   });
 
-  test("the script reports INDEX_TRUNCATED as a ::warning and exit 0; every other refusal as ::error and EXIT_REFUSED", () => {
+  test("the script reports every refusal, INDEX_TRUNCATED included, as ::error and EXIT_REFUSED", () => {
     const out: string[] = [];
     const err: string[] = [];
     const io = { out: (l: string) => void out.push(l), err: (l: string) => void err.push(l) };
-    const truncated: MoveResult = { ok: false, reason: "INDEX_TRUNCATED", message: "UNMEASURED index" };
-    expect(report(truncated, io)).toBe(0);
-    expect(out.join("\n")).toContain("::warning title=Board intake::UNMEASURED index");
-    expect(err).toEqual([]);
 
-    for (const why of ["INDEX_LAGGING", "OVERWRITTEN", "API_FAILED", "VALUES_TRUNCATED", "UNEXPECTED"] as const) {
+    for (const why of ["INDEX_TRUNCATED", "INDEX_LAGGING", "OVERWRITTEN", "API_FAILED", "VALUES_TRUNCATED", "UNEXPECTED"] as const) {
       out.length = 0;
       err.length = 0;
       expect(report({ ok: false, reason: why, message: "bad" }, io), why).toBe(EXIT_REFUSED);

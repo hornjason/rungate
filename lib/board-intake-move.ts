@@ -108,8 +108,9 @@ const INDEX_QUERY = `query($project: ID!, $q: String!, $after: String) {
 /**
  * How many 100-item pages of the search index one read pages through (#3684).
  * Past it the item's membership is UNMEASURED (INDEX_TRUNCATED), which the
- * script reports as a warning: a status holding more than this many items
- * (1,000 here) is a reading this check could not take, not a failure.
+ * script reports as an error (exit 1): a status holding more than this many
+ * items (1,000 here) is a reading this check could not take. Making that
+ * non-fatal is a successor of #3684.
  */
 export const MAX_INDEX_PAGES = 10;
 
@@ -266,7 +267,7 @@ export async function moveToColumn(input: MoveInput, deps: MoveDeps): Promise<Mo
         const cursor = index.pageInfo?.endCursor;
         // A read-back that is not the column is a competing writer, which the
         // attempt loop retries and then names OVERWRITTEN; the index cannot
-        // change that, so its truncation must not turn it into a warning.
+        // change that, so its truncation must not hide it behind INDEX_TRUNCATED.
         if (current !== column) break;
         if (pageNo >= MAX_INDEX_PAGES || !cursor) {
           const why = pageNo >= MAX_INDEX_PAGES
