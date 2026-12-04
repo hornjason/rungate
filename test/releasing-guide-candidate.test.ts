@@ -96,12 +96,17 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     expect(s).toContain(" --merge --match-head-commit");
     expect(s).toContain("is not on origin/main");
     const step9 = GUIDE.slice(GUIDE.indexOf("# 9. Merge BY HAND"), GUIDE.indexOf("# 10."));
-    expect(step9).toContain("--merge");
+    expect(step9).toContain("MODE=--merge");
+    expect(step9).toContain('gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit');
+    expect(step9).not.toMatch(/^\s*gh pr merge .*--squash/m);
   });
 
   test("a workflow change on main during the soak ends it, and step 4b would refuse the final", () => {
     expect(section(TWO_CUTS)).toContain("release-rehearsal.yml");
     expect(section(TWO_CUTS)).toMatch(/Cut a new candidate/);
+    expect(section(TWO_CUTS)).toContain("merge that makes the change still");
+    const step4b = GUIDE.slice(GUIDE.indexOf("# 4b"), GUIDE.indexOf("# 5."));
+    expect(step4b).toContain("git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml");
   });
 
   test("every file the guide cites for the two cuts exists", () => {

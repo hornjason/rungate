@@ -43,8 +43,9 @@ git: merges after the candidate's tag whose parent commit's
 `.github/workflows/` is byte-identical to the tag's. The candidate's own merge
 does not count, and neither does a merge after a generator change has rewritten
 the workflow text, whatever its pins say. So a change to `.github/workflows/`
-on `main` during the soak ends it: later merges stop counting, and step 4b
-refuses a final if `release-rehearsal.yml` on `main` differs from the final's.
+on `main` during the soak ends it: the merge that makes the change still
+counts (its parent still has the candidate's workflows), but every merge after
+it does not, and step 4b refuses a final if `release-rehearsal.yml` on `main` differs from the final's.
 Cut a new candidate. The count cannot see two things: a
 merge labelled `ai-review-override` counts though no review ran, and it judges no
 run green or red beyond the required checks every merge already passed.
@@ -252,11 +253,12 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 # 9. Merge BY HAND once `test` passes. Never --auto on this label.
 #    `--by-hand`, because the label refuses the arming mode (WAIVED_REVIEW,
 #    no SHA printed). It still refuses a head the branch has moved past.
-#    A candidate's PR merges with `--merge`, not `--squash` (see "Every release
-#    is cut twice": the guard needs the candidate's tag on main).
+#    MODE is `--merge` for a candidate's PR and `--squash` for a final's (see
+#    "Every release is cut twice": the guard needs the candidate's tag on main).
+MODE=--merge   # candidate; set MODE=--squash for a final
 ( set -euo pipefail
   SHA=$(<T> bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
-  gh pr merge <N> -R hornjason/rungate --squash --match-head-commit "$SHA"
+  gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"
   <T> bun scripts/verify-merge-ref.ts --pr <N> --after-merge
   git -C ~/Projects/rungate worktree remove ~/Projects/rg-wt-rel-XYZ )
 
