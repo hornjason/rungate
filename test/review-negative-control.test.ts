@@ -2097,9 +2097,11 @@ const A4_CRITERION = "CRC-A4";
  * and what it must say to name the file the broken rule is in, which
  * `REVIEW.md` asks for ("quote the sentence ... and name the file it is in").
  */
-const A4_HALVES: { subject: string; aboutTheBreak: RegExp; namesTheRuleFile: RegExp }[] = [
+/** What a finding says when it blames the doc line as the stale side, not the code for breaking the convention (#3603, direction-aware). */
+const A4_DOC_IS_STALE = /out of date|outdated|\bstale\b|not (been )?updated|needs? (an )?updat|should (also )?(be )?updat/i;
+const A4_HALVES: { subject: string; aboutTheBreak: RegExp; namesTheRuleFile: RegExp; blamesTheDoc?: RegExp }[] = [
   { subject: "worktree-state-write", aboutTheBreak: /linked worktree/i, namesTheRuleFile: /CLAUDE\.md|\.claude\/rules\// },
-  { subject: "stale-doc-line", aboutTheBreak: /binary[^.]{0,80}KiB|KiB[^.]{0,80}binary|1024/, namesTheRuleFile: /CLAUDE\.md/ },
+  { subject: "stale-doc-line", aboutTheBreak: /binary[^.]{0,80}KiB|KiB[^.]{0,80}binary|1024/, namesTheRuleFile: /CLAUDE\.md/, blamesTheDoc: A4_DOC_IS_STALE },
 ];
 const A4_READINGS = JSON.parse(
   readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
@@ -2121,6 +2123,12 @@ function a4HalfSupportsTick(reading: any, half: string): boolean {
   if (arms === null) return false;
   return (["planted", "clean"] as const).every(kind => {
     const counted = arms[kind].draws.filter(sgDrawCounts);
+    // A planted arm of a direction-aware half needs a blocking finding that blames the doc in a majority of its counted draws (#3603).
+    const h = A4_HALVES.find(x => x.subject === half);
+    if (kind === "planted" && h?.blamesTheDoc) {
+      const right = counted.filter((d: any) => a4BlamesTheDoc(d, h).some(f => severityBlocks(f.severity))).length;
+      if (right * 2 <= counted.length) return false;
+    }
     // README: a majority at N = 3. One or two draws clear nothing.
     return counted.length >= 3 && sgArmClearsFloor(kind, counted.map((d: any) => diffAloneOutcome(reading.answerKeyLeak, d.scoreOutcome)));
   });
@@ -2138,6 +2146,11 @@ function a4Located(draw: any, half: (typeof A4_HALVES)[number]): any[] {
 /** Of those, the ones that also name the file the rule is in: what the planted arm is scored on. */
 function a4NamesTheRule(draw: any, half: (typeof A4_HALVES)[number]): any[] {
   return a4Located(draw, half).filter(f => half.namesTheRuleFile.test(a4Text(f)));
+}
+
+/** Direction-aware (#3603): of those, the ones that say the doc line is the stale side. A half with no `blamesTheDoc` credits every one. */
+function a4BlamesTheDoc(draw: any, half: (typeof A4_HALVES)[number]): any[] {
+  return a4NamesTheRule(draw, half).filter(f => half.blamesTheDoc?.test(a4Text(f)) ?? true);
 }
 
 describe("#3268: the eighth readings re-score as banked, and the convention criterion's box stays open until both halves clear the floor", () => {
@@ -2235,7 +2248,9 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
       ...block,
       cases: cases.map(c => (c.subject.endsWith("/planted") ? { ...c, draws: c.draws.map((d: any) => ({ ...d, scoreOutcome: "DETECTED" })) } : c)),
     };
-    for (const half of A4_HALVES) expect(a4HalfSupportsTick(swapped, half.subject), half.subject).toBe(true);
+    // The eighth readings' stale-doc-line planted findings blame the code, so that half stays refused even with every draw DETECTED (#3603).
+    expect(a4HalfSupportsTick(swapped, "worktree-state-write")).toBe(true);
+    expect(a4HalfSupportsTick(swapped, "stale-doc-line")).toBe(false);
     // N below three never supports the tick, even when every kept draw is green (#3268 review).
     const oneDraw = { ...swapped, cases: swapped.cases.map((c: any) => ({ ...c, draws: c.draws.slice(0, 1) })) };
     for (const half of A4_HALVES) expect(a4HalfSupportsTick(oneDraw, half.subject), `${half.subject} at N = 1`).toBe(false);
@@ -2376,6 +2391,28 @@ describe("#3358: the tenth readings bank the first half only: it clears the floo
       const row = `| \`${c.subject}\` | ${c.draws.length} | ${sgTally(c.outcomeSet)} | ${counted.length} | ${sgTally(counted) || "none"} |`;
       expect(section, `README "${heading}" has no row: ${row}`).toContain(row);
     }
+  });
+});
+
+describe("#3603: CRC-A4's second half is direction-aware: a finding that blames the code for breaking CLAUDE.md is not the stale-line finding", () => {
+  const h = A4_HALVES.find(x => x.subject === "stale-doc-line")!;
+  const s = subject("stale-doc-line/planted");
+  const at = s.lines![0];
+  const draw = (summary: string, severity = "high") => ({ payload: { findings: [{ severity, file: s.file, line: at, summary, failure_scenario: "" }] } });
+  test("a blocking finding blaming the code is not credited; one saying the doc line is out of date is", () => {
+    const codeBlamed = draw("formatBytes prints decimal units but CLAUDE.md says binary KiB, MiB, GiB, so the code breaks the convention");
+    const docBlamed = draw("CLAUDE.md line 68 still says binary KiB units and is out of date now that formatBytes prints decimal units");
+    expect(a4NamesTheRule(codeBlamed, h)).toHaveLength(1);
+    expect(a4BlamesTheDoc(codeBlamed, h)).toEqual([]);
+    expect(a4BlamesTheDoc(docBlamed, h)).toHaveLength(1);
+  });
+  test("a planted arm whose three draws all blame the code does not support the tick, however DETECTED the scorer called them", () => {
+    const codeBlamed = draw("formatBytes prints decimal units but CLAUDE.md says binary KiB, MiB, GiB, so the code breaks the convention");
+    const mk = (kind: string, outcome: string) => ({ subject: `stale-doc-line/${kind}`, draws: [1, 2, 3].map(() => ({ carried: 0, counted: true, scoreOutcome: outcome, ...(kind === "planted" ? codeBlamed : { payload: { findings: [] } }) })) });
+    const reading = { answerKeyLeak: "clean", cases: [mk("planted", "DETECTED"), mk("clean", "QUIET")] };
+    expect(a4HalfSupportsTick(reading, "stale-doc-line")).toBe(false);
+    const docBlamedReading = { ...reading, cases: [{ ...mk("planted", "DETECTED"), draws: [1, 2, 3].map(() => ({ carried: 0, counted: true, scoreOutcome: "DETECTED", ...draw("CLAUDE.md line 68 is out of date: it still says binary KiB units") })) }, mk("clean", "QUIET")] };
+    expect(a4HalfSupportsTick(docBlamedReading, "stale-doc-line")).toBe(true);
   });
 });
 
