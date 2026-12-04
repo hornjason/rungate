@@ -58,6 +58,8 @@ export interface ArchiveResult {
  * Purge phase: Delete archived directories after purgeTtlMs (default 30d)
  * Migration: Move old _archived-* directories into .archive/
  */
+const RUN_DIR_NAME = /^\d{8}-\d{6}_/;
+
 export function archiveAndPurge(
   workDir: string,
   archiveTtlMs: number,
@@ -156,6 +158,16 @@ export function archiveAndPurge(
           // paths with nothing recording that they belong together.
           //
           // mtime of the directory, since there is no state file to read.
+          //
+          // And shape-checked (#3733). The work root is shared with other
+          // tools' directories (`launch`, `etag-cache`, `sweep-cache`,
+          // `mast-jobs`), which never hold a state file. Only a directory
+          // named like a run (`YYYYMMDD-HHMMSS_slug`, 21 of 21 archived runs)
+          // is ours to move; anything else is counted skipped and left alone.
+          if (!RUN_DIR_NAME.test(entry.name)) {
+            skipped++;
+            continue;
+          }
           const ageMs = now - statSync(dirPath).mtimeMs;
           if (ageMs > archiveTtlMs) {
             shouldArchive = true;
