@@ -63,10 +63,13 @@ export const REFUSAL_EXIT = 1;
 /** Where "How this view is made" points: the published package, which every repository using it can open. */
 export const PACKAGE_PAGE = "https://www.npmjs.com/package/rungate";
 /**
- * This package's own CLI. Not `<root>/bin/rungate.ts`: in a consumer the
- * package is in node_modules and the root has no bin/ (#2330).
+ * The script health is read from, run directly. Not `<root>/bin/rungate.ts`: in
+ * a consumer the package is in node_modules and the root has no bin/ (#2330),
+ * and not this package's `bin/rungate.ts` either: the board package is built
+ * from the boundary table with a `bin/board.ts` of its own and no
+ * `bin/rungate.ts` (#3479). `board-conformance` is in this package.
  */
-const CLI_ENTRY = join(import.meta.dir, "..", "bin", "rungate.ts");
+const CONFORMANCE_SCRIPT = join(import.meta.dir, "board-conformance.ts");
 
 export type Reading<T> = { kind: "READ"; value: T } | { kind: "UNMEASURED"; why: string };
 
@@ -860,7 +863,7 @@ function readHealth(root: string): Reading<HealthLine[]> {
   const dir = mkdtempSync(join(tmpdir(), "status-view-"));
   try {
     const out = join(dir, "readings.json");
-    const r = spawnSync("bun", [CLI_ENTRY, "board-conformance", "--emit-readings", out], {
+    const r = spawnSync("bun", [CONFORMANCE_SCRIPT, "--emit-readings", out], {
       cwd: root,
       encoding: "utf-8",
       maxBuffer: 64 * 1024 * 1024,
