@@ -124,7 +124,7 @@ const REVIEWER = "tree@test";
  * `X-rc.N` taken during a soak (ADR-036, #3590). A dist-tag (`rungate@next`)
  * is no pin, because it names no tree.
  */
-const REVIEWER_PIN = /^rungate@\d+\.\d+\.\d+(-(rc|drill)\.\d+)?$/;
+const REVIEWER_PIN = /^rungate@\d+\.\d+\.\d+(-rc\.\d+)?$/;
 
 const SUBJECTS = loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR);
 

@@ -1,6 +1,6 @@
 {
   "name": "rungate",
-  "version": "0.8.56-drill.1",
+  "version": "0.8.56-rc.0",
   "type": "module",
   "description": "Ship harness — conformity tests, scaffold, and agent briefs for AI-first development",
   "repository": {
