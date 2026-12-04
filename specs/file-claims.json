@@ -54,13 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3647-nuc-w2",
-      "paths": [
-        "test/review-md-stale-descriptive-line.test.ts"
-      ],
-      "issue": 3647
-    },
-    {
       "owner": "w/3574-rg-w283",
       "paths": [
         "lib/scaffold/ai-review-answered-workflow.ts",
@@ -72,6 +65,13 @@
         "test/ai-review-answered.test.ts"
       ],
       "issue": 3574
+    },
+    {
+      "owner": "w/3647-nuc-w2",
+      "paths": [
+        "test/review-md-stale-descriptive-line.test.ts"
+      ],
+      "issue": 3647
     }
   ]
 }

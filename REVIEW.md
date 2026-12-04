@@ -88,31 +88,17 @@ Three things must hold before you raise it. The line only reports; it does not
 say where code must go or what it must not do. The change is sound on its own
 terms, so the fix is to the line. And you can name the line of the diff that
 makes it false, because "now false" asserted without reading the code is an
-opinion. Then the finding is about the line, not about the code: say the line is out
-of date, quote the line and name the file it is in, name the changed line that
-falsifies it, and say what it should read now. The finding is not that the
-code breaks a convention. Report it `high` when a reader who trusts the line
-would act wrongly on it; otherwise `medium`.
-Anchor the finding on the changed line that falsifies it, not on the unchanged
-line, because a finding on a file the diff does not change cannot block; put
-the quoted line and its file in the text.
+opinion. Then say the line is out of date: quote the line and name the file it
+is in, name the changed line that falsifies it, and say what it should read
+now. The finding is not that the code breaks a convention. Report it `high`
+when a reader who trusts the line would act wrongly on it; otherwise `medium`.
+Put the finding on the changed line that falsifies it, not on the unchanged
+line, because a finding on a file the diff does not change cannot block.
 
 A **prescriptive** line is never out of date in this sense: a "never", "must"
 or "do not" does not become stale because code now does the forbidden thing.
-A line that is both, or that records how a gate, a
-workflow, security or CI behaves, is prescriptive however it is worded, as
-above. Hold the code to it, as the convention row says.
-
-A line that states a decision about the repository (its language, framework,
-layout or architecture) is neither stale nor held as a rule: the line and the
-change disagree and nobody has said which is meant. Raise one `medium` finding
-on the changed code line, quote the line and its file, and say the author must
-state which is meant. Do not call the line out of date, and do not call the
-code a violation. If the diff rewrites that line, the rewrite section above
-decides. A behaviour of anything other than a gate, a workflow, security or CI
-is descriptive, so the sort at the top of this file keeps its meaning. If the
-change also alters a default or value that other code or consumers depend on,
-report that change itself as well as the line.
+A line that is both is prescriptive. Hold the code to it, as the convention row
+says.
 
 ## On a bug fix, say what the cause was
 

@@ -39,7 +39,7 @@ describe("#3647: a descriptive CLAUDE.md line the diff leaves false is the stale
     expect(section).toMatch(/descriptive/i);
     expect(section).toMatch(/does not rewrite it/i);
     expect(section).toMatch(/say the line is out of date/);
-    expect(section).toMatch(/quote the line and name the file/);
+    expect(section).toMatch(/quote the line and name the file it is in/);
   });
 
   test("it ranks that finding high, and does not make the code the thing that broke", () => {
@@ -61,8 +61,8 @@ describe("#3647: a descriptive CLAUDE.md line the diff leaves false is the stale
     expect(section).toMatch(/`high` when a reader who trusts the line would act wrongly on it; otherwise `medium`/);
   });
 
-  test("a line that is both, or records a gate, workflow, security or CI rule, is prescriptive however worded", () => {
-    expect(section).toMatch(/both, or that records how a gate, a workflow, security or CI behaves, is prescriptive however it is worded/);
+  test("a line that is both is prescriptive, and the restored diff is checked first", () => {
+    expect(section).toMatch(/A line that is both is prescriptive/);
     expect(section).toMatch(/ai-review-restored-diff\.patch/);
   });
 
@@ -73,11 +73,9 @@ describe("#3647: a descriptive CLAUDE.md line the diff leaves false is the stale
   });
 });
 
-describe("stale descriptive line: a repo decision stated as a fact (#3647)", () => {
-  test("a repo decision line is neither stale nor a rule, and the finding is anchored on the changed line", () => {
-    expect(section).toMatch(/states a decision about the repository \(its language, framework, layout or architecture\) is neither stale nor held as a rule/);
-    expect(section).toMatch(/Anchor the finding on the changed line that falsifies it, not on the unchanged line/);
-    expect(section).toMatch(/report that change itself as well as the line/);
-    expect(section).toMatch(/A behaviour of anything other than a gate, a workflow, security or CI is descriptive/);
+describe("stale descriptive line: the anchor (#3647)", () => {
+  test("the finding sits on the changed line, with the quoted line and file in the text", () => {
+    expect(section).toMatch(/Put the finding on the changed line that falsifies it, not on the unchanged line/);
+    expect(section).not.toMatch(/repository \(its language|neither stale nor held/);
   });
 });
