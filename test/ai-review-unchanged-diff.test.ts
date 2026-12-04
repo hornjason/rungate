@@ -1,0 +1,452 @@
+/**
+ * #3585 — a push that leaves the pull request's own diff unchanged is not
+ * reviewed again.
+ *
+ * Covers CRC-N2 (CODE-REVIEW-CONVERGENCE-SPEC.md): re-review reads only what
+ * changed, and here nothing did. It does not complete CRC-N2.
+ *
+ * The fixture is real git: a base, a branch, and the merge ref a
+ * `pull_request` checkout is, built twice — once on the base the branch was
+ * reviewed against, once after the base moved. The diff the pull request
+ * brings is byte-identical across the two. `curl` is a stub that answers the
+ * ledger, the earlier run's conclusion and records what is written back.
+ *
+ *  - UD-1  base merged in, diff unchanged: unchanged=yes, the earlier round and its conclusion
+ *  - UD-2  one changed line in the PR's files: unchanged=no (and the mutant without the comparison says yes)
+ *  - UD-3  the push is written onto the round it repeats, by run id, once
+ *  - UD-4  any other event, an unreadable conclusion, or an unmeasured round runs in full
+ *  - UD-5  the round counter leaves the repeated pushes out; the real round is the Actions count less them
+ *  - UD-6  no reviewer prompt on an unchanged diff, no spare run, no merge, no entry, no threads
+ *  - UD-7  the check repeats the earlier conclusion under the title, red stays red
+ *  - UD-8  the committed workflow carries the step before the count, and every consumer reads its output
+ */
+
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  AI_REVIEW_JOB,
+  AI_REVIEW_LEDGER_MARKER,
+  AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
+  AI_REVIEW_REQUIRED_EXIT,
+  AI_REVIEW_ROUNDS_STEP_ID,
+  AI_REVIEW_UNCHANGED_STEP_ID,
+  buildMergeDraftsScript,
+  buildPersistScript,
+  buildPromptStepScript,
+  buildRetryDecideScript,
+  buildReviewRunScript,
+  buildRoundsScript,
+  buildThreadsScript,
+  buildUnchangedScript,
+  buildVerifierPrompt,
+} from "../lib/scaffold/ai-review-step.ts";
+import { commitFixture, configureFixtureIdentity, initFixtureRepo } from "./helpers/git-fixture.ts";
+
+// Each case builds a real git repository with three merge refs.
+setDefaultTimeout(60_000);
+
+const WORKFLOW = join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml");
+const RUN_ID = "9001";
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, stdio: "pipe", encoding: "utf8" }).trim();
+
+interface Rig {
+  dir: string;
+  repo: string;
+  bin: string;
+  base0: string;
+  base1: string;
+  /** The merge ref built on the first base, with the branch's one change. */
+  merge0: string;
+  /** The merge ref built on the moved base, same change. */
+  merge1: string;
+  /** The merge ref built on the moved base, with one more changed line in the PR's file. */
+  mergeChanged: string;
+}
+
+// One rig for the file: every git call here costs a second or more on a busy
+// machine, and each case only checks out a different merge ref.
+let cached: Rig | undefined;
+afterAll(() => {
+  if (cached) rmSync(cached.dir, { recursive: true, force: true });
+});
+function makeRig(): Rig {
+  return (cached ??= buildRig());
+}
+
+function buildRig(): Rig {
+  const dir = mkdtempSync(join(tmpdir(), "ai-review-unchanged-"));
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  initFixtureRepo(repo);
+  configureFixtureIdentity(repo);
+  writeFileSync(join(repo, "a.txt"), "one\ntwo\nthree\n");
+  writeFileSync(join(repo, "other.txt"), "x\n");
+  commitFixture(repo, "base0");
+  const base0 = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-q", "-b", "feature");
+  writeFileSync(join(repo, "a.txt"), "one\ntwo\nthree\nfour\n");
+  commitFixture(repo, "the pull request's change");
+  git(repo, "checkout", "-q", "-b", "feature-more", "feature");
+  writeFileSync(join(repo, "a.txt"), "one\ntwo\nthree\nfour\nfive\n");
+  commitFixture(repo, "one more line");
+  git(repo, "checkout", "-q", "main");
+  const mergeOn = (base: string, head: string, name: string) => {
+    git(repo, "checkout", "-q", "-B", name, base);
+    git(repo, "merge", "-q", "--no-ff", "-m", name, head);
+    return git(repo, "rev-parse", "HEAD");
+  };
+  const merge0 = mergeOn(base0, "feature", "merge0");
+  git(repo, "checkout", "-q", "-B", "main", base0);
+  writeFileSync(join(repo, "other.txt"), "y\n");
+  commitFixture(repo, "base moves");
+  const base1 = git(repo, "rev-parse", "HEAD");
+  const merge1 = mergeOn(base1, "feature", "merge1");
+  const mergeChanged = mergeOn(base1, "feature-more", "merge-changed");
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "curl"),
+    `#!/usr/bin/env bash
+dir=${JSON.stringify(dir)}
+printf '%s\\n' "$*" >> "$dir/curl-argv.txt"
+case "$*" in
+  *"-X PATCH"*) cat > "$dir/patch.json"; printf '{}' ;;
+  *"/actions/runs/"*) [ -f "$dir/conclusion.txt" ] || exit 22; printf '{"conclusion":"%s"}' "$(cat "$dir/conclusion.txt")" ;;
+  *"/comments"*) [ -f "$dir/comments.json" ] || exit 22; cat "$dir/comments.json" ;;
+  *) exit 22 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "curl"), 0o755);
+  return { dir, repo, bin, base0, base1, merge0, merge1, mergeChanged };
+}
+
+/** The ledger comment: the real marker, the bot login, one fenced JSON block. */
+function ledger(dir: string, rounds: unknown[], doc: "array" | "object" = "object") {
+  const json = JSON.stringify(doc === "array" ? rounds : { rounds, truncated: 0 }, null, 2);
+  const body = `${AI_REVIEW_LEDGER_MARKER}\n<details>\n<summary>AI review findings ledger</summary>\n\n\`\`\`json\n${json}\n\`\`\`\n</details>`;
+  writeFileSync(
+    join(dir, "comments.json"),
+    JSON.stringify([{ id: 77, user: { type: "Bot", login: "github-actions[bot]" }, body }]),
+  );
+}
+
+const run = (script: string, rig: Rig, env: Record<string, string>, cwd?: string) => {
+  const out = join(rig.dir, `out-${Math.random().toString(36).slice(2)}.txt`);
+  writeFileSync(out, "");
+  const sh = join(rig.dir, `s-${Math.random().toString(36).slice(2)}.sh`);
+  writeFileSync(sh, script);
+  const r = spawnSync("bash", ["-e", sh], {
+    cwd: cwd ?? rig.repo,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${rig.bin}:${process.env.PATH}`, GITHUB_OUTPUT: out, ...env },
+  });
+  const outputs: Record<string, string> = {};
+  for (const l of readFileSync(out, "utf8").split("\n")) {
+    const i = l.indexOf("=");
+    if (i > 0) outputs[l.slice(0, i)] = l.slice(i + 1);
+  }
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr, outputs };
+};
+
+const decideEnv = (rig: Rig, builtOn: string, over: Record<string, string> = {}) => ({
+  AI_REVIEW_EVENT: "pull_request",
+  AI_REVIEW_EVENT_ACTION: "synchronize",
+  AI_REVIEW_LEDGER_PR: "12",
+  AI_REVIEW_LEDGER_TOKEN: "t",
+  AI_REVIEW_LEDGER_REPO: "o/r",
+  AI_REVIEW_LEDGER_API: "https://api.example.invalid",
+  AI_REVIEW_BUILT_ON: builtOn,
+  GITHUB_RUN_ID: RUN_ID,
+  ...over,
+});
+
+/** Digest of the diff at `merge`, read the way the step reads it, with no ledger to compare to. */
+function digestAt(rig: Rig, merge: string, builtOn: string): string {
+  git(rig.repo, "checkout", "-q", merge);
+  rmSync(join(rig.dir, "comments.json"), { force: true });
+  const r = run(buildUnchangedScript(), rig, decideEnv(rig, builtOn));
+  return r.outputs.digest ?? "";
+}
+
+const entry = (digest: string | null, over: Record<string, unknown> = {}) => ({
+  at: "2026-12-03T00:00:00Z",
+  sha: "abc",
+  run: "111",
+  round: 1,
+  verdict: "BLOCK",
+  digest,
+  findings: [],
+  ...over,
+});
+
+describe("UD: the decide step", () => {
+  test("UD-1/UD-2/UD-3: an unchanged diff is repeated from the ledger and recorded; a changed one is not", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      expect(d0).toMatch(/^[0-9a-f]{40}$/);
+      ledger(rig.dir, [entry(d0)]);
+      writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
+
+      // The base moved and was merged in: head B, same diff.
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      const same = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1));
+      expect(same.code).toBe(0);
+      expect(same.outputs).toMatchObject({ unchanged: "yes", of_round: "1", conclusion: "failure", digest: d0, skipped: "0" });
+      // UD-3: written onto round 1, as this run's id, in the same ledger comment.
+      const patch = JSON.parse(readFileSync(join(rig.dir, "patch.json"), "utf8")) as { body: string };
+      const doc = JSON.parse(patch.body.split("```json\n")[1]!.split("\n```")[0]!) as { rounds: any[] };
+      expect(doc.rounds[0].unchanged).toEqual([RUN_ID]);
+      expect(doc.rounds).toHaveLength(1);
+      expect(patch.body.startsWith(AI_REVIEW_LEDGER_MARKER)).toBe(true);
+      expect(readFileSync(join(rig.dir, "curl-argv.txt"), "utf8")).toContain("/issues/comments/77");
+
+      // One changed line in the PR's own file: reviewed in full.
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+      git(rig.repo, "checkout", "-q", rig.mergeChanged);
+      const changed = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1));
+      expect(changed.outputs.unchanged).toBe("no");
+      expect(changed.outputs.digest).toMatch(/^[0-9a-f]{40}$/);
+      expect(changed.outputs.digest).not.toBe(d0);
+      expect(existsSync(join(rig.dir, "patch.json"))).toBe(false);
+
+      // The mutant: without the digest comparison it reviews nothing at the changed head.
+      const real = buildUnchangedScript();
+      const clause = "$last.digest == $d";
+      expect(real.split(clause).length - 1).toBe(1);
+      const mutant = real.replace(clause, "true");
+      const m = run(mutant, rig, decideEnv(rig, rig.base1));
+      expect(m.outputs.unchanged).toBe("yes");
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  test("UD-3: a re-run of the same job is not counted twice", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      ledger(rig.dir, [entry(d0, { unchanged: [RUN_ID] })]);
+      writeFileSync(join(rig.dir, "conclusion.txt"), "success");
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      const r = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1));
+      expect(r.outputs).toMatchObject({ unchanged: "yes", skipped: "1", conclusion: "success" });
+      const patch = JSON.parse(readFileSync(join(rig.dir, "patch.json"), "utf8")) as { body: string };
+      const doc = JSON.parse(patch.body.split("```json\n")[1]!.split("\n```")[0]!) as { rounds: any[] };
+      expect(doc.rounds[0].unchanged).toEqual([RUN_ID]);
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  test("UD-4: any other event, an unreadable conclusion or an unmeasured round runs in full", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      const readings: Array<[string, () => void, Record<string, string>]> = [
+        ["opened", () => { ledger(rig.dir, [entry(d0)]); writeFileSync(join(rig.dir, "conclusion.txt"), "failure"); }, { AI_REVIEW_EVENT_ACTION: "opened" }],
+        ["no conclusion readable", () => { ledger(rig.dir, [entry(d0)]); rmSync(join(rig.dir, "conclusion.txt"), { force: true }); }, {}],
+        ["conclusion cancelled", () => { ledger(rig.dir, [entry(d0)]); writeFileSync(join(rig.dir, "conclusion.txt"), "cancelled"); }, {}],
+        ["round recorded no verdict", () => { ledger(rig.dir, [entry(d0, { verdict: null })]); writeFileSync(join(rig.dir, "conclusion.txt"), "failure"); }, {}],
+        ["red for a reason that is not a finding: the round's own verdict was PASS", () => { ledger(rig.dir, [entry(d0, { verdict: "PASS" })]); writeFileSync(join(rig.dir, "conclusion.txt"), "failure"); }, {}],
+        ["round recorded no digest", () => { ledger(rig.dir, [entry(null)]); writeFileSync(join(rig.dir, "conclusion.txt"), "failure"); }, {}],
+        ["ledger absent", () => { rmSync(join(rig.dir, "comments.json"), { force: true }); writeFileSync(join(rig.dir, "comments.json"), "[]"); }, {}],
+        ["comments unreadable", () => { rmSync(join(rig.dir, "comments.json"), { force: true }); }, {}],
+        ["not a pull request", () => { ledger(rig.dir, [entry(d0)]); writeFileSync(join(rig.dir, "conclusion.txt"), "failure"); }, { AI_REVIEW_EVENT: "merge_group", AI_REVIEW_LEDGER_PR: "" }],
+        ["the last round is an older digest", () => { ledger(rig.dir, [entry(d0, { round: 1 }), entry("0".repeat(40), { round: 2, run: "222" })]); writeFileSync(join(rig.dir, "conclusion.txt"), "failure"); }, {}],
+      ];
+      for (const [name, plant, over] of readings) {
+        rmSync(join(rig.dir, "patch.json"), { force: true });
+        plant();
+        const r = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1, over));
+        expect({ name, code: r.code, unchanged: r.outputs.unchanged }).toEqual({ name, code: 0, unchanged: "no" });
+        expect({ name, patched: existsSync(join(rig.dir, "patch.json")) }).toEqual({ name, patched: false });
+      }
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  test("UD-5: a count that could not be read is empty and a ledger that is absent is zero", () => {
+    const rig = makeRig();
+    try {
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      rmSync(join(rig.dir, "comments.json"), { force: true });
+      expect(run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1)).outputs.skipped).toBe("");
+      writeFileSync(join(rig.dir, "comments.json"), "[]");
+      expect(run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1)).outputs.skipped).toBe("0");
+      expect(run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1, { AI_REVIEW_BUILT_ON: "" })).outputs.skipped).toBe("");
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  test("UD-4: the digest is recorded even when nothing is compared, and the bare-array ledger is read", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      ledger(rig.dir, [entry(d0, { unchanged: ["1", "2"] })], "array");
+      writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      const r = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1, { AI_REVIEW_EVENT_ACTION: "reopened" }));
+      expect(r.outputs).toMatchObject({ unchanged: "no", digest: d0, skipped: "2" });
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+});
+
+describe("UD: what the rest of the job does with the answer", () => {
+  test("UD-5: the round counter leaves the repeated pushes out, and never goes below 1", () => {
+    const rig = makeRig();
+    try {
+      const roundsEnv = (skipped: string) => ({
+        AI_REVIEW_ROUNDS_BRANCH: "feature",
+        AI_REVIEW_ROUNDS_SINCE: "2026-12-01T00:00:00Z",
+        AI_REVIEW_ROUNDS_REPO: "o/r",
+        AI_REVIEW_ROUNDS_API: "https://api.example.invalid",
+        AI_REVIEW_ROUNDS_TOKEN: "t",
+        AI_REVIEW_EVENT: "pull_request",
+        AI_REVIEW_ROUND_PATH: join(rig.dir, "round.txt"),
+        AI_REVIEW_INTENT_PATH: join(rig.dir, "intent.txt"),
+        AI_REVIEW_UNCHANGED_SKIPPED: skipped,
+      });
+      // A curl that answers the run count only.
+      const bin5 = join(rig.dir, "bin5");
+      mkdirSync(bin5, { recursive: true });
+      writeFileSync(join(bin5, "curl"), `#!/usr/bin/env bash\nprintf '{"total_count":5,"workflow_runs":[]}'\n`);
+      chmodSync(join(bin5, "curl"), 0o755);
+      const at = (skipped: string) =>
+        run(buildRoundsScript(), rig, { ...roundsEnv(skipped), PATH: `${bin5}:${process.env.PATH}` }).outputs.round;
+      expect(at("")).toBe("5");
+      expect(at("0")).toBe("5");
+      expect(at("2")).toBe("3");
+      expect(at("4")).toBe("1");
+      // More repeated pushes than runs is a reading that cannot be right: the count stands.
+      expect(at("5")).toBe("5");
+      expect(at("junk")).toBe("5");
+      // An unread count is said so, and the Actions count stands.
+      const unread = run(buildRoundsScript(), rig, { ...roundsEnv(""), PATH: `${bin5}:${process.env.PATH}` });
+      expect(unread.outputs.round).toBe("5");
+      expect(unread.stdout).toContain("could not be read");
+      expect(run(buildRoundsScript(), rig, { ...roundsEnv("2"), PATH: `${bin5}:${process.env.PATH}` }).stdout).not.toContain("could not be read");
+      expect(readFileSync(join(rig.dir, "round.txt"), "utf8")).toContain("review_round=3");
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  test("UD-6: no prompt, no spare run, no merge, no ledger entry and no threads on an unchanged diff", () => {
+    const rig = makeRig();
+    try {
+      const paths = Object.fromEntries(Object.keys(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(n => [n, join(rig.dir, n)]));
+      const flag = (yes: boolean) => ({ AI_REVIEW_UNCHANGED: yes ? "yes" : "no", AI_REVIEW_UNCHANGED_OF: "2" });
+
+      const promptYes = run(buildPromptStepScript(), rig, { ...paths, ...flag(true) });
+      expect(promptYes.code).toBe(0);
+      expect(promptYes.outputs.prompt).toBe("");
+      expect(promptYes.stdout).toContain("no reviewer run starts");
+      // The multi-line output lands under a heredoc key, so read it as one.
+      const heredoc = (script: string, over: Record<string, string>) => {
+        const out = join(rig.dir, "heredoc.txt");
+        writeFileSync(out, "");
+        const sh = join(rig.dir, "h.sh");
+        writeFileSync(sh, script);
+        spawnSync("bash", ["-e", sh], { cwd: rig.repo, encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: out, ...paths, ...over } });
+        return readFileSync(out, "utf8");
+      };
+      expect(heredoc(buildPromptStepScript(), flag(false)).length).toBeGreaterThan(500);
+      expect(heredoc(buildPromptStepScript(), flag(true))).toBe("prompt=\n");
+
+      // A run that failed before the reviewer started would be run again: not on an unchanged diff.
+      const failed = { AI_REVIEW_MODE: "vertex", AI_REVIEW_RUN_1_OUTCOME: "failure", AI_REVIEW_RUN_2_OUTCOME: "success", AI_REVIEW_RUN_3_OUTCOME: "success" };
+      expect(run(buildRetryDecideScript(), rig, { ...paths, ...failed, ...flag(false) }).outputs.retry_for).toBe("1");
+      const retryYes = run(buildRetryDecideScript(), rig, { ...paths, ...failed, ...flag(true) });
+      expect(retryYes.outputs.retry_for).toBe("");
+
+      // The merge removes no payload it never had and reports no failure.
+      const payload = join(rig.dir, "findings", "ai-review-findings.json");
+      mkdirSync(join(rig.dir, "findings"));
+      const merge = run(buildMergeDraftsScript("0.0.0"), rig, { AI_REVIEW_FINDINGS_PATH: payload, ...flag(true) });
+      expect(merge.code).toBe(0);
+      expect(merge.stdout + merge.stderr).not.toContain("::error");
+      expect(merge.stdout).toContain("nothing to merge");
+
+      // The ledger writer records nothing and makes no request.
+      rmSync(join(rig.dir, "curl-argv.txt"), { force: true });
+      const persist = run(buildPersistScript(), rig, {
+        AI_REVIEW_LEDGER_PR: "12", AI_REVIEW_LEDGER_TOKEN: "t", AI_REVIEW_LEDGER_REPO: "o/r", ...flag(true),
+      });
+      expect(persist.code).toBe(0);
+      expect(persist.stdout).toContain("nothing is recorded");
+      expect(existsSync(join(rig.dir, "curl-argv.txt"))).toBe(false);
+
+      // The threads step posts none.
+      const threads = run(buildThreadsScript("0.0.0"), rig, { AI_REVIEW_THREADS_PR: "12", ...flag(true) });
+      expect(threads.code).toBe(0);
+      expect(threads.stdout).toContain("no threads were posted");
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  test("UD-7: the check repeats the earlier conclusion under the title; red stays red", () => {
+    const rig = makeRig();
+    try {
+      const base = { AI_REVIEW_MODE: "vertex", AI_REVIEW_UNCHANGED: "yes", AI_REVIEW_UNCHANGED_OF: "2", AI_REVIEW_EVENT: "pull_request" };
+      const title = "diff unchanged since round 2%3A not reviewed again";
+      const green = run(buildReviewRunScript("0.0.0"), rig, { ...base, AI_REVIEW_UNCHANGED_CONCLUSION: "success" });
+      expect(green.code).toBe(0);
+      expect(green.stdout).toContain(`::notice title=${title}::`);
+      const red = run(buildReviewRunScript("0.0.0"), rig, { ...base, AI_REVIEW_UNCHANGED_CONCLUSION: "failure" });
+      expect(red.code).toBe(AI_REVIEW_REQUIRED_EXIT);
+      expect(red.stderr).toContain(`::error title=${title}::`);
+      expect(red.stderr).toContain("until the diff changes");
+      // Without the answer the report step does what it did: a pull request with no payload is not green here.
+      const not = run(buildReviewRunScript("0.0.0"), rig, { ...base, AI_REVIEW_UNCHANGED: "no", AI_REVIEW_UNCHANGED_CONCLUSION: "success" });
+      expect(not.stdout + not.stderr).not.toContain("diff unchanged");
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  test("UD-8: the committed workflow has the step before the count, and every consumer reads its output", () => {
+    const doc = Bun.YAML.parse(readFileSync(WORKFLOW, "utf8")) as any;
+    const steps: any[] = doc?.jobs?.[AI_REVIEW_JOB]?.steps ?? [];
+    const at = (id: string) => steps.findIndex(s => s?.id === id);
+    expect(at(AI_REVIEW_UNCHANGED_STEP_ID)).toBeGreaterThan(at("ai-review-restore-untrusted"));
+    expect(at(AI_REVIEW_UNCHANGED_STEP_ID)).toBeLessThan(at(AI_REVIEW_ROUNDS_STEP_ID));
+    const reads = (id: string, name: string) => steps[at(id)]?.env?.[name];
+    const out = (o: string) => `\${{ steps.${AI_REVIEW_UNCHANGED_STEP_ID}.outputs.${o} }}`;
+    expect(reads(AI_REVIEW_ROUNDS_STEP_ID, "AI_REVIEW_UNCHANGED_SKIPPED")).toBe(out("skipped"));
+    for (const id of ["ai-review-prompt", "ai-review-retry-decide", "ai-review-merge", "ai-review-verifier-evidence", "ai-review-threads", "ai-review-persist", "ai-review-run"]) {
+      expect({ id, v: reads(id, "AI_REVIEW_UNCHANGED") }).toEqual({ id, v: out("unchanged") });
+    }
+    expect(reads("ai-review-persist", "AI_REVIEW_DIFF_DIGEST")).toBe(out("digest"));
+    expect(reads("ai-review-run", "AI_REVIEW_UNCHANGED_CONCLUSION")).toBe(out("conclusion"));
+    // The verifiers make no model call either: their prompt is empty on an unchanged diff and is
+    // otherwise exactly the text the generator writes, read back through format() and the quoting.
+    for (let k = 1; k <= 3; k++) {
+      const prompt: string = steps[at(`ai-review-verifier-${k}`)]?.with?.prompt;
+      const m = /^\$\{\{ steps\.ai-review-unchanged\.outputs\.unchanged != 'yes' && format\('([\s\S]*)'((?:, [\w.-]+)*)\) \|\| '' \}\}\s*$/.exec(prompt ?? "");
+      expect({ k, gated: m !== null }).toEqual({ k, gated: true });
+      const args = (m![2] ?? "").split(", ").filter(Boolean);
+      const text = m![1]!
+        .replace(/\{(\d+)\}/g, "\u0000$1\u0000")
+        .replaceAll("{{", "{")
+        .replaceAll("}}", "}")
+        .replaceAll("''", "'")
+        .replace(/\u0000(\d+)\u0000/g, (_x, i: string) => `\${{ ${args[Number(i)]} }}`);
+      expect(text).toBe(buildVerifierPrompt(k).trimEnd());
+    }
+    // No reviewer run is skipped by an `if:`: a skipped required check can read as satisfied.
+    expect(steps.filter(s => s?.if !== undefined)).toEqual([]);
+  });
+});
