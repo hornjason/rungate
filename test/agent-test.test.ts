@@ -161,3 +161,103 @@ describe("#3486: agent-test runs the changed test files plus the census line", (
     expect(r.out.split(/\s+/)).toContain("sub/deep.test.ts");
   });
 });
+
+// #3663: a real run streams one line per suite as it finishes, keeps the whole
+// output in a log whose path comes first, and ends a failure on the titles + path.
+const PASS = (t: string) => `import { test } from "bun:test";\ntest("${t} one", () => {});\ntest("${t} two", () => {});\n`;
+const STUB_CENSUS = (() => {
+  const d = mkdtempSync(join(tmpdir(), "rg-agent-test-census-"));
+  dirs.push(d);
+  const f = join(d, "census.ts");
+  writeFileSync(f, 'console.log("bun test");\n'); // routes nothing: only the diff's own test files run
+  return f;
+})();
+
+function spawnRun(dir: string, log: string) {
+  return Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", STUB_CENSUS, "--log", log], {
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, CLAUDECODE: "1" }, // bun hides passing tests under this; the script must still read each suite
+  });
+}
+
+async function collect(s: ReadableStream<Uint8Array>, onLine?: (l: string, all: string[]) => void) {
+  const lines: string[] = [];
+  let buf = "";
+  for await (const chunk of s as unknown as AsyncIterable<Uint8Array>) {
+    buf += new TextDecoder().decode(chunk);
+    let i: number;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      lines.push(buf.slice(0, i));
+      onLine?.(buf.slice(0, i), lines);
+      buf = buf.slice(i + 1);
+    }
+  }
+  if (buf) lines.push(buf);
+  return lines;
+}
+
+describe("#3663: agent-test streams each suite and keeps a log", () => {
+  test("three suites print three lines as each finishes, and the log holds every line of output", async () => {
+    const dir = fixture();
+    const log = join(dir, "run.log");
+    const release = join(dir, "release");
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    writeFileSync(join(dir, "b.test.ts"), PASS("beta"));
+    // The third suite cannot finish until the harness has SEEN the first two lines:
+    // a script that buffers to the end deadlocks here instead of passing.
+    writeFileSync(
+      join(dir, "c.test.ts"),
+      `import { test } from "bun:test";\nimport { existsSync } from "fs";\n` +
+        `test("gamma one", () => { for (let i = 0; i < 400 && !existsSync(${JSON.stringify(release)}); i++) Bun.sleepSync(50); });\n`,
+    );
+    const p = spawnRun(dir, log);
+    const seen: string[] = [];
+    const outP = collect(p.stdout, (l, all) => {
+      seen.push(l);
+      if (all.filter(x => /^agent-test: suite /.test(x)).length >= 2) writeFileSync(release, "go");
+    });
+    const [out, , code] = await Promise.all([outP, collect(p.stderr), p.exited]);
+    expect(code, out.join("\n")).toBe(0);
+    expect(out[0], "the log path is printed first").toBe(`agent-test: log ${log}`);
+    const suites = out.filter(l => /^agent-test: suite /.test(l));
+    expect(suites).toHaveLength(3);
+    for (const [name, n] of [["a.test.ts", 2], ["b.test.ts", 2], ["c.test.ts", 1]] as const) {
+      expect(suites.find(l => l.includes(name)), name).toMatch(new RegExp(`${n} pass, 0 fail`));
+    }
+    const logText = readFileSync(log, "utf8");
+    for (const t of ["alpha one", "alpha two", "beta one", "beta two", "gamma one"]) {
+      expect(logText, `log holds (pass) ${t}`).toContain(`(pass) ${t}`);
+    }
+    expect(logText).toContain("Ran 5 tests across 3 files");
+  }, 30_000);
+
+  test("a failing suite ends on its test title and the log path, with bun's exit code", async () => {
+    const dir = fixture();
+    const log = join(dir, "run.log");
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    writeFileSync(
+      join(dir, "b.test.ts"),
+      'import { expect, test } from "bun:test";\ntest("flaky timeout title", () => { expect(1).toBe(2); });\ntest("beta ok", () => {});\n',
+    );
+    const p = spawnRun(dir, log);
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code).toBe(1);
+    const last = out.slice(-4).join("\n");
+    expect(last, "failing title in the last lines").toContain("flaky timeout title");
+    expect(last, "log path in the last lines").toContain(log);
+    expect(out.find(l => /^agent-test: suite .*b\.test\.ts/.test(l)), "failed suite is marked").toMatch(/1 pass, 1 fail/);
+    expect(readFileSync(log, "utf8")).toContain("Expected: 2"); // the detail the tail would have lost
+  }, 30_000);
+
+  test("a run that fails with no failing title still points at the log", async () => {
+    const dir = fixture();
+    const log = join(dir, "run.log");
+    writeFileSync(join(dir, "a.test.ts"), 'import { x } from "./no-such-module";\n');
+    const p = spawnRun(dir, log);
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code).not.toBe(0);
+    expect(out.slice(-3).join("\n")).toContain(log);
+    expect(out.slice(-3).join("\n")).toMatch(/no failing test title/);
+  }, 30_000);
+});
