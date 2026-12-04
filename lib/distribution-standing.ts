@@ -200,7 +200,7 @@ export interface RegistryReading {
   latest: string | null;
   /** The release immediately before it, by publish time. */
   previous: string | null;
-  /** The release candidate on `next`, while it is newer than `latest` (`candidateOnNext`). */
+  /** The release candidate on `next`, while it sorts above `latest` (`candidateOnNext`). */
   next?: string | null;
   /** The final before `latest`, skipping candidates (`previousFinalPublished`). */
   previousFinal?: string | null;
