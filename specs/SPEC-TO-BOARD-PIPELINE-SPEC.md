@@ -691,10 +691,12 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       placement: Phase 7
       proved-by: test/criterion-label-workflow.test.ts "SC-2832: an issue is placed from its criterion when it is opened or edited (ADR-035)"
       fingerprint: 632ff679
-- [ ] SC-2839: A pull request whose diff touches none of the board-pipeline paths ADR-042 Decision 4 names runs none of the live-board done items in the required test check, and prints which diff it read; a pull request whose diff cannot be read runs them. (behavioral)
+- [x] SC-2839: A pull request whose diff touches none of the board-pipeline paths ADR-042 Decision 4 names runs none of the live-board done items in the required test check, and prints which diff it read; a pull request whose diff cannot be read runs them. (behavioral)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
+      proved-by: test/live-board-diff-decision.test.ts "SC-2839: a diff touching no board-pipeline path skips the live items, and the output names the diff it read"
+      fingerprint: 2eb93ffe
 - [x] SC-2840: On a push to main, on a schedule and by workflow_dispatch, the live-board readings run as one reading that is red when any reading is short or unmeasured, and that updates one open tracker issue in place with which items were short, which unmeasured and why, the commit and run read, and the time (ADR-042 Decisions 2 and 3). (behavioral)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test

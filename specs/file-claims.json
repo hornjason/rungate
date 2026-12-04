@@ -54,15 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3642-rg-w316",
-      "paths": [
-        "lib/scaffold/ai-review-step.ts",
-        "test/ai-review-confine.test.ts",
-        ".github/workflows/ai-review.yml"
-      ],
-      "issue": 3642
-    },
-    {
       "owner": "w/3574-rg-w283",
       "paths": [
         "lib/scaffold/ai-review-answered-workflow.ts",
