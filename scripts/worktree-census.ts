@@ -999,62 +999,158 @@ export function readWorktreeList(repo: string): string {
 }
 
 /**
- * Every pull request, through the REST API, paginated.
+ * What `readPullRequests` may be told, and what it reports back.
+ *
+ * `sinceMs` is how far back the CLOSED list must reach: the creation time of
+ * the oldest linked worktree (`oldestWorktreeMs`). Absent means "to the end of
+ * the list". `tally.calls` is incremented once per `gh` call, so a caller can
+ * print what the read cost (#3588).
+ */
+export interface PullReadOptions {
+  sinceMs?: number;
+  tally?: { calls: number };
+}
+
+/** The page size of every pulls read: GitHub's maximum. */
+const PULLS_PER_PAGE = 100;
+
+/** `jq` for one page: a header `[rows on the page, last updated_at]`, then one row per same-repository PR. */
+const PULLS_PAGE_JQ =
+  "([length, (last | .updated_at)] | @json), (.[] | " +
+  "select(.head.repo != null and .head.repo.full_name == .base.repo.full_name)" +
+  " | [.number, .head.ref, .head.sha, .state, .merged_at] | @json)";
+
+/**
+ * The pull requests a verdict can use: every open one, plus those closed since
+ * the oldest linked worktree was created (#3588).
+ *
+ * Not `state=all` (#3588): that read every pull request the repository ever
+ * had, 20 pages on rungate, on every SessionStart. The open list is read to its
+ * end; the closed list is asked `sort=updated&direction=desc` and stops at the
+ * first page whose last row was updated before `sinceMs`. A pull request merged
+ * or closed since a worktree was cut was updated at or after that time, so the
+ * pull requests the stop skips were settled before the oldest worktree was
+ * cut. A worktree cut later on such a PR's branch reads NO_PR, not MERGED.
+ *
+ * **What a miss costs.** A pull request this read does not return makes its
+ * branch read NO_PR, and NO_PR is never ABANDONED through the merge reading
+ * (`verdictFor`; the content check `landedOnMain` is independent of this
+ * list). A miss never removes a worktree through the merge reading. It can
+ * still shorten the wait: a NO_PR row whose content `landedOnMain` finds on
+ * main becomes ON_MAIN, which has no merged-at, so it takes the short grace
+ * (`graceMs`) from file age alone, up to the PR's own grace earlier. Every
+ * other reading (clean, unheld, age, content on main) must still agree.
  *
  * Not `gh pr list --limit 2000` (#3407): that is one GraphQL query, so it is
  * rate-limited, and it silently stops at its limit while the repository passes
- * 1,800 pull requests. On 2026-12-01 the sweep logged "61 UNMEASURED of 63"
- * and "78 of 80" because that read failed. `gh api --paginate` follows the
- * `Link` header to the end and counts against the REST limit.
+ * 1,800 pull requests. This is REST, one call per page, paged by hand so
+ * `tally` counts exactly what was spent (`gh api --paginate` hides the count).
  *
  * Still one logical read and not one per worktree. The failure reason is the
  * first line of `gh`'s own stderr, so a log says why the read failed.
  */
-export function readPullRequests(repoFlag: string | null, cwd?: string): Measured<PullRequest[]> {
-  const endpoint = `repos/${repoFlag ?? "{owner}/{repo}"}/pulls?state=all&per_page=100`;
-  // Same-repository branches only: a fork's `head.ref` can collide with a local
-  // branch name. REST lists newest first and `indexPullRequests` keeps the last
-  // row per state, so the list is reversed below to make that the newest.
-  const argv = ["api", "--paginate", endpoint, "--jq",
-    ".[] | select(.head.repo != null and .head.repo.full_name == .base.repo.full_name)" +
-      " | [.number, .head.ref, .head.sha, .state, .merged_at] | @json"];
-  let out: string;
-  try {
-    out = execFileSync("gh", argv, {
-      encoding: "utf-8",
-      stdio: ["pipe", "pipe", "pipe"],
-      maxBuffer: 256 * 1024 * 1024,
-      // The `{owner}/{repo}` placeholder resolves from gh's directory, so a
-      // census of another checkout must read that checkout's repository.
-      cwd,
-    });
-  } catch (e) {
-    const err = e as { stderr?: string; message?: string };
-    const msg = String(err.stderr || err.message || "").split("\n").find(l => l.trim() !== "") ?? "no output";
-    return couldNotRead(`gh api ${endpoint} failed: ${msg.trim()}`);
-  }
+export function readPullRequests(
+  repoFlag: string | null,
+  cwd?: string,
+  opts: PullReadOptions = {},
+): Measured<PullRequest[]> {
+  const base = `repos/${repoFlag ?? "{owner}/{repo}"}/pulls`;
   const pulls: PullRequest[] = [];
-  for (const line of out.split("\n")) {
-    if (line.trim() === "") continue;
-    let row: unknown;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      return couldNotRead(`gh api returned a line that is not JSON: ${line.slice(0, 60)}`);
+  for (const list of ["open", "closed"] as const) {
+    const query = list === "open"
+      ? `state=open&per_page=${PULLS_PER_PAGE}`
+      : `state=closed&sort=updated&direction=desc&per_page=${PULLS_PER_PAGE}`;
+    for (let page = 1; ; page++) {
+      const endpoint = `${base}?${query}&page=${page}`;
+      let out: string;
+      if (opts.tally) opts.tally.calls += 1;
+      try {
+        out = execFileSync("gh", ["api", endpoint, "--jq", PULLS_PAGE_JQ], {
+          encoding: "utf-8",
+          stdio: ["pipe", "pipe", "pipe"],
+          maxBuffer: 256 * 1024 * 1024,
+          // The `{owner}/{repo}` placeholder resolves from gh's directory, so a
+          // census of another checkout must read that checkout's repository.
+          cwd,
+        });
+      } catch (e) {
+        const err = e as { stderr?: string; message?: string };
+        const msg = String(err.stderr || err.message || "").split("\n").find(l => l.trim() !== "") ?? "no output";
+        return couldNotRead(`gh api ${endpoint} failed: ${msg.trim()}`);
+      }
+      const lines = out.split("\n").filter(l => l.trim() !== "");
+      // The jq always prints a header, so nothing at all is gh failing quietly:
+      // a measured empty list here would be a lie that the sweep then caches.
+      if (lines.length === 0) return couldNotRead(`gh api ${endpoint} printed nothing`);
+      let header: unknown;
+      try {
+        header = JSON.parse(lines[0]);
+      } catch {
+        return couldNotRead(`gh api returned a line that is not JSON: ${lines[0].slice(0, 60)}`);
+      }
+      if (!Array.isArray(header) || typeof header[0] !== "number") {
+        return couldNotRead(`gh api returned a page header of an unexpected shape: ${lines[0].slice(0, 60)}`);
+      }
+      for (const line of lines.slice(1)) {
+        let row: unknown;
+        try {
+          row = JSON.parse(line);
+        } catch {
+          return couldNotRead(`gh api returned a line that is not JSON: ${line.slice(0, 60)}`);
+        }
+        if (!Array.isArray(row) || typeof row[0] !== "number" || typeof row[1] !== "string") {
+          return couldNotRead(`gh api returned a pull request row of an unexpected shape: ${line.slice(0, 60)}`);
+        }
+        const [number, headRefName, headRefOid, state, mergedAt] = row as [number, string, string, string, string | null];
+        pulls.push({
+          number,
+          headRefName,
+          headRefOid,
+          state: mergedAt ? "MERGED" : state === "open" ? "OPEN" : "CLOSED",
+          mergedAt: mergedAt ?? null,
+        });
+      }
+      if (header[0] < PULLS_PER_PAGE) break; // a short page is the last one
+      if (list === "closed" && opts.sinceMs !== undefined) {
+        // Sorted newest-updated first: the page's last row is its oldest. An
+        // unparseable time keeps reading; stopping early is the unsafe direction.
+        const last = typeof header[1] === "string" ? Date.parse(header[1]) : NaN;
+        if (!Number.isNaN(last) && last < opts.sinceMs) break;
+      }
     }
-    if (!Array.isArray(row) || typeof row[0] !== "number" || typeof row[1] !== "string") {
-      return couldNotRead(`gh api returned a pull request row of an unexpected shape: ${line.slice(0, 60)}`);
-    }
-    const [number, headRefName, headRefOid, state, mergedAt] = row as [number, string, string, string, string | null];
-    pulls.push({
-      number,
-      headRefName,
-      headRefOid,
-      state: mergedAt ? "MERGED" : state === "open" ? "OPEN" : "CLOSED",
-      mergedAt: mergedAt ?? null,
-    });
   }
+  // Same-repository branches only (the jq above). Each list is newest-updated
+  // first and `indexPullRequests` keeps the last row per state, so the list is
+  // reversed to make that the most recently updated.
   return took(pulls.reverse());
+}
+
+/**
+ * How far back the closed read must reach: the earliest creation time of any
+ * linked worktree, or `nowMs` when there is none to look back for (open pull
+ * requests only), or `null` when a creation time cannot be had on this file
+ * system, which means "read the closed list to its end" (#3588).
+ *
+ * The creation time is the birth time of the worktree's `.git` file, which
+ * `git worktree add` writes. A worktree whose directory is gone is skipped:
+ * its clean and age readings cannot be taken, so it is UNMEASURED whatever the
+ * pull requests say. The main checkout is skipped: it is never a candidate. So
+ * is a detached one: DETACHED never consults the pull request list.
+ */
+export function oldestWorktreeMs(records: readonly WorktreeRecord[], nowMs: number): number | null {
+  let oldest = nowMs;
+  for (const rec of records) {
+    if (rec.isMain || rec.branch === null) continue;
+    let born: number;
+    try {
+      born = lstatSync(join(rec.path, ".git")).birthtimeMs;
+    } catch {
+      continue;
+    }
+    if (!(born > 0)) return null;
+    if (born < oldest) oldest = born;
+  }
+  return oldest;
 }
 
 export function main(argv: string[]): number {
@@ -1066,7 +1162,7 @@ export function main(argv: string[]): number {
     maxEntries: args.maxEntries,
     nowMs: Date.now(),
     pulls: args.gh
-      ? readPullRequests(args.ghRepo, args.repo)
+      ? readPullRequests(args.ghRepo, args.repo, { sinceMs: oldestWorktreeMs(records, Date.now()) ?? undefined })
       : couldNotRead<PullRequest[]>("--no-gh was passed, so no pull request was consulted"),
     lsof: readLsof(),
   });
