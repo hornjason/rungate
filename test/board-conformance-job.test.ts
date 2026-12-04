@@ -348,7 +348,7 @@ describe("SC-2625: a hand edit on the payload's board turns the board job red", 
     const engine = read("specs/SPEC-TO-BOARD-PIPELINE-SPEC.md");
     const payload = engine.match(/^governs:.*Payload: (\S+\.md)/m)?.[1];
     expect(payload, "the engine spec no longer names its payload in governs:").toBeDefined();
-    const prefix = read(`specs/${payload}`).match(/^board:\n(?:\s+.*\n)*?\s+prefix: (\S+)/m)?.[1];
+    const prefix = read(`specs/${payload}`).match(/^board:\n(?:[ \t].*\n|\n)*?[ \t]+prefix: (\S+)/m)?.[1];
     expect(prefix, `specs/${payload} declares no board.prefix`).toBeDefined();
     expect(runBody()).toContain(`bun scripts/hand-edits.ts --prefix ${prefix} `);
   });
