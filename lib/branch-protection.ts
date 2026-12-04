@@ -1447,7 +1447,7 @@ export function readAnsweredGate(facts: ProtectionFacts, wf: AnsweredWorkflowRea
   return {
     verdict: "FAIL",
     reason:
-      `${AI_REVIEW_ANSWERED_WORKFLOW_FILE} exists, so an ${AI_REVIEW_ANSWERED_CONTEXT} status is set on every pull request, and ` +
+      `${AI_REVIEW_ANSWERED_WORKFLOW_FILE} exists, so it sets an ${AI_REVIEW_ANSWERED_CONTEXT} status once AI Review has run or a reply is posted, and ` +
       `${AI_REVIEW_ANSWERED_CONTEXT} is not a required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request ` +
       "merges with a finding thread nobody replied to.",
     remedy,
