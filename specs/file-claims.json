@@ -79,6 +79,15 @@
         "test/ai-review-finding-answered.test.ts"
       ],
       "issue": 3648
+    },
+    {
+      "owner": "w/3642-rg-w316",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-confine.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 3642
     }
   ]
 }
