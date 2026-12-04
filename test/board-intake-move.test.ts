@@ -17,7 +17,8 @@ import { readFileSync } from "fs";
 import { join } from "path";
 
 import { CLI_COMMANDS } from "../lib/cli-commands";
-import { moveToColumn, type GraphqlCall, type MoveResult } from "../lib/board-intake-move";
+import { MAX_INDEX_PAGES, moveToColumn, type GraphqlCall, type MoveResult } from "../lib/board-intake-move";
+import { EXIT_REFUSED, report } from "../scripts/board-intake-move";
 
 const ROOT = join(import.meta.dir, "..");
 const PROJECT = "PVT_project";
@@ -76,8 +77,8 @@ const valuesPage = (status: string | null, hasNextPage = false) => ({
     },
   },
 });
-const indexPage = (ids: string[], hasNextPage = false) => ({
-  node: { items: { pageInfo: { hasNextPage }, nodes: ids.map(id => ({ id })) } },
+const indexPage = (ids: string[], hasNextPage = false, endCursor?: string) => ({
+  node: { items: { pageInfo: { hasNextPage, ...(endCursor === undefined ? {} : { endCursor }) }, nodes: ids.map(id => ({ id })) } },
 });
 const WROTE = { updateProjectV2ItemFieldValue: { projectV2Item: { id: ITEM } } };
 
@@ -312,5 +313,57 @@ describe("#2183: a wrong-type id and a truncated field list are said as what the
     expect(long.result.ok ? "" : long.result.message).toContain("the field list has more than one page");
     const short = await move({ fields: [fieldsPage({ status })] });
     expect(short.result.ok ? "" : short.result.message).not.toContain("more than one page");
+  });
+});
+
+// #3684: the index check pages past 100 items and reads UNMEASURED, as a warning, past its bound.
+describe("#3684: the index check pages the query, and past its bound warns instead of failing", () => {
+  /** 250 items in one status: three pages of 100, 100 and 50, the target on the third. */
+  const pages = [
+    indexPage(Array.from({ length: 100 }, (_, i) => `PVTI_a${i}`), true, "c1"),
+    indexPage(Array.from({ length: 100 }, (_, i) => `PVTI_b${i}`), true, "c2"),
+    indexPage([...Array.from({ length: 49 }, (_, i) => `PVTI_c${i}`), ITEM], false),
+  ];
+
+  test("an item on page 3 of 250 is found: OK, the cursor carried from page to page", async () => {
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: pages });
+    expect(reason(r.result)).toBe("OK");
+    const index = r.calls.filter(c => c.kind === "index");
+    expect(index).toHaveLength(3);
+    expect(index.map(c => c.variables.after)).toEqual([undefined, "c1", "c2"]);
+  });
+
+  test("an item absent from every page of a fully-read index is not OK (a confirmed absence still refuses)", async () => {
+    const absent = [pages[0]!, pages[1]!, indexPage(["PVTI_other"], false)];
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: absent });
+    expect(reason(r.result)).toBe("INDEX_LAGGING");
+    // All three pages were read on each of the three attempts.
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(9);
+  });
+
+  test("an index with more pages than the bound: INDEX_TRUNCATED after exactly MAX_INDEX_PAGES reads", async () => {
+    const endless = Array.from({ length: MAX_INDEX_PAGES + 5 }, (_, i) => indexPage(["PVTI_x"], true, `c${i}`));
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: endless });
+    expect(reason(r.result)).toBe("INDEX_TRUNCATED");
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(MAX_INDEX_PAGES);
+    expect(r.result.ok ? "" : r.result.message).toContain(String(MAX_INDEX_PAGES));
+  });
+
+  test("the script reports INDEX_TRUNCATED as a ::warning and exit 0; every other refusal as ::error and EXIT_REFUSED", () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const io = { out: (l: string) => void out.push(l), err: (l: string) => void err.push(l) };
+    const truncated: MoveResult = { ok: false, reason: "INDEX_TRUNCATED", message: "UNMEASURED index" };
+    expect(report(truncated, io)).toBe(0);
+    expect(out.join("\n")).toContain("::warning title=Board intake::UNMEASURED index");
+    expect(err).toEqual([]);
+
+    for (const why of ["INDEX_LAGGING", "OVERWRITTEN", "API_FAILED", "VALUES_TRUNCATED", "UNEXPECTED"] as const) {
+      out.length = 0;
+      err.length = 0;
+      expect(report({ ok: false, reason: why, message: "bad" }, io), why).toBe(EXIT_REFUSED);
+      expect(err.join("\n")).toContain("::error title=Board intake::bad");
+      expect(out.join("\n")).not.toContain("::warning");
+    }
   });
 });
