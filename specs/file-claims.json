@@ -54,16 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3588-rg-w302",
-      "paths": [
-        "scripts/worktree-census.ts",
-        "scripts/worktree-sweep.ts",
-        "test/worktree-census.test.ts",
-        "test/worktree-sweep.test.ts"
-      ],
-      "issue": 3588
-    },
-    {
       "owner": "w/3582-rg-w307",
       "paths": [
         "test/route-scan.test.ts",
