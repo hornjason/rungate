@@ -54,13 +54,14 @@
       "issue": 3368
     },
     {
-      "owner": "w/3583-rg-w294",
+      "owner": "w/3588-rg-w302",
       "paths": [
-        "templates/process/work-loop.md",
-        ".claude/commands/work-loop.md",
-        "test/work-loop-command.test.ts"
+        "scripts/worktree-census.ts",
+        "scripts/worktree-sweep.ts",
+        "test/worktree-census.test.ts",
+        "test/worktree-sweep.test.ts"
       ],
-      "issue": 3583
+      "issue": 3588
     }
   ]
 }
