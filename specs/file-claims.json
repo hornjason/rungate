@@ -54,24 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3582-rg-w307",
-      "paths": [
-        "test/route-scan.test.ts",
-        "test/deep-modules.test.ts",
-        "test/board-command.test.ts",
-        "test/board-ready-fanout.test.ts",
-        "test/bun-version-agreement.test.ts",
-        "test/census-routing.test.ts",
-        "test/ci-global-tools.test.ts",
-        "test/incident-score.test.ts",
-        "test/scaffold-on-trigger-authored.test.ts",
-        "test/scaffold-ownership.test.ts",
-        "test/verify-phase-lock.test.ts",
-        "test/work-loop-command.test.ts"
-      ],
-      "issue": 3582
-    },
-    {
       "owner": "w/3638-rg-w309",
       "paths": [
         "lib/claude-md-contract.ts",
