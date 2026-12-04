@@ -234,7 +234,16 @@ export type GitRun = (args: string[]) => { status: number | null; stdout: string
  * delete and an add, so a board file moved away still counts. The plan is read
  * from HEAD, the same commits the diff is, never from the working tree.
  */
-export function readLiveBoardDiff(git: GitRun, range = "origin/main...HEAD"): DiffReading {
+export function readLiveBoardDiff(
+  git: GitRun,
+  range = "origin/main...HEAD",
+  event: string | undefined = process.env.GITHUB_EVENT_NAME,
+): DiffReading {
+  // A CI run that is not a pull request (a release tag cut from a release branch reads a
+  // non-empty diff with no board path) is not what Decision 4 lets skip: it runs the items.
+  if (event !== undefined && event !== "" && event !== "pull_request") {
+    return { read: false, why: `the run is a ${event} event, not a pull request` };
+  }
   const names = git(["diff", "--name-only", "--no-renames", range]);
   if (names.status !== 0) return { read: false, why: `git diff ${range} exited ${names.status}` };
   const mb = git(["merge-base", "origin/main", "HEAD"]);

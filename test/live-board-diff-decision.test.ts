@@ -95,6 +95,18 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     expect(liveBoardDecision(readLiveBoardDiff(planAt({ status: 0, stdout: goodPlan }, { status: 0, stdout: goodPlan }))).run).toBe(false);
   });
 
+  test("SC-2839: a run that is not a pull request runs the live items, even on a non-empty diff with no board path", () => {
+    const git: GitRun = (a) => (a[0] === "merge-base" ? { status: 0, stdout: "abc\n" } : { status: 0, stdout: "package.json\nSUCCESS.md\n" });
+    for (const event of ["push", "release", "merge_group", "workflow_dispatch"]) {
+      const d = liveBoardDecision(readLiveBoardDiff(git, "origin/main...HEAD", event));
+      expect(d.run, `a ${event} run skipped the live items on a release-shaped diff`).toBe(true);
+      expect(d.why).toMatch(new RegExp(`${event} event`));
+    }
+    // The controls: a pull_request event, and a local run (no event), read the diff and skip.
+    expect(liveBoardDecision(readLiveBoardDiff(git, "origin/main...HEAD", "pull_request")).run).toBe(false);
+    expect(liveBoardDecision(readLiveBoardDiff(git, "origin/main...HEAD", "")).run).toBe(false);
+  });
+
   test("SC-2839: the plan keeps the live items only when the diff changes a live item's command", () => {
     const planOf = (verify: string, session = "s1") =>
       JSON.stringify({ sessions: [session], stages: [{ items: [{ id: "B1", verify }, { id: "Z1", verify: "true" }] }] });
