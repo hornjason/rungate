@@ -44,7 +44,9 @@ const conventionRow = reviewMd.split("\n").find(l => l.startsWith("| Any code, a
 describe("#3647: a line stating a value, name or unit the diff changes is the stale side", () => {
   test("REVIEW.md has a section for it, after the section it pairs with", () => {
     expect(start, `REVIEW.md has no "${HEADING}" section`).toBeGreaterThan(-1);
+    expect(reviewMd.indexOf(REWRITE_HEADING), "the base section is missing").toBeGreaterThan(-1);
     expect(start).toBeGreaterThan(reviewMd.indexOf(REWRITE_HEADING));
+    expect(rewriteSection).toMatch(/A \*\*descriptive\*\* line states what the code is or does/);
   });
 
   test("it covers a descriptive line stating a value, a name or a unit, which the diff leaves unrewritten", () => {
@@ -55,12 +57,14 @@ describe("#3647: a line stating a value, name or unit the diff changes is the st
 
   test("it says the line is out of date, quotes it and names the file, and does not blame the code", () => {
     expect(section).toMatch(/quote the `CLAUDE\.md` line, name the file it is in, and say the line is out of date/);
-    expect(section).toMatch(/Do not judge the change/);
+    expect(section).toMatch(/In this finding, do not judge the change; any other finding on it stands/);
+    expect(section).toMatch(/A descriptive line about a behaviour, rather than a value, name or unit, is not this case/);
     expect(section).toMatch(/not that the code breaks a convention/);
   });
 
   test("the finding is anchored on the changed line and ranked by what a reader does with the stale line", () => {
     expect(section).toMatch(/put the finding on that changed line/);
+    expect(section).toMatch(/the first changed line, on the added side/);
     expect(section).toMatch(/cannot block/);
     expect(section).toMatch(/`high` when a reader who trusts the line would act wrongly on it, otherwise `medium`/);
   });
@@ -69,14 +73,16 @@ describe("#3647: a line stating a value, name or unit the diff changes is the st
 describe("#3647: one sort, not two (the seam PR #3651 died on)", () => {
   test("it defines no sort of its own: it uses the one above, unchanged", () => {
     expect(section).toMatch(/The same sort as above, used unchanged: this section has none of its own/);
-    expect(section).not.toMatch(/\bbehaviou?r\b/i);
     expect(section).not.toMatch(/sound on its own terms/);
   });
 
   test("a gate, security, workflow or CI line is prescriptive here exactly as the section above says", () => {
     // The clause both sections must agree on is the base section's, and it must still be there.
     expect(rewriteSection).toMatch(/a rule about security, secrets, a gate, a workflow or CI is prescriptive however it is worded/);
-    expect(section).toMatch(/any line about security, secrets, a gate, a workflow or CI however it is worded/);
+    const CLAUSE = "a rule about security, secrets, a gate, a workflow or CI is prescriptive however it is worded";
+    expect(section, "the same words in both sections, or they are two sorts").toContain(CLAUSE);
+    expect(rewriteSection).toContain(CLAUSE);
+    expect(section).toMatch(/This does not relax "hold the code to what you read"/);
     expect(section).toMatch(/never out of date in this sense/);
     expect(section).toMatch(/Hold the code to that line/);
     expect(section).toMatch(/A line that is both is prescriptive/);
