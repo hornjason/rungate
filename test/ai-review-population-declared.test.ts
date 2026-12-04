@@ -717,3 +717,15 @@ describe("#3030: the population rule reads the replies as they stand when the ad
     expect(at(AI_REVIEW_THREADS_STEP_ID)).toBeLessThan(at(AI_REVIEW_REPLIES_STEP_ID));
   });
 });
+
+describe("CRC-N7's criterion text (#3718)", () => {
+  // Jason, 2026-12-04, on #3584: "2. A approve it" — the wording says the rule
+  // binds a BLOCKING class finding, which is what #3702 built (PD-15).
+  test("PD-16: the CRC-N7 line says a blocking review finding tagged as a class owes the population", () => {
+    const spec = readFileSync(join(import.meta.dir, "..", "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
+    const line = spec.split("\n").find(l => /^- \[[ x]\] CRC-N7:/.test(l));
+    expect(line).toBeDefined();
+    expect(line).toContain("a blocking review finding tagged as a class cannot be resolved until the author states the population");
+    expect(line).toContain("lib/scaffold/ai-review-findings.ts contains [populationDeclared]");
+  });
+});
