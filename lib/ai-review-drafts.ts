@@ -5,9 +5,10 @@
  * separate action invocation writing its own draft payload. The round's
  * findings are the union of the drafts with duplicates and near-duplicates
  * merged, and nothing is voted away HERE: the merge records how many runs
- * raised each finding (`runs_raised`, #3586), shown on its thread. A finding
- * only one run raised blocks as it would alone, in every round: what it does
- * from round 2 is the successor's to decide, not this file's.
+ * raised each finding (`runs_raised`, #3586), shown on its thread, counted per
+ * located cluster and not per wording (#3727). A finding only one run raised
+ * blocks as it would alone in round 1; from round 2 a NEW one (matching no
+ * thread an earlier round posted) is posted as advisory, and says so (#3727).
  *
  * ## Two rules, one function each
  *
@@ -79,6 +80,7 @@ import {
   RUNS_TOTAL_KEY,
   blocksAfterDemotion,
   findingLineCitable,
+  raisedByOneRun,
   lineCountsNotSupplied,
   scopeNotSupplied,
   type AiReviewLineCountReading,
@@ -132,6 +134,17 @@ export interface MergedDrafts {
 export interface MergeContext {
   scope?: AiReviewScopeReading;
   lineCounts?: AiReviewLineCountReading;
+  /**
+   * #3727: the review round (`readReviewRound`), `null` or absent when it could
+   * not be read. Under 2, or unknown, nothing is demoted for being one run's.
+   */
+  round?: number | null;
+  /**
+   * #3727: whether an earlier round's thread already holds a finding
+   * (`priorMatches`). Absent means no earlier threads were plumbed, and then
+   * nothing is demoted: an unmeasured prior demotes nothing.
+   */
+  priorMatched?: (finding: Record<string, unknown>) => boolean;
 }
 
 /**
@@ -151,6 +164,22 @@ export { RUNS_RAISED_KEY, RUNS_TOTAL_KEY };
 
 function locatedLine(v: unknown): number | null {
   return typeof v === "number" && Number.isInteger(v) && v > 1 ? v : null;
+}
+
+/** The one advisory severity a round-2 one-run blocker is posted at: the first the table declares as not blocking. */
+const ADVISORY_SEVERITY = Object.entries(AI_REVIEW_SEVERITIES).find(([, blocks]) => !blocks)?.[0] ?? "low";
+
+/**
+ * Whether two findings cite one place for the run count (#3727): the same
+ * file and both lines located and at most one apart, whatever their wording.
+ * Used only to COUNT the runs that raised a defect, never to merge findings.
+ */
+function sameLocatedCluster(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const f = AI_REVIEW_FINDING_FIELDS;
+  if (String(a[f.file] ?? "").trim() !== String(b[f.file] ?? "").trim()) return false;
+  const x = locatedLine(a[f.line]);
+  const y = locatedLine(b[f.line]);
+  return x !== null && y !== null && Math.abs(x - y) <= 1;
 }
 
 /**
@@ -247,7 +276,8 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
   // joins a slot when it is identical to ANY copy the slot holds (exactly, or
   // one line apart). That makes the result independent of run order except for a
   // copy that BRIDGES two others (lines 10, 12, then 11 across three runs gives two
-  // findings in one order, one in another): a union-find over slots would close it.
+  // findings in one order, one in another). The two findings that order leaves
+  // are still ONE cluster for the run count below (#3727).
   interface Slot {
     at: number;
     runs: Set<number>;
@@ -290,15 +320,66 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
   // itself unchanged), and the total only when every run parsed, so a partial
   // round (which may establish a block, never a pass) carries none.
   const everyRunParsed = objs.length === inputs.length;
-  for (const sl of slots) {
+  // #3727: runs are counted per LOCATED CLUSTER, not per wording. One defect
+  // worded three ways by three runs is three slots (a reworded finding is
+  // never merged) and each was raised by one run on its own, so each read as a
+  // one-run finding. A union-find over the slots joins every two whose
+  // members cite one file at lines one apart, transitively (so the bridging
+  // case, lines 10, 12, then 11, is one cluster in any order), and a slot's
+  // count is the distinct runs of its whole cluster. A cluster can only
+  // over-count (two defects on adjacent lines), which lands on blocking.
+  const parent = slots.map((_, i) => i);
+  const root = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  for (let i = 0; i < slots.length; i++) {
+    for (let j = i + 1; j < slots.length; j++) {
+      if (slots[i].members.some(a => slots[j].members.some(b => sameLocatedCluster(a, b)))) {
+        parent[root(i)] = root(j);
+      }
+    }
+  }
+  const clusterRuns = new Map<number, Set<number>>();
+  slots.forEach((sl, i) => {
+    const r = root(i);
+    const set = clusterRuns.get(r) ?? new Set<number>();
+    for (const run of sl.runs) set.add(run);
+    clusterRuns.set(r, set);
+  });
+  slots.forEach((sl, i) => {
     const { [RUNS_RAISED_KEY]: _raised, [RUNS_TOTAL_KEY]: _total, ...own } = kept[sl.at] as Record<string, unknown>;
     if (inputs.length <= 1) {
       kept[sl.at] = _raised === undefined && _total === undefined ? kept[sl.at] : own;
-      continue;
+      return;
     }
-    const stamped: Record<string, unknown> = { ...own, [RUNS_RAISED_KEY]: sl.runs.size };
+    const stamped: Record<string, unknown> = { ...own, [RUNS_RAISED_KEY]: clusterRuns.get(root(i))?.size ?? sl.runs.size };
     if (everyRunParsed) stamped[RUNS_TOTAL_KEY] = inputs.length;
     kept[sl.at] = stamped;
+  });
+
+  // #3727 (CRC-B11, ADR-025 decision 2): from round 2 a new blocking finding
+  // (one matching no thread an earlier round posted) raised by only one of the
+  // round's runs is posted as advisory, and its thread says how many runs raised
+  // it. Decided HERE because this is the one place that sees the round's runs
+  // and, through `priorMatched`, the earlier threads; the adjudicator then reads
+  // the demoted severity, so the verdict below and the round's outcome agree.
+  // Nothing is demoted without a round of 2 or more, a prior reader, and every
+  // planned run parsed (a partial round carries no total, so "one run raised
+  // it" is not known).
+  let demoted = 0;
+  if (typeof context.round === "number" && context.round >= 2 && context.priorMatched !== undefined) {
+    for (const sl of slots) {
+      const finding = kept[sl.at] as Record<string, unknown>;
+      if (raisedByOneRun(finding) === null) continue;
+      if (blocksAfterDemotion(finding, scope, lineCounts) !== true) continue;
+      if (context.priorMatched(finding)) continue;
+      kept[sl.at] = { ...finding, [AI_REVIEW_FINDING_FIELDS.severity]: ADVISORY_SEVERITY };
+      demoted++;
+    }
   }
 
   // A partial round establishes a block or nothing.
@@ -321,11 +402,16 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
   // derives the verdict from severities and reads this word only to report a
   // disagreement, so this keeps that report meaningful rather than deciding.
   const words = objs.map(o => o[AI_REVIEW_VERDICT_KEY]);
-  const verdict = words.includes(AI_REVIEW_BLOCK_VERDICT)
-    ? AI_REVIEW_BLOCK_VERDICT
-    : words.includes(AI_REVIEW_PASS_VERDICT)
-      ? AI_REVIEW_PASS_VERDICT
-      : undefined;
+  // A round whose only blockers were demoted above (#3727) must not carry the
+  // BLOCK word a draft wrote for them: the adjudicator reads it as a contradiction.
+  const allDemoted = demoted > 0 && !blocks;
+  const verdict = allDemoted
+    ? AI_REVIEW_PASS_VERDICT
+    : words.includes(AI_REVIEW_BLOCK_VERDICT)
+      ? AI_REVIEW_BLOCK_VERDICT
+      : words.includes(AI_REVIEW_PASS_VERDICT)
+        ? AI_REVIEW_PASS_VERDICT
+        : undefined;
 
   const payload: Record<string, unknown> = {
     [AI_REVIEW_FINDINGS_KEY]: kept,

@@ -203,6 +203,34 @@ function uniqueAnchor(
 }
 
 /**
+ * #3727 (CRC-B11): does an earlier round's thread already hold this finding?
+ * The one place the round-2 one-run rule asks, and it answers `true`
+ * ("matched") for anything it cannot establish, because a `false` here lets a
+ * blocker be reported as advisory and every way of being wrong must land on
+ * blocking: an unmeasured thread list, a cited line that cannot be read, a
+ * finding with no key, an anchor that cannot be derived.
+ *
+ * It matches on the exact key, or on the ANCHOR alone (the wording differs and
+ * the line of text does not), and the anchor match does NOT need the anchor to
+ * be unique in its file, unlike the repeat gate's suppression: that rule
+ * silences a finding, so it asks for proof; this one only declines to demote,
+ * so a shared anchor is enough (round-3 finding 4802447669 of #3719).
+ */
+export function priorMatches(inputs: SuppressionInputs, finding: unknown): boolean {
+  const prior = priorKeysFrom(inputs.threads);
+  if (prior.status === "UNMEASURED") return true;
+  const f = finding as ReviewFinding;
+  const lineText = inputs.lineTextFor(f);
+  if (lineText === undefined) return true;
+  const key = carryKey(finding, lineText);
+  if (key === null) return true;
+  if (prior.keys.includes(key)) return true;
+  const anchor = anchorOnlyKey(key);
+  if (anchor === null) return true;
+  return prior.keys.some(k => anchorOnlyKey(k) === anchor);
+}
+
+/**
  * Build the gate the adjudicator is handed, or `null` when nothing is plumbed.
  *
  * `null` rather than a gate that answers "no repeats": a consumer that has

@@ -31,8 +31,14 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { dirname, join } from "node:path";
 import { type DraftInput, mergeDrafts, mergeReport, type RoundRun, roundRepresentative } from "../lib/ai-review-drafts";
-import { readAiReviewChangedFiles, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings";
-import { AI_REVIEW_CHANGED_FILES_BASENAME, AI_REVIEW_LINE_COUNTS_BASENAME } from "../lib/scaffold/ai-review-step";
+import { priorMatches, productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
+import { readAiReviewChangedFiles, readAiReviewLineCounts, readReviewRound } from "../lib/scaffold/ai-review-findings";
+import {
+  AI_REVIEW_CHANGED_FILES_BASENAME,
+  AI_REVIEW_LINE_COUNTS_BASENAME,
+  AI_REVIEW_ROUND_BASENAME,
+  AI_REVIEW_THREADS_BASENAME,
+} from "../lib/scaffold/ai-review-step";
 
 /** The one non-zero exit: a call this script cannot read, or a payload it could not write. */
 export const MERGE_DRAFTS_REFUSED_EXIT = 2;
@@ -104,7 +110,33 @@ function readDraft(path: string): DraftInput {
   }
 }
 
-export function main(argv: readonly string[]): number {
+/**
+ * #3727: the round-2 one-run rule's two inputs, read from beside the payload as
+ * the changed-file list is: the round (`ai-review-round.txt`) and the earlier
+ * rounds' threads (`ai-review-threads.json`). The checkout is the runner's
+ * workspace, named by `AI_REVIEW_CHECKOUT_ROOT` where a step sets it. Every
+ * input that cannot be read leaves `priorMatched` absent, or makes
+ * `priorMatches` answer matched, and then nothing is demoted.
+ */
+export function oneRunRuleInputs(
+  beside: string,
+  env: Record<string, string | undefined>,
+): { round: number | null; priorMatched?: (finding: Record<string, unknown>) => boolean } {
+  const round = readReviewRound(join(beside, AI_REVIEW_ROUND_BASENAME));
+  if (round === null || round < 2) return { round };
+  const threadsPath = join(beside, AI_REVIEW_THREADS_BASENAME);
+  let threads: string | null;
+  try {
+    threads = readFileSync(threadsPath, "utf-8");
+  } catch {
+    return { round };
+  }
+  const root = suppressionCheckoutRoot({ ...env, AI_REVIEW_CHECKOUT_ROOT: env.AI_REVIEW_CHECKOUT_ROOT || env.GITHUB_WORKSPACE });
+  const { lineTextFor } = productionSuppression(threadsPath, root, env);
+  return { round, priorMatched: finding => priorMatches({ threads, lineTextFor }, finding) };
+}
+
+export function main(argv: readonly string[], env: Record<string, string | undefined> = process.env): number {
   const call = readCall(argv);
   if ("refused" in call) {
     console.error(`ai-review-merge-drafts: ${call.refused}`);
@@ -118,6 +150,7 @@ export function main(argv: readonly string[]): number {
   const merged = mergeDrafts(drafts.map(readDraft), {
     scope: readAiReviewChangedFiles(join(beside, AI_REVIEW_CHANGED_FILES_BASENAME)),
     lineCounts: readAiReviewLineCounts(join(beside, AI_REVIEW_LINE_COUNTS_BASENAME)),
+    ...oneRunRuleInputs(beside, env),
   });
   for (const line of mergeReport(merged)) console.log(`ai-review-merge-drafts: ${line}`);
   if (merged.payload !== null) {

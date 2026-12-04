@@ -2445,7 +2445,7 @@ function tagsForPayload(
  * #3586 (CRC-B11). The two counts `mergeDrafts` stamps on a finding: how many
  * of the round's runs raised it, and how many the round planned. The total is
  * stamped only when every run parsed, so a finding with no total was merged
- * from a partial round (read by `raisedByOneRun`, shown on the thread; nothing is demoted on it, a successor decides that): a partial round may establish a
+ * from a partial round (read by `raisedByOneRun`, shown on the thread, and the round-2 rule's input in `mergeDrafts`: #3727): a partial round may establish a
  * block, never a pass. Declared here, beside the reader, because
  * `lib/ai-review-drafts.ts` imports this module and not the other way round.
  */
@@ -2466,6 +2466,28 @@ export function raisedByOneRun(finding: Record<string, unknown>): { raised: numb
   const total = finding[RUNS_TOTAL_KEY];
   if (raised !== 1 || typeof total !== "number" || !Number.isInteger(total) || total < 2) return null;
   return { raised, total };
+}
+
+/**
+ * #3727 (CRC-B11). The round the prepare step wrote to `ai-review-round.txt`
+ * (`review_round=<n>`), or `null` when it cannot be read: no path, a missing
+ * file, no such line or a value that is not a whole number of 1 or more. `null`
+ * is "round unknown", and the round-2 rule treats it as round 1, so nothing is
+ * demoted on a round that could not be read. The file is written outside the
+ * checkout, so the branch under review cannot change it.
+ */
+export function readReviewRound(path: string | undefined): number | null {
+  if (path === undefined || path === "") return null;
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch {
+    return null;
+  }
+  const m = text.replace(/\r/g, "").match(/^review_round=(\d+)$/m);
+  if (m === null) return null;
+  const round = Number(m[1]);
+  return Number.isSafeInteger(round) && round >= 1 ? round : null;
 }
 
 /** The changed-file set `findingPathScope` compares against, or `null` when the scope was not measured (readPayload builds the same set). */
