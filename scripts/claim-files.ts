@@ -249,13 +249,14 @@ export function repoSlug(originUrl: string): string | null {
 function pullsForBranch(slug: string, branch: string): PullState[] | null {
   const r = spawnSync(
     "gh",
-    ["pr", "list", "--repo", slug, "--head", branch, "--state", "all", "--json", "number,state,headRefOid"],
+    ["pr", "list", "--repo", slug, "--head", branch, "--state", "all", "--limit", "1000", "--json", "number,state,headRefOid"],
     { encoding: "utf-8" },
   );
   if (r.status !== 0) return null;
   try {
     const parsed = JSON.parse(r.stdout) as unknown;
-    if (!Array.isArray(parsed)) return null;
+    // A listing that fills its limit may have more behind it: not a complete reading.
+    if (!Array.isArray(parsed) || parsed.length >= 1000) return null;
     return parsed as PullState[];
   } catch {
     return null;
@@ -735,6 +736,17 @@ if (import.meta.main) {
       }
     } else if (args.claim.length > 0) {
       if (!args.owner) throw new Error("--claim needs --owner <branch>");
+      // Other sessions read a claim from the branch it is pushed on, under the file that branch's
+      // name gives; a claim whose owner is not that branch is never read (ai-review round 7).
+      // A default branch is read as itself, so a claim committed there may name any owner.
+      const here = git(args.project, "branch", "--show-current");
+      const onDefault = here.out === (defaultBranch(args.project) ?? "") || ["main", "master", "trunk"].includes(here.out);
+      if (here.ok && here.out !== "" && here.out !== args.owner && !onDefault) {
+        throw new Error(
+          `--owner ${args.owner} is not this branch (${here.out}): a claim is read from the branch it is pushed on, ` +
+            `under that branch's name, so no other session would see it. Use --owner ${here.out}.`,
+        );
+      }
       const entry: FileClaim = { owner: args.owner, paths: args.claim };
       if (args.issue !== undefined) entry.issue = args.issue;
       if (args.note !== undefined) entry.note = args.note;

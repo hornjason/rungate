@@ -608,6 +608,23 @@ describe("#1413: an owner this worktree cannot resolve is UNMEASURED, never free
       { encoding: "utf-8" },
     );
 
+  test("#3654: --claim with an owner that is not the current branch is refused (nobody could read it)", () => {
+    const dir = fixture([]);
+    try {
+      gitIn(dir, "checkout", "-q", "-b", "w/bar");
+      const r = spawnSync(
+        "bun",
+        [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--claim", "lib/x.ts", "--owner", "rg/foo", "--no-fetch"],
+        { encoding: "utf-8" },
+      );
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).toContain("is not this branch (w/bar)");
+      expect(existsSync(join(dir, claimFilePath("rg/foo")))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("#3654: a fetch that was asked for and failed refuses, rather than reading stale refs as free", () => {
     const dir = fixture([]);
     try {
