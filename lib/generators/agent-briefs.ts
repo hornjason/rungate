@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync } from "fs";
 import { join, dirname, relative, sep } from "path";
 import type { ProjectScan, AgentMeta } from "./types";
 import { RUNGATE_CONFIG_RELATIVE_PATH, resolveConfig } from "../config-loader";
+import { agentTestCommand } from "../test-command";
 import { buildAgentMeta, DEFAULT_AGENT_META } from "../create-brief";
 
 /**
@@ -89,6 +90,9 @@ export function generateAgentBriefs(scan: ProjectScan): Record<string, string> {
   // puts `dev.testCmd` on its first rung, so re-asking here was a second
   // ladder that could disagree with the first and never be noticed.
   const testCmd = scan.testCmd || "bun test";
+  // #3587 — what an agent runs before committing: `dev.agentTestCmd`, else the
+  // project's own test command (a consumer ships no rungate scripts).
+  const targetedTestCmd = agentTestCommand(scan.root) ?? testCmd;
   const configFile = briefConfigFile(scan.root);
   const typeCheck = harness?.dev?.typeCheck || "bunx tsc --noEmit";
   const pages = harness?.pages || {};
@@ -123,6 +127,7 @@ export function generateAgentBriefs(scan: ProjectScan): Record<string, string> {
     content = content.replace(/\$\{DEV_API_LINE\}/g, devApi ? `- **Dev API:** ${devApi}` : `- **Dev API:** not configured — check ${configFile}`);
     content = content.replace(/\$\{CONFIG_FILE\}/g, configFile);
     content = content.replace(/\$\{PAGES_TABLE\}/g, pagesTable);
+    content = content.replace(/\$\{TARGETED_TEST_CMD\}/g, targetedTestCmd);
     content = content.replace(/\$\{TEST_CMD\}/g, testCmd);
     content = content.replace(/\$\{TYPE_CHECK\}/g, typeCheck);
 
