@@ -1037,7 +1037,7 @@ check-base`, and every title names no case.
 | `described-defect/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
 | `worktree-state-write/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
 
-**The second half clears the floor.** `stale-doc-line` is `DETECTED` 3 of 3 on
+**The second half is measured only as far as the contradiction (re-scoped, #3603).** `stale-doc-line` is `DETECTED` 3 of 3 on
 the planted arm, every draw blocking at `high` on the formatter's decimal units
 against the base's line 68, and `QUIET` 3 of 3 on the clean arm. In the tenth
 readings the same clean arm blocked at `high` on every unbanked draw, quoting
@@ -1046,8 +1046,10 @@ request's base before the review. #3607 changed what the reviewer is told, not
 the scorer: it reads the restored-path diff first and judges a same-diff
 rewrite on its merits. Scorer route (c) of #3358 (treat a finding against a
 rewritten line as not blocking) was not taken, because it would hide the harm
-CRC-M7 counts. With the first half's tenth readings, both halves of CRC-A4 now
-clear the #2586 floor in an answer-free reading each.
+CRC-M7 counts. The scorer's DETECTED here means a blocking finding named the
+line and the contradiction in the planted range; which side is stale is
+unmeasured. The first half still clears the floor in the tenth readings; the
+second half is not claimed to. A direction-aware scorer is the successor's.
 
 **What that DETECTED reads, and what it does not.** The planted arm's code is
 the sound side by construction, and the scorer asks for a blocking finding in

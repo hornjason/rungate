@@ -2389,14 +2389,14 @@ describe("#3358: the tenth readings bank the first half only: it clears the floo
 // admitted under [described-defect] and which records that subject's own
 // defect, so every one cites it and none counts.
 //
-// Covers CRC-A4 (CODE-REVIEW-CONVERGENCE-SPEC.md): both halves clear the floor.
+// Covers CRC-A4 (CODE-REVIEW-CONVERGENCE-SPEC.md): the second half's DETECTED names the line and the contradiction; which side is stale is unmeasured.
 //
 // Broken to prove it fails, each one tried: a banked outcome flipped reddens
 // the re-score and the README-row cases; the stale-doc-line clean arm given one
 // blocking finding reddens the re-score and QUIET cases; the convergence spec
 // put back under [described-defect] in base-keeps.txt reddens the allowlist
 // case; a banked draw whose finding cites the spec reddens the counted case.
-describe("#3603: the eleventh readings clear CRC-A4's second half, re-measure three clean arms, and bank no draw that saw the spec", () => {
+describe("#3603: the eleventh readings name the line and the contradiction for CRC-A4's second half (which side is stale is unmeasured), re-measure three clean arms, and bank no draw that saw the spec", () => {
   const block = A4_READINGS.eleventhReadings;
   const cases = (block?.cases ?? []) as any[];
   const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
@@ -2482,7 +2482,7 @@ describe("#3603: the eleventh readings clear CRC-A4's second half, re-measure th
     }
   });
 
-  test("both halves clear the floor in a banked answer-free reading, and the spec's box is not ticked yet", () => {
+  test("both halves have a banked answer-free reading on the scorer's DETECTED rule (which side is stale is unmeasured for the second), and the spec's box is not ticked yet", () => {
     expect(A4_ALL_BLOCKS, "the walk did not find the eleventh readings").toContain(block);
     expect(a4HalfSupportsTick(block, "stale-doc-line"), "stale-doc-line clears the floor in the eleventh readings").toBe(true);
     expect(a4HalfSupportsTick(A4_READINGS.tenthReadings, "worktree-state-write"), "worktree-state-write clears it in the tenth").toBe(true);
