@@ -37,7 +37,8 @@ const ROOT = join(import.meta.dir, "..");
  * main's CI: 2648 ms at 845cad0c8, 3771 at 0230bf543, 4747 at 31bd6c078 and
  * 5229 at d29f63fbe, where it timed out and reddened `test`; idle on a
  * laptop it is ~2000 ms, so a loaded runner costs it 2.5x. The corpus is
- * not shrunk to fit (the case's comment says why), so the budget is ~6x the
+ * not shrunk to fit (the case sweeps recursively on purpose: round 3's one
+ * unreadable file lived in test/unit), so the budget is ~6x the
  * worst measured time, and a per-test budget is what test-timeout-population
  * treats as "a budget of its own". Raise it with the measurement, not before.
  */
