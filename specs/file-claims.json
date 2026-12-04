@@ -54,6 +54,19 @@
       "issue": 3368
     },
     {
+      "owner": "w/3574-rg-w283",
+      "paths": [
+        "lib/scaffold/ai-review-answered-workflow.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        ".github/workflows/ai-review-answered.yml",
+        "test/ai-review-answered.test.ts"
+      ],
+      "issue": 3574
+    },
+    {
       "owner": "w/3643-rg-w310",
       "paths": [
         "hooks/lib/comment-template.ts",
@@ -69,19 +82,6 @@
         "test/redos-slice-c.test.ts"
       ],
       "issue": 3643
-    },
-    {
-      "owner": "w/3574-rg-w283",
-      "paths": [
-        "lib/scaffold/ai-review-answered-workflow.ts",
-        "lib/scaffold/ai-review-findings.ts",
-        "lib/scaffold/steps.ts",
-        "lib/scaffold/owned-files.ts",
-        ".claude/rules/harness-managed.md",
-        ".github/workflows/ai-review-answered.yml",
-        "test/ai-review-answered.test.ts"
-      ],
-      "issue": 3574
     }
   ]
 }
