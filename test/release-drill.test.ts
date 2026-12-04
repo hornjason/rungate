@@ -1,5 +1,6 @@
 /**
- * CRC-M15 (#3646): the rollback drill. `release.yml` can publish one version
+ * For #3646, which serves criterion CRC-M15 without completing it (no drill has
+ * run, so the box stays open): the rollback drill. `release.yml` can publish one version
  * under the `drill` dist-tag, with a tarball that differs from its record, so
  * the `rollback` job runs against the live registry once. These cases pin the
  * two ways that goes wrong: a drill that reaches `latest`, and a marker left on
