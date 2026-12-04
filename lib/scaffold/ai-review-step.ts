@@ -2092,7 +2092,8 @@ export const AI_REVIEW_LEDGER_SNAPSHOT_BASENAME = "ai-review-ledger-snapshot.txt
  *
  * A JSON array, one entry per thread, each `{ isResolved, body }` where
  * `body` is the thread's FIRST comment — the one the poster wrote and the
- * only one carrying the `AI_REVIEW_THREAD_KEY_MARKER`. That is exactly the
+ * only one carrying the `AI_REVIEW_THREAD_KEY_MARKER` (or, for a finding with
+ * no key, the `AI_REVIEW_THREAD_UNKEYED_MARKER`). That is exactly the
  * shape `RawReviewThread` names, so bash does no interpretation: it writes
  * what GitHub returned and `threadReadingFromJson` decides.
  *
@@ -5412,6 +5413,19 @@ export const AI_REVIEW_OPTIONAL_FINDING_FIELDS: readonly string[] = [
  * it. A marker the deployed path cannot import is a marker it does not use.
  */
 export const AI_REVIEW_THREAD_KEY_MARKER = "rungate:ai-review-finding-key:v1";
+
+/**
+ * #3648 (CRC-B8): what a finding thread carries when its finding has no key to
+ * carry — `carryKey` returns null for a finding with neither file nor summary.
+ * It holds no payload, so `threadKeyFrom` still reads such a thread as unkeyed
+ * and it can never suppress anything; its only reader is `findingsUnanswered`,
+ * which holds the thread to a reply from a person exactly as it holds a keyed
+ * one. Written only when the caller TRIED to key the finding and got nothing,
+ * never when no keying function was supplied, so "this round recorded no key"
+ * and "this round could not key it" stay different bytes. Declared beside the
+ * key marker for the same reason: this module has no relative imports.
+ */
+export const AI_REVIEW_THREAD_UNKEYED_MARKER = "rungate:ai-review-finding-unkeyed:v1";
 
 /**
  * The key the verifier group's ballot hangs its per-finding votes off

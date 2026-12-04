@@ -67,6 +67,18 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3603
+    },
+    {
+      "owner": "w/3648-rg-w313",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/ai-review-step.ts",
+        "scripts/ai-review-threads.ts",
+        "lib/ai-review-suppression.ts",
+        "test/ai-review-thread-identity.test.ts",
+        "test/ai-review-finding-answered.test.ts"
+      ],
+      "issue": 3648
     }
   ]
 }

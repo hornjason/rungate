@@ -138,6 +138,7 @@ import {
   AI_REVIEW_SEVERITY_KEY,
   AI_REVIEW_SUMMARY_KEY,
   AI_REVIEW_THREAD_KEY_MARKER,
+  AI_REVIEW_THREAD_UNKEYED_MARKER,
   AI_REVIEW_VERDICT_KEY,
   SEVERITY_RANK,
   type Severity,
@@ -1688,8 +1689,8 @@ export interface AiReviewThreadRequest {
  * the caller forms from the finding, never from the anchor, so the
  * suppression gate and the answered reading see it as the finding it is.
  * `carryKey` needs a file or a summary, so a finding with neither carries no
- * key, and only branch protection's resolution holds it — exactly as it
- * would hold such a finding in the diff.
+ * key; its thread carries the unkeyed marker instead (#3648), which suppresses
+ * nothing and is what `findingsUnanswered` reads to hold it to a reply.
  *
  * A scope nobody took decides nothing, as above: with no changed-file list,
  * no finding can be told to be off the diff, so one naming a file is sent to
@@ -1851,9 +1852,12 @@ function placementNote(cited: string | null, anchor: string): string {
  * added to it resolves to nothing, so the mutant fails to LOAD and reads as
  * a behavioural difference on every row.
  *
- * `null`, `undefined` and `""` all emit NO marker, and that is deliberate.
- * A caller that could not key the finding has not recorded an empty key; it
- * has recorded nothing, and the two must not be the same bytes.
+ * `undefined` and `""` emit NO marker, and that is deliberate: a caller that
+ * supplied no key has recorded nothing, and "no key" must not be the same
+ * bytes as an empty one. `null` is a caller that TRIED and could not key the
+ * finding (`carryKey` needs a file or a summary): it emits the unkeyed marker
+ * (#3648), which carries no payload and so can never suppress a finding, and
+ * is what lets `findingsUnanswered` hold the thread to a reply (CRC-B8).
  */
 export function threadBody(finding: Record<string, unknown>, key?: string | null, placed?: string): string {
   const f = AI_REVIEW_FINDING_FIELDS;
@@ -1885,6 +1889,7 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
   // well-formed slug is written; anything else is no class, not a cleaned one.
   const defectClass = defectClassSlug(finding[f.defectClass]);
   const prose = defectClass === null ? populated : `${populated}\n\n<!-- ${AI_REVIEW_THREAD_CLASS_MARKER} ${defectClass} -->`;
+  if (key === null) return `${prose}\n\n<!-- ${AI_REVIEW_THREAD_UNKEYED_MARKER} -->`;
   if (typeof key !== "string" || key === "") return prose;
   const payload = Buffer.from(key, "utf-8").toString("base64");
   return `${prose}\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${payload} -->`;
@@ -2047,7 +2052,8 @@ export function populationOwedRefusal(owed: readonly string[]): string {
  * not fixing it. Resolving a thread with no reply is the silent drop the
  * criterion forbids. The words are not judged, only that a person wrote some.
  *
- * Only threads the poster wrote are read, told by the key marker, so a
+ * Only threads the poster wrote are read, told by the key marker, or by the
+ * unkeyed marker a finding with no key carries (#3648), so a
  * person's own review comment is not this rule's. The marker's presence
  * decides, not whether its payload decodes: a posted finding whose key was
  * damaged is still a finding (review of #2851). A thread whose first comment
@@ -2079,7 +2085,9 @@ export function findingsUnanswered(threads: readonly PopulationThread[]): Findin
       unread++;
       continue;
     }
-    if (!t.body.includes(`<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `) || threadPopulationFrom(t.body) !== null) continue;
+    const posted =
+      t.body.includes(`<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `) || t.body.includes(`<!-- ${AI_REVIEW_THREAD_UNKEYED_MARKER} -->`);
+    if (!posted || threadPopulationFrom(t.body) !== null) continue;
     findings++;
     if (t.replies === undefined) {
       unread++;
