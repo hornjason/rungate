@@ -82,6 +82,7 @@ import {
   findingLineCitable,
   raisedByOneRun,
   lineCountsNotSupplied,
+  normaliseRepoPath,
   scopeNotSupplied,
   type AiReviewLineCountReading,
   type AiReviewScopeReading,
@@ -176,9 +177,16 @@ const ADVISORY_SEVERITY = Object.entries(AI_REVIEW_SEVERITIES).find(([, blocks])
  */
 function sameLocatedCluster(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const f = AI_REVIEW_FINDING_FIELDS;
-  if (String(a[f.file] ?? "").trim() !== String(b[f.file] ?? "").trim()) return false;
-  const x = locatedLine(a[f.line]);
-  const y = locatedLine(b[f.line]);
+  // The file as `priorMatches` reads it (`normaliseRepoPath`), so `lib/a.ts` and
+  // `./lib/a.ts` are one place; a path it cannot read compares as written.
+  const file = (r: Record<string, unknown>): string => normaliseRepoPath(r[f.file]) ?? String(r[f.file] ?? "").trim();
+  if (file(a) !== file(b)) return false;
+  // Line 1 is a line here: `priorMatches` reads the text of any line of 1 or more,
+  // so a line-1 finding that clustered with nothing would be counted one run per
+  // wording and then judged new against the real line.
+  const line = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : null);
+  const x = line(a[f.line]);
+  const y = line(b[f.line]);
   return x !== null && y !== null && Math.abs(x - y) <= 1;
 }
 
