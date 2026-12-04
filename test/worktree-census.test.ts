@@ -1153,7 +1153,7 @@ describe("#3588: readPullRequests reads open plus recently closed pages over RES
     const branches = pages.map(([key, lines], i) => {
       const file = join(bin, `page-${i}.txt`);
       writeFileSync(file, lines.join("\n") + "\n");
-      return `  *${key.replace(/&/g, "\\&")}*) cat "${file}";;`;
+      return `  *${key.replace(/\\/g, "\\\\").replace(/&/g, "\\&")}*) cat "${file}";;`;
     });
     writeFileSync(
       join(bin, "gh"),

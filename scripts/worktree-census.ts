@@ -1029,12 +1029,17 @@ const PULLS_PAGE_JQ =
  * end; the closed list is asked `sort=updated&direction=desc` and stops at the
  * first page whose last row was updated before `sinceMs`. A pull request merged
  * or closed since a worktree was cut was updated at or after that time, so the
- * pull requests the stop skips can only be ones a worktree never saw.
+ * pull requests the stop skips were settled before the oldest worktree was
+ * cut. A worktree cut later on such a PR's branch reads NO_PR, not MERGED.
  *
  * **What a miss costs.** A pull request this read does not return makes its
  * branch read NO_PR, and NO_PR is never ABANDONED through the merge reading
  * (`verdictFor`; the content check `landedOnMain` is independent of this
- * list). So a miss can only KEEP a worktree. It cannot remove one.
+ * list). A miss never removes a worktree through the merge reading. It can
+ * still shorten the wait: a NO_PR row whose content `landedOnMain` finds on
+ * main becomes ON_MAIN, which has no merged-at, so it takes the short grace
+ * (`graceMs`) from file age alone, up to the PR's own grace earlier. Every
+ * other reading (clean, unheld, age, content on main) must still agree.
  *
  * Not `gh pr list --limit 2000` (#3407): that is one GraphQL query, so it is
  * rate-limited, and it silently stops at its limit while the repository passes
