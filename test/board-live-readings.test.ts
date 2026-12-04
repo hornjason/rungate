@@ -21,7 +21,10 @@ import { join } from "node:path";
 import {
   LIVE_READING_LABEL,
   LIVE_READING_TITLE,
+  CURRENCY_ID,
+  CURRENCY_ITEM,
   classifyTake,
+  currencyTake,
   exitFor,
   fenceFor,
   liveItems,
@@ -31,6 +34,7 @@ import {
   upsertReadingIssue,
   verdictOf,
   type Outcome,
+  type Take,
   type Tracker,
 } from "../lib/board-live-readings";
 import { readsLiveBoard } from "../lib/stage-ladder";
@@ -200,7 +204,18 @@ describe("the issue body", () => {
 
 const SCRIPT = join(ROOT, "scripts/board-live-readings.ts");
 
-function runScript(verify: string, opts: { scriptPath?: string; open?: number[]; token?: string } = {}) {
+/** A stand-in for test/project-state-currency.test.ts, run by the script's real currency command in the scratch tree. */
+function currencyStub(body: "pass" | "stale" | "unreadable"): string {
+  const second =
+    body === "stale"
+      ? `throw new Error("project-state.json's newest session is dated 2026-12-03 and these PRs landed after it.")`
+      : body === "unreadable"
+        ? `console.warn("project-state currency: UNMEASURED — shallow clone with no origin/main history.")`
+        : "";
+  return `import { describe, test } from "bun:test";\ndescribe("project-state currency", () => {\n  test("git is readable — stub", () => {});\n  test("no PR has landed since the last recorded session", () => { ${second} });\n});\n`;
+}
+
+function runScript(verify: string, opts: { scriptPath?: string; open?: number[]; token?: string; currency?: "pass" | "stale" | "unreadable" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "blr-test-"));
   try {
     const bin = join(dir, "bin");
@@ -216,6 +231,8 @@ function runScript(verify: string, opts: { scriptPath?: string; open?: number[];
       join(dir, "project-state.json"),
       JSON.stringify({ stages: [{ id: "B", items: [{ id: "B1", what: "w", done: true, verify }] }] }),
     );
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/project-state-currency.test.ts"), currencyStub(opts.currency ?? "pass"));
     const r = spawnSync("bun", [opts.scriptPath ?? SCRIPT], {
       cwd: dir,
       encoding: "utf-8",
@@ -318,6 +335,62 @@ describe("the workflow", () => {
 
   test("checks out the whole history, because the spec is read from origin/main", () => {
     expect(code).toMatch(/fetch-depth: 0/);
+  });
+});
+
+describe("the project-state currency check is taken in this reading (ADR-042 Decision 6, #3695)", () => {
+  const take = (status: number | null, stdout: string, stderr = ""): Take => ({ status, stdout, stderr });
+  const PASS = "\n 2 pass\n 0 fail\n";
+
+  test("both cases passing is a take that classifies met", () => {
+    expect(classifyTake(CURRENCY_ID, currencyTake(take(0, "", PASS))).status).toBe("met");
+  });
+  test("a failed comparison is SHORT and names the dated session", () => {
+    const o = classifyTake(CURRENCY_ID, currencyTake(take(1, "", "error: project-state.json's newest session is dated 2026-12-03 and these PRs landed after it.\n(fail) project-state currency > no PR has landed since the last recorded session\n")));
+    expect(o.status).toBe("short");
+    expect(o.why).toContain("2026-12-03");
+  });
+  test("a pass with no cases run (a renamed or filtered-out case) is UNMEASURED, never met", () => {
+    expect(classifyTake(CURRENCY_ID, currencyTake(take(0, "", "0 pass\n"))).status).toBe("unmeasured");
+    expect(classifyTake(CURRENCY_ID, currencyTake(take(0, "", "\n 1 pass\n 0 fail\n"))).status).toBe("unmeasured");
+  });
+  test("a shallow clone's warning is UNMEASURED even though the test exits 0", () => {
+    const o = classifyTake(CURRENCY_ID, currencyTake(take(0, "", `${PASS}project-state currency: UNMEASURED — shallow clone\n`)));
+    expect(o.status).toBe("unmeasured");
+  });
+  test("another failure (the readability case, a crash) is UNMEASURED, not short and not met", () => {
+    expect(classifyTake(CURRENCY_ID, currencyTake(take(1, "", "(fail) project-state currency > git is readable — x\n"))).status).toBe("unmeasured");
+  });
+  test("a killed run and a missing program stay what classifyTake already says", () => {
+    expect(classifyTake(CURRENCY_ID, currencyTake(take(null, ""))).status).toBe("unmeasured");
+    expect(classifyTake(CURRENCY_ID, currencyTake(take(127, "", "bun: not found"))).status).toBe("unmeasured");
+  });
+  test("the command sets the reading env, so the case runs on the push and schedule events", () => {
+    expect(CURRENCY_ITEM.verify).toContain("RUNGATE_PROJECT_STATE_CURRENCY=reading");
+    expect(CURRENCY_ITEM.verify).toContain("test/project-state-currency.test.ts");
+  });
+  test("the script takes it on every run: a stale state file reads SHORT on the one issue and the run is red", () => {
+    const r = runScript("true # scripts/board-conformance.ts", { currency: "stale" });
+    expect(r.status, r.out).toBe(1);
+    expect(r.bodies).toContain(`**${CURRENCY_ID}**`);
+    expect(r.bodies).toContain("newest session is dated 2026-12-03");
+  });
+  test("a short currency check is taken once: the re-read waits are for a tracker that lags, not a state file", () => {
+    let takes = 0;
+    let waits = 0;
+    const outcomes = takeReading([CURRENCY_ITEM], () => (takes++, short), () => void waits++, 4);
+    expect(outcomes[0]!.status).toBe("short");
+    expect([takes, waits]).toEqual([1, 0]);
+  });
+  test("an unreadable history reads UNMEASURED on the issue and the run is red", () => {
+    const r = runScript("true # scripts/board-conformance.ts", { currency: "unreadable" });
+    expect(r.status, r.out).toBe(2);
+    expect(r.bodies).toMatch(/UNMEASURED/);
+  });
+  test("a current file reads met alongside met board readings", () => {
+    const r = runScript("true # scripts/board-conformance.ts", { currency: "pass" });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain(`MET        ${CURRENCY_ID}`);
   });
 });
 

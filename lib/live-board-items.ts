@@ -80,3 +80,26 @@ function liveBoardModeOf(env: Record<string, string | undefined>): { mode: LiveB
   }
   return { mode: "run", why: `event "${event || "none"}" is not one the split names, so the live-board items run as they did before it` };
 }
+
+/** The env value the live-board reading sets so the currency case runs there although its event is a push or a schedule. */
+export const CURRENCY_READING_ENV = "RUNGATE_PROJECT_STATE_CURRENCY";
+export const CURRENCY_READING_VALUE = "reading";
+
+/**
+ * Whether the project-state currency case runs in this process (ADR-042
+ * Decision 6, #3695). It leaves the pull-request gate: on a pull_request, a
+ * merge_group, a push (main, a release tag) and the release rehearsal it does
+ * not run, and says why. Its staleness is the live-board reading's to report.
+ * Outside those events, and in the reading itself, it runs: a gate that
+ * cannot tell does not skip.
+ */
+export function currencyCaseRuns(env: Record<string, string | undefined>): { run: boolean; why: string } {
+  if (env[CURRENCY_READING_ENV] === CURRENCY_READING_VALUE) {
+    return { run: true, why: "the live-board reading takes the currency check (ADR-042 Decision 6)" };
+  }
+  const event = liveBoardModeOf(env);
+  if (event.mode === "skip" || event.mode === "diff") {
+    return { run: false, why: `the currency check runs in the live-board reading, not on this path (ADR-042 Decision 6): ${event.why}` };
+  }
+  return { run: true, why: event.why };
+}
