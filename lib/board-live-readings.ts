@@ -61,9 +61,12 @@ export function liveItems(
  * as short and never as met (SUCCESS.md claim 4).
  */
 export function classifyTake(id: string, r: Take): Outcome {
-  if (r.status === 0) return { id, status: "met", why: "" };
   const text = `${r.stdout}\n${r.stderr}`;
   const lines = (re: RegExp) => text.split("\n").filter(l => re.test(l)).map(l => l.trim());
+  // Exit 0 is met, but board-conformance exits 0 over a report-only reading that is
+  // short or unmeasured (#2951: uncounted by design). Met stays met; the lines are
+  // kept in `why` and printed on the issue, so no non-met reading hides behind MET.
+  if (r.status === 0) return { id, status: "met", why: lines(/^\s*(SHORT|UNMEASURED)\b/).join("\n") };
   const shorts = lines(/^\s*SHORT\b/);
   const unmeasured = lines(/^\s*UNMEASURED\b/);
   if (r.status === null) return { id, status: "unmeasured", why: "the command was killed before it exited (budget exceeded)" };
@@ -181,6 +184,7 @@ export function renderIssueBody(outcomes: readonly Outcome[], ctx: Context): str
     `- Items: ${outcomes.length} taken, ${count("met")} met, ${count("short")} short, ${count("unmeasured")} unmeasured`,
     section("Short", outcomes.filter(o => o.status === "short")),
     section("Unmeasured", outcomes.filter(o => o.status === "unmeasured")),
+    section("Met, with readings the item does not count (report-only)", outcomes.filter(o => o.status === "met" && o.why !== "")),
     "",
     "---",
     "",

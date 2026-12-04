@@ -70,6 +70,16 @@ describe("which items the reading takes", () => {
 
 describe("one take is classified", () => {
   test("exit 0 is met", () => expect(classifyTake("B1", ok).status).toBe("met"));
+  test("exit 0 that printed a report-only SHORT or UNMEASURED line stays met, keeps the lines, and the issue shows them", () => {
+    const r = { status: 0, stdout: "MET milestones\nSHORT files-drift — report only, not counted in the exit\nUNMEASURED hand-edits — report only, not counted in the exit\n", stderr: "" };
+    const o = classifyTake("F2", r);
+    expect(o.status).toBe("met");
+    expect(o.why).toBe("SHORT files-drift — report only, not counted in the exit\nUNMEASURED hand-edits — report only, not counted in the exit");
+    const body = renderIssueBody([o], { commit: "c", runUrl: "u", at: "t", trigger: "x" });
+    expect(body).toContain("**MET**");
+    expect(body).toContain("SHORT files-drift");
+    expect(classifyTake("B1", ok).why).toBe("");
+  });
   test("a refusal that printed a SHORT reading is short", () => expect(classifyTake("B2", short).status).toBe("short"));
   test("a refusal that printed only UNMEASURED is unmeasured, and says what it printed", () => {
     const o = classifyTake("B6", unmeasured);
