@@ -82,6 +82,16 @@
         "package.json"
       ],
       "issue": 3574
+    },
+    {
+      "owner": "w/3586-rg-w317",
+      "paths": [
+        "lib/ai-review-drafts.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ai-review-drafts-merge.test.ts"
+      ],
+      "issue": 3586
     }
   ]
 }
