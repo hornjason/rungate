@@ -76,8 +76,8 @@ const valuesPage = (status: string | null, hasNextPage = false) => ({
     },
   },
 });
-const indexPage = (ids: string[], hasNextPage = false) => ({
-  node: { items: { pageInfo: { hasNextPage }, nodes: ids.map(id => ({ id })) } },
+const indexPage = (ids: string[], hasNextPage = false, endCursor?: string) => ({
+  node: { items: { pageInfo: { hasNextPage, ...(endCursor === undefined ? {} : { endCursor }) }, nodes: ids.map(id => ({ id })) } },
 });
 const WROTE = { updateProjectV2ItemFieldValue: { projectV2Item: { id: ITEM } } };
 
@@ -178,6 +178,9 @@ describe("#2193: every refusal names its own cause", () => {
   test("the item missing from an index page that has more: INDEX_TRUNCATED, not a missing card", async () => {
     const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: [indexPage(["PVTI_other"], true)] });
     expect(reason(r.result)).toBe("INDEX_TRUNCATED");
+    // No cursor: it stops on page 1 and says so, rather than re-reading page 1 to the bound.
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(1);
+    expect(r.result.ok ? "" : r.result.message).toContain("named no cursor");
   });
 
   test("the API failing three times on one call: API_FAILED, after two waits and three tries", async () => {
@@ -313,4 +316,67 @@ describe("#2183: a wrong-type id and a truncated field list are said as what the
     const short = await move({ fields: [fieldsPage({ status })] });
     expect(short.result.ok ? "" : short.result.message).not.toContain("more than one page");
   });
+});
+
+// #3684: the index check pages the query until the index ends; only a self-contradicting page is INDEX_TRUNCATED (an error, exit 1).
+describe("#3684: the index check pages the query until the index ends, and a page that contradicts itself is INDEX_TRUNCATED", () => {
+  /** 250 items in one status: three pages of 100, 100 and 50, the target on the third. */
+  const pages = [
+    indexPage(Array.from({ length: 100 }, (_, i) => `PVTI_a${i}`), true, "c1"),
+    indexPage(Array.from({ length: 100 }, (_, i) => `PVTI_b${i}`), true, "c2"),
+    indexPage([...Array.from({ length: 49 }, (_, i) => `PVTI_c${i}`), ITEM], false),
+  ];
+
+  test("an item on page 3 of 250 is found: OK, the cursor carried from page to page", async () => {
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: pages });
+    expect(reason(r.result)).toBe("OK");
+    const index = r.calls.filter(c => c.kind === "index");
+    expect(index).toHaveLength(3);
+    expect(index.map(c => (c.variables as Record<string, string | undefined>).after)).toEqual([undefined, "c1", "c2"]);
+  });
+
+  test("an item absent from every page of a fully-read index is not OK (a confirmed absence still refuses)", async () => {
+    // The stub answers its queue in order, so the three pages are queued once per attempt.
+    const sweep = [pages[0]!, pages[1]!, indexPage(["PVTI_other"], false)];
+    const absent = [...sweep, ...sweep, ...sweep];
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: absent });
+    expect(reason(r.result)).toBe("INDEX_LAGGING");
+    // All three pages were read on each of the three attempts.
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(9);
+  });
+
+  test("an item on page 11 (past 1,000 items) is found: no ceiling", async () => {
+    const full = Array.from({ length: 10 }, (_, i) => indexPage(["PVTI_x"], true, `c${i}`));
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: [...full, indexPage([ITEM], false)] });
+    expect(reason(r.result)).toBe("OK");
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(11);
+  });
+
+  test("a page that has more but names no cursor: INDEX_TRUNCATED, read once", async () => {
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: [indexPage(["PVTI_x"], true)] });
+    expect(reason(r.result)).toBe("INDEX_TRUNCATED");
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(1);
+  });
+
+  test("a page that repeats the cursor it was read with: INDEX_TRUNCATED, not a loop", async () => {
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: [indexPage(["PVTI_x"], true, "c1"), indexPage(["PVTI_x"], true, "c1")] });
+    expect(reason(r.result)).toBe("INDEX_TRUNCATED");
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(2);
+    expect(r.result.ok ? "" : r.result.message).toContain("already read with");
+  });
+
+  test("a cursor cycle c1 -> c2 -> c1: INDEX_TRUNCATED on the third page, not a loop", async () => {
+    const cycle = [indexPage(["PVTI_x"], true, "c1"), indexPage(["PVTI_x"], true, "c2"), indexPage(["PVTI_x"], true, "c1")];
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: cycle });
+    expect(reason(r.result)).toBe("INDEX_TRUNCATED");
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(3);
+  });
+});
+
+// Pre-PR review of #3684: a competing writer must not be hidden by an index with more pages.
+test("#3684: a read-back that is not the column stays OVERWRITTEN when the index has more pages, never INDEX_TRUNCATED", async () => {
+  const endless = Array.from({ length: 15 }, (_, i) => indexPage(["PVTI_x"], true, `c${i}`));
+  const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage("Backlog")], index: endless });
+  expect(reason(r.result)).toBe("OVERWRITTEN");
+  expect(r.calls.filter(c => c.kind === "write")).toHaveLength(3);
 });
