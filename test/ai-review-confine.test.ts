@@ -113,6 +113,20 @@ describe("CRC-N2 confine step: a diff round's reads", () => {
     expect(r.stdout).toContain("1 path(s) with a character a rule cannot spell");
   });
 
+  test("the convention files REVIEW.md tells the reviewer to hold code against stay readable", () => {
+    const r = runConfine({
+      scope: "diff",
+      changed: ["a.ts"],
+      files: ["a.ts", "CLAUDE.md", "AGENTS.md", ".claude/rules/x.md", ".claude/rules/sub/y.md", ".claude/settings.json", "b.ts"],
+    });
+    const d = rules(r.deny);
+    expect(d).toContain("Read(./b.ts)");
+    expect(d.filter(x => /CLAUDE\.md|AGENTS\.md|rules\/x\.md/.test(x))).toEqual([]);
+    expect(d).not.toContain("Read(./.claude/**)");
+    expect(d).toContain("Read(./.claude/rules/sub/**)");
+    expect(d).toContain("Read(./.claude/settings.json)");
+  });
+
   test("a directory holding no in-scope file is denied once, as dir/**", () => {
     const r = runConfine({ scope: "diff", changed: ["a.ts"] });
     const d = rules(r.deny);

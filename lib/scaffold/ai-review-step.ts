@@ -13067,6 +13067,8 @@ tracked_list=$(mktemp "$tmpd/ai-review-tracked.XXXXXX") || unconfined "no scratc
 if ! git -c core.quotepath=off ls-files > "$tracked_list" 2>/dev/null || [ ! -s "$tracked_list" ]; then
   unconfined "the checkout's tracked files could not be listed."
 fi
+# The conventions the reviewer holds code against (REVIEW.md names them) stay readable.
+grep -E '^(CLAUDE\.md|AGENTS\.md|\.claude/rules/[^/]+\.md)$' "$tracked_list" >> "$scope_list" || true
 rules=$(awk -v scope="$scope_list" '
   BEGIN {
     while ((getline p < scope) > 0) {
