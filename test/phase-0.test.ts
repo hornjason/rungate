@@ -43,7 +43,8 @@ describe("Phase 0: Pre-flight + static files", () => {
   describe("config-driven verification", () => {
     test("SC-101: rungate.json has detected port from Makefile (3000)", () => {
       const config = JSON.parse(readFileSync(join(OUTPUT, ".claude/rungate/config.json"), "utf-8"));
-      expect(config.harnessVersion).toMatch(/^\d+\.\d+\.\d+$/);
+      // A release candidate `X-rc.N` scaffolds too (ADR-036).
+      expect(config.harnessVersion).toMatch(/^\d+\.\d+\.\d+(-rc\.\d+)?$/);
       expect(new Date(config.scaffoldedAt).getTime()).toBeGreaterThan(0);
       expect(config.dev.apiBase).toBe("http://localhost:3000");
     });

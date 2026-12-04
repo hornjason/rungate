@@ -74,6 +74,11 @@
 export interface Packument {
   /** The `latest` dist-tag. `null` when the registry did not report one. */
   latest: string | null;
+  /**
+   * The `next` dist-tag, where a release candidate sits during its soak
+   * (ADR-036). `null` or absent when the registry reports none.
+   */
+  next?: string | null;
   /** Every version the registry serves. */
   versions: string[];
   /** Publish time per version, plus `created` and `modified`, which are not versions. */
@@ -100,6 +105,9 @@ export const PUBLISH_WINDOW_MS = 90 * 60 * 1000;
 /**
  * `PUBLISHED` — the registry serves this version and points `latest` at it.
  * `TAG_LAG` — the registry HAS it; `latest` has not caught up. Not a defect.
+ * `CANDIDATE` — the registry serves this release candidate (`X-rc.N`) and `latest` is
+ *   a different version. A prerelease never reaches `latest` (ADR-036), so this is
+ *   its steady state during a soak, and not a propagation delay.
  * `PUBLISH_PENDING` — absent, and its release run is going or succeeded, inside the window.
  * `NEVER_PUBLISHED` — absent, with no release in flight. A defect.
  * `UNMEASURED` — the registry was not read. Never a pass.
@@ -107,6 +115,7 @@ export const PUBLISH_WINDOW_MS = 90 * 60 * 1000;
 export type PublishState =
   | "PUBLISHED"
   | "TAG_LAG"
+  | "CANDIDATE"
   | "PUBLISH_PENDING"
   | "NEVER_PUBLISHED"
   | "UNMEASURED";
@@ -144,7 +153,8 @@ export function publishState(r: PublishWindowReading): PublishState {
   const p = r.packument;
   if (p === null || p.latest === null) return "UNMEASURED";
   if (p.versions.includes(r.treeVersion)) {
-    return p.latest === r.treeVersion ? "PUBLISHED" : "TAG_LAG";
+    if (p.latest === r.treeVersion) return "PUBLISHED";
+    return isPrerelease(r.treeVersion) ? "CANDIDATE" : "TAG_LAG";
   }
   const run = r.releaseRun;
   if (run === null) return "NEVER_PUBLISHED";
@@ -165,7 +175,31 @@ export function publishState(r: PublishWindowReading): PublishState {
 
 /** `true` for the two states in which a consumer can obtain the tree's version. */
 export function registryHasTreeVersion(s: PublishState): boolean {
-  return s === "PUBLISHED" || s === "TAG_LAG";
+  return s === "PUBLISHED" || s === "TAG_LAG" || s === "CANDIDATE";
+}
+
+/** `X-rc.N` and every other prerelease: the one place that says what is not a final. */
+function isPrerelease(version: string): boolean {
+  return version.split("+")[0]!.includes("-");
+}
+
+/**
+ * The release candidate `next` names, while it is a candidate for a release
+ * `latest` has not reached (ADR-036).
+ *
+ * `null` unless `next` is a prerelease the registry serves and sorts above
+ * `latest`. After the final ships, `next` still names the old candidate
+ * (decision 2), which sorts below it, and a line naming it would be two
+ * releases stale by any other reading; the comparison keeps the bound one
+ * cycle deep.
+ */
+export function candidateOnNext(p: Packument): string | null {
+  const n = p.next;
+  if (typeof n !== "string" || !isPrerelease(n) || !p.versions.includes(n)) return null;
+  if (p.latest === null) return null;
+  // By semver, not publish time: a hotfix final cut mid-soak is newer in time
+  // and older in version, and must not hide the candidate it did not replace.
+  return Bun.semver.order(n, p.latest) === 1 ? n : null;
 }
 
 /**
@@ -201,6 +235,24 @@ export function previousPublished(p: Packument): string | null {
 }
 
 /**
+ * `previousPublished`, skipping prereleases: the final a consumer had before
+ * `latest`. Once a final ships, the release before it by publish time is its
+ * own candidate, and the final the standing line named a cycle ago is the one
+ * behind that. The line may still name it until the final's pull request
+ * merges (ADR-036).
+ */
+export function previousFinalPublished(p: Packument): string | null {
+  const dated = p.versions
+    .filter(v => typeof p.time[v] === "string" && !isPrerelease(v))
+    .map(v => ({ v, t: Date.parse(p.time[v]!) }))
+    .filter(x => !Number.isNaN(x.t))
+    .sort((a, b) => b.t - a.t);
+  const at = dated.findIndex(x => x.v === p.latest);
+  if (at === -1) return null;
+  return dated[at + 1]?.v ?? null;
+}
+
+/**
  * What the registry says, from its own JSON endpoint.
  *
  * Deliberately not `npm view`: no npm CLI on the path and no lockfile, so the
@@ -216,7 +268,7 @@ export async function readPackument(
   const res = await fetchImpl(`https://registry.npmjs.org/${pkg}`);
   if (!res.ok) throw new Error(`registry returned ${res.status} for ${pkg}`);
   const body = (await res.json()) as {
-    "dist-tags"?: { latest?: unknown };
+    "dist-tags"?: { latest?: unknown; next?: unknown };
     versions?: unknown;
     time?: unknown;
   };
@@ -225,12 +277,14 @@ export async function readPackument(
     throw new Error(`registry returned no versions for ${pkg}`);
   }
   const latest = body["dist-tags"]?.latest;
+  const next = body["dist-tags"]?.next;
   const time = (typeof body.time === "object" && body.time !== null ? body.time : {}) as Record<
     string,
     string
   >;
   return {
     latest: typeof latest === "string" ? latest : null,
+    next: typeof next === "string" ? next : null,
     versions: Object.keys(versions),
     time,
   };
