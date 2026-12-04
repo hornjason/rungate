@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3716-rg-w336",
+      "paths": [
+        "scripts/sync-sc-status.ts",
+        "test/sync-sc-status-proved-by.test.ts"
+      ],
+      "issue": 3716
+    }
+  ]
+}
