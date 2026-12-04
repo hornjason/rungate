@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { LIVE_BOARD_ITEM_IDS, RELEASE_REHEARSAL_WORKFLOW, isLiveBoardItem, liveBoardRunMode } from "../lib/live-board-items";
+import { LIVE_BOARD_ITEM_IDS, RELEASE_REHEARSAL_WORKFLOW, decideLiveBoard, isLiveBoardItem, liveBoardRunMode } from "../lib/live-board-items";
 import { readsLiveBoard } from "../lib/stage-ladder";
 
 interface PlanItem {
@@ -144,6 +144,25 @@ describe("SC-2841: the run's event decides whether the suite executes the live i
   test("a run outside CI, or on an event this does not name, executes them as today: a gate that cannot tell does not skip", () => {
     expect(liveBoardRunMode({}).mode).toBe("run");
     expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "" }).mode).toBe("run");
+  });
+
+  test("decideLiveBoard: the event skips without reading a diff, a pull_request takes the diff's decision, anything else runs", () => {
+    let reads = 0;
+    const diff = () => {
+      reads++;
+      return { run: false, why: "the diff said skip" };
+    };
+    for (const env of [{ GITHUB_EVENT_NAME: "push" }, { GITHUB_EVENT_NAME: "merge_group" }, { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW }]) {
+      expect(decideLiveBoard(env, diff).run, JSON.stringify(env)).toBe(false);
+    }
+    expect(reads, "a skipped event read the diff anyway").toBe(0);
+    expect(decideLiveBoard({ GITHUB_EVENT_NAME: "pull_request" }, diff)).toEqual({ run: false, why: "the diff said skip" });
+    expect(reads).toBe(1);
+    expect(decideLiveBoard({ GITHUB_EVENT_NAME: "pull_request" }, () => ({ run: true, why: "diff touches board" })).run).toBe(true);
+    for (const env of [{}, { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "CI" }, { GITHUB_EVENT_NAME: "schedule" }]) {
+      expect(decideLiveBoard(env, diff).run, JSON.stringify(env)).toBe(true);
+    }
+    expect(reads, "an event that does not leave it to the diff read the diff").toBe(1);
   });
 
   test("`run` is false for a skip and for nothing else — it is the field verifyDoneItems reads", () => {

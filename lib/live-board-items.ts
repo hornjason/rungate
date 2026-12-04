@@ -45,6 +45,20 @@ export interface LiveBoardRunReading {
   why: string;
 }
 
+/**
+ * The one decision the suite's live case acts on: the event skips (push,
+ * merge_group, the release rehearsal), a pull_request is decided by the diff it
+ * carries (`diffDecision`, ADR-042 Decision 4), anything else runs. The diff is
+ * read only when the event leaves it to the diff.
+ */
+export function decideLiveBoard(
+  env: Record<string, string | undefined>,
+  diffDecision: () => { run: boolean; why: string },
+): { run: boolean; why: string } {
+  const event = liveBoardRunMode(env);
+  return event.mode === "diff" ? diffDecision() : { run: event.run, why: event.why };
+}
+
 export function liveBoardRunMode(env: Record<string, string | undefined>): LiveBoardRunReading {
   const reading = liveBoardModeOf(env);
   return { ...reading, run: reading.mode !== "skip" };

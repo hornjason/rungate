@@ -1,0 +1,211 @@
+/**
+ * ADR-042 Decision 4 (#3664): the diff decides whether a pull request's `test`
+ * runs the live-board done items. Its own file, so the criterion it proves is
+ * ticked from a run of seconds: `test/stage-ladder.test.ts` runs the live plan
+ * and takes longer than `sync-sc-status` allows a file.
+ *
+ * Covers SC-2839 (SPEC-TO-BOARD-PIPELINE-SPEC.md).
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join, relative } from "path";
+import { spawnSync } from "child_process";
+import {
+  BOARD_PIPELINE_FILES,
+  BOARD_PIPELINE_PREFIXES,
+  liveBoardDecision,
+  liveVerifyChanged,
+  readLiveBoardDiff,
+  touchesBoardPipeline,
+  type DiffReading,
+  type GitRun,
+} from "../lib/stage-ladder.ts";
+
+const ROOT = join(import.meta.dir, "..");
+
+describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-board done items run", () => {
+
+  /**
+   * Covers SC-2839 (SPEC-TO-BOARD-PIPELINE-SPEC.md), ADR-042 Decision 4, #3664.
+   *
+   * A pull request whose diff touches none of the board-pipeline paths runs
+   * none of the live-board done items, and prints which diff it read; one whose
+   * diff cannot be read runs them. Each side is driven through the real
+   * decider, `readLiveBoardDiff`, over a real git repository for the diff,
+   * so each side can be seen to fail. The execution hook is in stage-ladder.test.ts.
+   */
+  const reading = (files: string[], planVerifyChanged = false): DiffReading => ({
+    read: true,
+    range: "origin/main...HEAD",
+    base: "0123456789abcdef",
+    files,
+    planVerifyChanged,
+  });
+
+  test("SC-2839: a diff touching no board-pipeline path skips the live items, and the output names the diff it read", () => {
+    const d = liveBoardDecision(reading(["docs/guides/X.md", "lib/other.ts", "test/other.test.ts", "project-state.json"]));
+    expect(d.run, "a pull request that touches no board path still ran the live-board items").toBe(false);
+    expect(d.why).toContain("SKIPPED");
+    expect(d.why, "the line must name the range, the base and how many files").toContain("origin/main...HEAD at 01234567, 4 file(s)");
+  });
+
+  test("SC-2839: a diff touching any board-pipeline path runs the live items, and says which path", () => {
+    const paths = [
+      "lib/board-live-readings.ts",
+      "scripts/board-live-readings.ts",
+      ".github/workflows/board-live-readings.yml",
+      "lib/stage-ladder.ts",
+      "scripts/board-conformance.ts",
+    ];
+    for (const p of paths) {
+      const d = liveBoardDecision(reading(["docs/a.md", p]));
+      expect(d.run, `${p} is a board-pipeline path and did not keep the live items`).toBe(true);
+      expect(d.why).toContain(p);
+      expect(d.why).toContain("RUN");
+    }
+    expect(touchesBoardPipeline("docs/a.md")).toBe(false);
+    // `project-state.json` keeps them only when a live verify changed.
+    expect(liveBoardDecision(reading(["project-state.json"], true)).run).toBe(true);
+    expect(liveBoardDecision(reading(["project-state.json"], false)).run).toBe(false);
+  });
+
+  test("SC-2839: a diff that cannot be read runs the live items, however it fails", () => {
+    const diffOnly = (names: string): GitRun => (a) =>
+      a[0] === "merge-base" ? { status: 0, stdout: "abc\n" } : a[0] === "diff" ? { status: 0, stdout: names } : { status: 128, stdout: "" };
+    const planAt = (head: { status: number; stdout: string }, base: { status: number; stdout: string }): GitRun => (a) =>
+      a[0] === "merge-base" ? { status: 0, stdout: "abc\n" } : a[0] === "diff" ? { status: 0, stdout: "project-state.json\n" } : a[1] === "HEAD:project-state.json" ? head : base;
+    const goodPlan = JSON.stringify({ stages: [{ items: [{ id: "B1", verify: "bun bin/rungate.ts board-conformance --produce" }] }] });
+    const cases: [string, GitRun, RegExp][] = [
+      ["git diff failing (no origin/main)", () => ({ status: 128, stdout: "" }), /exited 128/],
+      ["no merge base", (a) => (a[0] === "merge-base" ? { status: 1, stdout: "" } : { status: 0, stdout: "docs/a.md\n" }), /no merge base/],
+      ["an empty diff (a push, a release run)", diffOnly(""), /empty/],
+      ["a plan that cannot be read at HEAD", planAt({ status: 128, stdout: "" }, { status: 0, stdout: goodPlan }), /could not be read at HEAD/],
+      ["a plan that will not parse", planAt({ status: 0, stdout: "not json" }, { status: 0, stdout: goodPlan }), /project-state\.json/],
+      ["a plan with no base", planAt({ status: 0, stdout: goodPlan }, { status: 128, stdout: "" }), /project-state\.json/],
+    ];
+    for (const [name, git, why] of cases) {
+      const d = liveBoardDecision(readLiveBoardDiff(git));
+      expect(d.run, `${name} skipped the live items: a gate that cannot tell must not skip`).toBe(true);
+      expect(d.why, `${name} ran them for another reason`).toMatch(why);
+    }
+    // The control: a readable diff of the same shape skips, so the rows above are not run for an unrelated reason.
+    expect(liveBoardDecision(readLiveBoardDiff(diffOnly("docs/a.md\n"))).run).toBe(false);
+    // And the plan in the diff with a live command unchanged skips, so a plan that reads is not what runs them.
+    expect(liveBoardDecision(readLiveBoardDiff(planAt({ status: 0, stdout: goodPlan }, { status: 0, stdout: goodPlan }))).run).toBe(false);
+  });
+
+  test("SC-2839: the plan keeps the live items only when the diff changes a live item's command", () => {
+    const planOf = (verify: string, session = "s1") =>
+      JSON.stringify({ sessions: [session], stages: [{ items: [{ id: "B1", verify }, { id: "Z1", verify: "true" }] }] });
+    const live = "bun bin/rungate.ts board-conformance --produce --reading milestones";
+    expect(liveVerifyChanged(planOf(live), planOf(live, "s2")), "a session entry kept the live items").toBe(false);
+    expect(liveVerifyChanged(planOf(live), planOf(live + "x")), "a mistyped live command did not keep them").toBe(true);
+    expect(liveVerifyChanged(planOf(live), planOf("true")), "a live item made non-live did not keep them").toBe(true);
+    expect(liveVerifyChanged(planOf("true"), planOf(live)), "an item made live did not keep them").toBe(true);
+    expect(liveVerifyChanged(null, planOf(live)), "an unreadable base skipped").toBe(true);
+    expect(liveVerifyChanged(planOf(live), "{"), "an unparsable plan skipped").toBe(true);
+  });
+
+  test("SC-2839: read from a real repository, the diff decides, through the same reader the live case uses", () => {
+    const repo = mkdtempSync(join(tmpdir(), "rg-3664-repo-"));
+    try {
+      const git = (...a: string[]) => {
+        const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf-8" });
+        expect(r.status, `git ${a.join(" ")}: ${r.stderr}`).toBe(0);
+        return r.stdout;
+      };
+      const g: GitRun = (a) => {
+        const r = spawnSync("git", a, { cwd: repo, encoding: "utf-8" });
+        return { status: r.status, stdout: r.stdout ?? "" };
+      };
+      git("init", "-q", "-b", "main");
+      mkdirSync(join(repo, "lib"), { recursive: true });
+      writeFileSync(join(repo, "README.md"), "a\n");
+      writeFileSync(join(repo, "lib/board-y.ts"), "export const y = 1;\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "base");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("checkout", "-q", "-b", "pr");
+      expect(liveBoardDecision(readLiveBoardDiff(g)).run, "no diff at all ran as if it were a pull request's").toBe(true);
+      writeFileSync(join(repo, "README.md"), "b\n");
+      git("commit", "-qam", "docs only");
+      const docs = readLiveBoardDiff(g);
+      expect(docs.read && docs.files).toEqual(["README.md"]);
+      expect(liveBoardDecision(docs).run, "a docs-only diff ran the live items").toBe(false);
+      writeFileSync(join(repo, "lib/board-x.ts"), "export {};\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "board file");
+      expect(liveBoardDecision(readLiveBoardDiff(g)).run, "a diff adding lib/board-x.ts skipped the live items").toBe(true);
+      // A board file moved away: rename detection would list only the new path.
+      git("checkout", "-q", "-B", "mv", "main");
+      git("mv", "lib/board-y.ts", "lib/y.ts");
+      git("commit", "-q", "-m", "move a board file out");
+      expect(liveBoardDecision(readLiveBoardDiff(g)).run, "moving lib/board-y.ts away skipped the live items").toBe(true);
+      // No origin/main at all: unreadable, so run.
+      git("update-ref", "-d", "refs/remotes/origin/main");
+      expect(liveBoardDecision(readLiveBoardDiff(g)).run, "no origin/main skipped").toBe(true);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("SC-2839: a shallow clone, where the diff has no merge base, runs the live items", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-3664-shallow-"));
+    try {
+      const sh = (cwd: string, ...a: string[]) => {
+        const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf-8" });
+        expect(r.status, `git ${a.join(" ")}: ${r.stderr}`).toBe(0);
+      };
+      const src = join(dir, "src");
+      mkdirSync(src);
+      sh(src, "init", "-q", "-b", "main");
+      writeFileSync(join(src, "a.md"), "1\n");
+      sh(src, "add", "-A");
+      sh(src, "commit", "-q", "-m", "c1");
+      sh(src, "checkout", "-q", "-b", "pr");
+      writeFileSync(join(src, "a.md"), "2\n");
+      sh(src, "commit", "-qam", "c2");
+      const clone = join(dir, "clone");
+      sh(dir, "clone", "-q", "--depth", "1", "--branch", "pr", `file://${src}`, clone);
+      sh(clone, "fetch", "-q", "--depth", "1", "origin", "main:refs/remotes/origin/main");
+      const g: GitRun = (a) => {
+        const r = spawnSync("git", a, { cwd: clone, encoding: "utf-8" });
+        return { status: r.status, stdout: r.stdout ?? "" };
+      };
+      const d = liveBoardDecision(readLiveBoardDiff(g));
+      expect(d.run, "a shallow clone that could not read the diff skipped the live items").toBe(true);
+      expect(d.why).toMatch(/exited|merge base/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+
+  test("SC-2839: every file the live reading imports is on the board-pipeline list, so a new board file cannot fall off it", () => {
+    // The closure of `bin/rungate.ts board-conformance`: the CLI entry, the script it runs and the producer it spawns.
+    const IMPORT = /(?:^|\n)\s*(?:import|export)\b[^;'"]*?from\s*["'](\.[^"']+)["']|import\(\s*["'](\.[^"']+)["']/g;
+    const seen = new Set<string>();
+    const walk = (file: string): void => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const m of readFileSync(join(ROOT, file), "utf-8").matchAll(IMPORT)) {
+        const spec = m[1] ?? m[2]!;
+        const target = relative(ROOT, join(ROOT, dirname(file), spec));
+        const found = [target, `${target}.ts`, `${target}/index.ts`].find(c => c.endsWith(".ts") && existsSync(join(ROOT, c)));
+        if (found) walk(found);
+      }
+    };
+    walk("bin/rungate.ts");
+    walk("scripts/board-conformance.ts");
+    // The producer is SPAWNED by board-conformance (DEFAULT_PRODUCER), not imported, so it is a root of its own.
+    walk("scripts/board-snapshot.ts");
+    expect(seen.size, "the walk found nothing, so this case witnessed nothing").toBeGreaterThan(5);
+    const off = [...seen].filter(f => !touchesBoardPipeline(f));
+    expect(off, `${off.join(", ")}: a live reading imports it and a diff touching it would skip the live items. Add it to BOARD_PIPELINE_FILES in lib/stage-ladder.ts.`).toEqual([]);
+    // And the list names nothing that is gone.
+    for (const f of BOARD_PIPELINE_FILES) expect(existsSync(join(ROOT, f)), `${f} is on the list and not on disk`).toBe(true);
+    expect(BOARD_PIPELINE_PREFIXES.length).toBeGreaterThan(0);
+  });
+
+});

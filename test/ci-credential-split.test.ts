@@ -61,7 +61,7 @@ describe("#3595 boardGhEnv — what the board reader's `gh` is run with", () => 
 
 describe("#3595 the workflows hand over both tokens, each under its own name", () => {
   const PAT = "${{ secrets.RUNGATE_PROJECT_TOKEN }}";
-  // release.yml left this list with ADR-042 Decision 1 (#3666, SC-2841): its
+  // release.yml left this list with ADR-042 Decision 1 (#3666): its
   // suite no longer executes the live-board items, and
   // test/live-board-items.test.ts asserts it hands no board PAT.
   for (const file of [".github/workflows/ci.yml", ".github/workflows/board-conformance.yml", ".github/workflows/status-issue.yml"]) {

@@ -26,8 +26,9 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 import { BOARD_SNAPSHOT_DIR_ENV } from "../scripts/board-conformance";
+import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { generateProjectState } from "../lib/scaffold/steps";
-import { isLiveBoardItem, liveBoardRunMode } from "../lib/live-board-items";
+import { decideLiveBoard, isLiveBoardItem } from "../lib/live-board-items";
 import {
   COMMAND_NOT_FOUND,
   ITEM_SCOPES,
@@ -39,6 +40,11 @@ import {
   LIVE_BOARD_REREAD_WAIT_MS,
   readsLiveBoard,
   rereadShort,
+  liveBoardDecision,
+  readLiveBoardDiff,
+  type DiffReading,
+  type GitRun,
+  type LiveBoardDecision,
   claimedImprovements,
   ladderViolations,
   nextStage,
@@ -309,7 +315,9 @@ function verifyDoneItems(
   stageList: readonly Stage[],
   exec: Exec,
   wait: (ms: number) => void,
-  liveBoard: { run: boolean; why: string } = { run: true, why: "the live-board items run unless a decision says otherwise" },
+  // #3664: the default runs them, so a caller that does not decide
+  // never skips. Only the live plan's case passes the diff's decision.
+  liveBoard: LiveBoardDecision = { run: true, why: "live-board done items: RUN — no decision was passed" },
 ) {
   const checked: string[] = [];
   const failed: string[] = [];
@@ -326,14 +334,6 @@ function verifyDoneItems(
         deferred.push(item.id);
         continue;
       }
-      // ADR-042 Decision 1 (#3666, SC-2841): the items LIVE_BOARD_ITEM_IDS names
-      // are not executed on a push, a merge_group run or a release; the skip is
-      // returned and printed by the caller, never silent. Every other item
-      // falls through and runs.
-      if (!liveBoard.run && isLiveBoardItem(item.id)) {
-        skippedLive.push(item.id);
-        continue;
-      }
       // Not run, for the same reason `machine` is not: the runner cannot
       // reach the evidence. Counted on the DECLARATION rather than on a
       // failure, so this case reads identically on a laptop holding a
@@ -341,6 +341,13 @@ function verifyDoneItems(
       // differs by environment measures the environment.
       if (item.scope === "credentialed") {
         credentialed.push(item.id);
+        continue;
+      }
+      // Decided by the diff, inside this run (ADR-042 Decision 4). Counted
+      // apart from `checked` and from `deferred`: it was not executed here, by
+      // a reading the output names, not by the item's declaration.
+      if (!liveBoard.run && isLiveBoardItem(item.id)) {
+        skippedLive.push(item.id);
         continue;
       }
       checked.push(item.id);
@@ -378,6 +385,14 @@ function verifyDoneItems(
   }
   return { checked, failed, deferred, credentialed, unmeasured, skippedLive };
 }
+
+/** The pull request's diff, read the way ADR-042 Decision 4 names: `git diff --name-only origin/main...HEAD`. */
+const gitInRoot: GitRun = (args) => {
+  // Without the ambient GIT_* overrides a hook sets: the diff must be this tree's, not another repository's.
+  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf-8", env: withoutAmbientGitOverrides(process.env) });
+  return { status: r.status, stdout: r.stdout ?? "" };
+};
+const diffReading = (): DiffReading => readLiveBoardDiff(gitInRoot);
 
 /**
  * One re-read's command budget. A live read took about 5s in 2026-11 (see
@@ -578,7 +593,6 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
       rmSync(scratch, { recursive: true, force: true });
     }
   };
-
   test("verifyDoneItems: short on the first take, met on the second, each take on a fresh board — not reported", () => {
     withScratch((scratch) => {
       const body = `echo "$${BOARD_SNAPSHOT_DIR_ENV}" >> ${scratch}/dirs; [ "$(wc -l < ${scratch}/dirs)" -ge 2 ]`;
@@ -617,9 +631,9 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     });
   });
 
-  // SC-2841: each side of the split can fail. A planted plan holds one item the
+  // ADR-042 Decision 1: each side of the split can fail. A planted plan holds one item the
   // set names (B1, a script that leaves a marker) and one it does not (A9).
-  test("SC-2841: with the skip on, the named live item is not executed and every other done item still is; with it off, both run", () => {
+  test("split: with the skip on, the named live item is not executed and every other done item still is; with it off, both run", () => {
     withScratch((scratch) => {
       const stagesFor = (): Stage[] => [
         ok({
@@ -645,7 +659,7 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     });
   });
 
-  test("SC-2841: a failing tree-only item is still refused under the skip — the skip hides no other refusal", () => {
+  test("split: a failing tree-only item is still refused under the skip — the skip hides no other refusal", () => {
     const stagesFor = (): Stage[] => [
       ok({ items: [{ id: "A9", what: "a tree-only item", done: true, verify: "exit 1" }] }),
     ];
@@ -747,22 +761,19 @@ describe("the live plan", () => {
     // the work regressing. A ladder item that is slow is not a ladder item
     // that failed, so the budget is stated rather than inherited — see
     // LIVE_VERIFY_BUDGET_MS for which items it covers and the measurement.
-    // ADR-042 Decision 1 (#3666): on a push, a merge_group run and a release
-    // the live-board items are not executed, and the run says so. A
-    // pull_request run is decided by its diff (Decision 4, #3664); until that
-    // lands it executes them, as it always has.
-    const liveBoard = liveBoardRunMode(process.env);
+    // ADR-042 Decision 1 and Decision 4 (#3666, #3664): a push, a merge_group
+    // run and the release rehearsal skip the live-board items by event; a
+    // pull_request run is decided by the diff it carries. Either way the
+    // output says which, and why.
+    const liveBoard = decideLiveBoard(process.env, () => liveBoardDecision(diffReading()));
+    console.log(liveBoard.why);
     const { checked, failed, deferred, credentialed, unmeasured, skippedLive } = verifyDoneItems(
       stages,
       run,
       ms => Bun.sleepSync(ms),
       liveBoard,
     );
-    console.log(
-      skippedLive.length > 0
-        ? `live-board items NOT executed (${skippedLive.join(", ")}): ${liveBoard.why}`
-        : `live-board items executed: ${liveBoard.why}`,
-    );
+    expect(skippedLive.length > 0, "the output said the live-board items ran, and some did not").toBe(!liveBoard.run);
 
     // A run that checked nothing is not a run that passed.
     expect(checked.length, "no repo-scoped done items were executed, so this case witnessed nothing").toBeGreaterThan(0);
