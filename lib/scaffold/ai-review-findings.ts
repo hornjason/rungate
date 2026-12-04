@@ -2485,19 +2485,7 @@ export function findingMustAlwaysBeReported(finding: unknown): boolean {
  * be a SECOND derivation of that identity over a list already produced in
  * order, and two findings sharing a key would share a verdict.
  */
-/** #3586. Positional over the candidates, like the repeat reading. */
-export type AiReviewCarriedReading =
-  | { status: "MEASURED"; earlierRounds: boolean; carried: readonly boolean[] }
-  | { status: "UNMEASURED"; reason: string };
-
 export interface AiReviewSuppressionGate {
-  /**
-   * #3586: whether an earlier round's thread already carries each finding, and
-   * whether any earlier round posted a finding thread at all. Optional, and
-   * absent means nothing is demoted for being raised by one run: a gate that
-   * cannot answer leaves a blocker blocking.
-   */
-  carried?: (candidates: readonly unknown[]) => AiReviewCarriedReading;
   (candidates: readonly unknown[]): {
     /**
      * One entry per candidate, IN INPUT ORDER: the sentence saying an earlier
@@ -2875,39 +2863,6 @@ function readPayload(
   suppressionOut.unmeasured = suppressionUnmeasured;
   const kept = list.filter((_, i) => repeatOf[i] === null);
 
-  // #3586 (CRC-B11, CRC-N4): from round 2, a NEW blocker only one run raised
-  // is reported as advisory. "From round 2" is read as "an earlier round posted
-  // a finding thread", the one reading the adjudicator already holds, and
-  // "new" as "no earlier thread carries it" (the repeat reader's own key and
-  // anchor rules), so a blocker an earlier round posted keeps blocking on one
-  // run's re-report. A reading that cannot be made is a sentence and no
-  // demotion: it fails toward blocking.
-  let carriedReading: AiReviewCarriedReading | null = null;
-  if (suppress !== null && suppress.carried !== undefined) {
-    const wantsIt = kept.some(
-      item =>
-        item !== null &&
-        typeof item === "object" &&
-        !Array.isArray(item) &&
-        raisedByOneRun(item as Record<string, unknown>) !== null &&
-        severityBlocks((item as Record<string, unknown>)[AI_REVIEW_SEVERITY_KEY]) === true,
-    );
-    if (wantsIt) {
-      try {
-        const asked = suppress.carried(kept);
-        carriedReading =
-          asked.status === "MEASURED" && asked.carried.length !== kept.length
-            ? {
-                status: "UNMEASURED",
-                reason: `the reader answered about ${asked.carried.length} finding(s) and was handed ${kept.length}`,
-              }
-            : asked;
-      } catch (e) {
-        carriedReading = { status: "UNMEASURED", reason: `the reader threw: ${(e as Error).message}` };
-      }
-    }
-  }
-
   kept.forEach((item, i) => {
     if (item === null || typeof item !== "object" || Array.isArray(item)) {
       reasons.push("FINDING_NOT_AN_OBJECT");
@@ -3128,27 +3083,6 @@ function readPayload(
             `source and not an observation. It is reported and does not block`,
         );
         return;
-      }
-      // #3586, LAST of the demotions: the most evidence-light one, so a finding
-      // that is also pre-existing or unrun is reported as that, as above. It
-      // demotes on the terms CRC-B8 set: the finding stays in `reported`, is
-      // counted in `demoted`, and still gets its thread.
-      const single = raisedByOneRun(finding);
-      if (single !== null && carriedReading !== null) {
-        if (carriedReading.status === "UNMEASURED") {
-          detail.push(
-            `finding ${i} was raised by ${single.raised} of ${single.total} runs and whether an earlier round carries ` +
-              `it is UNMEASURED: ${carriedReading.reason}. It keeps blocking`,
-          );
-        } else if (carriedReading.earlierRounds && carriedReading.carried[i] === false) {
-          demoted += 1;
-          detail.push(
-            `finding ${i} is new on this round and only ${single.raised} of ${single.total} runs raised it. It is ` +
-              `reported as advisory and does not block. It is not dropped: a second run, or a later round raising it ` +
-              `again, makes it block`,
-          );
-          return;
-        }
       }
       blocking.push(item);
       // Tagged through the same binding every other render uses. By here the

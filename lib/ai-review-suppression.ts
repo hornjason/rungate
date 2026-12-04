@@ -85,7 +85,6 @@ import type {
 } from "./scaffold/ai-review-findings";
 import {
   findingsUnanswered,
-  type AiReviewCarriedReading,
   populationOwed,
   type AiReviewRecurrenceGate,
   type CitedLines,
@@ -282,7 +281,7 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
       // 5 of 60 anchors in the corpus — 8.3% — recur in their own file. An
       // unreadable file counts as NOT unique, because "I could not look" and
       // "it appears once" must not be the same reading.
-      if (anchorCarried(inputs, anchors, f, anchor)) {
+      if (anchor !== null && anchors.has(anchor) && uniqueAnchor(inputs, f, anchor)) {
         return (
           `${where}: ${what} — an earlier round of this pull request already ` +
           `raised a finding at the same line of text in this file, in different words, ` +
@@ -323,55 +322,7 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
         : null;
     return { repeat, unmeasured };
   };
-  return Object.assign(gate, { carried: (candidates: readonly unknown[]) => carriedByEarlierThreads(inputs, candidates) });
-}
-
-/**
- * The anchor half of "an earlier round already raised this", shared by the
- * repeat reader and `carriedByEarlierThreads` so the two cannot disagree: the
- * wording differs, the anchor does not, and the anchor names ONE line of the
- * file (#1861).
- */
-function anchorCarried(inputs: SuppressionInputs, anchors: ReadonlySet<string>, finding: ReviewFinding, anchor: string | null): boolean {
-  return anchor !== null && anchors.has(anchor) && uniqueAnchor(inputs, finding, anchor);
-}
-
-/**
- * #3586: whether an earlier round's thread carries each candidate, by the key
- * or the anchor the repeat reader uses, and whether any earlier round posted a
- * finding thread at all. A candidate that cannot be keyed reads as carried:
- * "cannot be shown new" must not demote a blocker. An unreadable thread list is
- * UNMEASURED, never "no earlier rounds".
- */
-export function carriedByEarlierThreads(inputs: SuppressionInputs, candidates: readonly unknown[]): AiReviewCarriedReading {
-  const prior = priorKeysFrom(inputs.threads);
-  if (prior.status === "UNMEASURED") return { status: "UNMEASURED", reason: prior.reason };
-  const priorSet = new Set<string>(prior.keys);
-  const anchors = new Set<string>();
-  for (const k of prior.keys) {
-    const a = anchorOnlyKey(k);
-    if (a !== null) anchors.add(a);
-  }
-  // The files an earlier thread names. A demotion needs a candidate that is
-  // NEW, and "new" is only shown when no earlier thread is on its file: the
-  // line text may have changed in the fix, a repeated line is not a unique
-  // anchor, and the wording may differ, so any of those would otherwise read a
-  // restated blocker as new and demote it (#3586 round 1). Wrong toward
-  // blocking, which is the direction this reader is allowed to be wrong in.
-  const priorFiles = new Set<string>();
-  for (const k of prior.keys) {
-    const file = k.split("\u0000")[0];
-    if (file) priorFiles.add(file);
-  }
-  const carried = candidates.map(c => {
-    const key = carryKey(c, inputs.lineTextFor(c as ReviewFinding));
-    if (key === null) return true;
-    if (priorSet.has(key)) return true;
-    const a = anchorOnlyKey(key);
-    if (a !== null && anchors.has(a)) return true;
-    return priorFiles.has(key.split("\u0000")[0] as string);
-  });
-  return { status: "MEASURED", earlierRounds: prior.keys.length > 0, carried };
+  return gate;
 }
 
 /**

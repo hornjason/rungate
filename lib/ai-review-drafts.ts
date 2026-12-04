@@ -5,9 +5,9 @@
  * separate action invocation writing its own draft payload. The round's
  * findings are the union of the drafts with duplicates and near-duplicates
  * merged, and nothing is voted away HERE: the merge records how many runs
- * raised each finding (`runs_raised`, #3586) and the adjudicator decides, from
- * round 2, what a finding only one run raised does (it reports it as advisory;
- * see `readAiReviewFindings`). Round 1 and a carried blocker are unchanged.
+ * raised each finding (`runs_raised`, #3586), shown on its thread. What a
+ * finding only one run raised does in round 2 is a successor's (CRC-B11, CRC-N4):
+ * until it lands, such a finding blocks as it always has.
  *
  * ## Two rules, one function each
  *
