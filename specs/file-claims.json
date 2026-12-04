@@ -54,15 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3583-rg-w294",
-      "paths": [
-        "templates/process/work-loop.md",
-        ".claude/commands/work-loop.md",
-        "test/work-loop-command.test.ts"
-      ],
-      "issue": 3583
-    },
-    {
       "owner": "w/3627-rg-w306",
       "paths": [
         ".github/workflows/release.yml",

@@ -23,7 +23,7 @@ const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")) as {
   repository: { url: string };
 };
 /** This package's own `owner/name`, read from the manifest rather than spelled here. */
-const OWN_SLUG = PKG.repository.url.replace(/^.*github\.com\//, "").replace(/\.git$/, "");
+const OWN_SLUG = PKG.repository.url.replace(/^git\+https:\/\/github\.com\//, "").replace(/\.git$/, "");
 
 function scaffoldConsumer(edit?: (root: string) => void) {
   const root = mkdtempSync(join(tmpdir(), "rg-board-command-"));
