@@ -9,7 +9,9 @@
  * passes, so `scripts/release-guard.ts` is the only trigger and a test can
  * hand it a scratch repository.
  *
- * What the count cannot see (ADR-036 decision 4): a merge labelled
+ * What the count cannot see (ADR-036 decision 4): it counts first-parent
+ * commits on main, not pull requests, so a direct push would count (main
+ * accepts none today); a merge labelled
  * `ai-review-override` counts though no review ran, and no run is judged green
  * or red beyond the required checks every merge already passed.
  */
@@ -74,23 +76,34 @@ function rewritten(candidate: Buffer, from: string, to: string): string {
   return candidate.toString("latin1").split(from).join(to);
 }
 
-function withoutStandingLine(text: string): string {
-  return text
-    .split("\n")
-    .filter((l) => !STANDING_LINE.test(l))
-    .join("\n");
+/** The text with its standing lines removed, and how many there were: exactly one line may change, never be added or dropped. */
+function withoutStandingLine(text: string): { rest: string; removed: number } {
+  const lines = text.split("\n");
+  const kept = lines.filter((l) => !STANDING_LINE.test(l));
+  return { rest: kept.join("\n"), removed: lines.length - kept.length };
 }
 
-/** `path → blob id` for every file in `ref`'s tree. */
-function blobs(git: Git, ref: string): Map<string, string> {
-  const out = new Map<string, string>();
+function sameModuloStandingLine(want: string, have: string): boolean {
+  const w = withoutStandingLine(want);
+  const h = withoutStandingLine(have);
+  return w.rest === h.rest && w.removed === h.removed;
+}
+
+interface Entry {
+  mode: string;
+  id: string;
+}
+
+/** `path → mode and blob id` for every file in `ref`'s tree. */
+function blobs(git: Git, ref: string): Map<string, Entry> {
+  const out = new Map<string, Entry>();
   const raw = git(["ls-tree", "-r", "-z", ref]).toString("latin1");
   for (const rec of raw.split("\0")) {
     if (rec === "") continue;
-    // "<mode> blob <id>\t<path>"
+    // "<mode> <type> <id>\t<path>"
     const tab = rec.indexOf("\t");
-    const [, , id] = rec.slice(0, tab).split(" ");
-    out.set(rec.slice(tab + 1), id);
+    const [mode, , id] = rec.slice(0, tab).split(" ");
+    out.set(rec.slice(tab + 1), { mode, id });
   }
   return out;
 }
@@ -127,10 +140,15 @@ export function treeDifferences(
       bad.push(path);
       continue;
     }
-    if (c === f && !holdsVersion.has(path)) continue;
-    const want = rewritten(git(["cat-file", "blob", c]), candidateVersion, finalVersion);
-    const have = git(["cat-file", "blob", f]).toString("latin1");
-    if (path === STANDING_FILE ? withoutStandingLine(want) !== withoutStandingLine(have) : want !== have) {
+    // A mode is part of the tree: a chmod keeps the blob and changes what runs.
+    if (c.mode !== f.mode) {
+      bad.push(path);
+      continue;
+    }
+    if (c.id === f.id && !holdsVersion.has(path)) continue;
+    const want = rewritten(git(["cat-file", "blob", c.id]), candidateVersion, finalVersion);
+    const have = git(["cat-file", "blob", f.id]).toString("latin1");
+    if (path === STANDING_FILE ? !sameModuloStandingLine(want, have) : want !== have) {
       bad.push(path);
     }
   }
@@ -192,9 +210,13 @@ export function soakRefusal(
     );
   }
 
-  try {
-    git(["merge-base", "--is-ancestor", candidateTag, mainRef]);
-  } catch {
+  // The tag is on main when it is its own merge base with main. Read this way,
+  // an unreadable ref THROWS (the guard says it could not read the history)
+  // instead of reading as "not on main", which `--is-ancestor` exit codes
+  // cannot tell apart through this interface.
+  const tagCommit = git(["rev-parse", `${candidateTag}^{commit}`]).toString("utf-8").trim();
+  const base = git(["merge-base", candidateTag, mainRef]).toString("utf-8").trim();
+  if (base !== tagCommit) {
     return `${candidateTag} is not on ${mainRef}, so no merge can be counted against it as a soak.`;
   }
   const merges = soakMerges(git, candidateTag, mainRef);

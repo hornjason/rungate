@@ -188,6 +188,24 @@ describe("soakRefusal: a final is a soaked candidate's tree", () => {
     expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("SUCCESS.md");
   });
 
+  test("a second standing line is a difference, not part of the exception", () => {
+    const r = soakedRepo(3);
+    r.commit({ "SUCCESS.md": `${standing("0.9.0")}- **Distribution standing (2026-12-10)** — anything at all.\n` });
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("SUCCESS.md");
+  });
+
+  test("a mode change with an identical blob is a difference", () => {
+    const r = soakedRepo(3);
+    r.git(["update-index", "--chmod=+x", "lib/a.ts"]);
+    r.git([...IDENT, "commit", "-q", "-m", "chmod"]);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("lib/a.ts");
+  });
+
+  test("a main ref git cannot read throws instead of reading as 'not on main'", () => {
+    const r = soakedRepo(3);
+    expect(() => soakRefusal(r.git, "0.9.0", "final", "origin/nope")).toThrow();
+  });
+
   test("a candidate tag that is not on main refuses rather than counting every commit as a merge", () => {
     const r = newRepo();
     r.commit(base("0.8.9"), "base");
