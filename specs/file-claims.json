@@ -89,7 +89,11 @@
       "paths": [
         "scripts/release-rehearsal-read.ts",
         "test/release-rehearsal-read.test.ts",
-        "docs/guides/RELEASING.md"
+        "docs/guides/RELEASING.md",
+        "scripts/suite-shell.sh",
+        ".github/workflows/release.yml",
+        ".github/workflows/release-rehearsal.yml",
+        "test/suite-shell.test.ts"
       ],
       "issue": 3672
     }
