@@ -124,6 +124,23 @@ export function exitFor(v: Status): number {
   return v === "met" ? 0 : v === "short" ? SHORT_EXIT : UNMEASURED_EXIT;
 }
 
+/**
+ * A code fence longer than any backtick run in `text`, so command output
+ * (which carries board and issue titles anyone can edit) cannot close it and
+ * render as markdown on an issue this workflow writes.
+ */
+export function fenceFor(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map(r => r.length));
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
+/** Replace every occurrence of each secret value with `***`: an issue body is not masked the way a job log is. */
+export function redact(text: string, secrets: readonly (string | undefined)[]): string {
+  let out = text;
+  for (const s of secrets) if (s && s.length >= 4) out = out.split(s).join("***");
+  return out;
+}
+
 export interface Context {
   commit: string;
   runUrl: string;
@@ -148,7 +165,12 @@ export function renderIssueBody(outcomes: readonly Outcome[], ctx: Context): str
     rows.length === 0
       ? ""
       : `\n### ${title} (${rows.length})\n\n` +
-        rows.map(o => `- **${o.id}**\n\n  \`\`\`\n${o.why.split("\n").map(l => `  ${l}`).join("\n")}\n  \`\`\`\n`).join("\n");
+        rows
+          .map(o => {
+            const fence = fenceFor(o.why);
+            return `- **${o.id}**\n\n${[fence, ...o.why.split("\n"), fence].map(l => `  ${l}`).join("\n")}\n`;
+          })
+          .join("\n");
   const count = (s: Status) => outcomes.filter(o => o.status === s).length;
   return [
     head,

@@ -26,7 +26,8 @@
 # ## THE CREDENTIAL IS NOT THE BUILT-IN TOKEN
 #
 # Board readings take `RUNGATE_BOARD_TOKEN` (the project PAT) with NO
-# fallback: a token that cannot see a user-level board reads an empty board,
+# fallback (GH_TOKEN is not set: the script hands the built-in token to its own
+# `gh` tracker calls only, never to a reading's command): a token that cannot see a user-level board reads an empty board,
 # which is the silent pass this workflow exists to refuse. The built-in token
 # answers the repository readings and writes the issue.
 name: Board live readings — one reading of every live-board item
@@ -67,7 +68,6 @@ jobs:
       - name: Take the live-board readings and record them
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ github.token }}
           RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
         run: |
           set -uo pipefail

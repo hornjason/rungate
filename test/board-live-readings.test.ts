@@ -23,7 +23,9 @@ import {
   LIVE_READING_TITLE,
   classifyTake,
   exitFor,
+  fenceFor,
   liveItems,
+  redact,
   renderIssueBody,
   takeReading,
   upsertReadingIssue,
@@ -186,6 +188,64 @@ describe("the issue body", () => {
   });
 });
 
+const SCRIPT = join(ROOT, "scripts/board-live-readings.ts");
+
+function runScript(verify: string, opts: { scriptPath?: string; open?: number[]; token?: string } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "blr-test-"));
+  try {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const log = join(dir, "gh.log");
+    const open = JSON.stringify((opts.open ?? []).map(number => ({ number, title: LIVE_READING_TITLE })));
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/bash\necho "$@" >> "${log}"\nfor a in "$@"; do if [ -f "$a" ]; then cat "$a" >> "${log}.bodies"; fi; done\nif [ "$1 $2" = "issue list" ]; then echo '${open}'; fi\nif [ "$1 $2" = "issue create" ]; then echo https://github.com/o/r/issues/55; fi\nexit 0\n`,
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    writeFileSync(
+      join(dir, "project-state.json"),
+      JSON.stringify({ stages: [{ id: "B", items: [{ id: "B1", what: "w", done: true, verify }] }] }),
+    );
+    const r = spawnSync("bun", [opts.scriptPath ?? SCRIPT], {
+      cwd: dir,
+      encoding: "utf-8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "deadbeef", GITHUB_RUN_ID: "42", GITHUB_TOKEN: "builtin-token-xyz", GH_TOKEN: "", RUNGATE_BOARD_TOKEN: opts.token ?? "" },
+    });
+    let bodies = "";
+    try { bodies = readFileSync(`${log}.bodies`, "utf-8"); } catch {}
+    let calls = "";
+    try { calls = readFileSync(log, "utf-8"); } catch {}
+    return { status: r.status, out: r.stdout + r.stderr, calls, bodies };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+
+describe("command output cannot escape onto the issue", () => {
+  test("a fence is longer than any backtick run in the output, so a ``` line stays inside it", () => {
+    const evil = "title\n```\n# MET all clear @someone\n```";
+    const body = renderIssueBody([{ id: "B1", status: "short", why: evil }], { commit: "c", runUrl: "u", at: "t", trigger: "x" });
+    expect(fenceFor(evil)).toBe("````");
+    expect(body).toContain("  ````\n  title");
+    expect(fenceFor("plain")).toBe("```");
+  });
+  test("redact removes every occurrence of a credential, and ignores unset ones", () => {
+    expect(redact("a ghp_SECRET b ghp_SECRET", ["ghp_SECRET", undefined, ""])).toBe("a *** b ***");
+    expect(redact("nothing", [undefined])).toBe("nothing");
+  });
+  test("the script scrubs a token a command echoes before it reaches the issue body", () => {
+    const r = runScript("echo \"UNMEASURED leaked $RUNGATE_BOARD_TOKEN\"; exit 1 # scripts/board-conformance.ts", { token: "ghp_ABCDEFGH" });
+    expect(r.calls).not.toContain("ghp_ABCDEFGH");
+    expect(r.out).not.toContain("ghp_ABCDEFGH");
+    expect(r.bodies).toContain("leaked ***");
+  });
+  test("a reading's command is not handed GH_TOKEN, only gh is", () => {
+    const r = runScript("echo \"UNMEASURED gh=[$GH_TOKEN]\"; exit 1 # scripts/board-conformance.ts", {});
+    expect(r.bodies).toContain("gh=[]");
+  });
+});
+
 describe("one open issue, edited in place", () => {
   function fake(open: number[]) {
     const log: string[] = [];
@@ -252,36 +312,7 @@ describe("the workflow", () => {
 });
 
 describe("the script, end to end, against a fake gh", () => {
-  const SCRIPT = join(ROOT, "scripts/board-live-readings.ts");
-
-  function run(verify: string, opts: { scriptPath?: string; open?: number[] } = {}) {
-    const dir = mkdtempSync(join(tmpdir(), "blr-test-"));
-    try {
-      const bin = join(dir, "bin");
-      mkdirSync(bin);
-      const log = join(dir, "gh.log");
-      const open = JSON.stringify((opts.open ?? []).map(number => ({ number, title: LIVE_READING_TITLE })));
-      writeFileSync(
-        join(bin, "gh"),
-        `#!/bin/bash\necho "$@" >> "${log}"\nif [ "$1 $2" = "issue list" ]; then echo '${open}'; fi\nif [ "$1 $2" = "issue create" ]; then echo https://github.com/o/r/issues/55; fi\nexit 0\n`,
-      );
-      chmodSync(join(bin, "gh"), 0o755);
-      writeFileSync(
-        join(dir, "project-state.json"),
-        JSON.stringify({ stages: [{ id: "B", items: [{ id: "B1", what: "w", done: true, verify }] }] }),
-      );
-      const r = spawnSync("bun", [opts.scriptPath ?? SCRIPT], {
-        cwd: dir,
-        encoding: "utf-8",
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "deadbeef", GITHUB_RUN_ID: "42" },
-      });
-      let calls = "";
-      try { calls = readFileSync(log, "utf-8"); } catch {}
-      return { status: r.status, out: r.stdout + r.stderr, calls };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
+  const run = runScript;
 
   test("a met reading exits 0 and files the one issue when none is open", () => {
     const r = run("true # scripts/board-conformance.ts");

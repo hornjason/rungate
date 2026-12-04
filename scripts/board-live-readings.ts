@@ -18,6 +18,7 @@ import {
   RECORD_FAILED_EXIT,
   exitFor,
   liveItems,
+  redact,
   renderIssueBody,
   takeReading,
   upsertReadingIssue,
@@ -32,11 +33,16 @@ const COMMAND_BUDGET_MS = 120_000;
 
 function exec(verify: string): Take {
   const r = spawnSync("bash", ["-c", verify], { encoding: "utf-8", timeout: COMMAND_BUDGET_MS, maxBuffer: 16 * 1024 * 1024 });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  // The output goes onto an issue body, which Actions does not mask: scrub every credential first.
+  const secrets = [process.env.RUNGATE_BOARD_TOKEN, process.env.GITHUB_TOKEN, process.env.GH_TOKEN];
+  return { status: r.status, stdout: redact(r.stdout ?? "", secrets), stderr: redact(r.stderr ?? "", secrets) };
 }
 
+/** The tracker's own credential: the built-in token, given to `gh` only, never to a reading's command. */
+const ghEnv = () => ({ ...process.env, GH_TOKEN: process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN });
+
 function gh(args: string[]): string {
-  const r = spawnSync("gh", args, { encoding: "utf-8" });
+  const r = spawnSync("gh", args, { encoding: "utf-8", env: ghEnv() });
   if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} exited ${r.status}: ${(r.stderr ?? "").trim()}`);
   return r.stdout ?? "";
 }
@@ -50,12 +56,16 @@ function ghTracker(repo: string): Tracker {
   };
   return {
     findOpen() {
-      const out = gh(["issue", "list", "--repo", repo, "--state", "open", "--label", LIVE_READING_LABEL, "--limit", "100", "--json", "number,title"]);
-      return (JSON.parse(out) as { number: number; title: string }[]).filter(i => i.title === LIVE_READING_TITLE).map(i => i.number);
+      // By label, and by title alone: an edit of either must not make the next run file a second issue.
+      const list = (extra: string[]) =>
+        (JSON.parse(gh(["issue", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json", "number,title", ...extra])) as { number: number; title: string }[])
+          .filter(i => i.title === LIVE_READING_TITLE)
+          .map(i => i.number);
+      return [...new Set([...list(["--label", LIVE_READING_LABEL]), ...list(["--search", `in:title "${LIVE_READING_TITLE}"`])])];
     },
     create(body) {
       // The label may not exist on the first run; an "already exists" refusal is the normal case.
-      spawnSync("gh", ["label", "create", LIVE_READING_LABEL, "--repo", repo, "--description", "The one issue board-live-readings.yml edits in place", "--color", "BFD4F2"], { encoding: "utf-8" });
+      spawnSync("gh", ["label", "create", LIVE_READING_LABEL, "--repo", repo, "--description", "The one issue board-live-readings.yml edits in place", "--color", "BFD4F2"], { encoding: "utf-8", env: ghEnv() });
       const url = gh(["issue", "create", "--repo", repo, "--title", LIVE_READING_TITLE, "--label", LIVE_READING_LABEL, "--body-file", bodyFile(body)]).trim();
       return Number(url.split("/").pop());
     },
