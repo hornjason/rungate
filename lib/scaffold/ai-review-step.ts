@@ -2092,7 +2092,8 @@ export const AI_REVIEW_LEDGER_SNAPSHOT_BASENAME = "ai-review-ledger-snapshot.txt
  *
  * A JSON array, one entry per thread, each `{ isResolved, body }` where
  * `body` is the thread's FIRST comment — the one the poster wrote and the
- * only one carrying the `AI_REVIEW_THREAD_KEY_MARKER`. That is exactly the
+ * only one carrying the `AI_REVIEW_THREAD_KEY_MARKER` (or, for a finding with
+ * no key, the `AI_REVIEW_THREAD_UNKEYED_MARKER`). That is exactly the
  * shape `RawReviewThread` names, so bash does no interpretation: it writes
  * what GitHub returned and `threadReadingFromJson` decides.
  *
