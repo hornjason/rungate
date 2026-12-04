@@ -1,4 +1,4 @@
-# generated-sha: 20694c749b77ed2a
+# generated-sha: 14aa4087d38e68b6
 # Managed by rungate — do not edit. Set board.engineSpec and board.milestonePrefix
 # in .claude/rungate/config.json and re-run `rungate scaffold`.
 #
@@ -74,7 +74,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          bunx rungate@0.8.55 plan-issues --accepted-since "$BEFORE" > accepted.txt
+          bunx rungate@0.8.56 plan-issues --accepted-since "$BEFORE" > accepted.txt
           echo "Accepted by this push:"
           cat accepted.txt
           if [ ! -s accepted.txt ]; then
@@ -87,7 +87,7 @@ jobs:
         if: steps.accepted.outputs.any == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bunx rungate@0.8.55 plan-spec "$SPEC" --repo "$GITHUB_REPOSITORY" --prefix "$PREFIX" --write
+        run: bunx rungate@0.8.56 plan-spec "$SPEC" --repo "$GITHUB_REPOSITORY" --prefix "$PREFIX" --write
 
       # One ADR at a time; `bash -e` stops at the first refusal, so a plan the
       # filing tool refuses is a red run naming the ADR.
@@ -98,7 +98,7 @@ jobs:
         run: |
           while IFS= read -r adr; do
             echo "== $adr"
-            bunx rungate@0.8.55 plan-issues --decompose "$adr" --repo "$GITHUB_REPOSITORY" --write
+            bunx rungate@0.8.56 plan-issues --decompose "$adr" --repo "$GITHUB_REPOSITORY" --write
           done < accepted.txt
 
       # #2895: `plan-issues --decompose` files a row with milestone `—` when its
@@ -112,7 +112,7 @@ jobs:
         name: Which specs are on the board?
         if: steps.accepted.outputs.any == 'true'
         run: |
-          bunx rungate@0.8.55 plan-issues --families > families.tsv
+          bunx rungate@0.8.56 plan-issues --families > families.tsv
           echo "Opted-in families:"
           cat families.tsv
 
@@ -126,7 +126,7 @@ jobs:
           while IFS=$'\t' read -r prefix spec <&3; do
             [ -n "$prefix" ] || continue
             echo "== $prefix ($spec)"
-            if ! bunx rungate@0.8.55 plan-spec "$spec" --repo "$GITHUB_REPOSITORY" --prefix "$prefix" --write; then
+            if ! bunx rungate@0.8.56 plan-spec "$spec" --repo "$GITHUB_REPOSITORY" --prefix "$prefix" --write; then
               refused="$refused [$prefix]"
             fi
           done 3< families.tsv
@@ -139,13 +139,13 @@ jobs:
         if: steps.accepted.outputs.any == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bunx rungate@0.8.55 plan-issues --place --repo "$GITHUB_REPOSITORY" --write
+        run: bunx rungate@0.8.56 plan-issues --place --repo "$GITHUB_REPOSITORY" --write
 
       - name: Phase-order links between milestones
         if: steps.accepted.outputs.any == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bunx rungate@0.8.55 plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$PREFIX" --write
+        run: bunx rungate@0.8.56 plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$PREFIX" --write
 
       # --place can move an issue into any opted-in family's phase, so each
       # family's links are written after it, as specs-placed.yml does.
@@ -159,7 +159,7 @@ jobs:
           while IFS=$'\t' read -r prefix spec <&3; do
             [ -n "$prefix" ] || continue
             echo "== $prefix ($spec)"
-            if ! bunx rungate@0.8.55 plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$prefix" --write; then
+            if ! bunx rungate@0.8.56 plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$prefix" --write; then
               refused="$refused [$prefix]"
             fi
           done 3< families.tsv
@@ -193,14 +193,14 @@ jobs:
         run: |
           err="$RUNNER_TEMP/board-id.stderr"
           code=0
-          bunx rungate@0.8.55 board-id >/dev/null 2>"$err" || code=$?
+          bunx rungate@0.8.56 board-id >/dev/null 2>"$err" || code=$?
           cat "$err" >&2
           if [ "$code" -ne 0 ] && grep -q '^UNMEASURED: no board' "$err"; then
             echo "::warning title=Board membership::UNMEASURED — no board.id in the rungate config, so no issue was put on the board. board-init reads board.id only, never the RUNGATE_PROJECT_ID variable. Set board.id and this runs."
             exit 0
           fi
           [ "$code" -eq 0 ] || exit "$code"
-          bunx rungate@0.8.55 board-init --repo "$GITHUB_REPOSITORY" --write
+          bunx rungate@0.8.56 board-init --repo "$GITHUB_REPOSITORY" --write
 
       - name: Criteria column on the board
         if: ${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
@@ -212,7 +212,7 @@ jobs:
           if [ -z "$project" ]; then
             err="$RUNNER_TEMP/board-id.stderr"
             code=0
-            project=$(bunx rungate@0.8.55 board-id 2>"$err") || code=$?
+            project=$(bunx rungate@0.8.56 board-id 2>"$err") || code=$?
             cat "$err" >&2
             if [ "$code" -ne 0 ] && grep -q '^UNMEASURED: no board' "$err"; then
               echo "::warning title=Criteria column::UNMEASURED — no board is configured (board.id in the rungate config, or the RUNGATE_PROJECT_ID variable), so there is no board to write. Set board.id and this runs."
@@ -220,7 +220,7 @@ jobs:
             fi
             [ "$code" -eq 0 ] || exit "$code"
           fi
-          bunx rungate@0.8.55 board-mirror --project "$project" --write
+          bunx rungate@0.8.56 board-mirror --project "$project" --write
 
       - name: Top up Ready from the new issues
         if: ${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
@@ -233,7 +233,7 @@ jobs:
           if [ -z "$project" ]; then
             err="$RUNNER_TEMP/board-id.stderr"
             code=0
-            project=$(bunx rungate@0.8.55 board-id 2>"$err") || code=$?
+            project=$(bunx rungate@0.8.56 board-id 2>"$err") || code=$?
             cat "$err" >&2
             if [ "$code" -ne 0 ] && grep -q '^UNMEASURED: no board' "$err"; then
               echo "::warning title=Ready top-up::UNMEASURED — no board is configured (board.id in the rungate config, or the RUNGATE_PROJECT_ID variable), so there is no board to write. Set board.id and this runs."
@@ -241,4 +241,4 @@ jobs:
             fi
             [ "$code" -eq 0 ] || exit "$code"
           fi
-          bunx rungate@0.8.55 board-ready --repo "$GITHUB_REPOSITORY" --project "$project" --actor "$ACTOR" --top-up --write
+          bunx rungate@0.8.56 board-ready --repo "$GITHUB_REPOSITORY" --project "$project" --actor "$ACTOR" --top-up --write

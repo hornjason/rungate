@@ -234,7 +234,20 @@ describe("release.yml wires the drill in the only safe order", () => {
     }
   });
 
-  test("no marker file is committed on the branch that adds the mechanism", () => {
-    expect(existsSync(join(ROOT, ".claude", "rungate", "release-drill.json"))).toBe(false);
+  test("a committed marker is one the script accepts, binds one x.y.z, and names `drill`", () => {
+    // #3712 commits the 0.8.56 marker on the drill branch. Whatever is committed
+    // must read as a drill for its own version and as a real release for the
+    // next one, so a marker left on main is clutter and never a hazard.
+    const path = join(ROOT, ".claude", "rungate", "release-drill.json");
+    if (!existsSync(path)) return;
+    const marker = JSON.parse(readFileSync(path, "utf8")) as { version: string; tag: string };
+    expect(marker.tag).toBe("drill");
+    expect(marker.version).toMatch(/^[0-9]+\.[0-9]+\.[0-9]+$/);
+    const own = Bun.spawnSync(["bun", SCRIPT, "--marker", path, "--version", marker.version]);
+    expect(own.exitCode).toBe(0);
+    expect(own.stdout.toString()).toBe("dist_tag=drill\ndrill=true\n");
+    const [maj, min, pat] = marker.version.split(".").map(Number);
+    const next = Bun.spawnSync(["bun", SCRIPT, "--marker", path, "--version", `${maj}.${min}.${pat + 1}`]);
+    expect(next.stdout.toString()).toBe("dist_tag=latest\ndrill=false\n");
   });
 });
