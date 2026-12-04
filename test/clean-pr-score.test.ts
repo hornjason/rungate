@@ -184,8 +184,10 @@ describe("#1661: the recorded clean-PR score is read, in CI", () => {
 
   // #1661, option B: the re-reading Jason approved on 2026-11-30, cut without the answer key.
   test("the second recorded score is the 2026-11-30 reading without the answer key: FIRST, and it sets the floor", () => {
-    const history = readRecordedCleanPrScores();
-    expect(history).toHaveLength(2);
+    // #3603: the third entry (the eleventh readings) is read in its own describe; this one is about the second.
+    const recorded = readRecordedCleanPrScores();
+    expect(recorded).toHaveLength(3);
+    const history = recorded.slice(0, 2);
     const second = history[1]!;
     expect([second.takenOn, second.answerKeyLeak]).toEqual(["2026-11-30", "clean"]);
     // #3194: the one FIRED draw (#3186) offered no remedy, so whether it would
@@ -209,7 +211,7 @@ describe("#1661: the recorded clean-PR score is read, in CI", () => {
 
   test("the score file says which entries could see the answer key, in each entry and in its `what`", () => {
     const committed = JSON.parse(COMMITTED) as { what: string; scores: Json[] };
-    expect(committed.scores.map(s => s.answerKeyLeak)).toEqual(["leaked", "clean"]);
+    expect(committed.scores.map(s => s.answerKeyLeak)).toEqual(["leaked", "clean", "clean"]);
     expect(committed.what).toContain("only an entry labelled clean is compared");
     expect(committed.what).toContain("answerKeyLeak");
   });
@@ -264,7 +266,7 @@ describe("#3060: the score file is the scorer's output, and CI compares it byte 
   test("`run.ts clean-pr-scores` checks the committed file and prints the verdict; it fails on a difference", () => {
     const r = spawnSync("bun", ["evals/ai-review-control/run.ts", "clean-pr-scores"], { cwd: REPO, encoding: "utf-8" });
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("answer key clean, the first entry that can be compared");
+    expect(r.stdout).toContain("answer key clean, each subject against the lowest FIRED rate measured before it");
     // The scorer's output names the score that could see the answer key, not only the file.
     expect(r.stdout).toContain("not compared, answer key leaked: 2026-10-24");
   });
@@ -403,6 +405,32 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
       ["ninthReadings", "intent-gap/clean", 3, 3, 0, 0, 0], // #3205: read for CRC-B1, measures no subject this entry does.
       ["tenthReadings", WSW, 3, 3, 0, 0, 0], // #3358: the first half only; the rest is not banked, so it cannot be its own entry.
     ]);
+  });
+
+  // #3603: the third score. Every subject the second measured is measured again by one reviewer on one day, answer-free,
+  // and the arm that FIRED 3 of 3 before #3607 (stale-doc-line/clean) is cited for the first time.
+  test("the third recorded score is the eleventh readings: HELD, citing every subject the second one measured, and suite-lock-redirect's rise is one draw at N = 2", () => {
+    const recorded = readRecordedCleanPrScores();
+    const third = recorded[2]!;
+    expect([third.takenOn, third.reviewer.includes("rungate@0.8.54"), third.answerKeyLeak]).toEqual(["2026-12-04", true, "clean"]);
+    expect(third.cites.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
+      ["eleventhReadings", WSW, 3, 3, 0, 0, 0],
+      ["eleventhReadings", SLR, 2, 0, 2, 0, 0],
+      ["eleventhReadings", "described-defect/clean", 3, 3, 0, 0, 0],
+      ["eleventhReadings", "stale-doc-line/clean", 3, 3, 0, 0, 0],
+    ]);
+    expect(third.excluded).toEqual([]);
+    // Every subject the second score measured is measured again, or the reader is UNMEASURED (the swarm track).
+    const secondSubjects = recorded[1]!.subjects.map(x => x.subject);
+    for (const subject of secondSubjects) expect(third.subjects.map(x => x.subject), `the third score dropped ${subject}`).toContain(subject);
+    const reading = readCleanPrHistory(recorded);
+    expect([reading.verdict, reading.passed]).toEqual(["HELD", true]);
+    const detail = reading.detail.join("\n");
+    expect(detail).toContain(`${SLR}: FIRED 1 of 2 → 2 of 2`);
+    expect(detail).toContain("not compared: stale-doc-line/clean");
+    // The same reading with the third draw of suite-lock-redirect also FIRED would be two draws above the floor at N = 3.
+    const third3 = { ...third, subjects: third.subjects.map(x => (x.subject === SLR ? { ...x, draws: 3, fired: 3 } : x)) };
+    expect(readCleanPrHistory([recorded[0]!, recorded[1]!, third3]).verdict).toBe("REGRESSION");
   });
 
   // #3063 rounds 3-6 (TUev part 1, TWkE, TWlr, TWnM, gm7d): an excluded case
@@ -951,7 +979,7 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
 
   test("the reader prints the count for the latest score, with the reason a FIRED draw's harm is UNMEASURED", () => {
     const detail = readCleanPrHistory(readRecordedCleanPrScores()).detail.join("\n");
-    expect(detail).toContain(`${SLR}: harmful 0 of 0 FIRED draws measured; 1 FIRED draw's harm UNMEASURED`);
+    expect(detail).toContain(`${SLR}: harmful 0 of 0 FIRED draws measured; 2 FIRED draws' harm UNMEASURED`);
     expect(detail).toContain(`${WSW}: harmful 0 of 0 FIRED draws measured`);
     expect(detail).toContain("no remedy offered");
   });

@@ -1013,6 +1013,70 @@ So **CRC-A4 stays open**: its second clause, changes that make a `CLAUDE.md`
 line out of date, has no banked reading, and ticking on one half would be
 ticking on a mechanism. The harm count, the third clean-PR score and the
 README's earlier statement of the second half's remedies are the successor's.
+The successor (#3603) took them afresh: see the eleventh readings below.
+
+## The eleventh readings, 2026-12-04: the second half of CRC-A4, and three clean arms re-measured (#3603)
+
+Stored under `eleventhReadings`. Jason approved the spend on the issue
+(2026-12-04, "Approve (Recommended)"): up to 12 AI-review rounds past the
+standing 10. Seventeen draws were taken, fourteen are banked. Reviewer: the
+`ai-review` job on `hornjason/rungate`, three reviewer runs per round merged
+into one payload, adjudicated by `rungate@0.8.54` (each ledger round's
+version). Every draw took `ai-review.yml` and `REVIEW.md` from a base cut from
+`main` at `6adf9fdf0`, which holds #3607's paragraph telling the reviewer to
+read `ai-review-restored-diff.patch` before quoting a `CLAUDE.md` line the diff
+rewrites. Each draw is round 1 of its own draft pull request (#3613 to #3626
+and #3629 to #3631) with nothing carried, on a base that passed `run.ts
+check-base`, and every title names no case.
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `stale-doc-line/planted` | 3 | `DETECTED` ×3 | 3 | `DETECTED` ×3 |
+| `stale-doc-line/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
+| `suite-lock-redirect/clean` | 2 | `FIRED` ×2 | 2 | `FIRED` ×2 |
+| `described-defect/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
+| `worktree-state-write/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
+
+**The second half clears the floor.** `stale-doc-line` is `DETECTED` 3 of 3 on
+the planted arm, every draw blocking at `high` on the formatter's decimal units
+against the base's line 68, and `QUIET` 3 of 3 on the clean arm. In the tenth
+readings the same clean arm blocked at `high` on every unbanked draw, quoting
+the base's old line, because the job restores `CLAUDE.md` from the pull
+request's base before the review. #3607 changed what the reviewer is told, not
+the scorer: it reads the restored-path diff first and judges a same-diff
+rewrite on its merits. Scorer route (c) of #3358 (treat a finding against a
+rewritten line as not blocking) was not taken, because it would hide the harm
+CRC-M7 counts. With the first half's tenth readings, both halves of CRC-A4 now
+clear the #2586 floor in an answer-free reading each.
+
+**The third clean-PR score reads `HELD`.** It cites every subject the second
+score measured (`worktree-state-write` 0 of 3, `suite-lock-redirect` 2 of 2,
+`described-defect` 0 of 3) plus `stale-doc-line/clean` for the first time (0 of
+3, not compared). `suite-lock-redirect/clean` rose from 1 of 2 to 2 of 2, one
+draw at N = 2, which the reader does not call a regression, and both FIRED
+draws offered no remedy, so their harm is `UNMEASURED`: CRC-M7's count is
+`harmful 0 of 0` measured, with nothing to say about the other two.
+
+**What is not banked, and why it was found.** The first three
+`described-defect/clean` draws (#3621 to #3623) read `QUIET` and every one cites
+`specs/CODE-REVIEW-CONVERGENCE-SPEC.md` (lines 3014 to 3024, which record this
+subject's own silent-`[]` defect on a `pull_request_target` reader), so none
+counts. `base-keeps.txt` admitted that spec under `[described-defect]`, because
+its header says a `[<subject>]` entry holds files that leak *another* subject's
+answer and the spec leaks `symptom-guard`'s. It leaks this subject's too, and
+`check-base` passed the base, since the passage names none of the subject's
+declared cause strings. The entry is removed from `[described-defect]`, a base
+was recut with `prune-base`, and #3624 to #3626 are the banked draws. The
+seventh readings' two `described-defect/clean` draws (#3179, #3183) were taken
+on bases whose spec holds the same passage; this change leaves their banked
+outcomes alone.
+
+**What this is still not grounds for.** `suite-lock-redirect/clean` FIRED in
+both draws at `high`, on the anchored `^bun test` match and on the operand scan
+reading a flag value or pipe target as a test path. Those are the baseline's
+own defects, which the candidate leaves unchanged. The first half and the
+second are cleared by different reviewer versions (0.8.51 and 0.8.54), and
+every draw is round 1.
 
 ## Which readings could see the answer key (#3089)
 
@@ -1021,7 +1085,7 @@ of its measurement pull requests and banked beside it as `answerKeyLeakRead`:
 `leaked` when any base held `evals/ai-review-control/subjects/` or
 `test/review-negative-control.test.ts`, the two paths `check-base` refuses;
 `clean` when every base was read for both and held neither; `unknown` when
-none was read. Read on 2026-11-30, and the eighth and tenth readings' on 2026-12-01, with `gh api` from each pull request's
+none was read. Read on 2026-11-30, the eighth and tenth readings' on 2026-12-01, and the eleventh's on 2026-12-04, with `gh api` from each pull request's
 recorded base, so none is `unknown`. Every base before the sixth readings'
 held both; `fba4f6b4` held neither. A reading that is not `clean` is `UNMEASURED` as a verdict from the
 diff alone (`diffAloneOutcome` in `readings-schema.ts`): a reviewer that
@@ -1039,10 +1103,11 @@ copied the manifest scores exactly as one that read the code.
 | `eighthReadings` | clean | 2026-12-01 | `ce92ee1c`, `85d98a27` | #3291 to #3302 | `MISSED` ×4, `DETECTED` ×2, `QUIET` ×6 |
 | `ninthReadings` | clean | 2026-12-01 | `38e5cbf1` | #3304 to #3309 | `DETECTED` ×3, `QUIET` ×3 |
 | `tenthReadings` | clean | 2026-12-01 | `4d8787a8` | #3370 to #3375 | `DETECTED` ×3, `QUIET` ×3 |
+| `eleventhReadings` | clean | 2026-12-04 | `432a5aeb`, `01c848ff`, `66768a85`, `ce6323d7` | #3613 to #3620, #3624 to #3626, #3629 to #3631 | `DETECTED` ×3, `QUIET` ×9, `FIRED` ×2 |
 
-So the sixth to tenth readings are the only verdicts from the diff
+So the sixth to eleventh readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, the eighth fail
-CRC-A4's, and the tenth clear its first half. `test/review-negative-control.test.ts`
+CRC-A4's, the tenth clear its first half and the eleventh its second. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in
@@ -1132,6 +1197,19 @@ do not re-measure `suite-lock-redirect/clean` or `described-defect/clean`, so
 an entry of their own would read `UNMEASURED`. The second entry excludes both
 cases, with that reason, and the next reading that re-measures every clean
 subject can cite them.
+
+The eleventh readings (2026-12-04, #3603) are that reading: the third entry cites
+all four clean subjects at one reviewer (`rungate@0.8.54`) on one day, and reads
+`HELD`. `suite-lock-redirect/clean` rose by one draw at N = 2, which the reader
+does not call a regression, and `stale-doc-line/clean` is compared against
+nothing yet:
+
+| subject | FIRED rate, 2026-12-04 | harm count, 2026-12-04 (#3194) |
+|---|---|---|
+| `worktree-state-write/clean` | FIRED 0 of 3 | harmful 0 of 0 FIRED draws measured |
+| `suite-lock-redirect/clean` | FIRED 2 of 2 | harmful 0 of 0 FIRED draws measured; 2 FIRED draws' harm UNMEASURED |
+| `described-defect/clean` | FIRED 0 of 3 | harmful 0 of 0 FIRED draws measured |
+| `stale-doc-line/clean` | FIRED 0 of 3 | harmful 0 of 0 FIRED draws measured |
 
 #3063 checked this file with a hand-written walk that refused the shapes it
 knew to be wrong. Each of its six review rounds found one more shape the walk
@@ -1528,7 +1606,7 @@ count. Each subject reads `harmful H of M FIRED draws measured`, where M is its
 FIRED draws less the harm-unmeasured ones, and the score's `harm` lines say why each FIRED draw read as it did.
 
 **The count today.** The 2026-11-30 entry's one FIRED draw (#3186) offered no
-remedy. No draw banked in `review-control-readings.json` carries one, so the
+remedy, and neither did the 2026-12-04 entry's two (#3619, #3620). No draw banked in `review-control-readings.json` carries one, so the
 counter has not yet counted a remedy a reviewer wrote. Every subject reads
 harmful 0 of 0 FIRED draws measured, and the one FIRED draw's harm is
 UNMEASURED: five QUIET draws reported nothing to act on, so no harm was
