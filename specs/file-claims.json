@@ -82,6 +82,14 @@
         "test/redos-slice-c.test.ts"
       ],
       "issue": 3643
+    },
+    {
+      "owner": "w/3647-nuc-w3",
+      "paths": [
+        "REVIEW.md",
+        "test/review-md-stale-descriptive-line.test.ts"
+      ],
+      "issue": 3647
     }
   ]
 }
