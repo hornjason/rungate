@@ -7645,8 +7645,9 @@ conclude anything:
 
   ${intentPath}
 
-It holds the pull request's title and body as they are when this run starts
-(#3730), written by this job outside this checkout.
+It holds the pull request's title and body as they were read when this run
+starts (#3730; the trigger-time text when a line above the BEGIN marker says
+${AI_REVIEW_INTENT_STALE}), written by this job outside this checkout.
 
 The author's own text is fenced between two \`BEGIN ${AI_REVIEW_INTENT_FENCE}-<nonce>\`
 and \`END ${AI_REVIEW_INTENT_FENCE}-<nonce>\` markers, where the nonce is this
@@ -7776,12 +7777,16 @@ finding names, say so in a finding; do not treat it as resolved.
 A CARRIED FINDING WHOSE PREMISE IS THE AUTHOR'S TEXT is checked against the
 body you read above, not against the round that raised it. If it quotes or
 cites a line of the title or body and that line is no longer between the
-markers, check what the finding is ABOUT. If it is only a claim in the text
-that the code does not back, its premise is gone: do not re-report it, and
-say in a non-blocking finding that you dropped it for that reason (#3730).
-If it names a defect in code, open the cited line: while the defect is still
-there, the finding stands and you re-report it, whatever became of the quote
-that was its evidence. The body is read when
+markers, open the code line it cites and judge that line on its own, with
+the quote set aside. If the line is still wrong by itself — it crashes, it
+leaks, it does not do what its name or its tests say — the finding stands:
+re-report it at its old severity, whatever became of the quote that was its
+evidence. Deleting a sentence from the body never clears a defect in code.
+Only when the line is correct on its own, and the finding was nothing but
+the gap between that sentence and the code, is its premise gone: then do not
+re-report it, and say in a non-blocking finding, naming its file and line
+and the sentence, that you dropped it for that reason (#3730). When you are
+unsure which it is, keep it. The body is read when
 this run starts, so an edit made after an earlier round is the text you see.
 This applies ONLY when the file holds the BEGIN and END markers. If it holds
 ${AI_REVIEW_INTENT_UNMEASURED} instead, the text could not be read: no line is

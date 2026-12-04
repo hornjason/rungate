@@ -1445,8 +1445,9 @@ describe("AC-S8 (CRC-B1): the intent reaches the reviewer, and the body never re
     // The drop rule keyed on the quote alone would turn a live code defect
     // green when the author deleted the sentence the finding cited.
     const prompt = buildReviewPrompt();
-    expect(prompt).toContain("check what the finding is ABOUT");
-    expect(prompt).toContain("while the defect is still\nthere, the finding stands");
+    expect(prompt).toContain("judge that line on its own");
+    expect(prompt).toContain("Deleting a sentence from the body never clears a defect in code");
+    expect(prompt).toContain("When you are\nunsure which it is, keep it");
   });
 
   test("AC-S8b5: a body from the API that would be a shell injection is still data (#3730)", () => {
