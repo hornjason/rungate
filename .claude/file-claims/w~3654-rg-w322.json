@@ -5,6 +5,7 @@
       "paths": [
         "scripts/claim-files.ts",
         "lib/file-claims.ts",
+        "lib/cli-commands.ts",
         "test/file-claims.test.ts",
         "test/package-worktrees.test.ts",
         ".claude/file-claims",

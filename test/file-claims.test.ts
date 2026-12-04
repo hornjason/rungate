@@ -1050,3 +1050,27 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
 function claim0(owner: string): FileClaim {
   return { owner, paths: ["lib/a.ts"] };
 }
+
+describe("#3654: --prune runs on its own and refuses to mix with other modes", () => {
+  const run = (dir: string, ...args: string[]) =>
+    spawnSync("bun", [join(REPO, "scripts", "claim-files.ts"), "--project", dir, ...args], { encoding: "utf-8" });
+
+  test("with no tracker to read it deletes nothing and says why", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg3654-pr-"));
+    try {
+      run(dir, "--claim", "lib/a.ts", "--owner", "w/1-a", "--no-fetch");
+      const r = run(dir, "--prune");
+      expect(r.status, r.stdout).toBe(0);
+      expect(r.stdout).toContain("pruned 0 claim file(s)");
+      expect(existsSync(join(dir, claimFilePath("w/1-a")))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--prune beside --claim is refused", () => {
+    const r = run(mkdtempSync(join(tmpdir(), "rg3654-pr2-")), "--prune", "--claim", "lib/a.ts", "--owner", "w/1-a");
+    expect(r.status).not.toBe(0);
+    expect(r.stdout).toContain("--prune runs alone");
+  });
+});
