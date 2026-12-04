@@ -294,7 +294,7 @@ describe("project-state currency", () => {
         g("update-ref", "refs/remotes/origin/main", "HEAD");
         const run = (env: Record<string, string>) => {
           const clean = { ...process.env } as Record<string, string | undefined>;
-          for (const k of ["GITHUB_EVENT_NAME", "GITHUB_WORKFLOW", CURRENCY_READING_ENV]) delete clean[k];
+          for (const k of ["GITHUB_EVENT_NAME", "GITHUB_WORKFLOW", "GITHUB_REF", "GITHUB_REF_TYPE", CURRENCY_READING_ENV]) delete clean[k];
           const r = spawnSync("bun", ["test", "test/project-state-currency.test.ts", "-t", "no PR has landed since the last recorded session"], {
             cwd: dir, encoding: "utf-8", env: { ...clean, ...env },
           });
@@ -445,7 +445,9 @@ describe("project-state currency", () => {
     // day of granularity, and CLAUDE.md already requires the DA to update
     // after every merge.
     const after = prsLandedAfter(latestDate);
-    if (after === null) return; // reported by the readability case
+    // An unreadable history fails THIS case too: returning here would count a comparison that never ran as passed.
+    expect(after, "git could not be read for the comparison, so it did not run (UNMEASURED, not current)").not.toBeNull();
+    if (after === null) return;
     expect(
       after,
       `project-state.json's newest session is dated ${latestDate} and these PRs landed after it. ` +
