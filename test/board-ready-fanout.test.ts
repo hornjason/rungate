@@ -1539,7 +1539,7 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
     ).toContain("issues(first:100,after:$c,states:[OPEN])");
     for (const [sym, n] of [["candidates.map(", 1], ["fanoutDecisions(", 1], ["selectReady(", 1]] as const) {
       expect(
-        (code.match(new RegExp(sym.replace(/[().]/g, "\\$&"), "g")) ?? []).length,
+        (code.match(new RegExp(sym.replace(/[().\\]/g, "\\$&"), "g")) ?? []).length,
         `expected exactly ${n} \`${sym}\` in scripts/board-ready.ts — the two candidate ` +
           "sources must converge on one mapping and one decider, or a mutation of " +
           "either leaves the other mode holding the case up",

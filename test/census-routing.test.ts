@@ -1454,7 +1454,7 @@ describe("#1515: a DA-owned session-state write routes the suites that read it",
     expect(row, "the state-write row is gone, so this asserted nothing").toBeDefined();
     const reads = new RegExp(
       `(join|resolve)\\([A-Z_]*(ROOT|REPO)[A-Z_]*, *"(${STATE_TRIO.map(f =>
-        f.replace(/\./g, "\\."),
+        f.replace(/[.\\]/g, "\\$&"),
       ).join("|")})"\\)`,
     );
     const notReaders = row!.tests.filter(t => !reads.test(readFileSync(join(REPO, t), "utf-8")));
