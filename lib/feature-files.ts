@@ -296,7 +296,7 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
     for (const target of match.targets) {
       // Review of #2975: a target outside the repository is probed too, so one
       // that exists there is named rather than passed over for a later one.
-      const base = posix.normalize(posix.join(r.aliases.baseUrl ?? r.aliases.pathsFrom, target.replace("*", match.star)));
+      const base = posix.normalize(posix.join(r.aliases.baseUrl ?? r.aliases.pathsFrom, target.replaceAll("*", () => match.star)));
       const p = probe(base, r);
       if (p.kind !== "none") return p;
       spelled ??= p.spelled;
@@ -387,7 +387,7 @@ function resolveImport(specifier: string, r: Resolver): Resolution {
   if (!match) return { kind: "unmeasured", why: "matches no entry in package.json's imports" };
   const target: unknown = match.targets[0];
   if (typeof target !== "string") return { kind: "unmeasured", why: `matches package.json's imports '${match.pattern}', whose conditions this reader does not resolve` };
-  const mapped = target.replace("*", match.star);
+  const mapped = target.replaceAll("*", () => match.star);
   // #2981: a target that is not a path is a bare specifier, held to the
   // builtins and node_modules like one written in the file.
   if (!target.startsWith("./")) {
