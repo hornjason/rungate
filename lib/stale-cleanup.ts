@@ -51,15 +51,18 @@ export interface ArchiveResult {
   refused: boolean;
 }
 
+/** A run directory is named `YYYYMMDD-HHMMSS_slug`; nothing else is the harness's to archive (#3733). */
+const RUN_DIR_NAME = /^\d{8}-\d{6}_/;
+
 /**
  * Archive and purge work directories.
+ *
+ * An orphan (no workflow-state.json) is archived only if its name is run-shaped.
  *
  * Archive phase: Move directories to .archive/ after archiveTtlMs (default 4h)
  * Purge phase: Delete archived directories after purgeTtlMs (default 30d)
  * Migration: Move old _archived-* directories into .archive/
  */
-const RUN_DIR_NAME = /^\d{8}-\d{6}_/;
-
 export function archiveAndPurge(
   workDir: string,
   archiveTtlMs: number,
