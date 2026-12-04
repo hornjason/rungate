@@ -171,6 +171,16 @@ export const OWNED_FILES: OwnedFile[] = [
     avoid: "Don't edit the generated `record-unmeasured` job or give it a `merge_group` trigger — it reports no status, so it cannot be required",
   },
   {
+    // ADR-045 row 1, #3574: the `ai-review-answered` commit status, which
+    // holds the last round's finding threads to an answer (CRC-B8). Declared
+    // the moment the generator learned to write it, for #631's reason above.
+    path: ".github/workflows/ai-review-answered.yml",
+    strategy: "job-preserving",
+    servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
+    customize: "Set `ci.runner`; add jobs beside `set-status`",
+    avoid: "Don't edit `set-status` or add a `merge_group` trigger",
+  },
+  {
     // #2046, ADR-014 row 3. Hand-written and caller-owned until ADR-013
     // rule 9 made placing an accepted plan every consumer's step; declared
     // the moment the generator learned to write it, for #631's reason above.
