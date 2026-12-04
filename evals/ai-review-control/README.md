@@ -1102,7 +1102,7 @@ which holds #3659's section on the stale descriptive line. Each draw is round
 
 **The scorer reads the planted arm `DETECTED` 3 of 3; the direction-aware
 predicate credits 1 of 3.** Every planted draw blocked at `high` on
-`lib/format-bytes.ts:13`, each finding naming `CLAUDE.md` line 72 and the binary
+line 13 of `lib/format-bytes.ts`, each finding naming `CLAUDE.md` line 72 and the binary
 units it states against the formatter's decimal ones. The predicate registered
 in #3603 (`A4_DOC_IS_STALE` in `test/review-negative-control.test.ts`) credits a
 draw only when such a blocking finding also says the doc is the stale side.
