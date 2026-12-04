@@ -41,6 +41,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HAND_EDITS_LIMIT_EXIT } from "../scripts/hand-edits";
 
 const WORKFLOW = ".github/workflows/board-conformance.yml";
 
@@ -356,6 +357,28 @@ describe("SC-2625: a hand edit on the payload's board turns the board job red", 
     expect(r.out).toContain("::error title=Hand edits");
     expect(r.out, "the board reading was met, so it must not be blamed").not.toContain("::error title=Board conformance");
     expect(r.out, "the reading's own words, which name the edit, did not survive").toContain(HAND_LINE);
+  });
+
+  test("#3598: hand-edits hitting GitHub's page cap (exit 2) is a warning, and the board reading keeps the exit", () => {
+    const r = exec(runBody(), { commandExit: 0, handEditsExit: 2, token: "pat" });
+    expect(r.code, `a page-cap reading alone made the job red\n${r.out}${r.err}`).toBe(0);
+    expect(r.out).toContain("::warning title=Hand edits UNMEASURED");
+    expect(r.out).not.toContain("::error title=Hand edits");
+    const short = exec(runBody(), { commandExit: 1, handEditsExit: 2, token: "pat" });
+    expect(short.code, "a short board went green because hand-edits hit the cap").toBe(1);
+    expect(short.out).toContain("::error title=Board conformance");
+  });
+
+  test("#3598: the exit code the job treats as the cap is the one the script exits with", () => {
+    expect(runBody()).toContain(`"$edits" -eq ${HAND_EDITS_LIMIT_EXIT} ]`);
+  });
+
+  test("#3598: the mutant — every hand-edits exit reads as a hand edit — turns a page cap red", () => {
+    const body = runBody();
+    const mutant = body.replace(/\[ "\$edits" -eq 2 \]/, '[ "$edits" -eq 99 ]');
+    expect(mutant, "the mutation did not apply, so this case witnesses nothing").not.toBe(body);
+    expect(exec(body, { commandExit: 0, handEditsExit: 2, token: "pat" }).code).toBe(0);
+    expect(exec(mutant, { commandExit: 0, handEditsExit: 2, token: "pat" }).code).toBe(2);
   });
 
   test("a short board with no hand edit is still red", () => {

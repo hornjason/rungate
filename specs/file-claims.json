@@ -54,14 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3603-rg-w292",
-      "paths": [
-        "REVIEW.md",
-        "test/review-md-restored-rewrite.test.ts"
-      ],
-      "issue": 3603
-    },
-    {
       "owner": "w/3590-rg-w301",
       "paths": [
         "lib/distribution-standing.ts",
