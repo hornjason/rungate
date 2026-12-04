@@ -79,6 +79,21 @@
         "test/behavioral-unmeasured-census.test.ts"
       ],
       "issue": 3664
+    },
+    {
+      "owner": "w/3676-rg-w327",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "lib/cli-commands.ts",
+        "test/commands-routed.test.ts",
+        "test/generators.test.ts",
+        "test/rule-provenance.test.ts",
+        ".claude/rules/commands-routing.md",
+        ".claude/rules/parallel-sessions.md",
+        "AGENTS.md",
+        "reference/parallel-sessions-on-demand.md"
+      ],
+      "issue": 3676
     }
   ]
 }
