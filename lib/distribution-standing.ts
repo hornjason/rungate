@@ -155,12 +155,16 @@ export function distributionViolations(
   // this line moves when a human edits a file, so one release of lag is the
   // honest tolerance. Two is staleness, and a version in neither slot was
   // never a reading of anything.
-  const allowed = [registry.latest, registry.previous].filter((v): v is string => v !== null);
+  // A release candidate on `next` is a reading of a real release, and so is
+  // the final before the candidate once its final has shipped (ADR-036):
+  // both are one cycle deep, which is what `candidateOnNext` and
+  // `previousFinalPublished` bound.
+  const allowed = [registry.latest, registry.previous, registry.next, registry.previousFinal].filter((v): v is string => v !== null);
   if (!allowed.includes(standing.published)) {
     out.push(
       `SUCCESS.md says rungate@${standing.published} is published; the registry serves ` +
         `${registry.latest ?? "nothing readable"} and served ${registry.previous ?? "nothing"} ` +
-        `before it — the file's account of what a consumer can install is stale. The line may ` +
+        `before it${registry.next ? `, with candidate ${registry.next} on next` : ""} — the file's account of what a consumer can install is stale. The line may ` +
         `lag by one release, which is what a publish opens up; this is further behind than that`,
     );
   }
@@ -196,4 +200,8 @@ export interface RegistryReading {
   latest: string | null;
   /** The release immediately before it, by publish time. */
   previous: string | null;
+  /** The release candidate on `next`, while it is newer than `latest` (`candidateOnNext`). */
+  next?: string | null;
+  /** The final before `latest`, skipping candidates (`previousFinalPublished`). */
+  previousFinal?: string | null;
 }
