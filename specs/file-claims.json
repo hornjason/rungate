@@ -54,11 +54,16 @@
       "issue": 3368
     },
     {
-      "owner": "w/3636-rg-w308",
+      "owner": "w/3587-rg-w305",
       "paths": [
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "CLAUDE.md",
+        "templates/agent-briefs/marcus.md",
+        "templates/agent-briefs/quinn.md",
+        ".claude/agents/marcus.md",
+        ".claude/agents/quinn.md",
+        "test/worker-targeted-tests-guidance.test.ts"
       ],
-      "issue": 3636
+      "issue": 3587
     }
   ]
 }
