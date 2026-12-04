@@ -54,14 +54,15 @@
       "issue": 3368
     },
     {
-      "owner": "w/3588-rg-w302",
+      "owner": "w/3585-rg-w299",
       "paths": [
-        "scripts/worktree-census.ts",
-        "scripts/worktree-sweep.ts",
-        "test/worktree-census.test.ts",
-        "test/worktree-sweep.test.ts"
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-workflow.test.ts",
+        "test/ai-review-unchanged-diff.test.ts",
+        "test/ai-review-workflow-size.test.ts"
       ],
-      "issue": 3588
+      "issue": 3585
     }
   ]
 }
