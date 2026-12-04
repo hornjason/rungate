@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3593-nuc-w17",
+      "paths": [
+        "lib/release-soak.ts",
+        "test/release-soak.test.ts",
+        "scripts/release-guard.ts",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3593
+    }
+  ]
+}

@@ -1,0 +1,254 @@
+/**
+ * ADR-036 row 4 (#3593): a final release refuses unless its tree is a soaked
+ * release candidate's with only the version changed.
+ *
+ * Every case runs against a real git repository built in a scratch directory,
+ * because the decision is a reading of history: a stub that answered
+ * "three merges" would witness nothing. Each refusal case differs from the
+ * positive control by exactly one thing, so a refusal cannot be passing for an
+ * unrelated reason.
+ *
+ * This PR does not complete CRC-F2: #3139 ticks it, once one release has gone
+ * candidate, soak, final through this guard (ADR-036 decision 7).
+ */
+
+import { afterAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import {
+  lastCandidate,
+  SOAK_MERGES_REQUIRED,
+  soakMerges,
+  soakRefusal,
+  treeDifferences,
+  type Git,
+} from "../lib/release-soak";
+
+const scratch: string[] = [];
+afterAll(() => {
+  for (const d of scratch) rmSync(d, { recursive: true, force: true });
+});
+
+export function gitIn(dir: string): Git {
+  return (args, okCodes = [0]) => {
+    const r = spawnSync("git", ["-C", dir, ...args], { maxBuffer: 64 * 1024 * 1024 });
+    if (r.status === null || !okCodes.includes(r.status)) {
+      throw new Error(`git ${args.join(" ")}: ${r.stderr?.toString()}`);
+    }
+    return r.stdout;
+  };
+}
+
+const IDENT = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+
+export interface Repo {
+  dir: string;
+  git: Git;
+  /** Write files (path → contents), commit them on the current branch, return nothing. */
+  commit(files: Record<string, string>, message?: string): void;
+}
+
+export function newRepo(): Repo {
+  const dir = mkdtempSync(join(tmpdir(), "rungate-soak-"));
+  scratch.push(dir);
+  const git = gitIn(dir);
+  git(["init", "-q", "-b", "main"]);
+  let n = 0;
+  return {
+    dir,
+    git,
+    commit(files, message = `commit ${++n}`) {
+      for (const [path, body] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        writeFileSync(join(dir, path), body);
+      }
+      git(["add", "-A"]);
+      git([...IDENT, "commit", "-q", "-m", message]);
+    },
+  };
+}
+
+const wf = (v: string) => `uses: rungate@${v}\n`;
+const standing = (v: string) => `# Success\n- **Distribution standing (2026-12-04)** — tree \`${v}\`.\nrest\n`;
+const base = (v: string) => ({
+  "package.json": JSON.stringify({ name: "rungate", version: v }),
+  ".github/workflows/ci.yml": wf(v),
+  "SUCCESS.md": standing(v),
+  "lib/a.ts": "export const a = 1;\n",
+  "docs/note.md": "no version here\n",
+});
+
+/**
+ * main: base → candidate commit (tagged v0.9.0-rc.1) → `merges` commits that
+ * leave the workflows alone. Returns the repo with `final` a branch cut from
+ * the tag, holding the candidate's tree with the version rewritten.
+ */
+export function soakedRepo(merges: number): Repo {
+  const r = newRepo();
+  r.commit({ ...base("0.8.9") }, "base");
+  r.commit({ ...base("0.9.0-rc.1") }, "release candidate");
+  r.git(["tag", "v0.9.0-rc.1"]);
+  for (let i = 0; i < merges; i++) r.commit({ [`lib/m${i}.ts`]: `export const m = ${i};\n` }, `merge ${i} (#${i})`);
+  r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
+  r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0") }, "final");
+  return r;
+}
+
+describe("lastCandidate: which candidate a final promotes", () => {
+  const tags = ["v0.9.0-rc.1", "v0.9.0-rc.2", "v0.9.0-rc.10", "v0.9.1-rc.1", "v0.10.0-rc.1", "v0.8.0-rc.5", "v0.9.0", "v0.9.0-beta.1"];
+
+  test("takes the highest rc of the final's MAJOR.MINOR, numerically", () => {
+    expect(lastCandidate("0.9.0", tags)).toBe("v0.9.0-rc.10");
+  });
+
+  test("a re-cut under a later patch takes the later patch's candidate, never a higher one", () => {
+    expect(lastCandidate("0.9.1", tags)).toBe("v0.9.1-rc.1");
+    expect(lastCandidate("0.9.2", tags)).toBe("v0.9.1-rc.1");
+    expect(lastCandidate("0.9.0", ["v0.9.1-rc.1"])).toBeNull();
+  });
+
+  test("another MAJOR.MINOR, a final, and a non-rc prerelease are not candidates", () => {
+    expect(lastCandidate("0.11.0", tags)).toBeNull();
+    expect(lastCandidate("0.9.0", ["v0.9.0", "v0.9.0-beta.1", "v0.8.0-rc.5"])).toBeNull();
+  });
+
+  test("a prerelease asked about is not promoted from anything", () => {
+    expect(lastCandidate("0.9.0-rc.2", tags)).toBeNull();
+  });
+});
+
+describe("soakRefusal: a final is a soaked candidate's tree", () => {
+  test("positive control: three soaking merges and a version-only difference is allowed", () => {
+    const r = soakedRepo(SOAK_MERGES_REQUIRED);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toBeNull();
+    expect(treeDifferences(r.git, "v0.9.0-rc.1", "final", "0.9.0-rc.1", "0.9.0")).toEqual([]);
+    expect(soakMerges(r.git, "v0.9.0-rc.1", "main")).toBe(3);
+  });
+
+  test("a prerelease is the candidate and is never asked", () => {
+    const r = soakedRepo(0);
+    expect(soakRefusal(r.git, "0.9.0-rc.2", "final", "main")).toBeNull();
+  });
+
+  test("two merges is one short", () => {
+    const r = soakedRepo(SOAK_MERGES_REQUIRED - 1);
+    const no = soakRefusal(r.git, "0.9.0", "final", "main");
+    expect(no).toContain("soaked 2 of 3");
+  });
+
+  test("no candidate at all refuses and says to cut one", () => {
+    const r = newRepo();
+    r.commit(base("0.9.0"));
+    const no = soakRefusal(r.git, "0.9.0", "HEAD", "main");
+    expect(no).toContain("no release candidate");
+  });
+
+  test("a final holding extra work refuses, naming the file", () => {
+    const r = soakedRepo(3);
+    r.commit({ "lib/extra.ts": "export const x = 1;\n" }, "slipped in");
+    const no = soakRefusal(r.git, "0.9.0", "final", "main");
+    expect(no).toContain("lib/extra.ts");
+    expect(no).toContain("only the version changed");
+  });
+
+  test("a final that edits a file's contents refuses, though the version was rewritten right", () => {
+    const r = soakedRepo(3);
+    r.commit({ "lib/a.ts": "export const a = 2;\n" }, "tweak");
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("lib/a.ts");
+  });
+
+  test("a final that dropped a file refuses", () => {
+    const r = soakedRepo(3);
+    r.git(["rm", "-q", "docs/note.md"]);
+    r.git([...IDENT, "commit", "-q", "-m", "drop"]);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("docs/note.md");
+  });
+
+  test("the version string left behind in an unchanged blob is a difference", () => {
+    const r = newRepo();
+    r.commit({ ...base("0.9.0-rc.1"), "docs/pin.md": "built from 0.9.0-rc.1\n" });
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
+    // every file rewritten except docs/pin.md, whose blob stays identical
+    r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0") });
+    const left = treeDifferences(r.git, "v0.9.0-rc.1", "final", "0.9.0-rc.1", "0.9.0");
+    expect(left).toEqual(["docs/pin.md"]);
+    // and rewritten too, it is clean: the same final minus the stale line
+    r.commit({ "docs/pin.md": "built from 0.9.0\n" });
+    expect(treeDifferences(r.git, "v0.9.0-rc.1", "final", "0.9.0-rc.1", "0.9.0")).toEqual([]);
+  });
+
+  test("SUCCESS.md may differ in its standing line and nowhere else", () => {
+    const r = soakedRepo(3);
+    r.commit({ "SUCCESS.md": "# Success\n- **Distribution standing (2026-12-09)** — tree `0.9.0`, published later.\nrest\n" });
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toBeNull();
+    r.commit({ "SUCCESS.md": "# Success\n- **Distribution standing (2026-12-09)** — tree `0.9.0`.\nrest, edited\n" });
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("SUCCESS.md");
+  });
+
+  test("a second standing line is a difference, not part of the exception", () => {
+    const r = soakedRepo(3);
+    r.commit({ "SUCCESS.md": `${standing("0.9.0")}- **Distribution standing (2026-12-10)** — anything at all.\n` });
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("SUCCESS.md");
+  });
+
+  test("a mode change with an identical blob is a difference", () => {
+    const r = soakedRepo(3);
+    r.git(["update-index", "--chmod=+x", "lib/a.ts"]);
+    r.git([...IDENT, "commit", "-q", "-m", "chmod"]);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("lib/a.ts");
+  });
+
+  test("a main ref git cannot read throws instead of reading as 'not on main'", () => {
+    const r = soakedRepo(3);
+    expect(() => soakRefusal(r.git, "0.9.0", "final", "origin/nope")).toThrow();
+  });
+
+  test("a candidate tag that is not on main refuses rather than counting every commit as a merge", () => {
+    const r = newRepo();
+    r.commit(base("0.8.9"), "base");
+    r.git(["checkout", "-q", "-b", "side"]);
+    r.commit(base("0.9.0-rc.1"), "release candidate");
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
+    r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0") }, "final");
+    r.git(["checkout", "-q", "main"]);
+    for (let i = 0; i < 3; i++) r.commit({ [`lib/m${i}.ts`]: "export {};\n" }, `merge ${i}`);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("is not on main");
+  });
+});
+
+describe("soakMerges: only merges that ran on the candidate's own workflows count", () => {
+  test("a merge that regenerates the workflows ends the count after its own", () => {
+    // parents: tag(wf=rc) → m1 → m2(changes wf) → m3 → m4
+    // m1's parent is the tag and m2's parent is m1: both parents carry the
+    // candidate's workflows. m2 changes them, so m3's and m4's parents do not.
+    const r = newRepo();
+    r.commit(base("0.9.0-rc.1"), "release candidate");
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.commit({ "lib/m1.ts": "export {};\n" }, "m1 (#1)");
+    r.commit({ ".github/workflows/ci.yml": "uses: regenerated\n" }, "m2 (#2)");
+    r.commit({ "lib/m3.ts": "export {};\n" }, "m3 (#3)");
+    r.commit({ "lib/m4.ts": "export {};\n" }, "m4 (#4)");
+    expect(soakMerges(r.git, "v0.9.0-rc.1", "main")).toBe(2);
+  });
+
+  test("pins that still name the candidate do not rescue a regenerated workflow text", () => {
+    const r = newRepo();
+    r.commit(base("0.9.0-rc.1"), "release candidate");
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.commit({ ".github/workflows/ci.yml": "# regenerated\nuses: rungate@0.9.0-rc.1\n" }, "gen (#1)");
+    r.commit({ "lib/x.ts": "export {};\n" }, "x (#2)");
+    r.commit({ "lib/y.ts": "export {};\n" }, "y (#3)");
+    expect(soakMerges(r.git, "v0.9.0-rc.1", "main")).toBe(1); // gen's parent is the tag; x's and y's parents already carry the new text
+  });
+
+  test("a workflow that is not at the tag at all is an error, not a zero", () => {
+    const r = newRepo();
+    r.commit({ "package.json": "{}" }, "no workflows");
+    r.git(["tag", "v0.9.0-rc.1"]);
+    expect(() => soakMerges(r.git, "v0.9.0-rc.1", "main")).toThrow();
+  });
+});
