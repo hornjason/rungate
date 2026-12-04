@@ -43,6 +43,8 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import {
   awaitRegistryServes,
+  distTagFor,
+  isNpmVersion,
   NPM_REGISTRY,
   parsePublishReceipt,
   postflightAnnotation,
@@ -79,8 +81,8 @@ function unmeasured(message: string): never {
 async function main(): Promise<void> {
   const root = arg("root") ?? join(import.meta.dir, "..");
   const phase = arg("phase");
-  if (phase !== "preflight" && phase !== "postflight") {
-    refuse("--phase must be preflight or postflight");
+  if (phase !== "preflight" && phase !== "postflight" && phase !== "dist-tag") {
+    refuse("--phase must be preflight, postflight or dist-tag");
   }
 
   let treeVersion: string;
@@ -90,6 +92,17 @@ async function main(): Promise<void> {
     refuse(`could not read package.json: ${(e as Error).message}`);
   }
   if (typeof treeVersion! !== "string") refuse("package.json has no version");
+
+  // ADR-036 (#3592): the dist-tag this tree publishes to, for the workflow's
+  // `npm publish --tag`. No registry read. A version npm would refuse gets no
+  // tag, so the publish step cannot run on one the preflight would reject.
+  if (phase === "dist-tag") {
+    if (!isNpmVersion(treeVersion!)) {
+      refuse(`package.json version ${JSON.stringify(treeVersion!)} is not a version npm will accept`);
+    }
+    console.log(distTagFor(treeVersion!));
+    return;
+  }
 
   // An unreachable registry throws out of registryState rather than
   // returning an empty reading, and the throw lands here as a refusal. A

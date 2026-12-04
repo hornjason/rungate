@@ -283,7 +283,10 @@ jobs:
         id: publish
         run: |
           set -euo pipefail
-          npm publish --access public 2>&1 | tee "$RUNNER_TEMP/publish.log"
+          # ADR-036 (#3592): a prerelease publishes to `next`, a final to `latest`. The guard
+          # decides (lib/release-preflight.ts distTagFor); npm 11 refuses a prerelease with no --tag.
+          DIST_TAG="$(bun scripts/release-guard.ts --phase dist-tag)"
+          npm publish --access public --tag "$DIST_TAG" 2>&1 | tee "$RUNNER_TEMP/publish.log"
 
       # The half that cannot be satisfied by doing nothing.
       #

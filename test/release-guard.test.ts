@@ -272,7 +272,7 @@ describe("#364 SC-830: the registry reading fails loudly or not at all", () => {
       "rungate",
       reply(200, { versions: { "0.2.0": {}, "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } }),
     );
-    expect(got).toEqual({ versions: ["0.2.0", "0.2.1"], latest: "0.2.1" });
+    expect(got).toEqual({ versions: ["0.2.0", "0.2.1"], latest: "0.2.1", distTags: { latest: "0.2.1" } });
   });
 
   test("a packument with no dist-tags yields null, not a guess", async () => {
@@ -1474,6 +1474,9 @@ describe("#1563: the postflight's title cannot assert what its message withheld"
       ["RECEIPT WITHOUT LAG NOTICE", postflightDecision("rungate", "0.8.3", absent,
         { version: "0.8.3", propagationWarned: false, bytes: 128 })],
       ["VERSION ABSENT", postflightDecision("rungate", "0.8.3", absent, null)],
+      ["PRERELEASE ON LATEST", postflightDecision("rungate", "0.9.0-rc.1", {
+        ...presentReading, latest: "0.9.0-rc.1",
+      }, null)],
     ];
     for (const [expected, decision] of cases) {
       expect(decision.label, `the ${expected} branch is labelled ${decision.label}`).toBe(expected);
@@ -1851,7 +1854,7 @@ describe("#3592 ADR-036 row 3: a prerelease is published to next and read back f
 
   test("the Publish step passes the guard's tag, so a prerelease cannot reach latest", () => {
     const src = workflowSteps(readFileSync(WORKFLOW, "utf-8"));
-    const at = src.indexOf("npm publish");
+    const at = src.indexOf("npm publish --access");
     expect(at).toBeGreaterThan(-1);
     const line = src.slice(at, src.indexOf("\n", at));
     expect(line, "npm publish passes no --tag, so npm refuses a prerelease").toContain('--tag "$DIST_TAG"');

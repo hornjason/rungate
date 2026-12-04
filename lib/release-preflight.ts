@@ -47,6 +47,21 @@ export interface RegistryState {
   versions: string[];
   /** The `latest` dist-tag, or `null` for a package that has never shipped. */
   latest: string | null;
+  /** Every dist-tag the packument carries (`next` among them), when it was read. */
+  distTags?: Record<string, string>;
+}
+
+/**
+ * The dist-tag a version publishes to (ADR-036, #3592).
+ *
+ * A prerelease goes to `next` and never to `latest`: npm 11 refuses a
+ * prerelease published with no `--tag`, and a `latest` that names a prerelease
+ * hands every consumer a version its own dependency range cannot satisfy.
+ * This is the one place that decides it; the workflow reads it through
+ * `release-guard.ts --phase dist-tag`.
+ */
+export function distTagFor(version: string): "next" | "latest" {
+  return /^\d+\.\d+\.\d+-/.test(version) ? "next" : "latest";
 }
 
 /**
@@ -78,15 +93,25 @@ export async function registryState(
   if (!res.ok) throw new Error(`registry returned ${res.status} for ${pkg}`);
   const body = (await res.json()) as {
     versions?: Record<string, unknown>;
-    "dist-tags"?: { latest?: unknown };
+    "dist-tags"?: Record<string, unknown>;
   };
   const versions = body.versions ? Object.keys(body.versions) : [];
   const latest = body["dist-tags"]?.latest;
-  return { versions, latest: typeof latest === "string" ? latest : null };
+  const distTags: Record<string, string> = {};
+  for (const [tag, v] of Object.entries(body["dist-tags"] ?? {})) {
+    if (typeof v === "string") distTags[tag] = v;
+  }
+  const latestOrNull = typeof latest === "string" ? latest : null;
+  return body["dist-tags"] ? { versions, latest: latestOrNull, distTags } : { versions, latest: latestOrNull };
 }
 
 /** `1.2.3`, `1.2.3-rc.1`, `1.2.3+build` — npm's shape, not a full semver parser. */
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/** Whether `version` has the shape npm accepts, the same test the preflight applies. */
+export function isNpmVersion(version: string): boolean {
+  return SEMVER.test(version);
+}
 
 /**
  * Does `version` satisfy a `^x.y.z` range, by npm's rules? (#364)
@@ -268,13 +293,18 @@ export function postflightVerdict(
   const reads = `${read.attempts} read${read.attempts === 1 ? "" : "s"} over ${seconds}s`;
 
   if (registryServes(state, treeVersion)) {
+    // The tag this version publishes to, not always `latest` (ADR-036): a
+    // candidate is read back from `next`, so a candidate that has reached
+    // `next` is caught up while `latest` correctly still names the final.
+    const tag = distTagFor(treeVersion);
+    const at = tag === "latest" ? state.latest : (state.distTags?.[tag] ?? null);
     return {
       published: true,
       note:
-        state.latest === treeVersion
+        at === treeVersion
           ? null
-          : `the registry serves ${pkg}@${treeVersion} while dist-tags.latest is ` +
-            `${state.latest ?? "unset"} — the publish landed and the tag has not ` +
+          : `the registry serves ${pkg}@${treeVersion} while dist-tags.${tag} is ` +
+            `${at ?? "unset"} — the publish landed and the tag has not ` +
             `caught up. That is propagation and it is not a failed publish`,
       unmeasured: null,
     };
@@ -509,7 +539,9 @@ export type PostflightLabel =
   /** A receipt with no lag notice does not waive the registry read. */
   | "RECEIPT WITHOUT LAG NOTICE"
   /** Absent from the packument with nothing that explains the absence. */
-  | "VERSION ABSENT";
+  | "VERSION ABSENT"
+  /** A prerelease sits on `latest`: consumers on latest would get a candidate (ADR-036). */
+  | "PRERELEASE ON LATEST";
 
 /** What the postflight concluded, and which exit code says so. */
 export interface PostflightDecision {
@@ -637,12 +669,32 @@ export function postflightDecision(
     }
   }
 
+  // ADR-036 decision 2: `latest` must never point at a prerelease. Checked
+  // on its own input (the final read's `latest`), after the receipt and before
+  // any green reading, so a candidate that reached `latest` cannot pass.
+  if (distTagFor(treeVersion) === "next" && reading.latest === treeVersion) {
+    return {
+      outcome: "refused",
+      label: "PRERELEASE ON LATEST",
+      message:
+        `dist-tags.latest names the prerelease ${pkg}@${treeVersion}. A prerelease ` +
+        `publishes to \`next\` only: on latest, every consumer's range would resolve ` +
+        `to a candidate this repository has not yet soaked. Move latest back to the ` +
+        `previous final and publish the candidate with \`--tag next\`.`,
+    };
+  }
+
   if (reading.verdict.published) {
+    // A candidate is reported against `next`, and says where `latest` stays.
+    const onNext =
+      distTagFor(treeVersion) === "next"
+        ? `${reading.verdict.note ? "" : " on dist-tags.next"}; latest stays ${reading.latest ?? "unset"}`
+        : "";
     return {
       outcome: "confirmed",
       label: "REGISTRY SERVES",
       message:
-        `the registry serves ${pkg}@${treeVersion} ` +
+        `the registry serves ${pkg}@${treeVersion}${onNext} ` +
         `(read ${reading.attempts} time${reading.attempts === 1 ? "" : "s"}, ` +
         `waited ${Math.round(reading.waitedMs / 1000)}s)` +
         (reading.verdict.note ? `\npostflight note: ${reading.verdict.note}` : ""),
