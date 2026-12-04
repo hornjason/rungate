@@ -115,8 +115,9 @@ npm view rungate version
 #    test lines after it is a nested run's, not the suite's (#3672). bun 1.3.14
 #    drops a pipe-bound report's tail (oven-sh/bun#41782), so both suite steps
 #    run under `shell: bash scripts/suite-shell.sh {0}`, which writes the report
-#    to a file and prints it when the suite ends; a log still cut short is
-#    UNMEASURED and wants a re-run, never a hand reading. A run that took over 30 minutes: stop and
+#    to a file and prints it when the suite ends; a log still cut short wants a
+#    re-run, never a hand reading (the reader refuses or reads UNMEASURED, and
+#    either is no tag). A run that took over 30 minutes: stop and
 #    look before tagging, the reader does not time it. Do not run this suite on
 #    the laptop to get the answer.
 #    The three suites that read this Mac's own state are a separate reading,

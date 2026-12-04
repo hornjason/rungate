@@ -3,9 +3,11 @@
 #
 #   shell: bash scripts/suite-shell.sh {0}
 #
-# GitHub hands this the path of the step's script. It runs that script exactly as
-# the default shell would (`bash --noprofile --norc -eo pipefail`), but with
-# stdout and stderr in a FILE, and prints the file when the script is done.
+# GitHub hands this the path of the step's script. It runs that script the way an
+# explicit `shell: bash` does (`bash --noprofile --norc -eo pipefail`; a step with
+# no `shell:` gets `-e` alone, and for the one-command suite step the two read
+# the same), but with stdout and stderr in a FILE, and prints the file when the
+# script is done.
 #
 # Why: bun 1.3.14 writes its report to stderr, and when stderr is a pipe whose
 # reader is slow it drops the unwritten tail (oven-sh/bun#41782). On 2026-12-04
@@ -15,6 +17,8 @@
 # blocking writer, and no bun process is alive by the time it prints.
 #
 # Costs one thing: the step's log arrives when the suite ends, not while it runs.
+# A cancelled or timed-out run prints nothing from the step (the runner kills this
+# wrapper before `cat`); the reader reads both UNMEASURED, so no tag follows.
 set -uo pipefail
 
 script="${1:?usage: suite-shell.sh <step script>}"
