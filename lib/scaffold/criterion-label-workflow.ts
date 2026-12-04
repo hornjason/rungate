@@ -122,9 +122,12 @@ function addFiledToBoardRun(): string {
 }
 
 /**
- * #3726: the one issue an `opened` event names (never `edited`: any issue
- * author can raise that, and the board token must not sit behind it, as
- * phase-order.yml's header says), put on the board
+ * #3726: the one issue an `opened` event names, put on the board. `opened`
+ * only: board-intake.yml already holds this same token behind `opened`, once
+ * per issue; `edited` is repeatable by an author on any issue they filed
+ * (and would re-add a card a maintainer removed), so the token never sits
+ * behind it, as phase-order.yml's header says. An issue placed by an edit
+ * keeps its Criteria cell until a milestone edit: a Follow-up, not covered here.
  * before its Criteria cell is written. `board-intake.yml` adds it on the same
  * event in a separate workflow, so nothing orders the two, and `board-mirror`
  * writes only cards already there: a mirror that wins the race writes nothing
