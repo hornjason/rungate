@@ -110,7 +110,6 @@
  */
 
 import { readFileSync } from "fs";
-import { dirname, join } from "path";
 
 /**
  * The contract itself is declared in `./ai-review-step`, beside the prompt
@@ -136,7 +135,6 @@ import {
   AI_REVIEW_OUTCOME_LINE,
   AI_REVIEW_PASS_VERDICT,
   AI_REVIEW_REQUIRED_EXIT,
-  AI_REVIEW_ROUND_BASENAME,
   AI_REVIEW_SEVERITIES,
   AI_REVIEW_SEVERITY_KEY,
   AI_REVIEW_SUMMARY_KEY,
@@ -1901,8 +1899,8 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
     finding[f.failureScenario] !== undefined ? shown(String(finding[f.failureScenario])) : null;
 
   const head = severity === null ? summary : `**${severity}** — ${summary}`;
-  // #3586: how many of the round's runs raised it, so a reader of the thread can
-  // tell one run's finding from three runs' agreement. Written by this function
+  // #3586: a finding only one of the round's runs raised says so on its thread (a
+  // finding raised by several runs carries no line). Written by this function
   // from the merge's counts, never from the model's text.
   const runs = raisedByOneRun(finding);
   const body = scenario === null ? head : `${head}\n\n${scenario}`;
@@ -2447,21 +2445,19 @@ function tagsForPayload(
  * #3586 (CRC-B11). The two counts `mergeDrafts` stamps on a finding: how many
  * of the round's runs raised it, and how many the round planned. The total is
  * stamped only when every run parsed, so a finding with no total was merged
- * from a partial round (read by `raisedByOneRun`, shown on the thread; nothing is demoted on it): a partial round may establish a
+ * from a partial round (read by `raisedByOneRun`, shown on the thread; nothing is demoted on it, a successor decides that): a partial round may establish a
  * block, never a pass. Declared here, beside the reader, because
  * `lib/ai-review-drafts.ts` imports this module and not the other way round.
  */
 export const RUNS_RAISED_KEY = "runs_raised";
 export const RUNS_TOTAL_KEY = "runs_total";
-/** Located lines of the findings a near-duplicate merge absorbed, each with its own wording (#3586): one thread per distinct line. */
-export const MERGED_LOCATIONS_KEY = "merged_locations";
 
 /**
  * The counts of a finding only ONE of several runs raised, or `null`. The only
  * place "raised by one run" is decided: a finding counts when `runs_raised` is
  * exactly 1 and `runs_total` is an integer of 2 or more. Anything else — a
  * missing, fractional, negative or string count, a single-run round — is
- * `null`, which keeps the finding blocking: the direction this is allowed to
+ * `null`: no line on the thread, which is the direction this is allowed to
  * be wrong in. A reviewer cannot raise the counts for itself: they are written
  * by the merge after the drafts, and a draft carrying them is overwritten.
  */
@@ -2511,6 +2507,8 @@ export function blocksAfterDemotion(
   const record = finding as Record<string, unknown>;
   const blocks = severityBlocks(record[AI_REVIEW_FINDING_FIELDS.severity]);
   if (blocks !== true) return blocks;
+  // The last demotion readPayload applies (#1879): a claim that a test fails, with no test run.
+  if (unrunTestClaim(record) !== null) return false;
   return findingDemotedOffDiff(record, scope, lineCounts) ? false : true;
 }
 
@@ -2519,89 +2517,6 @@ export function findingLineCitable(finding: Record<string, unknown>, lineCounts:
   const line = findingCitedLine(finding);
   if (line === null) return false;
   return citedLinePastEnd(finding, lineCounts.status === "MEASURED" ? lineCounts.counts : null) === null;
-}
-
-/**
- * The review round, from the round file the counter step writes beside the
- * findings payload (`review_round=N`, #3707). `null` when there is no such
- * file or it holds no round: the rule that reads it then does nothing, which is
- * round 1's behaviour and the direction this is allowed to be wrong in.
- */
-export function readReviewRound(findingsPath: string): number | null {
-  try {
-    const text = readFileSync(join(dirname(findingsPath), AI_REVIEW_ROUND_BASENAME), "utf-8");
-    const m = /^review_round=(\d+)\s*$/m.exec(text.replace(/\r/g, ""));
-    const n = m === null ? NaN : Number(m[1]);
-    return Number.isInteger(n) && n >= 1 ? n : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The severity a one-run blocker is posted at from round 2 (#3707): advisory, `AI_REVIEW_SEVERITIES` says it does not block. */
-export const ONE_RUN_ADVISORY_SEVERITY = "medium";
-/** The severity the reviewer wrote, kept on a finding the runs rule demoted. */
-export const SEVERITY_RAISED_KEY = "severity_raised";
-
-/**
- * CRC-B11, round 2 on (#3707): a blocking finding raised by only one of the
- * round's runs, that matches no thread an earlier round posted, is posted as
- * advisory. It is never dropped: it keeps its text, its run count (shown on its
- * thread as "1 of 3 review runs raised this") and the severity the reviewer gave
- * it (`severity_raised`). A blocker an earlier round posted still blocks on one
- * run's re-report (CRC-N4); round 1 is unchanged. An unmeasured prior (no gate,
- * no `priorMatches`, an unreadable thread list) demotes nothing.
- *
- * Applied to the raw payload text BEFORE `readPayload`, so the reading, the
- * thread tags, the ledger and the poster all see one severity.
- */
-export function applyOneRunRule(
-  raw: string | null,
-  round: number | null,
-  suppress: AiReviewSuppressionGate | null,
-): string | null {
-  if (raw === null || round === null || round < 2 || suppress?.priorMatches === undefined) return raw;
-  let doc: unknown;
-  try {
-    doc = JSON.parse(raw);
-  } catch {
-    return raw;
-  }
-  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return raw;
-  const list = (doc as Record<string, unknown>)[AI_REVIEW_FINDINGS_KEY];
-  if (!Array.isArray(list)) return raw;
-  const at: number[] = [];
-  list.forEach((f, i) => {
-    if (f === null || typeof f !== "object" || Array.isArray(f)) return;
-    const r = f as Record<string, unknown>;
-    if (severityBlocks(r[AI_REVIEW_FINDING_FIELDS.severity]) === true && raisedByOneRun(r) !== null) at.push(i);
-  });
-  if (at.length === 0) return raw;
-  let matched: readonly boolean[];
-  try {
-    const answer = suppress.priorMatches(at.map(i => list[i]));
-    if (answer.unmeasured !== null || answer.matched.length !== at.length) return raw;
-    matched = answer.matched;
-  } catch {
-    return raw;
-  }
-  if (matched.every(m => m)) return raw;
-  const next = list.slice();
-  at.forEach((i, k) => {
-    if (matched[k]) return;
-    const r = list[i] as Record<string, unknown>;
-    next[i] = { ...r, [SEVERITY_RAISED_KEY]: r[AI_REVIEW_FINDING_FIELDS.severity], [AI_REVIEW_FINDING_FIELDS.severity]: ONE_RUN_ADVISORY_SEVERITY };
-  });
-  const out: Record<string, unknown> = { ...(doc as Record<string, unknown>), [AI_REVIEW_FINDINGS_KEY]: next };
-  // The reviewer's BLOCK word was about the severities it wrote. When no
-  // finding of blocking severity is left, the word would read as a CONTRADICTION
-  // of the very demotion this made, so it follows the demotion. A blocker that
-  // is left, even one `readPayload` will demote off the diff, keeps the word.
-  const stillBlocks = next.some(
-    f => f !== null && typeof f === "object" && severityBlocks((f as Record<string, unknown>)[AI_REVIEW_FINDING_FIELDS.severity]) === true,
-  );
-  if (!stillBlocks && out[AI_REVIEW_VERDICT_KEY] === AI_REVIEW_BLOCK_VERDICT) out[AI_REVIEW_VERDICT_KEY] = AI_REVIEW_PASS_VERDICT;
-  return JSON.stringify(out);
 }
 
 /**
@@ -2689,15 +2604,6 @@ export interface AiReviewSuppressionGate {
      */
     unmeasured: string | null;
   };
-  /**
-   * #3707. Which of these (BLOCKING) candidates match a thread an earlier round
-   * posted: the same key, or the same unique line of text. Positional, like the
-   * gate itself. Asked only by `applyOneRunRule`, never to drop anything: a
-   * match keeps a one-run blocker blocking (CRC-N4). Absent on a gate that
-   * cannot say, and `unmeasured` set when the prior could not be read; both
-   * leave every blocker blocking.
-   */
-  priorMatches?: (candidates: readonly unknown[]) => { matched: readonly boolean[]; unmeasured: string | null };
 }
 
 function unmeasured(
@@ -2824,10 +2730,7 @@ export function readAiReviewFindings(
   suppress: AiReviewSuppressionGate | null = null,
   citedLines: CitedLines | null = null,
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
-  // #3707: the review round, for `applyOneRunRule`. `null` is round 1's reading.
-  round: number | null = null,
 ): AiReviewFindingsReading {
-  raw = applyOneRunRule(raw, round, suppress);
   const preExisting: unknown[] = [];
   // #1357, appended to by `readPayload` for `preExisting`'s reason.
   const pastEnd: unknown[] = [];
@@ -3558,8 +3461,6 @@ export function readAiReviewFindingsFile(
   suppress: AiReviewSuppressionGate | null = null,
   citedLines: CitedLines | null = null,
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
-  // #3707: read from the round file beside the payload unless the caller says.
-  round: number | null = readReviewRound(path),
 ): AiReviewFindingsReading {
   let raw: string;
   try {
@@ -3586,7 +3487,7 @@ export function readAiReviewFindingsFile(
       lineCounts,
     );
   }
-  return readAiReviewFindings(raw, scope, suppress, citedLines, lineCounts, round);
+  return readAiReviewFindings(raw, scope, suppress, citedLines, lineCounts);
 }
 
 /** The sentence a refusal prints, or `null` when there is nothing to refuse. */

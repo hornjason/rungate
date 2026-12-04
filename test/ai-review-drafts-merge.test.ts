@@ -41,11 +41,9 @@ import {
   threadBody,
 } from "../lib/scaffold/ai-review-findings";
 import {
-  applyOneRunRule,
   blocksAfterDemotion,
   readAiReviewFindingsFile,
   reviewThreadRequests,
-  readReviewRound,
   scopeMeasured,
   type AiReviewLineCountReading,
 } from "../lib/scaffold/ai-review-findings";
@@ -841,6 +839,12 @@ describe("#3707: the blocking verdict is read once, after the Pre-existing and p
     expect((first.payload!.findings as { line: number }[])[0].line).toBe(101);
   });
 
+  test("a blocker that claims a test fails, with no test run, is demoted by the decider as readPayload demotes it", () => {
+    const claim = { ...finding("lib/a.ts", "x", "critical", 5), summary: "The test parses_input fails on empty input." };
+    expect(blocksAfterDemotion(claim, scope, counts)).toBe(false);
+    expect(readAiReviewFindings(draft([claim]), scope, null, null, counts).outcome).not.toBe("BLOCKED");
+  });
+
   test("the merge's decider and readPayload agree on every combination of file, line and severity", () => {
     const grid: Record<string, unknown>[] = [];
     for (const file of ["lib/a.ts", "lib/b.ts"])
@@ -871,99 +875,6 @@ describe("#3707: copies of one finding anchored one line apart merge into one, c
     const base = finding("lib/a.ts", "Same words", "high", 10);
     const m = mergeDrafts([{ path: "d1", text: draft([base]) }, { path: "d2", text: draft([{ ...base, line: 12 }]) }, { path: "d3", text: draft([]) }]);
     expect((m.payload!.findings as unknown[]).length).toBe(2);
-  });
-});
-
-describe("#3707: from round 2 a new blocker needs two runs to block", () => {
-  const scope = scopeMeasured(["lib/a.ts"]);
-  const newBlocker = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
-  const carried = finding("lib/a.ts", "The retry loop never backs off", "high", 40);
-  const LINE = "const retry = () => loop();";
-  const gate = () => {
-    const key = carryKey(carried, LINE);
-    return aiReviewSuppressionGate({ threads: JSON.stringify([{ isResolved: false, body: threadBody(carried, key) }]), lineTextFor: () => LINE });
-  };
-  const round = (drafts: unknown[][]) =>
-    JSON.stringify(mergeDrafts(drafts.map((d, i) => ({ path: `d${i}`, text: draft(d) }))).payload);
-  const read = (payload: string, n: number | null) => readAiReviewFindings(payload, scope, gate(), null, undefined, n);
-
-  test("round 2: a new blocker from one of three drafts is advisory with its run count, never dropped", () => {
-    const r = read(round([[newBlocker], [], []]), 2);
-    expect(r.outcome).toBe("CLEAN");
-    expect(r.blocked).toBe(false);
-    expect(r.reported!.length).toBe(1);
-    const shown = r.reported![0] as Record<string, unknown>;
-    expect(shown.severity).toBe("medium");
-    expect(shown.severity_raised).toBe("high");
-    expect(threadBody(shown)).toContain("1 of 3 review runs raised this.");
-  });
-
-  test("round 2: the same blocker from two drafts blocks", () => {
-    expect(read(round([[newBlocker], [newBlocker], []]), 2).outcome).toBe("BLOCKED");
-  });
-
-  test("round 2: a blocker an earlier round posted keeps blocking on one run's re-report", () => {
-    expect(read(round([[carried], [], []]), 2).outcome).toBe("BLOCKED");
-  });
-
-  test("round 1, and no round at all, are unchanged: one run's blocker blocks", () => {
-    expect(read(round([[newBlocker], [], []]), 1).outcome).toBe("BLOCKED");
-    expect(read(round([[newBlocker], [], []]), null).outcome).toBe("BLOCKED");
-  });
-
-  test("an unmeasured prior demotes nothing", () => {
-    const blind = aiReviewSuppressionGate({ threads: null, lineTextFor: () => LINE });
-    expect(readAiReviewFindings(round([[newBlocker], [], []]), scope, blind, null, undefined, 3).outcome).toBe("BLOCKED");
-    expect(readAiReviewFindings(round([[newBlocker], [], []]), scope, null, null, undefined, 3).outcome).toBe("BLOCKED");
-  });
-
-  test("a draft's own run counts cannot be forged: a finding that carries none of the merge's counts is untouched", () => {
-    const unstamped = JSON.stringify({ verdict: "BLOCK", findings: [newBlocker], review_summary: "1 finding" });
-    expect(applyOneRunRule(unstamped, 2, gate())).toBe(unstamped);
-  });
-
-  test("a partial round carries no run total, so a blocker in it is never read as 'one of three' and keeps blocking", () => {
-    const partial = mergeDrafts([{ path: "d1", text: draft([newBlocker]) }, { path: "d2", text: draft([]) }, { path: "d3", text: null }]);
-    expect(partial.payload).not.toBeNull();
-    expect(read(JSON.stringify(partial.payload), 2).outcome).toBe("BLOCKED");
-  });
-
-  test("round 2: a blocker only one run raised does not stand in the merge's verdict, so a failed run is not passed over for it", () => {
-    const runs = [
-      { outcome: "success", execution: "/x/e1.json" },
-      { outcome: "success", execution: "/x/e2.json" },
-      { outcome: "failure", execution: "" },
-    ];
-    const drafts = [{ path: "d1", text: draft([newBlocker]) }, { path: "d2", text: draft([]) }, { path: "d3", text: draft([]) }];
-    expect(roundRepresentative(mergeDrafts(drafts, { round: 2 }), runs).run).toBe(2);
-    expect(roundRepresentative(mergeDrafts(drafts, { round: 1 }), runs).run).toBe(0);
-    // a blocker two runs raised still stands, in round 2
-    const two = [{ path: "d1", text: draft([newBlocker]) }, { path: "d2", text: draft([newBlocker]) }, { path: "d3", text: draft([]) }];
-    expect(mergeDrafts(two, { round: 2 }).blocks).toBe(true);
-  });
-
-  test("a finding posted as advisory in an earlier round is an earlier thread: raised by one run again, it blocks (a thread is a thread)", () => {
-    const earlier = { ...newBlocker, severity: "medium" };
-    const key = carryKey(earlier, LINE);
-    const g = aiReviewSuppressionGate({ threads: JSON.stringify([{ isResolved: false, body: threadBody(earlier, key) }]), lineTextFor: () => LINE });
-    expect(readAiReviewFindings(round([[newBlocker], [], []]), scope, g, null, undefined, 3).outcome).toBe("BLOCKED");
-  });
-
-  test("the round comes from the round file beside the payload", () => {
-    const dir = mkdtempSync(join(tmpdir(), "rg-round-"));
-    try {
-      const path = join(dir, "findings.json");
-      writeFileSync(path, round([[newBlocker], [], []]));
-      expect(readReviewRound(path)).toBeNull();
-      expect(readAiReviewFindingsFile(path, scope, gate()).outcome).toBe("BLOCKED");
-      writeFileSync(join(dir, "ai-review-round.txt"), "review_round=2\nround_budget=3\nround_budget_spent=0\n");
-      expect(readReviewRound(path)).toBe(2);
-      expect(readAiReviewFindingsFile(path, scope, gate()).outcome).toBe("CLEAN");
-      writeFileSync(join(dir, "ai-review-round.txt"), "review_round=1\n");
-      expect(readAiReviewFindingsFile(path, scope, gate()).outcome).toBe("BLOCKED");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });
 

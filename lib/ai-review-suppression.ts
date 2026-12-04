@@ -211,7 +211,7 @@ function uniqueAnchor(
  * nothing".
  */
 export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSuppressionGate {
-  const gate: AiReviewSuppressionGate = (candidates: readonly unknown[]) => {
+  return (candidates: readonly unknown[]) => {
     const prior = priorKeysFrom(inputs.threads);
     if (prior.status === "UNMEASURED") {
       return { repeat: candidates.map(() => null), unmeasured: prior.reason };
@@ -322,44 +322,6 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
         : null;
     return { repeat, unmeasured };
   };
-  // #3707: which BLOCKING candidates an earlier round's threads already hold.
-  // Not a suppression: a match is what keeps a one-run blocker blocking (CRC-N4).
-  // Everything this cannot establish answers "matched", the direction that
-  // keeps a blocker blocking: an unreadable thread list, a finding it cannot
-  // key, and a round whose cited lines could not be read (#2257).
-  gate.priorMatches = (candidates: readonly unknown[]) => {
-    const prior = priorKeysFrom(inputs.threads);
-    if (prior.status === "UNMEASURED") return { matched: candidates.map(() => true), unmeasured: prior.reason };
-    const priorSet = new Set<string>(prior.keys);
-    const anchors = new Set<string>();
-    for (const k of prior.keys) {
-      const a = anchorOnlyKey(k);
-      if (a !== null) anchors.add(a);
-    }
-    let located = 0;
-    let readable = 0;
-    const matched = candidates.map(c => {
-      const cited = c as ReviewFinding;
-      const lineText = inputs.lineTextFor(cited);
-      if (typeof cited?.file === "string" && Number.isInteger(cited?.line) && (cited.line as number) >= 1) {
-        located++;
-        if (lineText !== undefined) readable++;
-      }
-      const key = carryKey(c, lineText);
-      if (key === null) return true;
-      if (priorSet.has(key)) return true;
-      const anchor = anchorOnlyKey(key);
-      return anchor !== null && anchors.has(anchor) && uniqueAnchor(inputs, cited, anchor);
-    });
-    if (located > 0 && readable === 0 && prior.keys.length > 0) {
-      return {
-        matched: candidates.map(() => true),
-        unmeasured: `no cited line could be read for any of this round's ${located} finding(s), so no key could match one an earlier round recorded from the line's text (#2257).`,
-      };
-    }
-    return { matched, unmeasured: null };
-  };
-  return gate;
 }
 
 /**

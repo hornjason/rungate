@@ -31,7 +31,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { dirname, join } from "node:path";
 import { type DraftInput, mergeDrafts, mergeReport, type RoundRun, roundRepresentative } from "../lib/ai-review-drafts";
-import { readAiReviewChangedFiles, readAiReviewLineCounts, readReviewRound } from "../lib/scaffold/ai-review-findings";
+import { readAiReviewChangedFiles, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_CHANGED_FILES_BASENAME, AI_REVIEW_LINE_COUNTS_BASENAME } from "../lib/scaffold/ai-review-step";
 
 /** The one non-zero exit: a call this script cannot read, or a payload it could not write. */
@@ -118,7 +118,6 @@ export function main(argv: readonly string[]): number {
   const merged = mergeDrafts(drafts.map(readDraft), {
     scope: readAiReviewChangedFiles(join(beside, AI_REVIEW_CHANGED_FILES_BASENAME)),
     lineCounts: readAiReviewLineCounts(join(beside, AI_REVIEW_LINE_COUNTS_BASENAME)),
-    round: readReviewRound(out),
   });
   for (const line of mergeReport(merged)) console.log(`ai-review-merge-drafts: ${line}`);
   if (merged.payload !== null) {

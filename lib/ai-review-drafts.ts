@@ -5,9 +5,9 @@
  * separate action invocation writing its own draft payload. The round's
  * findings are the union of the drafts with duplicates and near-duplicates
  * merged, and nothing is voted away HERE: the merge records how many runs
- * raised each finding (`runs_raised`, #3586), shown on its thread. What a
- * finding only one run raised does in round 2 is a successor's (CRC-B11, CRC-N4):
- * until it lands, such a finding blocks as it always has.
+ * raised each finding (`runs_raised`, #3586), shown on its thread. A finding
+ * only one run raised blocks as it would alone, in every round: what it does
+ * from round 2 is the successor's to decide, not this file's.
  *
  * ## Two rules, one function each
  *
@@ -80,7 +80,6 @@ import {
   blocksAfterDemotion,
   findingLineCitable,
   lineCountsNotSupplied,
-  raisedByOneRun,
   scopeNotSupplied,
   type AiReviewLineCountReading,
   type AiReviewScopeReading,
@@ -133,13 +132,6 @@ export interface MergedDrafts {
 export interface MergeContext {
   scope?: AiReviewScopeReading;
   lineCounts?: AiReviewLineCountReading;
-  /**
-   * The review round, from the round file. From round 2 a blocker only one run
-   * raised may be posted as advisory by the adjudicator (`applyOneRunRule`), which
-   * alone knows the earlier threads; so `blocks` does not count one, and a run
-   * whose step failed is never passed over for it (`roundRepresentative`).
-   */
-  round?: number | null;
 }
 
 /**
@@ -308,7 +300,7 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
   }
 
   // A partial round establishes a block or nothing.
-  const blocks = findingsBlock(kept, scope, lineCounts, context.round ?? null);
+  const blocks = findingsBlock(kept, scope, lineCounts);
   if (objs.length < inputs.length && !blocks) {
     return {
       payload: null,
@@ -363,13 +355,9 @@ export function findingsBlock(
   findings: readonly unknown[],
   scope: AiReviewScopeReading = scopeNotSupplied(),
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
-  round: number | null = null,
 ): boolean {
   return findings.some(
-    f =>
-      blocksAfterDemotion(f, scope, lineCounts) === true &&
-      // #3707: from round 2 a one-run blocker may read advisory downstream, so it does not establish a block here.
-      !(round !== null && round >= 2 && raisedByOneRun(f as Record<string, unknown>) !== null),
+    f => blocksAfterDemotion(f, scope, lineCounts) === true,
   );
 }
 
