@@ -731,7 +731,12 @@ const UNCLAIMED_RATCHET = 150;
 // intake workflow's weekly read, a reading of what the emitted YAML grants each
 // job and what its scripts do over injected answers; no registered pattern
 // expresses it; test/intake-workflow.test.ts names it (2026-12-03).
-const CLAIMED_UNBINDABLE = 255;
+// 256: CRC-A4 (#3705) ticked by `sync-sc-status --only CRC-A4` — the reviewer's
+// behaviour on a convention break and on a stale convention line, read from
+// banked live readings of the two subjects; no registered pattern expresses it;
+// the thirteenth-readings describe in test/review-negative-control.test.ts
+// names it (2026-12-04).
+const CLAIMED_UNBINDABLE = 256;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
