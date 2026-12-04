@@ -12,7 +12,6 @@
  *      worker thread, not a timer on the main thread: the cleanup steps call `git` and `gh`
  *      synchronously, and a timer on a blocked thread never fires.
  */
-import { appendFileSync } from "fs";
 import { Worker } from "worker_threads";
 
 export const SKIP_ENV = "RUNGATE_SKIP_SESSION_CLEANUP";
@@ -35,21 +34,21 @@ const WATCHDOG_SOURCE = `
 const { workerData } = require("worker_threads");
 const { appendFileSync } = require("fs");
 setTimeout(() => {
-  try { appendFileSync(workerData.logPath, workerData.stamp + " SESSION cleanup stopped: still running after " + workerData.ms + " ms, the hook's own bound (" + workerData.boundEnv + "); the rest of this run did not happen\\n"); } catch {}
+  try { appendFileSync(workerData.logPath, new Date().toISOString() + " SESSION cleanup stopped: still running after " + workerData.ms + " ms, the hook's own bound (" + workerData.boundEnv + "); the rest of this run did not happen\\n"); } catch {}
   process.kill(workerData.pid, "SIGKILL");
 }, workerData.ms);
 `;
 
 /** Start the watchdog. It does not keep the process alive: a hook that finishes exits normally. */
-export function armWatchdog(logPath: string, ms: number, stamp: string): Worker | null {
+export function armWatchdog(logPath: string, ms: number, log: (msg: string) => void): Worker | null {
   try {
     const url = URL.createObjectURL(new Blob([WATCHDOG_SOURCE], { type: "text/javascript" }));
-    const w = new Worker(url, { workerData: { logPath, ms, stamp, pid: process.pid, boundEnv: BOUND_ENV } });
+    const w = new Worker(url, { workerData: { logPath, ms, pid: process.pid, boundEnv: BOUND_ENV } });
     w.unref();
     return w;
   } catch (e) {
     // Unarmed is not silent: the run goes on, and the log says it has no bound.
-    try { appendFileSync(logPath, `${stamp} SESSION cleanup UNBOUNDED: watchdog did not start: ${e}\n`); } catch {}
+    log(`SESSION cleanup UNBOUNDED: watchdog did not start: ${e}`);
     return null;
   }
 }

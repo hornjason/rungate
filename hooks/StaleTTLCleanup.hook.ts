@@ -6,7 +6,6 @@
  * SC-371 (HOOK-ARCHITECTURE-SPEC): No hook exceeds 150 lines
  *
  * TRIGGER: SessionStart
- *
  * Enforces 4h TTL on ship artifacts, 7d hard TTL on active phases.
  * Thin trigger: delegates to lib/stale-cleanup.ts. Issue: #544
  */
@@ -29,12 +28,12 @@ function log(msg: string): void {
   try { appendFileSync(STALE_LOG, `${timestamp} ${msg}\n`); } catch {}
 }
 
-// #3658: a run past its own bound is stopped and says so, well before the 600 s timeout cancels it silently.
-armWatchdog(STALE_LOG, boundMs(), timestamp);
+// #3658: a run past its own bound is stopped and says so, well before the 600 s timeout cancels it silently;
+// and a fleet's sessions skip the per-session sweep, because its coordinators run it after each merge.
+armWatchdog(STALE_LOG, boundMs(), log);
 const result = cleanStaleFiles(PAI_WORK, FOUR_HOURS_MS, SEVEN_DAYS_MS); // core TTL cleanup
 let deletedCount = result.deleted;
 for (const msg of result.logs) log(msg);
-// #3658: a fleet's coordinators run the sweep after each merge, so its sessions skip the per-session run.
 if (skipSessionCleanup()) {
   log(`SESSION cleanup skipped: ${SKIP_ENV} is set — no worktree sweep, scratch cleanup, branch pruning or stranded-branch rescue this session`);
   console.log(deletedCount > 0 ? `Stale TTL cleanup: ${deletedCount} removed` : 'Stale TTL cleanup: no stale files found');
