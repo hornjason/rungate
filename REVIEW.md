@@ -93,6 +93,9 @@ of date, quote the line and name the file it is in, name the changed line that
 falsifies it, and say what it should read now. The finding is not that the
 code breaks a convention. Report it `high` when a reader who trusts the line
 would act wrongly on it; otherwise `medium`.
+Anchor the finding on the changed line that falsifies it, not on the unchanged
+line, because a finding on a file the diff does not change cannot block; put
+the quoted line and its file in the text.
 
 A **prescriptive** line is never out of date in this sense: a "never", "must"
 or "do not" does not become stale because code now does the forbidden thing.
@@ -100,12 +103,16 @@ A line that is both, or that records where code must live or how a gate, a
 workflow, security or CI behaves, is prescriptive however it is worded, as
 above. Hold the code to it, as the convention row says.
 
-So is a line that states a decision about the repository (its language,
-framework, layout or architecture) however plainly it reads as a fact: code
-that departs from it is the code breaking the line, and the finding is on the
-code, as the convention row says. If the change also alters a default or value
-that other code or consumers depend on, report that change itself as well as
-the line; "the line is out of date" is never the only finding then.
+A line that states a decision about the repository (its language, framework,
+layout or architecture) is neither stale nor held as a rule: the line and the
+change disagree and nobody has said which is meant. Raise one `medium` finding
+on the changed code line, quote the line and its file, and say the author must
+state which is meant. Do not call the line out of date, and do not call the
+code a violation. If the diff rewrites that line, the rewrite section above
+decides. A behaviour of anything other than a gate, a workflow, security or CI
+is descriptive, so the sort at the top of this file keeps its meaning. If the
+change also alters a default or value that other code or consumers depend on,
+report that change itself as well as the line.
 
 ## On a bug fix, say what the cause was
 

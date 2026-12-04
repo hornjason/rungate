@@ -74,8 +74,10 @@ describe("#3647: a descriptive CLAUDE.md line the diff leaves false is the stale
 });
 
 describe("stale descriptive line: a repo decision stated as a fact (#3647)", () => {
-  test("a line stating a repo decision is prescriptive, and a consumer-facing change is reported itself", () => {
-    expect(section).toMatch(/states a decision about the repository \(its language, framework, layout or architecture\)/);
+  test("a repo decision line is neither stale nor a rule, and the finding is anchored on the changed line", () => {
+    expect(section).toMatch(/states a decision about the repository \(its language, framework, layout or architecture\) is neither stale nor held as a rule/);
+    expect(section).toMatch(/Anchor the finding on the changed line that falsifies it, not on the unchanged line/);
     expect(section).toMatch(/report that change itself as well as the line/);
+    expect(section).toMatch(/A behaviour of anything other than a gate, a workflow, security or CI is descriptive/);
   });
 });
