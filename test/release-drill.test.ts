@@ -130,6 +130,16 @@ describe("release.yml wires the drill in the only safe order", () => {
     expect(stepText("Drill — make the published tarball differ from the record")).toContain("if: ${{ steps.drill.outputs.drill == 'true' }}");
   });
 
+  test("release.yml still parses as YAML, and the parsed release job carries the drill steps with their run text", () => {
+    // A plain-scalar `run:` holding `: ` is a YAML error that string searches and
+    // shell extraction both read straight past; GitHub refuses the whole file.
+    const doc = Bun.YAML.parse(YML) as { jobs: Record<string, { steps?: { name?: string; run?: string }[] }> };
+    const steps = Object.values(doc.jobs).flatMap((j) => j.steps ?? []);
+    const alter = steps.find((s) => s.name === "Drill — make the published tarball differ from the record");
+    expect(alter?.run).toContain(">> README.md");
+    expect(steps.find((s) => s.name === "Publish")?.run).toContain("--tag drill");
+  });
+
   // The drill step, run for real in a scratch tree: the script, a package.json, and a marker or none.
   function decide(marker: string | null, version: string) {
     const dir = mkdtempSync(join(tmpdir(), "release-drill-step-"));

@@ -299,7 +299,8 @@ jobs:
       # packs it) makes the published bytes differ from what was recorded.
       - name: Drill — make the published tarball differ from the record
         if: ${{ steps.drill.outputs.drill == 'true' }}
-        run: printf '\n<!-- release drill %s: this tarball deliberately differs from its record -->\n' "$GITHUB_RUN_ID" >> README.md
+        run: |
+          printf '\n<!-- release drill %s: this tarball deliberately differs from its record -->\n' "$GITHUB_RUN_ID" >> README.md
 
       - name: Publish
         id: publish
