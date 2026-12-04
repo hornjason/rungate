@@ -1,0 +1,77 @@
+# Not managed by rungate — caller-owned, like board-conformance.yml.
+#
+# THE LIVE-BOARD READINGS, TAKEN ON MAIN INSTEAD OF ON EVERY PULL REQUEST
+# (ADR-042 Decisions 2, 3 and 5, #3511).
+#
+# The plan's done items whose command reads the live GitHub Project board
+# (B1-B4, B6, E1-E4, F1, F2 on 2026-12-04) are run here as ONE reading by
+# `scripts/board-live-readings.ts`, taking each command from
+# `project-state.json` so the plan stays the one place a done-condition lives.
+# It is a NEW workflow rather than an extension of board-conformance.yml: that
+# file runs `scripts/board-conformance.ts` with no arguments, which is not
+# those 11 commands, and its comments pin its reasons (no schedule, #1744).
+# Decision 5 reverses the no-schedule choice for THIS reading only.
+#
+# ## IT REPORTS. IT GATES NOTHING.
+#
+# No `pull_request` or `merge_group` trigger: no status reaches a pull request
+# and nobody can make this a required check. What it must never be is GREEN
+# while a reading is short or unmeasured: the script's exit is the job's, with
+# no `continue-on-error`, no `|| true` and no `if:` (a skipped step reports
+# SKIPPED, which reads as satisfied; `.claude/rules/config-access.md`).
+#
+# It writes ONE open issue (found by fixed title and label), edited in place,
+# so it adds nothing to the backlog (AGENTS.md rule 7).
+#
+# ## THE CREDENTIAL IS NOT THE BUILT-IN TOKEN
+#
+# Board readings take `RUNGATE_BOARD_TOKEN` (the project PAT) with NO
+# fallback (GH_TOKEN is not set: the script hands the built-in token to its own
+# `gh` tracker calls only, never to a reading's command): a token that cannot see a user-level board reads an empty board,
+# which is the silent pass this workflow exists to refuse. The built-in token
+# answers the repository readings and writes the issue.
+name: Board live readings — one reading of every live-board item
+
+on:
+  push:
+    branches: [main]
+  # Every 30 minutes (ADR-042 Decision 5): a board can go short with no commit
+  # (#3426, a successor race), and a push-only reading would not notice until
+  # the next merge. Cost per run is unmeasured; the first runs say.
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+# Not cancelled mid-run: the script writes the issue at the end, so a cancelled
+# run records nothing. A newer pending run replaces an older pending one.
+concurrency:
+  group: board-live-readings
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write # the one reading issue
+
+jobs:
+  board-live-readings:
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        with:
+          # `lib/spec-source.ts` reads specs from `origin/main`.
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.0.2
+        with:
+          bun-version-file: ".bun-version"
+      # This job carries a PAT: no postinstall script of a dependency runs as it.
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Take the live-board readings and record them
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${RUNGATE_BOARD_TOKEN:-}" ]; then
+            echo "::warning title=Board live readings UNMEASURED::The repository secret RUNGATE_PROJECT_TOKEN resolved to nothing, so this job holds no credential that can read a ProjectV2 board. There is no fallback to the built-in token; the readings below will refuse by name."
+          fi
+          bun scripts/board-live-readings.ts
