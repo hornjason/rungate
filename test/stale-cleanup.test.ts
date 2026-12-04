@@ -84,9 +84,58 @@ describe('archiveAndPurge', () => {
     expect(existsSync(join(testDir, '.archive', slug))).toBe(false);
   });
 
-  test('archives an orphaned directory once it is past the archive TTL', () => {
+  // #3733. The orphan branch moved any directory with no workflow-state.json
+  // once it was 4h old, whatever its name. `~/.rungate/launch` (the empty cwd
+  // every fleet session starts from), `etag-cache` and `sweep-cache` were all
+  // archived that way: they are other tools' directories, not runs.
+  test('does NOT archive a non-run directory (empty, 5h old): `launch` stays and is counted skipped', () => {
+    const dir = join(testDir, 'launch');
+    mkdirSync(dir, { recursive: true });
+    const fiveHoursAgo = new Date(Date.now() - 5 * 60 * 60 * 1000);
+    utimesSync(dir, fiveHoursAgo, fiveHoursAgo);
+
+    const result = archiveAndPurge(testDir, 4 * 60 * 60 * 1000, 30 * 24 * 60 * 60 * 1000, OFF_RUNNER);
+
+    expect(result.archived, 'a directory the harness did not create was archived').toBe(0);
+    expect(result.skipped).toBe(1);
+    expect(existsSync(dir)).toBe(true);
+    expect(existsSync(join(testDir, '.archive', 'launch'))).toBe(false);
+  });
+
+  test('does NOT archive a non-run directory that holds files, 5h old', () => {
+    const dir = join(testDir, 'etag-cache');
+    mkdirSync(dir, { recursive: true });
+    const f = join(dir, 'a.json');
+    writeFileSync(f, '{}');
+    const fiveHoursAgo = new Date(Date.now() - 5 * 60 * 60 * 1000);
+    utimesSync(f, fiveHoursAgo, fiveHoursAgo);
+    utimesSync(dir, fiveHoursAgo, fiveHoursAgo);
+
+    const result = archiveAndPurge(testDir, 4 * 60 * 60 * 1000, 30 * 24 * 60 * 60 * 1000, OFF_RUNNER);
+
+    expect(result.archived).toBe(0);
+    expect(existsSync(f)).toBe(true);
+  });
+
+  test('the empty-directory pass touches only .archive/, never a top-level empty directory', () => {
+    // An empty non-run directory at top level and an empty one inside
+    // .archive/: only the second is removed.
+    const top = join(testDir, 'mast-jobs');
+    mkdirSync(top, { recursive: true });
+    const inArchive = join(testDir, '.archive', '20261101-010101_gone');
+    mkdirSync(inArchive, { recursive: true });
+    const old = new Date(Date.now() - 5 * 60 * 60 * 1000);
+    utimesSync(top, old, old);
+
+    archiveAndPurge(testDir, 4 * 60 * 60 * 1000, 30 * 24 * 60 * 60 * 1000, OFF_RUNNER);
+
+    expect(existsSync(top)).toBe(true);
+    expect(existsSync(inArchive)).toBe(false);
+  });
+
+  test('archives an orphaned run-shaped directory once it is past the archive TTL', () => {
     // The other half: the branch still has a job. Only "on sight" goes away.
-    const slug = 'orphaned-dir';
+    const slug = '20261204-090000_orphaned-dir';
     const fourHoursMs = 4 * 60 * 60 * 1000;
     const dir = join(testDir, slug);
     mkdirSync(dir, { recursive: true });
