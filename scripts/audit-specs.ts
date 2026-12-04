@@ -15,6 +15,7 @@ import {
   parseFrontmatter,
   matchPattern,
   isBehavioralSC,
+  hasBracketedSpan,
   type ExtractedSC,
 } from "../lib/conformity";
 import { parseScDeclarations } from "../lib/sc-ids";
@@ -405,15 +406,34 @@ function findClosestPattern(statement: string): ClosestPattern | null {
  * `findClosestPattern`'s old last resort, removed by #2040, turned a whole
  * criterion into `foo.ts exists`.
  */
-function leadingFileToken(statement: string): string | null {
-  const m = /^(\S*[./]\S*)\s/.exec(statement);
-  return m ? m[1]! : null;
+export function leadingFileToken(statement: string): string | null {
+  // The leading run of non-space characters, when something follows it and it
+  // holds a `.` or `/`. Cut by index: `^(\S*[./]\S*)\s` lets `.` match both the
+  // required character and `\S*` (CodeQL js/polynomial-redos, #3643).
+  const end = statement.search(/\s/);
+  if (end <= 0) return null;
+  const token = statement.slice(0, end);
+  return /[./]/.test(token) ? token : null;
 }
 
 /** The prose after the em dash — the part that says why the criterion exists. */
-function rationaleOf(statement: string): string | null {
-  const m = /\s+—\s+(.+)$/.exec(statement);
-  return m ? m[1]!.trim() : null;
+export function rationaleOf(statement: string): string | null {
+  // The first em dash with whitespace either side and, after it, text that
+  // runs to the end without a line break. By index: `/\s+—\s+(.+)$/` retries
+  // its leading `\s+` from every whitespace character (js/polynomial-redos, #3643).
+  const lastBreak = Math.max(
+    statement.lastIndexOf("\n"),
+    statement.lastIndexOf("\r"),
+    statement.lastIndexOf("\u2028"),
+    statement.lastIndexOf("\u2029"),
+  );
+  for (let at = statement.indexOf("—"); at !== -1; at = statement.indexOf("—", at + 1)) {
+    if (at === 0 || !/\s/.test(statement[at - 1]!) || !/\s/.test(statement[at + 1] ?? "")) continue;
+    let from = at + 1;
+    while (from < statement.length && /\s/.test(statement[from]!)) from++;
+    if (from < statement.length && lastBreak < from) return statement.slice(from).trim();
+  }
+  return null;
 }
 
 /**
@@ -433,7 +453,7 @@ function rationaleOf(statement: string): string | null {
  * to delete what the author wrote.
  */
 export function alreadyStructured(statement: string): boolean {
-  return leadingFileToken(statement) !== null && /\[[^\]]+\]/.test(statement);
+  return leadingFileToken(statement) !== null && hasBracketedSpan(statement);
 }
 
 export type RewriteDecision =

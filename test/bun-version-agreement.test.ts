@@ -197,6 +197,7 @@ describe("AC-2: no workflow under .github/workflows resolves Bun from a moving t
       "board-conformance.yml",
       "board-flow.yml",
       "board-intake.yml",
+      "board-live-readings.yml",
       "board-ready.yml",
       "board-sweep.yml",
       "board-walkthrough.yml",

@@ -56,8 +56,10 @@ export function extractCommentBody(
     }
   }
 
-  const quoted = command.match(/(?:--body|-b)\s+["']([^"']*(?:(?:\\.)[^"']*)*)['"]/);
-  return quoted ? quoted[1] : '';
+  // Each quote kind ends at its own kind, so an apostrophe inside a
+  // double-quoted body stays in the body. Linear: the alternatives are disjoint.
+  const quoted = command.match(/(?:--body|-b)\s+(?:"((?:[^"\\]|\\[\s\S])*)"|'([^']*)')/);
+  return quoted ? (quoted[1] ?? quoted[2] ?? '') : '';
 }
 
 function defaultReadFile(path: string): string {
