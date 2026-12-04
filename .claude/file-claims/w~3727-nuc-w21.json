@@ -1,18 +1,17 @@
 {
   "claims": [
     {
-      "owner": "w/3707-nuc-w19",
+      "owner": "w/3727-nuc-w21",
       "paths": [
         "lib/ai-review-drafts.ts",
-        "lib/scaffold/ai-review-findings.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "test/ai-review-drafts-merge.test.ts",
-        "test/ai-review-threads.test.ts",
         "lib/ai-review-suppression.ts",
+        "lib/scaffold/ai-review-findings.ts",
         "scripts/ai-review-merge-drafts.ts",
+        "test/ai-review-drafts-merge.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
         "docs/adr/ADR-025-where-the-ai-review-runs-and-who-pays.md"
       ],
-      "issue": 3707
+      "issue": 3727
     }
   ]
 }
