@@ -54,12 +54,14 @@
       "issue": 3368
     },
     {
-      "owner": "w/3603-rg-w292",
+      "owner": "w/3598-rg-w287",
       "paths": [
-        "REVIEW.md",
-        "test/review-md-restored-rewrite.test.ts"
+        "scripts/hand-edits.ts",
+        "test/hand-edits-script.test.ts",
+        ".github/workflows/board-conformance.yml",
+        "test/board-conformance-job.test.ts"
       ],
-      "issue": 3603
+      "issue": 3598
     }
   ]
 }
