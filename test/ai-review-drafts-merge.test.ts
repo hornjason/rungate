@@ -793,6 +793,15 @@ describe("#3707: the blocking verdict is read once, after the Pre-existing and p
     }
   });
 
+  test("two advisory copies on equal severity, one past the end: the citable line is kept whatever the order", () => {
+    const lowValid = finding("lib/a.ts", SUMMARY, "medium", 100);
+    const lowPast = finding("lib/a.ts", SUMMARY, "medium", 101);
+    for (const order of [[lowPast, lowValid], [lowValid, lowPast]]) {
+      const m = mergeDrafts([{ path: "d1", text: draft([order[0]]) }, { path: "d2", text: draft([order[1]]) }, { path: "d3", text: draft([]) }], { scope, lineCounts: counts });
+      expect((m.payload!.findings as { line: number }[]).map(f => f.line)).toEqual([100]);
+    }
+  });
+
   test("a past-end blocker and an off-diff blocker read the same in the partial rule, roundRepresentative and the keep choice", () => {
     const runs = [
       { outcome: "success", execution: "/x/e1.json" },
