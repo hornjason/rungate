@@ -1083,6 +1083,13 @@ describe("#3673: a read the runtime refused is counted as a refusal, not as a re
     expect(r.denied).toBe(0);
   });
 
+  test("ND-5b: a run with no transcript has no refusal count — null, not a measured zero (#3685)", () => {
+    const r = scopeReadsReading({ executionFileRaw: null, ...SCOPE });
+    expect(r.outcome).toBe("UNMEASURED");
+    expect(r.denied).toBeNull();
+    expect(scopeReadsReport(r)).toContain("refused: UNMEASURED");
+  });
+
   test("ND-5: a round whose in-scope reads were all refused is UNMEASURED, not CONFINED", () => {
     const calls = [{ name: "Read", input: { file_path: `${ROOT}/lib/a.ts` } }, OTHER];
     const r = scopeReadsReading({ executionFileRaw: sessionWithDenials(calls, [0, 1]), ...SCOPE });
