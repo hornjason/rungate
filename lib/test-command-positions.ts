@@ -213,7 +213,7 @@ const SHARD_SELECTOR = /\s+--shard=.+?\/\d+\s*$/;
  * path is the thing that makes a producer and a reader disagree.
  */
 export function ciJunitOutfile(leg: string): string {
-  return `\${{ runner.temp }}/rungate-junit${leg}.xml`;
+  return "${{ runner.temp }}/rungate-junit" + leg + ".xml";
 }
 
 /** The leg suffix for a matrix job, and the one for a job with no matrix. */
