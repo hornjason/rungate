@@ -244,7 +244,9 @@ export async function moveToColumn(input: MoveInput, deps: MoveDeps): Promise<Mo
       // search index that can disagree with the item data.
       // Paged by cursor until the item is found or the pages end (#3684). A page
       // that says there is more but names no new cursor (none, or the one it was
-      // just read with) cannot be continued: that is a broken reply, INDEX_TRUNCATED.
+      // just read with) cannot be continued: that is a broken reply, INDEX_TRUNCATED,
+      // an error and exit 1. There is no page bound and no consumer switch: the
+      // loop ends at the item or the last page, and an API error fails the step.
       let indexed = false;
       let after: string | undefined;
       for (let pageNo = 1; ; pageNo++) {
