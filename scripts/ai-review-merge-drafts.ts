@@ -29,7 +29,10 @@
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { dirname, join } from "node:path";
 import { type DraftInput, mergeDrafts, mergeReport, type RoundRun, roundRepresentative } from "../lib/ai-review-drafts";
+import { readAiReviewChangedFiles, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_CHANGED_FILES_BASENAME, AI_REVIEW_LINE_COUNTS_BASENAME } from "../lib/scaffold/ai-review-step";
 
 /** The one non-zero exit: a call this script cannot read, or a payload it could not write. */
 export const MERGE_DRAFTS_REFUSED_EXIT = 2;
@@ -108,7 +111,14 @@ export function main(argv: readonly string[]): number {
     return MERGE_DRAFTS_REFUSED_EXIT;
   }
   const { out, drafts, report } = call;
-  const merged = mergeDrafts(drafts.map(readDraft));
+  // #3707: the verdict is read as the adjudicator will read it, after the
+  // Pre-existing and past-end demotions. Their inputs sit beside the payload, written
+  // by earlier steps; a file that is not there is read as unmeasured, which demotes nothing.
+  const beside = dirname(out);
+  const merged = mergeDrafts(drafts.map(readDraft), {
+    scope: readAiReviewChangedFiles(join(beside, AI_REVIEW_CHANGED_FILES_BASENAME)),
+    lineCounts: readAiReviewLineCounts(join(beside, AI_REVIEW_LINE_COUNTS_BASENAME)),
+  });
   for (const line of mergeReport(merged)) console.log(`ai-review-merge-drafts: ${line}`);
   if (merged.payload !== null) {
     try {

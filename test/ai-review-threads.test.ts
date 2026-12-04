@@ -34,7 +34,7 @@ import {
   unreasonedResolutions,
 } from "../lib/ai-review-threads";
 import type { AiReviewFindingsReading, AiReviewThreadRequest } from "../lib/scaffold/ai-review-findings";
-import { readAiReviewFindings, threadBody } from "../lib/scaffold/ai-review-findings";
+import { readAiReviewFindings, reviewThreadRequests, threadBody } from "../lib/scaffold/ai-review-findings";
 import { mergeDrafts } from "../lib/ai-review-drafts";
 import { REPLY_CONVENTION, replyDisposition } from "../lib/finding-reply-disposition";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
@@ -1210,11 +1210,18 @@ describe("#2838: findings that share a file and line post as one thread", () => 
     summary,
     failure_scenario: `given ${summary.toLowerCase()}, the job fails`,
   });
-  /** The consumer's round: one defect, three runs, three wordings. */
+  /**
+   * Three findings at one line that share no words. The consumer's round of
+   * #2838 was one defect worded three ways ("The gate names the wrong secret",
+   * "This step reads a secret the gate never sets", "Wrong secret name: the
+   * token read here is not the one configured"); since #3586 the merge joins
+   * those into one finding (`nearDuplicate`), so what is posted together here is
+   * what the merge keeps apart: findings that may be different defects.
+   */
   const reworded = [
     at(FILE, 75, "The gate names the wrong secret"),
-    at(FILE, 75, "This step reads a secret the gate never sets"),
-    at(FILE, 75, "Wrong secret name: the token read here is not the one configured"),
+    at(FILE, 75, "Retry loop never backs off after a 429 response"),
+    at(FILE, 75, "Missing permissions block grants write-all to the checkout"),
   ];
   const keyOf = (f: Record<string, unknown>) => `${f.file}\u0000${f.line}\u0000${f.summary}`;
 
@@ -1236,12 +1243,13 @@ describe("#2838: findings that share a file and line post as one thread", () => 
   function expectUnion(r: Awaited<ReturnType<typeof round>>, findings: Record<string, unknown>[]) {
     expect(r.merged.kept).toBe(findings.length);
     expect(r.merged.duplicates).toBe(0);
-    expect(r.merged.payload!.findings).toEqual(findings);
+    // #3586: the merge adds the runs that raised each finding.
+    expect((r.merged.payload!.findings as Record<string, unknown>[]).map(({ runs_raised, runs_total, ...own }) => own)).toEqual(findings);
     expect(r.reading.outcome).toBe("BLOCKED");
     expect(r.reading.reported).toHaveLength(findings.length);
   }
 
-  test("three runs wording one defect at one line three ways post one thread holding all three", async () => {
+  test("three runs raising three findings at one line post one thread holding all three", async () => {
     const r = await round(reworded);
     expectUnion(r, reworded);
     expect(r.sent.map(s => [s.path, s.line])).toEqual([[FILE, 75]]);
@@ -1261,7 +1269,20 @@ describe("#2838: findings that share a file and line post as one thread", () => 
     expect(r.result.detail.at(-1)).toBe("posted 1 review comment, 3 findings posted together as 1 thread because they share a file and line");
   });
 
-  test("CONTROL: the same three wordings on three different lines post three threads", async () => {
+  test("the consumer's three wordings of one defect (#2838) stay three findings: a reworded finding is never merged", async () => {
+    const wordings = [
+      at(FILE, 75, "The gate names the wrong secret"),
+      at(FILE, 75, "This step reads a secret the gate never sets"),
+      at(FILE, 75, "Wrong secret name: the token read here is not the one configured"),
+    ];
+    const r = await round(wordings);
+    expect(r.merged.kept).toBe(3);
+    expect(r.merged.near).toBe(0);
+    expect(r.sent).toHaveLength(1);
+    expect(r.result).toMatchObject({ outcome: "POSTED", attempted: 1, posted: 1, together: 3 });
+  });
+
+  test("CONTROL: the same three findings on three different lines post three threads", async () => {
     const spread = reworded.map((f, i) => ({ ...f, line: 75 + i }));
     const r = await round(spread);
     expectUnion(r, spread);
@@ -1406,5 +1427,28 @@ describe("#3137: every finding thread ends by saying how to reply", () => {
     await postReviewThreads(reading(two), async req => (sent.push(req), { ok: true }));
     for (const s of sent) expect(s.body.length).toBeLessThanOrEqual(THREAD_BODY_BUDGET);
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe("#3586: a near-duplicate merge keeps one located thread per distinct line", () => {
+  const a = { severity: "high", file: "lib/a.ts", line: 100, summary: "The board lookup reads only the repo given, so a card from another repository takes the files of a same-numbered issue", failure_scenario: "x" };
+  const b = { ...a, line: 101, severity: "medium" };
+  const d = (fs: unknown[]) => JSON.stringify({ verdict: "BLOCK", findings: fs, review_summary: "r" });
+
+  test("the absorbed finding's line is posted as its own thread", () => {
+    const m = mergeDrafts([{ path: "d1", text: d([a]) }, { path: "d2", text: d([b]) }]);
+    expect(m.near).toBe(1);
+    const merged = m.payload!.findings as Record<string, unknown>[];
+    expect(merged.length).toBe(1);
+    const req = reviewThreadRequests(reading(merged));
+    expect(req.map(r => r.line)).toEqual([100, 101]);
+    expect(req[1].body).toContain(a.summary);
+    expect(req[1].body).not.toContain("Merged as the same defect");
+  });
+
+  test("an absorbed finding on the same line adds no second thread", () => {
+    const m = mergeDrafts([{ path: "d1", text: d([a]) }, { path: "d2", text: d([{ ...b, line: 100 }]) }]);
+    const req = reviewThreadRequests(reading(m.payload!.findings as unknown[]));
+    expect(req.map(r => r.line)).toEqual([100]);
   });
 });

@@ -3157,10 +3157,10 @@ Recorded because each one invalidates a naive reading of the criteria above.
       proved-by: test/ai-review-model-alias.test.ts "CRC-B10: the generated AI review defaults to Haiku 5.5"
       fingerprint: af4b2b34
       placement: Phase 2
-- [x] CRC-B11: Each AI review round is three separate reviewer invocations, and the round's findings are their union with duplicates removed; no finding is dropped for being raised by one run.
+- [x] CRC-B11: Each AI review round is three separate reviewer invocations, and the round's findings are their union with duplicates and near-duplicates merged; no finding is dropped for being raised by one run, and from round 2 a new blocking finding raised by only one run is reported as advisory.
       needs: test
       proved-by: test/ai-review-three-runs.test.ts "CRC-B11: three reviewer invocations, then one merge, in the generated job"
-      fingerprint: 29523c99
+      fingerprint: 9bb453a5
       placement: Phase 2
 - [x] CRC-B12: The generated AI review passes the job's own token to the review action, so a consumer runs it without installing the Claude GitHub App.
       needs: test
