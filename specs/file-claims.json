@@ -54,6 +54,15 @@
       "issue": 3368
     },
     {
+      "owner": "w/3642-rg-w316",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-confine.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 3642
+    },
+    {
       "owner": "w/3574-rg-w283",
       "paths": [
         "lib/scaffold/ai-review-answered-workflow.ts",
@@ -65,24 +74,6 @@
         "test/ai-review-answered.test.ts"
       ],
       "issue": 3574
-    },
-    {
-      "owner": "w/3511-rg-w315",
-      "paths": [
-        ".github/workflows/board-live-readings.yml",
-        "scripts/board-live-readings.ts",
-        "lib/board-live-readings.ts",
-        "test/board-live-readings.test.ts"
-      ],
-      "issue": 3511
-    },
-    {
-      "owner": "w/3657-rg-w319",
-      "paths": [
-        "test/verify-title-check.test.ts",
-        "lib/stage-ladder.ts"
-      ],
-      "issue": 3657
     }
   ]
 }
