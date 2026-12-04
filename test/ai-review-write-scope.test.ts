@@ -122,6 +122,8 @@ function runPrepare(
       HOME: home,
       RUNNER_TEMP: temp,
       GITHUB_OUTPUT: outputFile,
+      // The runner always sets it; the prepare step exports the ledger path to it (#3660).
+      GITHUB_ENV: join(home, "github-env"),
       ...extraEnv,
     },
   });

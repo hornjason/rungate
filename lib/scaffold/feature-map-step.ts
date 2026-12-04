@@ -14,8 +14,8 @@
  * `feature-manifest.json`, not when it edits the adapter script (`paths:` names
  * only the manifest), and a launch-loaded copy would cost
  * every agent bytes the instruction-surface budget does not have. The command
- * itself reaches every agent through `commands-routing.md`, which lists every
- * registered command.
+ * itself reaches every agent through AGENTS.md's Commands row, which names every
+ * registered command (`commands-routing.md` describes them, and loads on demand).
  *
  * `FEATURE_MAP_MANIFEST_PATH` repeats `FEATURE_MANIFEST_PATH` from
  * `lib/conformity.ts`, which this module cannot import without loading the

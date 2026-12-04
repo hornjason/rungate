@@ -21,12 +21,14 @@
  * suite went red naming it, green again on restore.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 import { BOARD_SNAPSHOT_DIR_ENV } from "../scripts/board-conformance";
+import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { generateProjectState } from "../lib/scaffold/steps";
+import { decideLiveBoard, isLiveBoardItem } from "../lib/live-board-items";
 import {
   COMMAND_NOT_FOUND,
   ITEM_SCOPES,
@@ -38,6 +40,11 @@ import {
   LIVE_BOARD_REREAD_WAIT_MS,
   readsLiveBoard,
   rereadShort,
+  liveBoardDecision,
+  readLiveBoardDiff,
+  type DiffReading,
+  type GitRun,
+  type LiveBoardDecision,
   claimedImprovements,
   ladderViolations,
   nextStage,
@@ -304,12 +311,20 @@ function retakeLiveItems(
  * planted board can drive it (#3246): a live-board item that reads short is
  * held back, re-read, and reported in `failed` only if it is still short.
  */
-function verifyDoneItems(stageList: readonly Stage[], exec: Exec, wait: (ms: number) => void) {
+function verifyDoneItems(
+  stageList: readonly Stage[],
+  exec: Exec,
+  wait: (ms: number) => void,
+  // #3664: the default runs them, so a caller that does not decide
+  // never skips. Only the live plan's case passes the diff's decision.
+  liveBoard: LiveBoardDecision = { run: true, why: "live-board done items: RUN — no decision was passed" },
+) {
   const checked: string[] = [];
   const failed: string[] = [];
   const deferred: string[] = [];
   const credentialed: string[] = [];
   const unmeasured: string[] = [];
+  const skippedLive: string[] = [];
   const liveShort: LiveShort[] = [];
 
   for (const stage of stageList) {
@@ -328,10 +343,17 @@ function verifyDoneItems(stageList: readonly Stage[], exec: Exec, wait: (ms: num
         credentialed.push(item.id);
         continue;
       }
+      // Decided by the diff, inside this run (ADR-042 Decision 4). Counted
+      // apart from `checked` and from `deferred`: it was not executed here, by
+      // a reading the output names, not by the item's declaration.
+      if (!liveBoard.run && isLiveBoardItem(item.id)) {
+        skippedLive.push(item.id);
+        continue;
+      }
       checked.push(item.id);
       // A live-board read gets the same budget a re-read has, so a hung API
       // call is killed (null, short, re-read) rather than blocking the case.
-      const r = readsLiveBoard(item.verify!) ? exec(item.verify!, REREAD_COMMAND_BUDGET_MS) : exec(item.verify!);
+      const r = isLiveBoardItem(item.id) ? exec(item.verify!, REREAD_COMMAND_BUDGET_MS) : exec(item.verify!);
       // 127 is "the tool is not here", which is not evidence the item
       // regressed. Counted apart so it can never read as a pass either.
       if (r.status === COMMAND_NOT_FOUND) {
@@ -342,7 +364,7 @@ function verifyDoneItems(stageList: readonly Stage[], exec: Exec, wait: (ms: num
         // #3246: a reading of the live board that is short may be the
         // tracker lagging its own automation. Held back and re-read below;
         // every other item's refusal is final on the first take.
-        if (readsLiveBoard(item.verify!)) liveShort.push(entry);
+        if (isLiveBoardItem(item.id)) liveShort.push(entry);
         else failed.push(entry.report);
       }
     }
@@ -361,8 +383,16 @@ function verifyDoneItems(stageList: readonly Stage[], exec: Exec, wait: (ms: num
         `each on a board produced afresh; the output above says whether the last take read a short board, was refused, or was killed — #3246)`,
     );
   }
-  return { checked, failed, deferred, credentialed, unmeasured };
+  return { checked, failed, deferred, credentialed, unmeasured, skippedLive };
 }
+
+/** The pull request's diff, read the way ADR-042 Decision 4 names: `git diff --name-only origin/main...HEAD`. */
+const gitInRoot: GitRun = (args) => {
+  // Without the ambient GIT_* overrides a hook sets: the diff must be this tree's, not another repository's.
+  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf-8", env: withoutAmbientGitOverrides(process.env) });
+  return { status: r.status, stdout: r.stdout ?? "" };
+};
+const diffReading = (): DiffReading => readLiveBoardDiff(gitInRoot);
 
 /**
  * One re-read's command budget. A live read took about 5s in 2026-11 (see
@@ -548,8 +578,9 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
   });
 
   // The wiring the live case uses, end to end through the real runner: a
-  // planted stage whose live-board verify command is a script. `: bin/rungate.ts
-  // board-conformance` is a no-op that makes the command read as a live board.
+  // planted stage whose live-board verify is a script carrying an id the set
+  // names (B1..B4): the id, not the command text, makes it a live-board item.
+  // The `: bin/rungate.ts board-conformance` prefix is only a label.
   const planted = (id: string, body: string): Stage[] => [
     ok({ items: [{ id, what: "a planted live reading", done: true, verify: `: bin/rungate.ts board-conformance; ${body}` }] }),
   ];
@@ -562,11 +593,10 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
       rmSync(scratch, { recursive: true, force: true });
     }
   };
-
   test("verifyDoneItems: short on the first take, met on the second, each take on a fresh board — not reported", () => {
     withScratch((scratch) => {
       const body = `echo "$${BOARD_SNAPSHOT_DIR_ENV}" >> ${scratch}/dirs; [ "$(wc -l < ${scratch}/dirs)" -ge 2 ]`;
-      const r = verifyDoneItems(planted("X1", body), run, noWait);
+      const r = verifyDoneItems(planted("B1", body), run, noWait);
       expect(r.failed, "a lag that cleared was reported red").toEqual([]);
       const dirs = readFileSync(join(scratch, "dirs"), "utf-8").trim().split("\n");
       expect(dirs.length, "the command should have been taken twice: once short, once met").toBe(2);
@@ -580,9 +610,9 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
       // Says which take it was, and never succeeds.
       const body = `echo take >> ${scratch}/n; echo "take $(wc -l < ${scratch}/n)"; exit 1`;
       const waits: number[] = [];
-      const r = verifyDoneItems(planted("X2", body), run, (ms) => void waits.push(ms));
+      const r = verifyDoneItems(planted("B2", body), run, (ms) => void waits.push(ms));
       expect(r.failed.length, "a genuinely short board passed because it was re-read").toBe(1);
-      expect(r.failed[0]).toContain("X2 exited 1");
+      expect(r.failed[0]).toContain("B2 exited 1");
       expect(r.failed[0], "the report must carry the last re-read's output, not the first take's").toMatch(new RegExp(`take\\s+${1 + LIVE_BOARD_REREADS}\\b`));
       expect(r.failed[0]).toContain("still short");
       expect(waits.length, "every round waits first").toBe(LIVE_BOARD_REREADS);
@@ -601,12 +631,47 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     });
   });
 
+  // ADR-042 Decision 1: each side of the split can fail. A planted plan holds one item the
+  // set names (B1, a script that leaves a marker) and one it does not (A9).
+  test("split: with the skip on, the named live item is not executed and every other done item still is; with it off, both run", () => {
+    withScratch((scratch) => {
+      const stagesFor = (): Stage[] => [
+        ok({
+          items: [
+            { id: "B1", what: "a planted live reading", done: true, verify: `: bin/rungate.ts board-conformance; echo x >> ${scratch}/live` },
+            { id: "A9", what: "a tree-only item", done: true, verify: `echo x >> ${scratch}/tree` },
+          ],
+        }),
+      ];
+      const lines = (f: string) => (existsSync(join(scratch, f)) ? readFileSync(join(scratch, f), "utf-8").trim().split("\n").length : 0);
+
+      const skipped = verifyDoneItems(stagesFor(), run, noWait, { run: false, why: "planted skip" });
+      expect(skipped.skippedLive, "the skip must name what it did not run").toEqual(["B1"]);
+      expect(lines("live"), "a live-board item executed under the skip").toBe(0);
+      expect(lines("tree"), "the skip also stopped a tree-only item").toBe(1);
+      expect(skipped.checked, "a skipped item is not counted as checked").toEqual(["A9"]);
+
+      const ran = verifyDoneItems(stagesFor(), run, noWait, { run: true, why: "planted run" });
+      expect(ran.skippedLive).toEqual([]);
+      expect(lines("live"), "without the skip the live item must execute").toBe(1);
+      expect(lines("tree")).toBe(2);
+      expect(ran.checked).toEqual(["B1", "A9"]);
+    });
+  });
+
+  test("split: a failing tree-only item is still refused under the skip — the skip hides no other refusal", () => {
+    const stagesFor = (): Stage[] => [
+      ok({ items: [{ id: "A9", what: "a tree-only item", done: true, verify: "exit 1" }] }),
+    ];
+    expect(verifyDoneItems(stagesFor(), run, noWait, { run: false, why: "planted skip" }).failed.length).toBe(1);
+  });
+
   test("verifyDoneItems: a missing tool on the first take is UNMEASURED, and a re-read that cannot run is UNMEASURED, not red", () => {
-    expect(verifyDoneItems(planted("X4", "exit 127"), run, noWait).unmeasured.length).toBe(1);
+    expect(verifyDoneItems(planted("B3", "exit 127"), run, noWait).unmeasured.length).toBe(1);
     // First take exits 1 (short); every re-read finds no tool (127).
     let takes = 0;
     const noTool: Exec = (cmd, t, d) => (takes++ === 0 ? run(cmd, t, d) : run("exit 127", t, d));
-    const r5 = verifyDoneItems(planted("X5", "exit 1"), noTool, noWait);
+    const r5 = verifyDoneItems(planted("B4", "exit 1"), noTool, noWait);
     expect(r5.failed, "a re-read that never read the board was reported as the board being short").toEqual([]);
     expect(r5.unmeasured.length, "a re-read that could not run vanished instead of reading UNMEASURED").toBe(1);
   });
@@ -696,7 +761,19 @@ describe("the live plan", () => {
     // the work regressing. A ladder item that is slow is not a ladder item
     // that failed, so the budget is stated rather than inherited — see
     // LIVE_VERIFY_BUDGET_MS for which items it covers and the measurement.
-    const { checked, failed, deferred, credentialed, unmeasured } = verifyDoneItems(stages, run, ms => Bun.sleepSync(ms));
+    // ADR-042 Decision 1 and Decision 4 (#3666, #3664): a push, a merge_group
+    // run and the release rehearsal skip the live-board items by event; a
+    // pull_request run is decided by the diff it carries. Either way the
+    // output says which, and why.
+    const liveBoard = decideLiveBoard(process.env, () => liveBoardDecision(diffReading()));
+    console.log(liveBoard.why);
+    const { checked, failed, deferred, credentialed, unmeasured, skippedLive } = verifyDoneItems(
+      stages,
+      run,
+      ms => Bun.sleepSync(ms),
+      liveBoard,
+    );
+    expect(skippedLive.length > 0, "the output said the live-board items ran, and some did not").toBe(!liveBoard.run);
 
     // A run that checked nothing is not a run that passed.
     expect(checked.length, "no repo-scoped done items were executed, so this case witnessed nothing").toBeGreaterThan(0);

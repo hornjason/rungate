@@ -13,7 +13,7 @@ import type { ProjectScan } from "./types";
 import { OWNED_FILES, ownedFilesTable } from "../scaffold/owned-files";
 import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/process-rules";
 import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
-import { commandRoutingTable } from "../cli-commands";
+import { COMMANDS_RULE_PATHS, commandNamesLine, commandRoutingTable } from "../cli-commands";
 import { isHarnessItself } from "../harness-identity";
 import { testRule } from "../test-command";
 import { typecheckDecision } from "../typescript-project";
@@ -306,7 +306,8 @@ ${testRuleLine}
 | Create spec | \`${cli("create-spec", ' "title"')}\` |
 | Create SC | \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
 | Re-scaffold | \`${cli("scaffold", " .")}\` |
-| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}${installSection}${consumerSection === "" ? "" : `\n${consumerSection}`}
+| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}
+| Every CLI command | ${commandNamesLine()} |${installSection}${consumerSection === "" ? "" : `\n${consumerSection}`}
 
 ## Workflow
 ${repoLine}${makeTargets}
@@ -465,15 +466,17 @@ ${createRows.join("\n")}
   // nothing signals that six more exist. Seven of the ten were named in no
   // file an agent loads at launch.
   //
-  // Un-scoped on purpose: a `paths:` key here would move the rule out of the
-  // launch surface, and the whole defect is a command nobody loads. It is the
-  // cheapest thing to reach for when the byte budget complains, so
-  // `test/commands-routed.test.ts` refuses it by name.
+  // Scoped (#3676), and the names stay at launch: a `paths:` key alone would
+  // move the rule out of the launch surface and leave a command nobody loads,
+  // so AGENTS.md's Commands section carries `commandNamesLine()` and
+  // `test/commands-routed.test.ts` reads the launch surface for every name.
   const cliPrefix = isHarnessItself(scan.root) ? "bun bin/rungate.ts" : "bunx rungate";
   rules.push({
     filename: "commands-routing.md",
     content: `---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
+paths:
+${COMMANDS_RULE_PATHS.map(p => `  - "${p}"`).join("\n")}
 ---
 
 ## Command Routing
