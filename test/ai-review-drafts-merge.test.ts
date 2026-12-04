@@ -781,6 +781,24 @@ describe("#3586: a new blocker needs two runs to agree, from round 2", () => {
     expect(r.outcome).toBe("BLOCKED");
   });
 
+  test("CRC-N4: a restated blocker keeps blocking when its line text changed or its anchor is not unique", () => {
+    // Earlier thread on lib/a.ts was keyed on text that is gone now, and the
+    // re-report is in new words: no key or anchor matches, only the file does.
+    const old = JSON.stringify([{ isResolved: true, body: threadBody(blocker, carryKey(blocker, "const v = parse(input);")) }]);
+    const restated = { ...blocker, summary: "Empty input skips the length check" };
+    const mk = (threads: string) => {
+      const merged = mergeDrafts([{ path: "d1", text: draft([restated]) }, { path: "d2", text: draft([]) }, { path: "d3", text: draft([]) }]);
+      const gate = aiReviewSuppressionGate({ threads, lineTextFor: () => "const v = parse(input.trim());", anchorOccurrences: () => 3 });
+      return readAiReviewFindings(JSON.stringify(merged.payload), undefined, gate);
+    };
+    expect(mk(old).outcome).toBe("BLOCKED");
+    // A new blocker in a file no earlier thread names is still demoted.
+    const fresh = finding("lib/new.ts", "Different file defect", "high", 9);
+    const merged = mergeDrafts([{ path: "d1", text: draft([fresh]) }, { path: "d2", text: draft([]) }, { path: "d3", text: draft([]) }]);
+    const gate = aiReviewSuppressionGate({ threads: old, lineTextFor: () => undefined });
+    expect(readAiReviewFindings(JSON.stringify(merged.payload), undefined, gate).outcome).toBe("CLEAN");
+  });
+
   test("an unreadable thread list keeps the blocker blocking and says so", () => {
     const r = adjudicate([[blocker], [], []], null);
     expect(r.outcome).toBe("BLOCKED");

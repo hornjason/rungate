@@ -352,10 +352,24 @@ export function carriedByEarlierThreads(inputs: SuppressionInputs, candidates: r
     const a = anchorOnlyKey(k);
     if (a !== null) anchors.add(a);
   }
+  // The files an earlier thread names. A demotion needs a candidate that is
+  // NEW, and "new" is only shown when no earlier thread is on its file: the
+  // line text may have changed in the fix, a repeated line is not a unique
+  // anchor, and the wording may differ, so any of those would otherwise read a
+  // restated blocker as new and demote it (#3586 round 1). Wrong toward
+  // blocking, which is the direction this reader is allowed to be wrong in.
+  const priorFiles = new Set<string>();
+  for (const k of prior.keys) {
+    const file = k.split("\u0000")[0];
+    if (file) priorFiles.add(file);
+  }
   const carried = candidates.map(c => {
     const key = carryKey(c, inputs.lineTextFor(c as ReviewFinding));
     if (key === null) return true;
-    return priorSet.has(key) || anchorCarried(inputs, anchors, c as ReviewFinding, anchorOnlyKey(key));
+    if (priorSet.has(key)) return true;
+    const a = anchorOnlyKey(key);
+    if (a !== null && anchors.has(a)) return true;
+    return priorFiles.has(key.split("\u0000")[0] as string);
   });
   return { status: "MEASURED", earlierRounds: prior.keys.length > 0, carried };
 }
