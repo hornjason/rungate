@@ -1618,7 +1618,7 @@ const REQUIRED_REHEARSAL_STEPS: RegExp[] = [
 ];
 
 /** The release.yml steps that exist only to publish; the rehearsal leaves them out. */
-const PUBLISH_ONLY_STEP = /^      - (name: (Upgrade npm|Preflight|Record|Publish|Postflight|Contents|Rollback|Refuse)\b|run: bun scripts\/typecheck\.ts$)/;
+const PUBLISH_ONLY_STEP = /^      - (name: (Upgrade npm|Preflight|Record|Drill|Publish|Postflight|Contents|Rollback|Refuse)\b|run: bun scripts\/typecheck\.ts$)/;
 
 /** What is wrong with step 4b's text in RELEASING.md. Empty means nothing. */
 export function step4bViolations(step: string): string[] {
