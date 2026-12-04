@@ -263,6 +263,12 @@ export interface PostflightVerdict {
    * success while UNMEASURED is not.
    */
   unmeasured: string | null;
+  /**
+   * Set when a candidate is in the versions list but `next` does not name it.
+   * The version landed under another tag, so a receipt's lag notice does not
+   * explain the read and must not waive it.
+   */
+  underOtherTag?: boolean;
 }
 
 /** The command a human runs to settle what this guard cannot. */
@@ -305,6 +311,7 @@ export function postflightVerdict(
       return {
         published: false,
         note: null,
+        underOtherTag: true,
         unmeasured:
           `UNMEASURED: ${pkg}@${treeVersion} is in the registry's versions list but ` +
           `dist-tags.next is ${at ?? "unset"} after ${reads}. A candidate is confirmed only ` +
@@ -732,6 +739,15 @@ export function postflightDecision(
   // Requiring npm's own statement keeps the waiver tied to evidence. If npm
   // stops printing it the release goes UNMEASURED and someone reads this
   // comment, which is the fail-closed direction a release gate owes.
+  if (receipt !== null && receipt.version === treeVersion && reading.verdict.underOtherTag) {
+    // The packument carries the candidate, so npm's "may take a few minutes"
+    // does not explain a `next` that names something else: no waiver.
+    return {
+      outcome: "unmeasured",
+      label: "VERSION ABSENT",
+      message: reading.verdict.unmeasured ?? "no reading was taken",
+    };
+  }
   if (receipt !== null && receipt.version === treeVersion && receipt.propagationWarned) {
     return {
       outcome: "confirmed",
