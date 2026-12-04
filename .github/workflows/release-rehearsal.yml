@@ -62,7 +62,16 @@ jobs:
 
       - run: bun install
 
-      - run: bun test
+      - name: Run the suite
+        run: |
+          # bun 1.3.14 drops the unwritten tail of its report when stderr is a
+          # pipe and the reader is slow (oven-sh/bun#41782): the closing todo list
+          # was cut mid-line and the summary never printed (#3672). A file never
+          # loses, so the suite writes to one and the step prints it afterwards.
+          status=0
+          bun test > "$RUNNER_TEMP/bun-test.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/bun-test.log"
+          exit "$status"
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
