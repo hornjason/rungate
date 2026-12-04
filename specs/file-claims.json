@@ -54,21 +54,14 @@
       "issue": 3368
     },
     {
-      "owner": "w/3638-rg-w309",
+      "owner": "w/3627-rg-w306",
       "paths": [
-        "lib/claude-md-contract.ts",
-        "lib/feature-files.ts",
-        "lib/finding-promotion.ts",
-        "lib/hand-typed-scan.ts",
-        "lib/scanner.ts",
-        "lib/shell-path-interpolation.ts",
-        "scripts/ci-reading.ts",
-        "scripts/criterion-inventory.ts",
-        "scripts/generate-code-map.ts",
-        "scripts/nightly-review.ts",
-        "scripts/sync-spec-tests.ts"
+        ".github/workflows/release.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "docs/guides/RELEASING.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
-      "issue": 3638
+      "issue": 3627
     }
   ]
 }
