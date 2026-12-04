@@ -298,7 +298,7 @@ export function mergeDrafts(inputs: readonly DraftInput[]): MergedDrafts {
     }
   });
   // The counts are the merge's to write and nobody else's: a draft that carried
-  // them has them removed first, so a reviewer cannot demote its own finding.
+  // them has them removed first, so a reviewer cannot write a count for itself.
   // Stamped only when the round planned more than one run (one draft merges to
   // itself unchanged), and the total only when every run parsed, so a partial
   // round (which may establish a block, never a pass) carries none.

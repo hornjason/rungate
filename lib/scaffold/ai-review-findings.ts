@@ -2390,7 +2390,7 @@ function tagsForPayload(
  * #3586 (CRC-B11). The two counts `mergeDrafts` stamps on a finding: how many
  * of the round's runs raised it, and how many the round planned. The total is
  * stamped only when every run parsed, so a finding with no total was merged
- * from a partial round and is never demoted: a partial round may establish a
+ * from a partial round (read by `raisedByOneRun`, shown on the thread; nothing is demoted on it): a partial round may establish a
  * block, never a pass. Declared here, beside the reader, because
  * `lib/ai-review-drafts.ts` imports this module and not the other way round.
  */
