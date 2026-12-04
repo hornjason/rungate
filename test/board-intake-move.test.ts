@@ -319,7 +319,7 @@ describe("#2183: a wrong-type id and a truncated field list are said as what the
   });
 });
 
-// #3684: the index check pages past 100 items and reads UNMEASURED, as a warning, past its bound.
+// #3684: the index check pages past 100 items and reads UNMEASURED, as an error, past its bound.
 describe("#3684: the index check pages the query, and past its bound refuses as INDEX_TRUNCATED (an error, exit 1)", () => {
   /** 250 items in one status: three pages of 100, 100 and 50, the target on the third. */
   const pages = [
