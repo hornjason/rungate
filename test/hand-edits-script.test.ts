@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { readPipelineAccount } from "../lib/config-readers";
-import { HAND_EDITS_REFUSAL_EXIT, main, type HandEditsSource } from "../scripts/hand-edits";
+import { HAND_EDITS_LIMIT_EXIT, HAND_EDITS_REFUSAL_EXIT, main, type HandEditsSource } from "../scripts/hand-edits";
 
 /**
  * #1722: `scripts/hand-edits.ts` end to end, against a board handed to it.
@@ -37,9 +37,12 @@ function board(opts: {
   repoEvents?: Record<string, unknown>[];
   /** Several pages of the event feed, page 1 first. */
   pages?: Record<string, unknown>[][];
+  /** GitHub's REST 422 for any events page past this one (#3598). */
+  limitAfter?: number;
   fail?: string;
-}): { source: (repo: string) => HandEditsSource; asked: number[] } {
+}): { source: (repo: string) => HandEditsSource; asked: number[]; eventPages: number[] } {
   const asked: number[] = [];
+  const eventPages: number[] = [];
   const source = (): HandEditsSource => ({
     graphql: async (q, v) => {
       if (opts.fail) throw new Error(opts.fail);
@@ -71,9 +74,15 @@ function board(opts: {
         },
       };
     },
-    repoEvents: async page => (opts.pages ? opts.pages[page - 1] ?? [] : page === 1 ? [...(opts.repoEvents ?? []), PRE_WINDOW] : []),
+    repoEvents: async page => {
+      eventPages.push(page);
+      if (opts.limitAfter !== undefined && page > opts.limitAfter) {
+        throw new Error("In order to keep the API fast for everyone, pagination is limited for this resource. Check the rel=last link relation in the Link response header to see how far back you can traverse.");
+      }
+      return opts.pages ? opts.pages[page - 1] ?? [] : page === 1 ? [...(opts.repoEvents ?? []), PRE_WINDOW] : [];
+    },
   });
-  return { source, asked };
+  return { source, asked, eventPages };
 }
 
 const botMove = (at: string) => ({ __typename: "ProjectV2ItemStatusChangedEvent", createdAt: at, actor: actor(BOT), status: "Ready" });
@@ -272,19 +281,92 @@ describe("#1722: the hand-edit reader", () => {
     expect(b.asked).toEqual([9001, 9050]);
   });
 
-  test("#3423: an event older than the window does not end the read, so an out-of-order event on the next page still refuses", async () => {
+  test("#3598: the read stops once no later event can be in the window, so GitHub's page limit is never reached", async () => {
     const filler = Array.from({ length: 99 }, (_, k) => ({ event: "labeled", created_at: "2026-11-18T10:00:00Z", issue: { number: 8000 + k } }));
     const b = board({
       milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
       issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
-      pages: [
-        [...filler, { event: "labeled", created_at: "2026-11-18T09:59:00Z", issue: { number: 1 } }],
-        [{ event: "demilestoned", created_at: "2026-11-18T10:30:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } }],
+      // Page 1 ends a minute before `since`, past the 5s tolerance: page 2 holds nothing in the window.
+      pages: [[...filler, { event: "labeled", created_at: "2026-11-18T09:59:00Z", issue: { number: 1 } }]],
+      limitAfter: 1,
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.code).toBe(0);
+    expect(out.lines[0]).toContain("MET");
+    expect(b.eventPages, "page 2 was asked for, past where the window ends").toEqual([1]);
+  });
+
+  test("#3598: a real hand edit inside the window still fails when the read stops early", async () => {
+    const filler = Array.from({ length: 98 }, (_, k) => ({ event: "labeled", created_at: "2026-11-18T10:30:00Z", issue: { number: 8000 + k } }));
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [
+        { number: 9001, events: [botMove("2026-11-18T10:00:00Z")] },
+        { number: 9050, events: [{ __typename: "DemilestonedEvent", createdAt: "2026-11-18T10:30:00Z", actor: actor("hornjason"), milestoneTitle: "Convergence Phase 1" }] },
       ],
+      pages: [
+        [
+          ...filler,
+          { event: "demilestoned", created_at: "2026-11-18T10:30:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } },
+          { event: "labeled", created_at: "2026-11-18T09:59:00Z", issue: { number: 1 } },
+        ],
+      ],
+      limitAfter: 1,
     });
     const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
     expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
-    expect(out.lines[0]).toContain("not newest-first");
+    expect(out.lines.join("\n")).toContain("#9050 demilestoned Convergence Phase 1");
+  });
+
+  test("#3598: a limit hit before the window start is UNMEASURED with its page, and exits with the limit code, not the refusal code", async () => {
+    const full = (day: string) => Array.from({ length: 100 }, (_, k) => ({ event: "labeled", created_at: `2026-11-${day}T10:00:00Z`, issue: { number: 8000 + k } }));
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+      pages: [full("30"), full("29"), full("28")],
+      limitAfter: 3,
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.code).toBe(HAND_EDITS_LIMIT_EXIT);
+    expect(out.code).not.toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(out.code).not.toBe(0);
+    expect(out.lines[0]).toContain("UNMEASURED");
+    expect(out.lines[0]).toContain("stopped at page 4");
+    expect(out.lines[0]).toContain("pagination is limited");
+  });
+
+  test("#3598: a limit hit with a hand edit already read still fails, and names it", async () => {
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [
+        { number: 9001, events: [botMove("2026-11-18T10:00:00Z")] },
+        { number: 9050, events: [{ __typename: "DemilestonedEvent", createdAt: "2026-11-28T10:00:00Z", actor: actor("hornjason"), milestoneTitle: "Convergence Phase 1" }] },
+      ],
+      pages: [
+        [
+          { event: "demilestoned", created_at: "2026-11-28T10:00:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } },
+          ...Array.from({ length: 99 }, (_, k) => ({ event: "labeled", created_at: "2026-11-28T09:00:00Z", issue: { number: 8000 + k } })),
+        ],
+      ],
+      limitAfter: 1,
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(out.lines.join("\n")).toContain("#9050 demilestoned Convergence Phase 1");
+  });
+
+  test("#3598: any other failure of the event read stays a refusal, not a limit", async () => {
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+    });
+    const src = b.source;
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], {
+      source: r => ({ ...src(r), repoEvents: async () => { throw new Error("HTTP 502 bad gateway"); } }),
+      identity: ID,
+    });
+    expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(out.lines[0]).toContain("502");
   });
 
   test("#3423: a feed that ends before the window start is UNMEASURED, not MET", async () => {
@@ -374,6 +456,9 @@ describe("#1722: the hand-edit reader", () => {
     const src = readFileSync(join(ROOT, "scripts", "hand-edits.ts"), "utf-8");
     expect(HAND_EDITS_REFUSAL_EXIT).not.toBe(0);
     expect(src.match(/HAND_EDITS_REFUSAL_EXIT = /g)).toHaveLength(1);
+    expect(src.match(/HAND_EDITS_LIMIT_EXIT = /g)).toHaveLength(1);
+    expect(HAND_EDITS_LIMIT_EXIT).not.toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(HAND_EDITS_LIMIT_EXIT).not.toBe(0);
     expect(src).not.toMatch(/process\.exit\(\s*1\s*\)/);
   });
 });
