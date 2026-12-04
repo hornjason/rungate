@@ -54,16 +54,16 @@
       "issue": 3368
     },
     {
-      "owner": "w/3479-rg-w297",
+      "owner": "w/3590-rg-w301",
       "paths": [
-        "config/package-boundaries.json",
-        "test/package-board.test.ts",
-        "scripts/status-view.ts",
-        "test/behavioral-sc-ratchet.test.ts",
-        "test/behavioral-unmeasured-census.test.ts",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+        "lib/distribution-standing.ts",
+        "test/distribution-standing.test.ts",
+        "lib/publish-window.ts",
+        "test/publish-window.test.ts",
+        "test/phase-0.test.ts",
+        "test/review-negative-control.test.ts"
       ],
-      "issue": 3479
+      "issue": 3590
     }
   ]
 }
