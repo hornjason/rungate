@@ -184,14 +184,13 @@ const ROOT = join(import.meta.dir, "..");
  * wrong fix runs into.
  */
 const DUPLICATE_RATCHET = [
-  "AgentBriefGuard",
-  "AgentVerdictCapture",
-  "AutoVerifyGate",
-  "GateEnforcement",
-  "IssueCloseGuard",
-  "MergeGuard",
-  "StaleTTLCleanup",
-  "VerifyPhaseLock",
+  // The original eight (AgentBriefGuard, AgentVerdictCapture, AutoVerifyGate,
+  // GateEnforcement, IssueCloseGuard, MergeGuard, StaleTTLCleanup,
+  // VerifyPhaseLock) left this list when their `.pai` copies were moved to
+  // `~/.pai/hooks-retired-2026-12-02`, together with the two `.tmp` files
+  // (#713 SC-4 and SC-5: machine state, done 2026-12-02 19:24Z, recorded on the
+  // issue). The ratchet refused in both directions until this edit, as designed.
+  //
   // #713's migration of the PRODUCT-classified hooks adds seven names to this
   // list ON PURPOSE, and the count going from 8 to 15 is the honest reading of
   // what that migration does rather than a regression it hides.
@@ -241,7 +240,18 @@ const DUPLICATE_RATCHET = [
  * path, nor on the hook names, of which there are thirty behind this one
  * fact.
  */
-const FOREIGN_SPELLING_RATCHET: string[] = ["RUNGATE_HOOKS_DIR", "PAI_HOOKS_DIR"];
+const FOREIGN_SPELLING_RATCHET: string[] = ["PAI_HOOKS_DIR"];
+
+/**
+ * `RUNGATE_HOOKS_DIR` left the list above on 2026-12-04 (#713): measured by
+ * parsing `~/.claude/settings.json`, it now names `/Users/jhorn/Projects/rungate/hooks`,
+ * which is this repo's own primary checkout, and the ratchet read "no longer
+ * resolves outside this repository" from that checkout. Read from a WORKTREE
+ * (any `.claude/worktrees/<name>`) the same variable still names a different
+ * directory than `ROOT`, so the live reading is checkout-dependent on this
+ * machine; the primary checkout is the one it describes. CI has no user
+ * settings and reads UNMEASURED either way.
+ */
 
 /**
  * `PAI_HOOKS_DIR` banked by #713's migration, measured 2026-10-21 by parsing
