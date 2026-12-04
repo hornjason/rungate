@@ -93,3 +93,13 @@ describe("#3595 the board readers use the board credential by default", () => {
     );
   });
 });
+
+describe("#3595 status-view's two ProjectV2 reads take the board token", () => {
+  const src = read("scripts/status-view.ts");
+  test("the Ready lane and the board link go through boardOf, which swaps in the board-token gh", () => {
+    expect(src).toContain("const boardOf = (gh: Gh): Gh => (gh === liveGh ? liveBoardGh : gh);");
+    expect(src).toContain("gh = boardOf(gh);");
+    expect(src).toContain("ghJson<{ data?: { node?: { url?: string } } }>(boardOf(gh), [");
+    expect(src, "the board gh takes its env from boardGhEnv, not the ambient one").toContain("env: e.env");
+  });
+});
