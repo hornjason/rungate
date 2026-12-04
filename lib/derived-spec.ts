@@ -155,10 +155,16 @@ function documentHead(content: string): string {
 /** The first head HTML comment that declares the file produced, or null. */
 function proseDerivedMarker(content: string): string | null {
   const head = documentHead(content);
-  for (const [comment] of head.matchAll(/<!--[\s\S]*?-->/g)) {
+  // indexOf, not `/<!--[\s\S]*?-->/g`: that pattern rescans to the end of the
+  // head from every `<!--` that never closes (CodeQL js/polynomial-redos, #3643).
+  for (let open = head.indexOf("<!--"); open !== -1; ) {
+    const close = head.indexOf("-->", open + 4);
+    if (close === -1) break; // no later opener can close either
+    const comment = head.slice(open, close + 3);
     if (PROSE_DECLARATIONS.some((re) => re.test(comment))) {
       return comment.split("\n")[0].trim();
     }
+    open = head.indexOf("<!--", close + 3);
   }
   return null;
 }

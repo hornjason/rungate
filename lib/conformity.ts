@@ -126,13 +126,35 @@ export const CONFORMITY_TEST_BUDGET_MS = 60_000;
 
 // ── Shared utilities ────────────────────────────────────────
 
+/**
+ * Whether `text` holds a `[...]` span with something between the brackets: the
+ * reading of `/\[[^\]]+\]/`, in one pass. The regex starts a scan at every
+ * `[` and runs to the end of the text, so a long run of `[` costs the square of
+ * its length (CodeQL js/polynomial-redos, #3643). Each `]` closes the segment
+ * since the last `]`, and that segment names a span when its first `[` has at
+ * least one character after it.
+ */
+export function hasBracketedSpan(text: string): boolean {
+  let segmentStart = 0;
+  let open = text.indexOf("[");
+  for (let close = text.indexOf("]"); close !== -1 && open !== -1; close = text.indexOf("]", segmentStart)) {
+    // Rescan for "[" only once the cached one lies behind the segment; with
+    // none left anywhere, no later segment can name a span.
+    if (open < segmentStart) open = text.indexOf("[", segmentStart);
+    if (open === -1) return false;
+    if (open < close - 1) return true;
+    segmentStart = close + 1;
+  }
+  return false;
+}
+
 export function parseFrontmatter(content: string): Record<string, string> | null {
   const match = content.match(/^---\n([\s\S]*?)\n---/);
   if (!match) return null;
   const fields: Record<string, string> = {};
   const lines = match[1].split("\n");
   for (let i = 0; i < lines.length; i++) {
-    const kv = lines[i].match(/^(\w[\w-]*):\s*(.+)$/);
+    const kv = lines[i].match(/^(\w[\w-]*):(.+)$/);
     if (kv) {
       fields[kv[1]] = kv[2].trim();
       continue;
@@ -881,7 +903,7 @@ export function unconsumedAssertion(statement: string): string | null {
     end += tail[0].length;
   }
   const residue = body.slice(end).trim();
-  return /\[[^\]]+\]/.test(residue) ? residue : null;
+  return hasBracketedSpan(residue) ? residue : null;
 }
 
 // Handler registry — one function per pattern type

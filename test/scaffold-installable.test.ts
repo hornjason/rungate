@@ -90,7 +90,7 @@ describe("#362 SC-813: the scaffold writes a version range, never a path", () =>
     const dir = project({ name: "consumer", version: "1.0.0" });
     addPaiHarnessDevDep(dir, []);
     const dep = readPkg(dir).devDependencies.rungate;
-    expect(dep).toMatch(/^\^\d+\.\d+\.\d+$/);
+    expect(dep).toMatch(/^\^\d+\.\d+\.\d+(?:-0| \|\| \^\d+\.\d+\.\d+-0)$/);
     expect(dep, "a file: dependency cannot resolve on a second machine").not.toContain("file:");
   });
 
@@ -109,8 +109,9 @@ describe("#362 SC-813: the scaffold writes a version range, never a path", () =>
   test("the floor is the harness's minor, not its exact patch", () => {
     // An exact-patch caret cannot resolve until that version is published,
     // and this repo runs ahead of npm — the same defect in a new costume.
-    expect(harnessDevDepRange("0.2.2")).toBe("^0.2.0");
-    expect(harnessDevDepRange("1.4.7")).toBe("^1.4.0");
+    expect(harnessDevDepRange("0.2.2")).toBe("^0.2.0 || ^0.2.2-0");
+    expect(harnessDevDepRange("1.4.7")).toBe("^1.4.0 || ^1.4.7-0");
+    expect(harnessDevDepRange("0.9.0")).toBe("^0.9.0-0");
   });
 
   test("an unreadable version still yields a range, not a path", () => {
@@ -296,5 +297,109 @@ describe("#362 SC-815: the existing skips still hold", () => {
     expect(
       JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")).devDependencies?.rungate,
     ).toBeUndefined();
+  });
+});
+
+/**
+ * ADR-036 row 2 (#3591), which serves the criterion CRC-F2 without completing
+ * it: a release candidate and its final scaffold ONE dependency range, and
+ * both versions satisfy it. This block names the criterion mid-sentence on
+ * purpose. ADR-036 decision 7 has #3139 tick it, once a release has gone
+ * candidate, soak, final, and a declaring claim here would make a bare
+ * sync-sc-status tick it now (test/ticked-sc-cover.test.ts refuses that).
+ *
+ * The range used to be `^X.Y.0`. npm's semver does not let a prerelease
+ * satisfy a range with no prerelease in it — `Bun.semver.satisfies
+ * ("0.9.0-rc.1", "^0.9.0")` is false — so a tree at `0.9.0-rc.1` emitted a
+ * range its own version cannot install. And `satisfiesCaret` said it could,
+ * so the check above this block would have passed while its claim was false.
+ *
+ * `Bun.semver` is the oracle here and is independent of `satisfiesCaret`: a
+ * test that asked only `satisfiesCaret` would pass for as long as that
+ * function and the emitter agreed with each other, whatever npm does.
+ */
+describe("a candidate and its final scaffold one range that both satisfy (ADR-036 row 2)", () => {
+  const PAIRS: Array<[string, string]> = [
+    ["0.9.0-rc.1", "0.9.0"],
+    ["0.9.0-rc.12", "0.9.0"],
+    ["0.8.55-rc.1", "0.8.55"],
+    ["0.8.55-rc.3", "0.8.55"],
+    ["1.2.0-rc.1", "1.2.0"],
+    ["1.2.7-rc.2", "1.2.7"],
+  ];
+
+  test("the candidate and its final emit the same string", () => {
+    for (const [rc, final] of PAIRS) {
+      expect(harnessDevDepRange(rc), `${rc} vs ${final}`).toBe(harnessDevDepRange(final));
+    }
+  });
+
+  test("a patch's candidate is admitted, and the minor floor still resolves older patches", () => {
+    // The shape a minor-level range cannot serve: `0.8.55-rc.1` against
+    // `^0.8.0-0` is false in npm. The floor clause keeps #364: a tree whose
+    // patch is unpublished still resolves to an older published one.
+    const range = harnessDevDepRange("0.8.55-rc.1");
+    expect(Bun.semver.satisfies("0.8.55-rc.1", range)).toBe(true);
+    expect(Bun.semver.satisfies("0.8.54", range), "the older patch must still resolve").toBe(true);
+    expect(satisfiesCaret("0.8.54", range)).toBe(true);
+    expect(Bun.semver.satisfies("0.8.56-rc.1", range), "another patch's candidate").toBe(false);
+    expect(satisfiesCaret("0.8.56-rc.1", range)).toBe(false);
+  });
+
+  test("npm's own semver admits both, and satisfiesCaret agrees with it", () => {
+    for (const [rc, final] of PAIRS) {
+      const range = harnessDevDepRange(rc);
+      for (const v of [rc, final]) {
+        expect(Bun.semver.satisfies(v, range), `npm: ${v} vs ${range}`).toBe(true);
+        expect(satisfiesCaret(v, range), `satisfiesCaret: ${v} vs ${range}`).toBe(true);
+      }
+    }
+  });
+
+  test("the range still stops at the minor below 1.0.0 and at the major above it", () => {
+    // Without these, `*` or `>=0.9.0-0` would pass every case above.
+    const zero = harnessDevDepRange("0.9.0-rc.1");
+    expect(Bun.semver.satisfies("0.10.0", zero)).toBe(false);
+    expect(satisfiesCaret("0.10.0", zero)).toBe(false);
+    const one = harnessDevDepRange("1.2.0-rc.1");
+    expect(Bun.semver.satisfies("2.0.0", one)).toBe(false);
+    expect(satisfiesCaret("2.0.0", one)).toBe(false);
+  });
+
+  test("satisfiesCaret refuses what npm refuses: a prerelease against a range with none", () => {
+    // The old emission. This is the case that was true-by-accident before:
+    // the function ignored everything after the patch number.
+    expect(Bun.semver.satisfies("0.9.0-rc.1", "^0.9.0")).toBe(false);
+    expect(satisfiesCaret("0.9.0-rc.1", "^0.9.0")).toBe(false);
+  });
+
+  test("a prerelease of a different patch is not admitted, as in npm", () => {
+    // npm admits a prerelease only when the range's comparator names the same
+    // major.minor.patch. `0.9.1-rc.1` is above `0.9.0-0` and below `0.10.0`
+    // and still not a match.
+    expect(Bun.semver.satisfies("0.9.1-rc.1", "^0.9.0-0")).toBe(false);
+    expect(satisfiesCaret("0.9.1-rc.1", "^0.9.0-0")).toBe(false);
+    // And the OR range admits the clause that matches, not every prerelease.
+    expect(satisfiesCaret("0.8.55-rc.1", "^0.8.0 || ^0.8.55-0")).toBe(true);
+    expect(satisfiesCaret("0.8.55-rc.1", "^0.8.0")).toBe(false);
+  });
+
+  test("a prerelease below the range's prerelease floor is refused", () => {
+    expect(Bun.semver.satisfies("0.9.0-alpha", "^0.9.0-beta")).toBe(false);
+    expect(satisfiesCaret("0.9.0-alpha", "^0.9.0-beta")).toBe(false);
+    expect(satisfiesCaret("0.9.0-beta.2", "^0.9.0-beta")).toBe(true);
+  });
+
+  test("the tree's own version, and its candidate, satisfy what each emits", () => {
+    // The tree is a final today, so the first pair passes under the old code
+    // too; the second is the case that fails there, whatever version the tree
+    // is at when the suite runs.
+    const v = treeVersion();
+    const base = v.replace(/-.*$/, "");
+    for (const t of [v, `${base}-rc.1`]) {
+      expect(Bun.semver.satisfies(t, harnessDevDepRange(t)), t).toBe(true);
+      expect(satisfiesCaret(t, harnessDevDepRange(t)), t).toBe(true);
+    }
+    expect(harnessDevDepRange(`${base}-rc.1`)).toBe(harnessDevDepRange(base));
   });
 });

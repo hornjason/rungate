@@ -54,33 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3603-rg-w304",
-      "paths": [
-        "evals/ai-review-control/baselines/review-control-readings.json",
-        "evals/ai-review-control/baselines/clean-pr-scores.json",
-        "evals/ai-review-control/clean-pr-score.ts",
-        "evals/ai-review-control/README.md",
-        "evals/ai-review-control/base-keeps.txt",
-        "evals/ai-review-control/readings-schema.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "test/review-negative-control.test.ts",
-        "test/clean-pr-score.test.ts"
-      ],
-      "issue": 3603
-    },
-    {
-      "owner": "w/3648-rg-w313",
-      "paths": [
-        "lib/scaffold/ai-review-findings.ts",
-        "lib/scaffold/ai-review-step.ts",
-        "scripts/ai-review-threads.ts",
-        "lib/ai-review-suppression.ts",
-        "test/ai-review-thread-identity.test.ts",
-        "test/ai-review-finding-answered.test.ts"
-      ],
-      "issue": 3648
-    },
-    {
       "owner": "w/3511-rg-w315",
       "paths": [
         ".github/workflows/board-live-readings.yml",
@@ -89,6 +62,19 @@
         "test/board-live-readings.test.ts"
       ],
       "issue": 3511
+    },
+    {
+      "owner": "w/3574-rg-w283",
+      "paths": [
+        "lib/scaffold/ai-review-answered-workflow.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        ".github/workflows/ai-review-answered.yml",
+        "test/ai-review-answered.test.ts"
+      ],
+      "issue": 3574
     }
   ]
 }
