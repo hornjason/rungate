@@ -244,8 +244,9 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
   // drafts raised it, and every copy it has absorbed. A draft can fill a slot
   // only once, which is what keeps a run's own list uncollapsed and lets the
   // union hold as many occurrences as the most any one draft listed. A copy
-  // joins a slot when it is identical to ANY copy the slot holds (exactly, or
-  // one line apart), so the result does not depend on the order of the runs.
+  // one line apart). That makes the result independent of run order except for a
+  // copy that BRIDGES two others (lines 10, 12, then 11 across three runs gives two
+  // findings in one order, one in another): a union-find over slots would close it.
   interface Slot {
     at: number;
     runs: Set<number>;
