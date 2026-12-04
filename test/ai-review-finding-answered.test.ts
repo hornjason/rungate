@@ -31,9 +31,11 @@ import {
   AI_REVIEW_FINDING_UNANSWERED_TITLE,
   AI_REVIEW_FINDING_UNANSWERED_UNMEASURED_TITLE,
   advisoryNotice,
+  type AiReviewFindingsReading,
   findingsUnanswered,
   main,
   readAiReviewFindings,
+  reviewThreadRequests,
   threadBody,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_OUTCOME_LINE, AI_REVIEW_REQUIRED_EXIT, AI_REVIEW_THREADS_PATH_VAR } from "../lib/scaffold/ai-review-step";
@@ -151,6 +153,50 @@ describe("#2832: which earlier finding threads are unanswered", () => {
     expect(findingsUnansweredFromThreads(older).status).toBe("UNMEASURED");
     expect(findingsUnansweredFromThreads(null).status).toBe("UNMEASURED");
     expect(findingsUnansweredFromThreads("{ not json").status).toBe("UNMEASURED");
+  });
+});
+
+describe("#3648: a finding the poster could not key is held to an answer too", () => {
+  // A finding with neither file nor summary: `carryKey` returns null for it.
+  const KEYLESS = { severity: "low", failure_scenario: "a flaky endpoint is called five times in one millisecond" };
+  const scoped = (findings: unknown[]): AiReviewFindingsReading =>
+    ({
+      outcome: "REPORTED",
+      reported: findings,
+      unlocatableReported: null,
+      scope: { status: "MEASURED", files: ["lib/a.ts"], reason: null, detail: "" },
+    }) as unknown as AiReviewFindingsReading;
+  const keylessBody = (): string => {
+    const out = reviewThreadRequests(scoped([KEYLESS]), () => null);
+    expect(out, "the fixture must post a thread, or the assertions below are vacuous").toHaveLength(1);
+    return out[0]!.body;
+  };
+
+  test("FA-14: a keyless finding thread resolved with no reply is unanswered, and named", () => {
+    const body = keylessBody();
+    const r = findingsUnanswered([{ body, replies: [] }]);
+    expect(unansweredOf(r), "the keyless finding escaped the gate").toHaveLength(1);
+  });
+
+  test("FA-15: any reply from a person answers it; a bot's does not", () => {
+    const body = keylessBody();
+    expect(findingsUnanswered([{ body, replies: [{ body: "Fixed in abc123.", bot: false }] }])).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(unansweredOf(findingsUnanswered([{ body, replies: [{ body: "Fixed", bot: true }] }]))).toHaveLength(1);
+    expect(findingsUnanswered([{ body, replies: undefined }]).status, "unread replies are unknown, as for a keyed thread").toBe("UNMEASURED");
+  });
+
+  test("FA-16: read from the carry step's bytes, resolved with no reply, the next round's gate refuses", () => {
+    const owing = JSON.stringify([{ isResolved: true, body: keylessBody(), replies: [] }]);
+    expect(unansweredOf(findingsUnansweredFromThreads(owing))).toHaveLength(1);
+    const unanswered = findingsUnansweredFromThreads(owing);
+    const r = captured(() => main([cleanPayload()], null, null, null, undefined, null, unanswered));
+    expect(r.code).toBe(AI_REVIEW_REQUIRED_EXIT);
+  });
+
+  test("FA-17: a caller that supplied no key function still posts an unmarked thread, as before", () => {
+    const out = reviewThreadRequests(scoped([KEYLESS]));
+    expect(out).toHaveLength(1);
+    expect(findingsUnanswered([{ body: out[0]!.body, replies: [] }])).toEqual({ status: "MEASURED", unanswered: [] });
   });
 });
 
