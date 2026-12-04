@@ -1,4 +1,4 @@
-# generated-sha: 904f47f360cafc39
+# generated-sha: 859585f3d99621f9
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1490,6 +1490,10 @@ jobs:
                   for (i = 1; i <= length(s); i++) {
                     if (substr(s, i, 1) == ":" && substr(s, i + 1) ~ /^([0-9]+|\?) \[[^]]*\] [^ ]+ /) {
                       f = substr(s, 1, i - 1)
+                      gsub(/\\/, "/", f)
+                      sub(/:[0-9?]+$/, "", f)
+                      gsub(/\/+/, "/", f)
+                      sub(/^\//, "", f)
                       if (f != "(no file)") print f
                       break
                     }

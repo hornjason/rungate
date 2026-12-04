@@ -13053,6 +13053,10 @@ tracked_list=$(mktemp "$tmpd/ai-review-tracked.XXXXXX") || unconfined "no scratc
         for (i = 1; i <= length(s); i++) {
           if (substr(s, i, 1) == ":" && substr(s, i + 1) ~ /^([0-9]+|\?) \[[^]]*\] [^ ]+ /) {
             f = substr(s, 1, i - 1)
+            gsub(/\\/, "/", f)
+            sub(/:[0-9?]+$/, "", f)
+            gsub(/\/+/, "/", f)
+            sub(/^\//, "", f)
             if (f != "(no file)") print f
             break
           }

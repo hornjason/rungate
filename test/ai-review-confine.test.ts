@@ -120,7 +120,22 @@ describe("CRC-N2 confine step: a diff round's reads", () => {
     expect(d).not.toContain("Read(./dir/c.ts)");
   });
 
-  test("the carried finding with no file ((no file)) names nothing and breaks nothing", () => {
+  test("a carried finding's file is in scope however the reviewer spelled it", () => {
+    const spellings = ["dir/c.ts:12", "/dir/c.ts", "dir//c.ts", "dir\\c.ts", "./dir/c.ts"];
+    for (const file of spellings) {
+      const r = runConfine({
+        scope: "diff",
+        changed: ["a.ts"],
+        carried: [`  - [round 2] ${file}:7 [high] — prior`],
+      });
+      const d = rules(r.deny);
+      expect(d, `spelling ${file}`).not.toContain("Read(./dir/c.ts)");
+      expect(d, `spelling ${file}`).not.toContain("Read(./dir/**)");
+      expect(d, `spelling ${file}`).toContain("Read(./dir/d.ts)");
+    }
+  });
+
+  test("a carried finding with no file ((no file)) names nothing and breaks nothing", () => {
     const r = runConfine({ scope: "diff", changed: ["a.ts"], carried: ["  - [round 2] (no file):? [low] — x"] });
     expect(r.code).toBe(0);
     expect(rules(r.deny)).toContain("Grep");
@@ -177,6 +192,18 @@ describe("CRC-N2 confine step: wiring", () => {
     const expr = `\${{ steps.${AI_REVIEW_CONFINE_STEP_ID}.outputs.${AI_REVIEW_CONFINE_DENY_OUTPUT} }}`;
     expect(args.split(expr).length - 1).toBe(1);
     expect(args.indexOf(expr)).toBeGreaterThan(args.indexOf("--disallowedTools"));
+  });
+
+  test("in the committed workflow the step runs after the carry and changed-file steps and before the reviewer", () => {
+    const doc = Bun.YAML.parse(
+      readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf-8"),
+    ) as any;
+    const ids = (doc.jobs["ai-review"].steps as any[]).map(s => s?.id);
+    const at = ids.indexOf(AI_REVIEW_CONFINE_STEP_ID);
+    expect(at, "the committed workflow has no confine step").toBeGreaterThan(-1);
+    expect(at).toBeGreaterThan(ids.indexOf("ai-review-carry"));
+    expect(at).toBeGreaterThan(ids.indexOf("ai-review-changed-files"));
+    expect(at).toBeLessThan(ids.indexOf("ai-review-action"));
   });
 
   test("the step reads the carry file and the changed-file list, and runs through bash with the script body", () => {
