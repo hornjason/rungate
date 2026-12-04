@@ -245,7 +245,7 @@ if (!CASE_GATE.run) console.log(`project-state currency: comparison NOT RUN here
 
 describe("project-state currency", () => {
   describe("#3695: where the comparison runs", () => {
-    const at = (env: Record<string, string>) => currencyCaseRuns(env);
+    const at = (env: Record<string, string | undefined>) => currencyCaseRuns(env);
     test("a pull_request, a merge_group, a push and the release rehearsal do not run it, and say why", () => {
       for (const env of [
         { GITHUB_EVENT_NAME: "pull_request" },
