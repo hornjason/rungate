@@ -5799,7 +5799,7 @@ export function createGitHooks(root: string, actions: string[]): void {
  * scaffolded in that window would get an unresolvable dependency, which is
  * the same defect in a new costume.
  *
- * `^0.2.0-0` is satisfied by every published 0.2.x, so it resolves to the
+ * `^0.2.0` is satisfied by every published 0.2.x, so it resolves to the
  * newest one available today AND picks up the next release with no
  * re-scaffold. The floor moves when the harness's own minor moves, which is
  * when a consumer genuinely needs a newer line.
@@ -5810,20 +5810,24 @@ export function harnessDevDepRange(version?: string): string {
   // a version STRING that does not parse; on a manifest nobody could read,
   // `^0.2.0` would pin a consumer of a 0.8 tree to the 0.2 line, silently.
   const v = version ?? harnessVersion();
-  const m = /^(\d+)\.(\d+)\./.exec(v);
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v);
   // An unparseable version falls back to the widest range that is still a
   // range rather than to `file:` or to `*`. `*` would let a consumer install
   // a major they were never scaffolded against; `file:` is the bug.
   if (!m) return "^0.2.0";
-  // The `-0` is the lowest prerelease, and it is what lets ONE range admit a
-  // release candidate and its final (CRC-F2, ADR-036 row 2). npm's semver
-  // admits a prerelease only against a range that carries a prerelease on the
-  // same major.minor.patch, so `^0.9.0` refuses `0.9.0-rc.1`: a candidate
-  // would emit a range its own version cannot install. `^0.9.0-0` admits
-  // `0.9.0-rc.N`, `0.9.0` and every later 0.9.x, and nothing else; and it is
-  // emitted for a final as well, because the final's tree must equal the
-  // candidate's with only the version changed.
-  return `^${m[1]}.${m[2]}.0-0`;
+  const floor = `^${m[1]}.${m[2]}.0`;
+  // A candidate and its final emit ONE string, and both must satisfy it
+  // (CRC-F2, ADR-036 row 2). npm's semver admits a prerelease only against a
+  // comparator that carries a prerelease on the SAME major.minor.patch, so
+  // `^0.9.0` refuses `0.9.0-rc.1` and no minor-level range can admit a
+  // candidate of a patch (`0.8.55-rc.1`). The tuple therefore appears once,
+  // as `^X.Y.Z-0`, which admits `X.Y.Z-rc.N` and `X.Y.Z`. At Z = 0 that
+  // comparator is already the whole minor. Above it the minor floor stays in
+  // front as an alternative, so a tree whose patch is not yet published still
+  // resolves to the newest one that is (#364), and the range for a final is
+  // the string its candidate emitted.
+  if (m[3] === "0") return `${floor}-0`;
+  return `${floor} || ^${m[1]}.${m[2]}.${m[3]}-0`;
 }
 
 /**

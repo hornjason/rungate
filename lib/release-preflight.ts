@@ -104,18 +104,24 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
  * major, so `^0.3.0` excludes `0.4.0`. Getting that backwards would make
  * this answer `true` for every bump and the guard would certify nothing.
  *
- * Deliberately narrow: `harnessDevDepRange` only ever emits `^x.y.0-0`, so
- * this handles carets and refuses anything else rather than pretending to be
- * a semver range parser.
+ * Deliberately narrow: `harnessDevDepRange` only ever emits caret clauses,
+ * alone or joined by ` || ` (`^0.8.0 || ^0.8.55-0`), so this handles those
+ * and refuses anything else rather than pretending to be a semver range
+ * parser. A range holds when any one clause does.
  *
  * A PRERELEASE version follows npm's rule and not "ignore the suffix": it
  * satisfies a range only when the range itself carries a prerelease on the
  * same major.minor.patch, and sits at or above it. `0.9.0-rc.1` is outside
- * `^0.9.0` and inside `^0.9.0-0`. This function used to read the suffix away
+ * `^0.9.0` and inside `^0.9.0-0`, and `0.8.55-rc.1` is outside `^0.8.0` and
+ * inside `^0.8.55-0`. This function used to read the suffix away
  * and answer `true` for the first, so a candidate's scaffold-installable
  * check passed while the range could not install the candidate (CRC-F2).
  */
 export function satisfiesCaret(version: string, range: string): boolean {
+  return range.split("||").some(clause => satisfiesCaretClause(version, clause.trim()));
+}
+
+function satisfiesCaretClause(version: string, range: string): boolean {
   const r = /^\^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(range);
   const v = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(version);
   if (!r || !v) return false;
