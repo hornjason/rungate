@@ -35,6 +35,10 @@ describe("hooks/lib/comment-template.ts — alert 10", () => {
     expect(extractCommentBody(`gh issue comment 1 -b 'it is'`)).toBe("it is");
     expect(extractCommentBody(`gh issue comment 1 --body "say \\"hi\\" now"`)).toBe(`say \\"hi\\" now`);
   });
+  test("an apostrophe inside a double-quoted body stays in the body", () => {
+    expect(extractCommentBody(`gh issue comment 5 --body "It's done. REPLACE: x"`)).toBe("It's done. REPLACE: x");
+    expect(extractCommentBody(`gh issue comment 5 -b 'say "hi"'`)).toBe('say "hi"');
+  });
 });
 
 describe("lib/conformity.ts — alerts 2 and 3", () => {
@@ -45,6 +49,10 @@ describe("lib/conformity.ts — alerts 2 and 3", () => {
   });
   test("frontmatter values still read, trimmed", () => {
     expect(parseFrontmatter("---\ntitle:   A spec  \nx-y: 1\n---\n")).toMatchObject({ title: "A spec", "x-y": "1" });
+  });
+  test("hasBracketedSpan: a run of closing brackets with no opener is read fast", () => {
+    expect(took(() => hasBracketedSpan("]".repeat(N)))).toBeLessThan(BUDGET_MS);
+    expect(hasBracketedSpan("]]]x[a]")).toBe(true);
   });
   test("alert 3: a bracket run with no closing bracket is read fast", () => {
     expect(took(() => hasBracketedSpan("[".repeat(N)))).toBeLessThan(BUDGET_MS);
@@ -103,6 +111,10 @@ describe("lib/spec-evidence.ts — alerts 4 and 5", () => {
   test("a criterion line and annotation line of tabs are read fast", () => {
     const content = `- [ ] A-0:${"\t".repeat(N)}x\r\n  proved-by:${"\t".repeat(N)}x\r\n`;
     expect(took(() => parseCriteria(content))).toBeLessThan(BUDGET_MS);
+  });
+  test("CRLF criterion lines parse, empty statement included", () => {
+    expect(parseCriteria("- [x] SC-1: does a thing\r\n")[0]?.id).toBe("SC-1");
+    expect(parseCriteria("- [x] SC-7:\r\n  needs: test\r\n")[0]?.id).toBe("SC-7");
   });
   test("a criterion and its annotation still parse", () => {
     const c = parseCriteria("- [x] SC-12:   states a thing\n  proved-by: run 2026-12-01 bun test\n");

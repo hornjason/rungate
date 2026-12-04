@@ -252,7 +252,7 @@ export function hasContent(value: string | null): value is string {
  * zero criteria makes every downstream count vacuously green.
  */
 export function parseCriteria(content: string): ParsedCriterion[] {
-  const lines = content.split("\n");
+  const lines = content.split(/\r?\n/);
   const out: ParsedCriterion[] = [];
 
   for (let i = 0; i < lines.length; i++) {

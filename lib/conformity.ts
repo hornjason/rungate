@@ -136,9 +136,13 @@ export const CONFORMITY_TEST_BUDGET_MS = 60_000;
  */
 export function hasBracketedSpan(text: string): boolean {
   let segmentStart = 0;
-  for (let close = text.indexOf("]"); close !== -1; close = text.indexOf("]", segmentStart)) {
-    const open = text.indexOf("[", segmentStart);
-    if (open !== -1 && open < close - 1) return true;
+  let open = text.indexOf("[");
+  for (let close = text.indexOf("]"); close !== -1 && open !== -1; close = text.indexOf("]", segmentStart)) {
+    // Rescan for "[" only once the cached one lies behind the segment; with
+    // none left anywhere, no later segment can name a span.
+    if (open < segmentStart) open = text.indexOf("[", segmentStart);
+    if (open === -1) return false;
+    if (open < close - 1) return true;
     segmentStart = close + 1;
   }
   return false;
