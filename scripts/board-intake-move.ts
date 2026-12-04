@@ -6,7 +6,8 @@
  * why each refusal exists, is in `lib/board-intake-move.ts`.
  *
  * Prints a `::notice` on success and a `::error` naming the cause on every
- * refusal, so a workflow step that runs it shows the reason as an annotation.
+ * refusal (INDEX_TRUNCATED is a `::warning` and exit 0 unless
+ * RUNGATE_REQUIRE_BOARD_INDEX is `true`, see `report`), so a workflow step that runs it shows the reason as an annotation.
  * An empty `--item` is accepted here and refused by the library as NO_ITEM,
  * which says which half of the intake failed.
  *
@@ -72,14 +73,29 @@ export async function main(argv: readonly string[]): Promise<number> {
   return report(result, { out: line => console.log(line), err: line => console.error(line) });
 }
 
+/** The consumer switch: exactly the string `true` makes an UNMEASURED index reading fatal. */
+export const REQUIRE_BOARD_INDEX_VARIABLE = "RUNGATE_REQUIRE_BOARD_INDEX";
+
 /**
- * Print a result as its annotation and return the exit code: every refusal,
- * INDEX_TRUNCATED included, is an `::error` and a non-zero exit. Whether an
- * UNMEASURED index reading may be non-fatal is left to a successor of #3684.
+ * Print a result as its annotation and return the exit code. Every refusal is
+ * an `::error` and a non-zero exit, except INDEX_TRUNCATED (the item's index
+ * membership is UNMEASURED, not absent): it is a `::warning` naming UNMEASURED
+ * and exit 0, unless `RUNGATE_REQUIRE_BOARD_INDEX` is exactly `true`, which
+ * turns it back into an `::error` and exit 1 (#3684, config-access.md: the
+ * consumer decides whether UNMEASURED is fatal). INDEX_LAGGING and OVERWRITTEN
+ * always fail.
  */
-export function report(result: Awaited<ReturnType<typeof moveToColumn>>, io: { out: (line: string) => void; err: (line: string) => void }): number {
+export function report(
+  result: Awaited<ReturnType<typeof moveToColumn>>,
+  io: { out: (line: string) => void; err: (line: string) => void },
+  env: Record<string, string | undefined> = process.env,
+): number {
   if (result.ok) {
     io.out(`::notice title=Board intake::${result.message}`);
+    return 0;
+  }
+  if (result.reason === "INDEX_TRUNCATED" && env[REQUIRE_BOARD_INDEX_VARIABLE] !== "true") {
+    io.out(`::warning title=Board intake (UNMEASURED)::${result.message} Set the variable ${REQUIRE_BOARD_INDEX_VARIABLE} to true to make this fatal.`);
     return 0;
   }
   io.err(`::error title=Board intake::${result.message}`);

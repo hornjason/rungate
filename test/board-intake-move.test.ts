@@ -354,18 +354,46 @@ describe("#3684: the index check pages the query, and past its bound refuses as 
     expect(r.result.ok ? "" : r.result.message).toContain(String(MAX_INDEX_PAGES));
   });
 
-  test("the script reports every refusal, INDEX_TRUNCATED included, as ::error and EXIT_REFUSED", () => {
+  test("every refusal except INDEX_TRUNCATED is ::error and EXIT_REFUSED, whatever the switch says", () => {
     const out: string[] = [];
     const err: string[] = [];
     const io = { out: (l: string) => void out.push(l), err: (l: string) => void err.push(l) };
 
-    for (const why of ["INDEX_TRUNCATED", "INDEX_LAGGING", "OVERWRITTEN", "API_FAILED", "VALUES_TRUNCATED", "UNEXPECTED"] as const) {
-      out.length = 0;
-      err.length = 0;
-      expect(report({ ok: false, reason: why, message: "bad" }, io), why).toBe(EXIT_REFUSED);
-      expect(err.join("\n")).toContain("::error title=Board intake::bad");
-      expect(out.join("\n")).not.toContain("::warning");
+    for (const why of ["INDEX_LAGGING", "OVERWRITTEN", "API_FAILED", "VALUES_TRUNCATED", "UNEXPECTED"] as const) {
+      for (const env of [{}, { RUNGATE_REQUIRE_BOARD_INDEX: "true" }]) {
+        out.length = 0;
+        err.length = 0;
+        expect(report({ ok: false, reason: why, message: "bad" }, io, env), why).toBe(EXIT_REFUSED);
+        expect(err.join("\n")).toContain("::error title=Board intake::bad");
+        expect(out.join("\n")).not.toContain("::warning");
+      }
     }
+  });
+
+  test("INDEX_TRUNCATED: a ::warning naming UNMEASURED and exit 0, unless RUNGATE_REQUIRE_BOARD_INDEX is exactly 'true'", () => {
+    const message = "More than 1000 items match 'In review' for item PVTI_x (the bound is 10 pages of 100), so its membership is UNMEASURED";
+    for (const [value, fatal] of [[undefined, false], ["TRUE", false], ["1", false], ["", false], ["true", true]] as const) {
+      const out: string[] = [];
+      const err: string[] = [];
+      const io = { out: (l: string) => void out.push(l), err: (l: string) => void err.push(l) };
+      const code = report({ ok: false, reason: "INDEX_TRUNCATED", message }, io, value === undefined ? {} : { RUNGATE_REQUIRE_BOARD_INDEX: value });
+      expect(code, String(value)).toBe(fatal ? EXIT_REFUSED : 0);
+      if (fatal) {
+        expect(err.join("\n")).toContain(`::error title=Board intake::${message}`);
+        expect(out).toHaveLength(0);
+      } else {
+        expect(out.join("\n")).toContain("::warning title=Board intake (UNMEASURED)::");
+        expect(out.join("\n")).toContain("UNMEASURED");
+        expect(out.join("\n")).toContain("PVTI_x");
+        expect(err).toHaveLength(0);
+      }
+    }
+  });
+
+  test("the scaffolded move step passes the consumer variable through env", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../lib/scaffold/board-intake-workflow.ts", import.meta.url), "utf8");
+    expect(src).toContain("RUNGATE_REQUIRE_BOARD_INDEX: \\${{ vars.RUNGATE_REQUIRE_BOARD_INDEX }}");
   });
 });
 

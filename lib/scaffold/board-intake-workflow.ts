@@ -226,6 +226,7 @@ ${indent(buildBoardIntakeAddScript(opts.version), "          ")}
           PROJECT_ID: \${{ steps.add.outputs.projectId }}
           ITEM_ID: \${{ steps.add.outputs.itemId }}
           COLUMN: In review
+          RUNGATE_REQUIRE_BOARD_INDEX: \${{ vars.RUNGATE_REQUIRE_BOARD_INDEX }}
         run: |
 ${indent(buildBoardIntakeMoveScript(opts.version), "          ")}
 `;
