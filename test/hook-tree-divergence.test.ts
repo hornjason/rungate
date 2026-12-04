@@ -3,7 +3,7 @@
  * copy wins.
  *
  * Covers SC-1 and SC-2 of #713. SC-3 is answered below and needs no new
- * check; SC-4 is NOT met and says so.
+ * check; SC-4 and SC-5 were met on 2026-12-02 (machine state, below).
  *
  * ## Where this stops, because most of #713 already has a check
  *
@@ -40,24 +40,18 @@
  * sentence in a closed issue, and reads the registration through the same
  * binding the rest of this file uses.
  *
- * ## SC-4 and SC-5 are NOT met, and this file does not pretend otherwise
+ * ## SC-4 and SC-5: met on 2026-12-02, as machine state
  *
- * Measured 2026-10-20 with `ls -lO ~/.pai/hooks/`: all eight superseded
- * `.pai` copies carry the `uchg` immutable flag. Removing them needs
- * `chflags nouchg` run deliberately by Jason, and an agent must not silently
- * clear an integrity flag. **SC-4: not met, blocked on Jason.**
+ * On 2026-10-20 (`ls -lO ~/.pai/hooks/`) all eight superseded `.pai` copies
+ * carried the `uchg` immutable flag, and the two stale `.tmp` files
+ * (`AutoVerifyGate.hook.ts.tmp`, `MergeGuard.hook.ts.tmp`) were refused by a
+ * `PreToolUse` guard on any Bash write to a hook-file path. Both were cleared:
+ * the eight copies and both `.tmp` files have been in
+ * `~/.pai/hooks-retired-2026-12-02` since 2026-12-02 19:24Z (recorded on the
+ * issue). CI cannot see `~/.pai`, so this is reported, not asserted, here.
  *
- * **SC-5 is also blocked, by something the issue did not know about.** The
- * two stale `.tmp` files (`AutoVerifyGate.hook.ts.tmp`,
- * `MergeGuard.hook.ts.tmp`, both 2026-09-17 11:51) carry NO `uchg` flag — so
- * by the issue's reasoning they should have been deletable. They are not: a
- * `PreToolUse` guard refuses any Bash write to a hook-file path, `.tmp`
- * included, and it refuses a `cp` backup of them as well. That is a second,
- * independent blocker, and routing around an integrity guard is not a repair.
- * **SC-5: not met, blocked — needs Jason, same gesture as SC-4.**
- *
- * The ratchet below is what holds the line until both happen. It is the "say
- * what the number means" form from
+ * `DUPLICATE_RATCHET` below holds the line for the seven that remain. It is
+ * the "say what the number means" form from
  * `.claude/rules/checks-must-be-able-to-fail.md`, not a waiver.
  *
  * ## Where SC-1 is taken literally and where it is not
@@ -258,10 +252,10 @@ const FOREIGN_SPELLING_RATCHET: string[] = ["PAI_HOOKS_DIR"];
  * do-not-touch while `~/.pai/hooks` holds `uchg` flags and orphaned staged
  * work (`cd24a91e`, tag `orphaned-staged-20261021`).
  *
- * Keyed on the VARIABLE, like the entry above it, because the resolved
- * directory is a machine path and there are nine hook names behind this one
- * fact. The ratchet refuses in both directions, so re-pointing the variable
- * without deleting this entry in the same commit fails.
+ * Keyed on the VARIABLE, because the resolved directory is a machine path
+ * and there are seven hook names behind this one fact. The ratchet refuses in
+ * both directions, so re-pointing the variable without deleting this entry in
+ * the same commit fails.
  */
 
 const PAI_HOOKS = homePath(".pai", "hooks");
@@ -782,12 +776,10 @@ describe("#713 SC-3 / #1585: AgentBriefGuard is user-scoped, so the repo must no
  *   every hook added. Thirty registrations behind one misdirected variable
  *   are ONE fact, so the ratchet keys on the VARIABLE.
  *
- * ## SC-4 and SC-5 are still not met, and this does not pretend otherwise
+ * ## SC-4 and SC-5
  *
- * Unchanged from #778: the eight `.pai` copies carry `uchg`, and the two
- * `.tmp` files are refused by a live PreToolUse guard — which refused one of
- * this session's own writes, so it is working. Both need Jason's hands.
- * Nothing below touches either.
+ * Met on 2026-12-02 as machine state (see the header). Nothing below touches
+ * either.
  *
  * ## The cheapest wrong fix, named before the repair
  *
