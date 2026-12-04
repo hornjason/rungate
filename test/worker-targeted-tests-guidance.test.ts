@@ -32,13 +32,12 @@ describe("worker test guidance (#3587)", () => {
       expect(md).not.toContain("Run `bun test` —");
       expect(md).not.toContain("Run the full suite");
       // consumer-safe: the template names a variable, not rungate-only scripts
-      expect(md).toContain("${TARGETED_TEST_CMD}");
+      expect(md).toContain("${TEST_RUN}");
       expect(md).not.toContain("scripts/agent-test.ts");
-      expect(md).not.toMatch(/`bun test`/);
       // rungate's own generated brief resolves it to dev.agentTestCmd
       const gen = read(`.claude/agents/${brief}.md`);
       expect(gen).toContain("`bun scripts/agent-test.ts`");
-      expect(gen).not.toMatch(/`bun test`/);
+      expect(gen).not.toContain("Run the full suite");
     });
   }
 });
