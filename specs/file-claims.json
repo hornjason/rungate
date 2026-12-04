@@ -83,6 +83,15 @@
         "test/stale-ttl-cleanup-hook.test.ts"
       ],
       "issue": 3658
+    },
+    {
+      "owner": "w/3672-rg-w326",
+      "paths": [
+        "scripts/release-rehearsal-read.ts",
+        "test/release-rehearsal-read.test.ts",
+        "docs/guides/RELEASING.md"
+      ],
+      "issue": 3672
     }
   ]
 }
