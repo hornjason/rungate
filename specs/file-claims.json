@@ -67,16 +67,6 @@
       "issue": 3574
     },
     {
-      "owner": "w/3511-rg-w315",
-      "paths": [
-        ".github/workflows/board-live-readings.yml",
-        "scripts/board-live-readings.ts",
-        "lib/board-live-readings.ts",
-        "test/board-live-readings.test.ts"
-      ],
-      "issue": 3511
-    },
-    {
       "owner": "w/3664-rg-w320",
       "paths": [
         "lib/stage-ladder.ts",
