@@ -380,7 +380,7 @@ longer read by any workflow and can be deleted.
 
 The rollback drill (CRC-M15, #3646): to run the `rollback` job against the live
 registry once, commit `.claude/rungate/release-drill.json` as
-`{"version": "<X.Y.Z-drill.N>", "tag": "drill"}` together with that version's bump,
+`{"version": "<X.Y.Z-rc.0>", "tag": "drill"}` together with that version's bump,
 on a throwaway branch that never merges, then tag that commit as for any release.
 The version is a prerelease (#3712): since ADR-036 row 4 (#3593) a final is refused
 before the publish unless its tree is a soaked candidate's, so a final drill would
@@ -394,4 +394,11 @@ writes `refused-<x-y-z>`, and `rollback` runs. The release job ends red by desig
 names: the live run shows the STALE reading, the OIDC `refused-` write and the job's
 run, not a `latest` that moved and came back. The marker lives only on the throwaway
 branch, so nothing on `main` needs deleting. The drill spends its prerelease version
-(`X.Y.Z-drill.N`) and no other: the next real release is still `X.Y.Z`.
+(`X.Y.Z-rc.0`) and no other: the next real release is still `X.Y.Z`. It is named
+`rc.0` because `-rc.N` is the only prerelease shape the standing line and the
+`harnessVersion` patterns accept, and `rc.0` sorts below every real candidate:
+`lastCandidate()` (`lib/release-soak.ts`) takes the highest `v*-rc.*` tag, so a real
+`X.Y.Z-rc.1` outranks the drill's tag. Real candidates start at `rc.1`; `rc.0` is
+spent by the drill and is never cut for real. The drill's tag stays (tags are never
+deleted or moved); with no real candidate cut, a final refuses by name because the
+drill's tree is not a candidate's.

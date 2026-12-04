@@ -52,9 +52,9 @@ describe("scripts/release-drill.ts decides the dist-tag", () => {
     expect(r.out).toBe("dist_tag=latest\ndrill=false\n");
   });
 
-  test("a prerelease marker (#3712) drills only its own version: a final is refused by the soak guard, so the drill is `X.Y.Z-drill.N`", () => {
-    const marker = '{"version":"0.8.56-drill.1","tag":"drill"}';
-    const own = run(SCRIPT, marker, "0.8.56-drill.1");
+  test("a prerelease marker (#3712) drills only its own version: a final is refused by the soak guard, so the drill is `X.Y.Z-rc.0`", () => {
+    const marker = '{"version":"0.8.56-rc.0","tag":"drill"}';
+    const own = run(SCRIPT, marker, "0.8.56-rc.0");
     expect(own.code).toBe(0);
     expect(own.out).toBe("dist_tag=drill\ndrill=true\n");
     // The pair varies only the version: the final the drill precedes is a real release.
@@ -62,8 +62,8 @@ describe("scripts/release-drill.ts decides the dist-tag", () => {
     expect(final.code).toBe(0);
     expect(final.out).toBe("dist_tag=latest\ndrill=false\n");
     // A prerelease marker still has to name `drill`, and a `v` prefix is still no version.
-    expect(run(SCRIPT, '{"version":"0.8.56-drill.1","tag":"latest"}', "0.8.56-drill.1").code).toBe(1);
-    expect(run(SCRIPT, '{"version":"v0.8.56-drill.1","tag":"drill"}', "0.8.56-drill.1").code).toBe(1);
+    expect(run(SCRIPT, '{"version":"0.8.56-rc.0","tag":"latest"}', "0.8.56-rc.0").code).toBe(1);
+    expect(run(SCRIPT, '{"version":"v0.8.56-rc.0","tag":"drill"}', "0.8.56-rc.0").code).toBe(1);
   });
 
   test("a drill is refused under `latest` or any tag but drill, and an unreadable marker is refused, never read as no marker", () => {
