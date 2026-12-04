@@ -14,7 +14,8 @@
  * edit's cause was fixed (#2639); the record is on #1722. Any write a person
  * made after that is a hand edit, and each is named. It reads UNMEASURED until
  * the account has written at least once since then. Exit 0 only when the
- * window is open and holds no hand edit; UNMEASURED and SHORT both refuse.
+ * window is open and holds no hand edit; UNMEASURED and SHORT both refuse,
+ * except an events read that hit GitHub's page cap (#3598), which exits 2.
  *
  * Not part of `board-conformance`'s readings. The stage ladder runs that
  * command inside the required `test` check, so a reading there would let one
@@ -34,10 +35,21 @@ import { nextCursor } from "../lib/graphql-cursor";
 import { BOARD_WRITE_EVENTS, boardWritesOf, handEditVerdict, type BoardWrite, type PipelineIdentity } from "../lib/hand-edits";
 import { inMilestoneFamily, readMilestonePrefix } from "../lib/live-issues";
 
-/** Every refusal exits through this, once. */
+/** Every refusal exits through this, once, except the page-cap UNMEASURED (HAND_EDITS_LIMIT_EXIT). */
 export const HAND_EDITS_REFUSAL_EXIT = 1;
 
+/**
+ * GitHub's REST cap on how far back the events feed can be paged (#3598). A
+ * read that hits it is UNMEASURED, and exits with this code so the workflow
+ * can tell it from a hand edit or any other refusal.
+ */
+export const HAND_EDITS_LIMIT_EXIT = 2;
+
 const COMMAND = "hand-edits";
+
+/** The 422 GitHub answers with when a page is past its cap. */
+const PAGINATION_LIMITED = /pagination is limited/i;
+
 
 /** The two reads the reading needs, so a test can hand it a board. */
 export interface HandEditsSource {
@@ -155,7 +167,7 @@ async function movedSince(
   titles: Set<string>,
   current: Set<number>,
   since: string,
-): Promise<{ issues: Set<number> } | { why: string }> {
+): Promise<{ issues: Set<number>; limitedWhy?: string } | { why: string }> {
   const moved = new Set<number>();
   // The oldest time seen so far, in ms. Newest-first means no later event is
   // newer than it by more than ORDER_TOLERANCE_MS.
@@ -163,7 +175,15 @@ async function movedSince(
   const sinceMs = Date.parse(since);
   let reachedStart = false;
   for (let page = 1; ; page++) {
-    const events = await src.repoEvents(page);
+    let events: unknown[];
+    try {
+      events = await src.repoEvents(page);
+    } catch (e) {
+      const message = (e as Error).message;
+      if (!PAGINATION_LIMITED.test(message)) throw e;
+      // What was read so far is returned, so a hand edit found before the cap is still named.
+      return { issues: moved, limitedWhy: `the repository's issue events could not be read past GitHub's page limit: stopped at page ${page} before reaching ${since} (${message})` };
+    }
     if (!Array.isArray(events)) return { why: "the repository's issue events could not be read" };
     for (const e of events as Node[]) {
       const at = typeof e.created_at === "string" ? e.created_at : null;
@@ -172,7 +192,8 @@ async function movedSince(
       // only sound newest-first. MEASURED on 2026-11-18:
       // GET /repos/{owner}/{repo}/issues/events returns newest first. Checked
       // on every event rather than trusted, so a feed in any other order
-      // refuses. The read runs to a short page; it does not end on age.
+      // refuses. The read ends on a short page, or once a page lies past the
+      // window by more than the tolerance (#3598).
       // #3423: the feed is ordered by event id, and created_at can invert by
       // a second between neighbours (2026-11-29T14:10:11Z follows
       // 2026-11-29T14:10:10Z), so only a jump past the tolerance refuses.
@@ -184,7 +205,7 @@ async function movedSince(
       floor = floor === null ? atMs : Math.min(floor, atMs);
       // Skipped when before the window. The read does NOT end here: an event
       // on a later page may still be out of order, and only reading it can
-      // refuse (#3423 round 2). It ends on a short page.
+      // refuse (#3423 round 2) while it stays within the tolerance of the window.
       if (atMs < sinceMs) {
         reachedStart = true;
         continue;
@@ -196,6 +217,11 @@ async function movedSince(
     }
     // A short page is the end of the history.
     if (events.length < 100) break;
+    // #3598: the feed is newest-first and created_at inverts by at most the
+    // tolerance between neighbours, so once the oldest event seen is more than
+    // the tolerance before the window, nothing later can be inside it. Reading
+    // on only walks toward GitHub's page cap, which the board has outgrown.
+    if (floor !== null && floor + ORDER_TOLERANCE_MS < sinceMs) break;
   }
   if (!reachedStart) return { why: `the repository's issue events ended before ${since}, so the start of the window was never read` };
   return { issues: moved };
@@ -207,7 +233,7 @@ export async function readPayloadWrites(
   repo: string,
   prefix: string,
   since: string,
-): Promise<{ writes: BoardWrite[]; issues: number } | { why: string }> {
+): Promise<{ writes: BoardWrite[]; issues: number; limitedWhy?: string } | { why: string }> {
   const [owner, name] = repo.split("/");
   if (!owner || !name) return { why: `--repo ${JSON.stringify(repo)} is not owner/name` };
   const family = await readFamily(src, owner, name, prefix);
@@ -227,7 +253,7 @@ export async function readPayloadWrites(
   if ("why" in moved) return moved;
   const again = await read([...moved.issues].sort((a, b) => a - b));
   if (again !== null) return { why: again };
-  return { writes, issues: family.issues.size + moved.issues.size };
+  return { writes, issues: family.issues.size + moved.issues.size, ...(moved.limitedWhy === undefined ? {} : { limitedWhy: moved.limitedWhy }) };
 }
 
 function liveSource(repo: string): HandEditsSource {
@@ -268,7 +294,7 @@ export async function main(
       lines: [`${COMMAND}: UNMEASURED — --prefix and --repo are both required, e.g. --prefix Convergence --repo owner/name`],
     };
   }
-  let read: { writes: BoardWrite[]; issues: number } | { why: string } | null = null;
+  let read: { writes: BoardWrite[]; issues: number; limitedWhy?: string } | { why: string } | null = null;
   const { since } = deps.identity;
   if (deps.identity.account !== null && since !== null && !Number.isNaN(Date.parse(since))) {
     try {
@@ -280,8 +306,17 @@ export async function main(
     }
   }
   const writes = read !== null && "writes" in read ? read.writes : null;
+  const limitedWhy = read !== null && "limitedWhy" in read && read.limitedWhy !== undefined ? read.limitedWhy : null;
   const verdict = handEditVerdict(writes, deps.identity, read !== null && "why" in read ? read.why : null);
   const issues = read !== null && "issues" in read ? read.issues : 0;
+  // #3598: the events feed ran into GitHub's page cap. A hand edit already read
+  // is still named and still fails (SHORT, below); otherwise the reading is
+  // UNMEASURED by the cap alone, which has its own exit so the job can say so
+  // without going red for it.
+  if (limitedWhy !== null && verdict.status !== "short") {
+    const also = verdict.status === "unmeasured" ? [`${COMMAND}: UNMEASURED — ${verdict.why}`] : [];
+    return { code: HAND_EDITS_LIMIT_EXIT, lines: [`${COMMAND}: UNMEASURED — ${limitedWhy}`, ...also] };
+  }
   if (verdict.status === "unmeasured") {
     return { code: HAND_EDITS_REFUSAL_EXIT, lines: [`${COMMAND}: UNMEASURED — ${verdict.why}`] };
   }
