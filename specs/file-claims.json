@@ -74,6 +74,15 @@
         "test/ai-review-answered.test.ts"
       ],
       "issue": 3574
+    },
+    {
+      "owner": "w/3665-nuc-w6",
+      "paths": [
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "test/ticked-sc-cover.test.ts",
+        "test/behavioral-sc-ratchet.test.ts"
+      ],
+      "issue": 3665
     }
   ]
 }

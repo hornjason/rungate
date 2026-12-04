@@ -695,10 +695,12 @@ acceptance test, so it is also the honest answer to *when is the engine done*
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
-- [ ] SC-2840: On a push to main, on a schedule and by workflow_dispatch, the live-board readings run as one reading that is red when any reading is short or unmeasured, and that updates one open tracker issue in place with which items were short, which unmeasured and why, the commit and run read, and the time (ADR-042 Decisions 2 and 3). (behavioral)
+- [x] SC-2840: On a push to main, on a schedule and by workflow_dispatch, the live-board readings run as one reading that is red when any reading is short or unmeasured, and that updates one open tracker issue in place with which items were short, which unmeasured and why, the commit and run read, and the time (ADR-042 Decisions 2 and 3). (behavioral)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
+      proved-by: test/board-live-readings.test.ts
+      fingerprint: d3dc0c2d
 - [ ] SC-2841: Once Decomposition row 1 of ADR-042 has merged, the required test check of a pull request whose diff touches none of ADR-042 Decision 4's board-pipeline paths, of a push to main and of release.yml does not execute the done items whose command reads the live board, a test pins that the set of such items equals the named IDs (B1, B2, B3, B4, B6, E1, E2, E3, E4, F1, F2) so a change to it needs a reviewed diff, and while every other non-machine-scoped done item still runs and a test proves each side can fail (ADR-042 Decision 1). (behavioral)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test

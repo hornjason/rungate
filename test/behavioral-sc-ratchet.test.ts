@@ -85,7 +85,8 @@ const SPECS = join(ROOT, "specs");
 // 37: SC-2835 (#3477) is ticked by test/package-worktrees.test.ts, which builds the package and runs both commands in a repository with no other rungate package; the case that deletes a reached file and watches claim-files stop is its mutation check.
 // 39: SC-2836 (#3478) is ticked by test/package-review.test.ts, which builds the package and runs the three commands in a repository with no other rungate package; the case that deletes a reached file and watches ai-review-findings stop is its mutation check.
 // 40: SC-2838 (#3479) is ticked by test/package-board.test.ts, which builds the package, installs its manifest's dependencies and runs five of its commands in a repository with no other rungate package; the case that deletes a reached file and watches board-id stop is its mutation check.
-const BEHAVIORAL_TICKED_RATCHET = 40;
+// 41: SC-2840 (#3665) is ticked by test/board-live-readings.test.ts, which runs the real script against a fake `gh` and a mutant lib whose exit constants are 0; the box waited for the workflow's first reading on main, which is issue #3668 reading MET at 2026-12-04T10:17Z (run 47314317453).
+const BEHAVIORAL_TICKED_RATCHET = 41;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];
