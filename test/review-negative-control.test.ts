@@ -2385,10 +2385,10 @@ describe("#3358: the tenth readings bank the first half only: it clears the floo
 // Covers CRC-A4 (CODE-REVIEW-CONVERGENCE-SPEC.md): both halves clear the floor.
 //
 // Broken to prove it fails, each one tried: a banked outcome flipped reddens
-// the re-score case; the stale-doc-line clean arm given one blocking finding
-// reddens the QUIET and floor cases; the convergence spec put back under
-// [described-defect] in base-keeps.txt reddens the allowlist case; a draw that
-// cites the control banked counted: true reddens the counted case.
+// the re-score and the README-row cases; the stale-doc-line clean arm given one
+// blocking finding reddens the re-score and QUIET cases; the convergence spec
+// put back under [described-defect] in base-keeps.txt reddens the allowlist
+// case; a banked draw whose finding cites the spec reddens the counted case.
 describe("#3603: the eleventh readings clear CRC-A4's second half, re-measure three clean arms, and bank no draw that saw the spec", () => {
   const block = A4_READINGS.eleventhReadings;
   const cases = (block?.cases ?? []) as any[];
