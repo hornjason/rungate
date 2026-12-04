@@ -179,6 +179,9 @@ describe("#2193: every refusal names its own cause", () => {
   test("the item missing from an index page that has more: INDEX_TRUNCATED, not a missing card", async () => {
     const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: [indexPage(["PVTI_other"], true)] });
     expect(reason(r.result)).toBe("INDEX_TRUNCATED");
+    // No cursor: it stops on page 1 and says so, rather than re-reading page 1 to the bound.
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(1);
+    expect(r.result.ok ? "" : r.result.message).toContain("named no cursor");
   });
 
   test("the API failing three times on one call: API_FAILED, after two waits and three tries", async () => {
