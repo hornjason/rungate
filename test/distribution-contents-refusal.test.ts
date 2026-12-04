@@ -593,4 +593,16 @@ esac
     expect(box, "the criterion line moved: find it again").toBeDefined();
     expect(box, "the criterion's own checkbox stays open").toMatch(/^- \[ \] CRC-M15:/);
   });
+
+  // For #3644, which serves criterion CRC-M15 without completing it: the audit bullet's "Since #3627" entry described the first rollback
+  // target (a version-list filter) after #3640's review rounds replaced it with a read taken before the publish.
+  test("the audit bullet names the rollback target the workflow uses: the latest read before the publish, not a version-list filter", () => {
+    const spec = readFileSync(join(ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
+    const bullet = spec.split("\n").find((l) => l.startsWith("- **CRC-M15** `lib/distribution-standing.ts`"));
+    expect(bullet, "the audit bullet moved: find it again").toBeDefined();
+    const since = (bullet as string).slice((bullet as string).indexOf("**Since #3627"));
+    expect(since, "the entry must not describe the replaced version-list target").not.toContain("highest unrefused stable version");
+    expect(since, "the entry names the pre-publish read the rollback moves latest to").toContain("previous_latest");
+    expect(since, "the entry still says the criterion is not complete").toContain("Still open, so the item stays unticked");
+  });
 });

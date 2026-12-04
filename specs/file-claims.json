@@ -62,6 +62,14 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3627
+    },
+    {
+      "owner": "w/3644-rg-w311",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/distribution-contents-refusal.test.ts"
+      ],
+      "issue": 3644
     }
   ]
 }
