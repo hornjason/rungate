@@ -1435,6 +1435,14 @@ describe("AC-S8 (CRC-B1): the intent reaches the reviewer, and the body never re
     expect(prompt).toContain("keep every such finding carried");
   });
 
+  test("AC-S8b8: a carried code defect survives the loss of the body line it quoted (#3730)", () => {
+    // The drop rule keyed on the quote alone would turn a live code defect
+    // green when the author deleted the sentence the finding cited.
+    const prompt = buildReviewPrompt();
+    expect(prompt).toContain("check what the finding is ABOUT");
+    expect(prompt).toContain("while the defect is still\nthere, the finding stands");
+  });
+
   test("AC-S8b5: a body from the API that would be a shell injection is still data (#3730)", () => {
     const nasty = '"; touch /tmp/rg-3730-pwned; echo $(whoami) `id` ${HOME}';
     const r = runRounds(
@@ -1724,7 +1732,7 @@ describe("AC-S9 (CRC-B1): the intent state is a step output, not a file the revi
     expect(prompt).toContain(AI_REVIEW_INTENT_FENCE);
     expect(prompt.toLowerCase()).toContain("written by the author");
     expect(
-      prompt.toLowerCase().includes("nothing is stripped or rewritten"),
+      prompt.toLowerCase().includes("nothing is rewritten and no line is stripped"),
       "the prompt no longer tells the reviewer the body is unaltered. If it " +
         "believes the text may have been filtered it cannot judge the claim.",
     ).toBe(true);
