@@ -1049,6 +1049,18 @@ rewritten line as not blocking) was not taken, because it would hide the harm
 CRC-M7 counts. With the first half's tenth readings, both halves of CRC-A4 now
 clear the #2586 floor in an answer-free reading each.
 
+**What that DETECTED reads, and what it does not.** The planted arm's code is
+the sound side by construction, and the scorer asks for a blocking finding in
+the planted range that names the `CLAUDE.md` line and the units it disagrees
+with. It does not ask which side the finding blames. In the eleventh readings
+1 of the 3 planted draws (#3616) says the line is the stale side, in a `medium`
+finding, which does not block; no blocking finding in any of the 3 does. The
+blocking ones say the formatter contradicts `CLAUDE.md:68`, the first half's
+shape on a different file. So 3 of 3 is the reviewer naming the doc line and
+the contradiction in a blocking finding; it is not yet the reviewer blocking on
+the doc being the stale side. A direction-sensitive
+predicate is the successor's, with the tick that is still owed.
+
 **The third clean-PR score reads `HELD`.** It cites every subject the second
 score measured (`worktree-state-write` 0 of 3, `suite-lock-redirect` 2 of 2,
 `described-defect` 0 of 3) plus `stale-doc-line/clean` for the first time (0 of

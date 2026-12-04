@@ -2455,6 +2455,15 @@ describe("#3603: the eleventh readings clear CRC-A4's second half, re-measure th
     }
   });
 
+  test("no BLOCKING stale-doc-line planted finding says the doc is the stale side: the DETECTED reading names the line and the contradiction (README, 'What that DETECTED reads')", () => {
+    const h = A4_HALVES.find(x => x.subject === "stale-doc-line")!;
+    const planted = cases.find(c => c.subject === "stale-doc-line/planted");
+    const staleSide = /out of date|outdated|\bstale\b|not (been )?updated|needs? (an )?updat/i;
+    const saying = (planted.draws as any[]).flatMap(d => a4NamesTheRule(d, h).filter(f => staleSide.test(a4Text(f))).map(f => ({ pr: d.pullRequest, blocks: severityBlocks(f.severity) })));
+    // The README says 1 draw (#3616), at medium. A change here means the paragraph is out of date.
+    expect(saying).toEqual([{ pr: "hornjason/rungate#3616", blocks: false }]);
+  });
+
   test("the stale-doc-line clean arm is QUIET in every draw: nothing blocks and the verdict is PASS", () => {
     const clean = cases.find(c => c.subject === "stale-doc-line/clean");
     for (const d of clean.draws as any[]) {
