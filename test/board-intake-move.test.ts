@@ -362,7 +362,14 @@ describe("#3684: the index check pages the query until the index ends, and a pag
     const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: [indexPage(["PVTI_x"], true, "c1"), indexPage(["PVTI_x"], true, "c1")] });
     expect(reason(r.result)).toBe("INDEX_TRUNCATED");
     expect(r.calls.filter(c => c.kind === "index")).toHaveLength(2);
-    expect(r.result.ok ? "" : r.result.message).toContain("just read with");
+    expect(r.result.ok ? "" : r.result.message).toContain("already read with");
+  });
+
+  test("a cursor cycle c1 -> c2 -> c1: INDEX_TRUNCATED on the third page, not a loop", async () => {
+    const cycle = [indexPage(["PVTI_x"], true, "c1"), indexPage(["PVTI_x"], true, "c2"), indexPage(["PVTI_x"], true, "c1")];
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: cycle });
+    expect(reason(r.result)).toBe("INDEX_TRUNCATED");
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(3);
   });
 });
 

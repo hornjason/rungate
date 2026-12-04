@@ -249,6 +249,7 @@ export async function moveToColumn(input: MoveInput, deps: MoveDeps): Promise<Mo
       // loop ends at the item or the last page, and an API error fails the step.
       let indexed = false;
       let after: string | undefined;
+      const seen = new Set<string>();
       for (let pageNo = 1; ; pageNo++) {
         const index = requireNode<{ id?: string }>(
           await call(deps, INDEX_QUERY, after === undefined ? { project: projectId, q: `status:"${column}"` } : { project: projectId, q: `status:"${column}"`, after }),
@@ -262,12 +263,13 @@ export async function moveToColumn(input: MoveInput, deps: MoveDeps): Promise<Mo
         // attempt loop retries and then names OVERWRITTEN; the index cannot
         // change that, so paging on must not hide it behind INDEX_TRUNCATED.
         if (current !== column) break;
-        if (!cursor || cursor === after) {
+        if (!cursor || seen.has(cursor)) {
           throw new Refused(
             "INDEX_TRUNCATED",
-            `The search index for '${column}' said there were more items after page ${pageNo} but ${cursor ? "named the cursor it was just read with" : "named no cursor to read them with"}, and this item was not on the ${pageNo} page${pageNo === 1 ? "" : "s"} read, so its membership is UNMEASURED — it may well be indexed and rendering. Do not read this as a missing card.`,
+            `The search index for '${column}' said there were more items after page ${pageNo} but ${cursor ? "named a cursor it was already read with" : "named no cursor to read them with"}, and this item was not on the ${pageNo} page${pageNo === 1 ? "" : "s"} read, so its membership is UNMEASURED — it may well be indexed and rendering. Do not read this as a missing card.`,
           );
         }
+        seen.add(cursor);
         after = cursor;
       }
 
