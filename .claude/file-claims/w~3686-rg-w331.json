@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3686-rg-w331",
+      "paths": [
+        ".claude/rungate/config.json",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/release-rehearsal.yml"
+      ],
+      "issue": 3686
+    }
+  ]
+}
