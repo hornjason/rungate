@@ -83,6 +83,19 @@
         "lib/stage-ladder.ts"
       ],
       "issue": 3657
+    },
+    {
+      "owner": "w/3666-rg-w321",
+      "paths": [
+        "lib/live-board-items.ts",
+        "test/live-board-items.test.ts",
+        "lib/stage-ladder.ts",
+        "test/stage-ladder.test.ts",
+        ".github/workflows/release.yml",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "docs/guides/RELEASING.md"
+      ],
+      "issue": 3666
     }
   ]
 }
