@@ -978,6 +978,14 @@ describe("#3727: from round 2 a new blocking finding only one of the round's run
     }
   });
 
+  test("one defect cited two lines apart by two runs counts 2 runs, so it is not demoted (round-1 finding on #3731)", () => {
+    const m = mergeDrafts(threeRuns([finding("lib/x.ts", "Same defect", "high", 552)], [finding("lib/x.ts", "Same defect", "high", 554)]), {
+      round: 2,
+      priorMatched: never,
+    });
+    expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([2, 2]);
+  });
+
   test("two findings on distant lines of one file stay two clusters of one run", () => {
     const m = mergeDrafts(threeRuns([finding("lib/a.ts", "one", "high", 10)], [finding("lib/a.ts", "two", "high", 40)]), {
       round: 2,

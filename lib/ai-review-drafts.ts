@@ -171,8 +171,16 @@ function locatedLine(v: unknown): number | null {
 const ADVISORY_SEVERITY = Object.entries(AI_REVIEW_SEVERITIES).find(([, blocks]) => !blocks)?.[0] ?? "low";
 
 /**
+ * How far apart two runs' lines for one defect may be and still count as one
+ * place for the run count (#3727). Wider than the merge's one line: two runs
+ * citing one defect at 552 and 554 must count 2, and a cluster can only
+ * over-count, which lands on blocking. A fixed span is a bound, not a proof.
+ */
+const CLUSTER_SPAN = 5;
+
+/**
  * Whether two findings cite one place for the run count (#3727): the same
- * file and both lines located and at most one apart, whatever their wording.
+ * file and both lines located and at most CLUSTER_SPAN apart, whatever their wording.
  * Used only to COUNT the runs that raised a defect, never to merge findings.
  */
 function sameLocatedCluster(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
@@ -187,7 +195,7 @@ function sameLocatedCluster(a: Record<string, unknown>, b: Record<string, unknow
   const line = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : null);
   const x = line(a[f.line]);
   const y = line(b[f.line]);
-  return x !== null && y !== null && Math.abs(x - y) <= 1;
+  return x !== null && y !== null && Math.abs(x - y) <= CLUSTER_SPAN;
 }
 
 /**
@@ -332,7 +340,7 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
   // worded three ways by three runs is three slots (a reworded finding is
   // never merged) and each was raised by one run on its own, so each read as a
   // one-run finding. A union-find over the slots joins every two whose
-  // members cite one file at lines one apart, transitively (so the bridging
+  // members cite one file within CLUSTER_SPAN lines, transitively (so the bridging
   // case, lines 10, 12, then 11, is one cluster in any order), and a slot's
   // count is the distinct runs of its whole cluster. A cluster can only
   // over-count (two defects on adjacent lines), which lands on blocking.
