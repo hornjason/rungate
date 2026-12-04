@@ -62,6 +62,17 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3562
+    },
+    {
+      "owner": "w/3587-rg-w305",
+      "paths": [
+        "CLAUDE.md",
+        "templates/agent-briefs/marcus.md",
+        "templates/agent-briefs/quinn.md",
+        ".claude/agents/marcus.md",
+        ".claude/agents/quinn.md"
+      ],
+      "issue": 3587
     }
   ]
 }
