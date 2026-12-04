@@ -67,18 +67,13 @@
       "issue": 3574
     },
     {
-      "owner": "w/3664-rg-w320",
+      "owner": "w/3660-rg-w325",
       "paths": [
-        "lib/stage-ladder.ts",
-        "test/stage-ladder.test.ts",
-        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
-        "test/ticked-sc-cover.test.ts",
-        "test/behavioral-sc-ratchet.test.ts",
-        "test/sc-binding-split.test.ts",
-        "test/live-board-diff-decision.test.ts",
-        "test/behavioral-unmeasured-census.test.ts"
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-home.test.ts"
       ],
-      "issue": 3664
+      "issue": 3660
     }
   ]
 }

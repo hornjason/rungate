@@ -342,7 +342,7 @@ function runScript(script: string, env: Record<string, string>): Run {
 
   const r = Bun.spawnSync(["bash", ...RUNNER_SHELL_FLAGS, sh], {
     cwd: dir,
-    env: { GITHUB_OUTPUT: outputs, ...env },
+    env: { GITHUB_OUTPUT: outputs, GITHUB_ENV: join(dir, "github_env"), ...env },
   });
   return {
     code: r.exitCode,
