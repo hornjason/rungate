@@ -672,12 +672,12 @@ export function postflightDecision(
   // ADR-036 decision 2: `latest` must never point at a prerelease. Checked
   // on its own input (the final read's `latest`), after the receipt and before
   // any green reading, so a candidate that reached `latest` cannot pass.
-  if (distTagFor(treeVersion) === "next" && reading.latest === treeVersion) {
+  if (distTagFor(treeVersion) === "next" && reading.latest !== null && distTagFor(reading.latest) === "next") {
     return {
       outcome: "refused",
       label: "PRERELEASE ON LATEST",
       message:
-        `dist-tags.latest names the prerelease ${pkg}@${treeVersion}. A prerelease ` +
+        `dist-tags.latest names the prerelease ${pkg}@${reading.latest} (this tree is ${treeVersion}). A prerelease ` +
         `publishes to \`next\` only: on latest, every consumer's range would resolve ` +
         `to a candidate this repository has not yet soaked. Move latest back to the ` +
         `previous final and publish the candidate with \`--tag next\`.`,

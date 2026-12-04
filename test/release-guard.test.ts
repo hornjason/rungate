@@ -1896,6 +1896,22 @@ describe("#3592 ADR-036 row 3: a prerelease is published to next and read back f
     expect(d.message).toContain("latest");
   });
 
+  test("an earlier candidate on latest is refused too, while a final on latest is fine", () => {
+    const other = rcReading({ latest: "0.9.0-rc.0", next: RC }, ["0.9.0-rc.0", RC]);
+    expect(postflightDecision("rungate", RC, other, null).label).toBe("PRERELEASE ON LATEST");
+    const fine = rcReading({ latest: "0.8.54", next: RC }, ["0.8.54", RC]);
+    expect(postflightDecision("rungate", RC, fine, null).outcome).toBe("confirmed");
+  });
+
+  test("the rollback job does not run for a prerelease, which never moved latest", () => {
+    const src = readFileSync(WORKFLOW, "utf-8");
+    const at = src.indexOf("\n  rollback:\n");
+    expect(at).toBeGreaterThan(-1);
+    const cond = src.slice(at).split("\n").find(l => l.trim().startsWith("if:")) ?? "";
+    expect(cond).toContain("needs.release.outputs.mismatch == 'true'");
+    expect(cond).toContain("!contains(needs.release.outputs.version, '-')");
+  });
+
   test("the postflight script exits 0 for a candidate on next and 1 for one on latest", () => {
     const base = ["--phase", "postflight", "--root", fakeRoot(RC), "--budget-ms", "0"];
     const ok = run(SCRIPT, [...base, "--registry", fakeRegistry({
