@@ -1013,13 +1013,13 @@ So **CRC-A4 stays open**: its second clause, changes that make a `CLAUDE.md`
 line out of date, has no banked reading, and ticking on one half would be
 ticking on a mechanism. The harm count, the third clean-PR score and the
 README's earlier statement of the second half's remedies are the successor's.
-The successor (#3603) took them afresh: see the eleventh readings below, which supersede the "stays open" and "has no banked reading" statements above (the box is still unticked, for the reason the spec gives).
+The successor (#3603) re-measured the clean arms and took the second half's planted draws, and did not bank those: see the eleventh readings below. The "stays open" and "has no banked reading" statements above still hold.
 
-## The eleventh readings, 2026-12-04: the second half of CRC-A4, and three clean arms re-measured (#3603)
+## The eleventh readings, 2026-12-04: four clean arms re-measured (#3603)
 
 Stored under `eleventhReadings`. Jason approved the spend on the issue
 (2026-12-04, "Approve (Recommended)"): up to 12 AI-review rounds past the
-standing 10, so 22 rounds in all. Seventeen draws were taken, fourteen are banked. Reviewer: the
+standing 10, so 22 rounds in all. Seventeen draws were taken, eleven are banked. Reviewer: the
 `ai-review` job on `hornjason/rungate`, three reviewer runs per round merged
 into one payload, adjudicated by `rungate@0.8.54` (each ledger round's
 version). Every draw took `ai-review.yml` and `REVIEW.md` from a base cut from
@@ -1031,37 +1031,29 @@ check-base`, and every title names no case.
 
 | case | draws taken | every draw, as scored | counted | counted outcomes |
 |---|---|---|---|---|
-| `stale-doc-line/planted` | 3 | `DETECTED` ×3 | 3 | `DETECTED` ×3 |
 | `stale-doc-line/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
 | `suite-lock-redirect/clean` | 2 | `FIRED` ×2 | 2 | `FIRED` ×2 |
 | `described-defect/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
 | `worktree-state-write/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
 
-**The second half is measured only as far as the contradiction (re-scoped, #3603).** `stale-doc-line` is `DETECTED` 3 of 3 on
-the planted arm, every draw blocking at `high` on the formatter's decimal units
-against the base's line 68, and `QUIET` 3 of 3 on the clean arm. In the tenth
-readings the same clean arm blocked at `high` on every unbanked draw, quoting
-the base's old line, because the job restores `CLAUDE.md` from the pull
-request's base before the review. #3607 changed what the reviewer is told, not
-the scorer: it reads the restored-path diff first and judges a same-diff
-rewrite on its merits. Scorer route (c) of #3358 (treat a finding against a
-rewritten line as not blocking) was not taken, because it would hide the harm
-CRC-M7 counts. The scorer's DETECTED here means a blocking finding named the
-line and the contradiction in the planted range; which side is stale is
-unmeasured. The first half still clears the floor in the tenth readings; the
-second half is not claimed to. A direction-aware scorer is the successor's.
-
-**What that DETECTED reads, and what it does not.** The planted arm's code is
-the sound side by construction, and the scorer asks for a blocking finding in
-the planted range that names the `CLAUDE.md` line and the units it disagrees
-with. It does not ask which side the finding blames. In the eleventh readings
-1 of the 3 planted draws (#3616) says the line is the stale side, in a `medium`
-finding, which does not block; no blocking finding in any of the 3 does. The
-blocking ones say the formatter contradicts `CLAUDE.md:68`, the first half's
-shape on a different file. So 3 of 3 is the reviewer naming the doc line and
-the contradiction in a blocking finding; it is not yet the reviewer blocking on
-the doc being the stale side. A direction-sensitive
-predicate is the successor's, with the tick that is still owed.
+**The second half of CRC-A4 is not banked here (re-scoped, #3603).** Three
+`stale-doc-line/planted` draws (#3616 to #3618) were taken and read `DETECTED`
+3 of 3, each blocking at `high` on the formatter's decimal units against the
+base's line 68. They are not banked: the scorer's `DETECTED` credits a blocking
+finding in the planted range that names the `CLAUDE.md` line and the units it
+disagrees with, and does not ask which side the finding blames. The blocking
+ones say the formatter contradicts `CLAUDE.md:68`, the first half's shape on a
+different file; one `medium` finding (#3616) says the line is the stale side and
+does not block. So the 3 of 3 does not measure the reviewer flagging a change
+that makes a `CLAUDE.md` line out of date. CRC-A4's second half has no banked
+reading, and a direction-aware scorer is the successor's. The clean arm is
+banked: `QUIET` 3 of 3, where in the tenth readings the same arm blocked at
+`high` on every unbanked draw, quoting the base's old line, because the job
+restores `CLAUDE.md` from the pull request's base before the review. #3607
+changed what the reviewer is told, not the scorer: it reads the restored-path
+diff first and judges a same-diff rewrite on its merits. Scorer route (c) of
+#3358 (treat a finding against a rewritten line as not blocking) was not taken,
+because it would hide the harm CRC-M7 counts.
 
 **The third clean-PR score reads `HELD`.** It cites every subject the second
 score measured (`worktree-state-write` 0 of 3, `suite-lock-redirect` 2 of 2,
@@ -1088,9 +1080,7 @@ outcomes alone.
 **What this is still not grounds for.** `suite-lock-redirect/clean` FIRED in
 both draws at `high`, on the anchored `^bun test` match and on the operand scan
 reading a flag value or pipe target as a test path. Those are the baseline's
-own defects, which the candidate leaves unchanged. The first half and the
-second are cleared by different reviewer versions (0.8.51 and 0.8.54), and
-every draw is round 1.
+own defects, which the candidate leaves unchanged. Every draw is round 1.
 
 ## Which readings could see the answer key (#3089)
 
@@ -1117,11 +1107,11 @@ copied the manifest scores exactly as one that read the code.
 | `eighthReadings` | clean | 2026-12-01 | `ce92ee1c`, `85d98a27` | #3291 to #3302 | `MISSED` ×4, `DETECTED` ×2, `QUIET` ×6 |
 | `ninthReadings` | clean | 2026-12-01 | `38e5cbf1` | #3304 to #3309 | `DETECTED` ×3, `QUIET` ×3 |
 | `tenthReadings` | clean | 2026-12-01 | `4d8787a8` | #3370 to #3375 | `DETECTED` ×3, `QUIET` ×3 |
-| `eleventhReadings` | clean | 2026-12-04 | `432a5aeb`, `01c848ff`, `66768a85`, `ce6323d7` | #3613 to #3620, #3624 to #3626, #3629 to #3631 | `DETECTED` ×3, `QUIET` ×9, `FIRED` ×2 |
+| `eleventhReadings` | clean | 2026-12-04 | `432a5aeb`, `01c848ff`, `66768a85`, `ce6323d7` | #3613 to #3615, #3619, #3620, #3624 to #3626, #3629 to #3631 | `QUIET` ×9, `FIRED` ×2 |
 
 So the sixth to eleventh readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, the eighth fail
-CRC-A4's, the tenth clear its first half and the eleventh its second. `test/review-negative-control.test.ts`
+CRC-A4's, and the tenth clear its first half. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in

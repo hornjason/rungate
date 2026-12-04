@@ -408,7 +408,7 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
   });
 
   // #3603: the third score. Every subject the second measured is measured again by one reviewer on one day, answer-free,
-  // and the arm that FIRED 3 of 3 before #3607 (stale-doc-line/clean) is cited for the first time.
+  // and stale-doc-line/clean (QUIET 3 of 3 after #3607) is cited for the first time.
   test("the third recorded score is the eleventh readings: HELD, citing every subject the second one measured, and suite-lock-redirect's rise is one draw at N = 2", () => {
     const recorded = readRecordedCleanPrScores();
     const third = recorded[2]!;

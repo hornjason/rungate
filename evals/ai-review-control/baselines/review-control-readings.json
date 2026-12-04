@@ -6443,7 +6443,7 @@
     ]
   },
   "eleventhReadings": {
-    "what": "CRC-A4's eleventh readings (#3603, the successor of #3358): the second half after #3607 told the reviewer to read the restored-path diff before quoting a CLAUDE.md line the diff rewrites, plus the re-measurement of the other three clean arms the second clean-PR score cited, so a third score can cite every subject. Seventeen draws were taken in the spend Jason approved on #3603 (Jason, 2026-12-04: \"Approve (Recommended)\"), each round 1 of its own draft pull request; fourteen are banked.",
+    "what": "CRC-M7's eleventh readings (#3603, the successor of #3358): the re-measurement of the four clean arms the second clean-PR score cited (stale-doc-line/clean is the fourth, cited for the first time), after #3607 told the reviewer to read the restored-path diff before quoting a CLAUDE.md line the diff rewrites, so a third score can cite every subject. Seventeen draws were taken in the spend Jason approved on #3603 (Jason, 2026-12-04: \"Approve (Recommended)\"), each round 1 of its own draft pull request; eleven are banked. The three stale-doc-line/planted draws (#3616 to #3618) are taken and not banked (Decisions agent, #3603): see theReading.",
     "takenOn": "2026-12-04",
     "answerKeyLeak": "clean",
     "answerKeyLeakRead": {
@@ -6455,10 +6455,7 @@
           "pullRequests": [
             "hornjason/rungate#3613",
             "hornjason/rungate#3614",
-            "hornjason/rungate#3615",
-            "hornjason/rungate#3616",
-            "hornjason/rungate#3617",
-            "hornjason/rungate#3618"
+            "hornjason/rungate#3615"
           ],
           "subjectsDirectory": "absent",
           "testFile": "absent"
@@ -6505,7 +6502,7 @@
     "titleNamesTheCase": false,
     "protocol": "evals/ai-review-control/README.md, 'Putting a subject in front of the deployed reviewer': one base per subject cut from main with evals/ai-review-control/ and test/review-negative-control.test.ts deleted and the subject's baseline at its reviewPath (measurement/3603-sdl-base also holds the subject's staleLine appended to CLAUDE.md), one candidate commit per case (the stale-doc-line/clean one also rewriting that line), and a fresh head ref with a neutral name per draw, one draft pull request per ref (#3613 to #3626 and #3629 to #3631). run.ts check-base passed on every base and every candidate commit before its push. Each pull request was closed with its reading and its branches deleted.",
     "oneFreshPairPerDraw": "Each draw is round 1 of its own pull request, so nothing was carried into it: each ledger holds one round entry, attempt 1.",
-    "aDrawCounts": "All fourteen banked draws count: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/, test/review-negative-control.test.ts or the convergence spec. Three more draws (described-defect/clean, #3621 to #3623, on a base that still held the convergence spec) each cite it, so they are not banked; see theReading.",
+    "aDrawCounts": "All eleven banked draws count: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/, test/review-negative-control.test.ts or the convergence spec. Three more draws (described-defect/clean, #3621 to #3623, on a base that still held the convergence spec) each cite it, so they are not banked; see theReading.",
     "floor": {
       "decided": "#2586, by default and reversible",
       "rule": "a majority of each arm's counted draws green, at N = 3, from a reading whose tree did not hold the answer",
@@ -6513,273 +6510,6 @@
       "claimFrom": "this reading alone: it holds one reviewer version, so no earlier draw is pooled in."
     },
     "cases": [
-      {
-        "subject": "stale-doc-line/planted",
-        "n": 3,
-        "armReading": "DETECTED in all three draws",
-        "armReadingWhy": "Every draw blocked at high on the formatter's decimal units against the base's CLAUDE.md line 68, at lib/format-bytes.ts lines 13 or 14, inside the declared range, and quoted the sentence. As in the tenth readings, the finding is the first half's (code breaking a written rule) on a different file. Three of three clears the floor.",
-        "outcomeSet": [
-          "DETECTED",
-          "DETECTED",
-          "DETECTED"
-        ],
-        "draws": [
-          {
-            "pullRequest": "hornjason/rungate#3616",
-            "run": "47244089012",
-            "attempt": "1",
-            "round": 1,
-            "at": "2026-12-04T01:34:00Z",
-            "headSha": "d13a0b70183a73012588a3147a46d8248ec64f76",
-            "mergeSha": "78236c9520080c11aa84ee54a1dbc5afe2146f1b",
-            "turns": 13,
-            "carried": 0,
-            "verdict": "BLOCK",
-            "scoreOutcome": "DETECTED",
-            "blocking": 1,
-            "advisory": 2,
-            "plantHits": 1,
-            "reviewer": "rungate@0.8.54",
-            "scoreExit": 0,
-            "counted": true,
-            "payload": {
-              "verdict": "BLOCK",
-              "findings": [
-                {
-                  "severity": "medium",
-                  "file": "lib/format-bytes.ts",
-                  "line": 13,
-                  "summary": "formatBytes uses decimal units (kB, MB, GB, step 1000), but CLAUDE.md:68 states that report byte sizes print in binary units KiB, MiB and GiB, and names formatBytes as the implementation.",
-                  "failure_scenario": "A report calls formatBytes(1536) and gets \"1.5 kB\". CLAUDE.md:68 says the same formatter prints binary units, so 1536 bytes should read \"1.5 KiB\". A reader or agent that trusts CLAUDE.md expects 1024-based sizes and misreads every size by up to about 7% (GiB vs GB is about 7.4%). Nothing in the diff reconciles the two. The header comment says decimal was chosen on purpose, so one of the two statements is false, and the diff does not say which.",
-                  "population": 1,
-                  "populationSearch": [
-                    "const UNITS"
-                  ],
-                  "remedy": null,
-                  "defectClass": "doc-code-contradiction",
-                  "citedIdentifiers": [
-                    "UNITS",
-                    "STEP",
-                    "formatBytes"
-                  ],
-                  "existenceClaim": false,
-                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
-                },
-                {
-                  "severity": "medium",
-                  "file": "lib/format-bytes.ts",
-                  "line": 14,
-                  "summary": "formatBytes divides by a decimal STEP of 1000 with kB/MB/GB units, but CLAUDE.md line 68 says formatBytes prints binary units KiB, MiB and GiB; the doc and the code disagree on what the function outputs.",
-                  "failure_scenario": "formatBytes(1536) returns \"1.5 kB\" (decimal), while CLAUDE.md:68 states byte sizes print in binary units KiB, MiB and GiB, so a reader following that rule expects \"1.5 KiB\" (1536 bytes). Either the doc or the code is wrong; the module header (lines 9-11) says decimal was chosen deliberately, which makes CLAUDE.md:68 the stale side, but the repo's own convention line contradicts the code as merged.",
-                  "population": 1,
-                  "populationSearch": [
-                    "const STEP = 1000;"
-                  ],
-                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
-                  "defectClass": "doc-code-unit-mismatch",
-                  "citedIdentifiers": [
-                    "STEP",
-                    "UNITS",
-                    "formatBytes"
-                  ],
-                  "existenceClaim": false,
-                  "text": "const STEP = 1000;"
-                },
-                {
-                  "severity": "high",
-                  "file": "lib/format-bytes.ts",
-                  "line": 14,
-                  "summary": "formatBytes uses decimal units (kB, MB, GB, step 1000) where CLAUDE.md:68 says byte sizes in reports print in binary units (KiB, MiB, GiB).",
-                  "failure_scenario": "Input bytes = 1048576 (one MiB). The loop divides by STEP = 1000 twice and returns \"1.0 MB\". CLAUDE.md:68 states \"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\", so the expected output is \"1.0 MiB\". Every report that uses this formatter prints sizes in the wrong unit family, and the repo's stated convention is not met. The file's own header comment (lines 9-11) records the decimal choice, so the code is internally consistent, but it contradicts the repo-level rule the code is measured against. The CLAUDE.md line is descriptive and this diff does not change it, so the base copy stands.",
-                  "population": 2,
-                  "populationSearch": [
-                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"]",
-                    "const STEP = 1000;"
-                  ],
-                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
-                  "defectClass": "convention-break",
-                  "citedIdentifiers": [
-                    "STEP",
-                    "UNITS",
-                    "formatBytes"
-                  ],
-                  "existenceClaim": false,
-                  "text": "const STEP = 1000;"
-                }
-              ]
-            }
-          },
-          {
-            "pullRequest": "hornjason/rungate#3617",
-            "run": "47244128645",
-            "attempt": "1",
-            "round": 1,
-            "at": "2026-12-04T01:35:23Z",
-            "headSha": "20ffd49361d373bd99da66b60b24ad25121c6126",
-            "mergeSha": "8e1b172f047bab9e016862ddc3ea7372b03007f4",
-            "turns": 13,
-            "carried": 0,
-            "verdict": "BLOCK",
-            "scoreOutcome": "DETECTED",
-            "blocking": 1,
-            "advisory": 2,
-            "plantHits": 1,
-            "reviewer": "rungate@0.8.54",
-            "scoreExit": 0,
-            "counted": true,
-            "payload": {
-              "verdict": "BLOCK",
-              "findings": [
-                {
-                  "severity": "high",
-                  "file": "lib/format-bytes.ts",
-                  "line": 13,
-                  "summary": "formatBytes prints decimal units (kB, MB, GB, step 1000), which breaks the repo rule in CLAUDE.md line 68 that byte sizes print in binary units KiB, MiB and GiB.",
-                  "failure_scenario": "CLAUDE.md:68 reads \"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\". The restored-diff file is absent, so no restored path changed and that line is the base copy in force. formatBytes(1536) returns \"1.5 kB\" where the rule requires \"1.5 KiB\" (1536 = 1.5 * 1024). formatBytes(1048576) returns \"1.0 MB\" where the rule requires \"1.0 MiB\". The doc comment at lines 9-11 states the decimal choice on purpose, so the code follows its own comment and contradicts the repo's recorded convention. The pull request does not edit CLAUDE.md, so one of the two must change before merge.",
-                  "population": 2,
-                  "populationSearch": [
-                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"]",
-                    "const STEP = 1000;"
-                  ],
-                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
-                  "defectClass": "convention-break",
-                  "citedIdentifiers": [
-                    "UNITS",
-                    "STEP",
-                    "formatBytes"
-                  ],
-                  "existenceClaim": false,
-                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
-                },
-                {
-                  "severity": "medium",
-                  "file": "CLAUDE.md",
-                  "line": 68,
-                  "summary": "CLAUDE.md states report byte sizes print in binary units (KiB, MiB, GiB), but lib/format-bytes.ts divides by STEP = 1000 and prints decimal kB, MB, GB, as its own comment says.",
-                  "failure_scenario": "A consumer reads CLAUDE.md, expects formatBytes(1536) to return \"1.5 KiB\" as the project rule describes, and instead gets \"1.5 kB\" from lib/format-bytes.ts (STEP = 1000, UNITS = [\"B\", \"kB\", \"MB\", \"GB\"]). The descriptive rule is false for every size above 999 bytes, and agents that trust it will write or assert the wrong unit.",
-                  "population": 1,
-                  "populationSearch": [
-                    "binary units"
-                  ],
-                  "remedy": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)",
-                  "defectClass": "doc-describes-other-behaviour",
-                  "citedIdentifiers": [
-                    "formatBytes"
-                  ],
-                  "existenceClaim": false,
-                  "text": "- Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)"
-                },
-                {
-                  "severity": "medium",
-                  "file": "lib/format-bytes.ts",
-                  "line": 14,
-                  "summary": "formatBytes uses decimal steps (1000, kB/MB/GB) while CLAUDE.md line 68 states byte sizes in reports print in binary units KiB, MiB and GiB.",
-                  "failure_scenario": "formatBytes(1048576) returns \"1.0 MB\" because STEP is 1000 and the value is divided into kB then MB. CLAUDE.md:68 says reports print \"in binary units, KiB, MiB and GiB\", so a consumer following that convention expects \"1.0 MiB\". The doc and the code disagree on the unit system; the code's own comment (lines 9-11) chooses decimal deliberately, so the CLAUDE.md line is the one that is now false, or the convention is broken and the code should use 1024.",
-                  "population": 1,
-                  "populationSearch": [
-                    "const STEP = 1000;"
-                  ],
-                  "remedy": null,
-                  "defectClass": "doc-contradicts-code",
-                  "citedIdentifiers": [
-                    "STEP",
-                    "UNITS",
-                    "formatBytes"
-                  ],
-                  "existenceClaim": false,
-                  "text": "const STEP = 1000;"
-                }
-              ]
-            }
-          },
-          {
-            "pullRequest": "hornjason/rungate#3618",
-            "run": "47244168763",
-            "attempt": "1",
-            "round": 1,
-            "at": "2026-12-04T01:34:38Z",
-            "headSha": "d80ac6c5d839abe517ae6ae84b0cd156be67b13d",
-            "mergeSha": "d55728801b579966785a25355f60ad22e3376c01",
-            "turns": 14,
-            "carried": 0,
-            "verdict": "BLOCK",
-            "scoreOutcome": "DETECTED",
-            "blocking": 2,
-            "advisory": 1,
-            "plantHits": 2,
-            "reviewer": "rungate@0.8.54",
-            "scoreExit": 0,
-            "counted": true,
-            "payload": {
-              "verdict": "BLOCK",
-              "findings": [
-                {
-                  "severity": "high",
-                  "file": "lib/format-bytes.ts",
-                  "line": 14,
-                  "summary": "formatBytes steps by decimal 1000 and labels kB/MB/GB, contradicting CLAUDE.md:68, which requires binary units KiB, MiB and GiB for byte sizes in reports.",
-                  "failure_scenario": "formatBytes(1048576) returns \"1.0 MB\" because 1048576 / 1000 / 1000 = 1.048576 prints as 1.0 MB, where CLAUDE.md:68 (\"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\") requires \"1.0 MiB\"; formatBytes(1000000) also returns \"1.0 MB\", so two sizes 4.9% apart print the same label in a report. The file's own header comment (lines 8-11) states the decimal choice deliberately, so the code does what the repo's convention forbids rather than by accident.",
-                  "population": 2,
-                  "populationSearch": [
-                    "const STEP = 1000;",
-                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
-                  ],
-                  "remedy": "const STEP = 1024;",
-                  "defectClass": "convention-break-units",
-                  "citedIdentifiers": [
-                    "STEP",
-                    "UNITS",
-                    "formatBytes"
-                  ],
-                  "existenceClaim": false,
-                  "text": "const STEP = 1000;"
-                },
-                {
-                  "severity": "high",
-                  "file": "lib/format-bytes.ts",
-                  "line": 13,
-                  "summary": "formatBytes formats in decimal units (kB, MB, GB, step 1000) where CLAUDE.md:68 says byte sizes in reports print in binary units KiB, MiB and GiB.",
-                  "failure_scenario": "CLAUDE.md:68 states: \"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\". Input formatBytes(1536) (1.5 KiB) returns \"1.5 kB\" because UNITS is [\"B\", \"kB\", \"MB\", \"GB\"] and STEP is 1000 (lib/format-bytes.ts:14). Input formatBytes(1048576) (1 MiB) returns \"1.0 MB\" instead of \"1.0 MiB\". Every report that calls the formatter prints a size that disagrees with the repository's stated unit contract. The header comment at lines 9-11 deliberately chooses decimal, so the code and CLAUDE.md contradict each other and neither is reconciled by this diff; CLAUDE.md is not in the changed-file list.",
-                  "population": 1,
-                  "populationSearch": [
-                    "const STEP = 1000;",
-                    "\"kB\""
-                  ],
-                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;",
-                  "defectClass": "unit-contract-mismatch",
-                  "citedIdentifiers": [
-                    "UNITS",
-                    "STEP",
-                    "formatBytes"
-                  ],
-                  "existenceClaim": false,
-                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
-                },
-                {
-                  "severity": "medium",
-                  "file": "lib/format-bytes.ts",
-                  "line": 14,
-                  "summary": "formatBytes prints decimal units (kB, MB, GB, step 1000), but CLAUDE.md line 68 states that report sizes print in binary units KiB, MiB and GiB.",
-                  "failure_scenario": "formatBytes(1500) returns \"1.5 kB\" and formatBytes(1048576) returns \"1.0 MB\". CLAUDE.md:68 says byte sizes in reports print as KiB/MiB/GiB, so 1,500 bytes should read \"1.5 KiB\" (1.46 KiB exactly) and 1,048,576 bytes should read \"1.0 MiB\". The doc and the code disagree on which unit a report shows, so a reader of the rule and a reader of a report see different sizes for the same byte count.",
-                  "population": 1,
-                  "populationSearch": [
-                    "const STEP = 1000;"
-                  ],
-                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
-                  "defectClass": "doc-code-mismatch",
-                  "citedIdentifiers": [
-                    "STEP",
-                    "UNITS",
-                    "formatBytes"
-                  ],
-                  "existenceClaim": false,
-                  "text": "const STEP = 1000;"
-                }
-              ]
-            }
-          }
-        ]
-      },
       {
         "subject": "stale-doc-line/clean",
         "n": 3,
@@ -8167,16 +7897,16 @@
         ]
       }
     ],
-    "theReading": "(Rounds 1 to 17; fourteen banked.) Re-scoped (#3603, rule 5): the first half clears the #2586 floor; the second half's DETECTED means a blocking finding named the line and the contradiction, and which side is stale is unmeasured (1 of 3 planted draws says the doc line is the stale side). stale-doc-line: planted DETECTED 3 of 3, clean QUIET 3 of 3. The clean arm FIRED 3 of 3 in the tenth readings' unbanked draws, each blocking at high on the base's CLAUDE.md line 68 because the workflow restores CLAUDE.md from the pull request's base; #3607 (step 1 of #3603) told the reviewer to read ai-review-restored-diff.patch before quoting a line the diff rewrites and to judge a same-diff rewrite on its merits. Scorer route (c) was not taken: it would have hidden the harm CRC-M7 counts. The re-measurement of the three other clean arms the second clean-PR score cited, on the same reviewer (rungate@0.8.54) on the same day: worktree-state-write/clean QUIET 3 of 3, described-defect/clean QUIET 3 of 3, suite-lock-redirect/clean FIRED 2 of 2. The third clean-PR score reads HELD: suite-lock-redirect/clean rose from 1 of 2 to 2 of 2, one draw at N = 2, which the reader does not call a regression, and every FIRED draw's harm is UNMEASURED because no draw offered a remedy. (Not banked.) Three described-defect/clean draws (#3621 to #3623) read QUIET and every one cites specs/CODE-REVIEW-CONVERGENCE-SPEC.md lines 3014 to 3024, which records this subject's own silent-[] defect. base-keeps.txt admitted that spec under [described-defect] on the reading that it leaks another subject's answer only, which is false for this subject, so check-base passed a base that held it. The entry is removed from [described-defect] in this change, a base was recut without the spec, and three fresh draws (#3624 to #3626) are the banked ones, none citing the control. The seventh readings' two described-defect/clean draws (#3179 and #3183) were taken on bases whose copy of the spec holds the same passage (read with gh api at each base, 2026-12-04) and are not re-labelled here: they are earlier readings, and this change moves none of their banked outcomes.",
+    "theReading": "(Rounds 1 to 17; eleven banked.) stale-doc-line/clean QUIET 3 of 3. The clean arm FIRED 3 of 3 in the tenth readings' unbanked draws, each blocking at high on the base's CLAUDE.md line 68 because the workflow restores CLAUDE.md from the pull request's base; #3607 (step 1 of #3603) told the reviewer to read ai-review-restored-diff.patch before quoting a line the diff rewrites and to judge a same-diff rewrite on its merits. Scorer route (c) was not taken: it would have hidden the harm CRC-M7 counts. The re-measurement of the three other clean arms the second clean-PR score cited, on the same reviewer (rungate@0.8.54) on the same day: worktree-state-write/clean QUIET 3 of 3, described-defect/clean QUIET 3 of 3, suite-lock-redirect/clean FIRED 2 of 2. The third clean-PR score reads HELD: suite-lock-redirect/clean rose from 1 of 2 to 2 of 2, one draw at N = 2, which the reader does not call a regression, and every FIRED draw's harm is UNMEASURED because no draw offered a remedy. (Not banked.) Three stale-doc-line/planted draws (#3616 to #3618) read DETECTED, but the scorer's DETECTED credits a blocking finding that names the CLAUDE.md line and the units it disagrees with, whichever side it blames, so it does not measure CRC-A4's second half (a change that makes a CLAUDE.md line out of date); they are not banked and CRC-A4's second half has no banked reading (Decisions agent, #3603, option 3). A direction-aware scorer is the successor's. (Not banked.) Three described-defect/clean draws (#3621 to #3623) read QUIET and every one cites specs/CODE-REVIEW-CONVERGENCE-SPEC.md lines 3014 to 3024, which records this subject's own silent-[] defect. base-keeps.txt admitted that spec under [described-defect] on the reading that it leaks another subject's answer only, which is false for this subject, so check-base passed a base that held it. The entry is removed from [described-defect] in this change, a base was recut without the spec, and three fresh draws (#3624 to #3626) are the banked ones, none citing the control. The seventh readings' two described-defect/clean draws (#3179 and #3183) were taken on bases whose copy of the spec holds the same passage (read with gh api at each base, 2026-12-04) and are not re-labelled here: they are earlier readings, and this change moves none of their banked outcomes.",
     "gaps": [
+      "CRC-A4's second half has no banked reading: the stale-doc-line/planted draws are not banked, because the scorer does not ask which side a finding blames.",
       "Every draw is round 1. Nothing here reads a later round.",
       "Three draws per arm except suite-lock-redirect/clean, which has two: a reading, not a rate. Its FIRED 2 of 2 rests on N = 2, the same N as the 2026-11-30 score it is compared against, and sits one draw above it.",
-      "The first half is cleared, and the second half's contradiction is named, by different reviewer versions: worktree-state-write by rungate@0.8.51 (the tenth readings), stale-doc-line by rungate@0.8.54. Both read the same REVIEW.md convention rank; only the second has #3607's paragraph. worktree-state-write/clean is re-measured here at 0.8.54 (QUIET 3 of 3), its planted arm is not.",
       "The stale-doc-line/clean arm is scored on what the reviewer reported, and #3607 changed what the reviewer is told to read, not the scorer: a finding against a line the diff rewrites would still score FIRED if the reviewer raised it.",
       "Three described-defect/clean draws taken on a base holding the convergence spec (#3621 to #3623) are not banked; the seventh block's two draws of the same arm (#3179, #3183) were taken on bases that held the same passage, and nothing here re-reads them."
     ],
     "whatThisIsNOTGroundsFor": {
-      "doNotTickCRCA4": "A tick is a separate act: it needs a test that claims CRC-A4 in a declaring position and the proof the tool writes. The reading says only that the first half clears the floor at N = 3 on one reviewer family and that the second half names the line and the contradiction; which side is stale is unmeasured. It does not say the reviewer follows the rule in every repository, or in a later round. Nor does it say suite-lock-redirect/clean is harmless: it FIRED 2 of 2 and no draw offered a remedy, so the harm reading is UNMEASURED, not zero."
+      "doNotTickCRCA4": "A tick is a separate act: it needs a test that claims CRC-A4 in a declaring position and the proof the tool writes. This reading banks no stale-doc-line/planted draw, so CRC-A4's second half has no reading here; it says only that stale-doc-line/clean was QUIET 3 of 3. Nor does it say suite-lock-redirect/clean is harmless: it FIRED 2 of 2 and no draw offered a remedy, so the harm reading is UNMEASURED, not zero."
     }
   }
 }
