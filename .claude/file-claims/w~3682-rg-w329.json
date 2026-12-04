@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3682-rg-w329",
+      "paths": [
+        "lib/ai-review-drafts.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "test/ai-review-drafts-partial-demotion.test.ts"
+      ],
+      "issue": 3682
+    }
+  ]
+}
