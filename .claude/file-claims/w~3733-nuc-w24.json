@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3733-nuc-w24",
+      "paths": [
+        "lib/stale-cleanup.ts",
+        "test/stale-cleanup.test.ts"
+      ],
+      "issue": 3733
+    }
+  ]
+}
