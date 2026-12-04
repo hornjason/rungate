@@ -78,7 +78,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN || secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN || secrets.GITHUB_TOKEN }}
-          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
         run: bun scripts/status-view.ts --markdown --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/status.md"
 
       - name: Write it into the pinned issue
