@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3594-rg-w337",
+      "paths": [
+        "docs/guides/RELEASING.md",
+        "test/releasing-guide-candidate.test.ts"
+      ],
+      "issue": 3594
+    }
+  ]
+}
