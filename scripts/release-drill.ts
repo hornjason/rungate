@@ -56,7 +56,7 @@ if (!existsSync(markerPath)) {
     refuse(`${markerPath} is not readable JSON (${(e as Error).message}), so this run is not read as a real release`);
   }
   const m = marker as { version?: unknown; tag?: unknown } | null;
-  if (!m || typeof m.version !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/.test(m.version)) {
+  if (!m || typeof m.version !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/.test(m.version)) {
     refuse(`${markerPath} names no x.y.z or x.y.z-pre version`);
   }
   if (m.tag !== DRILL_TAG) {

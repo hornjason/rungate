@@ -492,10 +492,14 @@ names: the live run shows the STALE reading, the OIDC `refused-` write and the j
 run, not a `latest` that moved and came back. The marker lives only on the throwaway
 branch, so nothing on `main` needs deleting. The drill spends its prerelease version
 (`X.Y.Z-rc.0`) and no other: the next real release is still `X.Y.Z`. It is named
-`rc.0` because `-rc.N` is the only prerelease shape the standing line and the
-`harnessVersion` patterns accept, and `rc.0` sorts below every real candidate:
-`lastCandidate()` (`lib/release-soak.ts`) takes the highest `v*-rc.*` tag, so a real
-`X.Y.Z-rc.1` outranks the drill's tag. Real candidates start at `rc.1`; `rc.0` is
-spent by the drill and is never cut for real. The drill's tag stays (tags are never
-deleted or moved); with no real candidate cut, a final refuses by name because the
-drill's tree is not a candidate's.
+`rc.0` because three test patterns accept only `-rc.N` as a prerelease
+(`test/distribution-standing.test.ts`, `test/phase-0.test.ts`,
+`test/review-negative-control.test.ts`), and `lib/release-soak.ts` reads only
+`-rc.N`; a `-drill.N` version failed the rehearsal on the first two. `rc.0` sorts
+below a real candidate of the same patch: `lastCandidate()` takes the highest
+patch first and the highest `rc` second among `v*-rc.*` tags, so a real
+`X.Y.Z-rc.1` outranks the drill's tag. A real candidate of a LOWER patch does not:
+a final cut from `X.Y.(Z-1)-rc.2` finds the drill's tag first, and the soak guard
+refuses that final by name (its tree is not the drill's). Real candidates start at
+`rc.1`; `rc.0` is spent by the drill and is never cut for real. The drill's tag
+stays (tags are never deleted or moved).
