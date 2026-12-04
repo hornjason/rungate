@@ -14,7 +14,8 @@
  * edit's cause was fixed (#2639); the record is on #1722. Any write a person
  * made after that is a hand edit, and each is named. It reads UNMEASURED until
  * the account has written at least once since then. Exit 0 only when the
- * window is open and holds no hand edit; UNMEASURED and SHORT both refuse.
+ * window is open and holds no hand edit; UNMEASURED and SHORT both refuse,
+ * except an events read that hit GitHub's page cap (#3598), which exits 2.
  *
  * Not part of `board-conformance`'s readings. The stage ladder runs that
  * command inside the required `test` check, so a reading there would let one
@@ -34,7 +35,7 @@ import { nextCursor } from "../lib/graphql-cursor";
 import { BOARD_WRITE_EVENTS, boardWritesOf, handEditVerdict, type BoardWrite, type PipelineIdentity } from "../lib/hand-edits";
 import { inMilestoneFamily, readMilestonePrefix } from "../lib/live-issues";
 
-/** Every refusal exits through this, once. */
+/** Every refusal exits through this, once, except the page-cap UNMEASURED (HAND_EDITS_LIMIT_EXIT). */
 export const HAND_EDITS_REFUSAL_EXIT = 1;
 
 /**
@@ -191,7 +192,8 @@ async function movedSince(
       // only sound newest-first. MEASURED on 2026-11-18:
       // GET /repos/{owner}/{repo}/issues/events returns newest first. Checked
       // on every event rather than trusted, so a feed in any other order
-      // refuses. The read runs to a short page; it does not end on age.
+      // refuses. The read ends on a short page, or once a page lies past the
+      // window by more than the tolerance (#3598).
       // #3423: the feed is ordered by event id, and created_at can invert by
       // a second between neighbours (2026-11-29T14:10:11Z follows
       // 2026-11-29T14:10:10Z), so only a jump past the tolerance refuses.
@@ -203,7 +205,7 @@ async function movedSince(
       floor = floor === null ? atMs : Math.min(floor, atMs);
       // Skipped when before the window. The read does NOT end here: an event
       // on a later page may still be out of order, and only reading it can
-      // refuse (#3423 round 2). It ends on a short page.
+      // refuse (#3423 round 2) while it stays within the tolerance of the window.
       if (atMs < sinceMs) {
         reachedStart = true;
         continue;
@@ -312,7 +314,8 @@ export async function main(
   // UNMEASURED by the cap alone, which has its own exit so the job can say so
   // without going red for it.
   if (limitedWhy !== null && verdict.status !== "short") {
-    return { code: HAND_EDITS_LIMIT_EXIT, lines: [`${COMMAND}: UNMEASURED — ${limitedWhy}`] };
+    const also = verdict.status === "unmeasured" ? [`${COMMAND}: UNMEASURED — ${verdict.why}`] : [];
+    return { code: HAND_EDITS_LIMIT_EXIT, lines: [`${COMMAND}: UNMEASURED — ${limitedWhy}`, ...also] };
   }
   if (verdict.status === "unmeasured") {
     return { code: HAND_EDITS_REFUSAL_EXIT, lines: [`${COMMAND}: UNMEASURED — ${verdict.why}`] };
