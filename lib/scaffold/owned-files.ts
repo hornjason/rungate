@@ -177,8 +177,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/ai-review-answered.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `ci.runner` in `.claude/rungate/config.json`; add your own jobs alongside the `set-status` job",
-    avoid: "Don't edit the generated `set-status` job, add `paths` to its triggers, or give it a `merge_group` trigger — it needs a PR to set a status on",
+    customize: "Set `ci.runner`; add jobs beside `set-status`",
+    avoid: "Don't edit `set-status` or add a `merge_group` trigger",
   },
   {
     // #2046, ADR-014 row 3. Hand-written and caller-owned until ADR-013

@@ -125,7 +125,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // reports and never files one, so it needs no repository argument.
   "prompt-audit": {
     script: "scripts/prompt-audit.ts",
-    summary: "Lint what this project's agents load, sort findings by owner, and draft rungate's as upstream reports",
+    summary: "Lint what this project's agents load; draft rungate's findings as upstream reports",
     usage: "rungate prompt-audit [--out <dir>] [--user]",
     projectRootFlag: true,
   },
@@ -199,7 +199,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // consumer's repository.
   "plan-spec": {
     script: "scripts/plan-spec.ts",
-    summary: "Derive a repository's milestones from each criterion's placement line, or an older placement table",
+    summary: "Derive a repo's milestones from each criterion's placement line",
     usage: "rungate plan-spec <spec.md> --repo <owner/name> --prefix <name> [--rename-from <old name>] [--write] [--json] | <spec.md> --placement | <spec.md> --convert-placement [--write]",
     projectRootFlag: true,
   },
@@ -352,7 +352,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // directory's origin, as verify-merge-ref does.
   "pr-wait": {
     script: "scripts/pr-wait.ts",
-    summary: "Wait on a pull request over REST and print one terminal state: merged, red, closed, blocked or held-by-review",
+    summary: "Wait on a PR and print one terminal state: merged, red, closed, blocked or held-by-review",
     usage: "rungate pr-wait --pr <N> [--repo <owner/name>] [--max-min <minutes>]",
   },
   // Step 5 of ADR-003, as ADR-021 reworded it: the `blocked by` links an
@@ -378,7 +378,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // `board-ready`'s own `--project-root` is #1968.
   "board-ready": {
     script: "scripts/board-ready.ts",
-    summary: "Move the work a closed blocker freed, or the top of the backlog, into the board's Ready lane",
+    summary: "Move work a closed blocker freed, or the backlog's top, into the Ready lane",
     usage:
       "rungate board-ready --repo <owner/name> [--project <node-id>] [--project-root <dir>] [--closed-issue <n>] " +
       "[--top-up] [--moving-issue <n>] [--actor <login>] [--write]   (at least one of --closed-issue, --top-up; " +
@@ -419,14 +419,14 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // the API only, so no `projectRootFlag`.
   "ci-reading": {
     script: "scripts/ci-reading.ts",
-    summary: "Print a merged pull request's CI breakdown — per-check time, queue, critical path, re-runs",
+    summary: "Print a merged PR's CI breakdown: time, queue, critical path",
     usage: "rungate ci-reading --pr <N> [--repo <owner/name>] [--format text|markdown]   (a reading always exits 0, UNMEASURED naming why; a bad command line exits 2)",
   },
   // #2877: the specs-changed question of specs-placed.yml's merge-triggered
   // gate (#2862), as a tested command. Reads the API only, so no `projectRootFlag`.
   "specs-changed": {
     script: "scripts/specs-changed.ts",
-    summary: "Whether anything under specs/ changed between the last successful specs-placed run and main",
+    summary: "Whether specs/ changed between the last successful specs-placed run and main",
     usage: "rungate specs-changed --last <sha> --main <sha> [--repo <owner/name>]   (prints go, skip or UNMEASURED with a reason, always exit 0; a bad command line exits 2)",
   },
   // #2193 (part 1 of #2183): the board-intake move step as a tested command.
@@ -489,7 +489,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // through (`stdio: "inherit"`), or `--fixture` offline.
   "audit-closing-references": {
     script: "scripts/audit-closing-references.ts",
-    summary: "Refuse a pull request whose closing reference GitHub will not act on, or that closes no issue",
+    summary: "Refuse a PR whose closing reference GitHub ignores, or that closes no issue",
     usage: "<payload> | rungate audit-closing-references --repo <owner/name>  |  " +
       "rungate audit-closing-references --fixture <file.json> --repo <owner/name>",
   },
@@ -509,7 +509,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   },
   "sync-spec-tests": {
     script: "scripts/sync-spec-tests.ts",
-    summary: "Regenerate the conformity suite from the specs",
+    summary: "Regenerate the conformity suite from specs",
     usage: "rungate sync-spec-tests",
   },
   "generate-code-map": {
@@ -519,7 +519,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   },
   "extract-constraints": {
     script: "scripts/extract-constraints.ts",
-    summary: "Extract constraints from a project's docs into agent rules",
+    summary: "Extract constraints from a project's docs into rules",
     usage: "rungate extract-constraints",
   },
   // The two doors, registered by #1938 and #1939. Both scripts existed and
@@ -544,7 +544,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   "finding-promotion": {
     script: "scripts/finding-promotion.ts",
     projectRootFlag: true,
-    summary: "Turn a review finding that names real work into a spec criterion",
+    summary: "Turn a review finding naming real work into a spec criterion",
     // TWO modes, and the usage says so because the script has two outcomes.
     // #1940 added `--declines` after this registration was written, so the
     // merged tree had a `required("declines")` the usage did not mention —
@@ -557,7 +557,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   },
   "claim-files": {
     script: "scripts/claim-files.ts",
-    summary: "Claim the files an issue will change, so parallel agents do not collide",
+    summary: "Claim the files an issue will change, so parallel agents don't collide",
     usage:
       "rungate claim-files [--check <path>] [--claim <path> --owner <branch> --issue <N>] [--release --owner <branch>] [--list]",
   },
@@ -574,7 +574,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // also why the changed-path list may safely BE a positional.
   "ai-review-findings": {
     script: "scripts/ai-review-findings.ts",
-    summary: "Adjudicate an AI review's findings payload — exits non-zero on a blocking finding",
+    summary: "Adjudicate an AI review's findings payload; non-zero on a blocking finding",
     // The second positional is the pull request's changed-path list, one path
     // per line (#1204, #1435). It is OPTIONAL: no generated job supplies it
     // yet, and an absent list reports its own state rather than switching a
@@ -606,14 +606,14 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // `parse` refuses by name rather than silently reading as the payload.
   "ai-review-threads": {
     script: "scripts/ai-review-threads.ts",
-    summary: "Post an AI review's findings onto the pull request's diff as review threads",
+    summary: "Post an AI review's findings onto the PR's diff as review threads",
     usage:
       "rungate ai-review-threads <path-to-findings.json> --repo <owner/name> " +
       "--pr <n> --commit <sha> [--changed-files <path>]",
   },
   "ai-review-merge-drafts": {
     script: "scripts/ai-review-merge-drafts.ts",
-    summary: "Merge an AI review round's drafts into one payload — their union, duplicates removed",
+    summary: "Merge an AI review round's drafts into one payload, duplicates removed",
     usage:
       "rungate ai-review-merge-drafts --out <payload.json> " +
       "[--outcome <o> --execution <path> ... --github-output <path>] <draft.json> [<draft.json> ...]",
@@ -624,12 +624,12 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // `projectRootFlag`: every argument is a flag and nothing reads the tree.
   "ai-review-answered": {
     script: "scripts/ai-review-answered.ts",
-    summary: "Set the ai-review-answered commit status from a pull request's finding threads",
+    summary: "Set the answered status from finding threads",
     usage: "rungate ai-review-answered --repo <owner/name> --pr <n> --sha <head> --trigger <reply|review>",
   },
   "record-ai-review-unmeasured": {
     script: "scripts/record-ai-review-unmeasured.ts",
-    summary: "Record WHICH kind of unmeasured each unmeasured AI-review round was",
+    summary: "Record which kind of unmeasured each AI-review round was",
     usage:
       "rungate record-ai-review-unmeasured --repo <owner/name> " +
       "[--head-sha <sha> | --pr <n> | --limit <n>] [--write]",
@@ -641,7 +641,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // not exist for that caller.
   "read-review-execution": {
     script: "scripts/read-review-execution.ts",
-    summary: "Read what an AI review run did — tool calls by name, reviews posted — and refuse on UNMEASURED",
+    summary: "Read what an AI review run did — tool calls, reviews posted; refuse on UNMEASURED",
     usage:
       "rungate read-review-execution --execution-file <path> --reviews-before <n> --reviews-after <n> " +
       "--files-read <n> --files-seen <n>   (both review counts are the reviewer's own reviews on the pull " +
