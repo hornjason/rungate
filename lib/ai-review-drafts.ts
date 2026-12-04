@@ -71,6 +71,7 @@
  */
 
 import {
+  MERGED_WORDINGS_KEY,
   RUNS_RAISED_KEY,
   RUNS_TOTAL_KEY,
   severityBlocks,
@@ -120,8 +121,7 @@ export interface DraftInput {
 
 // The two counts the merge stamps live beside the adjudicator that reads them (#3586).
 export { RUNS_RAISED_KEY, RUNS_TOTAL_KEY };
-/** The wordings a near-duplicate merge absorbed, so a wrong merge is visible. */
-export const MERGED_WORDINGS_KEY = "merged_wordings";
+export { MERGED_WORDINGS_KEY };
 
 /** Lines this close, in one file, may be one defect. Measured on PR3466 R2: 552/553 and 606/611. */
 export const NEAR_LINE_WINDOW = 10;
@@ -162,10 +162,16 @@ function locatedLine(v: unknown): number | null {
 export function nearDuplicate(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const f = AI_REVIEW_FINDING_FIELDS;
   if (String(a[f.file] ?? "").trim() !== String(b[f.file] ?? "").trim()) return false;
-  // Identical wording on different lines stays two findings: that is two
-  // instances of one defect, and merging them dropped the second (PR #2656
-  // round 3). Only DIFFERENT wording is a near-duplicate.
-  if (findingIdentity({ ...a, [f.line]: null }) === findingIdentity({ ...b, [f.line]: null })) return false;
+  // Identical wording on different lines is two instances of one defect, and
+  // merging them dropped the second (PR #2656 round 3), so it stays two
+  // findings unless both lines are located and one apart: the same defect
+  // anchored a line off, as PR3466 round 2 did at 552 and 553.
+  const sameWording = findingIdentity({ ...a, [f.line]: null }) === findingIdentity({ ...b, [f.line]: null });
+  if (sameWording) {
+    const x = locatedLine(a[f.line]);
+    const y = locatedLine(b[f.line]);
+    return x !== null && y !== null && Math.abs(x - y) <= 1;
+  }
   const la = locatedLine(a[f.line]);
   const lb = locatedLine(b[f.line]);
   if (la !== null && lb !== null && Math.abs(la - lb) > NEAR_LINE_WINDOW) return false;

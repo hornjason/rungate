@@ -685,10 +685,21 @@ describe("#3586: near-duplicates merge across runs, on more than the exact line 
       ["reworded, the other has no located line", worded("The error path logs the token", { line: null }), true],
       ["reworded, a different file", worded("The error path logs the token", { file: "lib/b.ts" }), false],
       ["identical wording on another line is two instances, as findingIdentity says", worded(a.summary, { line: 105 }), false],
+      ["identical wording one line off is one defect anchored twice (PR3466 552/553)", worded(a.summary, { line: 101 }), true],
+      ["identical wording where one copy has no located line stays as findingIdentity reads it", worded(a.summary, { line: null }), false],
       ["an unrelated summary", worded("Off by one in the retry counter"), false],
       ["no summary at all", worded(""), false],
     ];
     for (const [why, b, expected] of rows) expect(nearDuplicate(a, b), why).toBe(expected);
+  });
+
+  test("a merge is visible on the thread: the absorbed wording is shown", () => {
+    const x = finding("lib/a.ts", "Token is logged in the error path", "high", 100);
+    const y = { ...x, summary: "The error path logs the token", line: 101 };
+    const m = mergeDrafts([{ path: "d1", text: draft([x]) }, { path: "d2", text: draft([y]) }, { path: "d3", text: draft([]) }]);
+    const body = threadBody((m.payload!.findings as Record<string, unknown>[])[0]);
+    expect(body).not.toContain("review runs raised this"); // the count is written for a finding one run raised
+    expect(body).toContain('also worded: "The error path logs the token"');
   });
 
   test("a run's own list is never collapsed, and one finding in each of two runs is one", () => {
