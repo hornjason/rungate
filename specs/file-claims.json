@@ -71,12 +71,14 @@
         ".github/workflows/ci.yml",
         ".github/workflows/release.yml",
         ".github/workflows/board-conformance.yml",
+        ".github/workflows/release-rehearsal.yml",
+        ".github/workflows/status-issue.yml",
         "lib/github.ts",
         "lib/live-issues.ts",
         "lib/scaffold/steps.ts",
         "test/ci-shard.test.ts",
-        "test/token-host-allowlist.test.ts",
-        "test/live-issues.test.ts"
+        "test/board-conformance-job.test.ts",
+        "test/ci-credential-split.test.ts"
       ],
       "issue": 3595
     }

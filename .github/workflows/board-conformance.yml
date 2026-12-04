@@ -59,6 +59,7 @@ concurrency:
 
 permissions:
   contents: read
+  issues: read # #3595: the repository readings use the job's own token
 
 jobs:
   board-conformance:
@@ -95,10 +96,13 @@ jobs:
       # already refuses an absent credential by name through `REFUSE_EXIT`.
       - name: Does the board say what the spec says?
         env:
-          GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          # #3595: a board reading takes the PAT under its own name; the
+          # built-in token answers the repository readings.
+          GITHUB_TOKEN: ${{ github.token }}
+          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
         run: |
           set -uo pipefail
-          if [ -z "${GITHUB_TOKEN:-}" ]; then
+          if [ -z "${RUNGATE_BOARD_TOKEN:-}" ]; then
             echo "::warning title=Board conformance UNMEASURED::The repository secret RUNGATE_PROJECT_TOKEN resolved to nothing, so this job holds no credential that can read a ProjectV2 board. The built-in GITHUB_TOKEN is repository-scoped and cannot see one, so there is no fallback and none is attempted: the command below refuses by name rather than reporting an empty board."
           fi
           status=0
