@@ -55,6 +55,7 @@ import {
   AI_REVIEW_WORKFLOW_NAME,
   buildAiReviewUnmeasuredWorkflow,
 } from "./ai-review-unmeasured-workflow";
+import { buildAiReviewAnsweredWorkflow } from "./ai-review-answered-workflow";
 import { buildAdrAcceptedWorkflow, mergeWorkflowIgnoredWarning, mergeWorkflowWarning } from "./adr-accepted-workflow";
 import { buildSpecsPlacedWorkflow } from "./specs-placed-workflow";
 import { buildConsumerIntakeWorkflow } from "./consumer-intake-workflow";
@@ -4898,6 +4899,29 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     }
   }
 
+  // ADR-045 row 1, #3574: the `ai-review-answered` commit status. Outside the
+  // tuple above for the reason security-review is: that set is pinned as a
+  // literal by test/release-guard.test.ts. Unconditional: it reads threads and
+  // sets a status. A tree with no AI Review workflow never gets a `workflow_run`
+  // event, and a reply there finds no finished run and writes nothing, so its
+  // context stays absent: nothing requires it until the probe row lands, and a
+  // consumer must not require it before it has the review (ADR-045 decision 8).
+  const aiReviewAnsweredYml = buildAiReviewAnsweredWorkflow({
+    runsOn,
+    setupBun: actionRef("oven-sh/setup-bun"),
+    setupBunWith: bunStep,
+    setupBunEnv: setupBunEnv("        "),
+    version: harnessVersion(),
+  });
+  try {
+    writeManagedFile(join(workflowsDir, "ai-review-answered.yml"), aiReviewAnsweredYml, ".github/workflows/ai-review-answered.yml", actions, { ...opts, workflowOverrides: declined, computedSubKeys: HARNESS_COMPUTED_SUBKEYS.get("ai-review-answered.yml") ?? new Map() }, {
+      body: workflowBody,
+      stamp: stampWorkflow,
+    });
+  } catch (e) {
+    actions.push(`REFUSED: ${(e as Error).message}`);
+  }
+
   // #3156, ADR-032 decisions 2 and 5: CodeQL, the separate security pass
   // (CRC-C1), written beside ai-review and only where ci.codeql is true. Code
   // scanning on a private repository needs a paid licence, so a tree that has
@@ -5810,12 +5834,24 @@ export function harnessDevDepRange(version?: string): string {
   // a version STRING that does not parse; on a manifest nobody could read,
   // `^0.2.0` would pin a consumer of a 0.8 tree to the 0.2 line, silently.
   const v = version ?? harnessVersion();
-  const m = /^(\d+)\.(\d+)\./.exec(v);
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v);
   // An unparseable version falls back to the widest range that is still a
   // range rather than to `file:` or to `*`. `*` would let a consumer install
   // a major they were never scaffolded against; `file:` is the bug.
   if (!m) return "^0.2.0";
-  return `^${m[1]}.${m[2]}.0`;
+  const floor = `^${m[1]}.${m[2]}.0`;
+  // A candidate and its final emit ONE string, and both must satisfy it
+  // (CRC-F2, ADR-036 row 2). npm's semver admits a prerelease only against a
+  // comparator that carries a prerelease on the SAME major.minor.patch, so
+  // `^0.9.0` refuses `0.9.0-rc.1` and no minor-level range can admit a
+  // candidate of a patch (`0.8.55-rc.1`). The tuple therefore appears once,
+  // as `^X.Y.Z-0`, which admits `X.Y.Z-rc.N` and `X.Y.Z`. At Z = 0 that
+  // comparator is already the whole minor. Above it the minor floor stays in
+  // front as an alternative, so a tree whose patch is not yet published still
+  // resolves to the newest one that is (#364), and the range for a final is
+  // the string its candidate emitted.
+  if (m[3] === "0") return `${floor}-0`;
+  return `${floor} || ^${m[1]}.${m[2]}.${m[3]}-0`;
 }
 
 /**

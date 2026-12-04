@@ -1,0 +1,228 @@
+#!/usr/bin/env bun
+/**
+ * Set the `ai-review-answered` commit status on a pull request's head
+ * (ADR-045 row 1, #3574).
+ *
+ * Usage:
+ *   bunx rungate ai-review-answered --repo owner/name --pr <n> --sha <head> --trigger reply|review
+ *
+ * Reads three things through `gh`: the pull request's review threads, the
+ * head's `AI Review` runs, and the AI-review ledger comment. The decision is
+ * `answeredStatus` in `lib/scaffold/ai-review-findings.ts`, which calls the
+ * readers the next review round calls (`findingsUnanswered`, `populationOwed`);
+ * none of it is restated here. This file only gathers the facts and writes the
+ * one status.
+ *
+ * Exit 0 whenever the status was written or nothing was owed: an `error` or a
+ * `failure` is a reading carried BY the status, and a red job here would say
+ * nothing the status does not. Exit 1 only when a status was due and could not
+ * be written, since then nothing at all would tell the pull request.
+ *
+ * An event with no pull request (a fork's `workflow_run`) sets nothing and
+ * says so: the context never reports, and the merge is refused (ADR-045
+ * decision 6).
+ */
+
+import { spawnSync } from "node:child_process";
+import { nextCursor } from "../lib/graphql-cursor";
+
+import {
+  AI_REVIEW_LEDGER_READ,
+  readLedger,
+  selectLedgerComment,
+} from "../lib/ai-review-rounds";
+import {
+  AI_REVIEW_ANSWERED_CONTEXT,
+  answeredStatus,
+  type AnsweredHeadFacts,
+  type AnsweredThread,
+} from "../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
+import { AI_REVIEW_WORKFLOW_NAME } from "../lib/scaffold/ai-review-unmeasured-workflow";
+
+/** The one exit code for "a status was due and was not written". */
+export const ANSWERED_NOT_WRITTEN = 1;
+
+const MAX_THREAD_PAGES = 30;
+
+/**
+ * The producing workflow's file. Listing ITS runs, and not every run on the
+ * head, keeps this workflow's own run per reply from crowding the review's out
+ * of the page.
+ */
+const AI_REVIEW_WORKFLOW_FILE = "ai-review.yml";
+
+interface Args {
+  repo: string;
+  pr: number | null;
+  sha: string;
+  trigger: "reply" | "review";
+}
+
+function parseArgs(argv: string[]): Args | { error: string } {
+  let repo = "";
+  let pr: number | null = null;
+  let sha = "";
+  let trigger = "";
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const v = argv[++i] ?? "";
+    if (a === "--repo") repo = v;
+    else if (a === "--pr") {
+      // The generated workflow always passes the flag; a fork's `workflow_run`
+      // carries no pull request and the value is empty.
+      if (v !== "") {
+        const n = Number.parseInt(v, 10);
+        if (!Number.isSafeInteger(n) || n < 1 || String(n) !== v) return { error: `--pr needs a number, got ${JSON.stringify(v)}` };
+        pr = n;
+      }
+    } else if (a === "--sha") sha = v;
+    else if (a === "--trigger") trigger = v;
+    else return { error: `unknown argument ${a}` };
+  }
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: "--repo owner/name is required" };
+  if (!/^[0-9a-f]{40}$/.test(sha)) return { error: `--sha needs a 40-character commit sha, got ${JSON.stringify(sha)}` };
+  if (trigger !== "reply" && trigger !== "review") return { error: "--trigger is reply or review" };
+  return { repo, pr, sha, trigger };
+}
+
+function gh(args: string[]) {
+  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+}
+
+const THREADS_QUERY =
+  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id isResolved comments(first:50){nodes{body author{__typename login} originalCommit{oid}}}}}}}}";
+
+/** Every thread on the pull request, or why they could not be read. */
+function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | { reason: string } {
+  const [owner, name] = repo.split("/") as [string, string];
+  const threads: AnsweredThread[] = [];
+  let cursor = "";
+  for (let page = 1; page <= MAX_THREAD_PAGES; page++) {
+    const args = ["api", "graphql", "-f", `query=${THREADS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`];
+    if (cursor !== "") args.push("-f", `cursor=${cursor}`);
+    const r = gh(args);
+    if (r.status !== 0) return { reason: `the GraphQL query failed on page ${page}` };
+    let res: any;
+    try {
+      res = JSON.parse(r.stdout);
+    } catch {
+      return { reason: `the GraphQL response on page ${page} was not JSON` };
+    }
+    if (res?.errors) return { reason: `GraphQL returned errors on page ${page}` };
+    const conn = res?.data?.repository?.pullRequest?.reviewThreads;
+    if (!Array.isArray(conn?.nodes)) {
+      return { reason: `the response held no thread list on page ${page}` };
+    }
+    for (const node of conn.nodes) {
+      const comments: any[] = Array.isArray(node?.comments?.nodes) ? node.comments.nodes : [];
+      // A null reply is a reply that was not read: it must not count as a person's answer.
+      if (comments.slice(1).some(c => typeof c !== "object" || c === null)) {
+        return { reason: `a reply on page ${page} was null, so it was not read` };
+      }
+      const first = comments[0];
+      threads.push({
+        // A null thread keeps its slot with a null body, so the readers count
+        // it as unread rather than skipping it.
+        body: first?.body ?? null,
+        commitOid: first?.originalCommit?.oid ?? null,
+        replies: comments.slice(1).map(c => ({ body: c?.body, bot: c?.author?.__typename === "Bot" })),
+      });
+    }
+    const next = nextCursor(conn.pageInfo);
+    if (next.kind === "done") return { threads };
+    if (next.kind === "unreadable") return { reason: `page ${page}: ${next.why}` };
+    cursor = next.cursor;
+  }
+  return { reason: `more than ${MAX_THREAD_PAGES} pages of review threads` };
+}
+
+/** What the head's `AI Review` runs and the ledger say about whether it was reviewed. */
+function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { reason: string } {
+  const runs = gh(["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`]);
+  if (runs.status !== 0) return { reason: "the head's AI Review runs could not be listed" };
+  let completedConclusions: string[];
+  try {
+    const list: any[] = JSON.parse(runs.stdout).workflow_runs;
+    completedConclusions = list
+      .filter(r => r?.name === AI_REVIEW_WORKFLOW_NAME && r?.status === "completed")
+      .map(r => String(r.conclusion ?? "unknown"));
+  } catch {
+    return { reason: "the list of the head's AI Review runs was not readable" };
+  }
+
+  // The ledger is read only when a run could have written a round; the
+  // coverage rule never needs it otherwise, and an unreadable ledger counts
+  // as "no measured round" (the uncovered, error-side reading).
+  let roundMeasured = false;
+  if (completedConclusions.includes("success")) {
+    const c = gh(["api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments`]);
+    if (c.status === 0) {
+      try {
+        const pages: any[][] = JSON.parse(c.stdout);
+        const sel = selectLedgerComment(
+          pages.flat().map(x => ({ id: x?.id, body: x?.body, login: x?.user?.login, type: x?.user?.type })),
+        );
+        if (sel.status === AI_REVIEW_LEDGER_READ) {
+          const ledger = readLedger(sel.comment.body);
+          roundMeasured = ledger.status === AI_REVIEW_LEDGER_READ && ledger.rounds.some(r => r.sha === sha && r.measured);
+        }
+      } catch {
+        roundMeasured = false;
+      }
+    }
+  }
+  return { completedConclusions, roundMeasured };
+}
+
+export function main(argv: string[]): number {
+  const args = parseArgs(argv);
+  if ("error" in args) {
+    console.error(`ai-review-answered: ${args.error}`);
+    return ANSWERED_NOT_WRITTEN;
+  }
+  if (args.pr === null) {
+    console.log(
+      `ai-review-answered: no pull request on this event, so no status is set on ${args.sha}. ` +
+        "The context never reports for it and a required context refuses the merge (ADR-045 decision 6).",
+    );
+    return 0;
+  }
+
+  const read = readThreads(args.repo, args.pr);
+  const head = readHead(args.repo, args.pr, args.sha);
+  let decision = answeredStatus({
+    trigger: args.trigger,
+    threads: "threads" in read ? read.threads : null,
+    threadsReason: "reason" in read ? read.reason : undefined,
+    // A review that could not be read covers nothing: the error-side reading.
+    head: "reason" in head ? { completedConclusions: [], roundMeasured: false } : head,
+    headSha: args.sha,
+  });
+  // An unreadable run list is not "no review has finished": say so, and never
+  // let it read as success or as a head left pending with no reason given.
+  if ("reason" in head && (!decision.write || decision.state !== "failure")) {
+    decision = { write: true, state: "error", description: `AI Review not read: ${head.reason}. Re-run to clear.` };
+  }
+
+  if (!decision.write) {
+    console.log(`ai-review-answered: ${decision.reason}; writes nothing on ${args.sha}.`);
+    return 0;
+  }
+  const description =
+    decision.description.length > 140 ? `${decision.description.slice(0, 139)}…` : decision.description;
+  const set = gh([
+    "api", "-X", "POST", `repos/${args.repo}/statuses/${args.sha}`,
+    "-f", `state=${decision.state}`,
+    "-f", `context=${AI_REVIEW_ANSWERED_CONTEXT}`,
+    "-f", `description=${description}`,
+  ]);
+  if (set.status !== 0) {
+    console.error(`ai-review-answered: could not set the status: ${(set.stderr ?? "").trim()}`);
+    return ANSWERED_NOT_WRITTEN;
+  }
+  console.log(`ai-review-answered: ${decision.state} on ${args.sha} — ${description}`);
+  return 0;
+}
+
+if (import.meta.main) process.exit(main(process.argv.slice(2)));

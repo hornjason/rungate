@@ -149,7 +149,7 @@ describe("#475 SC-2: the outcome is ONE declaration, counted across all sections
 
     const pkg = readPkg(dir);
     expect(declarationCount(pkg), "the package is declared more than once").toBe(1);
-    expect(pkg.devDependencies.rungate).toBe("^0.4.0");
+    expect(pkg.devDependencies.rungate).toBe("^0.4.0 || ^0.4.2-0");
     expect(pkg.optionalDependencies?.rungate, "the file: spec survived").toBeUndefined();
   });
 
@@ -167,7 +167,7 @@ describe("#475 SC-2: the outcome is ONE declaration, counted across all sections
 
     const pkg = readPkg(dir);
     expect(declarationCount(pkg)).toBe(1);
-    expect(pkg.devDependencies.rungate).toBe("^0.4.0");
+    expect(pkg.devDependencies.rungate).toBe("^0.4.0 || ^0.4.2-0");
     expect(pkg.optionalDependencies, "an emptied section was left behind").toBeUndefined();
   });
 
@@ -181,7 +181,7 @@ describe("#475 SC-2: the outcome is ONE declaration, counted across all sections
         addPaiHarnessDevDep(dir, [], "0.4.2");
         const pkg = readPkg(dir);
         expect(declarationCount(pkg), `${section}.${name} left more than one declaration`).toBe(1);
-        expect(pkg.devDependencies.rungate, `${section}.${name} did not consolidate`).toBe("^0.4.0");
+        expect(pkg.devDependencies.rungate, `${section}.${name} did not consolidate`).toBe("^0.4.0 || ^0.4.2-0");
       }
     }
   });
@@ -202,7 +202,7 @@ describe("#475 SC-2: the outcome is ONE declaration, counted across all sections
     // ...but the SAME spec one section over is the scaffold's to clean up.
     const misplaced = consumer({ dependencies: { rungate: "file:../rungate" } });
     addPaiHarnessDevDep(misplaced, [], "0.4.2");
-    expect(readPkg(misplaced).devDependencies.rungate).toBe("^0.4.0");
+    expect(readPkg(misplaced).devDependencies.rungate).toBe("^0.4.0 || ^0.4.2-0");
     expect(readPkg(misplaced).dependencies).toBeUndefined();
   });
 
@@ -225,7 +225,7 @@ describe("#475 SC-3: the old name is renamed, not left beside the new one", () =
     addPaiHarnessDevDep(dir, [], "0.4.2");
     const pkg = readPkg(dir);
     expect(pkg.devDependencies["pai-harness"], "both names are now declared").toBeUndefined();
-    expect(pkg.devDependencies.rungate).toBe("^0.4.0");
+    expect(pkg.devDependencies.rungate).toBe("^0.4.0 || ^0.4.2-0");
     expect(declarationCount(pkg)).toBe(1);
   });
 
@@ -234,7 +234,7 @@ describe("#475 SC-3: the old name is renamed, not left beside the new one", () =
     // is wrong whatever its spec, because the package no longer exists.
     const dir = consumer({ devDependencies: { "pai-harness": "^0.3.0" } });
     addPaiHarnessDevDep(dir, [], "0.4.2");
-    expect(readPkg(dir).devDependencies).toEqual({ rungate: "^0.4.0" });
+    expect(readPkg(dir).devDependencies).toEqual({ rungate: "^0.4.0 || ^0.4.2-0" });
   });
 });
 
@@ -250,7 +250,7 @@ describe("#475 SC-4: the migration says what it did", () => {
     expect(line).toContain("package.json");
     expect(line, "the action does not say where it found it").toContain("optionalDependencies.pai-harness");
     expect(line, "the action does not say what it was").toContain("file:../pai-harness");
-    expect(line, "the action does not say what it became").toContain("devDependencies.rungate=^0.4.0");
+    expect(line, "the action does not say what it became").toContain("devDependencies.rungate=^0.4.0 || ^0.4.2-0");
   });
 
   test("a plain add is NOT announced as a migration", () => {

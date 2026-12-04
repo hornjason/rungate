@@ -66,6 +66,7 @@
     "scripts/ai-review-findings.ts",
     "scripts/ai-review-threads.ts",
     "scripts/ai-review-merge-drafts.ts",
+    "scripts/ai-review-answered.ts",
     "scripts/record-ai-review-unmeasured.ts",
     "scripts/read-review-execution.ts",
     "scripts/finding-promotion.ts",
