@@ -34,6 +34,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read # #3595: the suite's own token answers the issue readings
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
         with:
@@ -63,6 +64,7 @@ jobs:
 
       - run: bun test
         env:
-          GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           RELEASE_RUN_TOKEN: ${{ github.token }}
           AILS_API_KEY: ${{ secrets.AILS_API_KEY }}

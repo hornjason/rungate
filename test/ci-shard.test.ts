@@ -417,18 +417,20 @@ describe("#1700: ci.suiteReadsTracker", () => {
     });
 
     for (const b of bodies) {
-      test(`${b.what}: the named secret is the one handed over, and the built-in is not`, () => {
+      test(`${b.what}: the built-in token is the suite's GITHUB_TOKEN and the named secret is the board's, under its own name`, () => {
+        // #3595: repository readings spend the job's own token, not the PAT's quota.
         const yml = emitWith({ ...b.ci, suiteReadsTracker: true, trackerTokenSecret: "RUNGATE_PROJECT_TOKEN" });
         const job = suiteJob(yml, b.job);
         expect(job.length, `the ${b.what} suite job was not found, so this case read nothing`).toBeGreaterThan(0);
         expect(
-          /^ {10}GITHUB_TOKEN: \$\{\{ secrets\.RUNGATE_PROJECT_TOKEN \}\}$/m.test(job),
-          `the ${b.what} job was not handed the NAMED secret`,
+          /^ {10}RUNGATE_BOARD_TOKEN: \$\{\{ secrets\.RUNGATE_PROJECT_TOKEN \}\}$/m.test(job),
+          `the ${b.what} job was not handed the NAMED secret as RUNGATE_BOARD_TOKEN`,
         ).toBe(true);
         expect(
-          handsOverToken(job),
-          `the ${b.what} job still takes the built-in token, which cannot read a board`,
+          /^ {10}GITHUB_TOKEN: \$\{\{ secrets\.RUNGATE_PROJECT_TOKEN \}\}$/m.test(job),
+          `the ${b.what} job still hands the PAT over as GITHUB_TOKEN, so every repository reading spends its quota`,
         ).toBe(false);
+        expect(handsOverToken(job), `the ${b.what} job lost the built-in GITHUB_TOKEN`).toBe(true);
       });
 
       test(`${b.what}: naming the built-in explicitly is byte-identical to naming nothing`, () => {
@@ -563,7 +565,7 @@ describe("#2594: ci.testSecrets", () => {
         b.job,
       );
       expect(handsOver(job, "AILS_API_KEY")).toBe(true);
-      expect(/^ {10}GITHUB_TOKEN: \$\{\{ secrets\.RUNGATE_PROJECT_TOKEN \}\}$/m.test(job)).toBe(true);
+      expect(/^ {10}RUNGATE_BOARD_TOKEN: \$\{\{ secrets\.RUNGATE_PROJECT_TOKEN \}\}$/m.test(job)).toBe(true);
       // Two `env:` keys on one step is invalid YAML, the later one wins,
       // and the tracker token would silently vanish. Counted on the SUITE
       // STEP only: other steps in the job carry env blocks of their own.

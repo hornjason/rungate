@@ -4130,7 +4130,7 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   const trackerTokenNote =
     tokenSecretName === DEFAULT_TRACKER_SECRET
       ? `\n          # ci.suiteReadsTracker. Read-only, and paired with \`issues: read\`\n          # on the job above — the workflow declares \`contents: read\` and nothing else,\n          # so every other scope on this token is \`none\` and a tracker read\n          # is a 403 whatever this line says.`
-      : `\n          # ci.suiteReadsTracker, with ci.trackerTokenSecret naming the secret.\n          # NOT the built-in token: that one is repository-scoped and cannot see a\n          # ProjectV2 board at all, so a board reading came back UNMEASURED with\n          # milestones and issues passing beside it. The \`issues: read\` grant on\n          # the job above still applies to the built-in token and is kept for it.\n          # If this secret is unset the value is empty and the command refuses by\n          # name — it does not quietly fall back to a token that cannot answer.`;
+      : `\n          # ci.suiteReadsTracker, with ci.trackerTokenSecret naming the secret.\n          # The suite's own GITHUB_TOKEN is the job's built-in token, which answers\n          # every repository reading (issues, milestones, labels, contents) without\n          # spending the PAT's quota (#3595). It cannot see a ProjectV2 board, so a\n          # board reading takes the named secret under its OWN name below. If that\n          # secret is unset the value is empty and the board reading refuses by\n          # name — it does not quietly fall back to the built-in token.`;
   // #2594: ci.testSecrets join the SAME env block. Two `env:` keys on one
   // step is invalid YAML, and the later would silently drop the tracker token.
   const secretNames = testSecrets(harness?.ci);
@@ -4139,7 +4139,7 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
     : `\n          # ci.testSecrets — each named secret, handed to the suite under its own\n          # name (#2594). Unset is empty, and the reader that needs it says so.` +
       secretNames.map((n) => `\n          ${n}: \${{ secrets.${n} }}`).join("");
   const trackerTokenEnv = tracker || secretNames.length > 0
-    ? `\n        env:${tracker ? `${trackerTokenNote}\n          GITHUB_TOKEN: \${{ secrets.${tokenSecretName} }}` : ""}${secretEnv}`
+    ? `\n        env:${tracker ? `${trackerTokenNote}\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}` : ""}${secretEnv}`
     : "";
   const trackerPermissions = tracker
     ? `\n    # ci.suiteReadsTracker. The step below reads milestones and issues;\n    # without this the token it is handed has no scope for either.\n    permissions:\n      contents: read\n      issues: read`
