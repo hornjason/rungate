@@ -268,6 +268,9 @@ export function reviewReadingReport(r: ReviewExecutionReading): string {
  * - **Unresolved**: any other tool, a `Read`/`Grep`/`Glob` whose target is
  *   not a string, or a `Glob` whose pattern is absolute or climbs with `..`,
  *   which its path cannot place. Its reach cannot be read.
+ * - **Refused** (#3673): a call whose `tool_use_id` the result message lists
+ *   in `permission_denials`. It read nothing, so it is counted apart and
+ *   sorted into none of the above.
  *
  * The outcome errs toward NOT confined, because the two errors cost
  * different amounts: a false WIDENED sends someone to read a transcript; a
@@ -318,6 +321,9 @@ export type ScopeReadsReading = {
   outsideCheckout: number;
   namesOnly: number;
   unresolved: number;
+  /** Reading calls the runtime refused (#3673): attempted, never performed,
+   * so sorted nowhere else. */
+  denied: number;
   /** Why the reading is UNMEASURED; empty otherwise. */
   reasons: ScopeReadsUnmeasuredReason[];
 };
@@ -326,7 +332,7 @@ const NON_READING_TOOLS = new Set(["Write", "TodoWrite"]);
 
 /** Every `tool_use` block on every message, in order — the one parser of the
  * execution file, which both the census and the scope reading read. */
-function toolUses(raw: string): Array<{ name: string; input: Record<string, unknown> }> | null {
+function toolUses(raw: string): Array<{ id: string | null; name: string; input: Record<string, unknown> }> | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -334,18 +340,41 @@ function toolUses(raw: string): Array<{ name: string; input: Record<string, unkn
     return null;
   }
   if (!Array.isArray(parsed)) return null;
-  const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
+  const calls: Array<{ id: string | null; name: string; input: Record<string, unknown> }> = [];
   for (const message of parsed) {
     const content = (message as { message?: { content?: unknown } })?.message?.content;
     if (!Array.isArray(content)) continue;
     for (const block of content) {
-      const b = block as { type?: unknown; name?: unknown; input?: unknown };
+      const b = block as { type?: unknown; name?: unknown; input?: unknown; id?: unknown };
       if (b?.type !== "tool_use") continue;
       const input = typeof b.input === "object" && b.input !== null ? (b.input as Record<string, unknown>) : {};
-      calls.push({ name: typeof b.name === "string" ? b.name : "<unnamed>", input });
+      calls.push({ id: typeof b.id === "string" ? b.id : null, name: typeof b.name === "string" ? b.name : "<unnamed>", input });
     }
   }
   return calls;
+}
+
+/** The `tool_use_id`s the action's result message lists in `permission_denials`
+ * (#3673): the calls the runtime refused. A transcript with no result message,
+ * or a list that is not an array, names none, so every call reads as made. */
+function deniedCallIds(raw: string): Set<string> {
+  const ids = new Set<string>();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return ids;
+  }
+  if (!Array.isArray(parsed)) return ids;
+  for (const message of parsed) {
+    const m = message as { type?: unknown; permission_denials?: unknown };
+    if (m?.type !== "result" || !Array.isArray(m.permission_denials)) continue;
+    for (const d of m.permission_denials) {
+      const id = (d as { tool_use_id?: unknown } | null)?.tool_use_id;
+      if (typeof id === "string") ids.add(id);
+    }
+  }
+  return ids;
 }
 
 /** The checkout-relative form of `target`, `"."` for the root itself,
@@ -366,6 +395,7 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     outsideCheckout: 0,
     namesOnly: 0,
     unresolved: 0,
+    denied: 0,
     reasons: [reason],
   });
   if (input.executionFileRaw === null) return empty("EXECUTION_FILE_ABSENT");
@@ -400,6 +430,8 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
   let outsideCheckout = 0;
   let namesOnly = 0;
   let unresolved = 0;
+  let denied = 0;
+  const refused = deniedCallIds(input.executionFileRaw);
 
   const underAnInput = (abs: string) =>
     inputs.some(d => {
@@ -407,8 +439,13 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
       return within !== null && within !== "above";
     });
 
-  for (const { name, input: args } of calls) {
+  for (const { id, name, input: args } of calls) {
     if (NON_READING_TOOLS.has(name)) continue;
+    // A refused call read nothing, whatever it aimed at (#3673).
+    if (id !== null && refused.has(id)) {
+      denied++;
+      continue;
+    }
     if (name === "Glob") {
       const pattern = typeof args.pattern === "string" ? args.pattern : "";
       if ((args.path !== undefined && typeof args.path !== "string") || posix.isAbsolute(pattern) || pattern.split("/").includes("..")) {
@@ -480,6 +517,7 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     outsideCheckout,
     namesOnly,
     unresolved,
+    denied,
     reasons,
   };
 }
@@ -491,7 +529,7 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
 export function scopeReadsReport(r: ScopeReadsReading): string {
   const counts =
     `in scope: ${r.inScope.length} file(s); outside the scope: ${r.outsideScope.length}; ` +
-    `job inputs: ${r.outsideCheckout}; names only: ${r.namesOnly}; unresolved: ${r.unresolved}`;
+    `job inputs: ${r.outsideCheckout}; names only: ${r.namesOnly}; unresolved: ${r.unresolved}; refused: ${r.denied}`;
   const lines = [`scope reads: ${r.outcome} — ${counts}`];
   if (r.inScope.length > 0) lines.push(`  in scope: ${r.inScope.join(", ")}`);
   for (const o of r.outsideScope) lines.push(`  outside the scope: ${o.tool} ${o.path}`);
