@@ -380,7 +380,19 @@ export function resolveGitHubToken(
   // refusal on the merits. So that file cannot call this; the next best
   // thing is that the two cannot silently disagree.
   env: Record<string, string | undefined> = process.env,
+  // #3595: `"repo"` (the default) reads only the repository and never sees the
+  // board token. `"board"` is for a ProjectV2 reading: it takes
+  // `RUNGATE_BOARD_TOKEN`, and inside Actions (where `GITHUB_TOKEN` is the
+  // job's built-in token, which cannot see a board) it takes NOTHING else, so
+  // an unset board token is a refusal by name and never a quiet fallback.
+  // Off Actions the operator's own ambient credential still answers.
+  purpose: "repo" | "board" = "repo",
 ): string | undefined {
+  if (purpose === "board") {
+    const board = env.RUNGATE_BOARD_TOKEN;
+    if (board && board.trim()) return board.trim();
+    if (env.GITHUB_ACTIONS === "true") return undefined;
+  }
   for (const name of ["GITHUB_TOKEN", "GH_TOKEN"]) {
     const v = env[name];
     // Trimmed, not just tested: `GH_TOKEN=$(cat token)` carries a trailing

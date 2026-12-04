@@ -18,6 +18,7 @@
  */
 import { phaseInFamily } from "./spec-placement";
 import type { DepIssue } from "./spec-deps";
+import { resolveGitHubToken } from "./github";
 
 /**
  * Page size, for the issue list and for each issue's blocker connection.
@@ -211,6 +212,46 @@ export function ghWithoutGhToken(args: readonly string[], opts: { cwd?: string }
   return new TextDecoder().decode(proc.stdout);
 }
 
+/**
+ * The environment a ProjectV2 reading's `gh` runs with (#3595).
+ *
+ * The suite's `GITHUB_TOKEN` in CI is the job's built-in token, which cannot
+ * see a board. A board reading takes `RUNGATE_BOARD_TOKEN` instead, as
+ * `GITHUB_TOKEN` for the child; with it unset inside Actions the reading is
+ * REFUSED by name and never falls back to the built-in token. Off Actions the
+ * environment is `ghWithoutGhToken`'s own: `GH_TOKEN` dropped, the operator's
+ * login answering.
+ */
+export function boardGhEnv(
+  source: Record<string, string | undefined> = process.env,
+): { env: Record<string, string> } | { refused: string } {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(source)) if (v !== undefined) env[k] = v;
+  delete env.GH_TOKEN;
+  const token = resolveGitHubToken(source, "board");
+  if (token === undefined && source.GITHUB_ACTIONS === "true") {
+    return {
+      refused:
+        "UNMEASURED: RUNGATE_BOARD_TOKEN is not set. The job's GITHUB_TOKEN is repository-scoped and cannot " +
+        "read a ProjectV2 board, so there is no fallback and none is attempted.",
+    };
+  }
+  const board = source.RUNGATE_BOARD_TOKEN?.trim();
+  if (board) Object.assign(env, { GITHUB_TOKEN: board });
+  return { env };
+}
+
+/** `gh` for a board reading, run with {@link boardGhEnv}. */
+export function ghForBoard(args: readonly string[]): string {
+  const r = boardGhEnv();
+  if ("refused" in r) throw new Error(r.refused);
+  const proc = Bun.spawnSync(["gh", ...args], { env: r.env });
+  if (proc.exitCode !== 0) {
+    throw new Error(new TextDecoder().decode(proc.stderr).trim().slice(0, 300));
+  }
+  return new TextDecoder().decode(proc.stdout);
+}
+
 /** How a GraphQL call is made. Injected so the mapping below has a test. */
 export type GraphQlExec = (args: readonly string[]) => string;
 
@@ -384,7 +425,7 @@ export const FIELD_BATCH = 25;
  */
 export async function readProjectFieldIdentity(
   fieldId: string,
-  exec: GraphQlExec = ghWithoutGhToken,
+  exec: GraphQlExec = ghForBoard,
 ): Promise<{ name: string; projectId: string }> {
   const raw = exec([
     "api",
@@ -418,7 +459,7 @@ export async function readProjectFieldValues(
   numbers: readonly number[],
   projectId: string,
   fieldName: string,
-  exec: GraphQlExec = ghWithoutGhToken,
+  exec: GraphQlExec = ghForBoard,
 ): Promise<Map<number, ProjectFieldReading>> {
   const [owner, name] = repo.split("/");
   const out = new Map<number, ProjectFieldReading>();

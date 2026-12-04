@@ -144,7 +144,7 @@ function exec(body: string, opts: { commandExit: number; handEditsExit?: number;
     writeFileSync(script, body);
 
     const env: NodeJS.ProcessEnv = { PATH: `${dir}:${process.env.PATH ?? ""}` };
-    if (opts.token !== undefined) env.GITHUB_TOKEN = opts.token;
+    if (opts.token !== undefined) env.RUNGATE_BOARD_TOKEN = opts.token; // #3595: the board reading's own name
 
     const r = spawnSync("/bin/bash", ["-e", script], { env, encoding: "utf-8" });
     return { code: r.status, out: r.stdout ?? "", err: r.stderr ?? "" };
@@ -276,7 +276,9 @@ describe("#1892: it reports, and it gates nothing", () => {
 
   test("the credential is bound in env:, never consulted in an if:", () => {
     const yml = code(read(WORKFLOW));
-    expect(yml).toContain("GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}");
+    // #3595: the PAT is the board reading's, under its own name; GITHUB_TOKEN is the job's.
+    expect(yml).toContain("RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}");
+    expect(yml).toContain("GITHUB_TOKEN: ${{ github.token }}");
     // `secrets` is not available in `if:` at all, and a step skipped by `if:`
     // reports SKIPPED — which reads as satisfied. `.claude/rules/config-access.md`.
     //
