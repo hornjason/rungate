@@ -23,7 +23,7 @@
  * SC-2838: The board package builds from the boundary table and runs the board and planning commands a consumer workflow calls in a repository that has no other rungate package installed (behavioral)
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, relative, resolve } from "path";
 import { assembledFiles, readBoundaryTable } from "../lib/package-boundaries";
@@ -43,12 +43,10 @@ function sh(cmd: string[], cwd: string, env: Record<string, string> = {}) {
 
 const run = (args: string[], env: Record<string, string> = {}) => sh([process.execPath, BIN, ...args], consumer, env);
 
-/** Install a built package's own dependencies from the local cache; a cold cache falls back to the registry. */
+/** Install a built package's own dependencies, the way `bunx rungate@<version>` does: from the manifest, through bun's cache and the registry. */
 function installDependencies(dir: string): void {
-  const offline = sh([process.execPath, "install", "--offline"], dir);
-  if (offline.code === 0) return;
-  const online = sh([process.execPath, "install"], dir);
-  expect(online.code, online.err).toBe(0);
+  const r = sh([process.execPath, "install"], dir);
+  expect(r.code, r.err).toBe(0);
 }
 
 let consumer = "";
@@ -133,6 +131,15 @@ describe("it runs the board and planning commands a consumer workflow calls, on 
     const r = run(["intake"]);
     expect(r.out).toContain("model-pins: MEASURED");
     expect(r.out).toMatch(/intake: UNMEASURED/);
+  });
+
+  test("board-conformance, which status-view runs for its health reading, runs from the package and needs no bin/rungate.ts", () => {
+    const out = join(scratch, "readings.json");
+    // No credential: the snapshot refuses locally, so this takes no network. The reading is UNMEASURED; what matters is that the script ran.
+    const r = run(["board-conformance", "--emit-readings", out], { GITHUB_TOKEN: "", GH_TOKEN: "" });
+    expect(r.out + r.err).toContain("board-conformance:");
+    expect(r.out + r.err).not.toContain("Cannot find module");
+    expect(readFileSync(join(OUT, "scripts/status-view.ts"), "utf-8")).not.toMatch(/"bin",\s*"rungate\.ts"/);
   });
 
   test("a command the package does not own is refused, exit 2, naming the commands", () => {

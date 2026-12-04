@@ -751,7 +751,7 @@ describe("#2330: any repository that uses rungate can read its own board", () =>
     }
   });
 
-  test("health runs this package's own CLI, so a consumer without bin/rungate.ts is not a missing module", () => {
+  test("health runs board-conformance's own script, so a consumer without bin/rungate.ts is not a missing module", () => {
     const dir = consumerTree();
     try {
       const v = gather(dir, "o/r", consumerGh, new Date("2026-11-17T00:00:00Z"));
