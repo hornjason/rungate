@@ -482,7 +482,7 @@ export function barePathInterpolations(
   // survives a space. A subshell `( cd ${X} && … )` passes the first and
   // fails the second.
   const anchor = new RegExp(
-    `(?:^|[\\s"'\`(;&|])(${PATH_FLAGS.map(f => f.replace(/[-]/g, "\\-")).join("|")}|cd)(?:=|\\s+)`,
+    `(?:^|[\\s"'\`(;&|])(${PATH_FLAGS.map(f => f.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")).join("|")}|cd)(?:=|\\s+)`,
     "g",
   );
 

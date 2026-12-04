@@ -295,7 +295,7 @@ const HEADING: Record<State, string> = {
  * reviewer on #1642.
  */
 export function cell(text: string | null): string {
-  return (text ?? "").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|");
+  return (text ?? "").replace(/\s+/g, " ").trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
 
 function gist(text: string): string {

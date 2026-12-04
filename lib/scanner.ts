@@ -416,7 +416,12 @@ function detectIdentity(root: string, pkgDesc: string, type: ProjectType, skippe
         const endFm = readme.indexOf("\n---\n", 4);
         if (endFm > 0) { readme = readme.slice(endFm + 5); } else { break; }
       }
-      readme = readme.replace(/<!--[\s\S]*?-->/g, "");
+      // Until stable: one pass can join the text either side of a removal into
+      // a new comment (CodeQL js/incomplete-multi-character-sanitization).
+      for (let prev = ""; prev !== readme; ) {
+        prev = readme;
+        readme = readme.replace(/<!--[\s\S]*?--!?>/g, "");
+      }
       const paragraphs = readme.split(/\n\n+/).filter(p => {
         const trimmed = p.trim();
         if (!trimmed || trimmed.length <= 20) return false;

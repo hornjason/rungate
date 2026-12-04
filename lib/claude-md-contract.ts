@@ -124,10 +124,26 @@ export type ContractReading =
 export function visibleText(markdown: string): string {
   const lines = markdown.split("\n");
   const { roles } = readFences(lines);
-  return lines
-    .map((line, i) => (roles[i] === "prose" ? line.replace(/(`+)[\s\S]*?\1/g, "") : ""))
-    .join("\n")
-    .replace(/<!--[\s\S]*?-->/g, "");
+  return stripUntilStable(
+    lines.map((line, i) => (roles[i] === "prose" ? line.replace(/(`+)[\s\S]*?\1/g, "") : "")).join("\n"),
+    /<!--[\s\S]*?--!?>/g,
+  );
+}
+
+/**
+ * Remove every match of `pattern`, again until none is left: one pass can
+ * join the text either side of a removal into a new match (`<!<!-- x -->--
+ * y -->`), and a single `replace` would leave that comment standing
+ * (CodeQL js/incomplete-multi-character-sanitization).
+ */
+function stripUntilStable(text: string, pattern: RegExp): string {
+  let prev: string;
+  let out = text;
+  do {
+    prev = out;
+    out = out.replace(pattern, "");
+  } while (out !== prev);
+  return out;
 }
 
 /**

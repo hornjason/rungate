@@ -120,7 +120,7 @@ const SCRIPT = /(?<![\w.-])([\w-][\w.-]*?)\.(?:[cm]?[jt]sx?|py|sh|rb|go|pl)(?![\
  */
 function generatorIn(value: string | undefined): string | null {
   if (value === undefined) return null;
-  const tokens = value.replace(/\s*-->.*$/, "").trim().split(/\s+/).filter(Boolean);
+  const tokens = value.replace(/\s*--!?>.*$/, "").trim().split(/\s+/).filter(Boolean);
   for (const t of tokens) {
     const script = t.match(SCRIPT);
     if (script) return script[1];

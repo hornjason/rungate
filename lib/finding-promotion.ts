@@ -732,7 +732,7 @@ export function specWithCriterion(
 function pastBlock(lines: string[], at: number): number {
   while (
     at < lines.length &&
-    (/^\s+\S/.test(lines[at]!) || /^<!--.*-->\s*$/.test(lines[at]!)) &&
+    (/^\s+\S/.test(lines[at]!) || /^<!--.*--!?>\s*$/.test(lines[at]!)) &&
     !ANY_CRITERION_LINE.test(lines[at]!)
   ) {
     at++;

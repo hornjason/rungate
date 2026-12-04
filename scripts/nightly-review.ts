@@ -217,7 +217,7 @@ export function explainsDiffMiss(f: SweepFinding): boolean {
 
 const escapeData = (v: string) => v.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 const escapeProperty = (v: string) => escapeData(v).replace(/:/g, "%3A").replace(/,/g, "%2C");
-const cell = (v: unknown) => String(v ?? "").replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
+const cell = (v: unknown) => String(v ?? "").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
 
 export interface ReportInput {
   dir: string;
