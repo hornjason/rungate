@@ -1210,11 +1210,18 @@ describe("#2838: findings that share a file and line post as one thread", () => 
     summary,
     failure_scenario: `given ${summary.toLowerCase()}, the job fails`,
   });
-  /** The consumer's round: one defect, three runs, three wordings. */
+  /**
+   * Three findings at one line that share no words. The consumer's round of
+   * #2838 was one defect worded three ways ("The gate names the wrong secret",
+   * "This step reads a secret the gate never sets", "Wrong secret name: the
+   * token read here is not the one configured"); since #3586 the merge joins
+   * those into one finding (`nearDuplicate`), so what is posted together here is
+   * what the merge keeps apart: findings that may be different defects.
+   */
   const reworded = [
     at(FILE, 75, "The gate names the wrong secret"),
-    at(FILE, 75, "This step reads a secret the gate never sets"),
-    at(FILE, 75, "Wrong secret name: the token read here is not the one configured"),
+    at(FILE, 75, "Retry loop never backs off after a 429 response"),
+    at(FILE, 75, "Missing permissions block grants write-all to the checkout"),
   ];
   const keyOf = (f: Record<string, unknown>) => `${f.file}\u0000${f.line}\u0000${f.summary}`;
 
@@ -1236,12 +1243,13 @@ describe("#2838: findings that share a file and line post as one thread", () => 
   function expectUnion(r: Awaited<ReturnType<typeof round>>, findings: Record<string, unknown>[]) {
     expect(r.merged.kept).toBe(findings.length);
     expect(r.merged.duplicates).toBe(0);
-    expect(r.merged.payload!.findings).toEqual(findings);
+    // #3586: the merge adds the runs that raised each finding.
+    expect((r.merged.payload!.findings as Record<string, unknown>[]).map(({ runs_raised, runs_total, ...own }) => own)).toEqual(findings);
     expect(r.reading.outcome).toBe("BLOCKED");
     expect(r.reading.reported).toHaveLength(findings.length);
   }
 
-  test("three runs wording one defect at one line three ways post one thread holding all three", async () => {
+  test("three runs raising three findings at one line post one thread holding all three", async () => {
     const r = await round(reworded);
     expectUnion(r, reworded);
     expect(r.sent.map(s => [s.path, s.line])).toEqual([[FILE, 75]]);
@@ -1261,7 +1269,20 @@ describe("#2838: findings that share a file and line post as one thread", () => 
     expect(r.result.detail.at(-1)).toBe("posted 1 review comment, 3 findings posted together as 1 thread because they share a file and line");
   });
 
-  test("CONTROL: the same three wordings on three different lines post three threads", async () => {
+  test("the consumer's three wordings of one defect (#2838) are now one finding, and post as one thread of one", async () => {
+    const wordings = [
+      at(FILE, 75, "The gate names the wrong secret"),
+      at(FILE, 75, "This step reads a secret the gate never sets"),
+      at(FILE, 75, "Wrong secret name: the token read here is not the one configured"),
+    ];
+    const r = await round(wordings);
+    expect(r.merged.kept).toBe(1);
+    expect(r.merged.near).toBe(2);
+    expect(r.sent).toHaveLength(1);
+    expect(r.result).toMatchObject({ outcome: "POSTED", attempted: 1, posted: 1, together: 0 });
+  });
+
+  test("CONTROL: the same three findings on three different lines post three threads", async () => {
     const spread = reworded.map((f, i) => ({ ...f, line: 75 + i }));
     const r = await round(spread);
     expectUnion(r, spread);

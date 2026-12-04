@@ -611,6 +611,7 @@ describe("#2648: rungate ai-review-merge-drafts", () => {
   });
 });
 
+// covers CRC-B11 (CODE-REVIEW-CONVERGENCE-SPEC.md): near-duplicates merge, and a new blocker one run raised is advisory from round 2.
 // #3586 (CRC-B11, CRC-N4). The summaries below are the real ones: PR3466's round 2
 // (the review comments of 2026-12-03 00:52Z, lines as posted) and PR3501's
 // readsLiveBoard threads. The first sentence of each, nothing else changed.
