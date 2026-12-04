@@ -74,6 +74,15 @@
         "test/ai-review-answered.test.ts"
       ],
       "issue": 3574
+    },
+    {
+      "owner": "w/3658-rg-w324",
+      "paths": [
+        "hooks/StaleTTLCleanup.hook.ts",
+        "lib/session-cleanup-guard.ts",
+        "test/stale-ttl-cleanup-hook.test.ts"
+      ],
+      "issue": 3658
     }
   ]
 }
