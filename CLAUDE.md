@@ -20,9 +20,11 @@ nothing here has been deleted.
 
 STOP. Do NOT read source code, edit files, or write code until all 4 steps are done:
 
-1. Run `bun test` — confirm 0 failures. If any fail, fix them first.
-   If the guard blocks you because other sessions are running suites, wait or run
-   targeted paths — do NOT treat a blocked run as a satisfied gate (#67).
+1. Run the tests your change touches — `bun scripts/agent-test.ts`, plus the census
+   tests `bun scripts/census-routing.ts` names for your diff — and confirm 0 failures.
+   If any fail, fix them first. CI's `test` job runs the full suite (`bun test`); do not
+   run it here (#3587). If the guard blocks you because other sessions are running
+   suites, wait or run targeted paths — do NOT treat a blocked run as a satisfied gate (#67).
 2. Find the governing spec in the Specs table in `.claude/rules/specs-routing.md`. Read it.
 3. Use `Skill("ship-issue")` with the issue number — it runs the full pipeline via `workflows/ship.run.js`, generated from `workflows/ship.js`. **NEVER spawn Marcus, Quinn, or Rook directly with the Agent tool** — direct spawns bypass compliance grading, gates, and transcript capture.
 4. If `Skill("ship-issue")` is unavailable, invoke `Workflow({ scriptPath: "~/Projects/rungate/workflows/ship.run.js" })` with issue args. See `.claude/rules/ship-workflow.md`.

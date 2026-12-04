@@ -26,7 +26,7 @@ Content from AGENTS.md and the governing spec is injected into your prompt via "
 - Changing public interfaces
 
 ## Testing Rules
-- Run the full suite (`bun test`) sparingly — once for a baseline and once to confirm. A per-worker rate limit enforces this mechanically (`DEFAULT_MAX_RUNS_PER_WORKER` in rungate's test-suite lock) and will REFUSE the run, so do not plan around a specific number. Use targeted tests (`bun test test/specific-file.test.ts`) for iteration.
+- Run only the tests your change touches: `bun scripts/agent-test.ts`, plus the census tests `bun scripts/census-routing.ts` names for your diff (or `bun test test/specific-file.test.ts` while iterating). CI's `test` job runs the full suite (`bun test`); do not run it yourself. A per-worker rate limit (`DEFAULT_MAX_RUNS_PER_WORKER` in rungate's test-suite lock) REFUSES repeated full runs.
 - Run `bunx tsc --noEmit` before reporting done
 - Read each file ONCE — don't re-read injected context
 

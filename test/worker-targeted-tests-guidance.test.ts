@@ -13,7 +13,10 @@ const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 describe("worker test guidance (#3587)", () => {
   test("CLAUDE.md gate step 1 asks for the targeted tests, not the full suite", () => {
     const md = read("CLAUDE.md");
-    const step1 = md.split("\n").find((l) => /^1\.\s/.test(l)) ?? "";
+    const start = md.search(/^1\.\s/m);
+    const end = md.search(/^2\.\s/m);
+    expect(start).toBeGreaterThan(-1);
+    const step1 = md.slice(start, end);
     expect(step1).toContain("scripts/agent-test.ts");
     expect(step1).toContain("scripts/census-routing.ts");
     expect(step1).not.toContain("Run `bun test`");
