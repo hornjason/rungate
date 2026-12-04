@@ -1886,10 +1886,11 @@ describe("#3592 ADR-036 row 3: a prerelease is published to next and read back f
     const r = rcReading({ latest: "0.8.54" }, ["0.8.54", RC]);
     const d = postflightDecision("rungate", RC, r, { version: RC, propagationWarned: true, bytes: 4096 });
     expect(d.outcome, "a candidate under the wrong tag was waived as propagation").not.toBe("confirmed");
-    // the waiver still holds for a candidate wholly absent from the packument
+    // the receipt names no dist-tag, so it cannot show a candidate went to next:
+    // absent from the packument, a candidate is UNMEASURED, never waived
     const absent = rcReading({ latest: "0.8.54" }, ["0.8.54"]);
     const w = postflightDecision("rungate", RC, absent, { version: RC, propagationWarned: true, bytes: 4096 });
-    expect(w.label).toBe("PROPAGATION PENDING");
+    expect(w.outcome, "a candidate of unknown tag was waived as propagation").not.toBe("confirmed");
   });
 
   test("a final is still judged against latest, wording unchanged", () => {

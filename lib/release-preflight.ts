@@ -748,7 +748,14 @@ export function postflightDecision(
       message: reading.verdict.unmeasured ?? "no reading was taken",
     };
   }
-  if (receipt !== null && receipt.version === treeVersion && receipt.propagationWarned) {
+  // A candidate is never waived: the receipt names no dist-tag, so it cannot show
+  // the publish went to `next`, and a candidate under another tag would pass.
+  if (
+    receipt !== null &&
+    receipt.version === treeVersion &&
+    receipt.propagationWarned &&
+    distTagFor(treeVersion) === "latest"
+  ) {
     return {
       outcome: "confirmed",
       label: "PROPAGATION PENDING",
@@ -766,7 +773,7 @@ export function postflightDecision(
   // A receipt with no lag warning is NOT waived. npm accepted something and
   // did not say the registry would be slow, so the absence is unexplained and
   // the guard says so rather than picking the convenient reading.
-  if (receipt !== null && receipt.version === treeVersion) {
+  if (receipt !== null && receipt.version === treeVersion && !receipt.propagationWarned) {
     return {
       outcome: "unmeasured",
       label: "RECEIPT WITHOUT LAG NOTICE",
