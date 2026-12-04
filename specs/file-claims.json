@@ -54,21 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3603-rg-w304",
-      "paths": [
-        "evals/ai-review-control/baselines/review-control-readings.json",
-        "evals/ai-review-control/baselines/clean-pr-scores.json",
-        "evals/ai-review-control/clean-pr-score.ts",
-        "evals/ai-review-control/README.md",
-        "evals/ai-review-control/base-keeps.txt",
-        "evals/ai-review-control/readings-schema.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "test/review-negative-control.test.ts",
-        "test/clean-pr-score.test.ts"
-      ],
-      "issue": 3603
-    },
-    {
       "owner": "w/3647-nuc-w2",
       "paths": [
         "test/review-md-stale-descriptive-line.test.ts"
