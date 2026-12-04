@@ -410,8 +410,10 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
       mkdirSync(dir, { recursive: true });
       expect(processChecksIn(root).checks, "control: no workflow, nothing owed").toEqual([]);
       writeFileSync(join(dir, "ai-review-answered.yml"), "jobs:\n  set-status:\n    runs-on: x\n");
+      expect(processChecksIn(root).checks, "control: AI Review absent, nothing fires the status").toEqual([]);
+      writeFileSync(join(dir, "ai-review.yml"), "jobs:\n  ai-review:\n    runs-on: x\n");
       const { checks, unreadable } = processChecksIn(root);
-      expect(checks).toEqual(["ai-review-answered"]);
+      expect(checks).toEqual(["ai-review", "ai-review-answered"]);
       expect(unreadable).toEqual([]);
 
       const owed = humanSteps({

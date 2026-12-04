@@ -1480,6 +1480,7 @@ describe("ADR-045: PROTECT-4 goes red when the answered status is generated and 
   const answered = () =>
     project({
       ".github/workflows/ci.yml": PUSH_CI,
+      ".github/workflows/ai-review.yml": "name: AI Review\n",
       ".github/workflows/ai-review-answered.yml": "name: AI review answered\n",
     });
 
@@ -1533,6 +1534,7 @@ describe("ADR-045: PROTECT-4 goes red when the answered status is generated and 
     const pendingCfg = JSON.stringify({ review: { answeredStatusPending: "Jason has not taken step 2" } });
     const root = project({
       ".github/workflows/ci.yml": PUSH_CI,
+      ".github/workflows/ai-review.yml": "name: AI Review\n",
       ".github/workflows/ai-review-answered.yml": "name: AI review answered\n",
       ".claude/rungate/config.json": pendingCfg,
     });
@@ -1565,6 +1567,10 @@ describe("ADR-045: PROTECT-4 goes red when the answered status is generated and 
   test("readAnsweredWorkflow: the file is the reading; an unexaminable path is UNMEASURED, never absent", () => {
     expect(readAnsweredWorkflow(answered())).toEqual({ present: true, unmeasured: null });
     expect(readAnsweredWorkflow(project({ ".github/workflows/ci.yml": PUSH_CI }))).toEqual({ present: false, unmeasured: null });
+    // AI Review deleted, answered workflow left behind: nothing fires the status, so the context is not owed.
+    expect(
+      readAnsweredWorkflow(project({ ".github/workflows/ai-review-answered.yml": "name: x\n" })),
+    ).toEqual({ present: false, unmeasured: null });
     // A regular file where the workflows directory should be makes lstat fail with ENOTDIR, not ENOENT.
     const blocked = project({ ".github": "not a directory\n" });
     expect(readAnsweredWorkflow(blocked).unmeasured).toContain("could not be examined");

@@ -1380,13 +1380,18 @@ export interface AnsweredWorkflowReading {
  */
 export function readAnsweredWorkflow(root: string): AnsweredWorkflowReading {
   const wf = join(root, ".github", "workflows", AI_REVIEW_ANSWERED_WORKFLOW_FILE);
-  try {
-    lstatSync(wf); // lstat: a dangling symlink exists, it is not absent
-    return { present: true, unmeasured: null };
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { present: false, unmeasured: null };
-    return { present: false, unmeasured: `${wf} could not be examined — ${(e as Error).message}` };
+  // The status is set from a completed AI Review run: with ai-review.yml absent nothing ever
+  // fires, so requiring the context would block every pull request on a status that never reports.
+  const review = join(root, ".github", "workflows", "ai-review.yml");
+  for (const file of [wf, review]) {
+    try {
+      lstatSync(file); // lstat: a dangling symlink exists, it is not absent
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return { present: false, unmeasured: null };
+      return { present: false, unmeasured: `${file} could not be examined — ${(e as Error).message}` };
+    }
   }
+  return { present: true, unmeasured: null };
 }
 
 /**
