@@ -2599,6 +2599,15 @@ export const AI_REVIEW_PR_TITLE_VAR = "AI_REVIEW_PR_TITLE";
 export const AI_REVIEW_PR_BODY_VAR = "AI_REVIEW_PR_BODY";
 
 /**
+ * #3730. The pull request number the intent read asks the REST API about.
+ * The title and body are no longer `env:` values: the event payload is frozen
+ * at trigger time and `gh run rerun` replays it, so the step reads them when
+ * it runs. `AI_REVIEW_PR_TITLE_VAR` and `AI_REVIEW_PR_BODY_VAR` remain the
+ * names of the shell variables the script holds them in.
+ */
+export const AI_REVIEW_PR_NUMBER_VAR = "AI_REVIEW_ROUNDS_PR";
+
+/**
  * Written into the intent file when the event carried no title and no body.
  * A reading that could not be taken, named — not an empty claim.
  */
@@ -6526,6 +6535,44 @@ fi
 # body on a real pull request is a different fact from no pull request at
 # all, and a blank file would read to the reviewer as an author claiming
 # nothing — which is a claim, and not one anybody made.
+# #3730. The title and body are read HERE, from the pull request as it is
+# when this step runs, and not from the event payload. The payload is frozen
+# when the run is triggered and a rerun replays it, so a body edited after a
+# review was read stale — a finding citing text the author had already
+# removed outlived the edit. The values live only in shell variables: they
+# reach neither an expression nor a command line, and the fence below is
+# unchanged.
+#
+# When the read fails the step falls back to the payload file the runner
+# keeps at the event path, read with jq so the text is data and not code,
+# and says so — an annotation and a summary line, never silence. A tree that
+# cannot read the pull request has not had its intent measured against the
+# CURRENT body, and the reviewer is told the body may be stale.
+if [ -n "\${${AI_REVIEW_PR_NUMBER_VAR}:-}" ]; then
+  if pr_json=\$(curl --silent --show-error --fail-with-body --max-time 20 \\
+      --header "Accept: application/vnd.github+json" \\
+      --header "X-GitHub-Api-Version: 2022-11-28" \\
+      --header "Authorization: Bearer \${AI_REVIEW_ROUNDS_TOKEN}" \\
+      "\${AI_REVIEW_ROUNDS_API}/repos/\${AI_REVIEW_ROUNDS_REPO}/pulls/\${${AI_REVIEW_PR_NUMBER_VAR}}" 2>/dev/null) \\
+    && command -v jq >/dev/null 2>&1 \\
+    && printf '%s' "\${pr_json}" | jq -e 'type == "object" and has("title") and has("body")' >/dev/null 2>&1; then
+    ${AI_REVIEW_PR_TITLE_VAR}=\$(printf '%s' "\${pr_json}" | jq -r '.title // ""')
+    ${AI_REVIEW_PR_BODY_VAR}=\$(printf '%s' "\${pr_json}" | jq -r '.body // ""')
+  else
+    ${AI_REVIEW_PR_TITLE_VAR}=''
+    ${AI_REVIEW_PR_BODY_VAR}=''
+    if [ -n "\${GITHUB_EVENT_PATH:-}" ] && [ -r "\${GITHUB_EVENT_PATH}" ] && command -v jq >/dev/null 2>&1; then
+      ${AI_REVIEW_PR_TITLE_VAR}=\$(jq -r '.pull_request.title // ""' "\${GITHUB_EVENT_PATH}" 2>/dev/null) || ${AI_REVIEW_PR_TITLE_VAR}=''
+      ${AI_REVIEW_PR_BODY_VAR}=\$(jq -r '.pull_request.body // ""' "\${GITHUB_EVENT_PATH}" 2>/dev/null) || ${AI_REVIEW_PR_BODY_VAR}=''
+    fi
+    intent_note="UNMEASURED: the pull request's current title and body could not be read from the API (#3730), so the intent is the title and body as they were when this run was triggered. A body edited since then is not reflected here."
+    echo "::warning title=AI review intent UNMEASURED::\${intent_note}"
+    if [ -n "\${GITHUB_STEP_SUMMARY:-}" ]; then
+      printf '%s\\n' "\${intent_note}" >> "\${GITHUB_STEP_SUMMARY}"
+    fi
+  fi
+fi
+
 intent_state='${AI_REVIEW_INTENT_NONE}'
 if [ -n "\${${AI_REVIEW_PR_TITLE_VAR}:-}" ] || [ -n "\${${AI_REVIEW_PR_BODY_VAR}:-}" ]; then
   intent_state='${AI_REVIEW_INTENT_SUPPLIED}'
@@ -7585,8 +7632,8 @@ conclude anything:
 
   ${intentPath}
 
-It holds the pull request's title and body, written
-by this job from the event, outside this checkout.
+It holds the pull request's title and body as they are when this run starts
+(#3730), written by this job outside this checkout.
 
 The author's own text is fenced between two \`BEGIN ${AI_REVIEW_INTENT_FENCE}-<nonce>\`
 and \`END ${AI_REVIEW_INTENT_FENCE}-<nonce>\` markers, where the nonce is this
@@ -7711,6 +7758,13 @@ case — the code has not answered it precisely because nobody has touched it �
 and dropping it because the scope said \`${AI_REVIEW_SCOPE_DIFF_WORD}\` turns
 a live defect into a green check. If you cannot read the file a carried
 finding names, say so in a finding; do not treat it as resolved.
+
+A CARRIED FINDING WHOSE PREMISE IS THE AUTHOR'S TEXT is checked against the
+body you read above, not against the round that raised it. If it quotes or
+cites a line of the title or body and that line is no longer between the
+markers, its premise is gone: do not re-report it, and say in a non-blocking
+finding that you dropped it for that reason (#3730). The body is read when
+this run starts, so an edit made after an earlier round is the text you see.
 
 SAY WHICH OF YOUR FINDINGS ARE RE-EMISSIONS. On a finding you are
 re-reporting off that list, add the member \`${AI_REVIEW_CARRY_MARK}\` whose
@@ -14419,14 +14473,16 @@ export function buildReviewRunStep(
     // than spelled again, so there is one declaration of where that
     // directory is.
     `    ${AI_REVIEW_ROUND_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_ROUND_BASENAME}`,
-    // CRC-B1. This step WRITES the intent file, so it is the only one that
-    // needs the event fields. Through `env:` and never into the `run:`
-    // body — a title or a body is author-controlled text, and `${{ }}`
-    // inside a `run:` pastes it into the shell. Empty on `merge_group`,
-    // which is how the script knows to write UNMEASURED.
+    // CRC-B1. This step WRITES the intent file. Only the pull request's
+    // NUMBER comes from the event (#3730): the title and body are read from
+    // the REST API when the step runs, because the payload is frozen when
+    // the run is triggered and `gh run rerun` replays it, so a body edited
+    // after a review was never seen. A number is not author-controlled text;
+    // the title and body never pass through an expression, and the script
+    // holds them only as shell variables. Empty on `merge_group`, which is
+    // how the script knows to write UNMEASURED.
     `    ${AI_REVIEW_INTENT_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_INTENT_BASENAME}`,
-    `    ${AI_REVIEW_PR_TITLE_VAR}: \${{ github.event.pull_request.title }}`,
-    `    ${AI_REVIEW_PR_BODY_VAR}: \${{ github.event.pull_request.body }}`,
+    `    ${AI_REVIEW_PR_NUMBER_VAR}: \${{ github.event.pull_request.number }}`,
     `  run: |`,
     ...runBody(buildRoundsScript()),
   ];

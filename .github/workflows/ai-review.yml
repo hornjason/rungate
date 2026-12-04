@@ -1,4 +1,4 @@
-# generated-sha: 466a06b35e318d56
+# generated-sha: 3634f39884a94445
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -590,8 +590,7 @@ jobs:
           AI_REVIEW_EVENT: ${{ github.event_name }}
           AI_REVIEW_ROUND_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-round.txt
           AI_REVIEW_INTENT_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-intent.txt
-          AI_REVIEW_PR_TITLE: ${{ github.event.pull_request.title }}
-          AI_REVIEW_PR_BODY: ${{ github.event.pull_request.body }}
+          AI_REVIEW_ROUNDS_PR: ${{ github.event.pull_request.number }}
         run: |
           set -uo pipefail
 
@@ -673,6 +672,31 @@ jobs:
               printf 'round_budget=%s\n' '3'
               printf 'round_budget_spent=%s\n' "${at_cap:-no}"
             } > "${AI_REVIEW_ROUND_PATH}"
+          fi
+
+          if [ -n "${AI_REVIEW_ROUNDS_PR:-}" ]; then
+            if pr_json=$(curl --silent --show-error --fail-with-body --max-time 20 \
+                --header "Accept: application/vnd.github+json" \
+                --header "X-GitHub-Api-Version: 2022-11-28" \
+                --header "Authorization: Bearer ${AI_REVIEW_ROUNDS_TOKEN}" \
+                "${AI_REVIEW_ROUNDS_API}/repos/${AI_REVIEW_ROUNDS_REPO}/pulls/${AI_REVIEW_ROUNDS_PR}" 2>/dev/null) \
+              && command -v jq >/dev/null 2>&1 \
+              && printf '%s' "${pr_json}" | jq -e 'type == "object" and has("title") and has("body")' >/dev/null 2>&1; then
+              AI_REVIEW_PR_TITLE=$(printf '%s' "${pr_json}" | jq -r '.title // ""')
+              AI_REVIEW_PR_BODY=$(printf '%s' "${pr_json}" | jq -r '.body // ""')
+            else
+              AI_REVIEW_PR_TITLE=''
+              AI_REVIEW_PR_BODY=''
+              if [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -r "${GITHUB_EVENT_PATH}" ] && command -v jq >/dev/null 2>&1; then
+                AI_REVIEW_PR_TITLE=$(jq -r '.pull_request.title // ""' "${GITHUB_EVENT_PATH}" 2>/dev/null) || AI_REVIEW_PR_TITLE=''
+                AI_REVIEW_PR_BODY=$(jq -r '.pull_request.body // ""' "${GITHUB_EVENT_PATH}" 2>/dev/null) || AI_REVIEW_PR_BODY=''
+              fi
+              intent_note="UNMEASURED: the pull request's current title and body could not be read from the API (#3730), so the intent is the title and body as they were when this run was triggered. A body edited since then is not reflected here."
+              echo "::warning title=AI review intent UNMEASURED::${intent_note}"
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                printf '%s\n' "${intent_note}" >> "${GITHUB_STEP_SUMMARY}"
+              fi
+            fi
           fi
 
           intent_state='unmeasured'
@@ -1581,8 +1605,8 @@ jobs:
 
             @@AI_REVIEW_INTENT_PATH@@
 
-          It holds the pull request's title and body, written
-          by this job from the event, outside this checkout.
+          It holds the pull request's title and body as they are when this run starts
+          (#3730), written by this job outside this checkout.
 
           The author's own text is fenced between two `BEGIN AI_REVIEW_INTENT_BODY-<nonce>`
           and `END AI_REVIEW_INTENT_BODY-<nonce>` markers, where the nonce is this
@@ -1734,6 +1758,13 @@ jobs:
           and dropping it because the scope said `diff` turns
           a live defect into a green check. If you cannot read the file a carried
           finding names, say so in a finding; do not treat it as resolved.
+
+          A CARRIED FINDING WHOSE PREMISE IS THE AUTHOR'S TEXT is checked against the
+          body you read above, not against the round that raised it. If it quotes or
+          cites a line of the title or body and that line is no longer between the
+          markers, its premise is gone: do not re-report it, and say in a non-blocking
+          finding that you dropped it for that reason (#3730). The body is read when
+          this run starts, so an edit made after an earlier round is the text you see.
 
           SAY WHICH OF YOUR FINDINGS ARE RE-EMISSIONS. On a finding you are
           re-reporting off that list, add the member `carried_from_round` whose
@@ -3318,8 +3349,8 @@ jobs:
 
             @@AI_REVIEW_INTENT_PATH@@
 
-          It holds the pull request's title and body, written
-          by this job from the event, outside this checkout.
+          It holds the pull request's title and body as they are when this run starts
+          (#3730), written by this job outside this checkout.
 
           The author's own text is fenced between two `BEGIN AI_REVIEW_INTENT_BODY-<nonce>`
           and `END AI_REVIEW_INTENT_BODY-<nonce>` markers, where the nonce is this
@@ -3471,6 +3502,13 @@ jobs:
           and dropping it because the scope said `diff` turns
           a live defect into a green check. If you cannot read the file a carried
           finding names, say so in a finding; do not treat it as resolved.
+
+          A CARRIED FINDING WHOSE PREMISE IS THE AUTHOR'S TEXT is checked against the
+          body you read above, not against the round that raised it. If it quotes or
+          cites a line of the title or body and that line is no longer between the
+          markers, its premise is gone: do not re-report it, and say in a non-blocking
+          finding that you dropped it for that reason (#3730). The body is read when
+          this run starts, so an edit made after an earlier round is the text you see.
 
           SAY WHICH OF YOUR FINDINGS ARE RE-EMISSIONS. On a finding you are
           re-reporting off that list, add the member `carried_from_round` whose

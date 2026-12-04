@@ -71,6 +71,7 @@ import {
   AI_REVIEW_EVENT_VAR,
   AI_REVIEW_PR_TITLE_VAR,
   AI_REVIEW_PR_BODY_VAR,
+  AI_REVIEW_PR_NUMBER_VAR,
   AI_REVIEW_RUN_STEP_ID,
   AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
   buildReviewPrompt,
@@ -148,6 +149,10 @@ function runRounds(
   // (#1255), because a mutant executed by different plumbing is a second
   // experiment rather than a control.
   script_ = buildRoundsScript(),
+  // #3730. What `GET .../pulls/<n>` answers. Undefined: the same fake as every
+  // other request (the rounds JSON), which is what a case that never asks for
+  // a pull request gets. A string: that body. Null: the read fails (exit 22).
+  pulls: string | null | undefined = undefined,
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-rounds-"));
   try {
@@ -168,13 +173,21 @@ function runRounds(
     const record = `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >> ${JSON.stringify(argvPath)}\n`;
     // A curl that answers from the fixture. `--fail-with-body` semantics are
     // reproduced by exiting non-zero when the fixture is null.
-    writeFileSync(
-      join(bin, "curl"),
+    const rounds =
       totalCount === null
-        ? `${record}exit 22\n`
-        : `${record}printf '%s' '{"total_count":${totalCount},"workflow_runs":[]}'\n`,
-      { mode: 0o755 },
-    );
+        ? `exit 22\n`
+        : `printf '%s' '{"total_count":${totalCount},"workflow_runs":[]}'\n`;
+    // The pull request read answers from its own file, so a body with quotes
+    // or newlines reaches the script as the API would send it.
+    const pullsPath = join(dir, "pulls.json");
+    if (typeof pulls === "string") writeFileSync(pullsPath, pulls);
+    const pullsAnswer =
+      pulls === undefined
+        ? ""
+        : pulls === null
+          ? `case "$*" in *"/pulls/"*) exit 22;; esac\n`
+          : `case "$*" in *"/pulls/"*) cat ${JSON.stringify(pullsPath)}; exit 0;; esac\n`;
+    writeFileSync(join(bin, "curl"), `${record}${pullsAnswer}${rounds}`, { mode: 0o755 });
     const script = join(dir, "step.sh");
     writeFileSync(script, script_);
     const r = spawnSync("bash", ["-e", script], {
@@ -1328,11 +1341,82 @@ describe("AC-S8 (CRC-B1): the intent reaches the reviewer, and the body never re
     ).toBe(false);
   });
 
-  test("AC-S8b: and they ARE supplied, so the case above is not green by absence", () => {
-    // The control the case above needs. Deleting the feature entirely also
-    // makes AC-S8a pass, and that is the cheapest wrong fix for it.
-    expect(yml).toContain(`${AI_REVIEW_PR_TITLE_VAR}: \${{ github.event.pull_request.title }}`);
-    expect(yml).toContain(`${AI_REVIEW_PR_BODY_VAR}: \${{ github.event.pull_request.body }}`);
+  test("AC-S8b: the step is handed the pull request NUMBER, and no payload title or body (#3730)", () => {
+    // The control the case above needs: deleting the feature entirely also
+    // makes AC-S8a pass. And the payload is frozen at trigger time, so a
+    // title or body taken from it is the stale read #3730 removes: restoring
+    // either expression anywhere in the generated workflow turns this red.
+    expect(yml).toContain(`${AI_REVIEW_PR_NUMBER_VAR}: \${{ github.event.pull_request.number }}`);
+    expect(yml.includes("github.event.pull_request.body"), "the body is read from the frozen payload again").toBe(false);
+    expect(yml.includes("github.event.pull_request.title"), "the title is read from the frozen payload again").toBe(false);
+    expect(yml).not.toContain(`${AI_REVIEW_PR_BODY_VAR}: \${{`);
+  });
+
+  test("AC-S8b2: the REST read sits before the fence that writes it, and names pulls/<n> (#3730)", () => {
+    const script = buildRoundsScript();
+    const read = script.indexOf("/pulls/");
+    const fence = script.indexOf(AI_REVIEW_INTENT_FENCE);
+    expect(read, "the script no longer asks the API for the pull request").toBeGreaterThan(0);
+    expect(fence).toBeGreaterThan(read);
+  });
+
+  test("AC-S8b3: a body edited after the trigger is the body the reviewer reads (#3730)", () => {
+    // The event payload still carries the OLD body; the API answers with the
+    // edited one. Run with the old text where the payload would have put it.
+    const dir = mkdtempSync(join(tmpdir(), "ai-review-event-"));
+    try {
+      const event = join(dir, "event.json");
+      writeFileSync(event, JSON.stringify({ pull_request: { title: "old title", body: "No refresh for orphans" } }));
+      const r = runRounds(
+        { [AI_REVIEW_PR_NUMBER_VAR]: "42", GITHUB_EVENT_PATH: event },
+        "1",
+        buildRoundsScript(),
+        JSON.stringify({ title: "new title", body: "Orphans are split out" }),
+      );
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.intentFile).toContain("Orphans are split out");
+      expect(r.intentFile).toContain("new title");
+      expect(r.intentFile).not.toContain("No refresh for orphans");
+      expect(r.argv.some((a) => a.endsWith("/repos/o/r/pulls/42")), r.argv.join(" ")).toBe(true);
+      expect(r.stdout).not.toContain("AI review intent UNMEASURED");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("AC-S8b4: a failed read falls back to the payload and SAYS so, never silently (#3730)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ai-review-event-"));
+    try {
+      const event = join(dir, "event.json");
+      writeFileSync(event, JSON.stringify({ pull_request: { title: "old title", body: "old body" } }));
+      const summary = join(dir, "summary.md");
+      writeFileSync(summary, "");
+      const r = runRounds(
+        { [AI_REVIEW_PR_NUMBER_VAR]: "42", GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary },
+        "1",
+        buildRoundsScript(),
+        null,
+      );
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.intentFile).toContain("old body");
+      expect(r.stdout).toContain("::warning title=AI review intent UNMEASURED");
+      expect(readFileSync(summary, "utf8")).toContain("UNMEASURED");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("AC-S8b5: a body from the API that would be a shell injection is still data (#3730)", () => {
+    const nasty = '"; touch /tmp/rg-3730-pwned; echo $(whoami) `id` ${HOME}';
+    const r = runRounds(
+      { [AI_REVIEW_PR_NUMBER_VAR]: "42" },
+      "1",
+      buildRoundsScript(),
+      JSON.stringify({ title: "t", body: nasty }),
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.intentFile).toContain(nasty);
+    expect(existsSync("/tmp/rg-3730-pwned")).toBe(false);
   });
 
   test("AC-S8c: the step writes the title and the body where the reviewer can read them", () => {
