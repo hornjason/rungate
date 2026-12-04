@@ -75,6 +75,29 @@ or must not do: "never", "must", "do not", "always".
 - **The diff is absent, or its first line is `UNMEASURED`:** the base copy
   stays in force, as before.
 
+## When the diff changes a value, name or unit that a line states and leaves the line alone
+
+The same sort as above, used unchanged: this section has none of its own. It
+covers one case only. A **descriptive** line states a value, a name or a unit of
+the code, the diff changes that value, name or unit, and the diff does not
+rewrite the line. Check `ai-review-restored-diff.patch` first, as above: a line
+the diff does rewrite is the section above, not this one.
+
+A line the sort calls prescriptive is never out of date in this sense: a
+"never", "must" or "do not", and any line about security, secrets, a gate, a
+workflow or CI however it is worded, does not become stale because the code now
+differs from it. Hold the code to that line, as the convention row says. A line
+that is both is prescriptive.
+
+For a descriptive line, name the line of the diff that changes the value, name
+or unit. Then put the finding on that changed line: quote the `CLAUDE.md` line,
+name the file it is in, and say the line is out of date and what it should read
+if the change is intended. Do not judge the change. The finding is that the line
+no longer matches it, and not that the code breaks a convention. Anchor it on the
+changed line because a finding on a file the diff does not change cannot block.
+Report it `high` when a reader who trusts the line would act wrongly on it,
+otherwise `medium`.
+
 ## On a bug fix, say what the cause was
 
 A pull request that says it fixes a bug is the one case where *the symptom is
