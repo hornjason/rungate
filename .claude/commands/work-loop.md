@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: c48f96472de478bd
+generated-sha: 8afa5ab17901f0e7
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -57,8 +57,9 @@ remote.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
-   A finding is blocking when the ai-review check fails on it, and advisory when the check passes or its
-   `ai-review findings scope:` line reads `allowed to block: 0`. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
+   A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
+   check with no `Important` thread is carried replies, not a finding: reply to each thread, then `gh run rerun`
+   the ai-review run. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
    finding: reply, then resolve the thread, and never push only for it, because every push starts another
    ai-review round. Every reply starts with one word, **Fixed** (only when the fix rode on a push made for a
    blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; a reply that defers a true

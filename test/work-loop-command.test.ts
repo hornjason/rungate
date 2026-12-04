@@ -400,7 +400,8 @@ describe("#3583: step 7 pushes for a blocking finding and only replies to an adv
     const { root, command } = scaffoldConsumer({});
     try {
       const s = step7(command);
-      expect(s, "the signal that tells them apart").toMatch(/blocking when the ai-review check fails/i);
+      expect(s, "the signal that tells them apart").toMatch(/blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`/);
+      expect(s, "a red check with no Important thread is replies, not a finding").toMatch(/no `Important` thread is carried replies/);
       expect(s, "the blocking case").toMatch(/A blocking finding: push the fix, arm again, then reply and resolve/);
       expect(s, "an advisory thread is resolved too, or it holds the merge").toMatch(/advisory finding: reply, then resolve the thread/);
       expect(s, "the advisory case is named").toMatch(/advisory finding/i);
