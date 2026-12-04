@@ -83,7 +83,8 @@
  * ships. The two were written against the same input on different branches;
  * this is the resolution, not an accident of the merge. Since #2855 the
  * demoted finding is still a thread to answer: it is placed on the first
- * changed file, and the next round refuses until a person replies. The
+ * changed file, and the ai-review-answered status holds the merge until a
+ * person replies (the round itself only warns, #3584). The
  * demotion stops it blocking as a defect of this diff; one reply saying it
  * predates the pull request clears it.
  *
@@ -2607,7 +2608,8 @@ function withScope(
  * file this pull request touched is tagged `Pre-existing` and does not block,
  * so a bug that was already on `main` does not read as the change's fault.
  * It still needs an answer: since #2855 it is a thread on the first changed
- * file, and the next round refuses until a person replies, if only to say
+ * file, and the ai-review-answered status holds the merge until a person
+ * replies (the round only warns, #3584), if only to say
  * it predates this change (CRC-B8 asks that of every finding).
  * `ai-review` reads the MERGE REF, so without this every defect on `main` is
  * reported against whichever pull request is standing closest — nine of them
@@ -2964,8 +2966,9 @@ function readPayload(
       // `reported`, so `advisoryReported` carries it into the notice and a
       // maintainer still sees it; it stops blocking as a defect the diff did
       // not introduce and cannot fix. It still needs an answer: since #2855
-      // it is a thread on the first changed file, and the next round refuses
-      // until a person replies, if only to say it predates this change.
+      // it is a thread on the first changed file, and the ai-review-answered
+      // status holds the merge until a person replies (the round only warns,
+      // #3584), if only to say it predates this change.
       if (touched !== null) {
         const declared = finding[AI_REVIEW_FINDING_FIELDS.file];
         // A non-string `file` is a CONTRACT violation, not a demotion input.
