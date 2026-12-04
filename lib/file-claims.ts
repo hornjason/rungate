@@ -267,7 +267,8 @@ export function readClaimFiles(files: ReadonlyArray<{ path: string; raw: string 
  * passes under both, which is why the suite was green (#1436 review).
  */
 export function claimCovers(claimed: string, path: string): boolean {
-  return underPrefix(path, claimed);
+  // Both directions: a checked DIRECTORY that holds a claimed file is contended too (ai-review round 4).
+  return underPrefix(path, claimed) || underPrefix(claimed, path);
 }
 
 /** What a declared owner's branch is doing. Three states, never two. */
@@ -354,6 +355,14 @@ export function ownerState(
     // pull-request-only reading, since a tip nobody read is not a branch that moved.
     if (refExists && refTip !== null && !pulls.some(p => p.headRefOid === refTip)) {
       return { state: "live", why: "branch was pushed after its last pull request closed, and no pull request carries that commit" };
+    }
+    // A tip that matches proves "landed" only if the ref is current: a stale local ref can hold
+    // the merged tip while the remote has moved on (ai-review round 4).
+    if (refExists && refTip !== null && !refsRefreshed) {
+      return {
+        state: "unmeasured",
+        why: "the remote refs were not refreshed, so the branch tip may be older than the remote's",
+      };
     }
     return {
       state: "landed",

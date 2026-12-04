@@ -603,6 +603,9 @@ export function pruneClaims(project: string, landed: ReadonlySet<string>, keep?:
 /** Prune the landed owners' claim files from this tree, say which, and return how many. */
 function prunePass(project: string, keep?: string): number {
   const reading = readLocal(project);
+  if (reading.status === "unreadable") {
+    throw new Error(`the claim files cannot be pruned: ${reading.reason ?? reading.path}. Every reader refuses them too.`);
+  }
   if (reading.status !== "read") return 0;
   const gone = pruneClaims(project, mergedOwners(project, reading.claims.map(c => c.owner)), keep);
   for (const o of gone) console.log(`pruned ${claimFilePath(o)}: ${o}'s pull request merged.`);
@@ -625,6 +628,14 @@ if (import.meta.main) {
       throw new Error("--prune runs alone: it cannot be combined with --check, --claim, --release or --list");
     }
     const fetched = args.fetch && !args.prune ? refreshRefs(args.project) : false;
+    // A fetch that was asked for and failed leaves every remote-branch reading stale, and a stale
+    // registry reading "free" is the fail-open this tool exists to prevent (ai-review round 4).
+    // `--no-fetch` is the caller choosing a stale read, and says so in the output.
+    if (args.fetch && !args.prune && !fetched && (args.check.length > 0 || args.list)) {
+      console.log("UNMEASURED: git fetch origin failed, so the remote branches (and the claims pushed on them) were not read as of now.");
+      console.log("Not reporting free from a stale read. Fix the connection, or pass --no-fetch to read what this tree last saw.");
+      process.exit(REFUSE_EXIT);
+    }
 
     if (args.check.length > 0) {
       // THE THIRD AXIS (#1458). Two refusals below guard an unreadable

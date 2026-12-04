@@ -141,7 +141,8 @@ describe("#1413: a directory claims what is beneath it, and nothing else", () =>
     ["a directory covers a grandchild", "lib", "lib/deep/a.ts", true],
     ["a prefix that is not a path boundary does NOT match", "lib", "library/a.ts", false],
     ["a sibling is not covered", "lib/a.ts", "lib/b.ts", false],
-    ["the parent of a claimed file is not covered", "lib/a.ts", "lib", false],
+    // A checked directory that holds a claimed file is contended (ai-review round 4).
+    ["the parent of a claimed file is contended", "lib/a.ts", "lib", true],
     // The rows that were missing, and the reason the suite was green while
     // three contended paths read FREE (#1436 review). Every fixture above is
     // already normalised, because that is how anybody writes a fixture by
@@ -387,6 +388,8 @@ describe("#1413: liveness comes from the tracker, not from the commit graph", ()
     expect(ownerState(merged, true, true, "aaa").state).toBe("landed");
     // a tip nobody read is not a branch that moved
     expect(ownerState(merged, true, true, null).state).toBe("landed");
+    // a matching tip from refs nobody refreshed proves nothing: the remote may have moved on
+    expect(ownerState(merged, true, false, "aaa").state).toBe("unmeasured");
     // a deleted ref has no tip to compare
     expect(ownerState(merged, false, true, null).state).toBe("landed");
   });
@@ -601,6 +604,19 @@ describe("#1413: an owner this worktree cannot resolve is UNMEASURED, never free
       [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--ref", "trunk", ...args],
       { encoding: "utf-8" },
     );
+
+  test("#3654: a fetch that was asked for and failed refuses, rather than reading stale refs as free", () => {
+    const dir = fixture([]);
+    try {
+      const r = check(dir, "--check", "lib/a.ts"); // no remote, so `git fetch origin` fails
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).toContain("UNMEASURED: git fetch origin failed");
+      // the explicit opt-out still reads
+      expect(check(dir, "--check", "lib/a.ts", "--no-fetch").stdout).not.toContain("fetch origin failed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   test("#3654: a claim pushed on its owner's branch is read before that branch merges", () => {
     // ai-review rounds 1-3: only the default branch was read, so an unmerged claim read free.
