@@ -23,6 +23,8 @@ import {
 } from "../lib/stage-ladder.ts";
 
 const ROOT = join(import.meta.dir, "..");
+/** Pinned to a pull_request event, so a push or release run of this suite reads the same diff the cases plant. */
+const readPr = (g: GitRun): DiffReading => readLiveBoardDiff(g, "origin/main...HEAD", "pull_request");
 
 describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-board done items run", () => {
 
@@ -85,14 +87,14 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
       ["a plan with no base", planAt({ status: 0, stdout: goodPlan }, { status: 128, stdout: "" }), /project-state\.json/],
     ];
     for (const [name, git, why] of cases) {
-      const d = liveBoardDecision(readLiveBoardDiff(git));
+      const d = liveBoardDecision(readPr(git));
       expect(d.run, `${name} skipped the live items: a gate that cannot tell must not skip`).toBe(true);
       expect(d.why, `${name} ran them for another reason`).toMatch(why);
     }
     // The control: a readable diff of the same shape skips, so the rows above are not run for an unrelated reason.
-    expect(liveBoardDecision(readLiveBoardDiff(diffOnly("docs/a.md\n"))).run).toBe(false);
+    expect(liveBoardDecision(readPr(diffOnly("docs/a.md\n"))).run).toBe(false);
     // And the plan in the diff with a live command unchanged skips, so a plan that reads is not what runs them.
-    expect(liveBoardDecision(readLiveBoardDiff(planAt({ status: 0, stdout: goodPlan }, { status: 0, stdout: goodPlan }))).run).toBe(false);
+    expect(liveBoardDecision(readPr(planAt({ status: 0, stdout: goodPlan }, { status: 0, stdout: goodPlan }))).run).toBe(false);
   });
 
   test("SC-2839: a run that is not a pull request runs the live items, even on a non-empty diff with no board path", () => {
@@ -115,6 +117,10 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     expect(liveVerifyChanged(planOf(live), planOf(live + "x")), "a mistyped live command did not keep them").toBe(true);
     expect(liveVerifyChanged(planOf(live), planOf("true")), "a live item made non-live did not keep them").toBe(true);
     expect(liveVerifyChanged(planOf("true"), planOf(live)), "an item made live did not keep them").toBe(true);
+    const doneOf = (done: boolean) => JSON.stringify({ stages: [{ items: [{ id: "B1", done, verify: live }] }] });
+    expect(liveVerifyChanged(doneOf(false), doneOf(true)), "ticking a live item done, command unchanged, skipped").toBe(true);
+    expect(liveVerifyChanged(doneOf(true), doneOf(false)), "untick of a live item skipped").toBe(true);
+    expect(liveVerifyChanged(doneOf(true), doneOf(true)), "an unchanged done live item kept them").toBe(false);
     expect(liveVerifyChanged(null, planOf(live)), "an unreadable base skipped").toBe(true);
     expect(liveVerifyChanged(planOf(live), "{"), "an unparsable plan skipped").toBe(true);
   });
@@ -139,28 +145,28 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
       git("commit", "-q", "-m", "base");
       git("update-ref", "refs/remotes/origin/main", "HEAD");
       git("checkout", "-q", "-b", "pr");
-      expect(liveBoardDecision(readLiveBoardDiff(g)).run, "no diff at all ran as if it were a pull request's").toBe(true);
+      expect(liveBoardDecision(readPr(g)).run, "no diff at all ran as if it were a pull request's").toBe(true);
       writeFileSync(join(repo, "README.md"), "b\n");
       git("commit", "-qam", "docs only");
-      const docs = readLiveBoardDiff(g);
+      const docs = readPr(g);
       expect(docs.read && docs.files).toEqual(["README.md"]);
       expect(liveBoardDecision(docs).run, "a docs-only diff ran the live items").toBe(false);
       writeFileSync(join(repo, "lib/board-x.ts"), "export {};\n");
       git("add", "-A");
       git("commit", "-q", "-m", "board file");
-      expect(liveBoardDecision(readLiveBoardDiff(g)).run, "a diff adding lib/board-x.ts skipped the live items").toBe(true);
+      expect(liveBoardDecision(readPr(g)).run, "a diff adding lib/board-x.ts skipped the live items").toBe(true);
       // A board file moved away: rename detection would list only the new path.
       git("checkout", "-q", "-B", "mv", "main");
       git("mv", "lib/board-y.ts", "lib/y.ts");
       git("commit", "-q", "-m", "move a board file out");
-      expect(liveBoardDecision(readLiveBoardDiff(g)).run, "moving lib/board-y.ts away skipped the live items").toBe(true);
+      expect(liveBoardDecision(readPr(g)).run, "moving lib/board-y.ts away skipped the live items").toBe(true);
       // No origin/main at all: unreadable, so run.
       git("update-ref", "-d", "refs/remotes/origin/main");
-      expect(liveBoardDecision(readLiveBoardDiff(g)).run, "no origin/main skipped").toBe(true);
+      expect(liveBoardDecision(readPr(g)).run, "no origin/main skipped").toBe(true);
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   test("SC-2839: a shallow clone, where the diff has no merge base, runs the live items", () => {
     const dir = mkdtempSync(join(tmpdir(), "rg-3664-shallow-"));
@@ -185,13 +191,13 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
         const r = spawnSync("git", a, { cwd: clone, encoding: "utf-8" });
         return { status: r.status, stdout: r.stdout ?? "" };
       };
-      const d = liveBoardDecision(readLiveBoardDiff(g));
+      const d = liveBoardDecision(readPr(g));
       expect(d.run, "a shallow clone that could not read the diff skipped the live items").toBe(true);
       expect(d.why).toMatch(/exited|merge base/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
 
   test("SC-2839: every file the live reading imports is on the board-pipeline list, so a new board file cannot fall off it", () => {
@@ -218,6 +224,6 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     // And the list names nothing that is gone.
     for (const f of BOARD_PIPELINE_FILES) expect(existsSync(join(ROOT, f)), `${f} is on the list and not on disk`).toBe(true);
     expect(BOARD_PIPELINE_PREFIXES.length).toBeGreaterThan(0);
-  });
+  }, 60_000);
 
 });

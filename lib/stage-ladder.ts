@@ -180,10 +180,11 @@ export function touchesBoardPipeline(path: string): boolean {
 export function liveVerifyChanged(baseRaw: string | null, headRaw: string): boolean {
   const live = (raw: string): Set<string> => {
     const out = new Set<string>();
-    const doc = JSON.parse(raw) as { stages?: { items?: { id?: string; verify?: string | null }[] }[] };
+    const doc = JSON.parse(raw) as { stages?: { items?: { id?: string; done?: boolean; verify?: string | null }[] }[] };
     for (const st of doc.stages ?? []) {
       for (const i of st.items ?? []) {
-        if (typeof i.verify === "string" && readsLiveBoard(i.verify)) out.add(`${i.id}\t${i.verify}`);
+        // `done` is part of the key: only done items run, so ticking one done changes what runs.
+        if (typeof i.verify === "string" && readsLiveBoard(i.verify)) out.add(`${i.id}\t${i.done === true}\t${i.verify}`);
       }
     }
     return out;
