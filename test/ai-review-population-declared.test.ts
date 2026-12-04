@@ -3,19 +3,22 @@
  *
  * A review finding that names a class — a declared population of two or more
  * sites — cannot be resolved by fixing the one cited line. Its thread carries
- * the population, and from the next round on the adjudicator refuses until a
- * reply on that thread states the population the author found: N sites, M
- * defective, and the search that found them.
+ * the population, and from the next round on a reply on that thread must state
+ * the population the author found: N sites, M defective, and the search that
+ * found them. #3584: the reading is a `::warning` and never fails the round
+ * (the `ai-review-answered` status holds the reply), and only a BLOCKING class
+ * thread owes the population: any reply from a person answers an advisory one.
  *
  * Measured before this: `git grep populationDeclared origin/main -- lib scripts`
  * returned nothing, and one pull request resolved a class finding by fixing
  * the named instance seven times.
  *
- * What separates pass from fail: the same CLEAN payload exits 0 or refuses
- * depending only on whether the class thread has a stating reply (PD-11,
- * PD-12). A mutant whose `populationDeclared` always answers true clears
- * PD-6, whose only reply says "fixed"; one that never answers true reds PD-7.
- * Dropping the outcome override reds PD-11.
+ * What separates pass from fail: whether the class thread is owed (PD-6, PD-7,
+ * PD-15) and whether the round names it as a warning and exits 0 (PD-11). A
+ * mutant whose `populationDeclared` always answers true clears PD-6, whose only
+ * reply says "fixed"; one that never answers true reds PD-7. Removing the
+ * severity check reds PD-15's blocking row, and putting the outcome override
+ * back reds PD-11.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
@@ -25,6 +28,7 @@ import { join } from "path";
 
 import {
   AI_REVIEW_THREAD_POPULATION_MARKER,
+  findingsUnanswered,
   main,
   populationDeclared,
   populationOwed,
@@ -47,7 +51,6 @@ import {
   AI_REVIEW_OUTCOME_LINE,
   AI_REVIEW_REPLIES_STEP_ID,
   AI_REVIEW_REPLIES_TITLE,
-  AI_REVIEW_REQUIRED_EXIT,
   AI_REVIEW_RUN_STEP_ID,
   AI_REVIEW_SNAPSHOT_ROUND_VAR,
   AI_REVIEW_THREAD_KEY_MARKER,
@@ -68,8 +71,10 @@ afterAll(() => {
   rmSync(SCRATCH, { recursive: true, force: true });
 });
 
+// A BLOCKING class finding: #3584 limits the population reply to these, so the
+// fixtures that test the reply gate must not be advisory ones.
 const CLASS_FINDING = {
-  severity: "medium",
+  severity: "high",
   file: "lib/a.ts",
   line: 3,
   summary: "Five REST reads are unpaginated",
@@ -232,12 +237,51 @@ describe("#1818: which class threads still owe a population", () => {
 describe("#1818: the adjudicator refuses while a population is owed", () => {
   const classBody = threadBody(CLASS_FINDING, "k");
 
-  test("PD-11: a clean payload refuses while a class thread owes its population, and names it", () => {
+  test("PD-11: a clean payload exits 0 while a class thread owes its population, and names it as a warning", () => {
     const owed = populationOwed([{ body: classBody, replies: [] }]);
+    expect(owed.status === "MEASURED" ? owed.owed.length : -1).toBe(1);
     const r = captured(() => main([cleanPayload()], null, null, null, undefined, owed));
-    expect(r.code).toBe(AI_REVIEW_REQUIRED_EXIT);
-    expect(r.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} BLOCKED`);
-    expect(r.lines.some(l => l.startsWith("::error") && l.includes("Five REST reads are unpaginated"))).toBe(true);
+    expect(r.code).toBe(0);
+    expect(r.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} CLEAN`);
+    expect(r.lines.some(l => l.startsWith("::warning") && l.includes("Five REST reads are unpaginated"))).toBe(true);
+    expect(r.lines.some(l => l.startsWith("::error"))).toBe(false);
+  });
+
+  test("PD-15: an advisory class thread is answered by any reply from a person; a blocking one is not", () => {
+    const advisory = threadBody({ ...CLASS_FINDING, severity: "medium" }, "adv");
+    const owedOf = (body: string, replies: { body: string; bot: boolean }[]) => {
+      const r = populationOwed([{ body, replies }]);
+      return r.status === "MEASURED" ? r.owed.length : -1;
+    };
+    // Advisory: a plain reply answers it; no reply, or only a bot's, still owes.
+    expect(owedOf(advisory, [{ body: "Unimportant: a nit", bot: false }])).toBe(0);
+    expect(owedOf(advisory, [])).toBe(1);
+    expect(owedOf(advisory, [{ body: "Unimportant: a nit", bot: true }])).toBe(1);
+    // Blocking: the same plain reply leaves it owed. Removing the severity check
+    // clears this row's neighbour above and leaves this one, so both must hold.
+    expect(owedOf(classBody, [{ body: "Unimportant: a nit", bot: false }])).toBe(1);
+    // A severity the table does not declare is not advisory.
+    const unknown = threadBody({ ...CLASS_FINDING, severity: "spicy" }, "unk");
+    expect(owedOf(unknown, [{ body: "Unimportant: a nit", bot: false }])).toBe(1);
+    // A thread whose first line names no severity is not advisory either.
+    const bare = threadBody({ ...CLASS_FINDING, severity: undefined }, "bare");
+    expect(owedOf(bare, [{ body: "Unimportant: a nit", bot: false }])).toBe(1);
+  });
+
+  test("PD-16: an unanswered advisory thread and an advisory class thread with a plain reply both exit 0 and name the unanswered one", () => {
+    const advisoryClass = threadBody({ ...CLASS_FINDING, severity: "low", summary: "Advisory class" }, "c");
+    const owed = populationOwed([{ body: advisoryClass, replies: [{ body: "Intentional: left", bot: false }] }]);
+    const unanswered = findingsUnanswered([
+      {
+        body: threadBody({ severity: "info", file: "lib/b.ts", line: 1, summary: "A nit nobody answered" }, "n"),
+        replies: [],
+      },
+    ]);
+    const r = captured(() => main([cleanPayload()], null, null, null, undefined, owed, unanswered));
+    expect(r.code).toBe(0);
+    expect(r.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} CLEAN`);
+    expect(r.lines.some(l => l.startsWith("::warning") && l.includes("A nit nobody answered"))).toBe(true);
+    expect(r.lines.some(l => l.includes("Advisory class"))).toBe(false);
   });
 
   test("PD-12: the same payload passes once a reply states the population", () => {
@@ -294,9 +338,12 @@ describe("CRC-N3: the class is flagged, counted by its own search, and held open
   test("the class thread blocks the merge until a person states the population, so fixing one line does not close it", () => {
     const classBody = threadBody(CLASS_FINDING, "k");
     const fixedOneLine = populationOwed([{ body: classBody, replies: [{ body: "fixed the cited line", bot: false }] }]);
+    // Still owed: the reading names it. It no longer fails `ai-review` (#3584);
+    // `ai-review-answered` holds it.
+    expect(fixedOneLine.status === "MEASURED" ? fixedOneLine.owed.length : -1).toBe(1);
     const blocked = captured(() => main([cleanPayload()], null, null, null, undefined, fixedOneLine));
-    expect(blocked.code).toBe(AI_REVIEW_REQUIRED_EXIT);
-    expect(blocked.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} BLOCKED`);
+    expect(blocked.code).toBe(0);
+    expect(blocked.lines.some(l => l.startsWith("::warning") && l.includes("Five REST reads are unpaginated"))).toBe(true);
 
     const answered = populationOwed([{ body: classBody, replies: [{ body: STATED, bot: false }] }]);
     const cleared = captured(() => main([cleanPayload()], null, null, null, undefined, answered));
@@ -462,8 +509,8 @@ describe("#3030: the population rule reads the replies as they stand when the ad
     expect(pr.replies().code).toBe(0);
     const decided = pr.list();
     const r = captured(() => main([cleanPayload()], null, null, null, undefined, populationOwedFromThreads(decided)));
-    expect(r.code).toBe(AI_REVIEW_REQUIRED_EXIT);
-    expect(r.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} BLOCKED`);
+    expect(r.code).toBe(0);
+    expect(r.lines.some(l => l.startsWith("::warning") && l.includes("Five REST reads are unpaginated"))).toBe(true);
 
     // The reply lands after the decision. Nothing after the re-read reads the threads again.
     pr.github([{ id: "T1", isResolved: true, body: classBody, replies: [{ body: STATED }] }]);

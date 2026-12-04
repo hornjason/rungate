@@ -829,8 +829,8 @@ export function advisoryNotice(reading: AiReviewFindingsReading): string | null 
     `in ${order} order. ` +
     `${rendered.join("; ")}. ` +
     unobserved +
-    `The threads step posts each one as a review thread, and the next round ` +
-    `refuses while a finding thread has no reply from a person (CRC-B8, #2832). ` +
+    `The threads step posts each one as a review thread, and the ` +
+    `ai-review-answered status stays red while a finding thread has no reply from a person (CRC-B8, #2832). ` +
     `When the changed-file list was read, a finding on code this pull request does ` +
     `not touch, or naming no file that can be placed, goes on the first file it ` +
     `changes, saying where it is (#2855); a finding that predates this change still ` +
@@ -2032,6 +2032,18 @@ export const POPULATION_REPLIES_NOT_READ =
   "carried no replies — a carry step older than CRC-N7 writes none — " +
   "so whether their population was stated cannot be read";
 
+/**
+ * What `severityBlocks` answers for the severity a thread was posted under, read
+ * from the bold word `threadBody` opens its first line with, or `null` when the
+ * thread names none. The word is the finding's own severity field written
+ * verbatim, so the same table decides it: no second list of severity words.
+ */
+function threadSeverityBlocks(body: unknown): boolean | null {
+  if (typeof body !== "string") return null;
+  const m = /^\*\*([^*]+)\*\* — /.exec(body);
+  return m === null ? null : severityBlocks(m[1]);
+}
+
 export function populationOwed(threads: readonly PopulationThread[]): PopulationOwedReading {
   const owed: string[] = [];
   let classes = 0;
@@ -2044,7 +2056,11 @@ export function populationOwed(threads: readonly PopulationThread[]): Population
       unread++;
       continue;
     }
-    if (t.replies.some(r => !r.bot && populationDeclared(r.body))) continue;
+    // #3584: an advisory class thread owes no population, so any reply from a
+    // person answers it. Only a severity the table declares non-blocking is
+    // advisory: an absent or undeclared one reads `null` and still owes.
+    const advisory = threadSeverityBlocks(t.body) === false;
+    if (t.replies.some(r => !r.bot && (advisory || populationDeclared(r.body)))) continue;
     const first = String(t.body).split("\n")[0]!.replace(/^\*\*[^*]+\*\* — /, "");
     owed.push(`"${first.length > 160 ? `${first.slice(0, 157)}...` : first}" (declared population ${population})`);
   }
@@ -2065,7 +2081,7 @@ export function populationOwedRefusal(owed: readonly string[]): string {
     `${owed.length} class finding(s) from an earlier round have no reply stating their population: ` +
     `${owed.join("; ")}. A finding that names a class is not resolved by fixing the one cited line ` +
     `(CRC-N7). Reply on each thread with "population: N sites, M defective — search: <what you ` +
-    `searched>", then re-run this check.`
+    `searched>"; the ai-review-answered status clears on the reply. This does not fail ai-review (#3584).`
   );
 }
 
@@ -2138,7 +2154,7 @@ export function findingsUnansweredRefusal(unanswered: readonly string[]): string
     `${unanswered.length} finding(s) from an earlier round have no reply from a person: ` +
     `${unanswered.join("; ")}. Every finding is answered, fixed or given a reason, and a thread ` +
     `resolved with no reply answers nothing (CRC-B8). Reply on each thread, saying what fixed it ` +
-    `or why it stays, then re-run this check.`
+    `or why it stays; the ai-review-answered status clears on the reply. This does not fail ai-review (#3584).`
   );
 }
 
@@ -3747,14 +3763,16 @@ export function main(
   onDemotion: ((demotions: readonly IdentifierDemotion[]) => string[]) | null = null,
 ): number {
   const read = readArgv(argv, suppress, citedLines, lineCounts);
-  // A population owed, or a finding unanswered, refuses a round that would
-  // otherwise pass. Each decides through the outcome, so the outcome line and
-  // the exit code still agree.
+  // A population owed, or a finding unanswered, is a `::warning` and decides
+  // nothing (ADR-045 decision 1, #3584): `ai-review` says whether the reviewer
+  // ran and found a blocking finding, and the `ai-review-answered` status holds
+  // replies. A reply gate that turned CLEAN into BLOCKED cost a full round of
+  // three reviewer runs per reply, and 57 of 117 red rounds in a 15-PR study
+  // were red only for that. The exit code reads `read.outcome` and nothing else.
   const owing = owed !== null && owed.status === "MEASURED" && owed.owed.length > 0 ? owed.owed : null;
   const silent =
     unanswered !== null && unanswered.status === "MEASURED" && unanswered.unanswered.length > 0 ? unanswered.unanswered : null;
-  const reading: AiReviewFindingsReading =
-    (owing !== null || silent !== null) && read.outcome === "CLEAN" ? { ...read, outcome: "BLOCKED" } : read;
+  const reading: AiReviewFindingsReading = read;
 
   // CRC-B4, AFTER the reading and feeding nothing back into it.
   //
@@ -3876,7 +3894,7 @@ export function main(
     console.error(`::error title=${AI_REVIEW_FINDINGS_TITLE}::${escapeAnnotation(refusal)}`);
   }
   if (owing !== null) {
-    console.error(`::error title=${AI_REVIEW_POPULATION_OWED_TITLE}::${escapeAnnotation(populationOwedRefusal(owing))}`);
+    console.log(`::warning title=${AI_REVIEW_POPULATION_OWED_TITLE}::${escapeAnnotation(populationOwedRefusal(owing))}`);
   } else if (owed !== null && owed.status === "UNMEASURED") {
     console.log(
       `::warning title=${AI_REVIEW_POPULATION_OWED_UNMEASURED_TITLE}::${escapeAnnotation(
@@ -3899,7 +3917,7 @@ export function main(
     );
   }
   if (silent !== null) {
-    console.error(`::error title=${AI_REVIEW_FINDING_UNANSWERED_TITLE}::${escapeAnnotation(findingsUnansweredRefusal(silent))}`);
+    console.log(`::warning title=${AI_REVIEW_FINDING_UNANSWERED_TITLE}::${escapeAnnotation(findingsUnansweredRefusal(silent))}`);
   } else if (unanswered !== null && unanswered.status === "UNMEASURED") {
     console.log(
       `::warning title=${AI_REVIEW_FINDING_UNANSWERED_UNMEASURED_TITLE}::${escapeAnnotation(
