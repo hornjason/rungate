@@ -2710,6 +2710,15 @@ export const AI_REVIEW_FINDINGS_DIR_SUFFIX = ".d";
 export const AI_REVIEW_FINDINGS_DIR_OUTPUT = "dir";
 
 /**
+ * The variable `ledgerPath()` (lib/issue-filing-gate.ts) reads first, and the
+ * file name the prepare step puts under `RUNNER_TEMP` for it (#3660). Without
+ * it the job's ledger rows land in `~/.rungate/` and the outside-the-checkout
+ * guard fails the job for them.
+ */
+export const AI_REVIEW_LEDGER_ENV = "RUNGATE_FINDING_LEDGER";
+export const AI_REVIEW_LEDGER_BASENAME = "finding-ledger.jsonl";
+
+/**
  * The tool grant handed to the reviewer, as one constant.
  *
  * Wave 2 shipped `--allowedTools Read,Grep,Glob,Write` and nothing else. Three
@@ -9703,6 +9712,16 @@ rm -f "\${path}"
 echo "ai-review findings path: \${path}"
 echo "path=\${path}" >> "\${GITHUB_OUTPUT}"
 echo "${AI_REVIEW_FINDINGS_DIR_OUTPUT}=\${dir}" >> "\${GITHUB_OUTPUT}"
+
+# #3660. Every later step's finding-ledger rows land under RUNNER_TEMP, never
+# in the runner's HOME: \`ledgerPath()\` falls back to \`~/.rungate/\` when
+# ${AI_REVIEW_LEDGER_ENV} is unset, and the outside-the-checkout guard below
+# then fails the job for rungate's own write (a shared self-hosted HOME made it
+# a sibling runner's write too). The guard is unchanged: any other write to
+# HOME still fails it. Written here, before the reviewer, from RUNNER_TEMP,
+# which this step has already refused to run without. A reviewer able to
+# rewrite GITHUB_ENV can redirect it, as it can any variable.
+echo "${AI_REVIEW_LEDGER_ENV}=\${RUNNER_TEMP}/${AI_REVIEW_LEDGER_BASENAME}" >> "\${GITHUB_ENV}"
 
 # #1428. The disarm step's CLI is resolved HERE and not there, because this
 # step runs before the reviewer and the reviewer can write \`GITHUB_PATH\`.
