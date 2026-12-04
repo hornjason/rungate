@@ -170,18 +170,18 @@ import {
 const ROOT = join(import.meta.dir, "..");
 
 /**
- * The eight names that exist as files in BOTH trees, measured 2026-10-20 with
+ * The seven names that exist as files in BOTH trees, measured 2026-12-04 with
  * the command that produced them.
  *
  *   ls ~/.pai/hooks/*.hook.ts ~/Projects/rungate/hooks/*.hook.ts
  *
- * **What the number means.** Every one of the eight `.pai` copies carries the
- * `uchg` immutable flag, so none can be removed without `chflags nouchg` run
- * by Jason (#713 SC-4, not met). This is a known-violations ratchet and it
- * refuses in BOTH directions: a ninth duplicate fails, and clearing one
- * without lowering this number in the same commit fails too. The second
- * direction is the one that matters — it is what the issue's own cheapest
- * wrong fix runs into.
+ * **What the number means.** Seven `.pai` copies are still live (the hooks
+ * #713's migration brought into `hooks/`, below). The original eight were
+ * retired on 2026-12-02. This is a known-violations ratchet and it refuses in
+ * BOTH directions: an eighth duplicate fails, and clearing one without
+ * lowering this list in the same commit fails too. The second direction is
+ * the one that matters — it is what the issue's own cheapest wrong fix runs
+ * into.
  */
 const DUPLICATE_RATCHET = [
   // The original eight (AgentBriefGuard, AgentVerdictCapture, AutoVerifyGate,
@@ -191,9 +191,9 @@ const DUPLICATE_RATCHET = [
   // (#713 SC-4 and SC-5: machine state, done 2026-12-02 19:24Z, recorded on the
   // issue). The ratchet refused in both directions until this edit, as designed.
   //
-  // #713's migration of the PRODUCT-classified hooks adds seven names to this
-  // list ON PURPOSE, and the count going from 8 to 15 is the honest reading of
-  // what that migration does rather than a regression it hides.
+  // #713's migration of the PRODUCT-classified hooks added the seven names
+  // below ON PURPOSE (the count went 8 to 15 then, and is 7 now): the honest
+  // reading of what that migration does, rather than a regression it hides.
   //
   // A duplicate here means "this name exists in both trees". Before the
   // migration these seven existed ONLY in `~/.pai/hooks`, so the repo could
@@ -203,8 +203,8 @@ const DUPLICATE_RATCHET = [
   // absence it replaces.
   //
   // Clearing them is the OTHER half of #713 and is deliberately not done here:
-  // the `.pai` copies carry `uchg` and are refused by a live PreToolUse guard
-  // (SC-4, still not met), and re-pointing the registrations is a write to
+  // the `.pai` copies are refused by a live PreToolUse guard, and
+  // re-pointing the registrations is a write to
   // `~/.claude/settings.json`, a file this repo does not own. This entry is
   // not a waiver of that work — the ratchet refuses in BOTH directions, so
   // deleting a `.pai` copy without lowering this list in the same commit
@@ -220,38 +220,22 @@ const DUPLICATE_RATCHET = [
 
 /**
  * The path VARIABLES through which a registration on this machine resolves to
- * a directory outside this checkout, measured 2026-10-21 with
+ * a directory outside this checkout. Now only `PAI_HOOKS_DIR` (banked below).
  *
- *   /usr/bin/python3 -I -c "import json,os;print(json.load(open(os.path.expanduser('~/.claude/settings.json')))['env']['RUNGATE_HOOKS_DIR'])"
- *
- * **What the entry means.** `~/.claude/settings.json` defines
- * `RUNGATE_HOOKS_DIR` as a checkout that is not this one, and both that file
- * and this repo's own `.claude/rungate/hooks.json` register through it. So
- * the hooks that run are a different tree's bytes, and PR #999's
- * shell-injection fix to `hooks/ProjectStateSync.hook.ts` has not reached
- * them — the registered copy still carries the `execSync` template literal.
- *
- * Repointing the variable at this checkout is Jason's, one line in a file the
- * repo does not own, and it is NOT what this entry waives: the ratchet
- * refuses in BOTH directions, so a second misdirected spelling fails and
- * clearing this one without deleting the entry in the same commit fails too.
+ * `RUNGATE_HOOKS_DIR` left this list on 2026-12-04 (#713). Measured by parsing
+ * `~/.claude/settings.json`, it names this repo's primary checkout, and the
+ * ratchet read "no longer resolves outside this repository" when run from
+ * that checkout. Run from a WORKTREE (any `.claude/worktrees/<name>`) the same
+ * variable still names a different directory than `ROOT`, so the live reading
+ * is checkout-dependent on this machine and red from every worktree; the
+ * primary checkout is the one it describes. CI has no user settings and reads
+ * UNMEASURED either way. The ratchet still refuses in BOTH directions.
  *
  * Keyed on the variable and not on the resolved directory, which is a machine
  * path, nor on the hook names, of which there are thirty behind this one
  * fact.
  */
 const FOREIGN_SPELLING_RATCHET: string[] = ["PAI_HOOKS_DIR"];
-
-/**
- * `RUNGATE_HOOKS_DIR` left the list above on 2026-12-04 (#713): measured by
- * parsing `~/.claude/settings.json`, it now names `/Users/jhorn/Projects/rungate/hooks`,
- * which is this repo's own primary checkout, and the ratchet read "no longer
- * resolves outside this repository" from that checkout. Read from a WORKTREE
- * (any `.claude/worktrees/<name>`) the same variable still names a different
- * directory than `ROOT`, so the live reading is checkout-dependent on this
- * machine; the primary checkout is the one it describes. CI has no user
- * settings and reads UNMEASURED either way.
- */
 
 /**
  * `PAI_HOOKS_DIR` banked by #713's migration, measured 2026-10-21 by parsing
