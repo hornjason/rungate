@@ -88,14 +88,18 @@ export const CURRENCY_READING_VALUE = "reading";
 /**
  * Whether the project-state currency case runs in this process (ADR-042
  * Decision 6, #3695). It leaves the pull-request gate: on a pull_request, a
- * merge_group, a push (main, a release tag) and the release rehearsal it does
- * not run, and says why. Its staleness is the live-board reading's to report.
+ * merge_group and a push to main it does not run, and says why. A release tag
+ * and the release rehearsal keep it (release.yml's guard). Its staleness is the live-board reading's to report.
  * Outside those events, and in the reading itself, it runs: a gate that
  * cannot tell does not skip.
  */
 export function currencyCaseRuns(env: Record<string, string | undefined>): { run: boolean; why: string } {
   if (env[CURRENCY_READING_ENV] === CURRENCY_READING_VALUE) {
     return { run: true, why: "the live-board reading takes the currency check (ADR-042 Decision 6)" };
+  }
+  // A release tag is a release guard (release.yml), not the pull-request gate: it keeps the comparison.
+  if (env.GITHUB_REF_TYPE === "tag" || (env.GITHUB_REF ?? "").startsWith("refs/tags/") || env.GITHUB_WORKFLOW === RELEASE_REHEARSAL_WORKFLOW) {
+    return { run: true, why: "a release tag or the release rehearsal keeps the currency check: release.yml publishes on it (ADR-042 Decision 6 moves only the pull-request gate)" };
   }
   const event = liveBoardModeOf(env);
   if (event.mode === "skip" || event.mode === "diff") {

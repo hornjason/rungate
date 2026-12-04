@@ -246,16 +246,24 @@ if (!CASE_GATE.run) console.log(`project-state currency: comparison NOT RUN here
 describe("project-state currency", () => {
   describe("#3695: where the comparison runs", () => {
     const at = (env: Record<string, string | undefined>) => currencyCaseRuns(env);
-    test("a pull_request, a merge_group, a push and the release rehearsal do not run it, and say why", () => {
+    test("a pull_request, a merge_group and a push to main do not run it, and say why", () => {
       for (const env of [
         { GITHUB_EVENT_NAME: "pull_request" },
         { GITHUB_EVENT_NAME: "merge_group" },
-        { GITHUB_EVENT_NAME: "push" },
-        { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "Release rehearsal" },
+        { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_REF_TYPE: "branch" },
       ]) {
         const g = at(env);
         expect(g.run, JSON.stringify(env)).toBe(false);
         expect(g.why).toContain("live-board reading");
+      }
+    });
+    test("a release tag push and the release rehearsal keep it: release.yml publishes on them", () => {
+      for (const env of [
+        { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3", GITHUB_REF_TYPE: "tag" },
+        { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3" },
+        { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "Release rehearsal" },
+      ]) {
+        expect(at(env).run, JSON.stringify(env)).toBe(true);
       }
     });
     test("outside those events it runs: a dispatched ci.yml run, a local run, an unknown event", () => {
