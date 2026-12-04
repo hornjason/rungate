@@ -68,7 +68,8 @@ added. CRC-M18 is retired with the trial that proved it.
    today. Each run is a separate action invocation, as CRC-B4's verifiers
    already are, so the runs are independent by construction. A finding
    raised by one run blocks exactly as it would alone; the merge removes
-   duplicates and does not vote anything away.
+   duplicates, including identical wording one line apart, and does not
+   vote anything away.
 3. **The generated job passes the job's own token to the action — the DA
    recommends.** The reviewer has no shell and posts nothing itself; the
    threads are posted by a later step with `GITHUB_TOKEN`. The App's
@@ -118,9 +119,9 @@ code path, until row 4 creates it: the spec's citation test requires every
 quoted path to exist.
 
 - CRC-B10: The generated AI review runs on `AI_REVIEW_MODEL`, which is Haiku 5.5, unless the consumer's config names an exact model.
-- CRC-B11: Each AI review round is three separate reviewer invocations, and the round's findings are their union with duplicates removed; no finding is dropped for being raised by one run.
+- CRC-B11: Each AI review round is three separate reviewer invocations, and the round's findings are their union with duplicates and near-duplicates merged; no finding is dropped for being raised by one run.
 - CRC-B12: The generated AI review passes the job's own token to the review action, so a consumer runs it without installing the Claude GitHub App.
-- CRC-B13: `docs/guides/AI-REVIEW.md` states every credential the generated job resolves, who pays for each, the per-pull-request cost on the default model, and that a tree with no credential spends nothing.
+- CRC-B13: docs/guides/AI-REVIEW.md states every credential the generated job resolves, who pays for each, the per-pull-request cost on the default model, and that a tree with no credential spends nothing.
 - CRC-M19: CRC-M18 is retired, and the diff-budget script it named is deleted. The reading module CRC-M13 needs is kept.
 
 ## Decomposition

@@ -1899,7 +1899,12 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
     finding[f.failureScenario] !== undefined ? shown(String(finding[f.failureScenario])) : null;
 
   const head = severity === null ? summary : `**${severity}** — ${summary}`;
-  const told = scenario === null ? head : `${head}\n\n${scenario}`;
+  // #3586: a finding only one of the round's runs raised says so on its thread (a
+  // finding raised by several runs carries no line). Written by this function
+  // from the merge's counts, never from the model's text.
+  const runs = raisedByOneRun(finding);
+  const body = scenario === null ? head : `${head}\n\n${scenario}`;
+  const told = runs === null ? body : `${body}\n\n_${runs.raised} of ${runs.total} review runs raised this._`;
   // #2855: where a finding off the diff was placed, after its own text so the
   // summary stays the first line. Written by `placementNote`, never the model.
   const said = placed === undefined ? told : `${told}\n\n${placed}`;
@@ -2434,6 +2439,84 @@ function tagsForPayload(
       ? findingTag(item as Record<string, unknown>, touched)
       : null,
   );
+}
+
+/**
+ * #3586 (CRC-B11). The two counts `mergeDrafts` stamps on a finding: how many
+ * of the round's runs raised it, and how many the round planned. The total is
+ * stamped only when every run parsed, so a finding with no total was merged
+ * from a partial round (read by `raisedByOneRun`, shown on the thread; nothing is demoted on it, a successor decides that): a partial round may establish a
+ * block, never a pass. Declared here, beside the reader, because
+ * `lib/ai-review-drafts.ts` imports this module and not the other way round.
+ */
+export const RUNS_RAISED_KEY = "runs_raised";
+export const RUNS_TOTAL_KEY = "runs_total";
+
+/**
+ * The counts of a finding only ONE of several runs raised, or `null`. The only
+ * place "raised by one run" is decided: a finding counts when `runs_raised` is
+ * exactly 1 and `runs_total` is an integer of 2 or more. Anything else — a
+ * missing, fractional, negative or string count, a single-run round — is
+ * `null`: no line on the thread, which is the direction this is allowed to
+ * be wrong in. A reviewer cannot raise the counts for itself: they are written
+ * by the merge after the drafts, and a draft carrying them is overwritten.
+ */
+export function raisedByOneRun(finding: Record<string, unknown>): { raised: number; total: number } | null {
+  const raised = finding[RUNS_RAISED_KEY];
+  const total = finding[RUNS_TOTAL_KEY];
+  if (raised !== 1 || typeof total !== "number" || !Number.isInteger(total) || total < 2) return null;
+  return { raised, total };
+}
+
+/** The changed-file set `findingPathScope` compares against, or `null` when the scope was not measured (readPayload builds the same set). */
+function touchedFrom(scope: AiReviewScopeReading): ReadonlySet<string> | null {
+  if (scope.status !== "MEASURED") return null;
+  const { readable } = partitionChangedFiles(scope.files);
+  return readable.length === 0 ? null : new Set(readable);
+}
+
+/**
+ * Whether a finding is demoted off the diff: it names a file this pull request
+ * does not touch (`Pre-existing`), or cites a line past the end of its file.
+ * The two demotions of `readPayload`, answered once by the same two functions
+ * it asks, so the merge cannot read a finding as blocking that the adjudicator
+ * will not (#3707).
+ */
+export function findingDemotedOffDiff(
+  finding: Record<string, unknown>,
+  scope: AiReviewScopeReading,
+  lineCounts: AiReviewLineCountReading,
+): boolean {
+  if (findingPathScope(finding, touchedFrom(scope)) === "PRE_EXISTING") return true;
+  return citedLinePastEnd(finding, lineCounts.status === "MEASURED" ? lineCounts.counts : null) !== null;
+}
+
+/**
+ * Whether a finding BLOCKS once `readPayload`'s Pre-existing and past-end
+ * demotions have run (#3707): `severityBlocks`, then the demotion. `null` is
+ * "nobody classified it", as in `severityBlocks`. THE decider behind the merge's
+ * partial-round rule, `roundRepresentative` and the merge's keep choice; each
+ * reading the verdict before the demotion was #3586's repeat defect.
+ */
+export function blocksAfterDemotion(
+  finding: unknown,
+  scope: AiReviewScopeReading = scopeNotSupplied(),
+  lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
+): boolean | null {
+  if (finding === null || typeof finding !== "object" || Array.isArray(finding)) return null;
+  const record = finding as Record<string, unknown>;
+  const blocks = severityBlocks(record[AI_REVIEW_FINDING_FIELDS.severity]);
+  if (blocks !== true) return blocks;
+  // The last demotion readPayload applies (#1879): a claim that a test fails, with no test run.
+  if (unrunTestClaim(record) !== null) return false;
+  return findingDemotedOffDiff(record, scope, lineCounts) ? false : true;
+}
+
+/** Whether a finding's cited line can be posted on: located, and not past the end of its file. */
+export function findingLineCitable(finding: Record<string, unknown>, lineCounts: AiReviewLineCountReading): boolean {
+  const line = findingCitedLine(finding);
+  if (line === null) return false;
+  return citedLinePastEnd(finding, lineCounts.status === "MEASURED" ? lineCounts.counts : null) === null;
 }
 
 /**
