@@ -54,16 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3562-rg-w279",
-      "paths": [
-        ".github/workflows/release.yml",
-        "test/distribution-contents-refusal.test.ts",
-        "test/release-guard.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
-      ],
-      "issue": 3562
-    },
-    {
       "owner": "w/3587-rg-w305",
       "paths": [
         "CLAUDE.md",
