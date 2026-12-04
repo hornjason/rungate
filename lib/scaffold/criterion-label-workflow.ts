@@ -338,8 +338,9 @@ ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project 
       # #3726 (SC-2779): the milestone the placement step wrote used the job's
       # own token, which fires no \`milestoned\` event, so phase-order.yml never
       # ran for it and the issue's Criteria cell stayed empty until a person
-      # edited a milestone. The cell is written here, in the run that placed
-      # the issue. After a refused placement too: the issue is still on the
+      # edited a milestone. For an issue an \`opened\` event milestoned, the
+      # cell is written here, in that run; an issue an \`edited\` event placed
+      # is NOT covered (a later sweep fills it). After a refused placement too: the issue is still on the
       # board, and its cell does not depend on its milestone. The issue is put
       # on the board first: board-intake.yml does it on the same event, in a
       # separate workflow, and the mirror writes only cards already there.

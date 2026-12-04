@@ -367,9 +367,10 @@ describe("SC-2832: an issue is placed from its criterion when it is opened or ed
  * #3726, serving SC-2779 and SC-2777: the milestone this job writes with
  * GITHUB_TOKEN fires no `milestoned` event, so `phase-order.yml` never ran for
  * it and the issue's board Criteria cell stayed empty until a person edited a
- * milestone. The job writes the cell itself, in the run that placed the issue.
+ * milestone. For an issue an `opened` event milestoned, the job writes the
+ * cell itself in that run; an edit-placed issue is not covered here.
  */
-describe("#3726: the run that places an issue writes its Criteria cell (SC-2779)", () => {
+describe("#3726: the run an `opened` event places an issue in writes its Criteria cell (SC-2779)", () => {
   const steps = () => doc().jobs[CRITERION_LABEL_JOB]!.steps;
   const placeIdx = () => steps().findIndex(s => (s.run ?? "").includes("plan-issues"));
   const placedMirror = () => steps().findIndex(s => s.name === "Criteria column on the issue just placed");
