@@ -24,5 +24,8 @@ describe("sanitization-family fixes (#3638 slice B)", () => {
   test("a doc comment closed by `--!>` does not leave later prose inside a comment", () => {
     const doc = "<!-- reviewed --!>\nAuto-generated counts below.\nThere are 14 rules.\n";
     expect(generatedMarker(doc, "doc").generated).toBe(false);
+    // And a marker on the line after a `--!>` comment is read, not hidden inside it.
+    const marked = "<!-- scratch note --!>\n<!-- generated-by: scripts/gen.ts -->\n";
+    expect(generatedMarker(marked, "doc")).toEqual({ generated: true, generator: "gen" });
   });
 });
