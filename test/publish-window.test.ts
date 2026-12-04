@@ -39,6 +39,8 @@ import { CLI_COMMANDS } from "../lib/cli-commands";
 import { relativeImports } from "../lib/text-path-scan";
 import {
   PUBLISH_WINDOW_MS,
+  candidateOnNext,
+  previousFinalPublished,
   previousPublished,
   publishState,
   readPackument,
@@ -296,6 +298,83 @@ describe("#1226 the three states a version question actually has", () => {
         now: at("2026-10-22T20:00:00Z"),
       }),
     ).toBe("UNMEASURED");
+  });
+});
+
+/**
+ * ADR-036 row 1 (#3590): a release candidate `X-rc.N` sits on npm's `next`
+ * tag while `latest` stays a final. The classifier must not call it a
+ * propagation delay, and the bound on the standing line must not read it as a
+ * stranger. This repository's own criterion for the whole plan is not
+ * completed by this file; the other four rows are still to land.
+ */
+describe("#3590 a release candidate on next", () => {
+  const SOAK: Packument = {
+    latest: "0.8.1",
+    next: "0.9.0-rc.1",
+    versions: ["0.8.0", "0.8.1", "0.9.0-rc.1"],
+    time: {
+      created: "2026-09-19T18:59:54.974Z",
+      modified: "2026-10-23T00:00:00.000Z",
+      "0.8.0": "2026-10-22T15:15:23.092Z",
+      "0.8.1": "2026-10-22T19:04:37.788Z",
+      "0.9.0-rc.1": "2026-10-23T00:00:00.000Z",
+    },
+  };
+  const reading = (treeVersion: string, packument: Packument) =>
+    publishState({ treeVersion, packument, releaseRun: null, now: at("2026-10-23T01:00:00Z") });
+
+  test("a candidate the registry serves, with latest on a final, is CANDIDATE and not TAG_LAG", () => {
+    expect(reading("0.9.0-rc.1", SOAK)).toBe("CANDIDATE");
+  });
+
+  test("a candidate the registry does not serve is still NEVER_PUBLISHED", () => {
+    expect(reading("0.9.0-rc.2", SOAK)).toBe("NEVER_PUBLISHED");
+  });
+
+  test("a final the registry serves behind latest is still TAG_LAG", () => {
+    expect(reading("0.8.0", SOAK)).toBe("TAG_LAG");
+  });
+
+  test("candidateOnNext names the tag only while it is newer than latest", () => {
+    expect(candidateOnNext(SOAK)).toBe("0.9.0-rc.1");
+  });
+
+  test("a next left behind by a later final is not a candidate", () => {
+    const after: Packument = {
+      ...SOAK,
+      latest: "0.9.0",
+      versions: [...SOAK.versions, "0.9.0"],
+      time: { ...SOAK.time, "0.9.0": "2026-10-24T00:00:00.000Z" },
+    };
+    expect(candidateOnNext(after)).toBeNull();
+  });
+
+  test("a next that names a final, or a version the registry never served, is not a candidate", () => {
+    expect(candidateOnNext({ ...SOAK, next: "0.8.1" })).toBeNull();
+    expect(candidateOnNext({ ...SOAK, next: "0.9.0-rc.7" })).toBeNull();
+    expect(candidateOnNext({ ...SOAK, next: null })).toBeNull();
+    expect(candidateOnNext({ ...SOAK, next: undefined })).toBeNull();
+  });
+
+  test("previousFinalPublished skips the candidates that sit between two finals", () => {
+    const after: Packument = {
+      ...SOAK,
+      latest: "0.9.0",
+      versions: [...SOAK.versions, "0.9.0"],
+      time: { ...SOAK.time, "0.9.0": "2026-10-24T00:00:00.000Z" },
+    };
+    expect(previousPublished(after)).toBe("0.9.0-rc.1");
+    expect(previousFinalPublished(after)).toBe("0.8.1");
+  });
+
+  test("readPackument reads the next dist-tag", async () => {
+    const body = { "dist-tags": { latest: "0.8.1", next: "0.9.0-rc.1" }, versions: { "0.8.1": {}, "0.9.0-rc.1": {} }, time: {} };
+    const f = (async () => ({ ok: true, status: 200, json: async () => body })) as unknown as typeof fetch;
+    expect((await readPackument("rungate", f)).next).toBe("0.9.0-rc.1");
+    const none = { ...body, "dist-tags": { latest: "0.8.1" } };
+    const g = (async () => ({ ok: true, status: 200, json: async () => none })) as unknown as typeof fetch;
+    expect((await readPackument("rungate", g)).next).toBeNull();
   });
 });
 
