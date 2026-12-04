@@ -1460,4 +1460,5 @@ moves both numbers together, which is the same argument that produced
       proved-by: test/package-review.test.ts
 - [x] SC-2837: The `rungate` package is held to the same closure rule as the others: a command or hook that stays in it, such as the stale-worktree sweep a hook imports, reaches no file the boundary table gives to another package (behavioral)
       proved-by: test/package-core-closure.test.ts "SC-2837: the rungate package reaches nothing the table gave away"
-- [ ] SC-2838: The board package builds from the boundary table and runs the board and planning commands a consumer workflow calls in a repository that has no other rungate package installed (behavioral)
+- [x] SC-2838: The board package builds from the boundary table and runs the board and planning commands a consumer workflow calls in a repository that has no other rungate package installed (behavioral)
+      proved-by: test/package-board.test.ts

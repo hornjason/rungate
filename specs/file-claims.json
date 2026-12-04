@@ -54,14 +54,16 @@
       "issue": 3368
     },
     {
-      "owner": "w/3598-rg-w287",
+      "owner": "w/3479-rg-w297",
       "paths": [
-        "scripts/hand-edits.ts",
-        "test/hand-edits-script.test.ts",
-        ".github/workflows/board-conformance.yml",
-        "test/board-conformance-job.test.ts"
+        "config/package-boundaries.json",
+        "test/package-board.test.ts",
+        "scripts/status-view.ts",
+        "test/behavioral-sc-ratchet.test.ts",
+        "test/behavioral-unmeasured-census.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
       ],
-      "issue": 3598
+      "issue": 3479
     }
   ]
 }
