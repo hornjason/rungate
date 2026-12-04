@@ -89,7 +89,8 @@
         ".github/workflows/release.yml",
         "lib/release-preflight.ts",
         "scripts/release-guard.ts",
-        "test/release-guard.test.ts"
+        "test/release-guard.test.ts",
+        "test/distribution-contents-refusal.test.ts"
       ],
       "issue": 3592
     }
