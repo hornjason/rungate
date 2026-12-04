@@ -130,7 +130,8 @@ function addFiledToBoardRun(): string {
  * gets no Criteria cell in that run, and none until a person edits its
  * milestone (the same gap this job had before #3726): NOT covered here, a
  * Follow-up that needs a trusted trigger rather than this job's `edited`.
- * before its Criteria cell is written. `board-intake.yml` adds it on the same
+ * The issue is added before its Criteria cell is written: `board-intake.yml`
+ * adds it on the same
  * event in a separate workflow, so nothing orders the two, and `board-mirror`
  * writes only cards already there: a mirror that wins the race writes nothing
  * and exits 0. Adding an item already on the board returns the existing one.
@@ -340,8 +341,9 @@ ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project 
       # ran for it and the issue's Criteria cell stayed empty until a person
       # edited a milestone. For an issue an \`opened\` event milestoned, the
       # cell is written here, in that run; an issue an \`edited\` event placed
-      # is NOT covered (a later sweep fills it). After a refused placement too: the issue is still on the
-      # board, and its cell does not depend on its milestone. The issue is put
+      # is NOT covered: no step here fills it, and its cell stays empty until
+      # a person edits a milestone. After a refused placement too: the issue
+      # is still on the board, and its cell does not depend on its milestone. The issue is put
       # on the board first: board-intake.yml does it on the same event, in a
       # separate workflow, and the mirror writes only cards already there.
       - name: Put the issue just placed on the board
