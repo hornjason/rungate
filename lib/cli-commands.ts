@@ -559,7 +559,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     script: "scripts/claim-files.ts",
     summary: "Claim the files an issue will change, so parallel agents don't collide",
     usage:
-      "rungate claim-files [--check <path>] [--claim <path> --owner <branch> --issue <N>] [--release --owner <branch>] [--list]",
+      "rungate claim-files [--check <path>] [--claim <path> --owner <branch> --issue <N>] [--release --owner <branch>] [--list] [--prune]",
   },
   // Registered so the GENERATED ai-review workflow has something to run. The
   // reader has existed and been tested since #631 and nothing executed it:
