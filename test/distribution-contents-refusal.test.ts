@@ -485,7 +485,7 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
   });
 
   /** Run the rollback job's own `run:` body with a fake npm over a fake registry. */
-  function runRollback(opts: { recorded: string; latest: string; versions: string[]; tags: Record<string, string>; version?: string }) {
+  function runRollback(opts: { recorded: string; previousLatest?: string; latest: string; versions: string[]; tags: Record<string, string>; version?: string }) {
     const job = jobText(readYml(), "rollback");
     const body = job.split(/\n {8}run: \|\n/)[1];
     expect(body, "the rollback step has no run: block").toBeTruthy();
@@ -512,7 +512,7 @@ esac
     const r = spawnSync("bash", ["-c", body], {
       cwd: dir,
       encoding: "utf8",
-      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, VERSION: opts.version ?? "0.8.54", RECORDED: opts.recorded, SERVER_URL: "https://x", REPOSITORY: "o/r", RUN_ID: "1" },
+      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, VERSION: opts.version ?? "0.8.54", RECORDED: opts.recorded, PREVIOUS_LATEST: opts.previousLatest ?? "", SERVER_URL: "https://x", REPOSITORY: "o/r", RUN_ID: "1" },
     });
     const log = existsSync(join(dir, "npm.log")) ? readFileSync(join(dir, "npm.log"), "utf8") : "";
     return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), log, latest: readFileSync(join(dir, "latest"), "utf8") };
@@ -520,27 +520,29 @@ esac
 
   const VERSIONS = ["0.8.50", "0.8.52", "0.8.53", "0.8.54"];
 
-  test("rollback with a record moves latest to the highest unrefused version below, and never writes a tag", () => {
-    const r = runRollback({ recorded: "true", latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54", "refused-0-8-54": "0.8.54" } });
+  test("rollback moves latest to the latest read BEFORE the publish, never a version-list guess, and never writes a tag", () => {
+    // 0.9.0 and 0.8.6 exist in the list and are higher than the observed previous: neither may be chosen.
+    const r = runRollback({ recorded: "true", previousLatest: "0.8.53", latest: "0.8.54", versions: [...VERSIONS, "0.8.6", "0.9.0"], tags: { latest: "0.8.54", "refused-0-8-54": "0.8.54" } });
     expect(r.status, r.out).toBe(0);
     expect(r.log).toContain("dist-tag add rungate@0.8.53 latest");
     expect(r.log, "the rollback only moves latest").not.toMatch(/dist-tag add rungate@\S+ refused-/);
+    expect(r.log, "the target is not derived from the version list").not.toContain("view rungate versions");
     expect(r.latest).toBe("0.8.53");
   }, 60_000);
 
-  // The finding behind #3627: 0.8.53 read STALE and its rollback failed, but the release job had already
-  // written its record, so 0.8.54's rollback skips it. The pair varies only that tag.
-  test("an earlier version whose rollback failed is skipped because its record exists; without the record it would be chosen", () => {
-    const withRecord = runRollback({ recorded: "true", latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54", "refused-0-8-54": "0.8.54", "refused-0-8-53": "0.8.53" } });
-    expect(withRecord.status, withRecord.out).toBe(0);
-    expect(withRecord.latest).toBe("0.8.52");
-    const without = runRollback({ recorded: "true", latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54", "refused-0-8-54": "0.8.54" } });
-    expect(without.latest, "the record is what excludes 0.8.53").toBe("0.8.53");
+  test("a previous latest that carries a refused- record is refused by name; the pair varies only the tag", () => {
+    const refused = runRollback({ recorded: "true", previousLatest: "0.8.53", latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54", "refused-0-8-53": "0.8.53" } });
+    expect(refused.status, refused.out).toBe(1);
+    expect(refused.out).toContain("carries a refused- tag");
+    expect(refused.latest).toBe("0.8.54");
+    const clean = runRollback({ recorded: "true", previousLatest: "0.8.53", latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54" } });
+    expect(clean.status, clean.out).toBe(0);
+    expect(clean.latest).toBe("0.8.53");
   }, 60_000);
 
   test("no record written means nothing moves: the job fails by name and runs no npm command", () => {
     for (const recorded of ["", "false", "TRUE"]) {
-      const r = runRollback({ recorded, latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54" } });
+      const r = runRollback({ recorded, previousLatest: "0.8.53", latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54" } });
       expect(r.status, r.out).toBe(1);
       expect(r.out).toContain("rungate@0.8.54");
       expect(r.out).toContain("latest was NOT moved back");
@@ -550,27 +552,33 @@ esac
   }, 60_000);
 
   test("a version that is not x.y.z is refused before it reaches a command; a newer latest is left alone", () => {
-    const bad = runRollback({ recorded: "true", version: "0.8.54; rm -rf /", latest: "0.8.54", versions: VERSIONS, tags: {} });
+    const bad = runRollback({ recorded: "true", previousLatest: "0.8.53", version: "0.8.54; rm -rf /", latest: "0.8.54", versions: VERSIONS, tags: {} });
     expect(bad.status).toBe(1);
     expect(bad.out).toContain("not x.y.z");
     expect(bad.log).toBe("");
-    const newer = runRollback({ recorded: "true", latest: "0.9.0", versions: [...VERSIONS, "0.9.0"], tags: { "refused-0-8-54": "0.8.54" } });
+    const newer = runRollback({ recorded: "true", previousLatest: "0.8.53", latest: "0.9.0", versions: [...VERSIONS, "0.9.0"], tags: { "refused-0-8-54": "0.8.54" } });
     expect(newer.status, newer.out).toBe(0);
     expect(newer.latest).toBe("0.9.0");
   }, 60_000);
 
-  test("a backport that read STALE rolls latest to the newest good release, not to the one just under the backport", () => {
-    const r = runRollback({ recorded: "true", version: "0.8.50", latest: "0.8.50", versions: VERSIONS, tags: { latest: "0.8.50", "refused-0-8-50": "0.8.50" } });
-    expect(r.status, r.out).toBe(0);
-    expect(r.latest).toBe("0.8.54");
+  test("an empty, malformed or self-referential previous latest is a refusal, not a silent pass", () => {
+    for (const previousLatest of ["", "next", "0.8.54"]) {
+      const r = runRollback({ recorded: "true", previousLatest, latest: "0.8.54", versions: VERSIONS, tags: { latest: "0.8.54" } });
+      expect(r.status, r.out).toBe(1);
+      expect(r.out).toContain("latest was NOT moved back");
+      expect(r.log, "no dist-tag add").not.toContain("dist-tag add");
+      expect(r.latest).toBe("0.8.54");
+    }
   }, 60_000);
 
-  test("no unrefused stable version below is a refusal, not a silent pass", () => {
-    const r = runRollback({ recorded: "true", latest: "0.8.54", versions: ["0.8.54"], tags: { "refused-0-8-54": "0.8.54" } });
-    expect(r.status).toBe(1);
-    expect(r.out).toContain("no stable, unrefused version other than");
-    expect(r.latest).toBe("0.8.54");
-  }, 60_000);
+  test("the release job reads latest before the Publish step and exports it as previous_latest", () => {
+    const yml = readYml();
+    const rel = jobText(yml, "release");
+    expect(rel).toContain("previous_latest: ${{ steps.before.outputs.previous_latest }}");
+    expect(rel.indexOf("id: before")).toBeGreaterThan(-1);
+    expect(rel.indexOf("id: before")).toBeLessThan(rel.indexOf("id: publish"));
+    expect(jobText(yml, "rollback")).toContain("PREVIOUS_LATEST: ${{ needs.release.outputs.previous_latest }}");
+  });
 
   // For #3506 (criterion CRC-M15 stays unticked): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.
   test("the spec's audit bullet for the unticked criterion records the probe run that read the token's auth, and no longer says none is recorded", () => {

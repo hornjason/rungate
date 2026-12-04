@@ -358,8 +358,9 @@ guide changes any of that.
 A mismatched package (CRC-M15, #3562, #3627): when the Contents step reads the
 served tarball as STALE, the release job writes a `refused-<x-y-z>` dist-tag on
 that version first, before any other step that can fail. The `rollback` job then
-moves `latest` back with `npm dist-tag add`, over OIDC, to the highest stable
-version below it that carries no such tag; the mismatched version stays
+moves `latest` back with `npm dist-tag add`, over OIDC, to what it pointed at
+before the publish (the release job reads it just before `npm publish`; the
+job refuses an empty one or one carrying a `refused-` tag); the mismatched version stays
 installable by exact version. It needs "Allow npm dist-tag" ticked on rungate's
 trusted publisher on npmjs.com. When the record could not be written the job
 moves nothing and fails by name: then move the tag yourself

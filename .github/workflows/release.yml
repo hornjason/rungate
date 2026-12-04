@@ -82,6 +82,7 @@ jobs:
     outputs:
       mismatch: ${{ steps.contents.outputs.mismatch }}
       recorded: ${{ steps.contents.outputs.recorded }}
+      previous_latest: ${{ steps.before.outputs.previous_latest }}
       version: ${{ steps.contents.outputs.version }}
     permissions:
       contents: read
@@ -268,6 +269,16 @@ jobs:
       # exit status authoritative through the pipe — without it `tee` succeeds
       # and a failed publish reads as a clean one, which is this file's whole
       # subject. `tee` and not `>` so the log still appears in the job output.
+      # CRC-M15 (#3627): what `latest` points at BEFORE this publish is the rollback
+      # target, read once here as an observed fact (not re-derived later from the
+      # version list). Empty is passed on as empty: the rollback job refuses it by name.
+      - name: Record — what latest is before the publish
+        id: before
+        run: |
+          set -u
+          PL="$(npm view rungate dist-tags.latest --prefer-online 2>/dev/null || true)"
+          echo "previous_latest=${PL}" >> "$GITHUB_OUTPUT"
+
       - name: Publish
         id: publish
         run: |
@@ -377,11 +388,10 @@ jobs:
           exit 1
 
   # CRC-M15 (#3562, #3627): a package whose contents are not the tagged tree is
-  # refused: `latest` moves back to the previous stable version that no STALE reading
-  # has refused, authenticated by OIDC ("Allow npm dist-tag" ticked on rungate's
+  # refused: `latest` moves back to what it pointed at before the publish, authenticated by OIDC ("Allow npm dist-tag" ticked on rungate's
   # trusted publisher). The refusal record (`refused-<x-y-z>`) was written by the
   # release job's Contents step before anything here could fail, so this job only
-  # READS it: it picks a target among versions without one and never writes one.
+  # READS it: it refuses a target that carries one and never writes one.
   # When `recorded` is not `true` the record is missing, so a target chosen now could
   # be a version a failed rollback left unrecorded: the job moves nothing and fails
   # by name. This job runs no repository code and reads no secret.
@@ -403,6 +413,7 @@ jobs:
         env:
           VERSION: ${{ needs.release.outputs.version }}
           RECORDED: ${{ needs.release.outputs.recorded }}
+          PREVIOUS_LATEST: ${{ needs.release.outputs.previous_latest }}
           SERVER_URL: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -439,24 +450,27 @@ jobs:
             echo "::notice::latest is ${LATEST}, newer than the mismatched ${VERSION}: nothing to roll back"
             exit 0
           fi
-          # A version a STALE reading refused carries `refused-<x-y-z>`, written by the release
-          # job before any step here (a failed write fails that job red, by name): this job
-          # never lands `latest` on a tagged one. The target is the highest stable unrefused
-          # version other than this one, so a backport cut late rolls forward to the newest
-          # good release, not to the one just under the backport.
+          # The target is what `latest` pointed at before the release job published, read
+          # there and passed in as PREVIOUS_LATEST: an observed fact, not a guess from the
+          # version list. It is refused by name when empty, not x.y.z, this version, or a
+          # version a STALE reading refused (`refused-<x-y-z>`, written by the release job).
+          PREVIOUS="$PREVIOUS_LATEST"
+          if ! printf '%s' "$PREVIOUS" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::UNMEASURED: no x.y.z latest was read before the publish ('${PREVIOUS}'), so latest was NOT moved back" >&2
+            exit 1
+          fi
+          if [ "$PREVIOUS" = "$VERSION" ]; then
+            echo "::error::the latest read before the publish is the mismatched ${VERSION} itself, so latest was NOT moved back" >&2
+            exit 1
+          fi
           TAGS="$(npm view rungate dist-tags --json --prefer-online)"
-          PREVIOUS="$(npm view rungate versions --json --prefer-online | VERSION="$VERSION" TAGS="$TAGS" node -e '
-            const v = process.env.VERSION;
-            const key = (s) => s.split(".").map(Number);
-            const cmp = (a, b) => { const x = key(a), y = key(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
-            const tags = JSON.parse(process.env.TAGS || "{}");
-            const refused = (s) => Object.prototype.hasOwnProperty.call(tags, "refused-" + s.replace(/\./g, "-"));
-            let all = JSON.parse(require("fs").readFileSync(0, "utf8"));
-            if (!Array.isArray(all)) all = [all];
-            const lower = all.filter((s) => /^[0-9]+\.[0-9]+\.[0-9]+$/.test(s) && s !== v && !refused(s)).sort(cmp);
-            if (lower.length === 0) { console.error("no stable, unrefused version other than " + v); process.exit(1); }
-            console.log(lower[lower.length - 1]);
-          ')"
+          if printf '%s' "$TAGS" | PREV="$PREVIOUS" node -e '
+            const t = JSON.parse(require("fs").readFileSync(0, "utf8") || "{}");
+            process.exit(Object.prototype.hasOwnProperty.call(t, "refused-" + process.env.PREV.replace(/\./g, "-")) ? 0 : 1);
+          '; then
+            echo "::error::the latest read before the publish, ${PREVIOUS}, carries a refused- tag, so latest was NOT moved back" >&2
+            exit 1
+          fi
           echo "rolling latest back from ${LATEST} to ${PREVIOUS}; ${VERSION} stays installable by exact version"
           npm dist-tag add "rungate@${PREVIOUS}" latest
           # The packument is eventually consistent (v0.8.1 took about 16 minutes): read it
