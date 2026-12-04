@@ -67,6 +67,17 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3603
+    },
+    {
+      "owner": "w/3591-rg-w314",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/release-preflight.ts",
+        "test/scaffold-installable.test.ts",
+        "test/scaffold-harness-dep.test.ts",
+        "test/harness-version.test.ts"
+      ],
+      "issue": 3591
     }
   ]
 }
