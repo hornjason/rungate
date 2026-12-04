@@ -105,16 +105,6 @@ const INDEX_QUERY = `query($project: ID!, $q: String!, $after: String) {
   }
 }`;
 
-/**
- * How many 100-item pages of the search index one read pages through (#3684).
- * Past it the item's membership is UNMEASURED (INDEX_TRUNCATED), which the
- * script reports as a `::warning` naming UNMEASURED and exit 0, or as an
- * `::error` and exit 1 when RUNGATE_REQUIRE_BOARD_INDEX is exactly `true`
- * (see `report` in scripts/board-intake-move.ts): a status holding more than
- * this many items (1,000 here) is a reading this check could not take.
- */
-export const MAX_INDEX_PAGES = 10;
-
 interface Page<T> {
   pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
   nodes?: Array<T | null> | null;
@@ -252,9 +242,9 @@ export async function moveToColumn(input: MoveInput, deps: MoveDeps): Promise<Mo
 
       // The field value is not what the board draws: the board renders from a
       // search index that can disagree with the item data.
-      // Paged by cursor until the item is found or the pages end, within
-      // MAX_INDEX_PAGES; a page that has more but names no cursor cannot be
-      // continued, and reads the same as hitting the bound.
+      // Paged by cursor until the item is found or the pages end (#3684). A page
+      // that says there is more but names no new cursor (none, or the one it was
+      // just read with) cannot be continued: that is a broken reply, INDEX_TRUNCATED.
       let indexed = false;
       let after: string | undefined;
       for (let pageNo = 1; ; pageNo++) {
@@ -268,15 +258,12 @@ export async function moveToColumn(input: MoveInput, deps: MoveDeps): Promise<Mo
         const cursor = index.pageInfo?.endCursor;
         // A read-back that is not the column is a competing writer, which the
         // attempt loop retries and then names OVERWRITTEN; the index cannot
-        // change that, so its truncation must not hide it behind INDEX_TRUNCATED.
+        // change that, so paging on must not hide it behind INDEX_TRUNCATED.
         if (current !== column) break;
-        if (pageNo >= MAX_INDEX_PAGES || !cursor) {
-          const why = pageNo >= MAX_INDEX_PAGES
-            ? `the bound is ${MAX_INDEX_PAGES} pages of 100`
-            : "the page said there was more but named no cursor to read it with";
+        if (!cursor || cursor === after) {
           throw new Refused(
             "INDEX_TRUNCATED",
-            `More than ${pageNo * 100} items match '${column}' in the project's search index and this item was not in the first ${pageNo} page${pageNo === 1 ? "" : "s"} (${why}), so its membership is UNMEASURED — it may well be indexed and rendering. Do not read this as a missing card.`,
+            `The search index for '${column}' said there were more items after page ${pageNo} but ${cursor ? "named the cursor it was just read with" : "named no cursor to read them with"}, and this item was not on the ${pageNo} page${pageNo === 1 ? "" : "s"} read, so its membership is UNMEASURED — it may well be indexed and rendering. Do not read this as a missing card.`,
           );
         }
         after = cursor;

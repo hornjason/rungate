@@ -1,4 +1,4 @@
-# generated-sha: 5b8f61b5780c3d77
+# generated-sha: 93ac9f094760fca9
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Every new issue and pull request goes on the board, and a pull request
@@ -103,7 +103,6 @@ jobs:
           PROJECT_ID: ${{ steps.add.outputs.projectId }}
           ITEM_ID: ${{ steps.add.outputs.itemId }}
           COLUMN: In review
-          RUNGATE_REQUIRE_BOARD_INDEX: ${{ vars.RUNGATE_REQUIRE_BOARD_INDEX }}
         run: |
           set -euo pipefail
           bunx rungate@0.8.54 board-intake-move --project "${PROJECT_ID}" --item "${ITEM_ID}" --column "${COLUMN}"

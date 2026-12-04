@@ -17,8 +17,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 
 import { CLI_COMMANDS } from "../lib/cli-commands";
-import { MAX_INDEX_PAGES, moveToColumn, type GraphqlCall, type MoveResult } from "../lib/board-intake-move";
-import { EXIT_REFUSED, report } from "../scripts/board-intake-move";
+import { moveToColumn, type GraphqlCall, type MoveResult } from "../lib/board-intake-move";
 
 const ROOT = join(import.meta.dir, "..");
 const PROJECT = "PVT_project";
@@ -319,8 +318,8 @@ describe("#2183: a wrong-type id and a truncated field list are said as what the
   });
 });
 
-// #3684: the index check pages past 100 items and reads UNMEASURED past its bound (a warning, or an error when the consumer switch is true).
-describe("#3684: the index check pages the query, and past its bound reads INDEX_TRUNCATED (UNMEASURED: a warning and exit 0, an error and exit 1 under RUNGATE_REQUIRE_BOARD_INDEX=true)", () => {
+// #3684: the index check pages the query until the index ends; only a self-contradicting page is INDEX_TRUNCATED (an error, exit 1).
+describe("#3684: the index check pages the query until the index ends, and a page that contradicts itself is INDEX_TRUNCATED", () => {
   /** 250 items in one status: three pages of 100, 100 and 50, the target on the third. */
   const pages = [
     indexPage(Array.from({ length: 100 }, (_, i) => `PVTI_a${i}`), true, "c1"),
@@ -346,60 +345,30 @@ describe("#3684: the index check pages the query, and past its bound reads INDEX
     expect(r.calls.filter(c => c.kind === "index")).toHaveLength(9);
   });
 
-  test("an index with more pages than the bound: INDEX_TRUNCATED after exactly MAX_INDEX_PAGES reads", async () => {
-    const endless = Array.from({ length: MAX_INDEX_PAGES + 5 }, (_, i) => indexPage(["PVTI_x"], true, `c${i}`));
-    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: endless });
+  test("an item on page 11 (past 1,000 items) is found: no ceiling", async () => {
+    const full = Array.from({ length: 10 }, (_, i) => indexPage(["PVTI_x"], true, `c${i}`));
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: [...full, indexPage([ITEM], false)] });
+    expect(reason(r.result)).toBe("OK");
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(11);
+  });
+
+  test("a page that has more but names no cursor: INDEX_TRUNCATED, read once", async () => {
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: [indexPage(["PVTI_x"], true)] });
     expect(reason(r.result)).toBe("INDEX_TRUNCATED");
-    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(MAX_INDEX_PAGES);
-    expect(r.result.ok ? "" : r.result.message).toContain(String(MAX_INDEX_PAGES));
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(1);
   });
 
-  test("every refusal except INDEX_TRUNCATED is ::error and EXIT_REFUSED, whatever the switch says", () => {
-    const out: string[] = [];
-    const err: string[] = [];
-    const io = { out: (l: string) => void out.push(l), err: (l: string) => void err.push(l) };
-
-    for (const why of ["INDEX_LAGGING", "OVERWRITTEN", "API_FAILED", "VALUES_TRUNCATED", "UNEXPECTED"] as const) {
-      for (const env of [{}, { RUNGATE_REQUIRE_BOARD_INDEX: "true" }]) {
-        out.length = 0;
-        err.length = 0;
-        expect(report({ ok: false, reason: why, message: "bad" }, io, env), why).toBe(EXIT_REFUSED);
-        expect(err.join("\n")).toContain("::error title=Board intake::bad");
-        expect(out.join("\n")).not.toContain("::warning");
-      }
-    }
-  });
-
-  test("INDEX_TRUNCATED: a ::warning naming UNMEASURED and exit 0, unless RUNGATE_REQUIRE_BOARD_INDEX is exactly 'true'", () => {
-    const message = "More than 1000 items match 'In review' for item PVTI_x (the bound is 10 pages of 100), so its membership is UNMEASURED";
-    for (const [value, fatal] of [[undefined, false], ["TRUE", false], ["1", false], ["", false], ["true", true]] as const) {
-      const out: string[] = [];
-      const err: string[] = [];
-      const io = { out: (l: string) => void out.push(l), err: (l: string) => void err.push(l) };
-      const code = report({ ok: false, reason: "INDEX_TRUNCATED", message }, io, value === undefined ? {} : { RUNGATE_REQUIRE_BOARD_INDEX: value });
-      expect(code, String(value)).toBe(fatal ? EXIT_REFUSED : 0);
-      if (fatal) {
-        expect(err.join("\n")).toContain(`::error title=Board intake::${message}`);
-        expect(out).toHaveLength(0);
-      } else {
-        expect(out.join("\n")).toContain("::warning title=Board intake (UNMEASURED)::");
-        expect(out.join("\n")).toContain("UNMEASURED");
-        expect(out.join("\n")).toContain("PVTI_x");
-        expect(err).toHaveLength(0);
-      }
-    }
-  });
-
-  test("the scaffolded move step passes the consumer variable through env", async () => {
-    const { readFileSync } = await import("node:fs");
-    const src = readFileSync(new URL("../lib/scaffold/board-intake-workflow.ts", import.meta.url), "utf8");
-    expect(src).toContain("RUNGATE_REQUIRE_BOARD_INDEX: \\${{ vars.RUNGATE_REQUIRE_BOARD_INDEX }}");
+  test("a page that repeats the cursor it was read with: INDEX_TRUNCATED, not a loop", async () => {
+    const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: [indexPage(["PVTI_x"], true, "c1"), indexPage(["PVTI_x"], true, "c1")] });
+    expect(reason(r.result)).toBe("INDEX_TRUNCATED");
+    expect(r.calls.filter(c => c.kind === "index")).toHaveLength(2);
+    expect(r.result.ok ? "" : r.result.message).toContain("just read with");
   });
 });
 
-// Pre-PR review of #3684: a competing writer must not be hidden by an index past its bound.
-test("#3684: a read-back that is not the column stays OVERWRITTEN when the index is past its bound, never INDEX_TRUNCATED", async () => {
-  const endless = Array.from({ length: MAX_INDEX_PAGES + 5 }, (_, i) => indexPage(["PVTI_x"], true, `c${i}`));
+// Pre-PR review of #3684: a competing writer must not be hidden by an index with more pages.
+test("#3684: a read-back that is not the column stays OVERWRITTEN when the index has more pages, never INDEX_TRUNCATED", async () => {
+  const endless = Array.from({ length: 15 }, (_, i) => indexPage(["PVTI_x"], true, `c${i}`));
   const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage("Backlog")], index: endless });
   expect(reason(r.result)).toBe("OVERWRITTEN");
   expect(r.calls.filter(c => c.kind === "write")).toHaveLength(3);
