@@ -55,7 +55,7 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
   test("the final is cut from the candidate's commit, not from main", () => {
     const s = section(TWO_CUTS);
     expect(s).toContain("git worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ vX.Y.Z-rc.N");
-    expect(s).toMatch(/a final (tagged|cut) from `main` is refused/);
+    expect(s).toMatch(/a final tagged from `main`\s+differs by whatever merged since the candidate/);
   });
 
   test("the final differs from the candidate only where the version is written", () => {
@@ -74,11 +74,34 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     expect(section(TWO_CUTS)).toContain("bunx rungate@next scaffold . --fix");
   });
 
-  test("the sequence's steps say which cut each one is for", () => {
-    const sequence = section("The sequence");
-    expect(sequence).toContain("X.Y.Z-rc.N");
-    // Step 2 is where the two cuts part: the candidate branches off main, the final off the candidate.
-    expect(sequence).toMatch(/# 2\. .*\n(#.*\n)*.*candidate/);
+  test("the table publishes the candidate to next and the final to latest, not the reverse", () => {
+    expect(section(TWO_CUTS)).toMatch(/\| Published to \| `next`[^|]*\| `latest` \|/);
+    expect(section(TWO_CUTS)).toMatch(/\| Worktree branches off \| `origin\/main` \| [^|]*`vX\.Y\.Z-rc\.N`[^|]*\|/);
+  });
+
+  test("step 2 is where the cuts part: a candidate's BASE is main, a final's is the candidate's tag", () => {
+    const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
+    expect(step2).toContain("BASE=origin/main");
+    expect(step2).toContain("BASE=vX.Y.Z-rc.N");
+    expect(step2).toContain('worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ "$BASE"');
+  });
+
+  test("step 3 tells a final to leave no occurrence of the candidate's version", () => {
+    const step3 = GUIDE.slice(GUIDE.indexOf("# 3. In the worktree"), GUIDE.indexOf("# 4. Census"));
+    expect(step3).toContain("git grep -l 'X.Y.Z-rc.N'");
+  });
+
+  test("the candidate's PR merges with a merge commit, because the guard needs its tag on main", () => {
+    const s = section(TWO_CUTS);
+    expect(s).toContain(" --merge --match-head-commit");
+    expect(s).toContain("is not on origin/main");
+    const step9 = GUIDE.slice(GUIDE.indexOf("# 9. Merge BY HAND"), GUIDE.indexOf("# 10."));
+    expect(step9).toContain("--merge");
+  });
+
+  test("a workflow change on main during the soak ends it, and step 4b would refuse the final", () => {
+    expect(section(TWO_CUTS)).toContain("release-rehearsal.yml");
+    expect(section(TWO_CUTS)).toMatch(/Cut a new candidate/);
   });
 
   test("every file the guide cites for the two cuts exists", () => {

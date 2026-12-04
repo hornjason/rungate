@@ -42,18 +42,32 @@ while `main`'s workflows were the candidate's own. The guard counts them from
 git: merges after the candidate's tag whose parent commit's
 `.github/workflows/` is byte-identical to the tag's. The candidate's own merge
 does not count, and neither does a merge after a generator change has rewritten
-the workflow text, whatever its pins say. The count cannot see two things: a
+the workflow text, whatever its pins say. So a change to `.github/workflows/`
+on `main` during the soak ends it: later merges stop counting, and step 4b
+refuses a final if `release-rehearsal.yml` on `main` differs from the final's.
+Cut a new candidate. The count cannot see two things: a
 merge labelled `ai-review-override` counts though no review ran, and it judges no
 run green or red beyond the required checks every merge already passed.
+
+**The candidate's PR merges with a merge commit, not a squash.** The guard
+counts merges against the candidate's tag, and it refuses a final whose
+candidate tag is not on `main` (`<tag> is not on origin/main`). Step 5 tags a
+branch commit, and a squash merge leaves that commit on no path to `main`. A
+merge commit puts it there. So the candidate's step 9 is
+`gh pr merge <N> -R hornjason/rungate --merge --match-head-commit "$SHA"`. The
+final's PR is not read by this check, and merges as step 9 says.
 
 **The final.** Cut from the last candidate's commit, not from `main`. Step 2's
 worktree line for it is
 `git worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ vX.Y.Z-rc.N`.
 The final's tree must equal the candidate's with every occurrence of the candidate's version
-replaced by the final's. That is `package.json` and every workflow pin, and
-`SUCCESS.md`'s standing line is the one other difference, which step 3 rewrites.
-`release.yml` refuses any other difference and refuses a final with fewer than
-the three soak merges, so a final tagged from `main` is refused
+replaced by the final's. That is every file that holds the candidate's version
+string, `package.json` and the workflow pins among them: after step 3,
+`git grep -l 'X.Y.Z-rc.N'` must list nothing. `SUCCESS.md`'s standing line is
+the one other difference, which step 3 rewrites.
+`release.yml` refuses any other difference, and a final tagged from `main`
+differs by whatever merged since the candidate. It also refuses a final with
+fewer than the three soak merges
 (`lib/release-soak.ts`, run by `scripts/release-guard.ts --phase preflight`).
 Work merged during the soak is not in the final. It goes into the next
 candidate. The same holds for `release.yml` and the guard themselves: the
@@ -67,7 +81,10 @@ number") needs no tree change: re-cut it from the same candidate under the next
 patch number of the same MAJOR.MINOR. A re-cut that changes MAJOR.MINOR changes
 the harness dependency range, so it is a new candidate.
 
-**Not yet measured.** Whether npm's trusted publishing accepts
+**Not yet measured.** That a merge commit is accepted on `main` and that
+`verify-merge-ref.ts --after-merge` reads one as it reads a squash: the
+repository allows the strategy, and neither reading has been taken on a release
+PR. Whether npm's trusted publishing accepts
 `npm publish --tag next` has not been read. The first candidate's release run is
 that reading. If it is refused, the run fails at the Publish step after the
 suite and spends that candidate's number, not a final's. There is no expedite
@@ -104,12 +121,12 @@ npm view rungate version
 # 2. Branch off main in a worktree (never the primary checkout), and install.
 #    This is where the two cuts part. A candidate branches off origin/main. A
 #    final branches off the last candidate's tag, so its tree is the one that
-#    soaked: replace `origin/main` below with `vX.Y.Z-rc.N`, which is
-#    `git worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ vX.Y.Z-rc.N`.
-#    Branching a final off main is the refusal "Every release is cut twice" names.
+#    soaked: set BASE to that tag, `BASE=vX.Y.Z-rc.N`. A final branched off
+#    main differs from the candidate by whatever merged since, and is refused.
 ( set -euo pipefail
+  BASE=origin/main                      # a candidate; a final: BASE=vX.Y.Z-rc.N
   git -C ~/Projects/rungate fetch -q origin --tags
-  git -C ~/Projects/rungate worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ origin/main
+  git -C ~/Projects/rungate worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ "$BASE"
   cd ~/Projects/rg-wt-rel-XYZ && bun install --frozen-lockfile )
 
 # 2b. The pre-flight, IN that worktree: the red that costs a version number
@@ -126,6 +143,10 @@ npm view rungate version
 #    it, because a cd inside one step's subshell does not carry to the next.
 #    package.json  "version": "X.Y.Z"
 #    SUCCESS.md    - **Distribution standing (<today>)** — tree `X.Y.Z`, published `rungate@<PUBLISHED>`.
+#    A final also holds to the soak's rule: no other change. Every file naming
+#    the candidate's version gets the final's, so `git grep -l 'X.Y.Z-rc.N'`
+#    must list nothing before you commit, and `git checkout --` below must not
+#    undo one of them.
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
   bun bin/rungate.ts scaffold . --fix   # moves every `bunx rungate@` pin
@@ -231,6 +252,8 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 # 9. Merge BY HAND once `test` passes. Never --auto on this label.
 #    `--by-hand`, because the label refuses the arming mode (WAIVED_REVIEW,
 #    no SHA printed). It still refuses a head the branch has moved past.
+#    A candidate's PR merges with `--merge`, not `--squash` (see "Every release
+#    is cut twice": the guard needs the candidate's tag on main).
 ( set -euo pipefail
   SHA=$(<T> bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
   gh pr merge <N> -R hornjason/rungate --squash --match-head-commit "$SHA"
