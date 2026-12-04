@@ -454,6 +454,14 @@ describe("ai-review-answered: the script sets the status", () => {
     expect(r.status!.description).toContain("not read");
   });
 
+  test("a null reply node is an unread reply, so the thread is error and never answered", () => {
+    const g: any = graphqlThreads([finding("Answered", { replies: [person("ok")] })]);
+    g.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes.push(null);
+    const r = runScript({ threads: g, runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review" });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("not read");
+  });
+
   test("a status that cannot be written exits non-zero, so the job is red", () => {
     const r = runScript({
       threads: graphqlThreads([finding("Open")]),

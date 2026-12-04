@@ -115,6 +115,10 @@ function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | 
     }
     for (const node of conn.nodes) {
       const comments: any[] = Array.isArray(node?.comments?.nodes) ? node.comments.nodes : [];
+      // A null reply is a reply that was not read: it must not count as a person's answer.
+      if (comments.slice(1).some(c => typeof c !== "object" || c === null)) {
+        return { reason: `a reply on page ${page} was null, so it was not read` };
+      }
       const first = comments[0];
       threads.push({
         // A null thread keeps its slot with a null body, so the readers count
