@@ -392,6 +392,58 @@ describe("#3726: the run that places an issue writes its Criteria cell (SC-2779)
     expect(cond).not.toMatch(/closed|reopened|schedule|workflow_dispatch/);
   });
 
+  test("#3726: the issue is put on the board before its cell is written, on the same condition, with the issue number in env only", () => {
+    const addAt = steps().findIndex(s => s.name === "Put the issue just placed on the board");
+    expect(addAt, "no step adds the placed issue to the board").toBeGreaterThan(placeIdx());
+    expect(addAt).toBeLessThan(placedMirror());
+    const add = steps()[addAt]!;
+    expect(add.if).toBe(steps()[placedMirror()]!.if);
+    expect(add.env).toEqual({
+      GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN }}",
+      READ_TOKEN: "${{ secrets.GITHUB_TOKEN }}",
+      PROJECT_ID: "${{ vars.RUNGATE_PROJECT_ID }}",
+      ISSUE: "${{ github.event.issue.number }}",
+    });
+    expect(add.run ?? "").not.toMatch(/\$\{\{/);
+  });
+
+  // The two steps' scripts, run for real with `gh` and `bunx` stubbed.
+  const runStep = (name: string, token: string) => {
+    const step = steps().find(s => s.name === name)!;
+    const dir = mkdtempSync(join(tmpdir(), "rg-3726-"));
+    const bin = join(dir, "bin");
+    Bun.spawnSync(["mkdir", bin]);
+    const log = join(dir, "calls.log");
+    const stub = `#!/bin/sh\necho "$*" | tr '\\n' ' ' >> "${log}"; echo >> "${log}"\ncase "$*" in\n  *addProjectV2ItemById*) echo PVTI_x ;;\n  *) echo "NODE_$(echo "$*" | sed 's/.*issues\\/\\([0-9]*\\).*/\\1/')" ;;\nesac\n`;
+    writeFileSync(join(bin, "gh"), stub, { mode: 0o755 });
+    writeFileSync(join(bin, "bunx"), stub, { mode: 0o755 });
+    writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const proc = Bun.spawnSync(["bash", "-e", "-c", step.run!], {
+      env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_REPOSITORY: "o/n", PROJECT_ID: "PVT_board", READ_TOKEN: "job", ISSUE: "7", GITHUB_TOKEN: token },
+    });
+    const calls = existsSync(log) ? readFileSync(log, "utf-8") : "";
+    return { code: proc.exitCode, calls, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() };
+  };
+
+  test("#3726: the placed issue is added by its node id, and the mirror runs for the board", () => {
+    const add = runStep("Put the issue just placed on the board", "tok");
+    expect(add.code).toBe(0);
+    expect(add.calls).toContain("content=NODE_7");
+    expect(add.calls).toContain("project=PVT_board");
+    const mirror = runStep("Criteria column on the issue just placed", "tok");
+    expect(mirror.code).toBe(0);
+    expect(mirror.calls).toContain("board-mirror --project PVT_board --write");
+  });
+
+  test("#3726: with no board token both steps say UNMEASURED and touch nothing, and neither is red", () => {
+    for (const name of ["Put the issue just placed on the board", "Criteria column on the issue just placed"]) {
+      const r = runStep(name, "");
+      expect(r.code, name).toBe(0);
+      expect(r.calls, name).toBe("");
+      expect(r.stdout, name).toContain("UNMEASURED — RUNGATE_PROJECT_TOKEN is not set");
+    }
+  });
+
   test("#3726: the board's token is in no step that takes an issue event's text, and not in the placement step", () => {
     const place = steps()[placeIdx()]!;
     expect(JSON.stringify(place.env)).not.toContain("RUNGATE_PROJECT_TOKEN");
