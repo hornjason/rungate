@@ -49,7 +49,7 @@ function runConfine(opts: {
   try {
     const repo = join(root, "repo");
     mkdirSync(repo);
-    sh(repo, "git init -q && git config user.email a@b.c && git config user.name t");
+    sh(repo, `git init -q && git -C "${repo}" config user.email a@b.c && git -C "${repo}" config user.name t`);
     const files = opts.files ?? ["a.ts", "b.ts", "REVIEW.md", "dir/c.ts", "dir/d.ts", "other/e.ts", "my file.ts"];
     for (const f of files) {
       mkdirSync(join(repo, f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "."), { recursive: true });
