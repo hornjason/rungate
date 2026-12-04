@@ -69,11 +69,25 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.error(`::error title=Board intake::the move stopped on an unexpected fault, so the item's Status is UNKNOWN: ${(e as Error)?.message ?? String(e)}`);
     return EXIT_REFUSED;
   }
+  return report(result, { out: line => console.log(line), err: line => console.error(line) });
+}
+
+/**
+ * Print a result as its annotation and return the exit code. A reading the
+ * check could not take (INDEX_TRUNCATED: the status holds more items than the
+ * bound pages through) is a `::warning` and exit 0, so a real failure in the
+ * same job does not read as noise (#3684); every other refusal is an `::error`.
+ */
+export function report(result: Awaited<ReturnType<typeof moveToColumn>>, io: { out: (line: string) => void; err: (line: string) => void }): number {
   if (result.ok) {
-    console.log(`::notice title=Board intake::${result.message}`);
+    io.out(`::notice title=Board intake::${result.message}`);
     return 0;
   }
-  console.error(`::error title=Board intake::${result.message}`);
+  if (result.reason === "INDEX_TRUNCATED") {
+    io.out(`::warning title=Board intake::${result.message}`);
+    return 0;
+  }
+  io.err(`::error title=Board intake::${result.message}`);
   return EXIT_REFUSED;
 }
 

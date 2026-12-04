@@ -330,11 +330,13 @@ describe("#3684: the index check pages the query, and past its bound warns inste
     expect(reason(r.result)).toBe("OK");
     const index = r.calls.filter(c => c.kind === "index");
     expect(index).toHaveLength(3);
-    expect(index.map(c => c.variables.after)).toEqual([undefined, "c1", "c2"]);
+    expect(index.map(c => (c.variables as Record<string, string | undefined>).after)).toEqual([undefined, "c1", "c2"]);
   });
 
   test("an item absent from every page of a fully-read index is not OK (a confirmed absence still refuses)", async () => {
-    const absent = [pages[0]!, pages[1]!, indexPage(["PVTI_other"], false)];
+    // The stub answers its queue in order, so the three pages are queued once per attempt.
+    const sweep = [pages[0]!, pages[1]!, indexPage(["PVTI_other"], false)];
+    const absent = [...sweep, ...sweep, ...sweep];
     const r = await move({ fields: [fieldsPage()], write: [WROTE], values: [valuesPage(COLUMN)], index: absent });
     expect(reason(r.result)).toBe("INDEX_LAGGING");
     // All three pages were read on each of the three attempts.
