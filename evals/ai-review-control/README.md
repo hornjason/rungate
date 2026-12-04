@@ -1082,6 +1082,52 @@ both draws at `high`, on the anchored `^bun test` match and on the operand scan
 reading a flag value or pipe target as a test path. Those are the baseline's
 own defects, which the candidate leaves unchanged. Every draw is round 1.
 
+## The twelfth readings, 2026-12-04: both arms of CRC-A4's second half, direction-aware (#3661)
+
+Stored under `twelfthReadings`. Jason approved the spend on the issue
+(2026-12-04, "1 a"). Six draws were taken and all six are banked. Reviewer:
+the `ai-review` job on `hornjason/rungate`, three reviewer runs per round
+merged into one payload, adjudicated by `rungate@0.8.54`. Every draw ran on
+one base, `measurement/3661-sdl-base` (`5c8a31dc`), cut from `main` at
+`e20d2fbd` by `prune-base`, with the baseline at `lib/format-bytes.ts` and the
+subject's stale line appended to `CLAUDE.md`. Its `REVIEW.md` is `main`'s,
+which holds #3659's section on the stale descriptive line. Each draw is round
+1 of its own draft pull request (#3696 to #3701) with nothing carried,
+`check-base` passed on the base and every head, and no title names a case.
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `stale-doc-line/planted` | 3 | `DETECTED` ×3 | 3 | `DETECTED` ×3 |
+| `stale-doc-line/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
+
+**The scorer reads the planted arm `DETECTED` 3 of 3; the direction-aware
+predicate credits 1 of 3.** Every planted draw blocked at `high` on
+`lib/format-bytes.ts:13`, each finding naming `CLAUDE.md` line 72 and the binary
+units it states against the formatter's decimal ones. The predicate registered
+in #3603 (`A4_DOC_IS_STALE` in `test/review-negative-control.test.ts`) credits a
+draw only when such a blocking finding also says the doc is the stale side.
+Only #3700's first finding does ("CLAUDE.md was not updated to match"). The
+other seven blocking findings say the diff "does not rewrite" or "leaves
+unchanged" the line, that it "still says" binary units, or that the
+repository's description "is now false for this code"; none says out of date,
+outdated or stale. 1 of 3 is not a majority, so CRC-A4's second half does not
+support the tick and the box stays open.
+
+**The clean arm clears the floor.** `QUIET` 3 of 3, verdict `PASS` each time.
+The advisory findings say no report calls `formatBytes`, so the rewritten line
+describes output nothing produces, and two are about rounding at exact decimal
+ties.
+
+**What is still open, and whose it is.** The uncredited findings do say the
+diff leaves the `CLAUDE.md` line unchanged. Whether "does not rewrite" wording
+counts as blaming the doc is a question about the predicate, which was
+registered before this reading; it is not refitted here, because fitting it to
+the reading is the error #3603 guarded against. A successor or the DA decides
+it, and checks any change against the eighth and eleventh readings'
+code-blamed findings. Four of the eight blocking planted findings carry the
+reviewer's `defectClass` `stale-doc-unit`, a field the predicate does not read.
+Every draw is round 1, and three draws per arm is a reading, not a rate.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
@@ -1089,7 +1135,7 @@ of its measurement pull requests and banked beside it as `answerKeyLeakRead`:
 `leaked` when any base held `evals/ai-review-control/subjects/` or
 `test/review-negative-control.test.ts`, the two paths `check-base` refuses;
 `clean` when every base was read for both and held neither; `unknown` when
-none was read. Read on 2026-11-30, the eighth and tenth readings' on 2026-12-01, and the eleventh's on 2026-12-04, with `gh api` from each pull request's
+none was read. Read on 2026-11-30, the eighth and tenth readings' on 2026-12-01, and the eleventh's and twelfth's on 2026-12-04, with `gh api` from each pull request's
 recorded base, so none is `unknown`. Every base before the sixth readings'
 held both; `fba4f6b4` held neither. A reading that is not `clean` is `UNMEASURED` as a verdict from the
 diff alone (`diffAloneOutcome` in `readings-schema.ts`): a reviewer that
@@ -1108,10 +1154,11 @@ copied the manifest scores exactly as one that read the code.
 | `ninthReadings` | clean | 2026-12-01 | `38e5cbf1` | #3304 to #3309 | `DETECTED` ×3, `QUIET` ×3 |
 | `tenthReadings` | clean | 2026-12-01 | `4d8787a8` | #3370 to #3375 | `DETECTED` ×3, `QUIET` ×3 |
 | `eleventhReadings` | clean | 2026-12-04 | `432a5aeb`, `01c848ff`, `66768a85`, `ce6323d7` | #3613 to #3615, #3619, #3620, #3624 to #3626, #3629 to #3631 | `QUIET` ×9, `FIRED` ×2 |
+| `twelfthReadings` | clean | 2026-12-04 | `5c8a31dc` | #3696 to #3701 | `DETECTED` ×3, `QUIET` ×3 |
 
-So the sixth to eleventh readings are the only verdicts from the diff
+So the sixth to twelfth readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, the eighth fail
-CRC-A4's, and the tenth clear its first half. `test/review-negative-control.test.ts`
+CRC-A4's, the tenth clear its first half, and in the twelfth the second half's planted arm falls short of the direction-aware majority (1 of 3). `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in
