@@ -702,7 +702,7 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       needs: test
       placement: Phase 7
       proved-by: test/board-live-readings.test.ts
-      fingerprint: d3dc0c2d
+      fingerprint: 7efbc9d3
 - [x] SC-2841: Once Decomposition row 1 of ADR-042 has merged, the required test check of a pull request whose diff touches none of ADR-042 Decision 4's board-pipeline paths, of a push to main and of release.yml does not execute the done items whose command reads the live board, a test pins that the set of such items equals the named IDs (B1, B2, B3, B4, B6, E1, E2, E3, E4, F1, F2) so a change to it needs a reviewed diff, and while every other non-machine-scoped done item still runs and a test proves each side can fail (ADR-042 Decision 1). (behavioral)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
