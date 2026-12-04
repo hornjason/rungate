@@ -1810,7 +1810,7 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
 });
 
 /**
- * Covers CRC-F2 (CODE-REVIEW-CONVERGENCE-SPEC.md), row 3 of ADR-036 (#3592):
+ * Serves CRC-F2 without completing it (CODE-REVIEW-CONVERGENCE-SPEC.md), row 3 of ADR-036 (#3592):
  * a prerelease publishes to `next`, and the postflight reports `next` rather
  * than `latest`. This row does not complete the criterion; #3139 ticks it.
  */
