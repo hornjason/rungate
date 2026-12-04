@@ -97,7 +97,7 @@ describe("#2501: readHarnessVersion", () => {
     const good = placed('{"name":"rungate","version":"9.8.7"}');
     expect(good.out.config).toBe("wrote");
     expect(good.written?.harnessVersion).toBe("9.8.7");
-    expect(good.out.range).toBe("^9.8.0");
+    expect(good.out.range).toBe("^9.8.0-0");
   });
 
   test("no generated workflow in this repository carries an empty bunx rungate@ pin", () => {

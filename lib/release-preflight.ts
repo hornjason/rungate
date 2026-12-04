@@ -104,21 +104,40 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
  * major, so `^0.3.0` excludes `0.4.0`. Getting that backwards would make
  * this answer `true` for every bump and the guard would certify nothing.
  *
- * Deliberately narrow: `harnessDevDepRange` only ever emits `^x.y.0`, so
+ * Deliberately narrow: `harnessDevDepRange` only ever emits `^x.y.0-0`, so
  * this handles carets and refuses anything else rather than pretending to be
  * a semver range parser.
+ *
+ * A PRERELEASE version follows npm's rule and not "ignore the suffix": it
+ * satisfies a range only when the range itself carries a prerelease on the
+ * same major.minor.patch, and sits at or above it. `0.9.0-rc.1` is outside
+ * `^0.9.0` and inside `^0.9.0-0`. This function used to read the suffix away
+ * and answer `true` for the first, so a candidate's scaffold-installable
+ * check passed while the range could not install the candidate (CRC-F2).
  */
 export function satisfiesCaret(version: string, range: string): boolean {
-  const r = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(range);
-  const v = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(version);
+  const r = /^\^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(range);
+  const v = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(version);
   if (!r || !v) return false;
   const [rMaj, rMin, rPat] = r.slice(1, 4).map(Number);
   const [vMaj, vMin, vPat] = v.slice(1, 4).map(Number);
+  const rPre = r[4];
+  const vPre = v[4];
 
-  // Lower bound: the version must be at or above the floor.
+  // A prerelease is admitted only by a range naming the same tuple with a
+  // prerelease of its own. Anything else is npm's refusal.
+  if (vPre !== undefined && (rPre === undefined || vMaj !== rMaj || vMin !== rMin || vPat !== rPat)) {
+    return false;
+  }
+
+  // Lower bound: the version must be at or above the floor. Only the
+  // same-tuple prerelease comparison needs semver's identifier ordering, so
+  // that one case asks Bun's implementation; every other case is numeric.
   const atOrAbove =
-    vMaj > rMaj ||
-    (vMaj === rMaj && (vMin > rMin || (vMin === rMin && vPat >= rPat)));
+    vPre !== undefined
+      ? Bun.semver.order(`${vMaj}.${vMin}.${vPat}-${vPre}`, `${rMaj}.${rMin}.${rPat}-${rPre}`) >= 0
+      : vMaj > rMaj ||
+        (vMaj === rMaj && (vMin > rMin || (vMin === rMin && vPat >= rPat)));
   if (!atOrAbove) return false;
 
   // Upper bound, and the 0.x special case is the reason this function exists.

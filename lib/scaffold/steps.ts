@@ -5799,7 +5799,7 @@ export function createGitHooks(root: string, actions: string[]): void {
  * scaffolded in that window would get an unresolvable dependency, which is
  * the same defect in a new costume.
  *
- * `^0.2.0` is satisfied by every published 0.2.x, so it resolves to the
+ * `^0.2.0-0` is satisfied by every published 0.2.x, so it resolves to the
  * newest one available today AND picks up the next release with no
  * re-scaffold. The floor moves when the harness's own minor moves, which is
  * when a consumer genuinely needs a newer line.
@@ -5815,7 +5815,15 @@ export function harnessDevDepRange(version?: string): string {
   // range rather than to `file:` or to `*`. `*` would let a consumer install
   // a major they were never scaffolded against; `file:` is the bug.
   if (!m) return "^0.2.0";
-  return `^${m[1]}.${m[2]}.0`;
+  // The `-0` is the lowest prerelease, and it is what lets ONE range admit a
+  // release candidate and its final (CRC-F2, ADR-036 row 2). npm's semver
+  // admits a prerelease only against a range that carries a prerelease on the
+  // same major.minor.patch, so `^0.9.0` refuses `0.9.0-rc.1`: a candidate
+  // would emit a range its own version cannot install. `^0.9.0-0` admits
+  // `0.9.0-rc.N`, `0.9.0` and every later 0.9.x, and nothing else; and it is
+  // emitted for a final as well, because the final's tree must equal the
+  // candidate's with only the version changed.
+  return `^${m[1]}.${m[2]}.0-0`;
 }
 
 /**
