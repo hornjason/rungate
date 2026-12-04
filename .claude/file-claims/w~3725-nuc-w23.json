@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3725-nuc-w23",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "docs/guides/RELEASING.md",
+        "test/release-drill.test.ts"
+      ],
+      "issue": 3725
+    }
+  ]
+}
