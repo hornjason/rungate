@@ -196,14 +196,14 @@ describe("ai-review-answered: whether the review covered the head", () => {
     expect(d.write && d.description).toContain("failure");
   });
 
-  test("a failed run that DID post a finding thread on this head is read from the threads", () => {
+  test("a failed run is never success, even with an answered thread posted on this head", () => {
     const d = answeredStatus({
       trigger: "review",
       threads: [finding("Blocking", { replies: [person("fixed")] })],
       head: { completedConclusions: ["failure"], roundMeasured: false },
       headSha: HEAD,
     });
-    expect(d.write && d.state).toBe("success");
+    expect(d.write && d.state).toBe("error");
   });
 
   test("a thread from an older head does not show a failed run covered this one", () => {

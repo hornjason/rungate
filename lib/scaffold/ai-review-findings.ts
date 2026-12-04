@@ -2169,7 +2169,7 @@ function cutDescription(text: string): string {
  *  - `failure`: a thread is KNOWN unanswered. It wins over `error`, because a
  *    named thread is more readable than an unreadable one.
  *  - `error`: the replies, or the review, could not be read.
- *  - `success`: nothing above.
+ *  - `success`: nothing above. A head whose review ended `failure` is never `success`.
  *
  * Nothing is written (`write: false`) only on a reply event for a head whose
  * review has not finished, and only when no thread is known unanswered and the
@@ -2207,15 +2207,13 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
   }
 
   // A head the review covered: any one run that ended `success` having
-  // measured a round, or a run that ended `failure` having posted a finding
-  // thread on THIS head (a run that posts a blocking finding ends `failure`,
-  // and then the threads are the reading). A cancelled or failed sibling
-  // cannot overwrite a success another run on the head earned.
+  // measured a round. A run that ended `failure` covers nothing, even with
+  // threads posted on the head: one posted thread does not show every
+  // blocking finding was posted, and the round is unread. That head needs a
+  // push, which AI Review's own red already demands. A cancelled or failed
+  // sibling cannot overwrite a success another run on the head earned.
   const succeeded = completedConclusions.includes("success") && roundMeasured;
-  const postedOnHead =
-    completedConclusions.includes("failure") &&
-    input.threads.some(t => t.commitOid === input.headSha && typeof t.body === "string" && t.body.includes(`<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `));
-  if (!succeeded && !postedOnHead) {
+  if (!succeeded) {
     if (completedConclusions.length === 0) return err("No AI Review run finished on this head. Push, or re-run the review.");
     if (completedConclusions.includes("success")) return err("AI Review ended success but no review ran (no measured round). Re-run the review.");
     return err(`No review covered this head: AI Review ${[...new Set(completedConclusions)].join(", ")}. Re-run the review.`);

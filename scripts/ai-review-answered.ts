@@ -196,7 +196,7 @@ export function main(argv: string[]): number {
   });
   // An unreadable run list is not "no review has finished": say so, and never
   // let it read as success or as a head left pending with no reason given.
-  if ("reason" in head && (!decision.write || decision.state === "success")) {
+  if ("reason" in head && (!decision.write || decision.state !== "failure")) {
     decision = { write: true, state: "error", description: `AI Review not read: ${head.reason}. Re-run to clear.` };
   }
 
