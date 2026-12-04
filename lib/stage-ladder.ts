@@ -97,13 +97,27 @@ export function refusalExcerpt(stdout: string | null | undefined, stderr: string
  * verdict, so the plan's runner re-reads it ({@link rereadShort}) before
  * reporting it.
  *
- * Recognised by the command, not declared per item, because
- * `project-state.json` is DA-owned and a flag there is a second decider. The
- * `--list-readings` form opens no connection; the `bun test … board-conformance`
+ * ADR-042 row 1 (#3666): this is the CROSS-CHECK, no longer the decider. Which
+ * items read the board is `LIVE_BOARD_ITEM_IDS` (lib/live-board-items.ts), and
+ * `test/live-board-items.test.ts` runs this against it both ways.
+ *
+ * Read at COMMAND POSITION: the verify is cut into simple commands, and one is
+ * live when it starts with `bun bin/rungate.ts board-conformance` or
+ * `bun scripts/board-conformance.ts` and carries no `--list-readings`. A `grep`
+ * that merely names `scripts/board-conformance.ts` is not live, and a chain that
+ * names `--list-readings` in one command and runs a live reading in another is.
+ * The `--list-readings` form opens no connection; the `bun test … board-conformance`
  * forms name the test file, which does not follow `rungate.ts `.
  */
 export function readsLiveBoard(verify: string): boolean {
-  return /(?:\bbin\/rungate\.ts board-conformance\b|\bscripts\/board-conformance\.ts\b)(?!.*--list-readings)/.test(verify);
+  return verify
+    .split(/&&|\|\||[;|\n()`]|\bdo\b|\bthen\b|\belse\b/)
+    .some(
+      (cmd) =>
+        /^\s*(?:\w+=\S*\s+)*(?:timeout\s+\d+\S*\s+)?(?:bunx?\s+(?:run\s+)?)?(?:(?:\.\/)?bin\/rungate\.ts\s+board-conformance|(?:\.\/)?scripts\/board-conformance\.ts|rungate\s+board-conformance)\b/.test(
+          cmd,
+        ) && !/--list-readings/.test(cmd),
+    );
 }
 
 /**

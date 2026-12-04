@@ -48,6 +48,9 @@ npm view rungate version
 #    the tree being released; the primary checkout can be far behind (#2207).
 #    If it is red, nothing is tagged and nothing is spent: fix the board and
 #    re-run only this line. The worktree from the block above stays.
+#    2b stays as written (ADR-042 Decision 1): run by hand there is no
+#    GITHUB_EVENT_NAME, so the live-board items still run here. Only
+#    release.yml's own `bun test` (a push of the tag) stops running them.
 (cd ~/Projects/rg-wt-rel-XYZ && <T> bun test test/stage-ladder.test.ts)
 
 # 3. In the worktree: bump, standing line, pins. Steps 3 to 6 each cd into

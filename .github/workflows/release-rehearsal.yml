@@ -65,6 +65,5 @@ jobs:
       - run: bun test
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           RELEASE_RUN_TOKEN: ${{ github.token }}
           AILS_API_KEY: ${{ secrets.AILS_API_KEY }}
