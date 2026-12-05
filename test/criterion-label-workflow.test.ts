@@ -122,7 +122,7 @@ describe("#2532: on a closed issue, the job files a successor for each criterion
 describe("#2542: the sweep runs daily, and a filed successor reaches the board", () => {
   const steps = () => doc().jobs[CRITERION_LABEL_JOB]!.steps;
   const sweep = () => steps().find(s => (s.run ?? "").includes("criterion-successor --sweep"));
-  const queue = () => steps().find(s => (s.run ?? "").includes("board-mirror --queue-label"));
+  const queue = () => steps().find(s => s.name === "Queue label on the filed successors");
   const criteria = () => steps().find(s => (s.run ?? "").includes('board-mirror --project "$project" --write'));
 
   test("#2542: the sweep runs the published --sweep mode, on the schedule and by hand only, with the job's own token", () => {
@@ -464,5 +464,68 @@ describe("SC-2832: the placement step's probe reads text the CLI really prints",
   test("SC-2832: plan-issues --help names --issue, so the probe in the generated step can match", () => {
     const r = Bun.spawnSync(["bun", "bin/rungate.ts", "plan-issues", "--help"], { cwd: join(import.meta.dir, "..") });
     expect(new TextDecoder().decode(r.stdout)).toContain("--issue");
+  });
+});
+
+/**
+ * #3757, serving SC-2777: the milestone the placement step writes uses the
+ * job's own token, which fires no `milestoned` event, so phase-order.yml never
+ * ran `board-mirror --queue-label` for it and the placed issue sat in a phase
+ * milestone with no queue label (the F1 reading read short on #3597, #3747).
+ * After a placement that moved an issue, this run writes the label itself.
+ */
+describe("#3757: a placement that moved an issue is followed by the queue label (SC-2777)", () => {
+  const steps = () => doc().jobs[CRITERION_LABEL_JOB]!.steps;
+  const placeAt = () => steps().findIndex(s => (s.run ?? "").includes("plan-issues"));
+  const labelAt = () => steps().findIndex(s => s.name === "Queue label on the issue just placed");
+
+  test("#3757: the step exists after placement, reads the placement's own output, on the job's token", () => {
+    expect(labelAt(), "no step labels the placed issue").toBeGreaterThan(placeAt());
+    const s = steps()[labelAt()]!;
+    const place = steps()[placeAt()]!;
+    expect(place.id, "the placement step has no id for the label step to read").toBeTruthy();
+    expect(s.if).toContain(`steps.${place.id}.outputs.moved == 'true'`);
+    expect(s.if).toContain("!cancelled()");
+    expect(s.run).toContain('board-mirror --queue-label --repo "$GITHUB_REPOSITORY" --write');
+    expect(s.env).toEqual({ GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" });
+    expect(s.run ?? "").not.toMatch(/\$\{\{/);
+  });
+
+  test("#3757: the condition names no event action, so it holds for opened and for edited alike", () => {
+    const s = steps()[labelAt()]!;
+    expect(s.if).not.toMatch(/github\.event/);
+    expect(steps()[placeAt()]!.if).toContain("github.event.action == 'edited'");
+    expect(steps()[placeAt()]!.if).toContain("github.event.action == 'opened'");
+  });
+
+  // The placement step's script, run for real with `bunx` stubbed to print what plan-issues prints.
+  const runPlace = (stub: string) => {
+    const step = steps()[placeAt()]!;
+    const dir = mkdtempSync(join(tmpdir(), "rg-3757-"));
+    const out = join(dir, "output");
+    writeFileSync(out, "");
+    const proc = Bun.spawnSync(["bash", "-e", "-c", step.run!], {
+      env: { PATH: stubBunx(stub), RUNNER_TEMP: dir, GITHUB_OUTPUT: out, ISSUE: "5", GITHUB_REPOSITORY: "o/n" },
+    });
+    return { code: proc.exitCode, output: readFileSync(out, "utf-8") };
+  };
+  const stubPlan = (body: string) =>
+    `case "$*" in *"plan-issues --help"*) echo "  --issue N";; *) ${body};; esac`;
+
+  test("#3757: a run whose placement moved an issue reports moved=true, and keeps the command's exit code", () => {
+    const placed = 'echo "WRITING"; echo "  placed    #5  in \\"Phase 2\\""';
+    expect(runPlace(stubPlan(placed))).toEqual({ code: 0, output: "moved=true\n" });
+    expect(runPlace(stubPlan(`${placed}; exit 2`))).toEqual({ code: 2, output: "moved=true\n" });
+  });
+
+  test("#3757: a run whose placement moved nothing reports no output", () => {
+    const stay = 'echo "ACTIONS"; echo "  0 to move, 1 already placed"; echo "WRITING"';
+    expect(runPlace(stubPlan(stay))).toEqual({ code: 0, output: "" });
+    expect(runPlace(stubPlan('echo "  FAILED    #5: boom"; exit 2'))).toEqual({ code: 2, output: "" });
+  });
+
+  test("#3757: a pinned release with no --issue is UNMEASURED and reports no move", () => {
+    const r = runPlace('echo "usage: plan-issues"');
+    expect(r).toEqual({ code: 0, output: "" });
   });
 });
