@@ -557,6 +557,9 @@ async function acceptedSinceLastRun(root: string, repo: string, workflowFile: st
   return acceptedSince(root, start.sha);
 }
 
+/** A heading naming a Decomposition section (#3814): an ADR with one has a plan, so no readable table in it is a refusal. */
+const DECOMPOSITION_SECTION = /^ {0,3}#{1,6}\s+Decomposition\b/m;
+
 function acceptedSince(root: string, since: string): number {
   const git = (...args: string[]) => spawnSync("git", ["-C", root, ...args], { encoding: "utf-8" });
   if (git("cat-file", "-e", `${since}^{commit}`).status !== 0) {
@@ -589,7 +592,14 @@ function acceptedSince(root: string, since: string): number {
     }
     if (placement.kind === "none") continue;
     if (hasDecompositionTable(after)) console.log(path);
-    else console.error(`plan-issues: ${path} was accepted, and carries no Decomposition table — nothing to place.`);
+    else if (DECOMPOSITION_SECTION.test(after)) {
+      // #3814: the ADR says it has a plan and the reader found none. Saying
+      // "nothing to place" on a green run is how fleetglass's merge placed
+      // nothing and read as success (run 47542804573).
+      unmeasured.push(
+        `plan-issues: UNMEASURED — ${path} was accepted and has a Decomposition section, but no table with a Criterion | Outcome header, so its plan could not be read. Nothing is placed from it.`,
+      );
+    } else console.error(`plan-issues: ${path} was accepted, and carries no Decomposition table — nothing to place.`);
   }
   for (const line of unmeasured) console.error(line);
   return unmeasured.length > 0 ? REFUSAL_EXIT : 0;

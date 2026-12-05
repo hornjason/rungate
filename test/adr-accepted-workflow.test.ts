@@ -64,6 +64,17 @@ const adr = (status: string, table = true) =>
     "",
   ].join("\n");
 
+/** A `## Decomposition` section whose table has no Criterion | Outcome header, so the reader finds none (#3814). */
+const UNREADABLE_PLAN = [
+  "",
+  "## Decomposition",
+  "",
+  "| Issue | What |",
+  "|---|---|",
+  "| split the repo | lib/a.ts |",
+  "",
+].join("\n");
+
 describe("SC-2738: newlyAccepted reads the frontmatter status at both ends", () => {
   test("SC-2738: proposed → accepted is a new acceptance", () => {
     expect(newlyAccepted(adr("proposed"), adr("accepted"))).toBe(true);
@@ -257,6 +268,52 @@ describe("SC-2738: plan-issues --accepted-since lists what a push accepted", () 
         "docs/adr/ADR-101-born.md",
       ]);
       expect(r.err).toContain("ADR-100-decides.md");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("SC-2738 (#3814): an accepted ADR with a Decomposition section the parser cannot read REFUSES — it is not 'nothing to place'", async () => {
+    // hornjason/fleetglass run 47542804573: the ADR had a `## Decomposition`
+    // section, the reader found no table in it, said "nothing to place" on
+    // stderr, and the job completed success with nothing placed.
+    const { dir, git } = repo();
+    try {
+      writeFileSync(join(dir, "docs/adr/ADR-099-new.md"), adr("proposed"));
+      writeFileSync(join(dir, "docs/adr/ADR-102-unreadable.md"), adr("proposed", false));
+      git("add", "-A");
+      git("commit", "-q", "-m", "before");
+      const before = git("rev-parse", "HEAD");
+      writeFileSync(join(dir, "docs/adr/ADR-099-new.md"), adr("accepted"));
+      writeFileSync(join(dir, "docs/adr/ADR-102-unreadable.md"), adr("accepted", false) + UNREADABLE_PLAN);
+      git("add", "-A");
+      git("commit", "-q", "-m", "accept");
+
+      const r = await since(dir, before);
+      expect(r.code).toBe(REFUSAL_EXIT);
+      expect(r.err).toContain("UNMEASURED — docs/adr/ADR-102-unreadable.md");
+      expect(r.err).toContain("Decomposition");
+      // The readable one is still listed; the refusal is about the other.
+      expect(r.out.split("\n").filter(Boolean)).toEqual(["docs/adr/ADR-099-new.md"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("SC-2738 (#3814) CONTROL: an accepted ADR with no Decomposition section still passes, and says so", async () => {
+    const { dir, git } = repo();
+    try {
+      writeFileSync(join(dir, "docs/adr/ADR-100-decides.md"), adr("proposed", false));
+      git("add", "-A");
+      git("commit", "-q", "-m", "before");
+      const before = git("rev-parse", "HEAD");
+      writeFileSync(join(dir, "docs/adr/ADR-100-decides.md"), adr("accepted", false));
+      git("add", "-A");
+      git("commit", "-q", "-m", "accept");
+      const r = await since(dir, before);
+      expect(r.code).toBe(0);
+      expect(r.out).toBe("");
+      expect(r.err).toContain("nothing to place");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1372,5 +1429,84 @@ describe("#2895: adr-accepted places what it files, in every spec family", () =>
     const calls = execute("");
     expect(calls.some(c => c.includes("plan-issues --place"))).toBe(true);
     expect(calls.filter(c => c.includes("plan-spec"))).toEqual([]);
+  });
+});
+
+describe("SC-2738 (#3814): the generated acceptance step is red when it would place nothing for an accepted plan", () => {
+  // The step runs under bash -e with `bunx rungate@<v> plan-issues ...` pointed
+  // at this checkout's own CLI, against a real two-commit git history, so the
+  // exit code is the one a runner would see, not a stub's.
+  const runStep = (board: Record<string, unknown>, accepted: string) => {
+    const doc = Bun.YAML.parse(generated(board)) as any;
+    const job = doc.jobs[ADR_ACCEPTED_JOB];
+    const run = String(job.steps.find((s: any) => s.id === "accepted").run);
+    const dir = mkdtempSync(join(tmpdir(), "rg-adr-accepted-real-"));
+    try {
+      const git = (...args: string[]) => {
+        const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf-8" });
+        if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`);
+        return r.stdout.trim();
+      };
+      git("init", "-q", "-b", "main");
+      git("config", "user.email", "t@example.com");
+      git("config", "user.name", "t");
+      mkdirSync(join(dir, "docs", "adr"), { recursive: true });
+      writeFileSync(join(dir, "docs/adr/ADR-099-x.md"), adr("proposed"));
+      git("add", "-A");
+      git("commit", "-q", "-m", "before");
+      const before = git("rev-parse", "HEAD");
+      writeFileSync(join(dir, "docs/adr/ADR-099-x.md"), accepted);
+      git("add", "-A");
+      git("commit", "-q", "-m", "accept");
+      const bin = join(dir, ".stub");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "bunx"), `#!/bin/sh\nshift\nexec bun ${join(ROOT, "bin", "rungate.ts")} "$@"\n`, { mode: 0o755 });
+      const out = join(dir, "..", `output-${process.pid}-${Math.random().toString(36).slice(2)}`);
+      writeFileSync(out, "");
+      const r = spawnSync("bash", ["-e", "-c", run], {
+        cwd: dir,
+        env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: out, BEFORE: before, SPEC: String(job.env.SPEC), PREFIX: String(job.env.PREFIX) },
+        encoding: "utf-8",
+        timeout: 60_000,
+      });
+      const output = readFileSync(out, "utf-8");
+      rmSync(out, { force: true });
+      return { status: r.status, text: r.stdout + r.stderr, output };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const BOARD = { engineSpec: "specs/ENGINE.md", milestonePrefix: "Engine" };
+
+  test("an accepted ADR whose Decomposition the parser refuses exits non-zero and writes no any=", () => {
+    const r = runStep(BOARD, adr("accepted", false) + UNREADABLE_PLAN);
+    expect(r.status).not.toBe(0);
+    expect(r.text).toContain("UNMEASURED — docs/adr/ADR-099-x.md");
+    expect(r.output).not.toContain("any=");
+  });
+
+  test("an empty milestone prefix with an accepted plan exits non-zero, naming the key", () => {
+    const r = runStep({ engineSpec: "specs/ENGINE.md" }, adr("accepted"));
+    expect(r.status).not.toBe(0);
+    expect(r.text).toContain("UNMEASURED — board.milestonePrefix is not set");
+    expect(r.output).not.toContain("any=");
+  });
+
+  test("an empty milestone prefix with an unreadable plan ALSO exits non-zero", () => {
+    const r = runStep({ engineSpec: "specs/ENGINE.md" }, adr("accepted", false) + UNREADABLE_PLAN);
+    expect(r.status).not.toBe(0);
+    expect(r.output).not.toContain("any=");
+  });
+
+  test("CONTROL: a readable plan with both inputs set exits 0 and says any=true", () => {
+    const r = runStep(BOARD, adr("accepted"));
+    expect(r.status).toBe(0);
+    expect(r.output).toBe("any=true\n");
+  });
+
+  test("CONTROL: an accepted ADR with no Decomposition section exits 0 and says any=false", () => {
+    const r = runStep(BOARD, adr("accepted", false));
+    expect(r.status).toBe(0);
+    expect(r.output).toBe("any=false\n");
   });
 });
