@@ -188,6 +188,11 @@ function fileOf(r: Record<string, unknown>): string {
   return normaliseRepoPath(r[AI_REVIEW_FINDING_FIELDS.file]) ?? String(r[AI_REVIEW_FINDING_FIELDS.file] ?? "").trim();
 }
 
+/** The file as `normaliseRepoPath` reads it, or `null` when it cannot be read (the one-run rule treats that as "might be any file"). */
+function readableFile(r: Record<string, unknown>): string | null {
+  return normaliseRepoPath(r[AI_REVIEW_FINDING_FIELDS.file]);
+}
+
 /**
  * Whether two findings cite one place for the run count (#3727): the same
  * file and both lines located and at most CLUSTER_SPAN apart, whatever their wording.
@@ -312,11 +317,15 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
   const kept: unknown[] = [];
   let duplicates = 0;
   let near = 0;
+  // The runs that listed a finding with no file to read (not an object): what such a
+  // run raised in any file is unknown, so the one-run rule demotes nothing beside it.
+  const unreadableRuns = new Set<number>();
   objs.forEach((obj, run) => {
     for (const finding of obj[AI_REVIEW_FINDINGS_KEY] as unknown[]) {
       // A finding that is not an object has no key; it is kept as written so
       // the adjudicator refuses it by name, as it would in a single draft.
       if (finding === null || typeof finding !== "object" || Array.isArray(finding)) {
+        unreadableRuns.add(run);
         kept.push(finding);
         continue;
       }
@@ -405,8 +414,12 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
       // earlier thread in the file at any line, and no OTHER run raised any
       // finding in the file at any distance. No line or wording is compared.
       if (context.priorMatched(finding)) continue;
-      const file = fileOf(finding);
-      if (slots.some(o => o !== sl && [...o.runs].some(r => !sl.runs.has(r)) && o.members.some(m => fileOf(m) === file))) continue;
+      // Anything unreadable about a file lands on blocking: this finding's own
+      // path, another run's path, or another run's non-object finding.
+      const file = readableFile(finding);
+      if (file === null || [...unreadableRuns].some(r => !sl.runs.has(r))) continue;
+      const others = slots.filter(o => o !== sl && [...o.runs].some(r => !sl.runs.has(r)));
+      if (others.some(o => o.members.some(m => readableFile(m) === null || readableFile(m) === file))) continue;
       kept[sl.at] = { ...finding, [AI_REVIEW_FINDING_FIELDS.severity]: ADVISORY_SEVERITY };
       demoted++;
     }

@@ -1036,6 +1036,16 @@ describe("#3727: from round 2 a new blocking finding only one of the round's run
     test("another run's finding in a different file does not hold it, so it is still demoted", () => {
       expect(sevOf(demote([blocker], [finding("lib/b.ts", "Elsewhere", "low", 50)]))).toEqual(["medium", "low"]);
     });
+    test("anything unreadable beside it holds it: another run's unreadable path, another run's non-object finding, a thread key's unreadable file", () => {
+      for (const bad of ["../x.ts", "", "\"lib/\\303\\251.ts\""]) {
+        expect(sevOf(demote([blocker], [finding(bad, "Other", "low", 9)]))[0]).toBe("high");
+      }
+      expect(sevOf(demote([blocker], ["not an object"]))[0]).toBe("high");
+      expect(priorHoldsFile({ threads: JSON.stringify([{ isResolved: false, body: threadBody(blocker, "../x.ts\u0000t:a\u0000s") }]) }, blocker)).toBe(true);
+    });
+    test("the blocker's own unreadable file is not demoted", () => {
+      expect(sevOf(demote([finding("../x.ts", SUMMARY, "high", 50)]))).toEqual(["high"]);
+    });
     test("the same run's own second finding in the file does not hold it", () => {
       const m = demote([blocker, finding("lib/a.ts", "Second one, far away", "high", 300)]);
       expect(sevOf(m)).toEqual(["medium", "medium"]);

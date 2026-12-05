@@ -226,7 +226,9 @@ export function priorHoldsFile(inputs: Pick<SuppressionInputs, "threads">, findi
     const parts = k.split("\u0000");
     // A key whose shape cannot be read might hold this file: matched.
     if (parts.length !== 3) return true;
-    return (normaliseRepoPath(parts[0]) ?? parts[0]) === want;
+    // Likewise a file part `normaliseRepoPath` cannot read (quoted, empty, outside the repo).
+    const have = normaliseRepoPath(parts[0]);
+    return have === null || have === want;
   });
 }
 
