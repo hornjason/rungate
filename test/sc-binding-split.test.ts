@@ -736,7 +736,12 @@ const UNCLAIMED_RATCHET = 150;
 // of a sampled instrument over banked draws; no registered pattern expresses it;
 // the fourteenth readings' describe in test/review-negative-control.test.ts
 // names it (2026-12-05).
-const CLAIMED_UNBINDABLE = 256;
+// 257: CRC-M15 (#3725) ticked by `sync-sc-status --only CRC-M15` — the staleness
+// check refuses a package whose version is acceptable and whose contents differ,
+// by name: a reading of a release workflow's shell over a fake registry plus a
+// recorded live run; no registered pattern expresses it; the describe in
+// test/distribution-contents-refusal.test.ts names it (2026-12-05).
+const CLAIMED_UNBINDABLE = 257;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
