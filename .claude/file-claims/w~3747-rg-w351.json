@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3747-rg-w351",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ai-review-jury-gate.test.ts"
+      ],
+      "issue": 3747
+    }
+  ]
+}
