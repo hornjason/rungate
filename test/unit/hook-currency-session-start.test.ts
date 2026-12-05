@@ -5,7 +5,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { preCommitHookScript } from '../../lib/scaffold/steps';
 import { prePushHookScript } from '../../lib/scaffold/pre-push-hook';
-import { generatorTreeIsCurrent } from '../../scripts/check-installed-hook-currency';
+import { freshenBase, generatorTreeIsCurrent } from '../../scripts/check-installed-hook-currency';
 
 /**
  * #879 — nothing RAN the installed-hook currency check, so #874's and #891's
@@ -271,6 +271,26 @@ describe('#3729: a stale managed hook is reinstalled at session start', () => {
     // an edit to a module the generator imports from outside lib/scaffold
     writeFileSync(join(outer, 'lib', 'harness-identity.ts'), 'export const a = 2;\n');
     expect(generatorTreeIsCurrent(outer, 'base')).toMatch(/uncommitted changes/);
+  });
+
+  test('freshenBase: a remote-tracking base that cannot be fetched is refused; a local base is not fetched', () => {
+    const dir = join(FIX, 'fetch');
+    mkdirSync(dir, { recursive: true });
+    git(dir, ['init', '-q', '-b', 'main']);
+    git(dir, ['config', 'user.email', 't@example.com']);
+    git(dir, ['config', 'user.name', 'T']);
+    git(dir, ['commit', '-q', '--allow-empty', '-m', 'one']);
+    // no remote named origin: the fetch fails, which must not read as "fresh"
+    expect(freshenBase(dir, 'origin/main')).toMatch(/could not be fetched/);
+    expect(freshenBase(dir, 'HEAD')).toBeNull();
+    expect(freshenBase(dir, 'refs/heads/main')).toBeNull();
+    // a reachable remote fetches cleanly
+    const remote = join(FIX, 'fetch-remote');
+    mkdirSync(remote, { recursive: true });
+    git(remote, ['init', '-q', '--bare', '-b', 'main']);
+    git(dir, ['remote', 'add', 'origin', remote]);
+    git(dir, ['push', '-q', 'origin', 'main']);
+    expect(freshenBase(dir, 'origin/main')).toBeNull();
   });
 
   test('a hand-written hook is not replaced', () => {

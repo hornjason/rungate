@@ -832,6 +832,26 @@ export function generatorTreeIsCurrent(generatorRoot: string, base: string): str
  */
 const GENERATOR_INPUTS = ["lib"];
 
+/**
+ * A remote-tracking `base` (`origin/main`) is only as fresh as the last fetch, and
+ * a tree at a stale ref passes the ancestry test while being behind the real main.
+ * Fetch it first, bounded; a fetch that fails is a refusal, not a pass. A local
+ * base (a branch, `HEAD`) needs no fetch. Returns the refusal or null.
+ */
+export function freshenBase(generatorRoot: string, base: string): string | null {
+  const m = /^(?:refs\/remotes\/)?([^/]+)\/(.+)$/.exec(base);
+  if (!m || base.startsWith("refs/heads/")) return null;
+  try {
+    execFileSync("git", ["-C", generatorRoot, "fetch", "--quiet", m[1], m[2]], {
+      stdio: "ignore",
+      timeout: 15000,
+    });
+    return null;
+  } catch {
+    return `${base} could not be fetched, so it may be older than the real main`;
+  }
+}
+
 export async function refreshStaleHooks(
   project: string,
   generatorRoot: string,
@@ -848,7 +868,9 @@ export async function refreshStaleHooks(
         readIfPresent(path), hook.content, hook.marker, path, hook.patterns, hook.name, hook.properties,
       );
       if (verdict?.cls !== "STALE") continue;
-      if (behind === undefined) behind = generatorTreeIsCurrent(generatorRoot, base);
+      if (behind === undefined) {
+        behind = freshenBase(generatorRoot, base) ?? generatorTreeIsCurrent(generatorRoot, base);
+      }
       if (behind !== null) {
         lines.push(`Hook currency: ${hook.name} is STALE and was NOT reinstalled: ${behind}`);
         continue;
