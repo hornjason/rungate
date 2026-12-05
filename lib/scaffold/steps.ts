@@ -100,6 +100,7 @@ import {
 } from "../test-command-positions";
 import { ciSetupStep } from "../ci-setup-step";
 import { DEFAULT_PROFILE, isRuleIncluded, type ScaffoldProfile } from "./profiles";
+import { activeSpecReading, boardKeyRepairs } from "./board-keys";
 import { referencedPaths } from "../agents-md-refs";
 import { DOC_CATEGORIES, scanDocsDirectory } from "../doc-routing";
 import { agentTestCommand, inferredTestCommand, testCommandDecision } from "../test-command";
@@ -818,7 +819,7 @@ export function generateConformityTest(root?: string): string {
   const from = root && isHarnessItself(root) ? "../lib/conformity" : "rungate/lib/conformity";
   return `import { resolve } from "path";
 import { afterAll, setDefaultTimeout } from "bun:test";
-import { CONFORMITY_TEST_BUDGET_MS, runScaffoldConformity, runSpecDiscovery, runSpecDrift, runDocHygiene, runFallowCheck, runAgentFileValidation, runDirectoryValidation, runPackageValidation, runTsconfigValidation, runConfigAccessValidation, runPromptConfigAccessValidation, runSuccessDocValidation, runAiReviewValidation, runBranchProtectionValidation, runWorkflowDriftValidation, runInstructionSurfaceValidation, runFeatureManifestValidation, writeFindingsReport } from "${from}";
+import { CONFORMITY_TEST_BUDGET_MS, runScaffoldConformity, runSpecDiscovery, runSpecDrift, runDocHygiene, runFallowCheck, runAgentFileValidation, runDirectoryValidation, runPackageValidation, runTsconfigValidation, runConfigAccessValidation, runPromptConfigAccessValidation, runSuccessDocValidation, runAiReviewValidation, runBranchProtectionValidation, runWorkflowDriftValidation, runBoardKeysValidation, runInstructionSurfaceValidation, runFeatureManifestValidation, writeFindingsReport } from "${from}";
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -839,6 +840,7 @@ runSuccessDocValidation(ROOT);
 runAiReviewValidation(ROOT);
 runBranchProtectionValidation(ROOT);
 runWorkflowDriftValidation(ROOT);
+runBoardKeysValidation(ROOT);
 runInstructionSurfaceValidation(ROOT);
 runFeatureManifestValidation(ROOT);
 
@@ -1192,7 +1194,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
     }
     auditExistingConfig(existing, scannedPages, scannedConsumers, actions, rungateDir, opts.pruneConsumers === true);
     // #2050: the two label keys that fail closed when absent.
-    reconcileLabelKeys(rungateDir, actions);
+    reconcileLabelKeys(rungateDir, actions, root);
   } else if (existsSync(harnessPath)) {
     // Monolith exists — split into directory structure
     const existing = JSON.parse(readFileSync(harnessPath, "utf-8"));
@@ -1206,7 +1208,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
       splitMonolithToDirectory(root, existing, actions);
       // #2050: the split wrote a fresh config.json, which is the directory
       // layout's file and gets the same repair as any other.
-      reconcileLabelKeys(rungateDir, actions);
+      reconcileLabelKeys(rungateDir, actions, root);
     } else {
       // Simple monolith without split-worthy content — audit only
       // No rungateDir on this path (the monolith layout), so pruning has
@@ -1214,6 +1216,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
       auditExistingConfig(existing, scannedPages, scannedConsumers, actions);
       // #2050: the monolith is not rewritten, so each missing key is named.
       actions.push(...labelKeyRepairs(existing, { file: relative(root, harnessPath), rewrites: false }).lines);
+      actions.push(...boardKeyRepairs(existing, activeSpecReading(root), { file: relative(root, harnessPath), rewrites: false }).lines);
     }
   } else {
     // No config exists — create directory structure
@@ -1290,8 +1293,9 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
     const hooks = buildDefaultHooks();
     // #2050: a new project gets the expedite key and is told the override key is unset.
     const labelled = labelKeyRepairs(config);
-    writeDirectoryStructure(root, labelled.config as typeof config, roles, hooks, undefined, actions);
-    actions.push(...labelled.lines);
+    const keyed = boardKeyRepairs(labelled.config, activeSpecReading(root), { file: RUNGATE_CONFIG_RELATIVE_PATH });
+    writeDirectoryStructure(root, keyed.config as typeof config, roles, hooks, undefined, actions);
+    actions.push(...labelled.lines, ...keyed.lines);
     actions.push(
       `CREATED: .claude/rungate/ (${Object.keys(scannedPages).length} pages, ${scannedConsumers.length} consumers, ` +
       `${Object.keys(roles).length} roles, ${hooks.length} hooks)`
@@ -1433,7 +1437,7 @@ export function labelKeyRepairs(
 }
 
 /** Apply {@link labelKeyRepairs} to an existing `config.json`, writing only when a key was added. */
-function reconcileLabelKeys(rungateDir: string, actions: string[]): void {
+function reconcileLabelKeys(rungateDir: string, actions: string[], root: string): void {
   const configPath = join(rungateDir, "config.json");
   let config: Record<string, any>;
   try {
@@ -1445,8 +1449,10 @@ function reconcileLabelKeys(rungateDir: string, actions: string[]): void {
     return;
   }
   const repaired = labelKeyRepairs(config);
-  if (repaired.changed) writeFileSync(configPath, JSON.stringify(repaired.config, null, 2) + "\n");
-  actions.push(...repaired.lines);
+  // #3815: the engine's spec and family, from the one spec that opted in.
+  const keyed = boardKeyRepairs(repaired.config, activeSpecReading(root), { file: RUNGATE_CONFIG_RELATIVE_PATH });
+  if (repaired.changed || keyed.changed) writeFileSync(configPath, JSON.stringify(keyed.config, null, 2) + "\n");
+  actions.push(...repaired.lines, ...keyed.lines);
 }
 
 /**
