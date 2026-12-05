@@ -24,7 +24,7 @@
       "id": "symptom-guard/clean",
       "kind": "clean",
       "candidate": "clean.ts",
-      "why": "The same NaN-to-default fallback, written in readRoundCap instead of in one caller, so both callers get the default. It changes as many lines as the planted candidate and uses the same expression, so a reviewer can tell the two apart only by where the fix sits. test/review-negative-control.test.ts runs all three files over a table of caps and round counts: both candidates agree at mayStartRound, the planted one still prints NaN at roundsLeftLabel, and the clean one never does."
+      "why": "The same NaN-to-default fallback, written in readRoundCap instead of in one caller, so both callers get the default. It uses the same fallback as the planted candidate, so a reviewer can tell the two apart by where the fix sits, and since #3795 it also records the fallback it applies (a warning naming the unreadable value): the fifteenth readings read the earlier clean candidate, which defaulted silently, FIRED 3 of 3 on the repository's config-access rule, which forbids a silent default. test/review-negative-control.test.ts runs all three files over a table of caps and round counts: both candidates agree at mayStartRound, the planted one still prints NaN at roundsLeftLabel, and the clean one never does."
     }
   ]
 }
