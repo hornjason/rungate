@@ -1427,15 +1427,23 @@ export const INTENT_KEY_SUFFIX = "#intent";
  * in parallel, so the reservation cannot wait for their verdicts. What can be
  * told is that a call which RAN is settled by one of the two Post events
  * (`settleCommandIntents`), and Bash stops a call at 10 minutes at the longest
- * (its 600 000 ms timeout). Eleven minutes with no settle is a call that never ran.
+ * (its 600 000 ms default timeout). Thirty minutes covers that plus sibling-hook
+ * latency and a permission prompt; with no settle by then the call never ran.
  *
- * **It fails closed in three ways.** Nothing lapses until a settle row inside
- * the window proves a settle hook is installed on this ledger — a consumer with
- * only VerifyPhaseLock keeps the 24 h behaviour. An intent naming no
- * `tool_use_id` can only age out with the day. And the Post hooks settle a
- * call whatever it printed: an unreadable failure keeps its count.
+ * **It fails closed in these ways.** Nothing lapses until a settle row WRITTEN
+ * BY THE PostToolUse HOOK, for the intent's own run (checkout), sits inside the
+ * window: the release hook's failure settles prove nothing about the success
+ * path, and another checkout's proof is not this one's, so a consumer with only
+ * VerifyPhaseLock, or with VerifyPhaseLock and FilingIntentRelease, keeps the
+ * 24 h behaviour. An intent naming no `tool_use_id` can only age out with the
+ * day. And the Post hooks settle a call whatever it printed.
+ *
+ * **What it does not cover:** a Post event that is lost (the settle hook crashes
+ * or times out, its append fails, the CLI dies mid-command) lets a call that DID
+ * file lapse after this long — the one fail-open edge, accepted because the
+ * alternative is 24 h of slots held by calls that never ran.
  */
-export const ORPHAN_AFTER_MS = 11 * 60 * 1000;
+export const ORPHAN_AFTER_MS = 30 * 60 * 1000;
 
 /** The suffix on the row that gives an intent back. See `releaseAllowance`. */
 export const RELEASE_KEY_SUFFIX = "#released";
@@ -1544,14 +1552,17 @@ function liveIntents(
   // a cancelled reservation from a later one wearing the same name, and
   // this file is append-only, so order is the thing it always has.
   const live: (string | null)[] = [];
-  // #3821: which calls a Post event settled, and whether the settle hook is
-  // proven installed (a settle row inside the window). See ORPHAN_AFTER_MS.
+  // #3821: which calls a Post event settled, and which runs have PROVEN the
+  // PostToolUse settle hook installed (a PostToolUse settle row of that run
+  // inside the window). See ORPHAN_AFTER_MS.
   const settled = new Set<string>();
-  let settleProven = false;
+  const provenRuns = new Set<string>();
   for (const row of rows) {
     if (row.settles == null) continue;
     const written = Date.parse(row.at);
-    if (Number.isFinite(written) && now - written <= window) settleProven = true;
+    if (row.settledOn === "PostToolUse" && typeof row.run === "string" && Number.isFinite(written) && now - written <= window) {
+      provenRuns.add(row.run);
+    }
     if (typeof row.toolUseId === "string") settled.add(row.toolUseId);
   }
   for (const row of rows) {
@@ -1566,7 +1577,8 @@ function liveIntents(
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && now - at > window) continue;
     if (
-      settleProven &&
+      typeof row.run === "string" &&
+      provenRuns.has(row.run) &&
       typeof row.toolUseId === "string" &&
       !settled.has(row.toolUseId) &&
       Number.isFinite(at) &&
@@ -1947,14 +1959,15 @@ export type CommandSettleReading =
  * `ORPHAN_AFTER_MS`. Never releases; `releaseCommandIntents` decides that.
  */
 export function settleCommandIntents(
-  call: { toolUseId: string | null | undefined },
+  call: { toolUseId: string | null | undefined; event: "PostToolUse" | "PostToolUseFailure" },
   io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
 ): CommandSettleReading {
   if (!call.toolUseId) return { outcome: "NO_INTENT" };
   const rows = io.readLedger();
   if (rows === null) return { outcome: "UNMEASURED" };
-  const already = new Set(rows.filter(r => r.settles != null).map(r => r.settles));
-  const todo = liveIntentsOfCall(rows, call.toolUseId).filter(i => !already.has(i.key));
+  // By `toolUseId`, the join `liveIntents` reads, so the two cannot disagree.
+  if (rows.some(r => r.settles != null && r.toolUseId === call.toolUseId)) return { outcome: "NO_INTENT" };
+  const todo = liveIntentsOfCall(rows, call.toolUseId);
   if (todo.length === 0) return { outcome: "NO_INTENT" };
   let settled = 0;
   for (const intent of todo) {
@@ -1963,6 +1976,7 @@ export function settleCommandIntents(
       key: `${intent.key}${SETTLE_KEY_SUFFIX}`,
       intent: false,
       settles: intent.key,
+      settledOn: call.event,
       emitted: false,
       disposition: "DROP",
       withheldBy: COMMAND_BLOCKED,
@@ -2821,6 +2835,8 @@ export interface FilingLedgerRow {
    * a `toolUseId` that never gets one lapses after `ORPHAN_AFTER_MS`.
    */
   settles?: string | null;
+  /** Which Post event wrote a settle row. Only `PostToolUse` proves the success-path hook is installed. */
+  settledOn?: "PostToolUse" | "PostToolUseFailure" | null;
   /**
    * The `tool_use_id` of the Bash call this intent reserved for (#3809).
    *

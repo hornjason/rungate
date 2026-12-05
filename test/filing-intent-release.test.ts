@@ -29,7 +29,7 @@ const NOW = Date.parse(AT);
 const ORIGIN = "hornjason/rungate";
 const HOOK = resolve(import.meta.dir, "../hooks/FilingIntentRelease.hook.ts");
 const SETTLE_HOOK = resolve(import.meta.dir, "../hooks/FilingIntentSettle.hook.ts");
-const URL_OUT ="https://github.com/hornjason/rungate/issues/3786\n";
+const URL_OUT = "https://github.com/hornjason/rungate/issues/3786\n";
 const CMD = "gh issue create -R hornjason/rungate --title t --body-file /x/body.md";
 const FAIL_OUT = "Exit code 1\nopen /x/body.md: no such file or directory";
 
@@ -49,10 +49,10 @@ const base = (key: string) => ({
 });
 
 /** A ledger holding one intent reserved for `toolUseId`, the way the gate writes it. */
-function reserved(toolUseId: string | null, key = "s.1/" + AT + "/0") {
+function reserved(toolUseId: string | null, key = "s.1/" + AT + "/0", run = "run") {
   const ledger: FilingLedgerRow[] = [];
   // Only the fields the intent logic reads; the rest of the row is the gate's.
-  const reading = reserveAllowance({ ...base(key), toolUseId } as FilingLedgerRow, "run", {
+  const reading = reserveAllowance({ ...base(key), run, toolUseId } as FilingLedgerRow, run, {
     now: NOW,
     append: r => (ledger.push(r), true),
     readLedger: () => ledger,
@@ -259,8 +259,8 @@ describe("#3809 FilingIntentRelease hook", () => {
 const LATER = NOW + ORPHAN_AFTER_MS + 60_000;
 const SOON = NOW + ORPHAN_AFTER_MS - 60_000;
 const budgetAt = (ledger: FilingLedgerRow[], at: number) => repoIntents(ledger, ORIGIN, at).length;
-const settle = (ledger: FilingLedgerRow[], id: string) =>
-  settleCommandIntents({ toolUseId: id }, io(ledger));
+const settle = (ledger: FilingLedgerRow[], id: string, event: "PostToolUse" | "PostToolUseFailure" = "PostToolUse") =>
+  settleCommandIntents({ toolUseId: id, event }, io(ledger));
 
 describe("#3821 an intent no Post event settled lapses after a Bash call's longest run", () => {
   test("a denied call's intent stops counting once the settle hook is proven installed, a settled one keeps counting", () => {
@@ -286,6 +286,41 @@ describe("#3821 an intent no Post event settled lapses after a Bash call's longe
     expect(budgetAt(ledger, LATER)).toBe(2);
   });
 
+  test("a failure's settle row does not prove the success-path hook: with only FilingIntentRelease installed nothing lapses", () => {
+    const denied = reserved("toolu_t", "s.7/" + AT + "/0");
+    const failed = reserved("toolu_u", "s.8/" + AT + "/0");
+    const ledger = [...denied, ...failed];
+    expect(settle(ledger, "toolu_u", "PostToolUseFailure")).toEqual({ outcome: "SETTLED", settled: 1 });
+    expect(budgetAt(ledger, LATER)).toBe(2);
+  });
+
+  test("the proof is the intent's own run's: another checkout's settle row lets nothing of this one lapse", () => {
+    const mine = reserved("toolu_v", "s.9/" + AT + "/0", "run-a");
+    const theirs = reserved("toolu_w", "s.10/" + AT + "/0", "run-b");
+    const ledger = [...mine, ...theirs];
+    settle(ledger, "toolu_w");
+    expect(repoIntents(ledger, ORIGIN, LATER), "run-a never proved the hook, run-b did and its call settled").toEqual([
+      mine[0].key,
+      theirs[0].key,
+    ]);
+    const other = reserved("toolu_x", "s.11/" + AT + "/0", "run-b");
+    ledger.push(...other);
+    expect(repoIntents(ledger, ORIGIN, LATER), "run-b's unsettled intent lapses; run-a's does not").toEqual([mine[0].key, theirs[0].key]);
+  });
+
+  test("a settle row older than the window proves nothing", () => {
+    const denied = reserved("toolu_y", "s.12/" + AT + "/0");
+    const old = reserved("toolu_z", "s.13/" + AT + "/0");
+    const ledger = [...denied, ...old];
+    settle(ledger, "toolu_z");
+    const day = 24 * 60 * 60 * 1000;
+    // Everything is a day old: the intents age out on their own, so use a fresh
+    // intent against an ancient settle row.
+    const ancient = ledger.map(r => (r.settles != null ? { ...r, at: new Date(NOW - day - 1000).toISOString() } : r));
+    const fresh = reserved("toolu_fresh", "s.14/" + AT + "/0");
+    expect(repoIntents([...ancient, ...fresh], ORIGIN, LATER).length, "no settle row in the window, so the unsettled ones still count").toBe(3);
+  });
+
   test("the run's own cap reads the same lapse as the repository's", () => {
     const denied = reserved("toolu_m", "s.5/" + AT + "/0");
     const ran = reserved("toolu_n", "s.6/" + AT + "/0");
@@ -298,11 +333,11 @@ describe("#3821 an intent no Post event settled lapses after a Bash call's longe
     const ledger = reserved("toolu_o");
     const before = ledger.length;
     expect(settle(ledger, "toolu_zzz").outcome).toBe("NO_INTENT");
-    expect(settleCommandIntents({ toolUseId: null }, io(ledger)).outcome).toBe("NO_INTENT");
+    expect(settleCommandIntents({ toolUseId: null, event: "PostToolUse" }, io(ledger)).outcome).toBe("NO_INTENT");
     expect(ledger.length).toBe(before);
     expect(settle(ledger, "toolu_o")).toEqual({ outcome: "SETTLED", settled: 1 });
     expect(settle(ledger, "toolu_o").outcome, "already settled").toBe("NO_INTENT");
-    expect(settleCommandIntents({ toolUseId: "toolu_o" }, { readLedger: () => null, append: () => true }).outcome).toBe("UNMEASURED");
+    expect(settleCommandIntents({ toolUseId: "toolu_o", event: "PostToolUse" }, { readLedger: () => null, append: () => true }).outcome).toBe("UNMEASURED");
   });
 });
 

@@ -32,7 +32,7 @@ async function main() {
   const toolUseId = typeof input.tool_use_id === 'string' ? input.tool_use_id : null;
   try {
     const reading = settleCommandIntents(
-      { toolUseId },
+      { toolUseId, event: 'PostToolUse' },
       { readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) },
     );
     if (reading.outcome === 'NO_INTENT') process.exit(0);

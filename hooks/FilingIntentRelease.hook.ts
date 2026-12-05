@@ -49,7 +49,7 @@ async function main() {
     // #3821: a failure that ran and kept its intent still ran. Settle it, or it
     // would lapse as one that never did.
     if (reading.outcome === 'KEPT_FILED' || reading.outcome === 'KEPT_UNREADABLE') {
-      settleCommandIntents({ toolUseId }, { readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) });
+      settleCommandIntents({ toolUseId, event: 'PostToolUseFailure' }, { readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) });
     }
     recordHookFiring(HOOK, reading.outcome.toLowerCase().replace(/_/g, '-'), {
       sessionId: input.session_id,
