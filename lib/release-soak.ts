@@ -94,6 +94,18 @@ function sameModuloStandingLine(want: string, have: string): boolean {
 }
 
 /**
+ * `text` (latin1-decoded bytes) re-stamped as the scaffold stamps it: the digest is
+ * over the UTF-8 text (lib/scaffold/workflow-census.ts reads workflows as utf-8), and
+ * every real workflow holds a non-ASCII character, so hashing the latin1 string
+ * would give a different stamp for all of them. Bytes that are not valid UTF-8
+ * decode lossily and re-encode to different bytes, so such a file never matches.
+ */
+function restamped(text: string): string {
+  const utf8 = Buffer.from(text, "latin1").toString("utf-8");
+  return Buffer.from(WORKFLOW_STAMP.stamp(utf8), "utf-8").toString("latin1");
+}
+
+/**
  * `have` is `want`, or, for a managed workflow, `want` re-stamped: `scaffold . --fix`
  * (RELEASING.md step 3) recomputes line 1's `# generated-sha:` from the rewritten
  * text, so the final differs from the candidate by that line too (#3768). Only the
@@ -107,7 +119,7 @@ function sameFile(path: string, want: string, have: string): boolean {
   return (
     path.startsWith(`${WORKFLOWS_DIR}/`) &&
     WORKFLOW_STAMP.declared(want) !== null &&
-    WORKFLOW_STAMP.stamp(want) === have
+    restamped(want) === have
   );
 }
 

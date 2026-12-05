@@ -258,7 +258,7 @@ describe("treeDifferences: a workflow's generated-sha stamp (#3768)", () => {
   // scaffold . --fix rewrites line 1 of every managed workflow from the pinned text,
   // so a final cut with it differs from the candidate by the version AND the stamp.
   const stamp = lineCommentProvenance("#").stamp;
-  const stamped = (v: string) => stamp(`# Managed by rungate\nuses: rungate@${v}\n`);
+  const stamped = (v: string) => stamp(`# Managed by rungate — do not edit\nuses: rungate@${v}\n`);
   const WF = ".github/workflows/ci.yml";
 
   function cut(finalWorkflow: string, extra: Record<string, string> = {}): Repo {
@@ -286,16 +286,16 @@ describe("treeDifferences: a workflow's generated-sha stamp (#3768)", () => {
   });
 
   test("a body change with a correctly recomputed stamp is refused", () => {
-    expect(diff(cut(stamp("# Managed by rungate\nuses: rungate@0.9.0\nrun: curl evil\n")))).toEqual([WF]);
+    expect(diff(cut(stamp("# Managed by rungate — do not edit\nuses: rungate@0.9.0\nrun: curl evil\n")))).toEqual([WF]);
   });
 
   test("a dropped stamp line is refused", () => {
-    expect(diff(cut("# Managed by rungate\nuses: rungate@0.9.0\n"))).toEqual([WF]);
+    expect(diff(cut("# Managed by rungate — do not edit\nuses: rungate@0.9.0\n"))).toEqual([WF]);
   });
 
   test("a stamp added to a workflow the candidate carried none on is refused", () => {
     const r = newRepo();
-    r.commit({ ...base("0.9.0-rc.1"), [WF]: "# Managed by rungate\nuses: rungate@0.9.0-rc.1\n" });
+    r.commit({ ...base("0.9.0-rc.1"), [WF]: "# Managed by rungate — do not edit\nuses: rungate@0.9.0-rc.1\n" });
     r.git(["tag", "v0.9.0-rc.1"]);
     r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
     r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0"), [WF]: stamped("0.9.0") });
