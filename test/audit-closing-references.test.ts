@@ -965,6 +965,23 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     }
   });
 
+  test("#3813: unreadablePlanHeader reads every table, not fenced text, and only plan-shaped ones", () => {
+    const good = TABLE;
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
+    const doc = (body: string, heading = "## Decomposition") => `# ADR\n\n${heading}\n\n${body}`;
+    // Refused: a valid table beside an unreadable one, `###`, a numbered heading, CRLF.
+    expect(unreadablePlanHeader(doc(`${good}\n${bad}`)), "valid plus unreadable").toBe("| Criterion | Slice | Files |");
+    expect(unreadablePlanHeader(doc(bad, "### Decomposition")), "###").not.toBeNull();
+    expect(unreadablePlanHeader(doc(bad, "## 5. Decomposition of the work")), "numbered heading").not.toBeNull();
+    expect(unreadablePlanHeader(doc(bad).replace(/\n/g, "\r\n")), "CRLF").not.toBeNull();
+    // Not refused: the parser's own shape, a fenced quote, a table about something else, prose.
+    expect(unreadablePlanHeader(doc(good)), "parser's shape").toBeNull();
+    expect(unreadablePlanHeader(doc("```\n| Criterion | Outcome | Notes |\n|---|---|---|\n```\n")), "fenced").toBeNull();
+    expect(unreadablePlanHeader(doc("| Layer | Files |\n|---|---|\n| a | b |\n")), "unrelated Files table").toBeNull();
+    expect(unreadablePlanHeader(doc(bad, "## Options")), "a Criterion table outside the Decomposition section").toBeNull();
+    expect(unreadablePlanHeader(doc("None, on purpose.")), "prose").toBeNull();
+  });
+
   test("#3813: the real docs/adr/ tree holds no ADR this check would refuse", () => {
     const dir = join(import.meta.dir, "..", "docs", "adr");
     for (const name of readdirSync(dir).filter(n => /^ADR-.*\.md$/.test(n))) {

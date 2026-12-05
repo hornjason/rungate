@@ -1343,41 +1343,48 @@ export function hasPlanTable(text: string): boolean {
 }
 
 /**
- * The header of a table that is shaped like a plan but that
- * {@link hasPlanTable} does not read, or `null` (#3813). A document with such a
- * table skips both merge-audit plan checks and is placed as "no plan", which
- * is how hornjason/fleetglass#2 and #4 merged an ADR whose rows were never
- * placed. A plan-shaped table is one, inside the `Decomposition` section,
- * whose header opens with `Criterion` or has a `Files` column, or one
- * anywhere that {@link hasDecompositionTable} reads. A Decomposition section
- * of prose, or one with a table about something else, is not a plan.
- * Null whenever {@link hasPlanTable} is true: the parser reads that one.
+ * The header of a table that is shaped like a plan but that the parser does
+ * not read, or `null` (#3813). A document with such a table skips both
+ * merge-audit plan checks and is placed as "no plan", which is how
+ * hornjason/fleetglass#2 and #4 merged an ADR whose rows were never placed.
+ * A plan-shaped table is one {@link hasDecompositionTable} reads without the
+ * parser's `Files` column, or one inside a section whose heading names
+ * `Decomposition` whose header opens with `Criterion`. A section of prose, or
+ * a table about something else (`| Layer | Files |`), is not a plan. A fenced
+ * code block is quoted text, never a table. Every table is read, so a valid
+ * one beside an unreadable one does not hide it.
  */
 export function unreadablePlanHeader(text: string): string | null {
-  if (hasPlanTable(text)) return null;
-  const lines = text.split("\n");
-  const cells = (l: string) =>
+  const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
+  const first = (l: string) =>
     l
       .trim()
-      .replace(/^\||\|$/g, "")
-      .split("|")
-      .map(c => c.trim().toLowerCase());
+      .replace(/^\|/, "")
+      .split("|")[0]!
+      .trim()
+      .toLowerCase();
   const isSeparator = (l: string | undefined) => l !== undefined && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(l);
-  let section: number | null = null; // the heading level of the Decomposition section we are inside
+  let fence: string | null = null; // the opening marker of the fenced block we are inside
+  let section: number | null = null; // the level of the Decomposition heading we are inside
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (mark !== undefined) {
+      if (fence === null) fence = mark;
+      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = null;
+      continue;
+    }
+    if (fence !== null) continue;
     const heading = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
     if (heading) {
       const level = heading[1]!.length;
-      if (/^decomposition\b/i.test(heading[2]!)) section = level;
+      if (/decomposition/i.test(heading[2]!)) section = level;
       else if (section !== null && level <= section) section = null;
       continue;
     }
-    if (!/^ {0,3}\|/.test(line) || !isSeparator(lines[i + 1])) continue;
+    if (!/^ {0,3}\|/.test(line) || !isSeparator(lines[i + 1]) || HEADER.test(line)) continue;
     if (hasDecompositionTable(line)) return line.trim();
-    if (section === null) continue;
-    const head = cells(line);
-    if (head[0] === "criterion" || head.includes("files")) return line.trim();
+    if (section !== null && /^criteri(on|a)$/.test(first(line))) return line.trim();
   }
   return null;
 }
