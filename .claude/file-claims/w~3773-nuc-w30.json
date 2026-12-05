@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3773-nuc-w30",
+      "paths": [
+        "test/review-negative-control.test.ts",
+        "evals/ai-review-control/run.ts"
+      ],
+      "issue": 3773
+    }
+  ]
+}

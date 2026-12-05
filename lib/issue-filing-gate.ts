@@ -3642,7 +3642,8 @@ export async function cachedIssueComments(
     kept !== null &&
     kept.count === count &&
     Array.isArray(kept.comments) &&
-    kept.comments.length === count
+    kept.comments.length === count &&
+    kept.comments.every(c => typeof c === "object" && c !== null)
   ) {
     return kept.comments as FileComment[];
   }

@@ -8841,6 +8841,18 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
     expect(reads, "a short list was served as complete").toBe(2);
   });
 
+  test("a kept list holding a non-object element is read afresh, never served", async () => {
+    const root = slugTree("comment-null", {});
+    let reads = 0;
+    const odd = async () => {
+      reads += 1;
+      return [null] as never; // right length for the count, wrong shape for a comment
+    };
+    await cachedIssueComments(root, null, 1500, 1, T0, odd, dir);
+    await cachedIssueComments(root, null, 1500, 1, T0 + 1_000, odd, dir);
+    expect(reads, "a list with a null element was served from the cache").toBe(2);
+  });
+
   test("a failed comment read throws and keeps nothing", async () => {
     const root = slugTree("comment-fail", {});
     let reads = 0;
