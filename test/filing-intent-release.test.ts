@@ -35,6 +35,7 @@ const FAIL_OUT = "Exit code 1\nopen /x/body.md: no such file or directory";
 
 const base = (key: string) => ({
   at: AT,
+  run: "run",
   key,
   id: "new",
   title: "t",
@@ -223,14 +224,17 @@ describe("#3809 FilingIntentRelease hook", () => {
     expect(budget(out)).toBe(0);
   });
 
-  test("the same input as a PostToolUse, a URL in the error, or another id writes nothing", () => {
+  test("the same input as a PostToolUse, a URL in the error, or another id releases nothing", () => {
     seed("toolu_i");
     const tool_input = { command: CMD };
     run({ hook_event_name: "PostToolUse", tool_use_id: "toolu_i", tool_input, error: FAIL_OUT });
     run({ hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_i", tool_input, error: URL_OUT + FAIL_OUT });
     run({ hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_zzz", tool_input, error: FAIL_OUT });
     run({ hook_event_name: "PostToolUseFailure", tool_input, error: FAIL_OUT });
-    expect(rows().length, "still only the intent").toBe(1);
+    // The URL-in-error call ran and kept its intent, so it is settled (#3821); nothing else is written.
+    expect(rows().filter(r => r.releases != null).length, "no release").toBe(0);
+    expect(rows().map(r => (r.settles ? "settle" : "intent"))).toEqual(["intent", "settle"]);
+    expect(budget(rows())).toBe(1);
   });
 
   test("an interrupted call, and a command that is not one plain create, keep the intent", () => {
@@ -239,9 +243,11 @@ describe("#3809 FilingIntentRelease hook", () => {
     run({ ...failure, tool_input: { command: CMD }, is_interrupt: true });
     run({ ...failure, tool_input: { command: `${CMD} >/dev/null; false` } });
     run({ ...failure });
-    expect(rows().length, "an interrupt, a compound command and a missing command all fail closed").toBe(1);
+    expect(rows().filter(r => r.releases != null).length, "an interrupt, a compound command and a missing command all fail closed").toBe(0);
+    expect(budget(rows())).toBe(1);
     run({ ...failure, tool_input: { command: CMD } });
-    expect(rows().length, "control: the plain failing create does release").toBe(2);
+    expect(rows().filter(r => r.releases != null).length, "control: the plain failing create does release").toBe(1);
+    expect(budget(rows())).toBe(0);
   });
 });
 

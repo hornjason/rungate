@@ -20,7 +20,7 @@
  */
 
 import { parseHookInput } from './lib/utils';
-import { readLedgerRows, recordAdjudication, releaseCommandIntents } from '../lib/issue-filing-gate';
+import { readLedgerRows, recordAdjudication, releaseCommandIntents, settleCommandIntents } from '../lib/issue-filing-gate';
 import { errorFacts, recordHookFiring } from '../lib/hook-evidence';
 
 const HOOK = 'FilingIntentRelease';
@@ -46,6 +46,11 @@ async function main() {
       { readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) },
     );
     if (reading.outcome === 'NO_INTENT') process.exit(0);
+    // #3821: a failure that ran and kept its intent still ran. Settle it, or it
+    // would lapse as one that never did.
+    if (reading.outcome === 'KEPT_FILED' || reading.outcome === 'KEPT_UNREADABLE') {
+      settleCommandIntents({ toolUseId }, { readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) });
+    }
     recordHookFiring(HOOK, reading.outcome.toLowerCase().replace(/_/g, '-'), {
       sessionId: input.session_id,
       toolUseId,

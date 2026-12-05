@@ -1417,8 +1417,31 @@ export function namesARepository(url: string | null): boolean {
  */
 export const INTENT_KEY_SUFFIX = "#intent";
 
+/**
+ * How long an intent that names a `tool_use_id` may go with no Post event
+ * before it counts as one that never ran (#3821).
+ *
+ * A `gh issue create` a sibling PreToolUse hook denied (TopLevelCdGuard, say)
+ * never runs and fires neither PostToolUse nor PostToolUseFailure, so its
+ * intent held a repository slot for the whole 24 h window. PreToolUse hooks run
+ * in parallel, so the reservation cannot wait for their verdicts. What can be
+ * told is that a call which RAN is settled by one of the two Post events
+ * (`settleCommandIntents`), and Bash stops a call at 10 minutes at the longest
+ * (its 600 000 ms timeout). Eleven minutes with no settle is a call that never ran.
+ *
+ * **It fails closed in three ways.** Nothing lapses until a settle row inside
+ * the window proves a settle hook is installed on this ledger — a consumer with
+ * only VerifyPhaseLock keeps the 24 h behaviour. An intent naming no
+ * `tool_use_id` can only age out with the day. And the Post hooks settle a
+ * call whatever it printed: an unreadable failure keeps its count.
+ */
+export const ORPHAN_AFTER_MS = 11 * 60 * 1000;
+
 /** The suffix on the row that gives an intent back. See `releaseAllowance`. */
 export const RELEASE_KEY_SUFFIX = "#released";
+
+/** The suffix on the row that settles an intent. See `settleCommandIntents`. */
+export const SETTLE_KEY_SUFFIX = "#settled";
 
 /**
  * Every intent this run has registered inside the window, in ledger order.
@@ -1521,6 +1544,16 @@ function liveIntents(
   // a cancelled reservation from a later one wearing the same name, and
   // this file is append-only, so order is the thing it always has.
   const live: (string | null)[] = [];
+  // #3821: which calls a Post event settled, and whether the settle hook is
+  // proven installed (a settle row inside the window). See ORPHAN_AFTER_MS.
+  const settled = new Set<string>();
+  let settleProven = false;
+  for (const row of rows) {
+    if (row.settles == null) continue;
+    const written = Date.parse(row.at);
+    if (Number.isFinite(written) && now - written <= window) settleProven = true;
+    if (typeof row.toolUseId === "string") settled.add(row.toolUseId);
+  }
   for (const row of rows) {
     const gave = row.releases ?? null;
     if (gave !== null) {
@@ -1532,6 +1565,15 @@ function liveIntents(
     if (!inScope(row)) continue;
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && now - at > window) continue;
+    if (
+      settleProven &&
+      typeof row.toolUseId === "string" &&
+      !settled.has(row.toolUseId) &&
+      Number.isFinite(at) &&
+      now - at > ORPHAN_AFTER_MS
+    ) {
+      continue;
+    }
     live.push(row.key);
   }
   return live;
@@ -1873,6 +1915,64 @@ export function isPlainCommand(command: string | null | undefined): boolean {
 }
 
 /**
+ * The intents a `tool_use_id` reserved that nothing has released yet.
+ *
+ * File order again (see `liveIntents`): a release cancels only an intent that
+ * precedes it, so a second call reusing a key is not freed by the first's.
+ */
+function liveIntentsOfCall(rows: readonly FilingLedgerRow[], toolUseId: string): ReservedIntent[] {
+  const live: ReservedIntent[] = [];
+  for (const row of rows) {
+    if (row.releases != null) {
+      const at = live.map(i => i.key).lastIndexOf(row.releases);
+      if (at !== -1) live.splice(at, 1);
+      continue;
+    }
+    if (row.intent === true && row.toolUseId === toolUseId && typeof row.key === "string") {
+      live.push(row as ReservedIntent);
+    }
+  }
+  return live;
+}
+
+export type CommandSettleReading =
+  | { outcome: "SETTLED"; settled: number }
+  /** No live, unsettled intent carries this id: nothing written. */
+  | { outcome: "NO_INTENT" }
+  | { outcome: "UNMEASURED" };
+
+/**
+ * Record that a Bash call ran, whatever it printed (#3821): the Post event
+ * fired, so its intents are real reservations and stop being candidates for
+ * `ORPHAN_AFTER_MS`. Never releases; `releaseCommandIntents` decides that.
+ */
+export function settleCommandIntents(
+  call: { toolUseId: string | null | undefined },
+  io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
+): CommandSettleReading {
+  if (!call.toolUseId) return { outcome: "NO_INTENT" };
+  const rows = io.readLedger();
+  if (rows === null) return { outcome: "UNMEASURED" };
+  const already = new Set(rows.filter(r => r.settles != null).map(r => r.settles));
+  const todo = liveIntentsOfCall(rows, call.toolUseId).filter(i => !already.has(i.key));
+  if (todo.length === 0) return { outcome: "NO_INTENT" };
+  let settled = 0;
+  for (const intent of todo) {
+    const wrote = io.append({
+      ...intent,
+      key: `${intent.key}${SETTLE_KEY_SUFFIX}`,
+      intent: false,
+      settles: intent.key,
+      emitted: false,
+      disposition: "DROP",
+      withheldBy: COMMAND_BLOCKED,
+    });
+    if (wrote) settled++;
+  }
+  return settled === todo.length ? { outcome: "SETTLED", settled } : { outcome: "UNMEASURED" };
+}
+
+/**
  * Give back the intents a Bash command reserved when it ended without filing (#3809).
  *
  * `hooks/VerifyPhaseLock.hook.ts` releases only when its own stage refuses, so
@@ -1902,19 +2002,7 @@ export function releaseCommandIntents(
   if (!call.toolUseId) return { outcome: "NO_INTENT" };
   const rows = io.readLedger();
   if (rows === null) return { outcome: "UNMEASURED" };
-  // File order again (see `liveIntents`): a release cancels only an intent
-  // that precedes it, so a second call reusing a key is not freed by the first's.
-  const live: ReservedIntent[] = [];
-  for (const row of rows) {
-    if (row.releases != null) {
-      const at = live.map(i => i.key).lastIndexOf(row.releases);
-      if (at !== -1) live.splice(at, 1);
-      continue;
-    }
-    if (row.intent === true && row.toolUseId === call.toolUseId && typeof row.key === "string") {
-      live.push(row as ReservedIntent);
-    }
-  }
+  const live = liveIntentsOfCall(rows, call.toolUseId);
   if (live.length === 0) return { outcome: "NO_INTENT" };
   if (typeof call.output === "string" && FILED_ISSUE_URL.test(call.output)) return { outcome: "KEPT_FILED" };
   // A failure is the COMMAND's, not necessarily the create's: in
@@ -2727,6 +2815,12 @@ export interface FilingLedgerRow {
    * Conservative in the direction a cap must be conservative in.
    */
   releases?: string | null;
+  /**
+   * The `key` of an intent whose Bash call a Post event confirmed ran (#3821).
+   * A settle row keeps the intent's count for the whole window; an intent with
+   * a `toolUseId` that never gets one lapses after `ORPHAN_AFTER_MS`.
+   */
+  settles?: string | null;
   /**
    * The `tool_use_id` of the Bash call this intent reserved for (#3809).
    *
