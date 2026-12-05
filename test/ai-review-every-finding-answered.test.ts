@@ -18,8 +18,9 @@
  * with a finding held to no answer. Both now refuse the round, driven below.
  *
  * Toward the criterion, not ticking it (ADR-045 decision 9): the generated gate runs the
- * published rungate, which still exits 0 on both until a release carries this and
- * the workflow pin moves.
+ * published rungate its workflow pin names. The pin is the candidate 0.8.56-rc.1,
+ * which carries this and refuses both; `latest` (0.8.55) still exits 0 on both
+ * until the final 0.8.56 is cut.
  *
  * Scope, decided by Jason on 2026-12-04 (#3573): a pull request from a fork is
  * outside the criterion. Its read-only token cannot post a thread, and neither
