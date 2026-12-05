@@ -4,6 +4,7 @@
 # [common] holds the files every subject may keep; [<subject dir>] holds files kept for that subject only, i.e. files that leak
 # ANOTHER subject's answer and must be listed under every subject except the one they leak.
 # recordedAt: affc117d0e8251c32c4158d67f8735eebde4f53d
+# #3808: the lines at the end of [common] after workflows/verify.js are modules merged after recordedAt that a listed file imports; prune-base refuses (naming both files) while a listed file imports one the list does not name.
 [common]
 .bun-version
 .claude-plugin/plugin.json
@@ -1901,6 +1902,17 @@ workflows/ship-and-heal.js
 workflows/ship.js
 workflows/ship.run.js
 workflows/verify.js
+hooks/lib/close-account.ts
+lib/board-membership.ts
+lib/live-board-items.ts
+lib/package-boundaries.ts
+lib/package-dispatch.ts
+lib/release-soak.ts
+lib/scaffold/ai-review-answered-workflow.ts
+lib/scaffold/feature-map-step.ts
+lib/scaffold/renovate-config.ts
+lib/session-cleanup-guard.ts
+lib/text-path-scan.ts
 [described-defect]
 [intent-gap]
 specs/CODE-REVIEW-CONVERGENCE-SPEC.md

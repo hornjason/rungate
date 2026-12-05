@@ -54,7 +54,7 @@ import {
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
-import { ANSWER_KEY_PATHS, BASE_KEEPS_PATH, answerNames, defectLines, isAnswerKeyPath, loadBaseKeeps, measurementBaseViolations, parseBaseKeeps, readBaseTree, readImportingFiles, staleDocBase, unlistedPaths, unmarkedPlants } from "../evals/ai-review-control/run";
+import { ANSWER_KEY_PATHS, BASE_KEEPS_PATH, answerNames, defectLines, isAnswerKeyPath, keptImportsOfDropped, loadBaseKeeps, measurementBaseViolations, parseBaseKeeps, readBaseTree, readImportingFiles, staleDocBase, unlistedPaths, unmarkedPlants } from "../evals/ai-review-control/run";
 import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
 import {
   BEHAVIOUR_TABLES,
@@ -3368,6 +3368,70 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("#3808: a kept file's import of a file the list drops is named, so a base that would not load is refused before the prune", () => {
+    const files: Record<string, string> = {
+      "lib/kept.ts": 'import { a } from "./gained";\nimport { b } from "./sub/index";\nexport const k = a + b;\n',
+      "lib/gained.ts": 'import { c } from "../scripts/deeper.js";\nexport const a = c;\n',
+      "lib/sub/index.ts": "export const b = 1;\n",
+      "scripts/deeper.ts": "export const c = 1;\n",
+      "lib/dropped-importer.ts": 'import "./kept";\n',
+    };
+    const tracked = Object.keys(files);
+    const read = (p: string) => files[p] ?? null;
+    // Importer kept, imported file dropped: named, with both paths and the specifier.
+    const refused = keptImportsOfDropped(tracked, ["lib/gained.ts", "lib/dropped-importer.ts"], read);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain("lib/kept.ts");
+    expect(refused[0]).toContain("./gained");
+    expect(refused[0]).toContain("lib/gained.ts");
+    // A dropped file importing a dropped file is not a problem: neither is in the base.
+    expect(refused.join("\n")).not.toContain("dropped-importer");
+    // The `.js` spelling of a `.ts` file and a directory's index resolve.
+    const viaJs = keptImportsOfDropped(tracked, ["scripts/deeper.ts", "lib/sub/index.ts"], read);
+    expect(viaJs.join("\n")).toContain("scripts/deeper.ts");
+    expect(viaJs.join("\n")).toContain("lib/sub/index.ts");
+    // Everything the kept files import is kept: nothing to name.
+    expect(keptImportsOfDropped(tracked, ["lib/dropped-importer.ts"], read)).toEqual([]);
+    // An import of a file the checkout never tracked is not this check's to name.
+    expect(keptImportsOfDropped(["lib/x.ts"], [], p => (p === "lib/x.ts" ? 'import "./missing";\n' : null))).toEqual([]);
+  });
+
+  test("#3808: `run.ts prune-base` refuses a kept file importing a module main gained after the list, names both, and removes nothing", () => {
+    const keeps = loadBaseKeeps(BASE_KEEPS_PATH, SG);
+    const listed = "lib/ai-review-rounds.ts";
+    expect(keeps, "the fixture's kept file must be on the list").toContain(listed);
+    const gained = "lib/gained-after-the-list-was-recorded.ts";
+    expect(keeps, "the fixture's gained module must be off the list").not.toContain(gained);
+    const dir = leakRepo({
+      [listed]: 'import { g } from "./gained-after-the-list-was-recorded";\nexport const x = g;\n',
+      [gained]: "export const g = 1;\n",
+    });
+    try {
+      const before = Bun.spawnSync(["git", "ls-files"], { cwd: dir, stdout: "pipe" }).stdout.toString();
+      const r = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "prune-base", SG.id, "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+      expect(r.exitCode, r.stdout.toString()).toBe(1);
+      const err = r.stderr.toString();
+      expect(err).toContain(listed);
+      expect(err).toContain(gained);
+      expect(err).toContain("base-keeps.txt");
+      expect(Bun.spawnSync(["git", "ls-files"], { cwd: dir, stdout: "pipe" }).stdout.toString()).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3808: every relative import of a file the list keeps resolves to a file the list keeps, on the recorded list itself", () => {
+    // Over the repo's own tracked files: the list as recorded must load. This is what the pre-push hook reads, run before anything is pushed.
+    const tracked = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: REPO_ROOT, stdout: "pipe" }).stdout.toString().split("\0").filter(Boolean);
+    for (const s of SUBJECTS) {
+      const drop = unlistedPaths(tracked, loadBaseKeeps(BASE_KEEPS_PATH, s));
+      const orphaned = keptImportsOfDropped(tracked, drop, p => (existsSync(join(REPO_ROOT, p)) ? readFileSync(join(REPO_ROOT, p), "utf-8") : null))
+        // The subject's own reviewPath is staged over, and an answer key is deleted by the route: those are not the list's to carry.
+        .filter(line => !line.includes("evals/ai-review-control/") && !line.includes(s.file));
+      expect(orphaned, `${s.id}: ${orphaned.join("\n")}`).toEqual([]);
+    }
+  }, 120_000);
 
   test("#3472: `run.ts prune-base` refuses with no --repo and refuses the checkout it runs from, and removes nothing", () => {
     const run = (...args: string[]) => Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "prune-base", SG.id, ...args], { stdout: "pipe", stderr: "pipe" });
