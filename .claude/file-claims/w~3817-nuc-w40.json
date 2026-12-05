@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3817-nuc-w40",
+      "paths": [
+        "lib/github.ts",
+        "scripts/hand-edits.ts",
+        "test/github-token-fallback.test.ts"
+      ],
+      "issue": 3817
+    }
+  ]
+}
