@@ -746,7 +746,11 @@ const UNCLAIMED_RATCHET = 149;
 // test/distribution-contents-refusal.test.ts names it (2026-12-05).
 // 258: SC-73 (#3816), claimed by the describe in test/scaffold-fresh-repo.test.ts;
 // no registered pattern expresses it (2026-12-05).
-const CLAIMED_UNBINDABLE = 258;
+// 259: CRC-B8 (#3768) ticked by `sync-sc-status --only CRC-B8` — a reading of the two
+// workflows' published pins against the first release that refuses a finding held in no
+// thread; no registered pattern expresses it; the describe in
+// test/ai-review-every-finding-answered.test.ts names it (2026-12-05).
+const CLAIMED_UNBINDABLE = 259;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
