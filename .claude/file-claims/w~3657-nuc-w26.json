@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3657-nuc-w26",
+      "paths": [
+        "test/spec-write-chokepoint.test.ts",
+        "lib/spec-write-sweep.ts"
+      ],
+      "issue": 3657
+    }
+  ]
+}

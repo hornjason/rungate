@@ -3,7 +3,7 @@
  * copy wins.
  *
  * Covers SC-1 and SC-2 of #713. SC-3 is answered below and needs no new
- * check; SC-4 is NOT met and says so.
+ * check; SC-4 and SC-5 were met on 2026-12-02 (machine state, below).
  *
  * ## Where this stops, because most of #713 already has a check
  *
@@ -28,36 +28,31 @@
  * #713 says `AgentBriefGuard` is "dead in both trees… wired nowhere". It is
  * registered, at PROJECT scope, in `<repo>/.claude/settings.json` as
  * `bun ${CLAUDE_PROJECT_DIR}/hooks/AgentBriefGuard.hook.ts` — the rungate
- * copy. The measurement read `~/.claude/settings.json` alone, where it is
- * genuinely absent, and took zero hits as absence. That is #646's trap: a
+ * copy (that was the state when #713 was written; #1585 and SC-518 since
+ * moved it to USER scope, see the SC-3 / #1585 case near the end of this
+ * file). The measurement read `~/.claude/settings.json` alone, where it was
+ * then absent, and took zero hits as absence. That is #646's trap: a
  * negative result over a store you did not write, erring toward believing
  * nothing happened, with the control — *is it wired ANYWHERE?* — never run.
  *
- * It needs no new check. `.claude/rungate/hooks.json` declares it
- * `enabled: true, scope: "project"`, so #479's live reconciliation already
- * reports `unregistered` the moment `.claude/settings.json` stops naming it.
- * The case below asserts the premise is false rather than leaving a wrong
- * sentence in a closed issue, and reads the registration through the same
- * binding the rest of this file uses.
+ * It needs no new check. `.claude/rungate/hooks.json` now declares it
+ * `enabled: true, scope: "user"`, and #479's reconciler reports `dual-scope`
+ * if a project registration comes back. The case near the end of the file
+ * asserts the repo does NOT register it, and reads the registration through
+ * the same binding the rest of this file uses.
  *
- * ## SC-4 and SC-5 are NOT met, and this file does not pretend otherwise
+ * ## SC-4 and SC-5: met on 2026-12-02, as machine state
  *
- * Measured 2026-10-20 with `ls -lO ~/.pai/hooks/`: all eight superseded
- * `.pai` copies carry the `uchg` immutable flag. Removing them needs
- * `chflags nouchg` run deliberately by Jason, and an agent must not silently
- * clear an integrity flag. **SC-4: not met, blocked on Jason.**
+ * On 2026-10-20 (`ls -lO ~/.pai/hooks/`) all eight superseded `.pai` copies
+ * carried the `uchg` immutable flag, and the two stale `.tmp` files
+ * (`AutoVerifyGate.hook.ts.tmp`, `MergeGuard.hook.ts.tmp`) were refused by a
+ * `PreToolUse` guard on any Bash write to a hook-file path. Both were cleared:
+ * the eight copies and both `.tmp` files have been in
+ * `~/.pai/hooks-retired-2026-12-02` since 2026-12-02 19:24Z (recorded on the
+ * issue). CI cannot see `~/.pai`, so this is reported, not asserted, here.
  *
- * **SC-5 is also blocked, by something the issue did not know about.** The
- * two stale `.tmp` files (`AutoVerifyGate.hook.ts.tmp`,
- * `MergeGuard.hook.ts.tmp`, both 2026-09-17 11:51) carry NO `uchg` flag — so
- * by the issue's reasoning they should have been deletable. They are not: a
- * `PreToolUse` guard refuses any Bash write to a hook-file path, `.tmp`
- * included, and it refuses a `cp` backup of them as well. That is a second,
- * independent blocker, and routing around an integrity guard is not a repair.
- * **SC-5: not met, blocked — needs Jason, same gesture as SC-4.**
- *
- * The ratchet below is what holds the line until both happen. It is the "say
- * what the number means" form from
+ * `DUPLICATE_RATCHET` below holds the line for the seven that remain. It is
+ * the "say what the number means" form from
  * `.claude/rules/checks-must-be-able-to-fail.md`, not a waiver.
  *
  * ## Where SC-1 is taken literally and where it is not
@@ -170,31 +165,30 @@ import {
 const ROOT = join(import.meta.dir, "..");
 
 /**
- * The eight names that exist as files in BOTH trees, measured 2026-10-20 with
+ * The seven names that exist as files in BOTH trees, measured 2026-12-04 with
  * the command that produced them.
  *
  *   ls ~/.pai/hooks/*.hook.ts ~/Projects/rungate/hooks/*.hook.ts
  *
- * **What the number means.** Every one of the eight `.pai` copies carries the
- * `uchg` immutable flag, so none can be removed without `chflags nouchg` run
- * by Jason (#713 SC-4, not met). This is a known-violations ratchet and it
- * refuses in BOTH directions: a ninth duplicate fails, and clearing one
- * without lowering this number in the same commit fails too. The second
- * direction is the one that matters — it is what the issue's own cheapest
- * wrong fix runs into.
+ * **What the number means.** Seven `.pai` copies are still live (the hooks
+ * #713's migration brought into `hooks/`, below). The original eight were
+ * retired on 2026-12-02. This is a known-violations ratchet and it refuses in
+ * BOTH directions: an eighth duplicate fails, and clearing one without
+ * lowering this list in the same commit fails too. The second direction is
+ * the one that matters — it is what the issue's own cheapest wrong fix runs
+ * into.
  */
 const DUPLICATE_RATCHET = [
-  "AgentBriefGuard",
-  "AgentVerdictCapture",
-  "AutoVerifyGate",
-  "GateEnforcement",
-  "IssueCloseGuard",
-  "MergeGuard",
-  "StaleTTLCleanup",
-  "VerifyPhaseLock",
-  // #713's migration of the PRODUCT-classified hooks adds seven names to this
-  // list ON PURPOSE, and the count going from 8 to 15 is the honest reading of
-  // what that migration does rather than a regression it hides.
+  // The original eight (AgentBriefGuard, AgentVerdictCapture, AutoVerifyGate,
+  // GateEnforcement, IssueCloseGuard, MergeGuard, StaleTTLCleanup,
+  // VerifyPhaseLock) left this list when their `.pai` copies were moved to
+  // `~/.pai/hooks-retired-2026-12-02`, together with the two `.tmp` files
+  // (#713 SC-4 and SC-5: machine state, done 2026-12-02 19:24Z, recorded on the
+  // issue). The ratchet refused in both directions until this edit, as designed.
+  //
+  // #713's migration of the PRODUCT-classified hooks added the seven names
+  // below ON PURPOSE (the count went 8 to 15 then, and is 7 now): the honest
+  // reading of what that migration does, rather than a regression it hides.
   //
   // A duplicate here means "this name exists in both trees". Before the
   // migration these seven existed ONLY in `~/.pai/hooks`, so the repo could
@@ -204,8 +198,8 @@ const DUPLICATE_RATCHET = [
   // absence it replaces.
   //
   // Clearing them is the OTHER half of #713 and is deliberately not done here:
-  // the `.pai` copies carry `uchg` and are refused by a live PreToolUse guard
-  // (SC-4, still not met), and re-pointing the registrations is a write to
+  // the `.pai` copies are refused by a live PreToolUse guard, and
+  // re-pointing the registrations is a write to
   // `~/.claude/settings.json`, a file this repo does not own. This entry is
   // not a waiver of that work — the ratchet refuses in BOTH directions, so
   // deleting a `.pai` copy without lowering this list in the same commit
@@ -221,30 +215,22 @@ const DUPLICATE_RATCHET = [
 
 /**
  * The path VARIABLES through which a registration on this machine resolves to
- * a directory outside this checkout, measured 2026-10-21 with
+ * a directory outside this checkout. Now only `PAI_HOOKS_DIR` (banked below).
  *
- *   /usr/bin/python3 -I -c "import json,os;print(json.load(open(os.path.expanduser('~/.claude/settings.json')))['env']['RUNGATE_HOOKS_DIR'])"
- *
- * **What the entry means.** `~/.claude/settings.json` defines
- * `RUNGATE_HOOKS_DIR` as a checkout that is not this one, and both that file
- * and this repo's own `.claude/rungate/hooks.json` register through it. So
- * the hooks that run are a different tree's bytes, and PR #999's
- * shell-injection fix to `hooks/ProjectStateSync.hook.ts` has not reached
- * them — the registered copy still carries the `execSync` template literal.
- *
- * Repointing the variable at this checkout is Jason's, one line in a file the
- * repo does not own, and it is NOT what this entry waives: the ratchet
- * refuses in BOTH directions, so a second misdirected spelling fails and
- * clearing this one without deleting the entry in the same commit fails too.
+ * `RUNGATE_HOOKS_DIR` left this list on 2026-12-04 (#713). Measured by parsing
+ * `~/.claude/settings.json`, it names this repo's primary checkout, and the
+ * ratchet read "no longer resolves outside this repository" when run from
+ * that checkout. Run from a WORKTREE (any `.claude/worktrees/<name>`) the same
+ * variable still names a different directory than `ROOT`, so the live reading
+ * is checkout-dependent on this machine and red from every worktree; the
+ * primary checkout is the one it describes. CI has no user settings and reads
+ * UNMEASURED either way. The ratchet still refuses in BOTH directions.
  *
  * Keyed on the variable and not on the resolved directory, which is a machine
  * path, nor on the hook names, of which there are thirty behind this one
  * fact.
- */
-const FOREIGN_SPELLING_RATCHET: string[] = ["RUNGATE_HOOKS_DIR", "PAI_HOOKS_DIR"];
-
-/**
- * `PAI_HOOKS_DIR` banked by #713's migration, measured 2026-10-21 by parsing
+ *
+ * `PAI_HOOKS_DIR`, the one entry, banked by #713's migration, measured 2026-10-21 by parsing
  * `~/.claude/settings.json` rather than grepping it.
  *
  * **What it costs, stated plainly.** The seven hooks #713 migrated are
@@ -264,11 +250,12 @@ const FOREIGN_SPELLING_RATCHET: string[] = ["RUNGATE_HOOKS_DIR", "PAI_HOOKS_DIR"
  * do-not-touch while `~/.pai/hooks` holds `uchg` flags and orphaned staged
  * work (`cd24a91e`, tag `orphaned-staged-20261021`).
  *
- * Keyed on the VARIABLE, like the entry above it, because the resolved
- * directory is a machine path and there are nine hook names behind this one
- * fact. The ratchet refuses in both directions, so re-pointing the variable
- * without deleting this entry in the same commit fails.
+ * Keyed on the VARIABLE, because the resolved directory is a machine path
+ * and there are seven hook names behind this one fact. The ratchet refuses in
+ * both directions, so re-pointing the variable without deleting this entry in
+ * the same commit fails.
  */
+const FOREIGN_SPELLING_RATCHET: string[] = ["PAI_HOOKS_DIR"];
 
 const PAI_HOOKS = homePath(".pai", "hooks");
 const RUNGATE_HOOKS = join(ROOT, "hooks");
@@ -788,12 +775,10 @@ describe("#713 SC-3 / #1585: AgentBriefGuard is user-scoped, so the repo must no
  *   every hook added. Thirty registrations behind one misdirected variable
  *   are ONE fact, so the ratchet keys on the VARIABLE.
  *
- * ## SC-4 and SC-5 are still not met, and this does not pretend otherwise
+ * ## SC-4 and SC-5
  *
- * Unchanged from #778: the eight `.pai` copies carry `uchg`, and the two
- * `.tmp` files are refused by a live PreToolUse guard — which refused one of
- * this session's own writes, so it is working. Both need Jason's hands.
- * Nothing below touches either.
+ * Met on 2026-12-02 as machine state (see the header). Nothing below touches
+ * either.
  *
  * ## The cheapest wrong fix, named before the repair
  *
