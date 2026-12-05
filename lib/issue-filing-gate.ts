@@ -3613,7 +3613,9 @@ export async function openIssueComments(
  * edited in place, or one deleted as another is added. Those can hide a
  * marker for at most the window, and what the marker feeds is the advisory
  * overlap note (`overlapNote`), never a duplicate refusal, which is read from
- * the corpus and stays fresh. An absent count (`null`) means "maybe", as everywhere in
+ * the corpus and stays fresh. The kept file is local and unauthenticated: a
+ * writer of `~/.rungate/filing-read-cache` can plant a list, with the same
+ * advisory-only reach. An absent count (`null`) means "maybe", as everywhere in
  * this gate, and is read through uncached. A failed read throws and keeps
  * nothing, so the caller's "this issue went unread" note still fires.
  */
