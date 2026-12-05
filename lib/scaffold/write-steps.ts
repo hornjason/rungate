@@ -320,13 +320,13 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
     pkg = JSON.parse(raw);
     if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("not a JSON object");
   } catch (e) {
-    actions.push(`OWED: package.json scripts.test — package.json could not be read (${(e as Error).message}), so nothing was written; add "scripts": { "test": "bun test" }`);
+    actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add "scripts": { "test": "bun test" }`);
     return;
   }
   // `!== undefined`, as PKG-2 reads it: an empty `"test": ""` is the consumer's, not ours to replace.
   if (pkg.scripts?.test !== undefined) return;
   if (pkg.scripts !== undefined && (pkg.scripts === null || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts))) {
-    actions.push("OWED: package.json scripts.test — \"scripts\" is not an object, so nothing was written; add a \"test\" script");
+    actions.push("UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so nothing was written; add a \"test\" script");
     return;
   }
   pkg.scripts = { ...(pkg.scripts ?? {}), test: "bun test" };

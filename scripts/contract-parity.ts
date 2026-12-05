@@ -1140,6 +1140,7 @@ export const KNOWN_UNDECLARED_WRITES: Record<string, string> = {
     "project's behalf by design, and it reverts its own write when the edit did not hold",
   "lib/scaffold/steps.ts → CLAUDE.md": "scaffold seeds CLAUDE.md",
   "lib/scaffold/steps.ts → package.json": "scaffold adds scripts",
+  "lib/scaffold/write-steps.ts → package.json": "scaffold adds scripts.test where the rungate pin made addPaiHarnessDevDep skip it (#3816)",
   "scripts/sync-spec-tests.ts → test/spec-compliance-auto.test.ts": "generated test file, regenerated on demand",
   "scripts/generate-spec-template-patterns.ts → specs/SPEC-TEMPLATE.md": "generated spec template",
   "scripts/build-workflow-launch.ts → workflows":
