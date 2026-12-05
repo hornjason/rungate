@@ -186,12 +186,12 @@ export function keptImportsOfDropped(tracked: string[], drop: readonly string[],
   const all = new Set(tracked);
   const out: string[] = [];
   for (const file of tracked) {
-    if (dropped.has(file) || !/\.(ts|tsx|js|mjs|cjs)$/.test(file)) continue;
+    if (dropped.has(file) || !/\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(file)) continue;
     const text = read(file);
     if (text === null) continue;
     for (const spec of new Set(relativeImports(text))) {
       const base = posix.normalize(posix.join(posix.dirname(file), spec));
-      const candidates = [base, ...[".ts", ".tsx", ".js", ".mjs", ".json"].map(e => base + e), base.replace(/\.js$/, ".ts"), posix.join(base, "index.ts"), posix.join(base, "index.js")];
+      const candidates = [base, ...[".ts", ".tsx", ".mts", ".js", ".mjs", ".json"].map(e => base + e), ...[".ts", ".tsx", ".mts"].map(e => base.replace(/\.m?js$/, e)), posix.join(base, "index.ts"), posix.join(base, "index.js")];
       // The file the import resolves to: the first candidate main tracks.
       const target = candidates.find(c => all.has(c));
       // An answer key is never kept, so a kept test importing it is the base's known shape (the route deletes the key; the pre-push hook loads only the conformity suite's own closure), not a defect of the list.

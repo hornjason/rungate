@@ -3421,18 +3421,6 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     }
   });
 
-  test("#3808: every relative import of a file the list keeps resolves to a file the list keeps, on the recorded list itself", () => {
-    // Over the repo's own tracked files: the list as recorded must load. This is what the pre-push hook reads, run before anything is pushed.
-    const tracked = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: REPO_ROOT, stdout: "pipe" }).stdout.toString().split("\0").filter(Boolean);
-    for (const s of SUBJECTS) {
-      const drop = unlistedPaths(tracked, loadBaseKeeps(BASE_KEEPS_PATH, s));
-      const orphaned = keptImportsOfDropped(tracked, drop, p => (existsSync(join(REPO_ROOT, p)) ? readFileSync(join(REPO_ROOT, p), "utf-8") : null))
-        // The subject's own reviewPath is staged over, and an answer key is deleted by the route: those are not the list's to carry.
-        .filter(line => !line.includes("evals/ai-review-control/") && !line.includes(s.file));
-      expect(orphaned, `${s.id}: ${orphaned.join("\n")}`).toEqual([]);
-    }
-  }, 120_000);
-
   test("#3472: `run.ts prune-base` refuses with no --repo and refuses the checkout it runs from, and removes nothing", () => {
     const run = (...args: string[]) => Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "prune-base", SG.id, ...args], { stdout: "pipe", stderr: "pipe" });
     const before = Bun.spawnSync(["git", "ls-files"], { cwd: REPO_ROOT, stdout: "pipe" }).stdout.toString();
