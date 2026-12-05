@@ -5,9 +5,13 @@
  * artefact's, a log's, a cache's.
  */
 
-/** The units, smallest first. Each is `STEP` of the one before it. */
-const UNITS = ["B", "KiB", "MiB", "GiB"] as const;
-const STEP = 1024;
+/**
+ * The units, smallest first. Each is `STEP` of the one before it: decimal,
+ * so a size reads the way it is written in a pull request, where 1.5 MB is
+ * 1,500,000 bytes and there is no 1,024 to remember.
+ */
+const UNITS = ["B", "kB", "MB", "GB"] as const;
+const STEP = 1000;
 
 /**
  * `bytes` in the largest unit it reaches, with one decimal place above
