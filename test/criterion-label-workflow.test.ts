@@ -393,6 +393,13 @@ describe("#3726: the run an `opened` event places an issue in writes its Criteri
     expect(cond).not.toMatch(/closed|reopened|schedule|workflow_dispatch/);
   });
 
+  test("#3726 (SC-2828): neither placed-issue step runs for the update bot's issue, which is never a card", () => {
+    for (const name of ["Put the issue just placed on the board", "Criteria column on the issue just placed"]) {
+      const cond = steps().find(s => s.name === name)?.if ?? "";
+      expect(cond, name).toContain("github.event.issue.user.login != 'renovate[bot]'");
+    }
+  });
+
   test("#3726: the issue is put on the board before its cell is written, on the same condition, with the issue number in env only", () => {
     const addAt = steps().findIndex(s => s.name === "Put the issue just placed on the board");
     expect(addAt, "no step adds the placed issue to the board").toBeGreaterThan(placeIdx());

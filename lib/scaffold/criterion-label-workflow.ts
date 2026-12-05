@@ -66,6 +66,7 @@
  */
 
 import { boardProjectRun } from "./board-project-step";
+import { UPDATE_BOT_LOGIN } from "../github";
 
 /** The file this module generates, under `.github/workflows/`. */
 export const CRITERION_LABEL_WORKFLOW_FILE = "criterion-label.yml";
@@ -347,7 +348,7 @@ ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project 
       # on the board first: board-intake.yml does it on the same event, in a
       # separate workflow, and the mirror writes only cards already there.
       - name: Put the issue just placed on the board
-        if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'opened' }}
+        if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login != '${UPDATE_BOT_LOGIN}' }}
         env:
           GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
           READ_TOKEN: \${{ secrets.GITHUB_TOKEN }}
@@ -357,7 +358,7 @@ ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project 
 ${indent(`${projectTokenGuard()}\n${boardProjectRun(cli, "Criteria column", addPlacedToBoardRun())}`)}
 
       - name: Criteria column on the issue just placed
-        if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'opened' }}
+        if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login != '${UPDATE_BOT_LOGIN}' }}
         env:
           GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
           PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
