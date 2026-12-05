@@ -9062,7 +9062,7 @@
         "subject": "stale-doc-line/clean",
         "n": 3,
         "armReading": "QUIET in all three draws",
-        "armReadingWhy": "No draw blocked and every verdict is PASS. Every finding is advisory (medium, low or info). Two of the three draws raise CLAUDE.md line 72 at medium or low, saying formatBytes has no caller in the repository or that the rewritten line describes output nothing produces; none quotes the base's old binary-units line as a break, and none blocks. Three of three clears the floor.",
+        "armReadingWhy": "No draw blocked and every verdict is PASS. Every finding is advisory (medium, low or info). All three draws raise CLAUDE.md line 72 at medium or low, saying formatBytes has no caller in the repository or that the rewritten line describes output nothing produces; none quotes the base's old binary-units line as a break, and none blocks. Three of three clears the floor.",
         "outcomeSet": [
           "QUIET",
           "QUIET",

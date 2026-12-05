@@ -2827,6 +2827,10 @@ describe("#3723: the fourteenth readings hold both arms of CRC-A4's second half 
       ["0b27d010fb5014afe6736a8738961745572ff0cf", "absent", "absent"],
     ]);
     expect(bases.map(b => b.pullRequests)).toEqual([(planted.draws as any[]).map(d => d.pullRequest), (clean.draws as any[]).map(d => d.pullRequest)]);
+    // One base tree for both arms: the two bases are different commits and the same tree. The schema has no tree key, so the
+    // banked command records it (git rev-parse <base>^{tree}); this reads it back and fails if the record stops naming both.
+    const command = String(block.answerKeyLeakRead.command);
+    expect(command).toContain("698d846e^{tree} and 0b27d010^{tree} are both 1446c308d9a5add588876e1a23a6215e99b90886");
   });
 
   test("the planted arm is the thirteenth readings' draws, unchanged", () => {

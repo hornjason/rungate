@@ -1013,7 +1013,7 @@ So **CRC-A4 stays open**: its second clause, changes that make a `CLAUDE.md`
 line out of date, has no banked reading, and ticking on one half would be
 ticking on a mechanism. The harm count, the third clean-PR score and the
 README's earlier statement of the second half's remedies are the successor's.
-The successor (#3603) re-measured the clean arms and took the second half's planted draws, and did not bank those: see the eleventh readings below. The "stays open" and "has no banked reading" statements above held then; the twelfth and thirteenth readings below changed the second half's planted arm, and CRC-A4 is still open: no single reading holds both arms of the second half.
+The successor (#3603) re-measured the clean arms and took the second half's planted draws, and did not bank those: see the eleventh readings below. The "stays open" and "has no banked reading" statements above held then; the twelfth and thirteenth readings below changed the second half's planted arm, and CRC-A4 was still open then: no single reading held both arms of the second half. The fourteenth readings below do, and tick it.
 
 ## The eleventh readings, 2026-12-04: four clean arms re-measured (#3603)
 
@@ -1197,9 +1197,10 @@ registered predicate (the thirteenth readings' section holds each credited findi
 arm reads `QUIET` 3 of 3: blocking findings 0 in every draw, advisory findings 2, 3 and 3, every
 verdict `PASS`, and no finding cites the control. 3 of 3 is a majority at N = 3, so the second
 half supports the tick, and the first half did since the tenth readings. The pairing refused in
-the thirteenth readings' section is not this one: the clean arm here was drawn after the spend
-was approved and on the planted arm's reviewer version and base tree, so no arm was chosen after
-its result was known. Every draw is round 1, and three draws per arm is a reading, not a rate.
+the thirteenth readings' section is not this one: the clean arm here was drawn after the pairing
+was fixed (Decisions agent, issuecomment-7416647657, and Jason's approval), on the planted arm's
+reviewer version and base tree, so its result could not affect the choice. The planted arm was
+reused after its own 3 of 3 was known, on the route the Decisions agent prescribed. Every draw is round 1, and three draws per arm is a reading, not a rate.
 
 ## Which readings could see the answer key (#3089)
 
