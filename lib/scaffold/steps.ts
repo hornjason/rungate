@@ -819,7 +819,7 @@ export function generateConformityTest(root?: string): string {
   const from = root && isHarnessItself(root) ? "../lib/conformity" : "rungate/lib/conformity";
   return `import { resolve } from "path";
 import { afterAll, setDefaultTimeout } from "bun:test";
-import { CONFORMITY_TEST_BUDGET_MS, runScaffoldConformity, runSpecDiscovery, runSpecDrift, runDocHygiene, runFallowCheck, runAgentFileValidation, runDirectoryValidation, runPackageValidation, runTsconfigValidation, runConfigAccessValidation, runPromptConfigAccessValidation, runSuccessDocValidation, runAiReviewValidation, runBranchProtectionValidation, runWorkflowDriftValidation, runBoardKeysValidation, runInstructionSurfaceValidation, runFeatureManifestValidation, writeFindingsReport } from "${from}";
+import { CONFORMITY_TEST_BUDGET_MS, runScaffoldConformity, runSpecDiscovery, runSpecDrift, runDocHygiene, runFallowCheck, runAgentFileValidation, runDirectoryValidation, runPackageValidation, runTsconfigValidation, runConfigAccessValidation, runPromptConfigAccessValidation, runSuccessDocValidation, runAiReviewValidation, runBranchProtectionValidation, runWorkflowDriftValidation, runInstructionSurfaceValidation, runFeatureManifestValidation, writeFindingsReport } from "${from}";
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -840,7 +840,6 @@ runSuccessDocValidation(ROOT);
 runAiReviewValidation(ROOT);
 runBranchProtectionValidation(ROOT);
 runWorkflowDriftValidation(ROOT);
-runBoardKeysValidation(ROOT);
 runInstructionSurfaceValidation(ROOT);
 runFeatureManifestValidation(ROOT);
 

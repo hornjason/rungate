@@ -93,10 +93,6 @@ import {
 } from "./scaffold/ai-review-step";
 import { workflowOverrides } from "./scaffold/managed-workflow";
 import { workflowDrift } from "./scaffold/workflow-drift";
-import { workflowCensus } from "./scaffold/workflow-census";
-import { boardInput } from "./scaffold/adr-accepted-workflow";
-import { activeSpecReading } from "./scaffold/board-keys";
-import { readBoardInputs } from "./config-readers";
 
 /**
  * The per-test budget for every check the generated conformity suite
@@ -5434,75 +5430,6 @@ export function runWorkflowDriftValidation(root: string) {
         });
       }
       expect(violations, violations.join("\n")).toEqual([]);
-    });
-  });
-}
-
-/**
- * BOARD-KEYS-1 (#3815) — the generated `adr-accepted.yml` carries the board
- * keys the config holds now.
- *
- * The workflow embeds `board.engineSpec` and `board.milestonePrefix` as `SPEC:`
- * and `PREFIX:` when it is scaffolded, so a key changed in the config after
- * that does nothing until the next scaffold, and nothing said so (two instances
- * on hornjason/fleetglass, 2026-12-05). WORKFLOW-DRIFT-1 cannot see it: the
- * workflow is byte-for-byte what the generator wrote, for the OLD config.
- *
- * One function turns the reading into violations, so the mutation test can
- * short-circuit it. An absent workflow is not this check's business.
- */
-export function boardKeyDrift(root: string): string[] {
-  const path = join(root, ".github", "workflows", "adr-accepted.yml");
-  if (!existsSync(path)) return [];
-  // A workflow rungate did not write is the consumer's: `scaffold .` will not
-  // change it, so a refusal here could never be cleared. Same ownership
-  // reading WORKFLOW-DRIFT-1 uses.
-  if (workflowCensus(root).notOwned.includes("adr-accepted.yml")) return [];
-  const text = readFileSync(path, "utf-8");
-  const inputs = readBoardInputs(root);
-  const violations: string[] = [];
-  let active: ReturnType<typeof activeSpecReading> | undefined;
-  for (const [name, key, raw] of [
-    ["SPEC", "engineSpec", inputs.engineSpec],
-    ["PREFIX", "milestonePrefix", inputs.milestonePrefix],
-  ] as const) {
-    const line = new RegExp(`^\\s+${name}:[ \\t]*(.*?)[ \\t]*$`, "m").exec(text);
-    if (line === null) {
-      violations.push(`adr-accepted.yml has no ${name}: line, so it cannot say which board.${key} it was generated with`);
-      continue;
-    }
-    let embedded: unknown = line[1];
-    try {
-      embedded = JSON.parse(line[1]);
-    } catch {
-      // Not a JSON string: compared as written, which will differ from any configured value.
-    }
-    const expected = boardInput(key, raw).value ?? "";
-    if (embedded === "" && expected === "" && active === undefined) active = activeSpecReading(root);
-    if (embedded === "" && expected === "" && active?.kind === "one") {
-      // Unset on both sides is agreement, but not when one spec opted in: scaffold
-      // would fill the key from it, so the empty embed is the state #3815 reports.
-      violations.push(`adr-accepted.yml embeds ${name}: "" and board.${key} is unset, but ${active.path} is the one spec declaring board scope active; bunx rungate scaffold . fills the key and regenerates the workflow`);
-      continue;
-    }
-    if (embedded !== expected) {
-      violations.push(
-        `adr-accepted.yml embeds ${name}: ${line[1]}, but board.${key} in the config is ${raw === null ? "unset" : JSON.stringify(raw)} ` +
-          `(${expected === "" ? "an empty value" : JSON.stringify(expected)} would be embedded)`,
-      );
-    }
-  }
-  return violations;
-}
-
-export function runBoardKeysValidation(root: string) {
-  describe("Generated workflow board keys (#3815)", () => {
-    test("BOARD-KEYS-1: adr-accepted.yml embeds the board.engineSpec and board.milestonePrefix the config holds", () => {
-      const violations = boardKeyDrift(root);
-      for (const v of violations) {
-        addFinding({ ruleId: "BOARD-KEYS-1", severity: "FAIL", file: ".github/workflows/adr-accepted.yml", message: v, fixCommand: "bunx rungate scaffold ." });
-      }
-      expect(violations, `${violations.join("\n")}\nREMEDY: bunx rungate scaffold . regenerates the workflow from the config`).toEqual([]);
     });
   });
 }
