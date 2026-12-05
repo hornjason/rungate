@@ -137,7 +137,7 @@ export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldO
     if (refused !== null) {
       return { status: "refused", why: `#${input.issue} carries ${HOLD_LABEL} but its card did not move to ${HOLD_COLUMN}: ${refused}` };
     }
-    return { status: "applied", message: `labelled #${input.issue} ${HOLD_LABEL} and moved its card to ${HOLD_COLUMN} (${comment.reason})` };
+    return { status: "applied", message: `labelled #${input.issue} ${HOLD_LABEL} and moved its card to ${HOLD_COLUMN} (${comment.reason.replace(/\s+/g, " ")})` };
   } catch (e) {
     return { status: "refused", why: `a write for #${input.issue} stopped on a fault, so its state is UNKNOWN: ${(e as Error).message}` };
   }

@@ -304,8 +304,11 @@ describe("#3789: the workflow", () => {
   });
 
   test("the comment body reaches the script through the environment, never a run line", () => {
-    const run = yml.slice(yml.indexOf("run: |"));
-    expect(run).not.toContain("${{");
+    expect(yml.indexOf("run: |")).toBeGreaterThan(-1);
+    // Every `run:` block, not just the first: none may interpolate an expression.
+    const runs = yml.split(/^\s*run: \|\n/m).slice(1).map(s => s.split(/^\s{0,6}- /m)[0]!);
+    expect(runs.length).toBeGreaterThan(0);
+    for (const r of runs) expect(r).not.toContain("${{");
     expect(yml).toContain("COMMENT_BODY: ${{ github.event.comment.body }}");
   });
 
@@ -313,7 +316,13 @@ describe("#3789: the workflow", () => {
     expect(yml).toContain("GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}");
   });
 
-  test("the concurrency group is per issue, so one issue's runs cannot drop another's pending run", () => {
+  test("a newline in a reason cannot start a workflow command in the run log", async () => {
+    const f = fakeDeps({ labelId: "L", itemId: "I" });
+    const out = await applyHold(input("Hold: x\n::stop-commands::tok"), f.deps);
+    expect(out.status === "applied" && out.message).not.toMatch(/[\r\n]/);
+  });
+
+  test("the concurrency group is per issue, so one issue's runs cannot drop another issue's pending run", () => {
     expect(yml).toMatch(/group: board-hold-\$\{\{ github\.event\.issue\.number \}\}/);
     expect(yml).toContain("cancel-in-progress: false");
   });

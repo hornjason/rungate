@@ -31,8 +31,10 @@ on:
 permissions:
   contents: read
 
-# One at a time per issue, never cancelled: a run can be mid-write, and a
-# single shared slot would drop the middle of three pending runs.
+# One at a time per issue, never cancelled: a run can be mid-write. GitHub
+# keeps one pending run per group, so a burst of comments on ONE issue can still
+# drop a middle one; Hold and Unhold are idempotent, so the last comment decides.
+# Per issue stops a hold on one issue from dropping another issue's run.
 concurrency:
   group: board-hold-${{ github.event.issue.number }}
   cancel-in-progress: false
