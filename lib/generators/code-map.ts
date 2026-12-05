@@ -34,6 +34,36 @@ export const FRESHNESS_NOTICE =
   "row as orientation, not as a fact about your working tree.";
 
 /**
+ * The one frontmatter line that says which source files the map was scanned
+ * from (#3769): their count and a short hash of the sorted path list, so an
+ * add, a delete and a MOVE each change it (a count alone misses a move).
+ *
+ * It is what a regeneration compares, ignoring `updated:` and
+ * `scanned-at-sha:` (which change on every run and say nothing about the
+ * tree): equal means the map already describes this file set, so the
+ * generator leaves the file untouched and a PR that ran `scaffold --fix`
+ * for another reason carries no map diff. The same value is what
+ * `test/code-map-scan-reading.test.ts` reads to fail a PR that changes the
+ * file set without regenerating. `files` is `sourceFiles(root)` from
+ * `lib/route-scan.ts`: the walk the route scan parses, so "a file the scan
+ * counts" is one definition. Line numbers, imports and fallow findings are
+ * deliberately not part of it: they move on any edit and would put the map
+ * in every PR's diff.
+ */
+export function scannedFilesLine(files: string[]): string {
+  const hash = new Bun.CryptoHasher("sha256").update([...files].sort().join("\n")).digest("hex").slice(0, 8);
+  return `scanned-files: ${files.length} ${hash}`;
+}
+
+/** The `scanned-files:` line of a CODE-MAP.md's frontmatter, or null when it has none (a map written before #3769). */
+export function readScannedFilesLine(content: string): string | null {
+  const m = content.match(/^---\n([\s\S]*?)\n---/);
+  if (!m) return null;
+  const line = m[1].split("\n").find(l => l.startsWith("scanned-files:"));
+  return line ? line.trimEnd() : null;
+}
+
+/**
  * The `## Directory Structure` table — header and body, ordered by name.
  *
  * ONE renderer for the two code paths that write CODE-MAP.md

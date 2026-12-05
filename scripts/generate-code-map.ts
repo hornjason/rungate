@@ -11,8 +11,8 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync, statSync } from "fs";
 import { join, basename } from "path";
 import { localCalendarDay } from "../lib/local-calendar-day";
-import { COMPUTED, COMPUTED_SEGMENT, scanRoutesAndPages, type Route } from "../lib/route-scan";
-import { FRESHNESS_NOTICE, directoryTable } from "../lib/generators/code-map";
+import { COMPUTED, COMPUTED_SEGMENT, scanRoutesAndPages, sourceFiles, type Route } from "../lib/route-scan";
+import { FRESHNESS_NOTICE, directoryTable, readScannedFilesLine, scannedFilesLine } from "../lib/generators/code-map";
 import { fileExtensions } from "../lib/file-extensions";
 import {
   fallowAvailable,
@@ -226,6 +226,9 @@ try {
   headSha = result.stdout.toString().trim().substring(0, 8);
 } catch {}
 
+// The file set this map describes (#3769). The same walk `scanRoutesAndPages` parses.
+const scanLine = scannedFilesLine(sourceFiles(projectPath));
+
 const sections: string[] = [];
 
 sections.push(`---
@@ -233,6 +236,7 @@ doc-type: code-map
 status: generated
 updated: ${today}
 scanned-at-sha: ${headSha}
+${scanLine}
 generator: rungate/scripts/generate-code-map.ts
 ---
 
@@ -368,5 +372,14 @@ ${pkg.scripts.map(s => `- \`${s}\``).join("\n")}`);
 
 const codeMap = sections.join("\n\n") + "\n";
 const outPath = join(projectPath, "CODE-MAP.md");
-writeFileSync(outPath, codeMap);
-console.log(`\nWritten: ${outPath} (${codeMap.split("\n").length} lines)`);
+// #3769: a map that already describes this file set is left as it is. Writing
+// it again changed only `updated:`, `scanned-at-sha:` and whatever line
+// numbers moved, and every PR that ran `scaffold --fix` for another reason
+// carried that diff. `--force` rewrites regardless.
+const existingLine = existsSync(outPath) ? readScannedFilesLine(readFileSync(outPath, "utf-8")) : null;
+if (existingLine === scanLine && !process.argv.includes("--force")) {
+  console.log(`\nUnchanged: ${outPath} already describes this file set (${scanLine})`);
+} else {
+  writeFileSync(outPath, codeMap);
+  console.log(`\nWritten: ${outPath} (${codeMap.split("\n").length} lines)`);
+}

@@ -1770,6 +1770,7 @@ export function generateCodeMapStep(
     // same defect at a site that was fixed, and it survived here because
     // the note was attached to the site rather than to the shape.
     const existedBefore = existsSync(codeMapPath);
+    const before = existedBefore ? readFileSync(codeMapPath, "utf-8") : null;
     const result = Bun.spawnSync(["bun", scriptPath, root], { timeout: 60_000 });
     if (result.exitCode === 0) {
       const existsNow = existsSync(codeMapPath);
@@ -1780,7 +1781,11 @@ export function generateCodeMapStep(
           // and must not read as one that did.
           ? "UNMEASURED: CODE-MAP.md — the generator exited 0 and wrote no file"
           : existedBefore
-            ? "UPDATED: CODE-MAP.md"
+            // #3769: the generator leaves a map that already describes this
+            // file set alone, and `UPDATED:` would say a write happened.
+            ? readFileSync(codeMapPath, "utf-8") === before
+              ? "SKIP: CODE-MAP.md (already describes this file set)"
+              : "UPDATED: CODE-MAP.md"
             : "CREATED: CODE-MAP.md",
       );
     } else {
