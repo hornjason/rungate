@@ -14,10 +14,13 @@ import { tmpdir } from "os";
 import { join, resolve } from "path";
 
 import {
+  intentsInRun,
+  ORPHAN_AFTER_MS,
   releaseAllowance,
   releaseCommandIntents,
   repoIntents,
   reserveAllowance,
+  settleCommandIntents,
   type FilingLedgerRow,
 } from "../lib/issue-filing-gate";
 
@@ -25,7 +28,8 @@ const AT = "2026-12-05T12:59:10.204Z";
 const NOW = Date.parse(AT);
 const ORIGIN = "hornjason/rungate";
 const HOOK = resolve(import.meta.dir, "../hooks/FilingIntentRelease.hook.ts");
-const URL_OUT = "https://github.com/hornjason/rungate/issues/3786\n";
+const SETTLE_HOOK = resolve(import.meta.dir, "../hooks/FilingIntentSettle.hook.ts");
+const URL_OUT ="https://github.com/hornjason/rungate/issues/3786\n";
 const CMD = "gh issue create -R hornjason/rungate --title t --body-file /x/body.md";
 const FAIL_OUT = "Exit code 1\nopen /x/body.md: no such file or directory";
 
@@ -238,5 +242,110 @@ describe("#3809 FilingIntentRelease hook", () => {
     expect(rows().length, "an interrupt, a compound command and a missing command all fail closed").toBe(1);
     run({ ...failure, tool_input: { command: CMD } });
     expect(rows().length, "control: the plain failing create does release").toBe(2);
+  });
+});
+
+// ── #3821: a gh issue create a sibling PreToolUse hook denied never ran, fires
+// no PostToolUse and no PostToolUseFailure, and its intent used to hold a
+// repository slot for the whole 24 h window. A call that ran is SETTLED by one
+// of those two events; an intent that is still unsettled after longer than a
+// Bash call can run is one that never ran.
+const LATER = NOW + ORPHAN_AFTER_MS + 60_000;
+const SOON = NOW + ORPHAN_AFTER_MS - 60_000;
+const budgetAt = (ledger: FilingLedgerRow[], at: number) => repoIntents(ledger, ORIGIN, at).length;
+const settle = (ledger: FilingLedgerRow[], id: string) =>
+  settleCommandIntents({ toolUseId: id }, io(ledger));
+
+describe("#3821 an intent no Post event settled lapses after a Bash call's longest run", () => {
+  test("a denied call's intent stops counting once the settle hook is proven installed, a settled one keeps counting", () => {
+    const denied = reserved("toolu_denied", "s.1/" + AT + "/0");
+    const ran = reserved("toolu_ran", "s.2/" + AT + "/0");
+    const ledger = [...denied, ...ran];
+    expect(settle(ledger, "toolu_ran")).toEqual({ outcome: "SETTLED", settled: 1 });
+    expect(budgetAt(ledger, SOON), "inside the window both still count").toBe(2);
+    expect(budgetAt(ledger, LATER), "only the call that ran still counts").toBe(1);
+    expect(repoIntents(ledger, ORIGIN, LATER)).toEqual([ran[0].key]);
+  });
+
+  test("with no settle row anywhere the hook is not proven installed, so nothing lapses (fail closed)", () => {
+    const ledger = reserved("toolu_k");
+    expect(budgetAt(ledger, LATER)).toBe(1);
+  });
+
+  test("an intent that names no tool_use_id can only age out with the day", () => {
+    const unnamed = reserved(null, "s.3/" + AT + "/0");
+    const ran = reserved("toolu_l", "s.4/" + AT + "/0");
+    const ledger = [...unnamed, ...ran];
+    settle(ledger, "toolu_l");
+    expect(budgetAt(ledger, LATER)).toBe(2);
+  });
+
+  test("the run's own cap reads the same lapse as the repository's", () => {
+    const denied = reserved("toolu_m", "s.5/" + AT + "/0");
+    const ran = reserved("toolu_n", "s.6/" + AT + "/0");
+    const ledger = [...denied, ...ran];
+    settle(ledger, "toolu_n");
+    expect(intentsInRun(ledger, "run", LATER)).toBe(1);
+  });
+
+  test("settling writes only for a live intent that names the call", () => {
+    const ledger = reserved("toolu_o");
+    const before = ledger.length;
+    expect(settle(ledger, "toolu_zzz").outcome).toBe("NO_INTENT");
+    expect(settleCommandIntents({ toolUseId: null }, io(ledger)).outcome).toBe("NO_INTENT");
+    expect(ledger.length).toBe(before);
+    expect(settle(ledger, "toolu_o")).toEqual({ outcome: "SETTLED", settled: 1 });
+    expect(settle(ledger, "toolu_o").outcome, "already settled").toBe("NO_INTENT");
+    expect(settleCommandIntents({ toolUseId: "toolu_o" }, { readLedger: () => null, append: () => true }).outcome).toBe("UNMEASURED");
+  });
+});
+
+describe("#3821 FilingIntentSettle hook", () => {
+  let dir: string;
+  let ledgerFile: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "rg-intent-settle-"));
+    ledgerFile = join(dir, "finding-ledger.jsonl");
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (hook: string, input: Record<string, unknown>) =>
+    spawnSync("bun", [hook], {
+      input: JSON.stringify({ tool_name: "Bash", session_id: "s", ...input }),
+      env: { ...process.env, RUNGATE_FINDING_LEDGER: ledgerFile, RUNGATE_WORK_DIR: dir, PAI_WORK_DIR: dir },
+      encoding: "utf-8",
+      timeout: 30_000,
+    });
+  const seed = (id: string) =>
+    writeFileSync(ledgerFile, reserved(id).map(r => JSON.stringify(r)).join("\n") + "\n");
+  const rows = () => readFileSync(ledgerFile, "utf-8").trim().split("\n").map(l => JSON.parse(l) as FilingLedgerRow);
+
+  test("a PostToolUse for the reserved tool_use_id appends a settle row naming the intent", () => {
+    seed("toolu_p");
+    expect(run(SETTLE_HOOK, { hook_event_name: "PostToolUse", tool_use_id: "toolu_p" }).status).toBe(0);
+    const out = rows();
+    expect(out.length).toBe(2);
+    expect(out[1].settles).toBe(out[0].key);
+  });
+
+  test("another id, no id and a non-Bash tool write nothing", () => {
+    seed("toolu_q");
+    run(SETTLE_HOOK, { hook_event_name: "PostToolUse", tool_use_id: "toolu_zzz" });
+    run(SETTLE_HOOK, { hook_event_name: "PostToolUse" });
+    run(SETTLE_HOOK, { hook_event_name: "PostToolUse", tool_use_id: "toolu_q", tool_name: "Read" });
+    expect(rows().length).toBe(1);
+  });
+
+  test("the release hook settles an intent it keeps (a failure that may have filed), and not one it releases", () => {
+    seed("toolu_r");
+    run(HOOK, { hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_r", tool_input: { command: CMD }, error: "Exit code 1\nconnection reset by peer" });
+    const kept = rows();
+    expect(kept.length).toBe(2);
+    expect(kept[1].settles).toBe(kept[0].key);
+    seed("toolu_s");
+    run(HOOK, { hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_s", tool_input: { command: CMD }, error: FAIL_OUT });
+    const released = rows();
+    expect(released.length).toBe(2);
+    expect(released[1].releases).toBe(released[0].key);
+    expect(released[1].settles ?? null).toBeNull();
   });
 });
