@@ -93,6 +93,7 @@ import {
 } from "./scaffold/ai-review-step";
 import { workflowOverrides } from "./scaffold/managed-workflow";
 import { workflowDrift } from "./scaffold/workflow-drift";
+import { workflowCensus } from "./scaffold/workflow-census";
 import { boardInput } from "./scaffold/adr-accepted-workflow";
 import { readBoardInputs } from "./config-readers";
 
@@ -5452,6 +5453,10 @@ export function runWorkflowDriftValidation(root: string) {
 export function boardKeyDrift(root: string): string[] {
   const path = join(root, ".github", "workflows", "adr-accepted.yml");
   if (!existsSync(path)) return [];
+  // A workflow rungate did not write is the consumer's: `scaffold .` will not
+  // change it, so a refusal here could never be cleared. Same ownership
+  // reading WORKFLOW-DRIFT-1 uses.
+  if (workflowCensus(root).notOwned.includes("adr-accepted.yml")) return [];
   const text = readFileSync(path, "utf-8");
   const inputs = readBoardInputs(root);
   const violations: string[] = [];

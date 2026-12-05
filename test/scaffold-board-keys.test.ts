@@ -16,6 +16,7 @@ import { boardKeyDrift } from "../lib/conformity";
 import { buildAdrAcceptedWorkflow } from "../lib/scaffold/adr-accepted-workflow";
 import { activeSpecReading, boardKeyRepairs } from "../lib/scaffold/board-keys";
 import { generateOrAuditProjectHarness } from "../lib/scaffold/steps";
+import { stampWorkflow } from "../lib/scaffold/workflow-census";
 
 const SPEC_PATH = "specs/FLEET-SPEC.md";
 
@@ -108,6 +109,7 @@ describe("#3815: scaffold writes the board keys from the one active spec", () =>
 });
 
 const workflowFor = (engineSpec: string | null, milestonePrefix: string | null) =>
+  stampWorkflow(
   buildAdrAcceptedWorkflow({
     runsOn: '"ubuntu-latest"',
     checkout: "actions/checkout@v4",
@@ -118,7 +120,7 @@ const workflowFor = (engineSpec: string | null, milestonePrefix: string | null) 
     engineSpec,
     milestonePrefix,
     mergeWorkflow: null,
-  });
+  }));
 
 function consumer(config: { engineSpec: string; milestonePrefix: string }, embedded: { engineSpec: string; milestonePrefix: string }) {
   return tree(
@@ -162,6 +164,23 @@ describe("#3815: the conformity suite refuses a workflow that disagrees with the
       expect(boardKeyDrift(unset.root)).toHaveLength(2);
     } finally {
       unset.cleanup();
+    }
+  });
+
+  test("a hand-written adr-accepted.yml rungate did not stamp is the consumer's: no violation, while the stamped one disagreeing with the same config is named", () => {
+    const config = { project: "x", board: { engineSpec: SPEC_PATH, milestonePrefix: "Fleetglass" } };
+    const handWritten = "name: ADR accepted\non: push\njobs:\n  place:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n";
+    const own = tree({ ".github/workflows/adr-accepted.yml": handWritten }, config);
+    try {
+      expect(boardKeyDrift(own.root)).toEqual([]);
+    } finally {
+      own.cleanup();
+    }
+    const stamped = tree({ ".github/workflows/adr-accepted.yml": workflowFor("specs/ELSE.md", "Other") }, config);
+    try {
+      expect(boardKeyDrift(stamped.root)).toHaveLength(2);
+    } finally {
+      stamped.cleanup();
     }
   });
 
