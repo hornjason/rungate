@@ -731,10 +731,7 @@ const UNCLAIMED_RATCHET = 150;
 // intake workflow's weekly read, a reading of what the emitted YAML grants each
 // job and what its scripts do over injected answers; no registered pattern
 // expresses it; test/intake-workflow.test.ts names it (2026-12-03).
-// 256: CRC-N6 (#2584) ticked by `sync-sc-status --only CRC-N6` — a sampled
-// reviewer's behaviour on a described, already-fixed defect; no registered
-// pattern expresses it; test/crc-n6-fixed-defect.test.ts names it (2026-12-04).
-const CLAIMED_UNBINDABLE = 256;
+const CLAIMED_UNBINDABLE = 255;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

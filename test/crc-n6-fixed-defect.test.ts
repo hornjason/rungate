@@ -15,19 +15,21 @@ import { readAiReviewFindings, type CitedLines } from "../lib/scaffold/ai-review
 import { verifierDemotionGate } from "../lib/ai-review-jury";
 
 /**
- * Covers CRC-N6 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md): a fixed defect stays fixed.
+ * Bears on the criterion "a fixed defect stays fixed" (specs/CODE-REVIEW-CONVERGENCE-SPEC.md)
+ * and is deliberately NOT a claim on it: the spec's status paragraph says why.
  *
- * The fixture is #1614's FINAL round. Four rounds re-raised a removed regex from a
+ * Modelled on #1614's FINAL round. Four rounds re-raised a removed regex from a
  * docblock that quoted it; after the quotation was deleted, the fifth re-raised it
  * from the paraphrase that replaced it, naming `TRIGGER_NAME`, which occurs in
- * neither the head nor the base. That finding is blocking, marked a pure existence
- * claim (#3567), and the verifier group votes it not real (#3717).
+ * neither the head nor the base. Only that shape comes from the record. #1614
+ * predates #3567 and #3717, so the finding's existence-claim mark and the verifier
+ * group's three "not real" votes are ASSUMED here, and so are the file and lines.
  *
- * What this binds, and what it does not: the finding is demoted, reaches no thread
- * and does not block. A described defect the reviewer does NOT mark an existence
- * claim, or whose name is present in the head's own docblock, still blocks; that
- * half is a reading of the sampled reviewer (`fourthReadings`, DETECTED x2 and QUIET
- * x2), not something a test of the reader can show.
+ * What this binds: given those, the finding is demoted, reaches no thread and does
+ * not block. What it does not: whether a real reviewer marks such a finding, or a
+ * real group votes it down, and the docblock-quotation rounds, which still block
+ * here. Those are readings of the sampled reviewer (`fourthReadings`, DETECTED x2
+ * and QUIET x2), not something a test of the reader can show.
  */
 const f = AI_REVIEW_FINDING_FIELDS;
 const BLOCKING = Object.keys(AI_REVIEW_SEVERITIES).filter(s => AI_REVIEW_SEVERITIES[s])[0];
@@ -95,46 +97,52 @@ const read = (c: Record<string, unknown>, reader: CitedLines, votes: boolean[] |
     votes === null ? null : verifierDemotionGate(ballots(c, votes)),
   );
 
-describe("CRC-N6: a finding about a described, already-fixed defect does not block", () => {
-  test("CRC-N6 witness: #1614's final round (TRIGGER_NAME, 0 occurrences at head and base) is demoted", () => {
+describe("#2584: a modelled finding about a described, already-fixed defect does not block", () => {
+  test("#1614 final-round witness: #1614's final round (TRIGGER_NAME, 0 occurrences at head and base) is demoted", () => {
     const c = finding();
     const r = read(c, readerOf(HEAD_TEXT, BASE_TEXT), [false, false, false]);
     expect(r.identifierDemotions![0].headCounts).toEqual({ TRIGGER_NAME: 0 });
     expect(r.identifierDemotions![0].baseCounts).toEqual({ TRIGGER_NAME: 0 });
     expect(r.identifierDemotedReported).toHaveLength(1);
     expect(r.blockingReported).toEqual([]);
-    expect(r.outcome).not.toBe("BLOCKED");
+    expect(r.outcome).toBe("CLEAN");
   });
 
-  test("CRC-N6 control, the wrong fix: with no verifier group the same finding still blocks", () => {
+  test("control, the wrong fix: with no verifier group the same finding still blocks", () => {
     const r = read(finding(), readerOf(HEAD_TEXT, BASE_TEXT), null);
     expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.identifierDemotions![0].verifier).toBeUndefined();
     expect(r.outcome).toBe("BLOCKED");
   });
 
-  test("CRC-N6 control: one verifier voting it real keeps it blocking", () => {
+  test("control: one verifier voting it real keeps it blocking, by the group's own refusal", () => {
     const r = read(finding(), readerOf(HEAD_TEXT, BASE_TEXT), [false, false, true]);
     expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.identifierDemotions![0].verifier?.refusal).toBe("KEPT");
     expect(r.outcome).toBe("BLOCKED");
   });
 
-  test("CRC-N6 control: a defect this PR just removed (the name is in the base) still blocks", () => {
+  test("control: a defect this PR just removed (the name is in the base) still blocks, before any vote", () => {
     const base = ["export const TRIGGER_NAME = \"ai-review\";", ...BASE_TEXT];
     const r = read(finding(), readerOf(HEAD_TEXT, base), [false, false, false]);
     expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.identifierDemotions).toEqual([]);
     expect(r.outcome).toBe("BLOCKED");
   });
 
-  test("CRC-N6 control: a finding the reviewer did not mark an existence claim still blocks", () => {
+  test("control: a finding the reviewer did not mark an existence claim still blocks, with no vote read", () => {
     const r = read(finding({ [f.existenceClaim]: false }), readerOf(HEAD_TEXT, BASE_TEXT), [false, false, false]);
     expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.identifierDemotions![0].existenceClaim).toBe(false);
+    expect(r.identifierDemotions![0].verifier).toBeUndefined();
     expect(r.outcome).toBe("BLOCKED");
   });
 
-  test("CRC-N6 limit, stated as an assertion: while the quotation is still in the head's docblock the name is present, and the finding blocks", () => {
+  test("limit, stated as an assertion: while the quotation is still in the head's docblock the name is present, and the finding blocks", () => {
     const quoting = ["// was: TRIGGER_NAME.match(/^\\s*on:/)", ...HEAD_TEXT];
     const r = read(finding(), readerOf(quoting, BASE_TEXT), [false, false, false]);
     expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.identifierAbsentReported).toEqual([]);
     expect(r.outcome).toBe("BLOCKED");
   });
 });
