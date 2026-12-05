@@ -83,7 +83,7 @@ describe("createGitHubClient falls back to `gh auth token` (#3817)", () => {
     // this green under the reversed order, because the variable still builds a client.
     const marker = join(tmpdir(), `gh-ran-3817-${process.pid}`);
     rmSync(marker, { force: true });
-    stubGh(`touch '${marker}'; exit 99`);
+    stubGh(`: > '${marker}'; exit 99`); // a shell builtin: PATH is the stub dir alone, so `touch` would not be found
     process.env.GH_TOKEN = "ambient";
     try {
       expect(() => createGitHubClient()).not.toThrow();
