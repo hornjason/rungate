@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3847-nuc-w48",
+      "paths": [
+        "lib/board-mirror.ts",
+        "lib/closing-reference-audit.ts",
+        "lib/board-ready-rule.ts",
+        "test/closing-reference-audit.test.ts",
+        "test/board-ready-rule.test.ts"
+      ],
+      "issue": 3847
+    }
+  ]
+}
