@@ -4104,11 +4104,15 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     // The kept transcripts sit beside the findings directory, under the same
     // RUNNER_TEMP, and the reviewer is not handed them: a read there is
     // outside the scope, so the step named the findings directory itself.
-    expect(two.outside_scope).toEqual([
-      "/home/runner/.ssh/config",
-      expect.stringMatching(/\/prep\.d\.kept\/ai-review-execution-1\.json$/),
-      "lib/other.ts",
-    ]);
+    // Membership and uniqueness, not order (#3763): the list is sorted, and the
+    // kept transcript's path sits wherever the machine's TMPDIR sorts, so a
+    // /home/<user>/tmp machine puts it before /home/runner.
+    const outside: string[] = two.outside_scope;
+    expect(outside).toHaveLength(3);
+    expect(new Set(outside).size, "a path is named more than once").toBe(outside.length);
+    expect(outside).toContain("/home/runner/.ssh/config");
+    expect(outside).toContain("lib/other.ts");
+    expect(outside.filter((p) => /\/prep\.d\.kept\/ai-review-execution-1\.json$/.test(p))).toHaveLength(1);
   });
 
   test("LS-2b (#3685): a refused out-of-scope read is counted in `denied`, and does not widen the run", () => {
