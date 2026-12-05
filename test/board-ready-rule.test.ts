@@ -63,6 +63,8 @@ import {
   undispatchableRemedy,
   needsCriterionLine,
   needsCriterionRefusal,
+  withoutHeldLabels,
+  heldByLabelLines,
   workNextReading,
   WORK_NEXT_FACTS,
   WORK_NEXT_ROWS,
@@ -78,7 +80,7 @@ import { laneFor, type LaneEvent } from "../lib/board-flow";
 // #1905's BOUND rests on this gate refusing some actors who can assign, so
 // the list is imported and asserted rather than paraphrased.
 import { WRITING_PERMISSIONS } from "../lib/board-ready-fanout";
-import { readExpediteLabel, readFilingOverrideLabel } from "../lib/config-readers";
+import { holdLabelsIn, readExpediteLabel, readFilingOverrideLabel } from "../lib/config-readers";
 
 /**
  * The expedite label, as the cases below spell it.
@@ -2190,5 +2192,51 @@ describe("ADR-035 row 1a: Ready admits unplaced work after every placed phase th
     expect(declaring).toEqual(["lib/board-ready-rule.ts"]);
     const view = readFileSync(join(root, "scripts/status-view.ts"), "utf-8");
     expect(view).toMatch(/import \{[^}]*STATUS_VIEW_LABEL[^}]*\} from "\.\.\/lib\/board-ready-rule"/);
+  });
+});
+
+describe("#3759: a consumer's board.holdLabels keep a card out of Ready", () => {
+  // Two candidates in rank order: #10 carries the hold label, #11 does not.
+  const held = item(10, 1, ["ready-for-human"]);
+  const startable = item(11, 1);
+  const pool = [held, startable];
+
+  test("a hold-labelled candidate is not promoted; the next one is", () => {
+    const { kept, held: skipped } = withoutHeldLabels(pool, ["ready-for-human"]);
+    expect(skipped).toEqual([{ number: 10, labels: ["ready-for-human"] }]);
+    const sel = selectReady(kept, atDepth(1, 2), null, new Set());
+    expect(sel.promote.map(c => c.number)).toEqual([11]);
+  });
+
+  test("with no holdLabels the same candidate is promoted first", () => {
+    const { kept, held: skipped } = withoutHeldLabels(pool, []);
+    expect(skipped).toEqual([]);
+    const sel = selectReady(kept, atDepth(1, 2), null, new Set());
+    expect(sel.promote.map(c => c.number)).toEqual([10]);
+  });
+
+  test("the summary counts skips per label and names each issue", () => {
+    const pool2 = [held, item(12, 1, ["needs-info"]), item(13, 1, ["needs-info", "ready-for-human"]), startable];
+    const { held: skipped } = withoutHeldLabels(pool2, ["ready-for-human", "needs-info"]);
+    expect(heldByLabelLines(skipped)).toEqual([
+      '  2 eligible issue(s) skipped for carrying hold label "ready-for-human" (board.holdLabels): #10, #13',
+      '  2 eligible issue(s) skipped for carrying hold label "needs-info" (board.holdLabels): #12, #13',
+    ]);
+    expect(heldByLabelLines([])).toEqual([]);
+  });
+
+  test("the config reader: absent, malformed and blank entries read as none", () => {
+    expect(holdLabelsIn(null)).toEqual([]);
+    expect(holdLabelsIn({ board: {} })).toEqual([]);
+    expect(holdLabelsIn({ board: { holdLabels: "needs-info" } })).toEqual([]);
+    expect(holdLabelsIn({ board: { holdLabels: [" needs-info ", "", 3, "x"] } })).toEqual(["needs-info", "x"]);
+  });
+});
+
+describe("#3759: the writer applies the hold filter before every later step", () => {
+  const script = readFileSync(join(import.meta.dir, "..", "scripts", "board-ready.ts"), "utf-8");
+  test("eligible is what withoutHeldLabels kept, read from this project's config", () => {
+    expect(script).toContain("const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, readHoldLabels(root));");
+    expect(script).toContain("heldByLabelLines(heldByLabel)");
   });
 });

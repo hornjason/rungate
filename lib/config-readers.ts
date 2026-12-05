@@ -399,6 +399,25 @@ export function readReviewAgentLogins(projectRoot: string): string[] | null {
   return logins.map(l => (l as string).trim());
 }
 
+/**
+ * The labels a consumer says mark an issue no worker may take
+ * (`board.holdLabels`, #3759), or `[]`. The Ready filler never promotes an
+ * issue carrying one. `[]` is the honest reading of an unconfigured tree: no
+ * label is held, which is the behaviour before the key existed. Non-string and
+ * blank entries are dropped; a non-array value reads as none.
+ */
+export function readHoldLabels(projectRoot: string): string[] {
+  return holdLabelsIn(tryLoadRungateConfig(projectRoot));
+}
+
+export function holdLabelsIn(config: unknown): string[] {
+  const board = (config as Record<string, unknown> | null | undefined)?.board;
+  if (!board || typeof board !== "object" || Array.isArray(board)) return [];
+  const raw = (board as Record<string, unknown>).holdLabels;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((l): l is string => typeof l === "string" && l.trim() !== "").map(l => l.trim());
+}
+
 /** One `board.<key>` label: absent, blank and non-string are all `null`. */
 function readBoardLabel(projectRoot: string, key: string): string | null {
   return boardLabelIn(tryLoadRungateConfig(projectRoot), key);

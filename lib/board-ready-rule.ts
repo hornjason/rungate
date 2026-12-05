@@ -1363,3 +1363,54 @@ export function undispatchableRemedy(occ: ReadyOccupancy): string {
     }
   }
 }
+
+/**
+ * A candidate a consumer's configured hold label keeps out of Ready — #3759.
+ * `labels` is every configured hold label the issue carries, in config order.
+ */
+export interface HeldByLabel {
+  readonly number: number;
+  readonly labels: readonly string[];
+}
+
+/**
+ * Split candidates into those Ready may draw from and those a consumer's
+ * `board.holdLabels` keep out (#3759). A consumer has issues no worker may
+ * take (`ready-for-human`, `needs-info`); rungate cannot know their names, so
+ * the consumer lists them. With none configured every candidate is kept, which
+ * is the behaviour before the key existed. Order is preserved.
+ *
+ * Applied to the candidates only: a card already in Ready that gains a hold
+ * label stays where it is, because the filler never moves cards out.
+ */
+export function withoutHeldLabels<T extends Rankable>(
+  candidates: readonly T[],
+  holdLabels: readonly string[],
+): { readonly kept: T[]; readonly held: HeldByLabel[] } {
+  const kept: T[] = [];
+  const held: HeldByLabel[] = [];
+  for (const c of candidates) {
+    const carried = holdLabels.filter(l => c.labels.includes(l));
+    if (carried.length === 0) kept.push(c);
+    else held.push({ number: c.number, labels: carried });
+  }
+  return { kept, held };
+}
+
+/**
+ * The run-summary lines for what `withoutHeldLabels` skipped: one count per
+ * label, then each issue by number. `[]` when nothing was skipped, so a tree
+ * with no hold labels prints exactly what it printed before.
+ */
+export function heldByLabelLines(held: readonly HeldByLabel[]): string[] {
+  if (held.length === 0) return [];
+  const perLabel = new Map<string, number[]>();
+  for (const h of held) {
+    for (const l of h.labels) perLabel.set(l, [...(perLabel.get(l) ?? []), h.number]);
+  }
+  return [...perLabel].map(
+    ([label, numbers]) =>
+      `  ${numbers.length} eligible issue(s) skipped for carrying hold label "${label}" (board.holdLabels): ` +
+      numbers.map(n => `#${n}`).join(", "),
+  );
+}
