@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3825-nuc-w43",
+      "paths": [
+        "scripts/board-init.ts",
+        "scripts/close-merged-references.ts",
+        "scripts/criterion-successor.ts",
+        "test/precondition-gh-fallback.test.ts"
+      ],
+      "issue": 3825
+    }
+  ]
+}
