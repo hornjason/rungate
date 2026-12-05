@@ -775,10 +775,7 @@ export async function readHookCurrency(
  * rewrite already made. Local edits to a managed hook are replaced, as a
  * re-scaffold has always replaced them, and the line says so.
  */
-export function generatorTreeIsCurrent(generatorRoot: string, base: string): string | null {
-  // A generator that is not its own work tree (a consumer's node_modules/rungate)
-  // resolves every git call below to the ENCLOSING repository, whose history and
-  // ignore rules are not the generator's: the guard would pass vacuously there.
+export function generatorNotOwnCheckout(generatorRoot: string): string | null {
   try {
     const top = execFileSync("git", ["-C", generatorRoot, "rev-parse", "--show-toplevel"], {
       encoding: "utf8",
@@ -787,9 +784,18 @@ export function generatorTreeIsCurrent(generatorRoot: string, base: string): str
     if (top === "" || realpathSync(top) !== realpathSync(generatorRoot)) {
       return `the generator at ${generatorRoot} is not a git checkout of its own, so its history cannot be read`;
     }
+    return null;
   } catch {
     return `the generator at ${generatorRoot} is not a git checkout, so its history cannot be read`;
   }
+}
+
+export function generatorTreeIsCurrent(generatorRoot: string, base: string): string | null {
+  // A generator that is not its own work tree (a consumer's node_modules/rungate)
+  // resolves every git call below to the ENCLOSING repository, whose history and
+  // ignore rules are not the generator's: the guard would pass vacuously there.
+  const notOwn = generatorNotOwnCheckout(generatorRoot);
+  if (notOwn !== null) return notOwn;
   try {
     execFileSync("git", ["-C", generatorRoot, "merge-base", "--is-ancestor", base, "HEAD"], {
       stdio: "ignore",
@@ -826,11 +832,11 @@ export function generatorTreeIsCurrent(generatorRoot: string, base: string): str
 }
 
 /**
- * What generatorHooks imports from the generator tree: lib/scaffold/steps.ts
- * reaches about sixty modules under lib/ (harness-identity.ts, secret-patterns.ts, ...),
- * so the whole of lib/ is the input set, not a hand-picked subset of it.
+ * What generatorHooks reads from the generator tree: lib/scaffold/steps.ts reaches
+ * about sixty modules under lib/, and the generated pre-commit also depends on the
+ * package name (package.json) and on which scripts/ exist (the updater it names).
  */
-const GENERATOR_INPUTS = ["lib"];
+const GENERATOR_INPUTS = ["lib", "scripts", "package.json"];
 
 /**
  * The generated hook text is project-specific, so it may only be written into a
@@ -862,6 +868,8 @@ export function hooksDirIsForeign(project: string, hookPath: string): string | n
 export function freshenBase(generatorRoot: string, base: string): string | null {
   const m = /^(?:refs\/remotes\/)?([^/]+)\/(.+)$/.exec(base);
   if (!m || base.startsWith("refs/heads/")) return null;
+  // Never fetch into an enclosing repository; generatorTreeIsCurrent refuses it.
+  if (generatorNotOwnCheckout(generatorRoot) !== null) return null;
   try {
     execFileSync("git", ["-C", generatorRoot, "fetch", "--quiet", m[1], m[2]], {
       stdio: "ignore",
