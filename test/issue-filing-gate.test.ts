@@ -9005,7 +9005,7 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
   let seq = 0;
 
   /** `n` reservations against the repository, each by a run of its own. */
-  const reserved = (n: number): FilingLedgerRow[] =>
+  const reserved = (n: number, origin: string = ORIGIN): FilingLedgerRow[] =>
     Array.from({ length: n }, (_, i) => ({
       at,
       key: `b.${seq++}/${at}/${i}${INTENT_KEY_SUFFIX}`,
@@ -9025,7 +9025,7 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
       exemption: "out-of-pr-diff" as const,
       intent: true,
       run: `other-run-${i}`,
-      origin: ORIGIN,
+      origin,
     }));
 
   const tree = (committed: Record<string, unknown>): string => {
@@ -9061,6 +9061,26 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
   test("FG-3791a: at 30 reserved with closed 44 > opened 32, the repository check admits", async () => {
     const r = await gate(30, { reading: "MEASURED", opened: 32, closed: 44 });
     expect(r.rows[0].refusal, "a draining repository is not held to 24").toBeNull();
+  });
+
+  test("FG-3791j: the drain of THIS checkout's repository does not raise another repository's budget", async () => {
+    const other = "other/target";
+    const filing = FILING.replace("gh issue create ", `gh issue create --repo ${other} `);
+    const run = (origin: string) =>
+      filingGate(filing, {
+        projectRoot: tree({ ship: DIRECT }),
+        now: at,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => reserved(30, origin),
+        appendLedger: () => true,
+        readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
+        readPlan: { list: () => [] as string[], show: () => null },
+        readRemote: () => remote,
+        readGrowth: async () => ({ reading: "MEASURED", opened: 32, closed: 44 }),
+      });
+    const foreign = await run(other);
+    expect(foreign.rows[0].refusal, "a drain in owner/drain admitted a filing into other/target's 31st").toBe("OVER_CAP");
+    expect(foreign.refusal ?? "").toContain("repository cap 24");
   });
 
   test("FG-3791b: at 30 reserved with opened 40 >= closed 31, it refuses OVER_CAP naming cap 24", async () => {

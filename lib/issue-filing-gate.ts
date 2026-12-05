@@ -4394,6 +4394,13 @@ export async function filingGate(
   // lets a caller mint a fresh budget by varying the spelling. The derivation
   // is `budgetKeyFor`, the one every door calls (#3449).
   const checkoutOrigin = reading.repo ?? NON_CHECKOUT_RUN;
+  // The trailing-day reading is of THIS checkout's repository, so it raises
+  // the budget of that repository alone: a clause filing into another one is
+  // held to the fixed number, never to a drain it did not read (#3791).
+  const budgetKeyOf = (a: { repo: string | null; targetOpaque?: boolean; directGh?: boolean }): string | null =>
+    budgetKeyFor(a.repo, checkoutOrigin, { opaque: a.targetOpaque === true, directGh: a.directGh });
+  const repoCapFor = (key: string | null): { cap: number; basis: NetGrowthBasis | null } =>
+    key === checkoutOrigin ? { cap: repoCap, basis: growth.basis } : { cap: REPO_FILINGS_PER_DAY, basis: null };
   const emittedInCommand = new Map<string, number>();
   const repoSpentFor = (key: string): number =>
     (uncountable ? 0 : repoIntents(priorRows ?? [], key, nowMs).length) + (emittedInCommand.get(key) ?? 0);
@@ -4610,7 +4617,8 @@ export async function filingGate(
     const unresolvedTarget = budgetKey === null;
     const origin = budgetKey ?? checkoutOrigin;
     const repoSpent = repoSpentFor(origin);
-    const repoOver = repoSpent >= repoCap;
+    const clauseRepo = repoCapFor(budgetKey);
+    const repoOver = repoSpent >= clauseRepo.cap;
     // An unnamed repository blocks a filing that would reach the tracker and is
     // not planned: a plan exempts the cap alone and takes no place in the
     // budget. An `UNMEASURED` reading above does NOT excuse it: that policy lets
@@ -4630,7 +4638,7 @@ export async function filingGate(
                 ? unresolvedTargetReason(attempt.repo, attempt.targetOpaque === true)
                 : runOver
                 ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
-                : overCapReason(run, repoSpent, await targetFor(attempt.repo), repoCap, growth.basis, allowance.committedUnmeasured, "repository"),
+                : overCapReason(run, repoSpent, await targetFor(attempt.repo), clauseRepo.cap, clauseRepo.basis, allowance.committedUnmeasured, "repository"),
           }
         : read2;
     const overridden = overrideOf(verdict);
@@ -4941,11 +4949,8 @@ export async function filingGate(
         append,
         readLedger: readAgain,
         cap: rowCap,
-        repoCap,
-        budgetKey: budgetKeyFor(attempts[index].repo, checkoutOrigin, {
-          opaque: attempts[index].targetOpaque === true,
-          directGh: attempts[index].directGh,
-        }),
+        repoCap: repoCapFor(budgetKeyOf(attempts[index])).cap,
+        budgetKey: budgetKeyOf(attempts[index]),
       });
       if (reading.outcome === "WON") {
         reserved.push(reading.intent);
@@ -4963,7 +4968,7 @@ export async function filingGate(
       const reason =
         reading.outcome === "LOST"
           ? reading.scope === "repository"
-            ? overCapReason(run, reading.already, target, repoCap, growth.basis, allowance.committedUnmeasured, "repository")
+            ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository")
             : overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
           : reading.outcome === "UNRESERVED"
             ? unreservedCapReason(run, target, rowCap)
