@@ -1381,11 +1381,18 @@ export function unreadablePlanHeader(text: string): string | null {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (roles[i] !== "prose") continue;
-    const heading = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    const atx = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    // A setext heading is a prose line over a `===` (level 1) or `---` (level 2) underline;
+    // a bold-only line (`**5. Decomposition**`) is read as a heading below every `#` level.
+    const underline = /^ {0,3}(=+|-+)\s*$/.exec(lines[i + 1] ?? "");
+    const setext = !atx && line.trim() !== "" && !/^ {0,3}\|/.test(line) && underline ? underline : null;
+    const bold = !atx && !setext ? /^ {0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/.exec(line) : null;
+    const heading = atx ? { level: atx[1]!.length, text: atx[2]! } : setext ? { level: setext[1]!.startsWith("=") ? 1 : 2, text: line } : bold ? { level: 7, text: bold[1]! } : null;
     if (heading) {
-      const level = heading[1]!.length;
-      if (/decomposition/i.test(heading[2]!)) section = level;
-      else if (section !== null && level <= section) section = null;
+      if (/decomposition/i.test(heading.text)) {
+        // A nested heading that names Decomposition never narrows the section already open.
+        section = section === null ? heading.level : Math.min(section, heading.level);
+      } else if (section !== null && heading.level <= section) section = null;
       continue;
     }
     if (!/^ {0,3}\|/.test(line) || !isSeparator(lines[i + 1])) continue;

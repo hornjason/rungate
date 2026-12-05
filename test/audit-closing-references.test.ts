@@ -979,6 +979,17 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(unreadablePlanHeader(doc(TABLE)), "one parser-shaped table").toBeNull();
   });
 
+  test("#3813 round 5: a bold or setext Decomposition heading opens the section, and a nested one does not narrow it", () => {
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
+    const want = "| Criterion | Slice | Files |";
+    expect(unreadablePlanHeader(`# ADR\n\n**5. Decomposition**\n\n${bad}`), "bold").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\nDecomposition\n---------\n\n${bad}`), "setext level 2").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\nDecomposition\n===\n\n${bad}`), "setext level 1").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\n## 5. Decomposition\n\n### Decomposition rules\n\nprose\n\n### Plan\n\n${bad}`), "nested heading").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\n**Options**\n\n${bad}`), "bold, other section").toBeNull();
+    expect(unreadablePlanHeader(`# ADR\n\n**Decomposition**\n\n## Options\n\n${bad}`), "section closed by a later heading").toBeNull();
+  });
+
   test("#3813: adrPlacement reports a newly accepted ADR with an unreadable plan table as unmeasured, not placed", () => {
     const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
     const adr = (status: string) => `---\nstatus: ${status}\n---\n# ADR\n\n## Decomposition\n\n${bad}`;
