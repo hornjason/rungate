@@ -6063,6 +6063,22 @@ export function harnessDepPlan(pkg: unknown, targetRange: string): HarnessDepPla
 }
 
 /**
+ * The one rule for `scripts.test` (#3816), shared by every writer here: add `bun test` when it is
+ * `undefined` (as PKG-2 reads it), never replace a present one (an empty string is the consumer's),
+ * and leave a `scripts` that is not an object alone. Mutates `pkg` only on "added".
+ */
+function applyTestScript(pkg: Record<string, any>): "added" | "present" | "unusable" {
+  if (pkg.scripts === undefined) {
+    pkg.scripts = { test: "bun test" };
+    return "added";
+  }
+  if (pkg.scripts === null || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts)) return "unusable";
+  if (pkg.scripts.test !== undefined) return "present";
+  pkg.scripts.test = "bun test";
+  return "added";
+}
+
+/**
  * #3816, SC-73: the generated suite's PKG-2 needs `scripts.test`. `addPaiHarnessDevDep` writes it
  * on its add/migrate paths and calls this on its skip path, so a package.json that already pins
  * rungate still gets it. It adds `bun test` (the default `scanProject` uses) when `scripts.test`
@@ -6088,18 +6104,22 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
     actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add "scripts": { "test": "bun test" }`);
     return;
   }
-  // `!== undefined`, as PKG-2 reads it: an empty `"test": ""` is the consumer's, not ours to replace.
-  if (pkg.scripts?.test !== undefined) return;
-  if (pkg.scripts !== undefined && (pkg.scripts === null || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts))) {
+  const outcome = applyTestScript(pkg);
+  if (outcome === "unusable") {
     actions.push("UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so nothing was written; add a \"test\" script");
     return;
   }
-  pkg.scripts = { ...(pkg.scripts ?? {}), test: "bun test" };
+  if (outcome === "present") return;
   // Keep the file's own indent (none, for a one-line file) and line endings: this path used to leave package.json alone.
   const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? (raw.includes("\n") ? 2 : 0);
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const body = JSON.stringify(pkg, null, indent) + "\n";
-  writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
+  try {
+    writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be written (${(e as Error).message}); add "scripts": { "test": "bun test" }`);
+    return;
+  }
   actions.push("UPDATED: package.json (scripts.test)");
 }
 
@@ -6142,11 +6162,10 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
   if (!pkg.devDependencies) pkg.devDependencies = {};
   pkg.devDependencies["rungate"] = plan.write;
 
-  if (!pkg.scripts) {
-    pkg.scripts = {};
-  }
-  if (!pkg.scripts.test) {
-    pkg.scripts.test = "bun test";
+  // The same rule as the skip path (#3816): add `scripts.test` when missing, never replace one
+  // (an empty string included), and leave a non-object `scripts` for the consumer.
+  if (applyTestScript(pkg) === "unusable") {
+    actions.push("UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so no test script was added; add a \"test\" script");
   }
 
   writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");

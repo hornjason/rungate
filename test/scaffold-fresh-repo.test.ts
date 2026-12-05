@@ -76,6 +76,18 @@ describe("ensurePackageTestScript (SC-73)", () => {
     expect(read(root).scripts.test).toBe("bun test");
   });
 
+  test("the add path follows the same rule: an empty scripts.test is kept, a non-object scripts does not throw", () => {
+    const empty = repoWith('{"name":"fg","scripts":{"test":""}}');
+    addPaiHarnessDevDep(empty, [], "0.8.55");
+    expect(read(empty).scripts.test).toBe("");
+    expect(read(empty).devDependencies.rungate).toBeDefined();
+    const odd = repoWith('{"name":"fg","scripts":"x"}');
+    const actions: string[] = [];
+    addPaiHarnessDevDep(odd, actions, "0.8.55");
+    expect(read(odd).scripts).toBe("x");
+    expect(actions.join("\n")).toContain("UNMEASURED: package.json scripts.test");
+  });
+
   test("an empty existing scripts.test is left alone", () => {
     const text = '{"name":"fg","scripts":{"test":""}}';
     const root = repoWith(text);
