@@ -18,7 +18,8 @@ import { HARNESS_PACKAGE, isHarnessItself } from "../harness-identity";
 import { scanSpecs } from "../scanner";
 import { projectStateDerivation, projectStateKeyFileRows } from "../project-state-derivation";
 import { generateAgentBriefs as buildAgentBriefsContent } from "../generators/agent-briefs";
-import { generateCodeMap as buildCodeMapContent } from "../generators/code-map";
+import { generateCodeMap as buildCodeMapContent, readScannedFilesLine, scannedFilesLine } from "../generators/code-map";
+import { sourceFiles } from "../route-scan";
 import { buildAgentMeta, DEFAULT_AGENT_META } from "../create-brief";
 import { buildDefaultRoles, buildDefaultHooks } from "./defaults";
 import {
@@ -1749,7 +1750,10 @@ export function generateCodeMapStep(
           { timeout: 5_000 }
         );
         const commits = parseInt(gitResult.stdout.toString().trim()) || 0;
-        if (commits < 50) {
+        // #3769: a map that is young but describes another file set is not fresh;
+        // the stale-map gate would reject it, so the generator has to run.
+        const sameFileSet = readScannedFilesLine(content) === scannedFilesLine(sourceFiles(root));
+        if (commits < 50 && sameFileSet) {
           actions.push(`SKIP: CODE-MAP.md (${daysSince.toFixed(0)}d old, ${commits} commits — still fresh)`);
           return;
         }
@@ -1770,6 +1774,7 @@ export function generateCodeMapStep(
     // same defect at a site that was fixed, and it survived here because
     // the note was attached to the site rather than to the shape.
     const existedBefore = existsSync(codeMapPath);
+    const before = existedBefore ? readFileSync(codeMapPath, "utf-8") : null;
     const result = Bun.spawnSync(["bun", scriptPath, root], { timeout: 60_000 });
     if (result.exitCode === 0) {
       const existsNow = existsSync(codeMapPath);
@@ -1780,7 +1785,14 @@ export function generateCodeMapStep(
           // and must not read as one that did.
           ? "UNMEASURED: CODE-MAP.md — the generator exited 0 and wrote no file"
           : existedBefore
-            ? "UPDATED: CODE-MAP.md"
+            // #3769: the generator leaves a map that already describes this
+            // file set alone, and `UPDATED:` would say a write happened.
+            // Both must hold: the generator said `Unchanged:` AND the bytes
+            // are identical, so a generator that rewrites identical content,
+            // or says Unchanged while writing, still reads as UPDATED.
+            ? result.stdout.toString().includes("Unchanged:") && readFileSync(codeMapPath, "utf-8") === before
+              ? "SKIP: CODE-MAP.md (already describes this file set)"
+              : "UPDATED: CODE-MAP.md"
             : "CREATED: CODE-MAP.md",
       );
     } else {
