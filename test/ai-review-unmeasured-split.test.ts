@@ -877,7 +877,8 @@ describe("CRC-M12 (#3131): a round whose findings reached no thread records none
       existing: [],
       post: async body => (bodies.push(body), { ok: true }),
     });
-    expect(first).toMatchObject({ outcome: "POSTED", posted: 1, pullComments: 1 });
+    // The round refuses since #3738: the finding is on the conversation only.
+    expect(first).toMatchObject({ outcome: "FAILED", posted: 1, pullComments: 1 });
     expect(bodies).toHaveLength(1);
     const sent: string[] = [];
     const again = await postReviewThreads(threadsReading([postedFinding]), offDiff, keyOf, undefined, {
@@ -885,7 +886,7 @@ describe("CRC-M12 (#3131): a round whose findings reached no thread records none
       post: async body => (sent.push(body), { ok: true }),
     });
     expect(sent, "the repeat is not sent again").toEqual([]);
-    expect(again).toMatchObject({ outcome: "POSTED", posted: 1, pullComments: 1 });
+    expect(again).toMatchObject({ outcome: "FAILED", posted: 1, pullComments: 1 });
     expect(classifyPostedRound(read(threadsLog(threadsSummaryLine(again))))).toBe(AI_REVIEW_POSTED_SOME);
   });
 

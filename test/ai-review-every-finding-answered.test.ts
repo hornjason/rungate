@@ -11,13 +11,15 @@
  * nothing, that reads a posted thread as answered, or that ignores a person's
  * reply fails one of the three.
  *
- * What this does NOT cover, and why the criterion stays unticked: the round helper below
- * passes no conversation poster and no pending-review clear, so a finding that
- * GitHub refuses at file level on a one-file pull request (posted on the
- * conversation) and a pending-review lock the clear cannot free
- * (`BLOCKED_BY_PENDING_REVIEW`, exit 0) are not driven here. In both the finding
- * is in no thread and `ai-review-answered` does not hold it. This file proves
- * the thread path, not the criterion.
+ * The two placements that are in no thread (#3738): a finding GitHub refuses at
+ * file level on a one-file pull request (posted on the conversation, which
+ * `ai-review-answered` does not read) and a pending-review lock the clear cannot
+ * free (`BLOCKED_BY_PENDING_REVIEW`). Both used to exit 0, so the round passed
+ * with a finding held to no answer. Both now refuse the round, driven below.
+ *
+ * Toward the criterion, not ticking it (ADR-045 decision 9): the generated gate runs the
+ * published rungate, which still exits 0 on both until a release carries this and
+ * the workflow pin moves.
  *
  * Scope, decided by Jason on 2026-12-04 (#3573): a pull request from a fork is
  * outside the criterion. Its read-only token cannot post a thread, and neither
@@ -106,6 +108,71 @@ describe("every finding is answered", () => {
     if (!half.write) return;
     expect(half.description).toContain("unchecked cast");
     expect(half.description).not.toContain("off-by-one");
+  });
+
+  const OFF_DIFF = { ok: false, status: 422, message: "Validation Failed: pull_request_review_thread.path" } as const;
+  const PENDING = {
+    ok: false,
+    status: 422,
+    message:
+      'Validation Failed: {"resource":"PullRequestReview","code":"custom","field":"user_id","message":"user_id can only have one pending review per pull request"}',
+  } as const;
+
+  test("a finding only on the conversation (one-file pull request, file refused) refuses the round", async () => {
+    const bodies: string[] = [];
+    const comment = { existing: [] as string[], post: async (b: string) => (bodies.push(b), { ok: true as const }) };
+    const r = await postReviewThreads(reading([finding]), async () => OFF_DIFF, f => carryKey(f), undefined, comment);
+    expect(bodies).toHaveLength(1); // posted, so visible, but in no thread
+    expect(r.outcome).toBe("FAILED");
+    expect(aiReviewThreadsExitCode(r)).toBe(1);
+    expect(r.detail.join("\n")).toContain("refusing the round");
+  });
+
+  test("the same finding placed in a thread on another changed file does not refuse (control)", async () => {
+    const sent: AiReviewThreadRequest[] = [];
+    const post: AiReviewThreadPoster = async req => {
+      sent.push(req);
+      return req.path === "src/a.ts" ? OFF_DIFF : { ok: true };
+    };
+    const withScope = { ...reading([finding]), scope: { status: "MEASURED", files: ["src/a.ts", "src/b.ts"], reason: null, detail: "" } } as unknown as AiReviewFindingsReading;
+    const r = await postReviewThreads(withScope, post, f => carryKey(f));
+    expect(r.outcome).toBe("POSTED");
+    expect(aiReviewThreadsExitCode(r)).toBe(0);
+    expect(sent.at(-1)!.path).toBe("src/b.ts");
+  });
+
+  test("a finding already on the conversation from an earlier round still refuses once a second file exists", async () => {
+    const bodies: string[] = [];
+    const first = { existing: [] as string[], post: async (b: string) => (bodies.push(b), { ok: true as const }) };
+    await postReviewThreads(reading([finding]), async () => OFF_DIFF, f => carryKey(f), undefined, first);
+    const post: AiReviewThreadPoster = async req => (req.path === "src/a.ts" ? OFF_DIFF : { ok: true });
+    const scope = { status: "MEASURED", files: ["src/a.ts", "src/b.ts"], reason: null, detail: "" };
+    const later = { existing: bodies, post: async () => ({ ok: true as const }) };
+    // alone: every section is a repeat
+    const alone = await postReviewThreads({ ...reading([finding]), scope } as unknown as AiReviewFindingsReading, post, f => carryKey(f), undefined, later);
+    expect(alone.outcome).toBe("FAILED");
+    // mixed: the old finding shares its anchor with a new one that b.ts takes
+    const fresh = { ...finding, summary: "second problem on the same line" };
+    const mixed = await postReviewThreads({ ...reading([finding, fresh]), scope } as unknown as AiReviewFindingsReading, post, f => carryKey(f), undefined, later);
+    expect(mixed.outcome).toBe("FAILED");
+    expect(aiReviewThreadsExitCode(mixed)).toBe(1);
+  });
+
+  test("a pending-review lock the clear cannot free refuses the round", async () => {
+    const clear = async () => ({ cleared: 0, message: "nothing to delete" });
+    const r = await postReviewThreads(reading([finding]), async () => PENDING, f => carryKey(f), undefined, undefined, clear);
+    expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
+    expect(aiReviewThreadsExitCode(r)).toBe(1);
+  });
+
+  test("a 403 beside a pending-review lock in one round still refuses (the lock outranks the fork excuse)", async () => {
+    const second = { file: "src/b.ts", line: 3, summary: "null deref", failure_scenario: "x=null" };
+    const post: AiReviewThreadPoster = async req =>
+      req.path === "src/a.ts" ? { ok: false, status: 403, message: "Resource not accessible" } : PENDING;
+    const clear = async () => ({ cleared: 0, message: "nothing to delete" });
+    const r = await postReviewThreads(reading([finding, second]), post, f => carryKey(f), undefined, undefined, clear);
+    expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
+    expect(aiReviewThreadsExitCode(r)).toBe(1);
   });
 
   test("fork scope: a fork's read-only token posts no thread, and says the finding is outside the answer rule", async () => {
