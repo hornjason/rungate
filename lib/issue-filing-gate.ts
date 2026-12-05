@@ -1823,6 +1823,116 @@ export function releaseAllowance(
   });
 }
 
+/** What a Bash command's own output says about an issue it created: the URL `gh issue create` prints. */
+export const FILED_ISSUE_URL = /https?:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/issues\/\d+/;
+
+/**
+ * What `releaseCommandIntents` concluded. Every outcome but `RELEASED` leaves
+ * the intent standing — the cap fails closed (#3809).
+ */
+export type CommandReleaseReading =
+  /** The command failed with an error that proves nothing was sent: its intents were given back. */
+  | { outcome: "RELEASED"; released: number }
+  /** The command's output names a created issue, so its intent is a real filing. */
+  | { outcome: "KEPT_FILED" }
+  /** The outcome cannot be read (succeeded without a URL, interrupted, no output): intent kept. */
+  | { outcome: "KEPT_UNREADABLE" }
+  /** The ledger could not be read or a release could not be written: intent kept, and says so. */
+  | { outcome: "UNMEASURED" }
+  /** No live intent carries this `tool_use_id`: nothing to do, nothing written. */
+  | { outcome: "NO_INTENT" };
+
+/**
+ * `gh issue create` errors raised BEFORE any request reaches GitHub: a body
+ * file that cannot be read, no credentials, a flag or usage error. Each is
+ * matched by a case in test/filing-intent-release.test.ts. Anything else —
+ * network, timeout, 5xx, a kill, unknown text — is not in this list.
+ */
+export const PROVABLY_UNSENT_ERROR = new RegExp(
+  [
+    String.raw`open [^\n]+: no such file or directory`,
+    String.raw`open [^\n]+: permission denied`,
+    String.raw`gh auth login`,
+    String.raw`unknown flag: `,
+    String.raw`required flag\(s\) .* not set`,
+    String.raw`must provide \`?--title\`? and \`?--body\``,
+    String.raw`accepts \d+ arg\(s\), received \d+`,
+    String.raw`unknown command "`,
+  ].join("|"),
+);
+
+/**
+ * Whether a Bash command is one simple invocation, so its failure IS its
+ * `gh issue create`'s. Any chaining, pipe, redirection, substitution, newline
+ * or backslash fails closed — including one inside a quoted title, which costs
+ * that command its release and nothing else. Absent text is not plain.
+ */
+export function isPlainCommand(command: string | null | undefined): boolean {
+  if (typeof command !== "string" || command.trim() === "") return false;
+  return !/[;&|<>`\\\n\r]|\$\(/.test(command);
+}
+
+/**
+ * Give back the intents a Bash command reserved when it ended without filing (#3809).
+ *
+ * `hooks/VerifyPhaseLock.hook.ts` releases only when its own stage refuses, so
+ * an admitted `gh issue create` that then fails (missing `--body-file`, no
+ * network, no auth) left its intent live for the whole window. The tool door
+ * releases on a failed create; this is the Bash door's equivalent, run by a
+ * PostToolUseFailure hook that cannot rebuild the intent's key and so finds it
+ * by `toolUseId`.
+ *
+
+ * **Only a failure whose output matches `PROVABLY_UNSENT_ERROR` releases.** A successful call (`failed`
+ * false) never does, whatever it printed: gh prints the URL on success and a
+ * success without one was redirected, which is unreadable, not unfiled. An
+ * interrupted call may have created the issue before the interrupt.
+ */
+export function releaseCommandIntents(
+  call: {
+    toolUseId: string | null | undefined;
+    failed: boolean;
+    interrupted?: boolean;
+    output: string | null | undefined;
+    /** The Bash command text. Released only when it is one plain `gh issue create` (see `isPlainCommand`). */
+    command?: string | null;
+  },
+  io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
+): CommandReleaseReading {
+  if (!call.toolUseId) return { outcome: "NO_INTENT" };
+  const rows = io.readLedger();
+  if (rows === null) return { outcome: "UNMEASURED" };
+  // File order again (see `liveIntents`): a release cancels only an intent
+  // that precedes it, so a second call reusing a key is not freed by the first's.
+  const live: ReservedIntent[] = [];
+  for (const row of rows) {
+    if (row.releases != null) {
+      const at = live.map(i => i.key).lastIndexOf(row.releases);
+      if (at !== -1) live.splice(at, 1);
+      continue;
+    }
+    if (row.intent === true && row.toolUseId === call.toolUseId && typeof row.key === "string") {
+      live.push(row as ReservedIntent);
+    }
+  }
+  if (live.length === 0) return { outcome: "NO_INTENT" };
+  if (typeof call.output === "string" && FILED_ISSUE_URL.test(call.output)) return { outcome: "KEPT_FILED" };
+  // A failure is the COMMAND's, not necessarily the create's: in
+  // `URL=$(gh issue create …) && gh issue comment …` or `gh issue create … >/dev/null; false`
+  // the issue exists and its URL is not in the output. Only a command with no
+  // operator that could separate the two reads as "the create failed".
+  if (!call.failed || call.interrupted === true || typeof call.output !== "string" || !isPlainCommand(call.command)) {
+    return { outcome: "KEPT_UNREADABLE" };
+  }
+  // Only an error that proves nothing was sent releases (Decisions ruling,
+  // #3809 comment): a network error, timeout, kill or any unrecognised output
+  // may follow a create the server already accepted, so those keep the intent.
+  if (!PROVABLY_UNSENT_ERROR.test(call.output)) return { outcome: "KEPT_UNREADABLE" };
+  let released = 0;
+  for (const intent of live) if (releaseAllowance(intent, io.append)) released++;
+  return released === live.length ? { outcome: "RELEASED", released } : { outcome: "UNMEASURED" };
+}
+
 /** The refusal an agent reads when the run has spent its allowance. */
 export function overCapReason(
   run: string,
@@ -2617,6 +2727,17 @@ export interface FilingLedgerRow {
    * Conservative in the direction a cap must be conservative in.
    */
   releases?: string | null;
+  /**
+   * The `tool_use_id` of the Bash call this intent reserved for (#3809).
+   *
+   * **The one name a post-command hook can use.** The intent's `key` ends in
+   * the pid of the PreToolUse hook that wrote it, and the PostToolUse /
+   * PostToolUseFailure hook is another process with another pid, so it cannot
+   * rebuild the key. Claude Code puts the same `tool_use_id` on all three
+   * inputs, so this is the join. Only intent rows carry it; absent or `null`
+   * means the call could not be named, and such an intent can only age out.
+   */
+  toolUseId?: string | null;
   /**
    * Which run filed it — the checkout, from `runIdFor` (#1595).
    *
@@ -4105,6 +4226,12 @@ export async function filingGate(
   options: {
     projectRoot: string;
     now?: string;
+    /**
+     * The hook input's `tool_use_id`, written onto each intent this command
+     * reserves so `releaseCommandIntents` can give it back if the command
+     * files nothing (#3809). Absent: the intents cannot be named afterwards.
+     */
+    toolUseId?: string | null;
     readExisting?: (projectRoot: string, repo: string | null) => Promise<CorpusReading>;
     /**
      * One open issue's comments, for the `rungate:files` marker (#3251).
@@ -4944,7 +5071,7 @@ export async function filingGate(
       // are behaviourally one decider that can disagree
       // (`.claude/rules/checks-must-be-able-to-fail.md`).
       const rowCap = capForClause(row.queuedBy ?? null, cap);
-      const reading = reserveAllowance(row, run, {
+      const reading = reserveAllowance({ ...row, toolUseId: options.toolUseId ?? null }, run, {
         now: nowMs,
         append,
         readLedger: readAgain,
