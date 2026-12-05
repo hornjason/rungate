@@ -23,7 +23,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { specCriteriaIn } from "../lib/board-mirror";
 import { closingCriteria } from "../lib/closing-reference-audit";
-import { adrPlacement, unreadablePlanHeader } from "../lib/issue-decomposition";
+import { adrPlacement, hasDecompositionTable, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { PRE_PR_EVIDENCE_PREFIX } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "audit-closing-references.ts");
@@ -963,6 +963,13 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
       const r = run(SCRIPT, payload([{ path, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
       expect(r.code, `${label}: ${r.err}`).toBe(0);
     }
+  });
+
+  test("#3813 round 3: hasDecompositionTable counts a `Criterion | <other> | Files` header, so readers hand it to the parser", () => {
+    expect(hasDecompositionTable("| Criterion | Slice | Files |\n|---|---|---|\n")).toBe(true);
+    expect(hasDecompositionTable("| Criterion | Outcome | Notes |\n|---|---|---|\n")).toBe(true);
+    expect(hasDecompositionTable("| Layer | Files |\n|---|---|\n")).toBe(false);
+    expect(hasDecompositionTable("| Criterion | Slice | Notes |\n|---|---|---|\n")).toBe(false);
   });
 
   test("#3813 round 2: a one-hyphen delimiter row and a second parser-shaped table are both refused", () => {

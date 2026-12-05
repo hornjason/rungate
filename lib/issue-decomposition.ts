@@ -1279,7 +1279,9 @@ export function closedIssueCounts(issue: {
  * by up to three spaces, as the parser's header is (#2955).
  */
 export function hasDecompositionTable(text: string): boolean {
-  return /^ {0,3}\|\s*Criterion\s*\|\s*Outcome\s*\|/m.test(text);
+  // #3813: a `Criterion | <other> | Files` header counts too, so every reader hands it to the
+  // parser, which refuses it by name, instead of reading the ADR as declaring no plan.
+  return /^ {0,3}\|\s*Criterion\s*\|\s*(Outcome\s*\||[^|\n]*\|\s*Files\s*\|)/m.test(text);
 }
 
 /**
@@ -1393,7 +1395,7 @@ export function unreadablePlanHeader(text: string): string | null {
       if (parserTables++ > 0) return line.trim();
       continue;
     }
-    if (hasDecompositionTable(line)) return line.trim();
+    if (/^ {0,3}\|\s*Criterion\s*\|\s*Outcome\s*\|/.test(line)) return line.trim();
     if (section !== null && /^criteri(on|a)$/.test(first(line))) return line.trim();
   }
   return null;
