@@ -748,6 +748,38 @@ export async function readHookCurrency(
 }
 
 /**
+ * Reinstall every STALE managed hook from the generator (#3729).
+ *
+ * #3732 fixed `lib/scaffold/pre-push-hook.ts` and nothing re-installed the
+ * hook into a checkout that already had one, so the copy git runs stayed on
+ * its 2026-11-07 text. The SessionStart hook calls this before it reads, so a
+ * merged hook change reaches the next push with no hand step.
+ *
+ * The decider is `currencyRefusal`, asked again here: only a verdict of
+ * `STALE` is acted on, which is the managed marker present and the bytes
+ * different. Absent and hand-written are UNMEASURED and are never written,
+ * and `installHook` refuses a symlink. A refused write is left for the read
+ * that follows to report. Returns one line per hook it rewrote.
+ */
+export async function refreshStaleHooks(project: string, generatorRoot: string): Promise<string[]> {
+  const lines: string[] = [];
+  for (const hook of await generatorHooks(generatorRoot, project)) {
+    const path = installedHookPath(project, hook.name);
+    const verdict = currencyRefusal(
+      readIfPresent(path), hook.content, hook.marker, path, hook.patterns, hook.name, hook.properties,
+    );
+    if (verdict?.cls !== "STALE") continue;
+    try {
+      installHook(path, hook.content);
+      lines.push(`Hook currency: ${hook.name} was STALE, reinstalled from the generator at ${path}`);
+    } catch (e) {
+      if (!(e instanceof HookRefused)) throw e;
+    }
+  }
+  return lines;
+}
+
+/**
  * The STRONGEST class present, or `null` when every hook is current.
  *
  * A tree with one stale hook and one absent one HAS a stale hook, and
