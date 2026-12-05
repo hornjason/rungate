@@ -45,7 +45,8 @@ const mirrorSteps = () => steps.filter(s => runOf(s).includes("scripts/board-mir
 describe("#2015: .github/workflows/phase-order.yml re-writes phase order when a milestone changes", () => {
   test("#2015 / #2099: it fires on milestoned, demilestoned and reopened issues, and nothing else", () => {
     expect(text.length, "phase-order.yml does not exist").toBeGreaterThan(0);
-    expect(Object.keys(doc.on)).toEqual(["issues"]);
+    // #3764: plus a dispatch, which criterion-label.yml starts after an edit placed an issue.
+    expect(Object.keys(doc.on)).toEqual(["issues", "workflow_dispatch"]);
     // #2099 item 3: reopening #1964 made the plan derive an edge nothing
     // wrote, and a stage proof stayed red in every PR until a hand run.
     expect(doc.on.issues.types).toEqual(["milestoned", "demilestoned", "reopened"]);

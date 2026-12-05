@@ -63,7 +63,7 @@ describe("#2503: rungate owned-jobs", () => {
     const o = owned(project);
     expect(o[".github/workflows/ci.yml"]).toContain("test");
     expect(o[".github/workflows/gates.yml"]).toContain("gates");
-    expect(o[".github/workflows/criterion-label.yml"]).toEqual(["criterion-label"]);
+    expect(o[".github/workflows/criterion-label.yml"]).toEqual(["criterion-label", "start-phase-order"]);
   });
 
   test("OJ-2: a consumer's own job in ci.yml is not listed, though the file carries it", () => {

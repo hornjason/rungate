@@ -270,8 +270,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/criterion-label.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Add jobs beside `criterion-label`",
-    avoid: "Don't edit `criterion-label`",
+    customize: "Add jobs beside `criterion-label` and `start-phase-order`",
+    avoid: "Don't edit `criterion-label` or `start-phase-order`",
   },
   {
     // #2481, ADR-023 row 4, SC-2790: each issue's card moved to the lane its

@@ -74,6 +74,19 @@ export const CRITERION_LABEL_WORKFLOW_FILE = "criterion-label.yml";
 /** The one job in it. */
 export const CRITERION_LABEL_JOB = "criterion-label";
 
+/**
+ * #3764, serving SC-2779: the job that starts phase-order.yml after an
+ * `edited` event placed an issue. It holds `actions: write` and no board
+ * token, and runs no CLI: the Criteria cell is written by phase-order.yml's
+ * own token step, a run of default-branch code that adds no card, so a card a
+ * maintainer removed stays removed and `RUNGATE_PROJECT_TOKEN` is in no step an
+ * `edited` event reaches. The same shape as adr-accepted.yml's dispatch (#2997).
+ */
+export const CRITERION_LABEL_DISPATCH_JOB = "start-phase-order";
+
+/** The caller-owned workflow whose one token step writes every card's Criteria cell. */
+export const PHASE_ORDER_WORKFLOW_FILE = "phase-order.yml";
+
 /** Every command the job calls. Each must be registered in `lib/cli-commands.ts`. */
 export const CRITERION_LABEL_COMMANDS = ["criterion-label", "plan-issues", "criterion-successor", "board-mirror", "board-id"] as const;
 
@@ -129,10 +142,9 @@ function addFiledToBoardRun(): string {
  * only: board-intake.yml already holds this same token behind `opened`, once
  * per issue; `edited` is repeatable by an author on any issue they filed
  * (and would re-add a card a maintainer removed), so the token never sits
- * behind it, as phase-order.yml's header says. An issue placed by an edit
- * gets no Criteria cell in that run, and none until a person edits its
- * milestone (the same gap this job had before #3726): NOT covered here, a
- * Follow-up that needs a trusted trigger rather than this job's `edited`.
+ * behind it, as phase-order.yml's header says. An issue placed by an edit is
+ * covered by the `${CRITERION_LABEL_DISPATCH_JOB}` job instead (#3764), which
+ * dispatches phase-order.yml.
  * The issue is added before its Criteria cell is written: `board-intake.yml`
  * adds it on the same
  * event in a separate workflow, so nothing orders the two, and `board-mirror`
@@ -244,6 +256,9 @@ concurrency:
 jobs:
   ${CRITERION_LABEL_JOB}:
     runs-on: ${opts.runsOn}
+    # #3764: whether the placement step moved the issue, for the job below.
+    outputs:
+      moved: \${{ steps.${PLACEMENT_STEP_ID}.outputs.moved }}
     steps:
       - uses: ${opts.checkout}
       - uses: ${opts.setupBun}
@@ -365,8 +380,9 @@ ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project 
       # ran for it and the issue's Criteria cell stayed empty until a person
       # edited a milestone. For an issue an \`opened\` event milestoned, the
       # cell is written here, in that run; an issue an \`edited\` event placed
-      # is NOT covered: no step here fills it, and its cell stays empty until
-      # a person edits a milestone. After a refused placement too: the issue
+      # is covered by the ${CRITERION_LABEL_DISPATCH_JOB} job below, which
+      # starts ${PHASE_ORDER_WORKFLOW_FILE} (#3764), so the board's token
+      # stays out of every step an \`edited\` event reaches. After a refused placement too: the issue
       # is still on the board, and its cell does not depend on its milestone. The issue is put
       # on the board first: board-intake.yml does it on the same event, in a
       # separate workflow, and the mirror writes only cards already there.
@@ -387,5 +403,31 @@ ${indent(`${projectTokenGuard()}\n${boardProjectRun(cli, "Criteria column", addP
           PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
         run: |
 ${indent(`${projectTokenGuard()}\n${boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project "$project" --write`)}`)}
+
+  # #3764 (SC-2779): an issue an \`edited\` event placed got its milestone from
+  # this workflow's own token, so no \`milestoned\` event ran ${PHASE_ORDER_WORKFLOW_FILE} and its
+  # Criteria cell stayed empty. This starts that run. The job holds
+  # actions: write and no board token, and runs no CLI: ${PHASE_ORDER_WORKFLOW_FILE}'s own
+  # token step writes the cell, adds no card (a card a maintainer removed
+  # stays removed) and is one idempotent run of default-branch code. It starts only
+  # for an issue whose author has repository access: an author without any can edit
+  # the body, and that must not start a run that holds the board token (the rule
+  # ${PHASE_ORDER_WORKFLOW_FILE} states for itself). Such an issue gets its cell at the next
+  # milestone event instead.
+  ${CRITERION_LABEL_DISPATCH_JOB}:
+    needs: ${CRITERION_LABEL_JOB}
+    if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'edited' && needs.${CRITERION_LABEL_JOB}.outputs.moved == 'true' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) }}
+    runs-on: ${opts.runsOn}
+    permissions:
+      actions: write
+    steps:
+      - name: Start ${PHASE_ORDER_WORKFLOW_FILE}, so the issue just placed gets its Criteria cell
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          REF: \${{ github.event.repository.default_branch }}
+        run: |
+          if ! gh workflow run ${PHASE_ORDER_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --ref "$REF"; then
+            echo "::warning title=Criteria cell not started::${PHASE_ORDER_WORKFLOW_FILE} could not be dispatched, so the issue just placed has no Criteria cell until a milestone is next edited"
+          fi
 `;
 }
