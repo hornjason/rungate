@@ -1,15 +1,15 @@
 {
   "claims": [
     {
-      "owner": "w/2586-rg-w362",
+      "owner": "w/3795-nuc-w36",
       "paths": [
-        "evals/ai-review-control/README.md",
         "evals/ai-review-control/baselines/review-control-readings.json",
+        "evals/ai-review-control/README.md",
         "test/review-negative-control.test.ts",
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "test/sc-binding-split.test.ts"
+        "evals/ai-review-control/subjects/symptom-guard"
       ],
-      "issue": 2586
+      "issue": 3795
     }
   ]
 }
