@@ -137,16 +137,36 @@ function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | 
   return { reason: `more than ${MAX_THREAD_PAGES} pages of review threads` };
 }
 
+/**
+ * Whether a measured round covers this head (#3796): the round was made on it,
+ * or a successful `AI Review` run on it is one the #3585 skip step recorded on
+ * that round, because the head's diff equals the one the round reviewed. A
+ * merge of main that leaves the diff unchanged moves the head and writes no
+ * round for it, by design; the recorded run id is how the ledger says which
+ * round the new head repeats. The skip step records the id BEFORE it decides
+ * to skip, so a run it did not skip is on no round and reads as uncovered.
+ */
+export function headCovered(
+  rounds: readonly { sha: string; measured: boolean; unchangedRuns?: readonly string[] }[],
+  sha: string,
+  successRunIds: readonly string[],
+): boolean {
+  return rounds.some(
+    r => r.measured && (r.sha === sha || (r.unchangedRuns ?? []).some(id => successRunIds.includes(id))),
+  );
+}
+
 /** What the head's `AI Review` runs and the ledger say about whether it was reviewed. */
 function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { reason: string } {
   const runs = gh(["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`]);
   if (runs.status !== 0) return { reason: "the head's AI Review runs could not be listed" };
   let completedConclusions: string[];
+  let successRunIds: string[];
   try {
     const list: any[] = JSON.parse(runs.stdout).workflow_runs;
-    completedConclusions = list
-      .filter(r => r?.name === AI_REVIEW_WORKFLOW_NAME && r?.status === "completed")
-      .map(r => String(r.conclusion ?? "unknown"));
+    const finished = list.filter(r => r?.name === AI_REVIEW_WORKFLOW_NAME && r?.status === "completed");
+    completedConclusions = finished.map(r => String(r.conclusion ?? "unknown"));
+    successRunIds = finished.filter(r => r.conclusion === "success" && r.id != null).map(r => String(r.id));
   } catch {
     return { reason: "the list of the head's AI Review runs was not readable" };
   }
@@ -165,7 +185,7 @@ function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { 
         );
         if (sel.status === AI_REVIEW_LEDGER_READ) {
           const ledger = readLedger(sel.comment.body);
-          roundMeasured = ledger.status === AI_REVIEW_LEDGER_READ && ledger.rounds.some(r => r.sha === sha && r.measured);
+          roundMeasured = ledger.status === AI_REVIEW_LEDGER_READ && headCovered(ledger.rounds, sha, successRunIds);
         }
       } catch {
         roundMeasured = false;

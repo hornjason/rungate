@@ -22,9 +22,7 @@
  *    reason the two gates do not share an override label.
  *
  * Asked in that order because gate 1 is a cheap local read and gate 2 may pay
- * for a `gh issue list`.
- *
- * Issue: #443, #1261
+ * for a `gh issue list`. Issue: #443, #1261
  */
 
 import { readFileSync, existsSync, readdirSync, statSync } from 'fs';
@@ -32,7 +30,7 @@ import { join } from 'path';
 import { parseHookInput } from './lib/parseStdin';
 import { verifyPhaseRefusal } from '../lib/issue-create-override';
 import { isRunDirectory } from '../lib/active-workflow';
-import { filingGate, ledgerPath, recordAdjudication } from '../lib/issue-filing-gate';
+import { filingGate, filingIntentSettleRegistered, ledgerPath, readLedgerRows, recordAdjudication, recordRegistrationProof, runIdFor } from '../lib/issue-filing-gate';
 
 const WORK_DIR = process.env.RUNGATE_WORK_DIR || process.env.PAI_WORK_DIR || join(process.env.HOME!, '.rungate');
 
@@ -108,8 +106,10 @@ async function main() {
   // unadjudicated generally — open issues sat flat at 32 across three
   // readings while 8 closed and 8 were filed — so a gate that only runs
   // inside one phase would leave the intake rate untouched.
-  const gate = await filingGate(cmd, { projectRoot: process.cwd() });
+  const toolUseId = typeof payload.tool_use_id === 'string' ? payload.tool_use_id : null; // #3809: FilingIntentRelease's join
+  const gate = await filingGate(cmd, { projectRoot: process.cwd(), toolUseId });
   const unrecorded = gate.rows.filter(row => !recordAdjudication(row)).length;
+  if (gate.rows.some(r => r.intent === true)) recordRegistrationProof /* #3821 */({ readLedger: () => readLedgerRows(), append: r => recordAdjudication(r) }, () => filingIntentSettleRegistered(process.cwd()), runIdFor(process.cwd()).run);
   // A refusal says the override "is recorded beside the refusal it waived".
   // When the write failed that sentence is false, and a security control
   // asserting a guarantee it is not providing is worse than one that says

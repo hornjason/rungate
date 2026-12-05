@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3842-nuc-w45",
+      "paths": [
+        "lib/conformity.ts",
+        "lib/scaffold/board-keys.ts",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-board-keys.test.ts",
+        "test/scaffold-conformity.test.ts",
+        "CODE-MAP.md"
+      ],
+      "issue": 3842
+    }
+  ]
+}

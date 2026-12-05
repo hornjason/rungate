@@ -1012,6 +1012,17 @@ export const AI_REVIEW_LEDGER_TURNS_KEY = "turns";
 export const AI_REVIEW_LEDGER_MERGE_KEY = "merge";
 
 /**
+ * The ledger entry's list of `AI Review` run ids that were NOT reviewed again
+ * because the pull request's diff was unchanged since that round (#3585). The
+ * skip step writes each id onto the round it repeats, so this list says which
+ * runs (and so which heads) a round covers. Spelled as a literal here, as
+ * `AI_REVIEW_LEDGER_MERGE_KEY` is, and bound to
+ * `AI_REVIEW_LEDGER_UNCHANGED_FIELD` in `lib/scaffold/ai-review-step.ts` by an
+ * agreement test (#3796).
+ */
+export const AI_REVIEW_LEDGER_UNCHANGED_KEY = "unchanged";
+
+/**
  * The key holding the published rungate version the round ran under (#3133).
  *
  * The job runs `bunx rungate@<pin>`, so `lib/` reaches the reviewer only at a
@@ -1237,6 +1248,13 @@ export interface LedgerRound {
    * not the workflow that wrote the round.
    */
   remediesRecorded: boolean;
+  /**
+   * The ids of the `AI Review` runs the skip step recorded on this round: a
+   * push whose diff was unchanged since it (#3585). Absent on a round no
+   * skipped run was recorded on, and on every round before #3585. Ids are
+   * strings; the writer stores `GITHUB_RUN_ID` as text.
+   */
+  unchangedRuns?: string[];
   findings: ReviewFinding[];
 }
 
@@ -1736,6 +1754,13 @@ function toLedgerRound(raw: unknown): LedgerRound {
     keyable: e.identity === AI_REVIEW_LEDGER_IDENTITY,
     remediesDropped,
     remediesRecorded: versioned || remediesDropped,
+    ...(Array.isArray(e[AI_REVIEW_LEDGER_UNCHANGED_KEY])
+      ? {
+          unchangedRuns: (e[AI_REVIEW_LEDGER_UNCHANGED_KEY] as unknown[])
+            .filter((v): v is string | number => typeof v === "string" || typeof v === "number")
+            .map(String),
+        }
+      : {}),
     findings: measured
       ? (list as unknown[]).filter(
           (f): f is ReviewFinding => typeof f === "object" && f !== null && !Array.isArray(f),

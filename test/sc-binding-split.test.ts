@@ -69,7 +69,10 @@ const SPECS = join(REPO, "specs");
 // one orphaned `workflow-state.json` field each, and SC-237, a JSON schema
 // for a file nothing writes — and two of them were in the unclaimed half.
 // The per-spec census moved 120 -> 118 in the same commit.
-const UNCLAIMED_RATCHET = 150;
+// 150 -> 149 on 2026-12-05 (#3816): SC-73 is now claimed by
+// test/scaffold-fresh-repo.test.ts, so it leaves the unclaimed half for the
+// claimed one (257 -> 258 below). The per-spec census moved 118 -> 117.
+const UNCLAIMED_RATCHET = 149;
 
 /**
  * Checked, unmatchable, and a test file DOES declare it.
@@ -741,7 +744,9 @@ const UNCLAIMED_RATCHET = 150;
 // by name: a reading of the two checks over one tree plus the live run recorded
 // in the spec; no registered pattern expresses it; the describe in
 // test/distribution-contents-refusal.test.ts names it (2026-12-05).
-const CLAIMED_UNBINDABLE = 257;
+// 258: SC-73 (#3816), claimed by the describe in test/scaffold-fresh-repo.test.ts;
+// no registered pattern expresses it (2026-12-05).
+const CLAIMED_UNBINDABLE = 258;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

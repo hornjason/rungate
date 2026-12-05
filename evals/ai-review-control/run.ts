@@ -43,7 +43,9 @@
  */
 import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { dirname, join, posix } from "path";
+
+import { relativeImports } from "../../lib/text-path-scan";
 
 import {
   REVIEW_CONTROL_SUBJECTS_DIR,
@@ -169,6 +171,40 @@ export function loadBaseKeeps(path: string, subject: ReviewControlSubject): stri
 /** The tracked paths no `keeps` entry names. */
 export function unlistedPaths(paths: string[], keeps: readonly string[]): string[] {
   return paths.filter(p => !keeps.some(k => (k.endsWith("/") ? p.startsWith(k) : p === k)));
+}
+
+/**
+ * #3808. A base must load, not only be allowed. `drop` is what the prune removes;
+ * every relative import of a file it keeps must still resolve to a file it keeps.
+ * Returns one line per kept importer and dropped import, naming both, so the list
+ * is refreshed before anything is pushed. An import of a path the checkout never
+ * tracked is not named (it did not resolve on main either). `read` returns a
+ * file's text, or null when it cannot be read.
+ */
+export function keptImportsOfDropped(tracked: string[], drop: readonly string[], read: (path: string) => string | null): string[] {
+  const dropped = new Set(drop);
+  const all = new Set(tracked);
+  const out: string[] = [];
+  for (const file of tracked) {
+    if (dropped.has(file) || !/\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(file)) continue;
+    const text = read(file);
+    if (text === null) {
+      out.push(`${file} is kept and tracked but could not be read, so its imports are UNMEASURED and the base may not load.`);
+      continue;
+    }
+    for (const spec of new Set(relativeImports(text))) {
+      const base = posix.normalize(posix.join(posix.dirname(file), spec));
+      const candidates = [base, ...[".ts", ".tsx", ".mts", ".js", ".mjs", ".json"].map(e => base + e), ...[".ts", ".tsx", ".mts"].map(e => base.replace(/\.m?js$/, e)), ...[".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"].map(e => posix.join(base, "index" + e))];
+      // The file the import resolves to: the first candidate main tracks.
+      const target = candidates.find(c => all.has(c));
+      // An answer key is never kept, so a kept TEST importing it is the base's known shape (the route deletes the key; the pre-push hook loads only the conformity suite's own closure). A kept non-test file importing one is a base that does not load, and is named.
+      const keptTestOfKey = file.startsWith("test/") && target !== undefined && isAnswerKeyPath(target);
+      if (target !== undefined && dropped.has(target) && !keptTestOfKey) {
+        out.push(`${file} imports ${JSON.stringify(spec)}, which is ${target}, and the allowlist does not name it, so the base would not load. Add ${target} to base-keeps.txt (after reading it for the answer) and re-record, or refresh the list.`);
+      }
+    }
+  }
+  return out;
 }
 
 /** A tree a base would be: its tracked paths, the ones naming any of the names searched for, and the text at the subject's reviewPath. */
@@ -562,6 +598,9 @@ function pruneBase(subject: ReviewControlSubject, repo: string): number {
     if (top(repo) === top(import.meta.dir)) throw new Error(`${repo} is the checkout this script runs from; point --repo at the measurement worktree`);
     const tracked = gitOut(repo, ["ls-files", "-z"], [0]).split("\0").filter(p => p !== "");
     drop = unlistedPaths(tracked, loadBaseKeeps(BASE_KEEPS_PATH, subject));
+    // #3808. Refuse before any `git rm`: a kept file importing a dropped one is a base that does not load.
+    const orphaned = keptImportsOfDropped(tracked, drop, p => (existsSync(join(repo, p)) ? readFileSync(join(repo, p), "utf-8") : null));
+    if (orphaned.length > 0) throw new Error(`the base would not load, and nothing was removed:\n  ${orphaned.join("\n  ")}`);
     for (let i = 0; i < drop.length; i += 200) gitOut(repo, ["rm", "-q", "--", ...drop.slice(i, i + 200)], [0]);
   } catch (e) {
     process.stderr.write(`prune-base: ${(e as Error).message}\n`);
@@ -582,7 +621,9 @@ function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubje
   let violations: string[];
   try {
     const planted = defectLines(subjects, subject);
-    violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null, planted, loadBaseKeeps(BASE_KEEPS_PATH, subject)));
+    const tree = readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null, planted, loadBaseKeeps(BASE_KEEPS_PATH, subject));
+    violations = measurementBaseViolations(subject, names, tree);
+    violations.push(...baseImportViolations(repo, ref, tree.paths));
     // #3272. No defect line to search for is an unread quote check, not a pass.
     const unmarked = unmarkedPlants(subjects, subject);
     if (planted.length === 0 || unmarked.length > 0) {
@@ -599,6 +640,23 @@ function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubje
   }
   process.stdout.write(`${ref} cannot carry a reading of ${subject.id}:\n${violations.map(v => `  ${v}\n`).join("")}`);
   return REFUSED;
+}
+
+/**
+ * #3808. The same refusal prune-base makes, read on a base already cut: the files
+ * the base lost since the main commit it was cut from (the merge-base with
+ * origin/main) must not be imported by a file it kept. Reading against main's
+ * own tracked set keeps this free of imports main never resolved (quoted
+ * specifiers). A merge-base that cannot be found is UNMEASURED, not a pass.
+ */
+function baseImportViolations(repo: string, ref: string, basePaths: string[]): string[] {
+  const mb = spawnSync("git", ["merge-base", ref, "origin/main"], { cwd: repo, encoding: "utf-8" });
+  const from = mb.status === 0 ? mb.stdout.trim() : "";
+  if (from === "") return [`no merge-base of ${ref} with origin/main, so whether a kept file imports a file the base lost is UNMEASURED.`];
+  const mainTracked = gitOut(repo, ["ls-tree", "-r", "--name-only", "-z", from], [0]).split("\0").filter(Boolean);
+  const kept = new Set(basePaths);
+  const lost = mainTracked.filter(p => !kept.has(p));
+  return keptImportsOfDropped(mainTracked, lost, p => (kept.has(p) ? gitOut(repo, ["show", `${ref}:${p}`], [0]) : null));
 }
 
 /** `--name value`, or `null` when the flag is absent or carries no value. */
