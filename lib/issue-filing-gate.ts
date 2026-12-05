@@ -97,7 +97,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { hookRegistration, readRegistrationScopes } from "./hook-scopes";
+import { commandNamesHook } from "./hook-trees";
 import { dirname, join, resolve } from "path";
 
 import { githubSlugFromRemoteUrl, resolveRepoSlug } from "./branch-cleanup";
@@ -1434,7 +1434,8 @@ export const INTENT_KEY_SUFFIX = "#intent";
  * **It fails closed in these ways.** Nothing lapses until the ledger holds proof the
  * settle hook is installed: a settle row WRITTEN BY THE PostToolUse HOOK (a settle, or the heartbeat `recordHeartbeat` writes on
  * any Bash call), or a `Registration` row `recordRegistrationProof` writes when
- * the hook is in a settings scope, of any run in this ledger, sits inside the window:
+ * the hook is registered on PostToolUse for Bash in a settings scope, **of the intent's own checkout** (`run`;
+ * the ledger is one machine-wide file, so another checkout's proof says nothing about this one), sits inside the window:
  * the release hook's failure settles prove nothing about the success path, so a
  * consumer with only VerifyPhaseLock, or with VerifyPhaseLock and
  * FilingIntentRelease, keeps the 24 h behaviour. An intent naming no `tool_use_id` can only age out with the
@@ -1562,16 +1563,22 @@ function liveIntents(
   // this file is append-only, so order is the thing it always has.
   const live: (string | null)[] = [];
   // #3821: which calls a Post event settled, and whether this ledger has PROVEN
-  // the PostToolUse settle hook installed (a PostToolUse settle row of ANY run
-  // inside the window: the ledger is one file per machine, so the row shows the
-  // hook is installed here). See ORPHAN_AFTER_MS.
+  // the PostToolUse settle hook installed for the intent's own checkout (a proof
+  // row of the same `run` inside the window). See ORPHAN_AFTER_MS.
   const settled = new Set<string>();
-  let proven = false;
+  // The proof is per CHECKOUT (`run`): the ledger is one file per machine, and
+  // another checkout's settle hook says nothing about whether this one has it.
+  const provenRuns = new Set<string>();
   for (const row of rows) {
     if (row.settles == null) continue;
     const written = Date.parse(row.at);
-    if ((row.settledOn === "PostToolUse" || row.settledOn === "Registration") && Number.isFinite(written) && now - written <= window) {
-      proven = true;
+    if (
+      (row.settledOn === "PostToolUse" || row.settledOn === "Registration") &&
+      typeof row.run === "string" &&
+      Number.isFinite(written) &&
+      now - written <= window
+    ) {
+      provenRuns.add(row.run);
     }
     if (typeof row.toolUseId === "string") settled.add(row.toolUseId);
   }
@@ -1587,7 +1594,8 @@ function liveIntents(
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && now - at > window) continue;
     if (
-      proven &&
+      typeof row.run === "string" &&
+      provenRuns.has(row.run) &&
       typeof row.toolUseId === "string" &&
       !settled.has(row.toolUseId) &&
       Number.isFinite(at) &&
@@ -2015,12 +2023,15 @@ export const HEARTBEAT_EVERY_MS = 60 * 60 * 1000;
  */
 export function recordHeartbeat(
   io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
+  run: string | null,
   now: number = Date.now(),
 ): "WRITTEN" | "FRESH" | "UNMEASURED" {
+  // The proof names the checkout it was written in; with none nameable it proves nothing.
+  if (typeof run !== "string") return "UNMEASURED";
   const rows = io.readLedger();
   if (rows === null) return "UNMEASURED";
   for (const row of rows) {
-    if (row.settles == null || row.settledOn !== "PostToolUse") continue;
+    if (row.settles == null || row.settledOn !== "PostToolUse" || row.run !== run) continue;
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && now - at <= HEARTBEAT_EVERY_MS) return "FRESH";
   }
@@ -2028,7 +2039,7 @@ export function recordHeartbeat(
   const key = `heartbeat/${at}${SETTLE_KEY_SUFFIX}`;
   const wrote = io.append({
     at,
-    run: null,
+    run,
     key,
     id: "heartbeat",
     title: "FilingIntentSettle heartbeat",
@@ -2068,8 +2079,10 @@ export function recordHeartbeat(
 export function recordRegistrationProof(
   io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
   hookRegistered: () => boolean,
+  run: string | null,
   now: number = Date.now(),
 ): "WRITTEN" | "FRESH" | "NOT_REGISTERED" | "UNMEASURED" {
+  if (typeof run !== "string") return "UNMEASURED";
   let registered = false;
   try {
     registered = hookRegistered();
@@ -2080,7 +2093,7 @@ export function recordRegistrationProof(
   const rows = io.readLedger();
   if (rows === null) return "UNMEASURED";
   for (const row of rows) {
-    if (row.settles == null || row.settledOn !== "Registration") continue;
+    if (row.settles == null || row.settledOn !== "Registration" || row.run !== run) continue;
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && now - at <= HEARTBEAT_EVERY_MS) return "FRESH";
   }
@@ -2088,7 +2101,7 @@ export function recordRegistrationProof(
   const key = `registration/${at}${SETTLE_KEY_SUFFIX}`;
   const wrote = io.append({
     at,
-    run: null,
+    run,
     key,
     id: "registration",
     title: "FilingIntentSettle registered",
@@ -2111,11 +2124,38 @@ export function recordRegistrationProof(
   return wrote ? "WRITTEN" : "UNMEASURED";
 }
 
-/** Is `FilingIntentSettle` registered in any settings scope of this project or machine? Throws on an unreadable scope that leaves it unproven. */
+/**
+ * Does any settings document register `hook` on PostToolUse with a matcher that
+ * covers Bash? Name alone is not enough: the same command under Stop, or under
+ * a Write matcher, would never fire after a Bash call. A document that does not
+ * parse throws, so the caller reads UNMEASURED rather than "not registered".
+ */
+export function settingsRegisterPostToolUseBash(docs: readonly string[], hook: string): boolean {
+  for (const doc of docs) {
+    const parsed = JSON.parse(doc) as { hooks?: { PostToolUse?: unknown } };
+    const groups = parsed?.hooks?.PostToolUse;
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups as { matcher?: unknown; hooks?: unknown }[]) {
+      const m = typeof g?.matcher === "string" ? g.matcher : "";
+      const coversBash = m === "" || m === "*" || new RegExp(`^(?:${m})$`).test("Bash");
+      if (!coversBash || !Array.isArray(g.hooks)) continue;
+      if ((g.hooks as { command?: unknown }[]).some(h => typeof h?.command === "string" && commandNamesHook(h.command, hook))) return true;
+    }
+  }
+  return false;
+}
+
+/** Is `FilingIntentSettle` registered on PostToolUse for Bash in a settings scope of this project or machine? Throws on an unparseable scope. */
 export function filingIntentSettleRegistered(projectRoot: string, home: string = homedir()): boolean {
-  const readFile = (path: string): string | null => (existsSync(path) ? readFileSync(path, "utf-8") : null);
-  const scopes = readRegistrationScopes(projectRoot, home, readFile, []);
-  return hookRegistration("FilingIntentSettle", scopes).verdict === "registered";
+  const docs = [
+    join(projectRoot, ".claude", "settings.json"),
+    join(projectRoot, ".claude", "settings.local.json"),
+    join(home, ".claude", "settings.json"),
+    join(home, ".claude", "settings.local.json"),
+  ]
+    .filter(p => existsSync(p))
+    .map(p => readFileSync(p, "utf-8"));
+  return settingsRegisterPostToolUseBash(docs, "FilingIntentSettle");
 }
 
 /**

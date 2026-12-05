@@ -23,6 +23,7 @@ import {
   settleCommandIntents,
   recordHeartbeat,
   recordRegistrationProof,
+  settingsRegisterPostToolUseBash,
   HEARTBEAT_EVERY_MS,
   type FilingLedgerRow,
 } from "../lib/issue-filing-gate";
@@ -297,21 +298,24 @@ describe("#3821 an intent no Post event settled lapses after a Bash call's longe
     expect(budgetAt(ledger, LATER)).toBe(2);
   });
 
-  test("the proof is the ledger's: another run's settle row lets a denied intent of this one lapse", () => {
+  test("the proof is the checkout's: another run's settle row does not lapse this run's denied intent", () => {
     const mine = reserved("toolu_v", "s.9/" + AT + "/0", "run-a");
     const theirs = reserved("toolu_w", "s.10/" + AT + "/0", "run-b");
     const ledger = [...mine, ...theirs];
     settle(ledger, "toolu_w");
-    expect(repoIntents(ledger, ORIGIN, LATER), "run-a's denied intent lapses on run-b's proof; run-b's settled one counts").toEqual([
-      theirs[0].key,
-    ]);
+    expect(repoIntents(ledger, ORIGIN, LATER), "run-b's proof is not run-a's: both count").toEqual([mine[0].key, theirs[0].key]);
+    const third = reserved("toolu_x", "s.11/" + AT + "/0", "run-a");
+    expect(recordHeartbeat(io(third), "run-b", NOW + 10 * 60_000), "run-b's heartbeat does not prove run-a").toBe("WRITTEN");
+    expect(repoIntents(third, ORIGIN, LATER)).toEqual([third[0].key]);
+    expect(recordHeartbeat(io(third), "run-a", NOW + 10 * 60_000)).toBe("WRITTEN");
+    expect(repoIntents(third, ORIGIN, LATER), "run-a's own heartbeat lapses run-a's denied intent").toEqual([]);
     expect(repoIntents(ledger, ORIGIN, SOON), "inside the bound both count").toEqual([mine[0].key, theirs[0].key]);
   });
 
   test("a heartbeat is the proof in a fresh ledger: the first denied create lapses, and without it nothing does", () => {
     const denied = reserved("toolu_hb", "s.30/" + AT + "/0");
     expect(budgetAt(denied, LATER), "no proof yet: fails closed").toBe(1);
-    expect(recordHeartbeat(io(denied), NOW + 10 * 60_000)).toBe("WRITTEN");
+    expect(recordHeartbeat(io(denied), "run", NOW + 10 * 60_000)).toBe("WRITTEN");
     expect(budgetAt(denied, LATER), "the heartbeat proves the hook; the denied intent lapses").toBe(0);
     expect(budgetAt(denied, SOON), "inside the bound it still counts").toBe(1);
   });
@@ -320,31 +324,55 @@ describe("#3821 an intent no Post event settled lapses after a Bash call's longe
     const denied = reserved("toolu_rg", "s.40/" + AT + "/0");
     expect(budgetAt(denied, LATER), "no proof yet: fails closed").toBe(1);
     const unreg = reserved("toolu_rg2", "s.41/" + AT + "/0");
-    expect(recordRegistrationProof(io(unreg), () => false, NOW + 1000)).toBe("NOT_REGISTERED");
-    expect(recordRegistrationProof(io(unreg), () => { throw new Error("unreadable scope"); }, NOW + 1000)).toBe("UNMEASURED");
+    expect(recordRegistrationProof(io(unreg), () => false, "run", NOW + 1000)).toBe("NOT_REGISTERED");
+    expect(recordRegistrationProof(io(unreg), () => { throw new Error("unreadable scope"); }, "run", NOW + 1000)).toBe("UNMEASURED");
     expect(budgetAt(unreg, LATER), "hook not registered: the create may have run, the 24 h hold stays").toBe(1);
-    expect(recordRegistrationProof(io(denied), () => true, NOW + 1000)).toBe("WRITTEN");
+    expect(recordRegistrationProof(io(denied), () => true, "run", NOW + 1000)).toBe("WRITTEN");
     expect(budgetAt(denied, LATER), "hook registered: the denied intent lapses after the bound").toBe(0);
     expect(budgetAt(denied, SOON), "inside the bound it still counts").toBe(1);
     const n = denied.length;
-    expect(recordRegistrationProof(io(denied), () => true, NOW + 2000)).toBe("FRESH");
+    expect(recordRegistrationProof(io(denied), () => true, "run", NOW + 2000)).toBe("FRESH");
     expect(denied.length).toBe(n);
-    expect(recordRegistrationProof({ readLedger: () => null, append: () => true }, () => true)).toBe("UNMEASURED");
+    expect(recordRegistrationProof({ readLedger: () => null, append: () => true }, () => true, "run")).toBe("UNMEASURED");
+  });
+
+  test("a registration proof is the checkout's: another run's does not lapse this run's intent", () => {
+    const denied = reserved("toolu_rc", "s.42/" + AT + "/0", "run-a");
+    expect(recordRegistrationProof(io(denied), () => true, "run-b", NOW + 1000)).toBe("WRITTEN");
+    expect(budgetAt(denied, LATER), "run-b's registration is not run-a's").toBe(1);
+    expect(recordRegistrationProof(io(denied), () => true, null, NOW + 1000), "no nameable checkout, no proof").toBe("UNMEASURED");
+    expect(recordRegistrationProof(io(denied), () => true, "run-a", NOW + 1000)).toBe("WRITTEN");
+    expect(budgetAt(denied, LATER)).toBe(0);
+  });
+
+  test("registration means PostToolUse on a matcher that covers Bash: a Stop or Write registration does not count", () => {
+    const doc = (event: string, matcher: string | undefined, cmd = "bun /h/FilingIntentSettle.hook.ts") =>
+      JSON.stringify({ hooks: { [event]: [{ ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: "command", command: cmd }] }] } });
+    const reg = (d: string) => settingsRegisterPostToolUseBash([d], "FilingIntentSettle");
+    expect(reg(doc("PostToolUse", "Bash"))).toBe(true);
+    expect(reg(doc("PostToolUse", "Edit|Bash"))).toBe(true);
+    expect(reg(doc("PostToolUse", undefined))).toBe(true);
+    expect(reg(doc("PostToolUse", "*"))).toBe(true);
+    expect(reg(doc("Stop", "Bash"))).toBe(false);
+    expect(reg(doc("PreToolUse", "Bash"))).toBe(false);
+    expect(reg(doc("PostToolUse", "Write"))).toBe(false);
+    expect(reg(doc("PostToolUse", "Bash", "bun /h/Other.hook.ts"))).toBe(false);
+    expect(() => reg("{not json")).toThrow();
   });
 
   test("a heartbeat is written at most once an hour, and a stale proof is refreshed", () => {
     const ledger = reserved("toolu_hb2", "s.31/" + AT + "/0");
-    expect(recordHeartbeat(io(ledger), NOW)).toBe("WRITTEN");
+    expect(recordHeartbeat(io(ledger), "run", NOW)).toBe("WRITTEN");
     const n = ledger.length;
-    expect(recordHeartbeat(io(ledger), NOW + HEARTBEAT_EVERY_MS - 1000)).toBe("FRESH");
+    expect(recordHeartbeat(io(ledger), "run", NOW + HEARTBEAT_EVERY_MS - 1000)).toBe("FRESH");
     expect(ledger.length).toBe(n);
-    expect(recordHeartbeat(io(ledger), NOW + HEARTBEAT_EVERY_MS + 1000)).toBe("WRITTEN");
-    expect(recordHeartbeat({ readLedger: () => null, append: () => true })).toBe("UNMEASURED");
+    expect(recordHeartbeat(io(ledger), "run", NOW + HEARTBEAT_EVERY_MS + 1000)).toBe("WRITTEN");
+    expect(recordHeartbeat({ readLedger: () => null, append: () => true }, "run")).toBe("UNMEASURED");
   });
 
   test("a heartbeat row is no intent and no release: the budget and the run count read the same without it", () => {
     const ledger = reserved("toolu_hb3", "s.32/" + AT + "/0");
-    recordHeartbeat(io(ledger), NOW + 1000);
+    recordHeartbeat(io(ledger), "run", NOW + 1000);
     expect(budgetAt(ledger, SOON)).toBe(1);
     expect(intentsInRun(ledger, "run", SOON)).toBe(1);
     expect(ledger.some(r => r.emitted === true && r.key?.startsWith("heartbeat/"))).toBe(false);
@@ -415,8 +443,9 @@ describe("#3821 FilingIntentSettle hook", () => {
     seed("toolu_p");
     expect(run(SETTLE_HOOK, { hook_event_name: "PostToolUse", tool_use_id: "toolu_p" }).status).toBe(0);
     const out = rows();
-    expect(out.length).toBe(2);
+    expect(out.length, "the intent, its settle, and the hook's own checkout's heartbeat (the seeded intent is another run's)").toBe(3);
     expect(out[1].settles).toBe(out[0].key);
+    expect(out[2].key?.startsWith("heartbeat/")).toBe(true);
   });
 
   test("another id or no id settles nothing (one heartbeat only), and a non-Bash tool writes nothing", () => {

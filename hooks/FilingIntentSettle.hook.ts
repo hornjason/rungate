@@ -21,7 +21,7 @@
  */
 
 import { parseHookInput } from './lib/utils';
-import { readLedgerRows, recordAdjudication, recordHeartbeat, settleCommandIntents } from '../lib/issue-filing-gate';
+import { readLedgerRows, recordAdjudication, recordHeartbeat, runIdFor, settleCommandIntents } from '../lib/issue-filing-gate';
 import { errorFacts, recordHookFiring } from '../lib/hook-evidence';
 
 const HOOK = 'FilingIntentSettle';
@@ -38,7 +38,7 @@ async function main() {
       { readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) },
     );
     // Every Bash call keeps the proof fresh, so a fresh ledger's first denied create lapses too.
-    const beat = recordHeartbeat({ readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) });
+    const beat = recordHeartbeat({ readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) }, runIdFor(process.cwd()).run);
     if (beat === 'WRITTEN') recordHookFiring(HOOK, 'heartbeat', { sessionId: input.session_id });
     if (reading.outcome === 'NO_INTENT') process.exit(0);
     recordHookFiring(HOOK, reading.outcome.toLowerCase(), {
