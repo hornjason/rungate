@@ -17,7 +17,9 @@
  * free (`BLOCKED_BY_PENDING_REVIEW`). Both used to exit 0, so the round passed
  * with a finding held to no answer. Both now refuse the round, driven below.
  *
- * Covers CRC-B8 (CODE-REVIEW-CONVERGENCE-SPEC.md).
+ * Toward the criterion, not ticking it (ADR-045 decision 9): the generated gate runs the
+ * published rungate, which still exits 0 on both until a release carries this and
+ * the workflow pin moves.
  *
  * Scope, decided by Jason on 2026-12-04 (#3573): a pull request from a fork is
  * outside the criterion. Its read-only token cannot post a thread, and neither
@@ -123,7 +125,7 @@ describe("every finding is answered", () => {
     expect(bodies).toHaveLength(1); // posted, so visible, but in no thread
     expect(r.outcome).toBe("FAILED");
     expect(aiReviewThreadsExitCode(r)).toBe(1);
-    expect(r.detail.join("\n")).toContain("refusing the round (CRC-B8)");
+    expect(r.detail.join("\n")).toContain("refusing the round");
   });
 
   test("the same finding placed in a thread on another changed file does not refuse (control)", async () => {
@@ -159,6 +161,16 @@ describe("every finding is answered", () => {
   test("a pending-review lock the clear cannot free refuses the round", async () => {
     const clear = async () => ({ cleared: 0, message: "nothing to delete" });
     const r = await postReviewThreads(reading([finding]), async () => PENDING, f => carryKey(f), undefined, undefined, clear);
+    expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
+    expect(aiReviewThreadsExitCode(r)).toBe(1);
+  });
+
+  test("a 403 beside a pending-review lock in one round still refuses (the lock outranks the fork excuse)", async () => {
+    const second = { file: "src/b.ts", line: 3, summary: "null deref", failure_scenario: "x=null" };
+    const post: AiReviewThreadPoster = async req =>
+      req.path === "src/a.ts" ? { ok: false, status: 403, message: "Resource not accessible" } : PENDING;
+    const clear = async () => ({ cleared: 0, message: "nothing to delete" });
+    const r = await postReviewThreads(reading([finding, second]), post, f => carryKey(f), undefined, undefined, clear);
     expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
     expect(aiReviewThreadsExitCode(r)).toBe(1);
   });

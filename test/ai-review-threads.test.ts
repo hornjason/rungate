@@ -479,7 +479,7 @@ describe("postReviewThreads", () => {
     // Observed on #1731 across three runs, when it exited 0 because nobody could
     // clear a lock held by the job's own identity. Since #3534 the job clears its
     // own lock first; what reaches this outcome is a lock it could not free, and
-    // then the findings are in no thread. It exits non-zero (#3738, CRC-B8): a
+    // then the findings are in no thread. It exits non-zero (#3738): a
     // round that held findings to no answer must not pass.
     const { sent, post } = recorder(() => ({ ok: false, status: 422, message: PENDING_422 }));
     const r = await postReviewThreads(reading([finding]), post);

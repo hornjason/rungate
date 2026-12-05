@@ -817,16 +817,8 @@ export async function postReviewThreads(
     if (forbidden > 0) detail.push(`${forbidden} further review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, so not held to an answer (CRC-B8 residual: fork)`);
     return { outcome: "FAILED", attempted: threads.length, posted, demoted, pullComments, together, detail };
   }
-  if (forbidden > 0) {
-    // #3078, the declared residual: a fork's read-only token cannot post
-    // anywhere, so these findings are held to no answer. Said, not hidden.
-    detail.push(
-      `${forbidden} review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, ` +
-        `so ${forbidden === 1 ? "its finding is" : "their findings are"} not held to an answer (CRC-B8 residual: fork). ` +
-        `The adjudicator's annotation still carries them.`,
-    );
-    return { outcome: "DEGRADED_NO_WRITE", attempted: threads.length, posted, demoted, pullComments, together, detail };
-  }
+  // A pending-review lock refuses (#3738), so it outranks the fork excuse: a round
+  // with both has a finding in no thread that the fork scope does not cover.
   if (pending > 0) {
     return {
       outcome: "BLOCKED_BY_PENDING_REVIEW",
@@ -837,6 +829,16 @@ export async function postReviewThreads(
       together,
       detail,
     };
+  }
+  if (forbidden > 0) {
+    // #3078, the declared residual: a fork's read-only token cannot post
+    // anywhere, so these findings are held to no answer. Said, not hidden.
+    detail.push(
+      `${forbidden} review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, ` +
+        `so ${forbidden === 1 ? "its finding is" : "their findings are"} not held to an answer (CRC-B8 residual: fork). ` +
+        `The adjudicator's annotation still carries them.`,
+    );
+    return { outcome: "DEGRADED_NO_WRITE", attempted: threads.length, posted, demoted, pullComments, together, detail };
   }
   detail.push(
     `posted ${posted} review ${posted === 1 ? "comment" : "comments"}` +

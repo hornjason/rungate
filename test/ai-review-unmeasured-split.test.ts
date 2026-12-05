@@ -877,7 +877,7 @@ describe("CRC-M12 (#3131): a round whose findings reached no thread records none
       existing: [],
       post: async body => (bodies.push(body), { ok: true }),
     });
-    // The round refuses since #3738 (CRC-B8): the finding is on the conversation only.
+    // The round refuses since #3738: the finding is on the conversation only.
     expect(first).toMatchObject({ outcome: "FAILED", posted: 1, pullComments: 1 });
     expect(bodies).toHaveLength(1);
     const sent: string[] = [];
