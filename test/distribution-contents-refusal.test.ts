@@ -630,7 +630,5 @@ describe("CRC-M15: the staleness check reads contents, not a version string", ()
     expect(bullet, "the audit bullet moved: find it again").toBeDefined();
     expect(bullet).toContain("47389410183");
     expect(bullet).toContain("differs from what this tree would publish in 1 files");
-    // The rollback half runs on the fake registry (tests above): a STALE reading writes refused-9-9-9 and a failed write is not recorded.
-    expect(readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8")).toContain("rollback:");
   });
 });

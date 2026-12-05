@@ -738,8 +738,8 @@ const UNCLAIMED_RATCHET = 150;
 // names it (2026-12-05).
 // 257: CRC-M15 (#3725) ticked by `sync-sc-status --only CRC-M15` — the staleness
 // check refuses a package whose version is acceptable and whose contents differ,
-// by name: a reading of a release workflow's shell over a fake registry plus a
-// recorded live run; no registered pattern expresses it; the describe in
+// by name: a reading of the two checks over one tree plus the live run recorded
+// in the spec; no registered pattern expresses it; the describe in
 // test/distribution-contents-refusal.test.ts names it (2026-12-05).
 const CLAIMED_UNBINDABLE = 257;
 

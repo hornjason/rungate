@@ -3,8 +3,7 @@
     {
       "owner": "w/3725-nuc-w31",
       "paths": [
-        "test/distribution-contents-refusal.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "test/sc-binding-split.test.ts"
       ],
       "issue": 3725
     }
