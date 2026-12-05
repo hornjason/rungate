@@ -43,7 +43,7 @@ deployment path currently reaches zero hooks.
 | AgentBriefGuard | AgentBriefGuard.hook.ts | 42 | SC-367, SC-370 | Deep logic in hook — extract to lib/. **Declared at USER scope since #1585; registered live in ~/.claude/settings.json (2026-11-15, #2225).** It reads and writes `WORK_DIR`/`BASE_DIR` (`~/.rungate`, `~/.claude`), so it guards machine state; its `project` registration never loaded in the worktree sessions where agents spawn agents. The repo no longer registers it (SC-518) and reports it UNMEASURED. The session-start hook-currency reading reports it if user settings stops registering it (#2229). |
 | GateEnforcement | GateEnforcement.hook.ts | 92 | SC-369, SC-370 | Thin trigger — signal shaping and the doc-hygiene sweep live in lib/gate-enforcement.ts |
 | AgentVerdictCapture | AgentVerdictCapture.hook.ts | 182 | SC-370, SC-371 | Acceptable |
-| HookCurrency | HookCurrency.hook.ts | 148 | SC-370, SC-371 | Acceptable — **since #3067, when `RUNGATE_FOLDER_SYNC` is exactly `true` (opt-in, off by default since #3079's review round 4), it first fast-forwards the session's folder and each hook tree to origin/main when that is safe** (HEAD on main or a parked snapshot of origin/main, no git operation in progress, no tracked edits, no uchg/schg or filtered file in the update's path; a mode-only change is not an edit) and reports `updated <old>..<new> (N commits)` plus every merged commit that touched `hooks/`; anything else is reported and left alone, and no lock is ever changed. Logic in `syncFolderToOriginMain`; the write calls are exactly fetch and merge, each with `SYNC_WRITE_CONFIG` on top of the isolation. Then two readings, both thin triggers: `scripts/check-installed-hook-currency.ts` for `.git/hooks` (#879) and `lib/hook-tree-currency.ts` for how old the tree a Claude Code registration resolves to is (#1216). Its git runner is `spawnGitRunner`, which is `lib/git-isolation.ts` in both projections — the directories it reads are by definition unsupervised, and git executes its own config |
+| HookCurrency | HookCurrency.hook.ts | 149 | SC-370, SC-371 | Acceptable — **since #3067, when `RUNGATE_FOLDER_SYNC` is exactly `true` (opt-in, off by default since #3079's review round 4), it first fast-forwards the session's folder and each hook tree to origin/main when that is safe** (HEAD on main or a parked snapshot of origin/main, no git operation in progress, no tracked edits, no uchg/schg or filtered file in the update's path; a mode-only change is not an edit) and reports `updated <old>..<new> (N commits)` plus every merged commit that touched `hooks/`; anything else is reported and left alone, and no lock is ever changed. Logic in `syncFolderToOriginMain`; the write calls are exactly fetch and merge, each with `SYNC_WRITE_CONFIG` on top of the isolation. Then, **since #3729, it reinstalls every STALE managed git hook from the generator** (`refreshStaleHooks`: marker present and bytes differ; absent, hand-written and symlinked hooks are never written, and nothing is written from a generator tree behind `RUNGATE_HOOK_REFRESH_BASE`, default `origin/main`) so a merged generator change reaches the next push. Then two readings, both thin triggers: `scripts/check-installed-hook-currency.ts` for `.git/hooks` (#879) and `lib/hook-tree-currency.ts` for how old the tree a Claude Code registration resolves to is (#1216). Its git runner is `spawnGitRunner`, which is `lib/git-isolation.ts` in both projections — the directories it reads are by definition unsupervised, and git executes its own config |
 | StaleTTLCleanup | StaleTTLCleanup.hook.ts | 170 | SC-370, SC-371 | Acceptable |
 | CommitEnforcement | CommitEnforcement.hook.ts | 146 | SC-304, SC-370 | Acceptable |
 | SpecSCGuard | SpecSCGuard.hook.ts | 123 | SC-370, SC-371 | Acceptable |
@@ -275,13 +275,13 @@ Two cautions for anyone repeating the reading:
 
 `lib/hook-tree-currency.ts` answers the second caution above, and
 `hooks/HookCurrency.hook.ts` prints it once per session beside #879's
-installed-git-hook reading. The reading itself repairs nothing: every git
+installed-git-hook reading. The tree reading itself repairs nothing (the git-hook half reinstalls stale managed hooks since #3729): every git
 invocation in it is a query, asserted as such, because silently moving code
 somebody is executing removes the one moment they could have noticed.
 
 Since #3067 the same hook can run a folder sync FIRST, which does fetch and
 fast-forward. It is opt-in: it runs only when `RUNGATE_FOLDER_SYNC` is
-exactly `true`, and with it off the hook is the report-only reading above.
+exactly `true`, and with it off the hook still reinstalls stale git hooks (#3729) but moves no checkout.
 When on, it fetches and fast-forwards the session's repository and each hook
 tree's, when HEAD is on `main` or a parked snapshot of `origin/main` and
 nothing is in the way, and reports every update it makes. So at SessionStart
