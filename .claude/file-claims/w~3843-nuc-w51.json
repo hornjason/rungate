@@ -3,10 +3,7 @@
     {
       "owner": "w/3843-nuc-w51",
       "paths": [
-        "evals/ai-review-control/README.md",
-        "evals/ai-review-control/baselines/review-control-readings.json",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "test/review-negative-control.test.ts"
+        "evals/ai-review-control/base-keeps.txt"
       ],
       "issue": 3843
     }
