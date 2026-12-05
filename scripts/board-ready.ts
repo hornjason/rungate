@@ -48,8 +48,9 @@ import {
   type Dependent,
   type Incumbent,
 } from "../lib/board-ready-fanout";
-import { enginePrefixReading, readBoardProjectId, readExpediteLabel } from "../lib/config-readers";
+import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels } from "../lib/config-readers";
 import {
+  heldByLabelLines,
   heldReason,
   holdsReadySlot,
   readyCap,
@@ -57,6 +58,7 @@ import {
   activeMilestone,
   scopedCandidates,
   selectReady,
+  withoutHeldLabels,
   workNextReading,
   type ReadyFileClaims,
 } from "../lib/board-ready-rule";
@@ -1007,7 +1009,7 @@ async function main(): Promise<number> {
   // either, and `[]` is the honest reading for it: UNPLACED, sorted behind
   // everything the plan does place.
   const labelsOfNumber = new Map(dependents.map(d => [d.number, d.labels]));
-  const eligible = decisions
+  const movers = decisions
     .filter(dec => dec.move)
     .map(dec => ({
       ...dec,
@@ -1016,6 +1018,10 @@ async function main(): Promise<number> {
       dueOn: dueOfNumber.get(dec.number) ?? null,
       unblocks: unblocksOfNumber.get(dec.number) ?? null,
     }));
+  // #3759: a consumer's hold labels keep an issue out of every later step,
+  // the expedite lane included, and the skip is named with its label.
+  const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, readHoldLabels(root));
+  for (const line of heldByLabelLines(heldByLabel)) console.log(line);
   const occ = readyOccupancy(occupied, dispatchable, cap);
   // The ENGINE milestone family, from this project's own config (#1943):
   // a phase number only orders inside its own family. It SAYS when it could

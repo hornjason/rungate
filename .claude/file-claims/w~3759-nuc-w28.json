@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3759-nuc-w28",
+      "paths": [
+        "lib/board-ready-rule.ts",
+        "scripts/board-ready.ts",
+        "test/board-ready-rule.test.ts",
+        "lib/config-readers.ts"
+      ],
+      "issue": 3759
+    }
+  ]
+}

@@ -399,6 +399,35 @@ export function readReviewAgentLogins(projectRoot: string): string[] | null {
   return logins.map(l => (l as string).trim());
 }
 
+/**
+ * The labels a consumer says mark an issue no worker may take
+ * (`board.holdLabels`, #3759), or `[]`. The Ready filler never promotes an
+ * issue carrying one. `[]` is the honest reading of an unconfigured tree: no
+ * label is held, which is the behaviour before the key existed. A value that
+ * is not a list of non-blank strings throws, naming the key.
+ */
+export function readHoldLabels(projectRoot: string): string[] {
+  return holdLabelsIn(tryLoadRungateConfig(projectRoot));
+}
+
+export function holdLabelsIn(config: unknown): string[] {
+  const board = (config as Record<string, unknown> | null | undefined)?.board;
+  if (board === undefined) return [];
+  if (typeof board !== "object" || Array.isArray(board)) {
+    throw new Error(`the rungate config's \`board\` is ${JSON.stringify(board)}, not an object, so \`board.holdLabels\` cannot be read`);
+  }
+  const raw = (board as Record<string, unknown>).holdLabels;
+  if (raw === undefined) return [];
+  // A corrupt declaration is not an absent one: reading `"ready-for-human"` or
+  // `[3]` as "no hold" would promote the very cards the consumer meant to hold.
+  if (!Array.isArray(raw) || !raw.every(l => typeof l === "string" && l.trim() !== "")) {
+    throw new Error(
+      `the rungate config's \`board.holdLabels\` is ${JSON.stringify(raw)}: it must be a list of labels, each a non-blank string`,
+    );
+  }
+  return raw.map(l => (l as string).trim());
+}
+
 /** One `board.<key>` label: absent, blank and non-string are all `null`. */
 function readBoardLabel(projectRoot: string, key: string): string | null {
   return boardLabelIn(tryLoadRungateConfig(projectRoot), key);
