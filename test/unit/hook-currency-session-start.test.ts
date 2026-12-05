@@ -252,6 +252,27 @@ describe('#3729: a stale managed hook is reinstalled at session start', () => {
     expect(generatorTreeIsCurrent(dir, 'base')).toMatch(/differ from base/);
   });
 
+  test('generatorTreeIsCurrent: a generator inside another repository, or an input outside lib/scaffold, is refused', () => {
+    const outer = join(FIX, 'outer');
+    mkdirSync(join(outer, 'lib'), { recursive: true });
+    mkdirSync(join(outer, 'node_modules', 'gen', 'lib'), { recursive: true });
+    git(outer, ['init', '-q', '-b', 'main']);
+    git(outer, ['config', 'user.email', 't@example.com']);
+    git(outer, ['config', 'user.name', 'T']);
+    writeFileSync(join(outer, 'lib', 'harness-identity.ts'), 'export const a = 1;\n');
+    git(outer, ['add', '.']);
+    git(outer, ['commit', '-q', '-m', 'base']);
+    git(outer, ['branch', 'base']);
+    // the enclosing repository passes every ancestry and diff check: only the toplevel test refuses
+    expect(generatorTreeIsCurrent(outer, 'base')).toBeNull();
+    expect(generatorTreeIsCurrent(join(outer, 'node_modules', 'gen'), 'base')).toMatch(
+      /not a git checkout of its own/,
+    );
+    // an edit to a module the generator imports from outside lib/scaffold
+    writeFileSync(join(outer, 'lib', 'harness-identity.ts'), 'export const a = 2;\n');
+    expect(generatorTreeIsCurrent(outer, 'base')).toMatch(/uncommitted changes/);
+  });
+
   test('a hand-written hook is not replaced', () => {
     const body = '#!/bin/sh\n# mine\nexit 0\n';
     const dir = repo('refresh-hand-written', body);

@@ -64,7 +64,7 @@
  */
 
 import { execFileSync } from "child_process";
-import { chmodSync, existsSync, lstatSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join } from "path";
 import { fileURLToPath } from "url";
 
@@ -776,6 +776,20 @@ export async function readHookCurrency(
  * re-scaffold has always replaced them, and the line says so.
  */
 export function generatorTreeIsCurrent(generatorRoot: string, base: string): string | null {
+  // A generator that is not its own work tree (a consumer's node_modules/rungate)
+  // resolves every git call below to the ENCLOSING repository, whose history and
+  // ignore rules are not the generator's: the guard would pass vacuously there.
+  try {
+    const top = execFileSync("git", ["-C", generatorRoot, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (top === "" || realpathSync(top) !== realpathSync(generatorRoot)) {
+      return `the generator at ${generatorRoot} is not a git checkout of its own, so its history cannot be read`;
+    }
+  } catch {
+    return `the generator at ${generatorRoot} is not a git checkout, so its history cannot be read`;
+  }
   try {
     execFileSync("git", ["-C", generatorRoot, "merge-base", "--is-ancestor", base, "HEAD"], {
       stdio: "ignore",
@@ -811,8 +825,12 @@ export function generatorTreeIsCurrent(generatorRoot: string, base: string): str
   }
 }
 
-/** What generatorHooks imports from the generator tree. */
-const GENERATOR_INPUTS = ["lib/scaffold", "lib/secret-patterns.ts"];
+/**
+ * What generatorHooks imports from the generator tree: lib/scaffold/steps.ts
+ * reaches about sixty modules under lib/ (harness-identity.ts, secret-patterns.ts, ...),
+ * so the whole of lib/ is the input set, not a hand-picked subset of it.
+ */
+const GENERATOR_INPUTS = ["lib"];
 
 export async function refreshStaleHooks(
   project: string,
