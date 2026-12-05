@@ -288,7 +288,10 @@ export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: s
       // A comment is evidence, not a write. Only the Bot's marker counts; a person's
       // comment that reads like one (an owner forging it) is ignored.
       const by = actorOf({ actor: e.author });
-      const marker = isActionsBot(by.actor, by.actorType) ? parseHoldRunMarker(e.body) : null;
+      // An edited comment keeps its author, so a person with write access could rewrite the Bot's
+      // marker; one with any edit time is not the run's evidence.
+      const edited = e.lastEditedAt !== undefined && e.lastEditedAt !== null;
+      const marker = isActionsBot(by.actor, by.actorType) && !edited ? parseHoldRunMarker(e.body) : null;
       if (marker === null) continue;
       if (typeof e.createdAt !== "string") return { why: `#${issue}'s hold-run marker has no time` };
       markers.push({ issue, ...marker, at: e.createdAt });

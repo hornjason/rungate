@@ -31,7 +31,7 @@ const TARGET_QUERY = `query($owner:String!,$name:String!,$number:Int!,$label:Str
     issue(number:$number){
       id state
       labels(first:100){ pageInfo{ hasNextPage } nodes{ name } }
-      projectItems(first:50){ pageInfo{ hasNextPage } nodes{ id project{ id } } }
+      projectItems(first:50){ pageInfo{ hasNextPage } nodes{ id project{ id } fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } } } }
     }
   }
 }`;
@@ -50,7 +50,7 @@ export function liveDeps(repo: string, projectId: string, graphql: Graphql): Hol
             id?: string;
             state?: string;
             labels?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { name?: string }[] };
-            projectItems?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { id?: string; project?: { id?: string } }[] };
+            projectItems?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { id?: string; project?: { id?: string }; fieldValueByName?: { name?: string } | null }[] };
           } | null;
         };
       };
@@ -66,6 +66,7 @@ export function liveDeps(repo: string, projectId: string, graphql: Graphql): Hol
         labelId: r.repository?.label?.id ?? null,
         labeled: (i.labels.nodes ?? []).some(l => l.name?.toLowerCase() === label.toLowerCase()),
         itemId: item?.id ?? null,
+        column: item?.fieldValueByName?.name ?? null,
         closed: i.state.toUpperCase() !== "OPEN",
       };
     },

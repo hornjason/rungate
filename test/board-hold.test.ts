@@ -98,6 +98,14 @@ describe("#3789: applying a hold", () => {
     expect(calls).toEqual(["read #3125", `move PVTI_1 -> Backlog`]);
   });
 
+  test("a card already in Backlog is moved but the run does not claim a Status write (#3794)", async () => {
+    const { deps } = fakeDeps({ labeled: true, column: HOLD_COLUMN });
+    const out = await applyHold(input("Hold: again", BOT), deps);
+    expect(out.status === "applied" && out.wrote).toEqual([]);
+    const elsewhere = await applyHold(input("Hold: x", BOT), fakeDeps({ labeled: true, column: "Ready" }).deps);
+    expect(elsewhere.status === "applied" && elsewhere.wrote).toEqual([`project status ${HOLD_COLUMN}`]);
+  });
+
   test("`Unhold:` removes the label and does not move the card", async () => {
     const { deps, calls } = fakeDeps({ labeled: true });
     const out = await applyHold(input("Unhold: Jason answered"), deps);
@@ -241,7 +249,7 @@ describe("#3789: the live deps, against a fake graphql", () => {
   test("read asks for the label, the issue's labels and its cards, and picks the card on the configured project", async () => {
     const f = fake(issueNode());
     const t = await f.deps.read(3125, HOLD_LABEL);
-    expect(t).toEqual({ issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine", closed: false });
+    expect(t).toEqual({ issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine", column: null, closed: false });
     expect(f.calls[0]!.v).toEqual({ owner: "acme", name: "widgets", number: 3125, label: HOLD_LABEL });
     for (const part of ["label(name:$label)", "labels(first:100)", "projectItems(first:50)", "project{ id }"]) {
       expect(f.calls[0]!.q).toContain(part);

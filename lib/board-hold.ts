@@ -64,6 +64,8 @@ export interface HoldTarget {
   labeled: boolean;
   /** The issue's card on the configured project, or `null` when it is not on it. */
   itemId: string | null;
+  /** The card's Status before the run, when read. A write onto the value it already holds leaves no event, so the marker must not claim one (#3794). */
+  column?: string | null;
   /** True unless the issue is open: a closed issue's card is where its work finished. */
   closed: boolean;
 }
@@ -143,7 +145,9 @@ export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldO
     if (refused !== null) {
       return { status: "refused", why: `#${input.issue} carries ${HOLD_LABEL} but its card did not move to ${HOLD_COLUMN}: ${refused}` };
     }
-    wrote.push(`project status ${HOLD_COLUMN}`);
+    // Already in the column: the write changes nothing and the timeline holds no event for it, so
+    // listing it would excuse a person's own earlier move to Backlog.
+    if (!sameLogin(target.column ?? "", HOLD_COLUMN)) wrote.push(`project status ${HOLD_COLUMN}`);
     return {
       status: "applied",
       message: `labelled #${input.issue} ${HOLD_LABEL} and moved its card to ${HOLD_COLUMN} (${comment.reason.replace(/\s+/g, " ")})`,

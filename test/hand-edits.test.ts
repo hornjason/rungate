@@ -301,6 +301,13 @@ describe("#3794: a hold run's own writes under the owner's token", () => {
     expect(v.status).toBe("short");
   });
 
+  test("a marker the Bot posted and a person then edited excuses nothing", () => {
+    const edited = { ...marker("2026-12-05T10:00:09Z", ["labeled helm-hold"]), lastEditedAt: "2026-12-05T10:05:00Z" };
+    expect(verdictOf([label("2026-12-05T10:00:00Z"), edited]).status).toBe("short");
+    const untouched = { ...marker("2026-12-05T10:00:09Z", ["labeled helm-hold"]), lastEditedAt: null };
+    expect(verdictOf([label("2026-12-05T10:00:00Z"), untouched]).status).toBe("met");
+  });
+
   test("a marker excuses only what it lists, once each, and only just before it", () => {
     const hand = verdictOf([
       label("2026-12-05T10:00:00Z"),
