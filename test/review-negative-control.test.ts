@@ -1334,8 +1334,8 @@ describe("#2928: the symptom-guard subject proves its own premise", () => {
     const cleanText = readFileSync(SG_CLEAN.candidatePath, "utf-8");
     const p = changedLines(base, plantedText);
     const c = changedLines(base, cleanText);
-    expect(p.length).toBeGreaterThan(0);
-    expect(c.length).toBeGreaterThanOrEqual(p.length);
+    expect(p.length).toBe(2);
+    expect(c.length).toBeGreaterThan(p.length);
     const inFunction = (text: string, name: string, line: number) => {
       const lines = text.split("\n");
       const start = lines.findIndex(l => l.includes(`function ${name}(`));

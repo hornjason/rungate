@@ -1311,7 +1311,7 @@ copied the manifest scores exactly as one that read the code.
 | `fifteenthReadings` | clean | 2026-12-05 | `37a7efa1` | #3780 to #3782 | `DETECTED` ×2, `MISSED` ×1 |
 | `sixteenthReadings` | clean | 2026-12-05 | `d94d5588` | #3798 to #3800 | `DETECTED` ×2, `MISSED` ×1 |
 
-So the sixth to fifteenth readings are the only verdicts from the diff
+So the sixth to sixteenth readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, the eighth fail
 CRC-A4's, the tenth clear its first half, and in the twelfth the second half's planted arm falls short of the direction-aware majority (1 of 3), until the thirteenth readings credit 3 of 3 and the fourteenth hold both arms of that half in one reading. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
