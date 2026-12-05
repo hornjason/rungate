@@ -110,6 +110,9 @@ import {
   netGrowthCeiling,
   countNetGrowth,
   readNetGrowth,
+  cachedNetGrowth,
+  cachedIssueComments,
+  FILING_READ_CACHE_WINDOW_MS,
   type NetGrowthReading,
   type CommentExemption,
   type CommentTarget,
@@ -8691,3 +8694,200 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
   });
 });
 
+
+/**
+ * #3775 — the filing gate reuses its GitHub reads between filings.
+ *
+ * Serves no criterion: it cuts an unmetered API spend on every filing
+ * (agent-workbench #630). Every case counts calls on a client that lives in
+ * memory; nothing reaches GitHub.
+ *
+ * Proved able to fail, by hand, each mutation reverted after the run:
+ * - `cachedNetGrowth` not writing the entry: the 30 s, wiring cases red (two walks);
+ * - `readFilingCache` ignoring the window: the third-filing case red;
+ * - `cachedIssueComments` keyed without the count: the comment-added case red;
+ * - the wiring in `filingGate` reading `growthReader` directly: the wiring case red.
+ */
+describe("#3775: the gate's growth and comment reads are reused between filings", () => {
+  const T0 = Date.parse("2026-12-05T12:00:00.000Z");
+  let dir: string;
+  let seq = 0;
+  const freshDir = () => join(scratch, `read-cache-${seq++}`);
+  beforeEach(() => {
+    dir = freshDir();
+  });
+
+  const walkClient = (calls: { walks: number }, rows: () => unknown[] = () => []) =>
+    ({
+      rest: {
+        issues: {
+          listForRepo: async () => {
+            calls.walks += 1;
+            return { data: rows() };
+          },
+        },
+      },
+    }) as unknown as GitHubClient;
+  const opened = (n: number) => ({ number: n, created_at: new Date(T0 - 3_600_000).toISOString(), state: "open" });
+
+  /** A checkout whose slug resolves: no insteadOf rewrite, as FG-277 documents. */
+  const slugTree = (name: string, config: Record<string, unknown>): string => {
+    const root = join(scratch, `read-cache-tree-${name}`);
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "x", ...config }));
+    // late-env-ok: the child is `git`, which reads none of this file's variables.
+    for (const args of [["init", "-q", "-b", "main"], ["remote", "add", "origin", FIXTURE_ORIGIN]]) {
+      expect(spawnSync("git", ["-C", root, ...args], { encoding: "utf-8" }).status).toBe(0);
+    }
+    commitConfigTree(root);
+    // late-env-ok: as above.
+    spawnSync("git", ["-C", root, "config", "--unset-all", `url.${root}.remote.git.insteadOf`], { encoding: "utf-8" });
+    return root;
+  };
+
+  const readerOver = (calls: { walks: number }) => (root: string, now: number) =>
+    readNetGrowth(root, now, () => walkClient(calls, () => [opened(1)]));
+
+  test("two growth reads 30 s apart walk once; one past the window walks again", async () => {
+    const root = slugTree("growth", {});
+    const calls = { walks: 0 };
+    const read = readerOver(calls);
+    const first = await cachedNetGrowth(root, T0, read, dir);
+    const second = await cachedNetGrowth(root, T0 + 30_000, read, dir);
+    expect(first).toEqual({ reading: "MEASURED", opened: 1, closed: 0 });
+    expect(second, "the reused reading is the one that was taken").toEqual(first);
+    expect(calls.walks, "the second filing walked the tracker again").toBe(1);
+    await cachedNetGrowth(root, T0 + FILING_READ_CACHE_WINDOW_MS + 1, read, dir);
+    expect(calls.walks, "a read past the window must walk afresh").toBe(2);
+  });
+
+  test("an unreadable, corrupt or future-stamped entry is a fresh walk, never an answer", async () => {
+    const root = slugTree("corrupt", {});
+    const key = (await (async () => {
+      const calls = { walks: 0 };
+      await cachedNetGrowth(root, T0, readerOver(calls), dir);
+      return readdirSync(dir).filter(f => f.endsWith(".json"))[0];
+    })()) as string;
+    expect(key, "the first read kept nothing").toBeDefined();
+    const file = join(dir, key);
+    const bad: Record<string, string> = {
+      garbage: "{not json",
+      "wrong shape": JSON.stringify({ at: T0, value: { reading: "MEASURED", opened: "many", closed: 0 } }),
+      "no stamp": JSON.stringify({ value: { reading: "MEASURED", opened: 9, closed: 9 } }),
+      "stamped in the future": JSON.stringify({ at: T0 + 3_600_000, value: { reading: "MEASURED", opened: 9, closed: 9 } }),
+      "an UNMEASURED value": JSON.stringify({ at: T0, value: { reading: "UNMEASURED", why: "x" } }),
+    };
+    for (const [name, text] of Object.entries(bad)) {
+      writeFileSync(file, text);
+      const calls = { walks: 0 };
+      const r = await cachedNetGrowth(root, T0 + 1_000, readerOver(calls), dir);
+      expect(calls.walks, `${name}: the entry was used`).toBe(1);
+      expect(r, `${name}: the answer must come from the walk`).toEqual({ reading: "MEASURED", opened: 1, closed: 0 });
+    }
+  });
+
+  test("an UNMEASURED growth reading is not kept: a recovered token is used at once", async () => {
+    const root = slugTree("unmeasured", {});
+    const calls = { walks: 0 };
+    const failing = (r: string, now: number) =>
+      readNetGrowth(r, now, () => {
+        calls.walks += 1;
+        throw new Error("HTTP 502");
+      });
+    expect((await cachedNetGrowth(root, T0, failing, dir)).reading).toBe("UNMEASURED");
+    expect((await cachedNetGrowth(root, T0 + 1_000, failing, dir)).reading).toBe("UNMEASURED");
+    expect(calls.walks, "a failure was reused").toBe(2);
+    const ok = await cachedNetGrowth(root, T0 + 2_000, readerOver({ walks: 0 }), dir);
+    expect(ok).toMatchObject({ reading: "MEASURED" });
+  });
+
+  const comment = (id: number) => ({ id, body: "c", author_association: "OWNER", user: { login: "a", type: "User" } });
+
+  test("comments are reused while the tracker's count is unchanged, and a new comment is never missed", async () => {
+    const root = slugTree("comments", {});
+    let reads = 0;
+    let thread = [comment(1)];
+    const read = async () => {
+      reads += 1;
+      return thread as never;
+    };
+    await cachedIssueComments(root, null, 1500, 1, T0, read, dir);
+    const again = await cachedIssueComments(root, null, 1500, 1, T0 + 30_000, read, dir);
+    expect(again).toEqual([comment(1)]);
+    expect(reads, "the same count was read twice").toBe(1);
+
+    thread = [comment(1), comment(2)];
+    const grown = await cachedIssueComments(root, null, 1500, 2, T0 + 40_000, read, dir);
+    expect(reads, "a new comment changed the count and must be read").toBe(2);
+    expect(grown, "the new comment was missed").toHaveLength(2);
+
+    await cachedIssueComments(root, null, 1500, null, T0 + 50_000, read, dir);
+    await cachedIssueComments(root, null, 1500, null, T0 + 60_000, read, dir);
+    expect(reads, "an absent count means maybe, so it is never reused").toBe(4);
+
+    await cachedIssueComments(root, null, 1500, 2, T0 + FILING_READ_CACHE_WINDOW_MS + 100_000, read, dir);
+    expect(reads, "past the window the comments are read afresh").toBe(5);
+  });
+
+  test("a failed comment read throws and keeps nothing", async () => {
+    const root = slugTree("comment-fail", {});
+    let reads = 0;
+    const failing = async (): Promise<never> => {
+      reads += 1;
+      throw new Error("HTTP 502");
+    };
+    await expect(cachedIssueComments(root, null, 7, 1, T0, failing, dir)).rejects.toThrow("HTTP 502");
+    await expect(cachedIssueComments(root, null, 7, 1, T0 + 1_000, failing, dir)).rejects.toThrow("HTTP 502");
+    expect(reads).toBe(2);
+  });
+
+  const AT = "2026-12-05T12:00:00.000Z";
+  const filingCmd =
+    'gh issue create --title "zqxjReadReuse drops a sweep it started" ' +
+    `--body "lib/issue-filing-gate.ts drops 3 of 41 rows over 900 runs. Claim 7. ${DECLARED}"`;
+
+  test("through filingGate: two filings 30 s apart walk the trailing day once, a third past the window twice", async () => {
+    const root = slugTree("wired", { ship: { mode: "direct", since: "2026-10-19", reason: "stabilising" } });
+    const calls = { walks: 0 };
+    const gate = (now: string) =>
+      filingGate(filingCmd, {
+        projectRoot: root,
+        now,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => [],
+        appendLedger: () => true,
+        readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
+        readPlan: { list: () => [] as string[], show: () => null },
+        connectGitHub: () => walkClient(calls, () => [opened(1)]),
+        cacheDir: dir,
+      });
+    const first = await gate(AT);
+    await gate(new Date(Date.parse(AT) + 30_000).toISOString());
+    expect(first.rows[0].netGrowth, "the first filing must have read the day").toMatchObject({ reading: "MEASURED" });
+    expect(calls.walks, "the second filing walked the tracker again").toBe(1);
+    await gate(new Date(Date.parse(AT) + FILING_READ_CACHE_WINDOW_MS + 1_000).toISOString());
+    expect(calls.walks, "a filing past the window must walk afresh").toBe(2);
+  });
+
+  test("through filingGate: an injected reader is not reused unless a cache directory is named", async () => {
+    const root = slugTree("injected", { ship: { mode: "direct", since: "2026-10-19", reason: "stabilising" } });
+    let reads = 0;
+    const gate = () =>
+      filingGate(filingCmd, {
+        projectRoot: root,
+        now: AT,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => [],
+        appendLedger: () => true,
+        readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
+        readPlan: { list: () => [] as string[], show: () => null },
+        readGrowth: async () => {
+          reads += 1;
+          return { reading: "MEASURED", opened: 1, closed: 0 };
+        },
+      });
+    await gate();
+    await gate();
+    expect(reads, "an injected reader was reused with no directory named").toBe(2);
+  });
+});
