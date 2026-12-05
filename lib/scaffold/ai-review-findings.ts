@@ -2261,6 +2261,9 @@ export type AnsweredDecision =
   | { write: false; reason: string }
   | { write: true; state: "success" | "failure" | "error"; description: string };
 
+/** The reply a class finding wants, as the status description names it (#3796). */
+export const AI_REVIEW_POPULATION_REPLY_FORM = "population: N sites, M defective — search: <what>";
+
 function cutDescription(text: string): string {
   return text.length <= AI_REVIEW_ANSWERED_DESCRIPTION_MAX
     ? text
@@ -2309,10 +2312,21 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
   if (named.length > 0) {
     // The count and the first thread, not every thread: the cap is 140.
     const first = named[0]!.replace(/^"|"( \(.*\))?$/g, "");
+    // #3796: a class thread wants a reply of one exact form, and the 140
+    // characters are all pr-watch relays, so the form leads and the thread
+    // follows. The form is spelled once, in `AI_REVIEW_POPULATION_REPLY_FORM`.
+    // The count and the first thread are the OWED class threads', not the
+    // plain unanswered ones listed before them in `named`.
+    const owedList = owed.status === "MEASURED" ? owed.owed : [];
+    const owedFirst = (owedList[0] ?? "").replace(/^"|"( \(.*\))?$/g, "");
     return {
       write: true,
       state: "failure",
-      description: cutDescription(`${named.length} finding thread(s) unanswered, reply on each. First: ${first}`),
+      description: cutDescription(
+        owedList.length > 0
+          ? `${owedList.length} class thread(s) need a reply: ${AI_REVIEW_POPULATION_REPLY_FORM}. First: ${owedFirst}`
+          : `${named.length} finding thread(s) unanswered, reply on each. First: ${first}`,
+      ),
     };
   }
   if (unanswered.status === "UNMEASURED") return err(`Replies not read: ${unanswered.reason}`);

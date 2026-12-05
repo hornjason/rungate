@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3796-rg-w367",
+      "paths": [
+        "scripts/ai-review-answered.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "test/ai-review-answered.test.ts"
+      ],
+      "issue": 3796
+    }
+  ]
+}
