@@ -28,7 +28,7 @@ const HOOK = resolve(import.meta.dir, "../hooks/FilingIntentRelease.hook.ts");
 const URL_OUT = "https://github.com/hornjason/rungate/issues/3786\n";
 const FAIL_OUT = "Exit code 1\nopen /x/body.md: no such file or directory";
 
-const base = (key: string): FilingLedgerRow => ({
+const base = (key: string) => ({
   at: AT,
   key,
   id: "new",
@@ -45,7 +45,8 @@ const base = (key: string): FilingLedgerRow => ({
 /** A ledger holding one intent reserved for `toolUseId`, the way the gate writes it. */
 function reserved(toolUseId: string | null, key = "s.1/" + AT + "/0") {
   const ledger: FilingLedgerRow[] = [];
-  const reading = reserveAllowance({ ...base(key), toolUseId }, "run", {
+  // Only the fields the intent logic reads; the rest of the row is the gate's.
+  const reading = reserveAllowance({ ...base(key), toolUseId } as FilingLedgerRow, "run", {
     now: NOW,
     append: r => (ledger.push(r), true),
     readLedger: () => ledger,
