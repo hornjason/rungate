@@ -1149,7 +1149,10 @@ export async function main(argv: string[]): Promise<number> {
         `\n  Ready lane — unblocked and unclaimed; placed phases first, then unplaced work (SC-2741, ADR-035)`,
       );
       console.log(`    Focus: ${active.why}`);
-      for (const line of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(`  ${line}`);
+      // Held cards the writer never promotes are not named as pullable (#3759); a card
+      // already in Ready stays named, since it stays there.
+      const namable = writable.filter(i => i.status === READY || withoutHeldLabels([i], holdLabels).held.length === 0);
+      for (const line of mirrorNamingLines(namable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(`  ${line}`);
       console.log(`    depth: ${cap ?? "UNMEASURED"}. ${selection.why}`);
       // Under `--ready` only (#1962, round 2): this run did attempt a Ready
       // promotion, so a refusal here is a true statement about it.

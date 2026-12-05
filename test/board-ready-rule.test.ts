@@ -2225,11 +2225,13 @@ describe("#3759: a consumer's board.holdLabels keep a card out of Ready", () => 
     expect(heldByLabelLines([])).toEqual([]);
   });
 
-  test("the config reader: absent, malformed and blank entries read as none", () => {
+  test("the config reader: absent reads as none, a corrupt value throws", () => {
     expect(holdLabelsIn(null)).toEqual([]);
     expect(holdLabelsIn({ board: {} })).toEqual([]);
-    expect(holdLabelsIn({ board: { holdLabels: "needs-info" } })).toEqual([]);
-    expect(holdLabelsIn({ board: { holdLabels: [" needs-info ", "", 3, "x"] } })).toEqual(["needs-info", "x"]);
+    expect(holdLabelsIn({ board: { holdLabels: [" needs-info ", "x"] } })).toEqual(["needs-info", "x"]);
+    expect(() => holdLabelsIn({ board: { holdLabels: "needs-info" } })).toThrow(/board\.holdLabels/);
+    expect(() => holdLabelsIn({ board: { holdLabels: [3] } })).toThrow(/board\.holdLabels/);
+    expect(() => holdLabelsIn({ board: { holdLabels: ["a", ""] } })).toThrow(/board\.holdLabels/);
   });
 });
 
