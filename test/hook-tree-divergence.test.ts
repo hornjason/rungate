@@ -28,17 +28,18 @@
  * #713 says `AgentBriefGuard` is "dead in both trees… wired nowhere". It is
  * registered, at PROJECT scope, in `<repo>/.claude/settings.json` as
  * `bun ${CLAUDE_PROJECT_DIR}/hooks/AgentBriefGuard.hook.ts` — the rungate
- * copy. The measurement read `~/.claude/settings.json` alone, where it is
- * genuinely absent, and took zero hits as absence. That is #646's trap: a
+ * copy (that was the state when #713 was written; #1585 and SC-518 since
+ * moved it to USER scope, see the SC-3 / #1585 case near the end of this
+ * file). The measurement read `~/.claude/settings.json` alone, where it was
+ * then absent, and took zero hits as absence. That is #646's trap: a
  * negative result over a store you did not write, erring toward believing
  * nothing happened, with the control — *is it wired ANYWHERE?* — never run.
  *
- * It needs no new check. `.claude/rungate/hooks.json` declares it
- * `enabled: true, scope: "project"`, so #479's live reconciliation already
- * reports `unregistered` the moment `.claude/settings.json` stops naming it.
- * The case below asserts the premise is false rather than leaving a wrong
- * sentence in a closed issue, and reads the registration through the same
- * binding the rest of this file uses.
+ * It needs no new check. `.claude/rungate/hooks.json` now declares it
+ * `enabled: true, scope: "user"`, and #479's reconciler reports `dual-scope`
+ * if a project registration comes back. The case near the end of the file
+ * asserts the repo does NOT register it, and reads the registration through
+ * the same binding the rest of this file uses.
  *
  * ## SC-4 and SC-5: met on 2026-12-02, as machine state
  *
