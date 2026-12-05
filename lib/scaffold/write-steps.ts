@@ -198,8 +198,13 @@ export function runScaffoldWriteSteps(
   const copilotInstructions = `# Copilot Instructions\n\nRead [AGENTS.md](../AGENTS.md) for project context, key files, specs, and workflow.\n\nAll project knowledge lives in AGENTS.md. Start there.\n`;
   safeWrite(join(projectPath, ".github", "copilot-instructions.md"), copilotInstructions, ".github/copilot-instructions.md", actions);
 
-  // Phase 0.7: regenerate the conformity test. Strategy passed, not looked up — the label carries the project's own test dir, which may not be `test/` (#208).
-  regenerateOwned(join(projectPath, testDirName, "scaffold-conformity.test.ts"), generateConformityTest(projectPath), `${testDirName}/scaffold-conformity.test.ts`, actions, "regenerate");
+  // Phase 0.7: regenerate the conformity test. Strategy passed, not looked up — the label names the directory, and a project scaffolded before #3807 holds its suite in `tests/` (#208).
+  const conformityBody = generateConformityTest(projectPath);
+  regenerateOwned(join(projectPath, testDirName, "scaffold-conformity.test.ts"), conformityBody, `${testDirName}/scaffold-conformity.test.ts`, actions, "regenerate");
+  // A suite an earlier scaffold put in `tests/` is kept current rather than left to go stale beside the new one (#3807).
+  if (existsSync(join(projectPath, "tests", "scaffold-conformity.test.ts"))) {
+    regenerateOwned(join(projectPath, "tests", "scaffold-conformity.test.ts"), conformityBody, "tests/scaffold-conformity.test.ts", actions, "regenerate");
+  }
 
   // Validators. These used to run outside the `if (fix)` block with a `{ fix }`
   // flag, which is why `addFrontmatterToSpecs` is the one step audit ever
