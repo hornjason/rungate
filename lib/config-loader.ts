@@ -127,6 +127,26 @@ export function configuredSurfaceBudget(projectRoot: string): number | null {
   return resolved.config.instructionSurface?.budgetBytes ?? null;
 }
 
+/**
+ * #3761: the ignored paths a consumer says a run or an install rebuilds
+ * (`worktrees.rebuiltIgnored`, an array of path prefixes), which the worktree
+ * census does not count as someone's unsaved work. `[]` is the default, and it
+ * is a statement: nothing beyond the built-in rules passes. Only a relative,
+ * non-empty string with no `..` segment is kept; anything else names nothing,
+ * so a malformed entry errs toward keeping the tree. A malformed config throws,
+ * with the rest of one.
+ */
+export function configuredRebuiltIgnored(projectRoot: string): string[] {
+  const resolved = resolveConfig(projectRoot);
+  if (resolved.status === "absent") return [];
+  const raw = (resolved.config as { worktrees?: { rebuiltIgnored?: unknown } }).worktrees?.rebuiltIgnored;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (p): p is string =>
+      typeof p === "string" && p.trim() !== "" && !p.startsWith("/") && !p.split("/").includes(".."),
+  );
+}
+
 /** ship.js:1705's fallback, kept identical so normalisation changes no run. */
 export const DEFAULT_TEST_TIMEOUT = 120000;
 
