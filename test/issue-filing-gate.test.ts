@@ -8736,13 +8736,12 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
     const root = join(scratch, `read-cache-tree-${name}`);
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
     writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "x", ...config }));
-    // late-env-ok: the child is `git`, which reads none of this file's variables.
+    const env = { ...process.env };
     for (const args of [["init", "-q", "-b", "main"], ["remote", "add", "origin", FIXTURE_ORIGIN]]) {
-      expect(spawnSync("git", ["-C", root, ...args], { encoding: "utf-8" }).status).toBe(0);
+      expect(spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", env }).status).toBe(0);
     }
     commitConfigTree(root);
-    // late-env-ok: as above.
-    spawnSync("git", ["-C", root, "config", "--unset-all", `url.${root}.remote.git.insteadOf`], { encoding: "utf-8" });
+    spawnSync("git", ["-C", root, "config", "--unset-all", `url.${root}.remote.git.insteadOf`], { encoding: "utf-8", env });
     return root;
   };
 
