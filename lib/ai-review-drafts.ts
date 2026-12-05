@@ -185,10 +185,14 @@ const CLUSTER_SPAN = 5;
  */
 function sameLocatedCluster(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const f = AI_REVIEW_FINDING_FIELDS;
-  // The file as `priorMatches` reads it (`normaliseRepoPath`), so `lib/a.ts` and
+  // The file through `normaliseRepoPath` (as `priorMatches` now also reads it), so `lib/a.ts` and
   // `./lib/a.ts` are one place; a path it cannot read compares as written.
   const file = (r: Record<string, unknown>): string => normaliseRepoPath(r[f.file]) ?? String(r[f.file] ?? "").trim();
   if (file(a) !== file(b)) return false;
+  // Identical wording in one file is one defect however far apart the lines
+  // are (round-2 finding on #3731: 100 and 106 counted one run each).
+  const words = (r: Record<string, unknown>): string => findingIdentity({ ...r, [f.line]: null, [f.file]: "" });
+  if (words(a) === words(b)) return true;
   // Line 1 is a line here: `priorMatches` reads the text of any line of 1 or more,
   // so a line-1 finding that clustered with nothing would be counted one run per
   // wording and then judged new against the real line.

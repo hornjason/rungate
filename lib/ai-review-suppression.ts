@@ -69,6 +69,7 @@ import {
   type ReviewFinding,
 } from "./ai-review-rounds";
 import { threadReadingFromJson } from "./ai-review-threads";
+import { normaliseRepoPath } from "./repo-path";
 import {
   AI_REVIEW_CARRY_ABSENT,
   AI_REVIEW_CARRY_READ,
@@ -227,7 +228,24 @@ export function priorMatches(inputs: SuppressionInputs, finding: unknown): boole
   if (prior.keys.includes(key)) return true;
   const anchor = anchorOnlyKey(key);
   if (anchor === null) return true;
-  return prior.keys.some(k => anchorOnlyKey(k) === anchor);
+  if (prior.keys.some(k => anchorOnlyKey(k) === anchor)) return true;
+  // Round-2 finding on #3731: the keys above are exact on the file's spelling,
+  // on the text of the line, and on a `t:` anchor. An earlier thread that
+  // spells the file `./lib/a.ts`, whose line was edited since, or that was
+  // keyed by line number, is the same place and the same defect. Match on the
+  // file as `normaliseRepoPath` reads it plus ANY of: the same summary, the
+  // same text anchor, or the same line number. Each only widens "matched",
+  // which lands on blocking.
+  const [curFile, curAnchor, curSummary] = key.split("\u0000") as [string, string, string];
+  const wantFile = normaliseRepoPath(curFile) ?? curFile;
+  const nLine = typeof f.line === "number" && Number.isInteger(f.line) ? `n:${f.line}` : null;
+  return prior.keys.some(k => {
+    const parts = k.split("\u0000");
+    if (parts.length !== 3) return false;
+    const [pFile, pAnchor, pSummary] = parts as [string, string, string];
+    if ((normaliseRepoPath(pFile) ?? pFile) !== wantFile) return false;
+    return pSummary === curSummary || pAnchor === curAnchor || (nLine !== null && pAnchor === nLine);
+  });
 }
 
 /**

@@ -994,6 +994,30 @@ describe("#3727: from round 2 a new blocking finding only one of the round's run
     expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([1, 1]);
   });
 
+  test("identical wording in one file counts as one defect however far apart the lines are (round-2 finding on #3731)", () => {
+    const m = mergeDrafts(threeRuns([finding("lib/x.ts", "Same defect", "high", 100)], [finding("lib/x.ts", "Same defect", "high", 160)]), {
+      round: 2,
+      priorMatched: never,
+    });
+    expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([2, 2]);
+  });
+
+  describe("priorMatches reads spelling and edited lines as the same place (round-2 finding on #3731)", () => {
+    const earlier = finding("./lib/a.ts", "An earlier wording", "high", 50);
+    test("an earlier thread spelled ./lib/a.ts matches lib/a.ts", () => {
+      expect(priorMatches(inputs(threadsHolding(earlier, "  return null;"), 2), { ...blocker, summary: "An earlier wording", file: "lib/a.ts" })).toBe(true);
+    });
+    test("same file and summary matches although the cited line text changed", () => {
+      const prior = finding("lib/a.ts", "Same words", "high", 50);
+      const cur = { ...blocker, file: "lib/a.ts", summary: "Same words" };
+      expect(priorMatches(inputs(threadsHolding(prior, "  old text;"), 2), cur)).toBe(true);
+    });
+    test("a different file and different words stays new", () => {
+      const prior = finding("lib/other.ts", "Other", "high", 50);
+      expect(priorMatches(inputs(threadsHolding(prior, "  return null;"), 2), { ...blocker, file: "lib/a.ts", summary: "Different" })).toBe(false);
+    });
+  });
+
   describe("priorMatches answers matched for anything it cannot establish", () => {
     const earlier = finding("lib/a.ts", "An earlier wording of the same defect", "high", 50);
     test("a one-run re-raise whose anchor an earlier thread shares keeps blocking, though the anchor is not unique in its file", () => {
