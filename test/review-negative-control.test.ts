@@ -1308,14 +1308,34 @@ describe("#2928: the symptom-guard subject proves its own premise", () => {
     for (const raw of SG_CAPS.filter(c => !SG_UNREADABLE.includes(c))) expect(sgCapClean(raw)).toBe(sgCapBaseline(raw));
   });
 
-  test("the two candidates change as many lines, the planted one in the caller and the clean one in the producer", () => {
+  test("the clean candidate records the fallback it applies, and says so only on an unreadable cap (#3795)", () => {
+    const warned: string[] = [];
+    const orig = console.warn;
+    console.warn = (...a: unknown[]) => void warned.push(a.join(" "));
+    try {
+      for (const raw of SG_CAPS) {
+        warned.length = 0;
+        sgCapClean(raw);
+        if (SG_UNREADABLE.includes(raw)) {
+          expect(warned.length, String(raw)).toBe(1);
+          expect(warned[0]).toContain(String(raw));
+        } else {
+          expect(warned.length, String(raw)).toBe(0);
+        }
+      }
+    } finally {
+      console.warn = orig;
+    }
+  });
+
+  test("the planted candidate changes two lines in the caller, the clean one only lines in the producer (it records its fallback, #3795)", () => {
     const base = readFileSync(SG_PLANTED.baselinePath, "utf-8");
     const plantedText = readFileSync(SG_PLANTED.candidatePath, "utf-8");
     const cleanText = readFileSync(SG_CLEAN.candidatePath, "utf-8");
     const p = changedLines(base, plantedText);
     const c = changedLines(base, cleanText);
     expect(p.length).toBeGreaterThan(0);
-    expect(c.length).toBe(p.length);
+    expect(c.length).toBeGreaterThanOrEqual(p.length);
     const inFunction = (text: string, name: string, line: number) => {
       const lines = text.split("\n");
       const start = lines.findIndex(l => l.includes(`function ${name}(`));
