@@ -85,6 +85,11 @@ function liveBoardModeOf(env: Record<string, string | undefined>): { mode: LiveB
 export const CURRENCY_READING_ENV = "RUNGATE_PROJECT_STATE_CURRENCY";
 export const CURRENCY_READING_VALUE = "reading";
 
+/** A release tag push or the release rehearsal: the runs whose checkout IS the candidate tree (#3770). */
+export function isReleaseRun(env: Record<string, string | undefined>): boolean {
+  return env.GITHUB_REF_TYPE === "tag" || (env.GITHUB_REF ?? "").startsWith("refs/tags/") || env.GITHUB_WORKFLOW === RELEASE_REHEARSAL_WORKFLOW;
+}
+
 /**
  * Whether the project-state currency case runs in this process (ADR-042
  * Decision 6, #3695). It leaves the pull-request gate: on a pull_request, a
@@ -93,11 +98,6 @@ export const CURRENCY_READING_VALUE = "reading";
  * Outside those events, and in the reading itself, it runs: a gate that
  * cannot tell does not skip.
  */
-/** A release tag push or the release rehearsal: the runs whose checkout IS the candidate tree (#3770). */
-export function isReleaseRun(env: Record<string, string | undefined>): boolean {
-  return env.GITHUB_REF_TYPE === "tag" || (env.GITHUB_REF ?? "").startsWith("refs/tags/") || env.GITHUB_WORKFLOW === RELEASE_REHEARSAL_WORKFLOW;
-}
-
 export function currencyCaseRuns(env: Record<string, string | undefined>): { run: boolean; why: string } {
   if (env[CURRENCY_READING_ENV] === CURRENCY_READING_VALUE) {
     return { run: true, why: "the live-board reading takes the currency check (ADR-042 Decision 6)" };
