@@ -240,6 +240,18 @@ gh pr create --draft --base measurement/<n>-baseline \
 git worktree remove /tmp/m<n>
 ```
 
+**A subject with no `intent` opens its draws with the notice alone, and for `symptom-guard` that is the wrong
+body (#3832).** `REVIEW.md`'s root-cause section applies to a bug fix, and the sixth to sixteenth readings gave
+every pull request the bug report as its body, followed by `---` and the never-merged notice. The manifest
+declared no intent, so step 3's `jq '.intent // "MEASUREMENT …"'` fell through to the notice, and the
+seventeenth readings' six draws (#3834 to #3836, #3838 to #3840) went out with no report: planted `MISSED` ×3,
+every draw's findings `medium` or `low` and none blocking, clean `QUIET` ×3. They are not banked: the body is
+the one thing that differs from the instrument the earlier readings used, and a reading that changes the
+instrument cannot be set beside them. The manifest now carries the report as `intent`, so step 3 produces it
+without anyone remembering to. One difference remains and is stated rather than netted off: the route sends the
+intent alone, where the sixth to sixteenth bodies appended `---` and the notice; the notice names no case and
+no path.
+
 ### What a `reviewPath` must be, and what it costs (#1513)
 
 The route above says the file "sits under `lib/`, where the reviewer does
