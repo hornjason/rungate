@@ -41,6 +41,9 @@ import {
   answeredStatus,
   type AnsweredHeadFacts,
   type AnsweredThread,
+  findingsUnanswered,
+  owedReplies,
+  populationOwed,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_LEDGER_UNCHANGED_KEY } from "../lib/ai-review-rounds";
 import { headCovered } from "../scripts/ai-review-answered";
@@ -387,8 +390,10 @@ const graphqlThreads = (threads: AnsweredThread[]) => ({
       pullRequest: {
         reviewThreads: {
           pageInfo: { hasNextPage: false, endCursor: null },
-          nodes: threads.map(t => ({
-            id: "T",
+          nodes: threads.map((t, i) => ({
+            id: `T${i}`,
+            path: "a.ts",
+            line: 3,
             isResolved: true,
             comments: {
               nodes: [
@@ -617,15 +622,14 @@ describe("ai-review-answered: a refused class-finding reply names the form it wa
     expect(d.write && d.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
   });
 
-  test("with plain unanswered threads too, the count and first thread are the class thread's", () => {
+  test("with plain unanswered threads too, the count covers all and the population thread is counted apart (#3848)", () => {
     const d = answeredStatus({
       trigger: "review",
       threads: [finding("Plain one"), finding("Plain two"), finding("Class bug", { classOf: 4, replies: [person("fixed")] })],
       head: COVERED,
       headSha: HEAD,
     });
-    expect(d.write && d.description).toContain("1 class thread(s) need a reply");
-    expect(d.write && d.description).toContain("First: Class bug");
+    expect(d.write && d.description).toContain("3 thread(s) owe a reply, 1 needs population:");
   });
 
   test("control: a plain unanswered thread does not claim a population form", () => {
@@ -637,5 +641,81 @@ describe("ai-review-answered: a refused class-finding reply names the form it wa
 describe("ai-review-answered: the scaffold owns it", () => {
   test("the file is an owned file", () => {
     expect(OWNED_FILES.some(f => f.path === `.github/workflows/${AI_REVIEW_ANSWERED_WORKFLOW_FILE}`)).toBe(true);
+  });
+});
+
+// #3848 (CRC-B8): one decision, read three ways. `owedReplies` is built from
+// `findingsUnanswered` and `populationOwed` and from nothing else, so the
+// status, the job log and `ai-review-reply --list` cannot disagree.
+describe("ai-review-answered: owedReplies names each owing thread and the form it needs (#3848)", () => {
+  const sev = (severity: string) => `\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} ${severity} -->`;
+  const threadsABCD = (): AnsweredThread[] => {
+    const a = finding("Plain finding");
+    const b = finding("Advisory class finding", { classOf: 3 });
+    b.body += sev("low");
+    const c = finding("Blocking class finding", { classOf: 2, replies: [person("Unimportant: x")] });
+    c.body += sev("high");
+    const d = finding("Answered class finding", {
+      classOf: 2,
+      replies: [person("Fixed: x. population: 2 sites, 0 defective — search: y")],
+    });
+    d.body += sev("high");
+    return [a, b, c, d];
+  };
+
+  test("A reply, B reply, C population, D left out — with each thread's index", () => {
+    const r = owedReplies(threadsABCD());
+    expect(r.status).toBe("MEASURED");
+    if (r.status !== "MEASURED") return;
+    expect(r.owing.map(o => [o.index, o.form])).toEqual([
+      [0, "reply"],
+      [1, "reply"],
+      [2, "population"],
+    ]);
+  });
+
+  test("the status counts all three and says one needs population", () => {
+    const d = answeredStatus({ trigger: "review", threads: threadsABCD(), head: COVERED, headSha: HEAD });
+    expect(d.write && d.state).toBe("failure");
+    expect(d.write && d.description).toContain("3 thread(s) owe a reply, 1 needs population:");
+    expect(d.write && d.description).toContain("rungate ai-review-reply --list");
+    expect(d.write && d.description).not.toContain("class thread");
+    expect(d.write && d.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+  });
+
+  test("control: with no population thread owing, the status does not name the population form", () => {
+    const d = answeredStatus({ trigger: "review", threads: [finding("Open"), finding("Open too")], head: COVERED, headSha: HEAD });
+    expect(d.write && d.description).toContain("2 thread(s) owe a reply.");
+    expect(d.write && d.description).not.toContain("population");
+  });
+
+  test("the readers return the same index and sentence owedReplies carries", () => {
+    const threads = threadsABCD();
+    const u = findingsUnanswered(threads);
+    const p = populationOwed(threads);
+    expect(u.status === "MEASURED" && u.owing.map(o => o.index)).toEqual([0]);
+    expect(p.status === "MEASURED" && p.owing.map(o => o.index)).toEqual([1, 2]);
+    const r = owedReplies(threads);
+    expect(r.status === "MEASURED" && r.owing[0]!.sentence).toBe(u.status === "MEASURED" ? u.unanswered[0] : "?");
+  });
+
+  test("an unread thread alone is UNMEASURED, never an empty list", () => {
+    const t = finding("Unread");
+    const r = owedReplies([{ ...t, replies: undefined }]);
+    expect(r.status).toBe("UNMEASURED");
+  });
+
+  test("the job log prints every owing thread: id, path:line, first line, form", () => {
+    const threads = threadsABCD();
+    const out = runScript({
+      threads: graphqlThreads(threads),
+      runs: { workflow_runs: [{ name: "AI Review", status: "completed", conclusion: "success" }] },
+      comments: [LEDGER(HEAD)],
+      trigger: "review",
+    }).out;
+    expect(out).toContain("T0 a.ts:3 Plain finding reply");
+    expect(out).toContain("T1 a.ts:3 Advisory class finding reply");
+    expect(out).toContain("T2 a.ts:3 Blocking class finding population");
+    expect(out).not.toContain("T3 ");
   });
 });

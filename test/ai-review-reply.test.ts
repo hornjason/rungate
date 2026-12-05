@@ -1,0 +1,244 @@
+/**
+ * `rungate ai-review-reply` (#3848): list the finding threads that owe a reply
+ * and post exactly one reply to one of them.
+ *
+ * Covers CRC-B8 in the weak sense only: the rule does not change, this lowers
+ * the price of meeting it, so the criterion is not ticked from here.
+ *
+ * Both cases run the script end to end against a stub `gh` on PATH that serves
+ * the thread list, records the one mutation that posts, and serves the list
+ * again afterwards, so the "re-read and refuse unless it cleared" step is
+ * exercised and not assumed.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { CLI_COMMANDS } from "../lib/cli-commands";
+import { replyDisposition } from "../lib/finding-reply-disposition";
+import {
+  AI_REVIEW_THREAD_POPULATION_MARKER,
+  AI_REVIEW_THREAD_SEVERITY_MARKER,
+  populationDeclared,
+} from "../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
+
+const ROOT = join(import.meta.dir, "..");
+
+interface Fixture {
+  title: string;
+  population?: number;
+  severity?: string;
+  replies?: { body: string; bot?: boolean }[];
+}
+
+/** A, B, C, D of the issue: plain; advisory class; blocking class with a plain reply; blocking class, answered. */
+const THREADS: Fixture[] = [
+  { title: "Plain finding" },
+  { title: "Advisory class finding", population: 3, severity: "low" },
+  { title: "Blocking class finding", population: 2, severity: "high", replies: [{ body: "Unimportant: x" }] },
+  {
+    title: "Answered class finding",
+    population: 2,
+    severity: "high",
+    replies: [{ body: "Fixed: x. population: 2 sites, 0 defective — search: y" }],
+  },
+];
+
+function graphql(threads: Fixture[]) {
+  return {
+    data: {
+      repository: {
+        pullRequest: {
+          reviewThreads: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: threads.map((t, i) => {
+              const key = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(t.title).toString("base64")} -->`;
+              const pop = t.population === undefined ? "" : `\n<!-- ${AI_REVIEW_THREAD_POPULATION_MARKER} ${t.population} -->`;
+              const sev = t.severity === undefined ? "" : `\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} ${t.severity} -->`;
+              return {
+                id: `T${i}`,
+                path: "lib/x.ts",
+                line: 10 + i,
+                isResolved: false,
+                comments: {
+                  nodes: [
+                    { body: `**medium** — ${t.title}\n\n${key}${pop}${sev}`, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: "a".repeat(40) } },
+                    ...(t.replies ?? []).map(r => ({
+                      body: r.body,
+                      author: { __typename: r.bot ? "Bot" : "User", login: "x" },
+                      originalCommit: { oid: "a".repeat(40) },
+                    })),
+                  ],
+                },
+              };
+            }),
+          },
+        },
+      },
+    },
+  };
+}
+
+/** `thread` gains a person's reply after the mutation, unless `afterUnchanged`. */
+function run(argv: string[], opts: { afterUnchanged?: boolean; threads?: Fixture[]; mutationFails?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "ai-review-reply-"));
+  try {
+    const before = opts.threads ?? THREADS;
+    const after = before.map((t, i) => {
+      const target = argv[argv.indexOf("--thread") + 1];
+      return `T${i}` === target && !opts.afterUnchanged
+        ? { ...t, replies: [...(t.replies ?? []), { body: "(posted)" }] }
+        : t;
+    });
+    writeFileSync(join(dir, "before.json"), JSON.stringify(graphql(before)));
+    writeFileSync(join(dir, "after.json"), JSON.stringify(graphql(after)));
+    const stub = `#!/bin/bash
+D="${dir}"
+case "$*" in
+  *mutation*)
+    ${opts.mutationFails ? 'echo denied >&2; exit 1' : ""}
+    for a in "$@"; do
+      case "$a" in
+        body=*) printf '%s' "\${a#body=}" > "$D/body.txt" ;;
+        id=*) printf '%s' "\${a#id=}" > "$D/id.txt" ;;
+      esac
+    done
+    echo posted >> "$D/posts.log"
+    echo '{"data":{}}' ;;
+  *graphql*)
+    if [ -f "$D/posts.log" ]; then cat "$D/after.json"; else cat "$D/before.json"; fi ;;
+  *) echo "unexpected gh call: $*" >&2; exit 9 ;;
+esac
+`;
+    writeFileSync(join(dir, "gh"), stub);
+    chmodSync(join(dir, "gh"), 0o755);
+    const r = spawnSync("bun", ["scripts/ai-review-reply.ts", "--repo", "o/r", "--pr", "7", ...argv], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+    });
+    const posts = existsSync(join(dir, "posts.log")) ? readFileSync(join(dir, "posts.log"), "utf8").trim().split("\n").length : 0;
+    const body = existsSync(join(dir, "body.txt")) ? readFileSync(join(dir, "body.txt"), "utf8") : null;
+    const id = existsSync(join(dir, "id.txt")) ? readFileSync(join(dir, "id.txt"), "utf8") : null;
+    return { code: r.status, out: `${r.stdout}${r.stderr}`, posts, body, id };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("ai-review-reply --list (#3848)", () => {
+  test("names every owing thread, one line each: id, path:line, first line, form", () => {
+    const r = run(["--list"]);
+    expect(r.code).toBe(0);
+    const lines = r.out.trim().split("\n");
+    expect(lines).toEqual([
+      "T0 lib/x.ts:10 Plain finding reply",
+      "T1 lib/x.ts:11 Advisory class finding reply",
+      "T2 lib/x.ts:12 Blocking class finding population",
+    ]);
+    expect(r.posts).toBe(0);
+  });
+
+  test("control: when nothing owes, it says so and still exits zero", () => {
+    const r = run(["--list"], { threads: [THREADS[3]!] });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("no thread owes a reply");
+  });
+});
+
+describe("ai-review-reply --thread (#3848)", () => {
+  const fixed = ["--word", "Fixed", "--reason", "moved the check"];
+
+  test("a population thread without --population and --search posts nothing and fails", () => {
+    const r = run(["--thread", "T2", ...fixed]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("population");
+  });
+
+  test("with --population and --search it posts one body both readers accept", () => {
+    const r = run(["--thread", "T2", ...fixed, "--population", "2,0", "--search", "grep -rn y src"]);
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.id).toBe("T2");
+    expect(populationDeclared(r.body)).toBe(true);
+    expect(replyDisposition(r.body!)).toBe("fixed");
+    expect(r.body!.startsWith("Fixed: moved the check")).toBe(true);
+  });
+
+  test("a plain thread takes a word and a reason, and the body is exactly that", () => {
+    const r = run(["--thread", "T0", "--word", "Intentional", "--reason", "the cap is meant"]);
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.body).toBe("Intentional: the cap is meant");
+  });
+
+  test("an advisory population thread takes a plain reply, as the status already allows", () => {
+    const r = run(["--thread", "T1", "--word", "Unimportant", "--reason", "a nit"]);
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+  });
+
+  test.each([["Done"], ["fixed up"], [""]])("a word outside the four (%p) posts nothing", word => {
+    const r = run(["--thread", "T0", "--word", word, "--reason", "r"]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+  });
+
+  test("an empty reason posts nothing", () => {
+    const r = run(["--thread", "T0", "--word", "Fixed", "--reason", "  "]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+  });
+
+  test.each([["0,0"], ["3,5"], ["two,1"], ["2"]])("a population of %p posts nothing", pop => {
+    const r = run(["--thread", "T2", ...fixed, "--population", pop, "--search", "y"]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+  });
+
+  test("a thread that owes nothing is refused before anything is posted", () => {
+    const r = run(["--thread", "T3", ...fixed]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("owes no reply");
+  });
+
+  test("an unknown thread id is refused", () => {
+    const r = run(["--thread", "NOPE", ...fixed]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+  });
+
+  test("when the re-read still lists the thread, it exits non-zero", () => {
+    const r = run(["--thread", "T0", ...fixed], { afterUnchanged: true });
+    expect(r.posts).toBe(1);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("still owes");
+  });
+
+  test("a mutation that fails exits non-zero and says nothing was posted", () => {
+    const r = run(["--thread", "T0", ...fixed], { mutationFails: true });
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+  });
+
+  test("--list and --thread together are refused: one thing per call", () => {
+    const r = run(["--list", "--thread", "T0", ...fixed]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+  });
+});
+
+describe("ai-review-reply: registration", () => {
+  test("the command is registered and its usage names the list form the status points at", () => {
+    const c = (CLI_COMMANDS as Record<string, { script: string; usage: string }>)["ai-review-reply"];
+    expect(c?.script).toBe("scripts/ai-review-reply.ts");
+    expect(c?.usage).toContain("--list");
+  });
+});
