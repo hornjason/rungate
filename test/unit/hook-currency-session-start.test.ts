@@ -271,6 +271,12 @@ describe('#3729: a stale managed hook is reinstalled at session start', () => {
     // an edit to a module the generator imports from outside lib/scaffold
     writeFileSync(join(outer, 'lib', 'harness-identity.ts'), 'export const a = 2;\n');
     expect(generatorTreeIsCurrent(outer, 'base')).toMatch(/uncommitted changes/);
+    git(outer, ['checkout', '-q', '--', 'lib']);
+    expect(generatorTreeIsCurrent(outer, 'base')).toBeNull();
+    // the updater the pre-commit names lives under scripts/, and the package name in package.json
+    mkdirSync(join(outer, 'scripts'), { recursive: true });
+    writeFileSync(join(outer, 'scripts', 'update-project-state.ts'), 'export {};\n');
+    expect(generatorTreeIsCurrent(outer, 'base')).toMatch(/uncommitted changes/);
   });
 
   test('freshenBase: a remote-tracking base that cannot be fetched is refused; a local base is not fetched', () => {
