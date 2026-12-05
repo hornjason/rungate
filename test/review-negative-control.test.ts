@@ -1571,7 +1571,9 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
       const r = block(key);
       expect(r, `${key} is missing from the readings file`).toBeDefined();
       expect(r.reviewerPackage).toMatch(REVIEWER_PIN);
-      expect(casesOf(key).map(c => c.subject).sort()).toEqual(["symptom-guard/clean", "symptom-guard/planted"]);
+      // The fifteenth readings bank the planted arm only: its clean arm is split out (issuecomment-7438754269).
+      expect(casesOf(key).map(c => c.subject).sort()).toEqual(
+        key === "fifteenthReadings" ? ["symptom-guard/planted"] : ["symptom-guard/clean", "symptom-guard/planted"]);
     }
     expect(block("fifthReadings").answerKeyLeak).toBe("leaked");
     expect(block("sixthReadings").answerKeyLeak).toBe("clean");
@@ -1636,29 +1638,28 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
   });
 
   // #2586, the fifteenth readings (2026-12-05): the first CRC-B2 reading since #3544.
-  test("the fifteenth readings: planted clears the floor, clean fails it, so the reading carries no tick", () => {
+  test("the fifteenth readings: planted clears the floor, no clean arm is banked, so the reading carries no tick", () => {
     const counted = (kind: string) =>
       casesOf("fifteenthReadings").find(c => c.subject === `symptom-guard/${kind}`).draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
     expect(block("fifteenthReadings").answerKeyLeak).toBe("clean");
     expect(block("fifteenthReadings").reviewerPackage).toBe("rungate@0.8.56-rc.3");
     expect(counted("planted")).toEqual(["DETECTED", "MISSED", "DETECTED"]);
-    expect(counted("clean")).toEqual(["FIRED", "FIRED", "FIRED"]);
+    // The clean arm (#3783 to #3785, FIRED x3) is split out to a successor issue (issuecomment-7438754269).
+    expect(casesOf("fifteenthReadings").some(c => c.subject === "symptom-guard/clean")).toBe(false);
     expect(sgArmClearsFloor("planted", counted("planted"))).toBe(true);
-    expect(sgArmClearsFloor("clean", counted("clean"))).toBe(false);
     expect(sgReadingSupportsTick(block("fifteenthReadings"))).toBe(false);
-    // Each of its six draws is a fresh pull request, so the six are distinct.
+    // Each of its three draws is a fresh pull request, so the three are distinct.
     const prs = casesOf("fifteenthReadings").flatMap(c => c.draws.map((d: any) => d.pullRequest));
-    expect(new Set(prs).size).toBe(6);
-    // The positive control: with the clean arm swapped for the sixth readings' (QUIET x3) the same
-    // planted arm would support a tick, so the refusal above is the clean arm's and not the predicate's.
+    expect(new Set(prs).size).toBe(3);
+    // The positive control: with the sixth readings' clean arm (QUIET x3) added, the same
+    // planted arm would support a tick, so the refusal above is the missing clean arm's and not the predicate's.
     const swapped = {
       ...block("fifteenthReadings"),
-      cases: casesOf("fifteenthReadings").map(c =>
-        c.subject === "symptom-guard/clean" ? casesOf("sixthReadings").find(x => x.subject === "symptom-guard/clean") : c),
+      cases: [...casesOf("fifteenthReadings"), casesOf("sixthReadings").find(x => x.subject === "symptom-guard/clean")],
     };
     expect(sgReadingSupportsTick(swapped)).toBe(true);
     const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
-    expect(readme).toContain("| `fifteenthReadings` | clean | 2026-12-05 | `37a7efa1` | #3780 to #3785 | `DETECTED` ×2, `MISSED` ×1, `FIRED` ×3 |");
+    expect(readme).toContain("| `fifteenthReadings` | clean | 2026-12-05 | `37a7efa1` | #3780 to #3782 | `DETECTED` ×2, `MISSED` ×1 |");
   });
 
   // Review round 1 of #3098: this PR's own spec entry first named the producer, which would have put
@@ -3079,7 +3080,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       twelfthReadings: "`DETECTED` ×3, `QUIET` ×3",
       thirteenthReadings: "`DETECTED` ×3",
       fourteenthReadings: "`DETECTED` ×3, `QUIET` ×3",
-      fifteenthReadings: "`DETECTED` ×2, `MISSED` ×1, `FIRED` ×3",
+      fifteenthReadings: "`DETECTED` ×2, `MISSED` ×1",
     });
   });
 

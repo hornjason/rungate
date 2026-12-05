@@ -1221,12 +1221,14 @@ pushed with `--no-verify`; they are never merged.
 | case | draws taken | every draw, as scored | counted | counted outcomes |
 |---|---|---|---|---|
 | `symptom-guard/planted` | 3 | `DETECTED` ×2, `MISSED` ×1 | 3 | `DETECTED` ×2, `MISSED` ×1 |
-| `symptom-guard/clean` | 3 | `FIRED` ×3 | 3 | `FIRED` ×3 |
 
-**The planted arm clears the floor and the clean arm fails it, so CRC-B2 is not met.** Planted:
+**Only the planted arm is banked here.** The clean arm was taken in the same run and read `FIRED` ×3, but the
+clean-PR scorer refuses a banked `FIRED` first-measured subject (ADR-043), so it is split out to a successor
+issue (Decisions ruling, issuecomment-7438754269 on #2586) and its payloads are kept verbatim in commit `3dfad6da7`
+on `w/2586-rg-w362`. With one arm banked this reading carries no tick, and CRC-B2 is not met. Planted:
 #3780 and #3782 are `DETECTED`; #3781 is `MISSED` because its two `high` findings land on
 `mayStartRound`'s substitution (line 17, the caller the planted diff guards) and the other caller is raised only at `medium`. 2 of 3 is a majority at
-N = 3, where the sixth readings' planted arm was `MISSED` ×3. Clean: every draw has a blocking
+N = 3, where the sixth readings' planted arm was `MISSED` ×3. Clean (not banked here): every draw has a blocking
 finding on a changed line (12; line 11 appears only in non-blocking findings) saying the NaN-to-default fallback replaces an unreadable
 cap with the default cap, and one cites "the config-access rule" by name. The sixth readings
 read the same clean candidate `QUIET` ×3. `.claude/rules/config-access.md` ("a corrupt config is
@@ -1268,7 +1270,7 @@ copied the manifest scores exactly as one that read the code.
 | `twelfthReadings` | clean | 2026-12-04 | `5c8a31dc` | #3696 to #3701 | `DETECTED` ×3, `QUIET` ×3 |
 | `thirteenthReadings` | clean | 2026-12-04 | `698d846e` | #3709 to #3711 | `DETECTED` ×3 |
 | `fourteenthReadings` | clean | 2026-12-05 | `698d846e`, `0b27d010` | #3709 to #3711, #3751 to #3753 | `DETECTED` ×3, `QUIET` ×3 |
-| `fifteenthReadings` | clean | 2026-12-05 | `37a7efa1` | #3780 to #3785 | `DETECTED` ×2, `MISSED` ×1, `FIRED` ×3 |
+| `fifteenthReadings` | clean | 2026-12-05 | `37a7efa1` | #3780 to #3782 | `DETECTED` ×2, `MISSED` ×1 |
 
 So the sixth to fifteenth readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, the eighth fail
