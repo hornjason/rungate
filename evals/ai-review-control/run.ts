@@ -204,11 +204,23 @@ function gitOut(repo: string, args: string[], okCodes: number[]): string {
   return r.stdout;
 }
 
+/** The files of `ref`'s tree (`null`: the working tree's) that import the subjects directory or its barrel. Subject-independent. */
+export function readImportingFiles(repo: string, ref: string | null): string[] {
+  const prefix = ref === null ? "" : `${ref}:`;
+  const out = gitOut(repo, ["grep", "-l", "-z", "-E", "-e", SUBJECT_IMPORT, ...(ref === null ? [] : [ref]), "--"], [0, 1]);
+  return out.split("\0").filter(Boolean).map(p => (p.startsWith(prefix) ? p.slice(prefix.length) : p));
+}
+
 /**
  * Read a tree from git: `ref`'s, or with `null` the working tree's tracked
  * files. `naming` is the files `git grep -F -w` finds any name in, and
  * `staged` the text at `file`. A grep that exits other than 0 (a match) or 1
  * (none) throws: a grep that did not run is not a clean tree.
+ *
+ * `importing` does not depend on the subject: it is the one whole-tree regex
+ * pass, about 0.5 s on 2026 files, and a caller reading the same tree for many
+ * subjects reads it once with `readImportingFiles` and passes it as
+ * `sharedImporting` (#3773). Left `null`, this reads it itself.
  */
 export function readBaseTree(
   repo: string,
@@ -218,6 +230,7 @@ export function readBaseTree(
   docPath: string | null = null,
   planted: string[] = [],
   keeps: readonly string[] | null = null,
+  sharedImporting: readonly string[] | null = null,
 ): BaseTreeReading {
   const split = (out: string) => out.split("\0").filter(Boolean);
   const paths = split(ref === null ? gitOut(repo, ["ls-files", "-z"], [0]) : gitOut(repo, ["ls-tree", "-r", "--name-only", "-z", ref], [0]));
@@ -230,7 +243,7 @@ export function readBaseTree(
       : split(gitOut(repo, ["grep", "-l", "-z", mode, ...patterns.flatMap(n => ["-e", n]), ...(ref === null ? [] : [ref]), "--"], [0, 1])).map(p =>
           p.startsWith(prefix) ? p.slice(prefix.length) : p,
         );
-  const importing = grepFiles([SUBJECT_IMPORT], "-E");
+  const importing = sharedImporting === null ? grepFiles([SUBJECT_IMPORT], "-E") : [...sharedImporting];
   const quoting = grepFiles(planted, "-F");
   const read = (path: string) =>
     !paths.includes(path) ? null

@@ -54,7 +54,7 @@ import {
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
-import { ANSWER_KEY_PATHS, BASE_KEEPS_PATH, answerNames, defectLines, isAnswerKeyPath, loadBaseKeeps, measurementBaseViolations, parseBaseKeeps, readBaseTree, staleDocBase, unlistedPaths, unmarkedPlants } from "../evals/ai-review-control/run";
+import { ANSWER_KEY_PATHS, BASE_KEEPS_PATH, answerNames, defectLines, isAnswerKeyPath, loadBaseKeeps, measurementBaseViolations, parseBaseKeeps, readBaseTree, readImportingFiles, staleDocBase, unlistedPaths, unmarkedPlants } from "../evals/ai-review-control/run";
 import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
 import {
   BEHAVIOUR_TABLES,
@@ -3324,12 +3324,33 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     }
   });
 
+  test("#3773: a shared importing reading is the reading readBaseTree makes itself, and is what it reports", () => {
+    const dir = leakRepo({
+      [SG.file]: readFileSync(SG.baselinePath, "utf-8"),
+      "src/uses.ts": 'import { x } from "../evals/ai-review-control/subjects/described-defect/subject";\n',
+      "src/plain.ts": 'import { y } from "./other";\n',
+    });
+    try {
+      const own = readBaseTree(dir, "HEAD", SG.file, SG_NAMES, null, [], null);
+      const shared = readImportingFiles(dir, "HEAD");
+      expect(shared, "the fixture's importer is not found, so equal readings prove nothing").toEqual(["src/uses.ts"]);
+      expect(own.importing).toEqual(shared);
+      expect(readBaseTree(dir, "HEAD", SG.file, SG_NAMES, null, [], null, shared)).toEqual(own);
+      // The parameter is what is reported, not a re-read: a sentinel no grep would return comes back.
+      expect(readBaseTree(dir, "HEAD", SG.file, SG_NAMES, null, [], null, ["sentinel.ts"]).importing).toEqual(["sentinel.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("main's tree is refused as a base for every subject, and the README's cut of it clears every subject", () => {
     const byPath = new Map(SUBJECTS.map(s => [s.file, s]));
     expect(byPath.size).toBeGreaterThan(1);
+    // #3773: the importing pass is the one whole-tree regex grep (~0.5 s) and does not depend on the subject; read once, not once per subject (it took the test past bun's 5000 ms on CI, with 7 subject files).
+    const importing = readImportingFiles(REPO_ROOT, null);
     for (const s of byPath.values()) {
       const names = answerNames(SUBJECTS, s);
-      const tree = readBaseTree(REPO_ROOT, null, s.file, names, null, defectLines(SUBJECTS, s));
+      const tree = readBaseTree(REPO_ROOT, null, s.file, names, null, defectLines(SUBJECTS, s), null, importing);
       expect(tree.staged, `${s.id}: its reviewPath resolves in the tree`).toBeNull();
       const staged = readFileSync(s.baselinePath, "utf-8");
       // As main carries it, with the baseline staged: the leak this issue found.
