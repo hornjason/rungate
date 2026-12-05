@@ -98,6 +98,7 @@
     "scripts/board-conformance.ts::kept | keepIn: parameter (nested), flags: parameter (nested)",
     "scripts/board-conformance.ts::probeAt | flags: no-initialiser (nested), argv: parameter (nested)",
     "scripts/check-installed-hook-currency.ts::path | path: parameter",
+    "scripts/check-installed-hook-currency.ts::tmp | path: parameter (nested)",
     "scripts/claim-files.ts::join(project, rel) | project: parameter, claim: parameter (nested)",
     "scripts/ci-api-census.ts::shim | dir: parameter (nested)",
     "scripts/close-merged-references.ts::file | file: parameter",
