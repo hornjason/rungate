@@ -566,7 +566,9 @@ describe("#3764: an issue an edited event placed has its Criteria cell written b
       for (const s of job.steps) {
         if (!JSON.stringify(s.env ?? {}).includes("RUNGATE_PROJECT_TOKEN")) continue;
         // A token step is held behind `opened`, or behind a filing only a close, the schedule or a dispatch makes.
-        const held = (s.if ?? "").includes("github.event.action == 'opened'") || (s.if ?? "").includes(".outputs.filed");
+        // A condition that also names `edited` is not held: `(opened || edited)` reaches it.
+        const cond = s.if ?? "";
+        const held = (cond.includes("github.event.action == 'opened'") || cond.includes(".outputs.filed")) && !cond.includes("'edited'");
         expect(held, `${name}: "${s.name}" holds the board token and an edited event reaches it`).toBe(true);
       }
     }
