@@ -7,12 +7,13 @@
  * (#2470).
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import {
   CRITERION_LABEL_COMMANDS,
+  CRITERION_LABEL_DISPATCH_JOB,
   CRITERION_LABEL_JOB,
   CRITERION_LABEL_WORKFLOW_FILE,
   buildCriterionLabelWorkflow,
@@ -527,5 +528,68 @@ describe("#3757: a placement that moved an issue is followed by the queue label 
   test("#3757: a pinned release with no --issue is UNMEASURED and reports no move", () => {
     const r = runPlace('echo "usage: plan-issues"');
     expect(r).toEqual({ code: 0, output: "" });
+  });
+});
+
+/**
+ * #3764, serving SC-2779 and SC-2832: an issue an `edited` event places has its
+ * Criteria cell written by phase-order.yml, which this run dispatches. The
+ * board's token stays out of every step an `edited` event reaches (the
+ * phase-order.yml header), and the dispatch job holds `actions: write` and no
+ * token, as adr-accepted.yml's does (#2997).
+ */
+describe("#3764: an issue an edited event placed has its Criteria cell written by a run this one starts (SC-2779)", () => {
+  type Job = { needs?: string; if?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps: Step[] };
+  const jobs = () => doc().jobs as unknown as Record<string, Job>;
+  const dispatchJob = () => jobs()[CRITERION_LABEL_DISPATCH_JOB]!;
+  const placeId = () => jobs()[CRITERION_LABEL_JOB]!.steps.find(s => (s.run ?? "").includes("plan-issues"))!.id!;
+
+  test("#3764: the placing job publishes its `moved` output and the dispatch job reads it, on edited only", () => {
+    expect(jobs()[CRITERION_LABEL_JOB]!.outputs?.moved).toBe(`\${{ steps.${placeId()}.outputs.moved }}`);
+    const j = dispatchJob();
+    expect(j, "no job dispatches phase-order.yml").toBeDefined();
+    expect(j.needs).toBe(CRITERION_LABEL_JOB);
+    expect(j.if).toContain(`needs.${CRITERION_LABEL_JOB}.outputs.moved == 'true'`);
+    expect(j.if).toContain("github.event.action == 'edited'");
+    expect(j.if).toContain("!cancelled()");
+  });
+
+  test("#3764: the dispatch job holds actions: write and no board token, and runs no CLI", () => {
+    const j = dispatchJob();
+    expect(j.permissions).toEqual({ actions: "write" });
+    expect(JSON.stringify(j)).not.toContain("RUNGATE_PROJECT_TOKEN");
+    for (const s of j.steps) expect(s.run ?? "").not.toMatch(/bunx|\$\{\{/);
+  });
+
+  test("#3764: no step an edited event can reach reads RUNGATE_PROJECT_TOKEN", () => {
+    for (const [name, job] of Object.entries(jobs())) {
+      for (const s of job.steps) {
+        if (!JSON.stringify(s.env ?? {}).includes("RUNGATE_PROJECT_TOKEN")) continue;
+        // A token step is held behind `opened`, or behind a filing only a close, the schedule or a dispatch makes.
+        const held = (s.if ?? "").includes("github.event.action == 'opened'") || (s.if ?? "").includes(".outputs.filed");
+        expect(held, `${name}: "${s.name}" holds the board token and an edited event reaches it`).toBe(true);
+      }
+    }
+  });
+
+  // The dispatch step's script, run for real with `gh` stubbed to record its arguments.
+  const runDispatch = (ghBody: string) => {
+    const step = dispatchJob().steps[0]!;
+    const dir = mkdtempSync(join(tmpdir(), "rg-3764-"));
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${dir}/calls"\n${ghBody}\n`, { mode: 0o755 });
+    const proc = Bun.spawnSync(["bash", "-e", "-c", step.run!], {
+      env: { PATH: `${bin}:/usr/bin:/bin`, GITHUB_REPOSITORY: "o/n", REF: "main" },
+    });
+    const calls = existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf-8") : "";
+    return { code: proc.exitCode, calls, out: new TextDecoder().decode(proc.stdout) };
+  };
+
+  test("#3764: the step dispatches phase-order.yml on the default branch; a refused dispatch is a warning, not red", () => {
+    expect(runDispatch("exit 0")).toMatchObject({ code: 0, calls: "workflow run phase-order.yml --repo o/n --ref main\n" });
+    const refused = runDispatch("exit 1");
+    expect(refused.code).toBe(0);
+    expect(refused.out).toContain("::warning");
   });
 });

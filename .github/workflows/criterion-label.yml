@@ -1,4 +1,4 @@
-# generated-sha: 73ead02036e8f08d
+# generated-sha: 4d2ce7942e02f0ef
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
@@ -32,6 +32,9 @@ concurrency:
 jobs:
   criterion-label:
     runs-on: "ubuntu-24.04"
+    # #3764: whether the placement step moved the issue, for the job below.
+    outputs:
+      moved: ${{ steps.placement.outputs.moved }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -219,8 +222,9 @@ jobs:
       # ran for it and the issue's Criteria cell stayed empty until a person
       # edited a milestone. For an issue an `opened` event milestoned, the
       # cell is written here, in that run; an issue an `edited` event placed
-      # is NOT covered: no step here fills it, and its cell stays empty until
-      # a person edits a milestone. After a refused placement too: the issue
+      # is covered by the start-phase-order job below, which
+      # starts phase-order.yml (#3764), so the board's token
+      # stays out of every step an `edited` event reaches. After a refused placement too: the issue
       # is still on the board, and its cell does not depend on its milestone. The issue is put
       # on the board first: board-intake.yml does it on the same event, in a
       # separate workflow, and the mirror writes only cards already there.
@@ -298,3 +302,25 @@ jobs:
             [ "$code" -eq 0 ] || exit "$code"
           fi
           bunx rungate@0.8.56-rc.1 board-mirror --project "$project" --write
+
+  # #3764 (SC-2779): an issue an `edited` event placed got its milestone from
+  # this workflow's own token, so no `milestoned` event ran phase-order.yml and its
+  # Criteria cell stayed empty. This starts that run. The job holds
+  # actions: write and no board token, and runs no CLI: phase-order.yml's own
+  # token step writes the cell, adds no card (a card a maintainer removed
+  # stays removed) and is one idempotent run of default-branch code.
+  start-phase-order:
+    needs: criterion-label
+    if: ${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'edited' && needs.criterion-label.outputs.moved == 'true' }}
+    runs-on: "ubuntu-24.04"
+    permissions:
+      actions: write
+    steps:
+      - name: Start phase-order.yml, so the issue just placed gets its Criteria cell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ github.event.repository.default_branch }}
+        run: |
+          if ! gh workflow run phase-order.yml --repo "$GITHUB_REPOSITORY" --ref "$REF"; then
+            echo "::warning title=Criteria cell not started::phase-order.yml could not be dispatched, so the issue just placed has no Criteria cell until a milestone is next edited"
+          fi

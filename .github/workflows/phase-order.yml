@@ -46,6 +46,14 @@
 # what an author can buy this way is one more idempotent run of code from the
 # default branch, never a different write.
 #
+# `workflow_dispatch` IS a trigger (#3764): criterion-label.yml starts this
+# workflow after an `edited` event placed an issue, because that placement is
+# a write with the job's own token and fires no `milestoned`. `edited` is
+# still not a trigger here and no board token sits in a step an `edited`
+# event reaches: the dispatching job holds `actions: write` and no token, and
+# this run is the same idempotent run of default-branch code `reopened`
+# buys, one that adds no card, so a card a maintainer removed stays removed.
+#
 # Every `uses:` is pinned to a full commit SHA. `test/phase-order-workflow.test.ts`
 # asserts that and the rest.
 name: Phase order — re-link on a milestone change
@@ -53,6 +61,7 @@ name: Phase order — re-link on a milestone change
 on:
   issues:
     types: [milestoned, demilestoned, reopened]
+  workflow_dispatch:
 
 permissions:
   contents: read
