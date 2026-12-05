@@ -1843,6 +1843,17 @@ export type CommandReleaseReading =
   | { outcome: "NO_INTENT" };
 
 /**
+ * Whether a Bash command is one simple invocation, so its failure IS its
+ * `gh issue create`'s. Any chaining, pipe, redirection, substitution, newline
+ * or backslash fails closed — including one inside a quoted title, which costs
+ * that command its release and nothing else. Absent text is not plain.
+ */
+export function isPlainCommand(command: string | null | undefined): boolean {
+  if (typeof command !== "string" || command.trim() === "") return false;
+  return !/[;&|<>`\\\n\r]|\$\(/.test(command);
+}
+
+/**
  * Give back the intents a Bash command reserved when it ended without filing (#3809).
  *
  * `hooks/VerifyPhaseLock.hook.ts` releases only when its own stage refuses, so
@@ -1858,7 +1869,14 @@ export type CommandReleaseReading =
  * interrupted call may have created the issue before the interrupt.
  */
 export function releaseCommandIntents(
-  call: { toolUseId: string | null | undefined; failed: boolean; interrupted?: boolean; output: string | null | undefined },
+  call: {
+    toolUseId: string | null | undefined;
+    failed: boolean;
+    interrupted?: boolean;
+    output: string | null | undefined;
+    /** The Bash command text. Released only when it is one plain `gh issue create` (see `isPlainCommand`). */
+    command?: string | null;
+  },
   io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
 ): CommandReleaseReading {
   if (!call.toolUseId) return { outcome: "NO_INTENT" };
@@ -1869,7 +1887,7 @@ export function releaseCommandIntents(
   const live: ReservedIntent[] = [];
   for (const row of rows) {
     if (row.releases != null) {
-      const at = live.findIndex(i => i.key === row.releases);
+      const at = live.map(i => i.key).lastIndexOf(row.releases);
       if (at !== -1) live.splice(at, 1);
       continue;
     }
@@ -1879,7 +1897,11 @@ export function releaseCommandIntents(
   }
   if (live.length === 0) return { outcome: "NO_INTENT" };
   if (typeof call.output === "string" && FILED_ISSUE_URL.test(call.output)) return { outcome: "KEPT_FILED" };
-  if (!call.failed || call.interrupted === true || typeof call.output !== "string") {
+  // A failure is the COMMAND's, not necessarily the create's: in
+  // `URL=$(gh issue create …) && gh issue comment …` or `gh issue create … >/dev/null; false`
+  // the issue exists and its URL is not in the output. Only a command with no
+  // operator that could separate the two reads as "the create failed".
+  if (!call.failed || call.interrupted === true || typeof call.output !== "string" || !isPlainCommand(call.command)) {
     return { outcome: "KEPT_UNREADABLE" };
   }
   let released = 0;

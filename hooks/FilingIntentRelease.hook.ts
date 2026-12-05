@@ -41,6 +41,7 @@ async function main() {
         failed: input.hook_event_name === 'PostToolUseFailure',
         interrupted: input.is_interrupt === true,
         output: typeof input.error === 'string' ? input.error : null,
+        command: typeof input.tool_input?.command === 'string' ? input.tool_input.command : null,
       },
       { readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) },
     );

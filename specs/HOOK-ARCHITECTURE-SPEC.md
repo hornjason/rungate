@@ -49,7 +49,7 @@ deployment path currently reaches zero hooks.
 | SpecSCGuard | SpecSCGuard.hook.ts | 123 | SC-370, SC-371 | Acceptable |
 | IssueCloseGuard | IssueCloseGuard.hook.ts | 119 | SC-370, SC-371 | Acceptable |
 | VerifyPhaseLock | VerifyPhaseLock.hook.ts | 84 | SC-370, SC-371 | Good |
-| FilingIntentRelease | FilingIntentRelease.hook.ts | 66 | SC-370, SC-371 | Good — PostToolUseFailure on Bash (#3809); gives back a failed `gh issue create`'s intent by `tool_use_id`, logic in `releaseCommandIntents` |
+| FilingIntentRelease | FilingIntentRelease.hook.ts | 63 | SC-370, SC-371 | Good — PostToolUseFailure on Bash (#3809); gives back a failed `gh issue create`'s intent by `tool_use_id`, logic in `releaseCommandIntents` |
 | AutoVerifyGate | AutoVerifyGate.hook.ts | 79 | SC-370, SC-371 | Good |
 | PostCompact | PostCompact.hook.ts | 60 | SC-370, SC-371 | Good |
 | MergeGuard | MergeGuard.hook.ts | 58 | SC-370, SC-371 | Good |

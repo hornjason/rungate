@@ -26,6 +26,7 @@ const NOW = Date.parse(AT);
 const ORIGIN = "hornjason/rungate";
 const HOOK = resolve(import.meta.dir, "../hooks/FilingIntentRelease.hook.ts");
 const URL_OUT = "https://github.com/hornjason/rungate/issues/3786\n";
+const CMD = "gh issue create -R hornjason/rungate --title t --body-file /x/body.md";
 const FAIL_OUT = "Exit code 1\nopen /x/body.md: no such file or directory";
 
 const base = (key: string) => ({
@@ -66,7 +67,7 @@ describe("#3809 releaseCommandIntents", () => {
   test("a failure with no issue URL releases the intent and the repository count drops by one", () => {
     const ledger = reserved("toolu_a");
     expect(budget(ledger)).toBe(1);
-    const reading = releaseCommandIntents({ toolUseId: "toolu_a", failed: true, output: FAIL_OUT }, io(ledger));
+    const reading = releaseCommandIntents({ command: CMD, toolUseId: "toolu_a", failed: true, output: FAIL_OUT }, io(ledger));
     expect(reading).toEqual({ outcome: "RELEASED", released: 1 });
     expect(budget(ledger)).toBe(0);
     const last = ledger[ledger.length - 1];
@@ -79,7 +80,7 @@ describe("#3809 releaseCommandIntents", () => {
       { failed: false, output: URL_OUT },
     ]) {
       const ledger = reserved("toolu_b");
-      expect(releaseCommandIntents({ toolUseId: "toolu_b", ...call }, io(ledger)).outcome).toBe("KEPT_FILED");
+      expect(releaseCommandIntents({ command: CMD, toolUseId: "toolu_b", ...call }, io(ledger)).outcome).toBe("KEPT_FILED");
       expect(budget(ledger)).toBe(1);
       expect(ledger.length, "nothing written").toBe(1);
     }
@@ -93,7 +94,7 @@ describe("#3809 releaseCommandIntents", () => {
     ];
     for (const call of cases) {
       const ledger = reserved("toolu_c");
-      expect(releaseCommandIntents({ toolUseId: "toolu_c", ...call }, io(ledger)).outcome).toBe("KEPT_UNREADABLE");
+      expect(releaseCommandIntents({ command: CMD, toolUseId: "toolu_c", ...call }, io(ledger)).outcome).toBe("KEPT_UNREADABLE");
       expect(budget(ledger)).toBe(1);
     }
   });
@@ -101,24 +102,41 @@ describe("#3809 releaseCommandIntents", () => {
   test("no matching intent writes nothing: other id, no id, unnamed intent, already released", () => {
     const ledger = reserved("toolu_d");
     for (const id of ["toolu_other", null, undefined, ""]) {
-      expect(releaseCommandIntents({ toolUseId: id, failed: true, output: FAIL_OUT }, io(ledger)).outcome).toBe("NO_INTENT");
+      expect(releaseCommandIntents({ command: CMD, toolUseId: id, failed: true, output: FAIL_OUT }, io(ledger)).outcome).toBe("NO_INTENT");
     }
     expect(ledger.length).toBe(1);
     const unnamed = reserved(null);
-    expect(releaseCommandIntents({ toolUseId: "toolu_d", failed: true, output: FAIL_OUT }, io(unnamed)).outcome).toBe("NO_INTENT");
+    expect(releaseCommandIntents({ command: CMD, toolUseId: "toolu_d", failed: true, output: FAIL_OUT }, io(unnamed)).outcome).toBe("NO_INTENT");
     releaseAllowance(ledger[0] as never, r => (ledger.push(r), true));
     const before = ledger.length;
-    expect(releaseCommandIntents({ toolUseId: "toolu_d", failed: true, output: FAIL_OUT }, io(ledger)).outcome).toBe("NO_INTENT");
+    expect(releaseCommandIntents({ command: CMD, toolUseId: "toolu_d", failed: true, output: FAIL_OUT }, io(ledger)).outcome).toBe("NO_INTENT");
     expect(ledger.length, "a second release is not written").toBe(before);
+  });
+
+  test("a failure of a command that is not one plain create keeps the intent: the issue may exist with its URL captured", () => {
+    for (const command of [
+      `URL=$(${CMD}) && gh issue comment 1 --body x`,
+      `${CMD} >/dev/null; false`,
+      `${CMD} | tee out.txt`,
+      `${CMD}\nfalse`,
+      "",
+      null,
+      undefined,
+    ]) {
+      const ledger = reserved("toolu_k");
+      const call = { toolUseId: "toolu_k", failed: true, output: FAIL_OUT, command };
+      expect(releaseCommandIntents(call, io(ledger)).outcome, String(command)).toBe("KEPT_UNREADABLE");
+      expect(budget(ledger)).toBe(1);
+    }
   });
 
   test("an unreadable ledger, or a release that cannot land, is UNMEASURED and the intent stands", () => {
     const ledger = reserved("toolu_e");
     expect(
-      releaseCommandIntents({ toolUseId: "toolu_e", failed: true, output: FAIL_OUT }, { readLedger: () => null, append: () => true }).outcome,
+      releaseCommandIntents({ command: CMD, toolUseId: "toolu_e", failed: true, output: FAIL_OUT }, { readLedger: () => null, append: () => true }).outcome,
     ).toBe("UNMEASURED");
     expect(
-      releaseCommandIntents({ toolUseId: "toolu_e", failed: true, output: FAIL_OUT }, { readLedger: () => ledger, append: () => false }).outcome,
+      releaseCommandIntents({ command: CMD, toolUseId: "toolu_e", failed: true, output: FAIL_OUT }, { readLedger: () => ledger, append: () => false }).outcome,
     ).toBe("UNMEASURED");
     expect(budget(ledger)).toBe(1);
   });
@@ -129,7 +147,7 @@ describe("#3809 releaseCommandIntents", () => {
     const other = reserved("toolu_g", "s.2/" + AT + "/0");
     const all = [...ledger, ...more, ...other];
     expect(budget(all)).toBe(3);
-    expect(releaseCommandIntents({ toolUseId: "toolu_f", failed: true, output: FAIL_OUT }, io(all))).toEqual({ outcome: "RELEASED", released: 2 });
+    expect(releaseCommandIntents({ command: CMD, toolUseId: "toolu_f", failed: true, output: FAIL_OUT }, io(all))).toEqual({ outcome: "RELEASED", released: 2 });
     expect(budget(all), "the other command's intent still counts").toBe(1);
   });
 });
@@ -156,7 +174,7 @@ describe("#3809 FilingIntentRelease hook", () => {
 
   test("a PostToolUseFailure for the reserved tool_use_id appends the release", () => {
     seed("toolu_h");
-    const res = run({ hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_h", error: FAIL_OUT });
+    const res = run({ hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_h", tool_input: { command: CMD }, error: FAIL_OUT });
     expect(res.status).toBe(0);
     const out = rows();
     expect(out.length).toBe(2);
@@ -166,10 +184,22 @@ describe("#3809 FilingIntentRelease hook", () => {
 
   test("the same input as a PostToolUse, a URL in the error, or another id writes nothing", () => {
     seed("toolu_i");
-    run({ hook_event_name: "PostToolUse", tool_use_id: "toolu_i", error: FAIL_OUT });
-    run({ hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_i", error: URL_OUT + FAIL_OUT });
-    run({ hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_zzz", error: FAIL_OUT });
-    run({ hook_event_name: "PostToolUseFailure", error: FAIL_OUT });
+    const tool_input = { command: CMD };
+    run({ hook_event_name: "PostToolUse", tool_use_id: "toolu_i", tool_input, error: FAIL_OUT });
+    run({ hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_i", tool_input, error: URL_OUT + FAIL_OUT });
+    run({ hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_zzz", tool_input, error: FAIL_OUT });
+    run({ hook_event_name: "PostToolUseFailure", tool_input, error: FAIL_OUT });
     expect(rows().length, "still only the intent").toBe(1);
+  });
+
+  test("an interrupted call, and a command that is not one plain create, keep the intent", () => {
+    seed("toolu_j");
+    const failure = { hook_event_name: "PostToolUseFailure", tool_use_id: "toolu_j", error: FAIL_OUT };
+    run({ ...failure, tool_input: { command: CMD }, is_interrupt: true });
+    run({ ...failure, tool_input: { command: `${CMD} >/dev/null; false` } });
+    run({ ...failure });
+    expect(rows().length, "an interrupt, a compound command and a missing command all fail closed").toBe(1);
+    run({ ...failure, tool_input: { command: CMD } });
+    expect(rows().length, "control: the plain failing create does release").toBe(2);
   });
 });
