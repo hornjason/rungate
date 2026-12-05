@@ -927,3 +927,40 @@ describe("JG-8: the suite is not green with a group of one", () => {
     expect(juryGate([f], votes).verdicts[0].surfaced).toBe(false);
   });
 });
+
+// ── JG-6c: the kinds that can subtract are a census the spec must match ──
+
+describe("JG-6c: CRC-B4's entry names every kind of blocking finding that is demoted (#3747)", () => {
+  // One entry per `demoted += 1` site in `readPayload`, each with the words the
+  // spec's CRC-B4 entry uses for it. Adding a fifth demotion site without
+  // naming it in the spec, or naming a kind the code no longer demotes, reddens
+  // this: the entry once listed two built prerequisites as owed (#3747), and a
+  // reader took the paragraph for the state of main.
+  const DEMOTED_KINDS = [
+    "`pre-existing file`",
+    "`line past the end`",
+    "`unrun test claim`",
+    "`identifier absent at head and base`",
+  ];
+  const specText = readFileSync(join(import.meta.dir, "..", "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
+  const entry = specText.split("\n").find(l => l.startsWith("- **CRC-B4**")) ?? "";
+  const source = readFileSync(join(import.meta.dir, "..", "lib", "scaffold", "ai-review-findings.ts"), "utf8");
+
+  test("JG-6c: the code demotes exactly the kinds the entry names", () => {
+    const sites = source.split("\n").filter(l => l.trim() === "demoted += 1;").length;
+    expect(sites).toBe(DEMOTED_KINDS.length);
+  });
+
+  test("JG-6c: the entry names each kind and says no further kind qualifies", () => {
+    expect(entry).not.toBe("");
+    for (const kind of DEMOTED_KINDS) expect(entry).toContain(kind);
+    expect(entry).toContain("NO FURTHER KIND QUALIFIES");
+  });
+
+  test("JG-6c: the entry no longer lists the two built prerequisites as owed", () => {
+    // Both are on main: separate verifier invocations (ai-review-verifier-1..3) and
+    // the evidence read from the merge base (ai-review-verifier-evidence).
+    expect(entry).not.toContain("Two prerequisites, both structural");
+    expect(entry).not.toContain("Until both land");
+  });
+});
