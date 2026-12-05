@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3815-nuc-w42",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/write-steps.ts",
+        "lib/conformity.ts",
+        "test/scaffold-board-keys.test.ts"
+      ],
+      "issue": 3815
+    }
+  ]
+}
