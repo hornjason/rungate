@@ -68,9 +68,11 @@ added. CRC-M18 is retired with the trial that proved it.
    today. Each run is a separate action invocation, as CRC-B4's verifiers
    already are, so the runs are independent by construction. A finding
    raised by one run blocks as it would alone in round 1; from round 2 a
-   new blocking finding (one matching no thread an earlier round posted)
-   needs two runs to block and is otherwise posted as advisory, saying how
-   many runs raised it. The merge removes duplicates, including identical
+   one-run blocking finding is posted as advisory, saying how many runs
+   raised it, only when its file has no earlier thread at any line and no
+   other run raised any finding in that file at any distance (Jason,
+   2026-12-05, "option 2"); the rule compares files, never lines or wording,
+   so it fails toward blocking. Anything else needs two runs to block. The merge removes duplicates, including identical
    wording one line apart, and does not vote anything else away.
 3. **The generated job passes the job's own token to the action — the DA
    recommends.** The reviewer has no shell and posts nothing itself; the

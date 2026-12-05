@@ -30,7 +30,7 @@ import {
   RUNS_TOTAL_KEY,
   severityStrictness,
 } from "../lib/ai-review-drafts";
-import { aiReviewSuppressionGate, priorMatches } from "../lib/ai-review-suppression";
+import { aiReviewSuppressionGate, priorHoldsFile } from "../lib/ai-review-suppression";
 import { carryKey } from "../lib/ai-review-rounds";
 import {
   advisoryKey,
@@ -1002,37 +1002,44 @@ describe("#3727: from round 2 a new blocking finding only one of the round's run
     expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([2, 2]);
   });
 
-  describe("priorMatches reads spelling and edited lines as the same place (round-2 finding on #3731)", () => {
-    const earlier = finding("./lib/a.ts", "An earlier wording", "high", 50);
-    test("an earlier thread spelled ./lib/a.ts matches lib/a.ts", () => {
-      expect(priorMatches(inputs(threadsHolding(earlier, "  return null;"), 2), { ...blocker, summary: "An earlier wording", file: "lib/a.ts" })).toBe(true);
+  // Option 2 (Jason, 2026-12-05): the earlier-thread reading is the FILE, at any line, in any wording.
+  describe("priorHoldsFile: any earlier thread naming the file holds it, at any line, in any wording or spelling", () => {
+    const at = (file: string, line: number, summary: string) => threadsHolding(finding(file, summary, "high", line), "  some other text;");
+    test("a thread at a far line, in other words, with other line text, holds the file", () => {
+      expect(priorHoldsFile({ threads: at("lib/a.ts", 400, "Entirely different defect") }, blocker)).toBe(true);
     });
-    test("same file and summary matches although the cited line text changed", () => {
-      const prior = finding("lib/a.ts", "Same words", "high", 50);
-      const cur = { ...blocker, file: "lib/a.ts", summary: "Same words" };
-      expect(priorMatches(inputs(threadsHolding(prior, "  old text;"), 2), cur)).toBe(true);
+    test("an earlier thread spelled ./lib/a.ts holds lib/a.ts", () => {
+      expect(priorHoldsFile({ threads: at("./lib/a.ts", 7, "Other") }, blocker)).toBe(true);
     });
-    test("a different file and different words stays new", () => {
-      const prior = finding("lib/other.ts", "Other", "high", 50);
-      expect(priorMatches(inputs(threadsHolding(prior, "  return null;"), 2), { ...blocker, file: "lib/a.ts", summary: "Different" })).toBe(false);
+    test("a thread in another file does not hold it, and an empty list holds nothing", () => {
+      expect(priorHoldsFile({ threads: at("lib/other.ts", 50, SUMMARY) }, blocker)).toBe(false);
+      expect(priorHoldsFile({ threads: "[]" }, blocker)).toBe(false);
+    });
+    test("an unmeasured prior, a finding with no readable file and a thread key of unreadable shape all answer held", () => {
+      expect(priorHoldsFile({ threads: null }, blocker)).toBe(true);
+      expect(priorHoldsFile({ threads: "not json" }, blocker)).toBe(true);
+      expect(priorHoldsFile({ threads: "[]" }, { severity: "high", summary: "no file" })).toBe(true);
+      expect(priorHoldsFile({ threads: JSON.stringify([{ isResolved: false, body: threadBody(blocker, "not-a-three-part-key") }]) }, blocker)).toBe(true);
     });
   });
 
-  describe("priorMatches answers matched for anything it cannot establish", () => {
-    const earlier = finding("lib/a.ts", "An earlier wording of the same defect", "high", 50);
-    test("a one-run re-raise whose anchor an earlier thread shares keeps blocking, though the anchor is not unique in its file", () => {
-      expect(priorMatches(inputs(threadsHolding(earlier), 2), blocker)).toBe(true);
-      expect(priorMatches(inputs(threadsHolding(earlier), 1), blocker)).toBe(true);
+  describe("no other run raised any finding in the file, at any distance", () => {
+    const demote = (a: unknown[], b: unknown[] = [], c: unknown[] = []) => mergeDrafts(threeRuns(a, b, c), { round: 2, priorMatched: never });
+    test("another run's finding 500 lines away, in other words, keeps the one-run blocker blocking", () => {
+      const m = demote([blocker], [finding("lib/a.ts", "Unrelated naming nit", "low", 550)]);
+      expect(sevOf(m)).toEqual(["high", "low"]);
+      expect(m.blocks).toBe(true);
     });
-    test("a finding at a line no earlier thread holds is new", () => {
-      const other = threadsHolding(earlier, "  return null;");
-      expect(priorMatches(inputs(other, 1), blocker)).toBe(false);
+    test("another run's finding in a file spelled ./lib/a.ts counts too", () => {
+      expect(sevOf(demote([blocker], [finding("./lib/a.ts", "Different", "low", 300)]))).toEqual(["high", "low"]);
     });
-    test("an unmeasured prior, an unreadable line and an unkeyable finding all answer matched", () => {
-      expect(priorMatches(inputs(null), blocker)).toBe(true);
-      expect(priorMatches(inputs("not json"), blocker)).toBe(true);
-      expect(priorMatches({ ...inputs(threadsHolding(earlier, "  return null;")), lineTextFor: () => undefined }, blocker)).toBe(true);
-      expect(priorMatches(inputs(threadsHolding(earlier, "  return null;")), { severity: "high", summary: "no file or line" })).toBe(true);
+    test("another run's finding in a different file does not hold it, so it is still demoted", () => {
+      expect(sevOf(demote([blocker], [finding("lib/b.ts", "Elsewhere", "low", 50)]))).toEqual(["medium", "low"]);
+    });
+    test("the same run's own second finding in the file does not hold it", () => {
+      const m = demote([blocker, finding("lib/a.ts", "Second one, far away", "high", 300)]);
+      expect(sevOf(m)).toEqual(["medium", "medium"]);
+      expect(m.blocks).toBe(false);
     });
   });
 
@@ -1054,9 +1061,8 @@ describe("#3727: from round 2 a new blocking finding only one of the round's run
         rmSync(dir, { recursive: true, force: true });
       }
     };
-    test("round 1, no round file, no thread file and an unreadable cited line demote nothing", () => {
-      // The cited line cannot be read in the scratch dir, so `priorMatches` answers matched: the safe direction.
-      for (const [round, threads] of [["2", "[]"], ["1", "[]"], [null, "[]"], ["2", null]] as const) {
+    test("round 1, no round file, no thread file and an unparseable thread file demote nothing", () => {
+      for (const [round, threads] of [["1", "[]"], [null, "[]"], ["2", null], ["2", "not json"]] as const) {
         expect(run(round, threads, [[blocker], [], []]).payload.findings[0].severity).toBe("high");
       }
     });
@@ -1101,15 +1107,15 @@ describe("#3727: from round 2 a new blocking finding only one of the round's run
     expect(sevOf(m)).toEqual(["high", "high"]);
   });
 
-  test("end to end: a readable cited line, an earlier thread sharing its anchor in other words: the one-run blocker keeps blocking", () => {
+  test("end to end: an earlier thread in the same file at a far line, in other words, over other text: the one-run blocker keeps blocking", () => {
     const dir = mkdtempSync(join(tmpdir(), "merge3727-"));
     try {
       mkdirSync(join(dir, "lib"));
       const lines = Array.from({ length: 60 }, (_, i) => `const line${i + 1} = ${i + 1};`);
       writeFileSync(join(dir, "lib", "a.ts"), `${lines.join("\n")}\n`);
-      const earlier = finding("lib/a.ts", "An earlier wording of the same defect", "high", 50);
+      const earlier = finding("lib/a.ts", "Some other defect entirely", "high", 5);
       writeFileSync(join(dir, "ai-review-round.txt"), "review_round=2\n");
-      writeFileSync(join(dir, "ai-review-threads.json"), threadsHolding(earlier, lines[49]));
+      writeFileSync(join(dir, "ai-review-threads.json"), threadsHolding(earlier, lines[4]));
       const paths = [[blocker], [], []].map((d, i) => {
         const p = join(dir, `d${i + 1}.json`);
         writeFileSync(p, draft(d, d.length === 0 ? "PASS" : "BLOCK"));

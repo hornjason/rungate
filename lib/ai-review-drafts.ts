@@ -7,8 +7,9 @@
  * merged, and nothing is voted away HERE: the merge records how many runs
  * raised each finding (`runs_raised`, #3586), shown on its thread, counted per
  * located cluster and not per wording (#3727). A finding only one run raised
- * blocks as it would alone in round 1; from round 2 a NEW one (matching no
- * thread an earlier round posted) is posted as advisory, and says so (#3727).
+ * blocks as it would alone in round 1; from round 2 one whose file has no
+ * earlier thread and no finding from another run is posted as advisory, and
+ * says so (#3727).
  *
  * ## Two rules, one function each
  *
@@ -141,8 +142,8 @@ export interface MergeContext {
    */
   round?: number | null;
   /**
-   * #3727: whether an earlier round's thread already holds a finding
-   * (`priorMatches`). Absent means no earlier threads were plumbed, and then
+   * #3727: whether an earlier round has any thread in the finding's file, at
+   * any line (`priorHoldsFile`). Absent means no earlier threads were plumbed, and then
    * nothing is demoted: an unmeasured prior demotes nothing.
    */
   priorMatched?: (finding: Record<string, unknown>) => boolean;
@@ -179,23 +180,27 @@ const ADVISORY_SEVERITY = Object.entries(AI_REVIEW_SEVERITIES).find(([, blocks])
 const CLUSTER_SPAN = 5;
 
 /**
+ * The file a finding cites through `normaliseRepoPath` (as `priorHoldsFile` also
+ * reads it), so `lib/a.ts` and `./lib/a.ts` are one file; a path it cannot read
+ * compares as written.
+ */
+function fileOf(r: Record<string, unknown>): string {
+  return normaliseRepoPath(r[AI_REVIEW_FINDING_FIELDS.file]) ?? String(r[AI_REVIEW_FINDING_FIELDS.file] ?? "").trim();
+}
+
+/**
  * Whether two findings cite one place for the run count (#3727): the same
  * file and both lines located and at most CLUSTER_SPAN apart, whatever their wording.
  * Used only to COUNT the runs that raised a defect, never to merge findings.
  */
 function sameLocatedCluster(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const f = AI_REVIEW_FINDING_FIELDS;
-  // The file through `normaliseRepoPath` (as `priorMatches` now also reads it), so `lib/a.ts` and
-  // `./lib/a.ts` are one place; a path it cannot read compares as written.
-  const file = (r: Record<string, unknown>): string => normaliseRepoPath(r[f.file]) ?? String(r[f.file] ?? "").trim();
-  if (file(a) !== file(b)) return false;
+  if (fileOf(a) !== fileOf(b)) return false;
   // Identical wording in one file is one defect however far apart the lines
   // are (round-2 finding on #3731: 100 and 106 counted one run each).
   const words = (r: Record<string, unknown>): string => findingIdentity({ ...r, [f.line]: null, [f.file]: "" });
   if (words(a) === words(b)) return true;
-  // Line 1 is a line here: `priorMatches` reads the text of any line of 1 or more,
-  // so a line-1 finding that clustered with nothing would be counted one run per
-  // wording and then judged new against the real line.
+  // Line 1 is a line here, so a line-1 finding clusters like any other.
   const line = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : null);
   const x = line(a[f.line]);
   const y = line(b[f.line]);
@@ -381,11 +386,11 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
     kept[sl.at] = stamped;
   });
 
-  // #3727 (CRC-B11, ADR-025 decision 2): from round 2 a new blocking finding
-  // (one matching no thread an earlier round posted) raised by only one of the
-  // round's runs is posted as advisory, and its thread says how many runs raised
-  // it. Decided HERE because this is the one place that sees the round's runs
-  // and, through `priorMatched`, the earlier threads; the adjudicator then reads
+  // #3727 (CRC-B11, ADR-025 decision 2): from round 2 a blocking finding raised
+  // by only one of the round's runs, in a file no earlier thread names and no
+  // other run raised anything in, is posted as advisory, and its thread says how
+  // many runs raised it. Decided HERE because this is the one place that sees
+  // the round's runs and, through `priorMatched`, the earlier threads; the adjudicator then reads
   // the demoted severity, so the verdict below and the round's outcome agree.
   // Nothing is demoted without a round of 2 or more, a prior reader, and every
   // planned run parsed (a partial round carries no total, so "one run raised
@@ -396,7 +401,12 @@ export function mergeDrafts(inputs: readonly DraftInput[], context: MergeContext
       const finding = kept[sl.at] as Record<string, unknown>;
       if (raisedByOneRun(finding) === null) continue;
       if (blocksAfterDemotion(finding, scope, lineCounts) !== true) continue;
+      // Fail safe by construction (ADR-025 decision 2, Jason 2026-12-05): no
+      // earlier thread in the file at any line, and no OTHER run raised any
+      // finding in the file at any distance. No line or wording is compared.
       if (context.priorMatched(finding)) continue;
+      const file = fileOf(finding);
+      if (slots.some(o => o !== sl && [...o.runs].some(r => !sl.runs.has(r)) && o.members.some(m => fileOf(m) === file))) continue;
       kept[sl.at] = { ...finding, [AI_REVIEW_FINDING_FIELDS.severity]: ADVISORY_SEVERITY };
       demoted++;
     }

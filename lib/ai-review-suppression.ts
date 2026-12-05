@@ -204,47 +204,29 @@ function uniqueAnchor(
 }
 
 /**
- * #3727 (CRC-B11): does an earlier round's thread already hold this finding?
- * The one place the round-2 one-run rule asks, and it answers `true`
- * ("matched") for anything it cannot establish, because a `false` here lets a
- * blocker be reported as advisory and every way of being wrong must land on
- * blocking: an unmeasured thread list, a cited line that cannot be read, a
- * finding with no key, an anchor that cannot be derived.
+ * #3727 (CRC-B11, ADR-025 decision 2, Jason 2026-12-05 "option 2"): does ANY
+ * earlier round's thread name this finding's file, at any line? The one place
+ * the round-2 one-run rule asks. It deliberately does not ask whether a thread
+ * holds THIS finding: that is a heuristic over file, line and line text, and
+ * three review rounds on #3731 each found a way it fails toward PASS (a
+ * respelled path, an edited line, a reworded summary). Reading only the file
+ * (as `normaliseRepoPath` spells it) fails safe by construction: a file with
+ * any earlier thread is never one a one-run finding is demoted in.
  *
- * It matches on the exact key, or on the ANCHOR alone (the wording differs and
- * the line of text does not), and the anchor match does NOT need the anchor to
- * be unique in its file, unlike the repeat gate's suppression: that rule
- * silences a finding, so it asks for proof; this one only declines to demote,
- * so a shared anchor is enough (round-3 finding 4802447669 of #3719).
+ * It answers `true` ("held") for anything it cannot establish, because a
+ * `false` lets a blocker be posted as advisory: an unmeasured thread list, a
+ * finding with no readable file, a thread key whose shape cannot be read.
  */
-export function priorMatches(inputs: SuppressionInputs, finding: unknown): boolean {
+export function priorHoldsFile(inputs: Pick<SuppressionInputs, "threads">, finding: unknown): boolean {
   const prior = priorKeysFrom(inputs.threads);
   if (prior.status === "UNMEASURED") return true;
-  const f = finding as ReviewFinding;
-  const lineText = inputs.lineTextFor(f);
-  if (lineText === undefined) return true;
-  const key = carryKey(finding, lineText);
-  if (key === null) return true;
-  if (prior.keys.includes(key)) return true;
-  const anchor = anchorOnlyKey(key);
-  if (anchor === null) return true;
-  if (prior.keys.some(k => anchorOnlyKey(k) === anchor)) return true;
-  // Round-2 finding on #3731: the keys above are exact on the file's spelling,
-  // on the text of the line, and on a `t:` anchor. An earlier thread that
-  // spells the file `./lib/a.ts`, whose line was edited since, or that was
-  // keyed by line number, is the same place and the same defect. Match on the
-  // file as `normaliseRepoPath` reads it plus ANY of: the same summary, the
-  // same text anchor, or the same line number. Each only widens "matched",
-  // which lands on blocking.
-  const [curFile, curAnchor, curSummary] = key.split("\u0000") as [string, string, string];
-  const wantFile = normaliseRepoPath(curFile) ?? curFile;
-  const nLine = typeof f.line === "number" && Number.isInteger(f.line) ? `n:${f.line}` : null;
+  const want = normaliseRepoPath((finding as ReviewFinding).file);
+  if (want === null) return true;
   return prior.keys.some(k => {
     const parts = k.split("\u0000");
-    if (parts.length !== 3) return false;
-    const [pFile, pAnchor, pSummary] = parts as [string, string, string];
-    if ((normaliseRepoPath(pFile) ?? pFile) !== wantFile) return false;
-    return pSummary === curSummary || pAnchor === curAnchor || (nLine !== null && pAnchor === nLine);
+    // A key whose shape cannot be read might hold this file: matched.
+    if (parts.length !== 3) return true;
+    return (normaliseRepoPath(parts[0]) ?? parts[0]) === want;
   });
 }
 

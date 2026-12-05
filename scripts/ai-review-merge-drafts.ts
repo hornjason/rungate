@@ -31,7 +31,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { dirname, join } from "node:path";
 import { type DraftInput, mergeDrafts, mergeReport, type RoundRun, roundRepresentative } from "../lib/ai-review-drafts";
-import { priorMatches, productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
+import { priorHoldsFile } from "../lib/ai-review-suppression";
 import { readAiReviewChangedFiles, readAiReviewLineCounts, readReviewRound } from "../lib/scaffold/ai-review-findings";
 import {
   AI_REVIEW_CHANGED_FILES_BASENAME,
@@ -113,14 +113,13 @@ function readDraft(path: string): DraftInput {
 /**
  * #3727: the round-2 one-run rule's two inputs, read from beside the payload as
  * the changed-file list is: the round (`ai-review-round.txt`) and the earlier
- * rounds' threads (`ai-review-threads.json`). The checkout is the runner's
- * workspace, named by `AI_REVIEW_CHECKOUT_ROOT` where a step sets it. Every
+ * rounds' threads (`ai-review-threads.json`). The rule reads only which files
+ * those threads name, never a line of the checkout (ADR-025 decision 2). Every
  * input that cannot be read leaves `priorMatched` absent, or makes
- * `priorMatches` answer matched, and then nothing is demoted.
+ * `priorHoldsFile` answer held, and then nothing is demoted.
  */
 export function oneRunRuleInputs(
   beside: string,
-  env: Record<string, string | undefined>,
 ): { round: number | null; priorMatched?: (finding: Record<string, unknown>) => boolean } {
   const round = readReviewRound(join(beside, AI_REVIEW_ROUND_BASENAME));
   if (round === null || round < 2) return { round };
@@ -131,9 +130,7 @@ export function oneRunRuleInputs(
   } catch {
     return { round };
   }
-  const root = suppressionCheckoutRoot({ ...env, AI_REVIEW_CHECKOUT_ROOT: env.AI_REVIEW_CHECKOUT_ROOT || env.GITHUB_WORKSPACE });
-  const { lineTextFor } = productionSuppression(threadsPath, root, env);
-  return { round, priorMatched: finding => priorMatches({ threads, lineTextFor }, finding) };
+  return { round, priorMatched: finding => priorHoldsFile({ threads }, finding) };
 }
 
 export function main(argv: readonly string[], env: Record<string, string | undefined> = process.env): number {
@@ -150,7 +147,7 @@ export function main(argv: readonly string[], env: Record<string, string | undef
   const merged = mergeDrafts(drafts.map(readDraft), {
     scope: readAiReviewChangedFiles(join(beside, AI_REVIEW_CHANGED_FILES_BASENAME)),
     lineCounts: readAiReviewLineCounts(join(beside, AI_REVIEW_LINE_COUNTS_BASENAME)),
-    ...oneRunRuleInputs(beside, env),
+    ...oneRunRuleInputs(beside),
   });
   for (const line of mergeReport(merged)) console.log(`ai-review-merge-drafts: ${line}`);
   if (merged.payload !== null) {
