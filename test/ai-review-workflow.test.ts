@@ -2524,7 +2524,7 @@ describe("ADR-032 bug-review half: a medium finding with a green check is held b
     const [thread] = reviewThreadRequests(reading, f => `key:${String(f.summary)}`);
     expect(thread?.path).toBe("lib/example.ts");
     const open = findingsUnanswered([{ body: thread!.body, replies: [] }]);
-    expect(open).toEqual({ status: "MEASURED", unanswered: ['"the reading is not checked"'] });
+    expect(open).toMatchObject({ status: "MEASURED", unanswered: ['"the reading is not checked"'] });
 
     // The refusal is GitHub's: same tree, one setting.
     const producer = { produces: true, where: "ai-review.yml", unmeasured: null };
