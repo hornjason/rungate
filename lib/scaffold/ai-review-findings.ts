@@ -1795,9 +1795,10 @@ export function reviewThreadPlan(
   const f = AI_REVIEW_FINDING_FIELDS;
   if (reading.reported === null) return { requests: [], unplaced: [] };
   const unlocatable = new Set(reading.unlocatableReported ?? []);
-  // CRC-B4 (#3546, #3567): nothing is demoted for an identifier absent at head
-  // and base today, so this set is always empty and every such finding opens its
-  // thread. The skip stays for the verifier-ballot successor, which may demote.
+  // CRC-B4 (#3717): a marked existence claim absent at head and base that the
+  // verifier group voted down is demoted by `readPayload`, and opens no thread.
+  // Without a ballot (or with one that is short, split or unreadable) this set is
+  // empty and every such finding opens its thread.
   const identifierDemoted = new Set(reading.identifierDemotedReported ?? []);
 
   // Only a scope that was TAKEN can retire anything. `NOT_SUPPLIED` and
