@@ -344,6 +344,21 @@ describe("SC-2738: plan-issues --accepted-since lists what a push accepted", () 
     expect(hasUnreadablePlanTable(head + longClose)).toBe(true);
   });
 
+  test("SC-2738 (#3814): heading spelling, a second section, and a readable header elsewhere do not hide an unreadable plan", () => {
+    const head = adr("accepted", false);
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | x | a.ts |\n";
+    const good = "| Criterion | Outcome | Files | Milestone | Blocked by |\n|---|---|---|---|---|\n| SC-1 | x | a.ts | — | — |\n";
+    for (const h of ["## Decompositions", "## decomposition", "## 4. Decomposition", "### Decomposition"]) {
+      expect(hasUnreadablePlanTable(`${head}\n${h}\n\n${bad}`)).toBe(true);
+    }
+    // A second Decomposition section is read too.
+    expect(hasUnreadablePlanTable(`${head}\n## Decomposition\n\nprose\n\n## Other\n\n## Decomposition\n\n${bad}`)).toBe(true);
+    // A readable header in a fenced example elsewhere does not mask the real section.
+    expect(hasUnreadablePlanTable(`${head}\n## Context\n\n\`\`\`\n${good}\`\`\`\n\n## Decomposition\n\n${bad}`)).toBe(true);
+    // CONTROL: a readable table in the section passes.
+    expect(hasUnreadablePlanTable(`${head}\n## Decomposition\n\n${good}`)).toBe(false);
+  });
+
   test("SC-2738 (#3814) CONTROL: an accepted ADR with no Decomposition section still passes, and says so", async () => {
     const { dir, git } = repo();
     try {

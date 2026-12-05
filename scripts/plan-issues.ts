@@ -559,8 +559,7 @@ async function acceptedSinceLastRun(root: string, repo: string, workflowFile: st
 
 /**
  * #3814: does a `## Decomposition` section hold a Markdown table (a `|` line
- * over a `|---|` separator)? Called only when `hasDecompositionTable` found no
- * Criterion | Outcome header, so a yes is a plan written in a shape the reader
+ * over a `|---|` separator)? Called before `hasDecompositionTable`, so a yes is a plan written in a shape the reader
  * refuses (fleetglass: `| Criterion | Slice | Files |`). A section of prose, as
  * `docs/adr/TEMPLATE.md` leaves it for a decision-only ADR (ADR-019, ADR-038,
  * ADR-041, ADR-042), is "nothing to place" and still passes. Fenced code is
@@ -571,17 +570,24 @@ export function hasUnreadablePlanTable(text: string): boolean {
   const lines = text
     .replace(/^ {0,3}(?:(`{3,})[\s\S]*?^ {0,3}\1`*|(~{3,})[\s\S]*?^ {0,3}\2~*)[ \t]*$/gm, m => m.replace(/[^\n]/g, ""))
     .split("\n");
-  const start = lines.findIndex(l => /^ {0,3}#{1,6}\s+Decomposition\b/.test(l));
-  if (start < 0) return false;
-  const level = /^ {0,3}(#+)/.exec(lines[start])![1].length;
-  for (let i = start + 1; i < lines.length; i++) {
-    const heading = /^ {0,3}(#+)\s/.exec(lines[i]);
-    if (heading && heading[1].length <= level) return false;
-    // GFM allows a table with no outer pipes (`a | b` over `--- | ---`): a pipe in both lines is enough.
-    const sep = lines[i + 1] ?? "";
-    if (lines[i].includes("|") && sep.includes("|") && /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(sep)) return true;
+  // Every section headed Decomposition (any level, case, plural or numbered: `## 4. Decompositions`).
+  let anyTable = false;
+  let anyReadable = false;
+  for (let start = 0; start < lines.length; start++) {
+    if (!/^ {0,3}#{1,6}\s+(?:\d+[.)]?\s+)?decompositions?\b/i.test(lines[start])) continue;
+    const level = /^ {0,3}(#+)/.exec(lines[start])![1].length;
+    for (let i = start + 1; i < lines.length; i++) {
+      const heading = /^ {0,3}(#+)\s/.exec(lines[i]);
+      if (heading && heading[1].length <= level) break;
+      // GFM allows a table with no outer pipes (`a | b` over `--- | ---`): a pipe in both lines is enough.
+      const sep = lines[i + 1] ?? "";
+      if (lines[i].includes("|") && sep.includes("|") && /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(sep)) {
+        anyTable = true;
+        if (/^\s*\|\s*Criterion\s*\|\s*Outcome\s*\|/i.test(lines[i])) anyReadable = true;
+      }
+    }
   }
-  return false;
+  return anyTable && !anyReadable;
 }
 
 function acceptedSince(root: string, since: string): number {
@@ -615,15 +621,17 @@ function acceptedSince(root: string, since: string): number {
       continue;
     }
     if (placement.kind === "none") continue;
-    if (hasDecompositionTable(after)) console.log(path);
-    else if (hasUnreadablePlanTable(after)) {
+    // Section-scoped refusal first: the whole-file reader can be satisfied by a header
+    // elsewhere (a fenced example), which would hide an unreadable plan (#3814).
+    if (hasUnreadablePlanTable(after)) {
       // #3814: the ADR says it has a plan and the reader found none. Saying
       // "nothing to place" on a green run is how fleetglass's merge placed
       // nothing and read as success (run 47542804573).
       unmeasured.push(
         `plan-issues: UNMEASURED — ${path} was accepted and has a Decomposition section whose table has no Criterion | Outcome header, so its plan could not be read. Nothing is placed from it.`,
       );
-    } else console.error(`plan-issues: ${path} was accepted, and carries no Decomposition table — nothing to place.`);
+    } else if (hasDecompositionTable(after)) console.log(path);
+    else console.error(`plan-issues: ${path} was accepted, and carries no Decomposition table — nothing to place.`);
   }
   for (const line of unmeasured) console.error(line);
   return unmeasured.length > 0 ? REFUSAL_EXIT : 0;
