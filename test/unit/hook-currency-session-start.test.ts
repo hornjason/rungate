@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { preCommitHookScript } from '../../lib/scaffold/steps';
@@ -171,6 +171,60 @@ describe('#879: a stale hook produces the message and a current one does not', (
     ).not.toContain('STALE');
     expect(clean.out, 'a clean reading is silent, which is indistinguishable from not running')
       .toMatch(/current/i);
+  });
+});
+
+// ── #3729: a merged hook change reaches an existing checkout ─────────────
+
+describe('#3729: a stale managed hook is reinstalled at session start', () => {
+  test('a stale pre-push and pre-commit are rewritten to the generator output, and said so', () => {
+    // #3732 changed only the generator; the copy git runs stayed on its old
+    // text, dated 2026-11-07, and printed the whole suite on every push. The
+    // fixture is DERIVED from the generator output (one appended line), so the
+    // only difference the hook can see is staleness (#585).
+    const dir = repo('refresh-stale', `${CURRENT}# stale\n`);
+    const pushAt = join(dir, '.git', 'hooks', 'pre-push');
+    const commitAt = join(dir, '.git', 'hooks', 'pre-commit');
+    writeFileSync(pushAt, `${prePushHookScript()}# stale\n`, { mode: 0o755 });
+
+    const r = runHook(dir);
+
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(pushAt, 'utf-8'), 'the stale pre-push was left as it was').toBe(
+      prePushHookScript(),
+    );
+    expect(readFileSync(commitAt, 'utf-8'), 'the stale pre-commit was left as it was').toBe(
+      CURRENT,
+    );
+    expect(r.out, 'it rewrote the hooks and said nothing').toMatch(/reinstalled/);
+    expect(r.out).toContain('pre-push');
+    // Read again, the tree is current: the same session does not also call it stale.
+    expect(r.out).toMatch(/2 installed hook\(s\) current/);
+  });
+
+  test('a hand-written hook is not replaced', () => {
+    const body = '#!/bin/sh\n# mine\nexit 0\n';
+    const dir = repo('refresh-hand-written', body);
+    const r = runHook(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(join(dir, '.git', 'hooks', 'pre-commit'), 'utf-8')).toBe(body);
+    expect(r.out).not.toMatch(/reinstalled/);
+  });
+
+  test('a symlinked stale hook is reported, never written through', () => {
+    const dir = repo('refresh-symlink', CURRENT);
+    const pushAt = join(dir, '.git', 'hooks', 'pre-push');
+    const elsewhere = join(dir, 'elsewhere-pre-push');
+    writeFileSync(elsewhere, `${prePushHookScript()}# stale\n`);
+    rmSync(pushAt);
+    symlinkSync(elsewhere, pushAt);
+    const r = runHook(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('UNMEASURED');
+    expect(readFileSync(elsewhere, 'utf-8'), 'wrote through a symlink').toBe(
+      `${prePushHookScript()}# stale\n`,
+    );
+    expect(r.out).not.toMatch(/reinstalled/);
   });
 });
 
