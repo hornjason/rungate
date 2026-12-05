@@ -1,19 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import {
   HOLD_COLUMN,
   HOLD_LABEL,
-  HOLD_WINDOW_MS,
   applyHold,
   holdAuthorised,
   parseHoldComment,
   type HoldDeps,
   type HoldTarget,
 } from "../lib/board-hold";
-import { boardWritesOf, handEditVerdict, type BoardWrite, type HoldContext, type IssueCommentRead } from "../lib/hand-edits";
-import { EXIT_REFUSED, liveDeps, report } from "../scripts/board-hold";
-import { HAND_EDITS_REFUSAL_EXIT, main, type HandEditsSource } from "../scripts/hand-edits";
+import { EXIT_REFUSED, liveDeps, main, report } from "../scripts/board-hold";
 
 /**
  * #3789: a `Hold:` comment makes the pipeline label a payload issue and move
@@ -175,148 +173,6 @@ describe("#3789: applying a hold", () => {
   });
 });
 
-describe("#3789: the hand-edit reading and a hold", () => {
-  const pipelineWrite: BoardWrite = {
-    issue: 4000,
-    kind: "milestoned",
-    detail: "Convergence Phase 1",
-    actor: BOT,
-    actorType: "User",
-    at: "2026-12-05T10:00:00Z",
-  };
-  const person = (kind: string, detail: string, at: string, over: Partial<BoardWrite> = {}): BoardWrite => ({
-    issue: 3125,
-    kind,
-    detail,
-    actor: "hornjason",
-    actorType: "User",
-    at,
-    ...over,
-  });
-  const hold: IssueCommentRead = { issue: 3125, author: OWNER, at: "2026-12-05T13:00:00Z", body: "Hold: waiting on Jason", edited: false };
-  const ctx = (comments: IssueCommentRead[]): HoldContext => ({
-    comments,
-    owner: OWNER,
-    holdLabels: LABELS,
-    column: HOLD_COLUMN,
-    pipelineAccount: BOT,
-  });
-  const writes = [
-    pipelineWrite,
-    person("labeled", HOLD_LABEL, "2026-12-05T13:00:20Z"),
-    person("project status", "Backlog", "2026-12-05T13:00:30Z"),
-  ];
-
-  test("the label and Backlog writes after a `Hold:` comment read as zero hand edits", () => {
-    const v = handEditVerdict(writes, ID, null, ctx([hold]));
-    expect(v).toEqual({ status: "met", since: SINCE, read: 3 });
-  });
-
-  test("the same writes with no comment are hand edits, and both are named", () => {
-    const v = handEditVerdict(writes, ID, null, ctx([]));
-    expect(v.status).toBe("short");
-    expect(v.status === "short" && v.edits).toHaveLength(2);
-    // And with no hold context at all, as before this change.
-    expect(handEditVerdict(writes, ID, null).status).toBe("short");
-  });
-
-  test("a hand move to Backlog after a `Hold:` with no helm-hold label write is still a hand edit", () => {
-    const moveOnly = [pipelineWrite, person("project status", "Backlog", "2026-12-05T13:02:00Z")];
-    const v = handEditVerdict(moveOnly, ID, null, ctx([hold]));
-    expect(v.status === "short" && v.edits).toHaveLength(1);
-    // A label write by somebody else does not vouch for the owner's move.
-    const stranger = [...moveOnly, person("labeled", HOLD_LABEL, "2026-12-05T13:00:20Z", { actor: "someone-else" })];
-    expect(handEditVerdict(stranger, ID, null, ctx([hold])).status).toBe("short");
-  });
-
-  test("a comment edited after posting excuses nothing", () => {
-    expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, edited: true }])).status).toBe("short");
-  });
-
-  test("a comment by somebody who may not hold excuses nothing", () => {
-    expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, author: "stranger" }])).status).toBe("short");
-    expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, author: null }])).status).toBe("short");
-  });
-
-  test("a different person's write within the window is a hand edit, even after the owner's Hold:", () => {
-    const other = [
-      pipelineWrite,
-      person("labeled", HOLD_LABEL, "2026-12-05T13:00:20Z", { actor: "someone-else" }),
-      person("project status", "Backlog", "2026-12-05T13:00:30Z", { actor: null, actorType: null }),
-    ];
-    const v = handEditVerdict(other, ID, null, ctx([hold]));
-    expect(v.status === "short" && v.edits).toHaveLength(2);
-    // The commenter's own write, compared without case, is excused.
-    const own = [pipelineWrite, person("labeled", HOLD_LABEL, "2026-12-05T13:00:20Z", { actor: "HornJason" })];
-    expect(handEditVerdict(own, ID, null, ctx([hold])).status).toBe("met");
-  });
-
-  test("only helm-hold is excused: another configured hold label stays a hand edit", () => {
-    const other = [pipelineWrite, person("labeled", "board-reading", "2026-12-05T13:00:20Z")];
-    const v = handEditVerdict(other, ID, null, ctx([hold]));
-    expect(v.status === "short" && v.edits).toHaveLength(1);
-    const unhold = { ...hold, body: "Unhold: ok" };
-    const released = [pipelineWrite, person("unlabeled", "board-reading", "2026-12-05T13:00:20Z")];
-    expect(handEditVerdict(released, ID, null, ctx([unhold])).status).toBe("short");
-  });
-
-  test("a comment on another issue, or after the writes, or past the window, excuses nothing", () => {
-    expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, issue: 3139 }])).status).toBe("short");
-    expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, at: "2026-12-05T13:05:00Z" }])).status).toBe("short");
-    const late = new Date(Date.parse("2026-12-05T13:00:20Z") - HOLD_WINDOW_MS - 1000).toISOString();
-    expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, at: late }])).status).toBe("short");
-  });
-
-  test("a `Hold:` with no reason excuses nothing, and neither does it excuse an unlabel", () => {
-    expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, body: "Hold:" }])).status).toBe("short");
-    const release = [pipelineWrite, person("unlabeled", HOLD_LABEL, "2026-12-05T13:00:20Z")];
-    expect(handEditVerdict(release, ID, null, ctx([hold])).status).toBe("short");
-  });
-
-  test("an `Unhold:` comment excuses the label's removal and nothing else", () => {
-    const unhold = { ...hold, body: "Unhold: answered" };
-    const release = [pipelineWrite, person("unlabeled", HOLD_LABEL, "2026-12-05T13:00:20Z")];
-    expect(handEditVerdict(release, ID, null, ctx([unhold])).status).toBe("met");
-    expect(handEditVerdict(writes, ID, null, ctx([unhold])).status).toBe("short");
-  });
-
-  test("only the hold's own writes are excused: another label, or another column, stays a hand edit", () => {
-    const other = [
-      pipelineWrite,
-      person("labeled", "engine", "2026-12-05T13:00:20Z"),
-      person("project status", "Ready", "2026-12-05T13:00:30Z"),
-      person("milestoned", "Convergence Phase 2", "2026-12-05T13:00:40Z"),
-    ];
-    const v = handEditVerdict(other, ID, null, ctx([hold]));
-    expect(v.status === "short" && v.edits).toHaveLength(3);
-  });
-
-  test("boardWritesOf reads a Hold comment off the timeline and drops other comments", () => {
-    const node = {
-      number: 3125,
-      createdAt: "2026-11-01T00:00:00Z",
-      userContentEdits: { pageInfo: { hasNextPage: false }, nodes: [] },
-      timelineItems: {
-        pageInfo: { hasNextPage: false },
-        nodes: [
-          { __typename: "IssueComment", createdAt: "2026-12-05T13:00:00Z", author: { login: OWNER }, body: "Hold: waiting" },
-          { __typename: "IssueComment", createdAt: "2026-12-05T13:01:00Z", author: { login: OWNER }, body: "just chatting" },
-          { __typename: "LabeledEvent", createdAt: "2026-12-05T13:00:20Z", actor: { __typename: "User", login: BOT }, label: { name: HOLD_LABEL } },
-        ],
-      },
-    };
-    const r = boardWritesOf(node);
-    expect("writes" in r && r.writes).toHaveLength(1);
-    expect("comments" in r && r.comments).toEqual([{ issue: 3125, author: OWNER, at: "2026-12-05T13:00:00Z", body: "Hold: waiting", edited: false }]);
-    // A comment with no body is refused rather than read as one that declares nothing.
-    const editedNode = { ...node, timelineItems: { pageInfo: { hasNextPage: false }, nodes: [{ __typename: "IssueComment", createdAt: "2026-12-05T13:00:00Z", lastEditedAt: "2026-12-05T13:01:00Z", author: { login: OWNER }, body: "Hold: x" }] } };
-    const er = boardWritesOf(editedNode);
-    expect("comments" in er && er.comments[0]?.edited).toBe(true);
-    const bad = { ...node, timelineItems: { pageInfo: { hasNextPage: false }, nodes: [{ __typename: "IssueComment", createdAt: "2026-12-05T13:00:00Z" }] } };
-    expect("why" in boardWritesOf(bad)).toBe(true);
-  });
-});
-
 describe("#3789: the workflow", () => {
   const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "board-hold.yml"), "utf-8");
 
@@ -417,56 +273,37 @@ describe("#3789: the live deps, against a fake graphql", () => {
   });
 });
 
-describe("#3789: scripts/hand-edits.ts end to end with a Hold comment on the timeline", () => {
-  const BOT_ = "rungate-bot";
-  const since = "2026-11-18T10:00:00Z";
-  const REPO_ = `${OWNER}/widgets`;
-  const actor = (login: string) => ({ __typename: "User", login });
-  function source(events: Record<string, unknown>[]) {
-    return (): HandEditsSource => ({
-      graphql: async (q, v) => {
-        if (q.includes("milestones(")) {
-          return {
-            repository: {
-              milestones: {
-                pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: [{ title: "Convergence Phase 1", issues: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ number: 3125 }] } }],
-              },
-            },
-          };
-        }
-        void v;
-        return {
-          repository: {
-            issue: {
-              number: 3125,
-              createdAt: "2026-11-01T00:00:00Z",
-              userContentEdits: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-              timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: events },
-            },
-          },
-        };
-      },
-      repoEvents: async page => (page === 1 ? [{ event: "labeled", created_at: "2020-01-01T00:00:00Z", issue: { number: 1 } }] : []),
-    });
-  }
-  const run = (events: Record<string, unknown>[], holdLabels: string[]) =>
-    main(["--prefix", "Convergence", "--repo", REPO_], { source: source(events), identity: { account: BOT_, since }, holdLabels });
-  const base = { __typename: "ProjectV2ItemStatusChangedEvent", createdAt: "2026-11-18T10:00:00Z", actor: actor(BOT_), status: "Ready" };
-  const comment = { __typename: "IssueComment", createdAt: "2026-12-05T13:00:00Z", author: { login: OWNER }, body: "Hold: waiting on Jason" };
-  const heldBy = (who: string) => [
-    { __typename: "LabeledEvent", createdAt: "2026-12-05T13:00:20Z", actor: actor(who), label: { name: HOLD_LABEL } },
-    { __typename: "ProjectV2ItemStatusChangedEvent", createdAt: "2026-12-05T13:00:30Z", actor: actor(who), status: "Backlog" },
-  ];
 
-  test("MET with the comment and the owner's own writes; SHORT without the comment, without a configured label, or by another person", async () => {
-    const met = await run([base, comment, ...heldBy(OWNER)], LABELS);
-    expect(met.code).toBe(0);
-    expect(met.lines.join("\n")).toContain("MET");
-    const bare = await run([base, ...heldBy(OWNER)], LABELS);
-    expect(bare.code).toBe(HAND_EDITS_REFUSAL_EXIT);
-    expect(bare.lines.join("\n")).toContain("2 hand edit(s)");
-    expect((await run([base, comment, ...heldBy(OWNER)], [])).code).toBe(HAND_EDITS_REFUSAL_EXIT);
-    expect((await run([base, comment, ...heldBy("stranger")], LABELS)).code).toBe(HAND_EDITS_REFUSAL_EXIT);
+describe("#3789: a corrupt board.pipelineAccount is refused, not read as unset", () => {
+  const run = async (pipelineAccount: unknown) => {
+    const root = mkdtempSync(join(tmpdir(), "board-hold-"));
+    try {
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(
+        join(root, ".claude", "rungate.json"),
+        JSON.stringify({ board: { id: "PVT_x", ...(pipelineAccount === undefined ? {} : { pipelineAccount }) } }),
+      );
+      const errs: string[] = [];
+      const orig = console.error;
+      console.error = (...a: unknown[]) => void errs.push(a.join(" "));
+      try {
+        const code = await main({ REPO: "o/r", ISSUE: "7", COMMENT_AUTHOR: "o", COMMENT_BODY: "Hold: x" }, root);
+        return { code, text: errs.join("\n") };
+      } finally {
+        console.error = orig;
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test("a number or a blank string refuses by name; an absent one does not reach that refusal", async () => {
+    for (const bad of [7, "   ", null]) {
+      const r = await run(bad);
+      expect(r.code).toBe(EXIT_REFUSED);
+      expect(r.text).toContain("board.pipelineAccount");
+    }
+    const absent = await run(undefined);
+    expect(absent.text).not.toContain("board.pipelineAccount");
   });
 });

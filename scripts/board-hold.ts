@@ -3,8 +3,8 @@
  * `bun scripts/board-hold.ts` — carry out a `Hold:` or `Unhold:` comment (#3789).
  *
  * `board-hold.yml` runs it on `issue_comment`, with the pipeline's token, so
- * the label and the move are signed by the pipeline account and read as
- * pipeline writes by `scripts/hand-edits.ts`. What it decides, and why only
+ * the label and the move are signed by the pipeline account. What it decides,
+ * and why only
  * the repository owner and the pipeline account may hold, is in
  * `lib/board-hold.ts`.
  *
@@ -17,6 +17,7 @@
  */
 import { applyHold, type HoldDeps, type HoldOutcome, type HoldTarget } from "../lib/board-hold";
 import { moveToColumn } from "../lib/board-intake-move";
+import { tryLoadRungateConfig } from "../lib/config-loader";
 import { readBoardIdReading, readHoldLabels, readPipelineAccount } from "../lib/config-readers";
 import { createGitHubClient } from "../lib/github";
 
@@ -111,6 +112,16 @@ export async function main(env: Record<string, string | undefined>, root: string
     return out({
       status: "refused",
       why: board.status === "absent" ? "no `board.id` is configured, so there is no board to move a card on" : `the board id is unreadable: ${board.why}`,
+    });
+  }
+  // A corrupt `board.pipelineAccount` is not a missing one: readPipelineAccount
+  // reads both as null, which would drop the pipeline's own Hold: under a green run.
+  const rawBoard = (tryLoadRungateConfig(root) as { board?: Record<string, unknown> } | null | undefined)?.board;
+  const rawAccount = rawBoard && typeof rawBoard === "object" ? rawBoard.pipelineAccount : undefined;
+  if (rawAccount !== undefined && (typeof rawAccount !== "string" || rawAccount.trim() === "")) {
+    return out({
+      status: "refused",
+      why: `the rungate config's \`board.pipelineAccount\` is ${JSON.stringify(rawAccount)}: it must be a non-blank string, or be absent`,
     });
   }
   let client: ReturnType<typeof createGitHubClient>;

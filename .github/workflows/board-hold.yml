@@ -12,9 +12,8 @@
 #                      then decides whether the card goes back to Ready)
 #
 # Only the repository owner and `board.pipelineAccount` may hold: the script
-# ignores a comment from anybody else and says so. `scripts/hand-edits.ts`
-# excuses the same writes when a person made them after such a comment
-# (`lib/hand-edits.ts`, HoldContext).
+# ignores a comment from anybody else and says so. Whether a hold run's own
+# writes count as hand edits is not decided here (the successor of #3789).
 #
 # The comment body is untrusted text. It reaches the script through the
 # environment and is never interpolated into a `run:` line.

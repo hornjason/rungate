@@ -15,8 +15,6 @@
  * work off the board. A comment from anybody else is ignored and says so.
  *
  * Pure but for the injected {@link HoldDeps}, so a test drives every branch.
- * The hand-edit reading excuses the same writes when a person made them
- * within {@link HOLD_WINDOW_MS} of such a comment (`lib/hand-edits.ts`).
  */
 
 /** The label a hold writes. It must be one of `board.holdLabels`, or it holds nothing. */
@@ -25,8 +23,6 @@ export const HOLD_LABEL = "helm-hold";
 /** The column a held card is moved to. */
 export const HOLD_COLUMN = "Backlog";
 
-/** How long after a hold comment its label and move still read as that comment's. */
-export const HOLD_WINDOW_MS = 10 * 60_000;
 
 export interface HoldComment {
   kind: "hold" | "unhold";

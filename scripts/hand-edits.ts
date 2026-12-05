@@ -29,19 +29,10 @@
  */
 
 import { parseArgs } from "node:util";
-import { readHoldLabels, readPipelineAccount, readPipelineSince } from "../lib/config-readers";
-import { HOLD_COLUMN } from "../lib/board-hold";
+import { readPipelineAccount, readPipelineSince } from "../lib/config-readers";
 import { createGitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
-import {
-  BOARD_WRITE_EVENTS,
-  boardWritesOf,
-  handEditVerdict,
-  type BoardWrite,
-  type HoldContext,
-  type IssueCommentRead,
-  type PipelineIdentity,
-} from "../lib/hand-edits";
+import { BOARD_WRITE_EVENTS, boardWritesOf, handEditVerdict, type BoardWrite, type PipelineIdentity } from "../lib/hand-edits";
 import { inMilestoneFamily, readMilestonePrefix } from "../lib/live-issues";
 
 /** Every refusal exits through this, once, except the page-cap UNMEASURED (HAND_EDITS_LIMIT_EXIT). */
@@ -80,7 +71,6 @@ const ISSUE_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:Stri
     userContentEdits(first:100){ pageInfo{ hasNextPage endCursor } nodes{ editedAt editor{ __typename login } } }
     timelineItems(first:100, after:$after, itemTypes:[${Object.values(BOARD_WRITE_EVENTS)
       .map(e => e.item)
-      .concat("ISSUE_COMMENT")
       .join(",")}]){
       pageInfo{ hasNextPage endCursor }
       nodes{ __typename
@@ -96,7 +86,6 @@ const ISSUE_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:Stri
         ... on AddedToProjectV2Event{ createdAt ${ACTOR} }
         ... on RemovedFromProjectV2Event{ createdAt ${ACTOR} }
         ... on ProjectV2ItemStatusChangedEvent{ createdAt ${ACTOR} status }
-        ... on IssueComment{ createdAt lastEditedAt author{ login } body }
       } } } } }`;
 
 type Node = Record<string, unknown>;
@@ -144,7 +133,7 @@ async function readIssueWrites(
   owner: string,
   name: string,
   number: number,
-): Promise<{ writes: BoardWrite[]; comments: IssueCommentRead[] } | { why: string }> {
+): Promise<{ writes: BoardWrite[] } | { why: string }> {
   let first: Node | null = null;
   const items: unknown[] = [];
   for (let after: string | null = null; ; ) {
@@ -244,19 +233,17 @@ export async function readPayloadWrites(
   repo: string,
   prefix: string,
   since: string,
-): Promise<{ writes: BoardWrite[]; comments: IssueCommentRead[]; issues: number; limitedWhy?: string } | { why: string }> {
+): Promise<{ writes: BoardWrite[]; issues: number; limitedWhy?: string } | { why: string }> {
   const [owner, name] = repo.split("/");
   if (!owner || !name) return { why: `--repo ${JSON.stringify(repo)} is not owner/name` };
   const family = await readFamily(src, owner, name, prefix);
   if ("why" in family) return family;
   const writes: BoardWrite[] = [];
-  const comments: IssueCommentRead[] = [];
   const read = async (numbers: Iterable<number>): Promise<string | null> => {
     for (const n of numbers) {
       const r = await readIssueWrites(src, owner, name, n);
       if ("why" in r) return r.why;
       writes.push(...r.writes);
-      comments.push(...r.comments);
     }
     return null;
   };
@@ -266,7 +253,7 @@ export async function readPayloadWrites(
   if ("why" in moved) return moved;
   const again = await read([...moved.issues].sort((a, b) => a - b));
   if (again !== null) return { why: again };
-  return { writes, comments, issues: family.issues.size + moved.issues.size, ...(moved.limitedWhy === undefined ? {} : { limitedWhy: moved.limitedWhy }) };
+  return { writes, issues: family.issues.size + moved.issues.size, ...(moved.limitedWhy === undefined ? {} : { limitedWhy: moved.limitedWhy }) };
 }
 
 function liveSource(repo: string): HandEditsSource {
@@ -291,7 +278,7 @@ function liveSource(repo: string): HandEditsSource {
 
 export async function main(
   argv: readonly string[],
-  deps: { source: (repo: string) => HandEditsSource; identity: PipelineIdentity; holdLabels?: readonly string[] },
+  deps: { source: (repo: string) => HandEditsSource; identity: PipelineIdentity },
 ): Promise<{ code: number; lines: string[] }> {
   const { values } = parseArgs({
     args: [...argv],
@@ -307,8 +294,7 @@ export async function main(
       lines: [`${COMMAND}: UNMEASURED — --prefix and --repo are both required, e.g. --prefix Convergence --repo owner/name`],
     };
   }
-  let read: { writes: BoardWrite[]; comments: IssueCommentRead[]; issues: number; limitedWhy?: string } | { why: string } | null =
-    null;
+  let read: { writes: BoardWrite[]; issues: number; limitedWhy?: string } | { why: string } | null = null;
   const { since } = deps.identity;
   if (deps.identity.account !== null && since !== null && !Number.isNaN(Date.parse(since))) {
     try {
@@ -321,19 +307,7 @@ export async function main(
   }
   const writes = read !== null && "writes" in read ? read.writes : null;
   const limitedWhy = read !== null && "limitedWhy" in read && read.limitedWhy !== undefined ? read.limitedWhy : null;
-  // #3789: a `Hold:` comment by the owner or the pipeline account declares the
-  // label and Backlog writes that follow it, so they are not hand edits.
-  const holds: HoldContext | undefined =
-    read !== null && "comments" in read && (deps.holdLabels?.length ?? 0) > 0
-      ? {
-          comments: read.comments,
-          owner: repo.split("/")[0] ?? "",
-          holdLabels: deps.holdLabels ?? [],
-          column: HOLD_COLUMN,
-          pipelineAccount: deps.identity.account,
-        }
-      : undefined;
-  const verdict = handEditVerdict(writes, deps.identity, read !== null && "why" in read ? read.why : null, holds);
+  const verdict = handEditVerdict(writes, deps.identity, read !== null && "why" in read ? read.why : null);
   const issues = read !== null && "issues" in read ? read.issues : 0;
   // #3598: the events feed ran into GitHub's page cap. A hand edit already read
   // is still named and still fails (SHORT, below); otherwise the reading is
@@ -366,19 +340,9 @@ export async function main(
 
 if (import.meta.main) {
   const root = process.cwd();
-  let holdLabels: string[];
-  try {
-    holdLabels = readHoldLabels(root);
-  } catch (e) {
-    // A corrupt `board.holdLabels` leaves the reading unable to say which
-    // writes a hold declared: UNMEASURED, never a quiet "excuse nothing".
-    console.log(`${COMMAND}: UNMEASURED — \`board.holdLabels\` could not be read: ${(e as Error).message}`);
-    process.exit(HAND_EDITS_REFUSAL_EXIT);
-  }
   const out = await main(process.argv.slice(2), {
     source: liveSource,
     identity: { account: readPipelineAccount(root), since: readPipelineSince(root) },
-    holdLabels,
   });
   for (const l of out.lines) console.log(l);
   process.exit(out.code);
