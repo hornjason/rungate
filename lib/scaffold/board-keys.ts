@@ -20,6 +20,8 @@ import { readFileSync } from "fs";
 import { join } from "path";
 
 import { specFilesIn } from "../board-mirror";
+import { readBoardInputs } from "../config-readers";
+import { RUNGATE_CONFIG_RELATIVE_PATH, resolveConfig } from "../config-loader";
 import { isTemplateSpec } from "../sc-ids";
 import { boardDeclaration } from "../spec-placement";
 
@@ -50,6 +52,47 @@ export function activeSpecReading(root: string): ActiveSpecReading {
   const only = active[0];
   if (only.prefix === null) return { kind: "UNMEASURED", why: `${only.path} is active but declares no prefix` };
   return { kind: "one", path: only.path, prefix: only.prefix };
+}
+
+/**
+ * Whether scaffold moves a monolith's config into `.claude/rungate/config.json`
+ * (where the board keys are filled) rather than auditing it in place (where they
+ * are only named). The one reading, shared by scaffold and {@link expectedBoardKeys}.
+ */
+export function monolithSplits(raw: Record<string, any>): boolean {
+  return Boolean(raw.roles || raw.hooks || raw.compliance);
+}
+
+/**
+ * What `scaffold .` would embed in `adr-accepted.yml` as `SPEC:` and `PREFIX:`
+ * for this tree: the config's keys as {@link readBoardInputs} reads them, with
+ * an UNSET key replaced by what {@link boardKeyRepairs} would write into it.
+ *
+ * The one decider for the conformity suite's BOARD-KEYS-1 (#3842). It runs the
+ * repair rather than re-deriving it, so a state the repair treats one way
+ * (several active specs, an unreadable spec, a configured spec that is not the
+ * active one, a monolith scaffold never rewrites) cannot be treated another way
+ * by the gate: every refusal built on this names a difference a re-scaffold
+ * removes.
+ */
+export function expectedBoardKeys(root: string): { engineSpec: string | null; milestonePrefix: string | null } {
+  const current = readBoardInputs(root);
+  const resolved = resolveConfig(root);
+  let config: Record<string, any> = {};
+  let rewrites = true;
+  if (resolved.status === "resolved") {
+    config = { ...(resolved.config as Record<string, any>) };
+    if (resolved.source === "monolith") {
+      // The raw file decides, as it does in scaffold: the resolved copy is
+      // normalised and may hold sections the file never had.
+      rewrites = monolithSplits(JSON.parse(readFileSync(resolved.path, "utf-8")));
+    }
+  }
+  const repaired = boardKeyRepairs(config, activeSpecReading(root), { file: RUNGATE_CONFIG_RELATIVE_PATH, rewrites });
+  const filled: Record<string, unknown> = repaired.changed ? repaired.config.board : {};
+  const pick = (key: "engineSpec" | "milestonePrefix"): string | null =>
+    current[key] ?? (typeof filled[key] === "string" && filled[key].trim() !== "" ? filled[key].trim() : null);
+  return { engineSpec: pick("engineSpec"), milestonePrefix: pick("milestonePrefix") };
 }
 
 const isSet = (v: unknown): boolean => typeof v === "string" && v.trim() !== "";

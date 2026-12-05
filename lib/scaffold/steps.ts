@@ -100,7 +100,7 @@ import {
 } from "../test-command-positions";
 import { ciSetupStep } from "../ci-setup-step";
 import { DEFAULT_PROFILE, isRuleIncluded, type ScaffoldProfile } from "./profiles";
-import { activeSpecReading, boardKeyRepairs } from "./board-keys";
+import { activeSpecReading, boardKeyRepairs, monolithSplits } from "./board-keys";
 import { referencedPaths } from "../agents-md-refs";
 import { DOC_CATEGORIES, scanDocsDirectory } from "../doc-routing";
 import { agentTestCommand, inferredTestCommand, testCommandDecision } from "../test-command";
@@ -819,7 +819,7 @@ export function generateConformityTest(root?: string): string {
   const from = root && isHarnessItself(root) ? "../lib/conformity" : "rungate/lib/conformity";
   return `import { resolve } from "path";
 import { afterAll, setDefaultTimeout } from "bun:test";
-import { CONFORMITY_TEST_BUDGET_MS, runScaffoldConformity, runSpecDiscovery, runSpecDrift, runDocHygiene, runFallowCheck, runAgentFileValidation, runDirectoryValidation, runPackageValidation, runTsconfigValidation, runConfigAccessValidation, runPromptConfigAccessValidation, runSuccessDocValidation, runAiReviewValidation, runBranchProtectionValidation, runWorkflowDriftValidation, runInstructionSurfaceValidation, runFeatureManifestValidation, writeFindingsReport } from "${from}";
+import { CONFORMITY_TEST_BUDGET_MS, runScaffoldConformity, runSpecDiscovery, runSpecDrift, runDocHygiene, runFallowCheck, runAgentFileValidation, runDirectoryValidation, runPackageValidation, runTsconfigValidation, runConfigAccessValidation, runPromptConfigAccessValidation, runSuccessDocValidation, runAiReviewValidation, runBranchProtectionValidation, runWorkflowDriftValidation, runBoardKeysValidation, runInstructionSurfaceValidation, runFeatureManifestValidation, writeFindingsReport } from "${from}";
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -840,6 +840,7 @@ runSuccessDocValidation(ROOT);
 runAiReviewValidation(ROOT);
 runBranchProtectionValidation(ROOT);
 runWorkflowDriftValidation(ROOT);
+runBoardKeysValidation(ROOT);
 runInstructionSurfaceValidation(ROOT);
 runFeatureManifestValidation(ROOT);
 
@@ -1203,7 +1204,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
     }
 
     // Check if monolith has roles/hooks/compliance to split
-    if (existing.roles || existing.hooks || existing.compliance) {
+    if (monolithSplits(existing)) {
       splitMonolithToDirectory(root, existing, actions);
       // #2050: the split wrote a fresh config.json, which is the directory
       // layout's file and gets the same repair as any other.
