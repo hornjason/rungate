@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3770-rg-w359",
+      "paths": [
+        "test/project-state-currency.test.ts",
+        "lib/live-board-items.ts"
+      ],
+      "issue": 3770
+    }
+  ]
+}

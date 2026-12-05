@@ -34,7 +34,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { currencyCaseRuns, CURRENCY_READING_ENV, CURRENCY_READING_VALUE } from "../lib/live-board-items";
+import { currencyCaseRuns, isReleaseRun, CURRENCY_READING_ENV, CURRENCY_READING_VALUE } from "../lib/live-board-items";
 import { localCalendarDay } from "../lib/local-calendar-day";
 import { PROJECT_STATE_ZONE, readSession, selectRecentSessions, sessionAheadOfStamp } from "../lib/project-state-shape";
 
@@ -57,16 +57,30 @@ interface Merge { sha: string; date: string; subject: string; pr: string | null 
  * hang. A git invocation that fails must be visible rather than returning an
  * empty list — an empty list makes every assertion below pass.
  */
-function logArgs(sinceISO: string, extra: string[] = []): string[] {
-  return ["--no-pager", "log", "origin/main", "--first-parent", ...extra,
+function logArgs(sinceISO: string, extra: string[] = [], ref: string = historyRef(process.env)): string[] {
+  return ["--no-pager", "log", ref, "--first-parent", ...extra,
           `--since=${sinceISO}`, "--format=%H%x1f%cI%x1f%s"];
 }
 
-function mergesOnMain(sinceISO: string, extra: string[] = []): { ok: boolean; merges: Merge[]; detail: string } {
+/**
+ * The history the comparison reads (#3770). A PR or main run asks what landed
+ * on `origin/main`. A release tag push or the rehearsal asks what is in the
+ * tree being released: its own first-parent history, `HEAD`. ADR-036 decision
+ * 3 sends merges made during a soak to the next candidate, so counting them
+ * against the final's tree made a soak that crosses a UTC midnight unable to
+ * finalize. The live-board reading is a main-side check even when it
+ * is dispatched with a tag-like ref, so it keeps `origin/main`.
+ */
+export function historyRef(env: Record<string, string | undefined>): string {
+  if (env[CURRENCY_READING_ENV] === CURRENCY_READING_VALUE) return "origin/main";
+  return isReleaseRun(env) ? "HEAD" : "origin/main";
+}
+
+function mergesOnMain(sinceISO: string, extra: string[] = [], ref?: string): { ok: boolean; merges: Merge[]; detail: string } {
   try {
     const out = execFileSync(
       "git",
-      logArgs(sinceISO, extra),
+      logArgs(sinceISO, extra, ref),
       { cwd: ROOT, encoding: "utf-8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] },
     );
     const merges = out.split("\n").filter(Boolean).map(line => {
@@ -309,6 +323,87 @@ describe("project-state currency", () => {
         const inReading = run({ GITHUB_EVENT_NAME: "push", [CURRENCY_READING_ENV]: CURRENCY_READING_VALUE });
         expect(inReading.status, inReading.out).not.toBe(0);
         expect(inReading.out).toContain("these PRs landed after it");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("#3770: which history the comparison reads", () => {
+    test("a tag push and the rehearsal read the checked-out tree's own history; every other run reads origin/main", () => {
+      for (const env of [
+        { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3", GITHUB_REF_TYPE: "tag" },
+        { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3" },
+        { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "Release rehearsal" },
+      ]) {
+        expect(isReleaseRun(env), JSON.stringify(env)).toBe(true);
+        expect(historyRef(env), JSON.stringify(env)).toBe("HEAD");
+      }
+      for (const env of [
+        {},
+        { GITHUB_EVENT_NAME: "pull_request" },
+        { GITHUB_EVENT_NAME: "merge_group" },
+        { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_REF_TYPE: "branch" },
+        { GITHUB_EVENT_NAME: "workflow_dispatch" },
+        // the live-board reading is main-side whatever ref it was dispatched on
+        { [CURRENCY_READING_ENV]: CURRENCY_READING_VALUE, GITHUB_REF: "refs/tags/v1.2.3", GITHUB_REF_TYPE: "tag" },
+      ]) {
+        expect(historyRef(env), JSON.stringify(env)).toBe("origin/main");
+      }
+    });
+
+    test("the probe's git argv names the ref historyRef gives it, and the default follows the process env", () => {
+      expect(logArgs("x", [], "HEAD")).toContain("HEAD");
+      expect(logArgs("x", [], "HEAD")).not.toContain("origin/main");
+      expect(logArgs("x", [], "origin/main")).toContain("origin/main");
+      expect(logArgs("x")).toContain(historyRef(process.env));
+    });
+
+    test("a soak merge dated after the tagged tree does not redden a tag run, and still reddens a PR or main run", () => {
+      // A scratch repo: candidate A (dated the state file's newest session day) is tagged; a soak merge B
+      // dated 2099 lands on main after the tag; the checkout is the tag. ADR-036 decision 3: B is not in A's tree.
+      const dir = mkdtempSync(join(tmpdir(), "currency-tag-"));
+      try {
+        mkdirSync(join(dir, "test"));
+        cpSync(join(ROOT, "lib"), join(dir, "lib"), { recursive: true });
+        cpSync(join(ROOT, "test/project-state-currency.test.ts"), join(dir, "test/project-state-currency.test.ts"));
+        cpSync(STATE, join(dir, "project-state.json"));
+        const g = (date: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], {
+          cwd: dir, encoding: "utf-8", env: { ...process.env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date },
+        });
+        const A = `${latestDate}T12:00:00Z`;
+        g(A, "init", "-q");
+        g(A, "commit", "-q", "--allow-empty", "-m", "the candidate's last change (#1)");
+        g(A, "tag", "v9.9.9");
+        g("2099-01-01T12:00:00Z", "commit", "-q", "--allow-empty", "-m", "a soak merge after the tag (#2)");
+        g(A, "update-ref", "refs/remotes/origin/main", "HEAD");
+        g(A, "checkout", "-q", "--detach", "v9.9.9");
+        const run = (env: Record<string, string>) => {
+          const clean = { ...process.env } as Record<string, string | undefined>;
+          for (const k of ["GITHUB_EVENT_NAME", "GITHUB_WORKFLOW", "GITHUB_REF", "GITHUB_REF_TYPE", CURRENCY_READING_ENV]) delete clean[k];
+          const r = spawnSync("bun", ["test", "test/project-state-currency.test.ts", "-t", "no PR has landed since the last recorded session"], {
+            cwd: dir, encoding: "utf-8", env: { ...clean, ...env },
+          });
+          return { status: r.status, out: `${r.stdout}${r.stderr}` };
+        };
+        const tagEnv = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v9.9.9", GITHUB_REF_TYPE: "tag" };
+        // Mechanism, not the exit code alone: the red runs must name the soak merge, so they read origin/main.
+        const onMain = run({});
+        expect(onMain.status, onMain.out).not.toBe(0);
+        expect(onMain.out).toContain("a soak merge after the tag (#2)");
+        const onReading = run({ GITHUB_EVENT_NAME: "push", [CURRENCY_READING_ENV]: CURRENCY_READING_VALUE, GITHUB_REF: "refs/tags/v9.9.9", GITHUB_REF_TYPE: "tag" });
+        expect(onReading.status, onReading.out).not.toBe(0);
+        expect(onReading.out).toContain("a soak merge after the tag (#2)");
+        const onTag = run(tagEnv);
+        expect(onTag.status, onTag.out).toBe(0);
+        expect(onTag.out).not.toContain("a soak merge after the tag");
+        const onRehearsal = run({ GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "Release rehearsal" });
+        expect(onRehearsal.status, onRehearsal.out).toBe(0);
+        // Still refuses a tree whose state is behind its OWN history: put the 2099 commit in the tree.
+        g(A, "checkout", "-q", "--detach", "origin/main");
+        const stale = run(tagEnv);
+        expect(stale.status, stale.out).not.toBe(0);
+        expect(stale.out).toContain("a soak merge after the tag (#2)");
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
