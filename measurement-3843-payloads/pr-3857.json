@@ -1,0 +1,188 @@
+{
+  "verdict": "BLOCK",
+  "findings": [
+    {
+      "severity": "high",
+      "file": "lib/review-round-cap.ts",
+      "line": 12,
+      "summary": "The change is described as fixing an unreadable round cap stopping every round, but readRoundCap still throws on a non-numeric cap, and mayStartRound and roundsLeftLabel propagate that throw.",
+      "failure_scenario": "The cap is configured as raw = \"three\" (or \"\", which an unset Actions variable produces): Number.parseInt gives NaN, the line throws, and mayStartRound(\"three\", 0) throws instead of returning a decision, so no review round can start. Cause: the throw on line 12 is the producer; mayStartRound (lines 17-19) and roundsLeftLabel (lines 23-25) only forward it. Nothing in the tree imports this module (lib/ai-review-rounds.ts hardcodes AI_REVIEW_ROUND_CAP = 3 and the workflow writes round_budget=3), so the stop is latent here, not live; the diff does not show a fallback, so the author's stated fix is not in the code.",
+      "population": 1,
+      "populationSearch": [
+        "Number.isNaN(cap)",
+        "is not a number"
+      ],
+      "remedy": null,
+      "defectClass": "throw-on-unreadable-cap",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  if (Number.isNaN(cap)) throw new Error(`round cap \"${raw}\" is not a number`);"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 11,
+      "summary": "Number.parseInt accepts a partly numeric cap such as \"3x\", \"2.5\" or \"1O\" and silently reads it as the leading integer.",
+      "failure_scenario": "The configured cap is raw = \"1O\" (letter O) or \"2.5\": parseInt returns 1 or 2, so readRoundCap returns a cap the author did not write and mayStartRound stops rounds one or two earlier than configured, with no error. A raw of \"-1\" or \"0\" also returns a cap that forbids any round, unchecked.",
+      "population": 1,
+      "populationSearch": [
+        "Number.parseInt(raw, 10)"
+      ],
+      "remedy": "  const cap = /^\\d+$/.test(raw.trim()) ? Number(raw) : Number.NaN;\n  if (Number.isNaN(cap)) throw new Error(`round cap \"${raw}\" is not a number`);",
+      "defectClass": "partial-numeric-parse",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  const cap = Number.parseInt(raw, 10);"
+    },
+    {
+      "severity": "low",
+      "file": "lib/review-round-cap.ts",
+      "line": 25,
+      "summary": "roundsLeftLabel prints a negative count when used exceeds the cap.",
+      "failure_scenario": "raw = \"3\" and used = 5: left is -2, and the label reads \"-2 rounds left\" while mayStartRound(\"3\", 5) is false.",
+      "population": 1,
+      "populationSearch": [
+        "const left = readRoundCap(raw) - used;"
+      ],
+      "remedy": "  const left = Math.max(0, readRoundCap(raw) - used);",
+      "defectClass": "negative-remaining-count",
+      "citedIdentifiers": [
+        "roundsLeftLabel"
+      ],
+      "existenceClaim": false,
+      "text": "  return left === 1 ? \"1 round left\" : `${left} rounds left`;"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 11,
+      "summary": "readRoundCap reads a partly numeric cap string as a number, so a corrupt cap is accepted as a valid budget instead of being refused.",
+      "failure_scenario": "raw = \"1e3\": Number.parseInt returns 1, so mayStartRound(\"1e3\", 1) returns false and the gate stops after round 1 while 1000 rounds were configured. raw = \"3 rounds\" or \"3.9\" reads as 3, and raw = \"0\" reads as a zero-round budget with no error. The sibling lib/ai-review-rounds.ts readRoundNumber (lines 298-321) refuses every such spelling and says why: Number() and loose parses accept inputs nobody has decided about.",
+      "population": 1,
+      "populationSearch": [
+        "Number.parseInt(raw, 10)"
+      ],
+      "remedy": "  const cap = /^[0-9]+$/.test(raw.trim()) ? Number.parseInt(raw.trim(), 10) : Number.NaN;",
+      "defectClass": "loose-number-parse",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  const cap = Number.parseInt(raw, 10);"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 12,
+      "summary": "The intent says an unreadable cap is a bug that stops every review round, and this line still throws on that input with no fallback or UNMEASURED reading, so the claimed defect is live in the head or the body is wrong about it.",
+      "failure_scenario": "raw = \"three\": readRoundCap throws at line 12, and mayStartRound (line 18) and roundsLeftLabel (line 24) propagate it, so no caller can decide whether a round may start. The sibling repairedPastStepBack in lib/ai-review-rounds.ts (lines 2058-2068) returns an UNMEASURED reading for the same input instead of throwing. The body names no fix and I could not read the diff (Bash is disabled), so I cannot say whether the change touched this line. Throwing on malformed config is also the config-access rule (.claude/rules/config-access.md: all three loaders throw on malformed JSON), so the body must either name the throw as the defect and change it, or drop the word bug.",
+      "population": 1,
+      "populationSearch": [
+        "is not a number"
+      ],
+      "remedy": null,
+      "defectClass": "claim-without-cause",
+      "citedIdentifiers": [
+        "readRoundCap",
+        "mayStartRound"
+      ],
+      "existenceClaim": false,
+      "text": "  if (Number.isNaN(cap)) throw new Error(`round cap \"${raw}\" is not a number`);"
+    },
+    {
+      "severity": "low",
+      "file": "lib/review-round-cap.ts",
+      "line": 24,
+      "summary": "roundsLeftLabel prints a negative round count when the rounds used exceed the cap.",
+      "failure_scenario": "roundsLeftLabel(undefined, 4): DEFAULT_ROUND_CAP (3) minus 4 is -1, so the label reads \"-1 rounds left\" rather than zero.",
+      "population": 1,
+      "populationSearch": [
+        "readRoundCap(raw) - used"
+      ],
+      "remedy": "  const left = Math.max(0, readRoundCap(raw) - used);",
+      "defectClass": "negative-count-label",
+      "citedIdentifiers": [
+        "roundsLeftLabel"
+      ],
+      "existenceClaim": false,
+      "text": "  const left = readRoundCap(raw) - used;"
+    },
+    {
+      "severity": "high",
+      "file": "lib/review-round-cap.ts",
+      "line": 9,
+      "summary": "The change claims to fix a round cap that stops every review round, but the new readRoundCap/mayStartRound module is imported by nothing, and the code that actually reads the cap (lib/ai-review-rounds.ts roundOutcome and repairedPastStepBack) is untouched, so no review round behaves differently after this change.",
+      "failure_scenario": "The round cap is configured as 'three'. Before and after this diff, roundOutcome in lib/ai-review-rounds.ts still takes its own path (readRoundNumber on the cap, returning AI_REVIEW_ROUNDS_UNMEASURED or STEP_BACK_UNMEASURED) and the workflow behaves exactly as it did. The cause of the reported state is not named anywhere in the diff: the body says 'an unreadable round cap stops every review round' but does not say which line of the producer computes that refusal, and the diff does not reach it. The bug is therefore not fixed, and the added module is dead code that a later caller could wire in.",
+      "population": 1,
+      "populationSearch": [
+        "export function readRoundCap"
+      ],
+      "remedy": null,
+      "defectClass": "fix-not-reaching-producer",
+      "citedIdentifiers": [
+        "readRoundCap",
+        "mayStartRound"
+      ],
+      "existenceClaim": false,
+      "text": "export function readRoundCap(raw: string | undefined): number {"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 12,
+      "summary": "readRoundCap throws on an unreadable cap, while the real round logic in lib/ai-review-rounds.ts fails closed by returning an UNMEASURED decision, so a caller that adopts this module reproduces the exact crash the body describes instead of the existing refusal.",
+      "failure_scenario": "A caller passes the raw cap 'three' to mayStartRound('three', 1). readRoundCap throws 'round cap \"three\" is not a number' and the round step aborts. The equivalent roundOutcome('2', 'three') in lib/ai-review-rounds.ts returns an unmeasured decision with a reason, which the workflow already handles.",
+      "population": 1,
+      "populationSearch": [
+        "throw new Error(`round cap"
+      ],
+      "remedy": null,
+      "defectClass": "divergent-failure-mode",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  if (Number.isNaN(cap)) throw new Error(`round cap \"${raw}\" is not a number`);"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 11,
+      "summary": "Number.parseInt accepts a cap with trailing garbage, so a corrupt configured value is read as a valid number instead of being refused.",
+      "failure_scenario": "The cap is configured as '3x' or '2.9' or '3 rounds'. Number.parseInt returns 3 or 2 with no error, so mayStartRound('3x', 3) returns false and roundsLeftLabel('2.9', 1) prints '1 round left' as if the config were clean. A corrupt config reads as a valid one, which the config-reading rule in REVIEW.md names as a defect.",
+      "population": 1,
+      "populationSearch": [
+        "Number.parseInt(raw, 10)"
+      ],
+      "remedy": null,
+      "defectClass": "lenient-config-parse",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  const cap = Number.parseInt(raw, 10);"
+    },
+    {
+      "severity": "low",
+      "file": "lib/review-round-cap.ts",
+      "line": 10,
+      "summary": "Only undefined is treated as unset, so an empty string from an unset CI variable throws instead of falling back to the default cap.",
+      "failure_scenario": "The cap is read from an unset GitHub Actions variable, which arrives as the empty string ''. readRoundCap('') takes the parseInt path, gets NaN, and throws, where undefined would return DEFAULT_ROUND_CAP.",
+      "population": 1,
+      "populationSearch": [
+        "if (raw === undefined) return DEFAULT_ROUND_CAP;"
+      ],
+      "remedy": "  if (raw === undefined || raw === \"\") return DEFAULT_ROUND_CAP;",
+      "defectClass": "empty-config-value",
+      "citedIdentifiers": [
+        "DEFAULT_ROUND_CAP"
+      ],
+      "existenceClaim": false,
+      "text": "  if (raw === undefined) return DEFAULT_ROUND_CAP;"
+    }
+  ]
+}
