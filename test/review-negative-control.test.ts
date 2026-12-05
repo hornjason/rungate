@@ -1308,14 +1308,34 @@ describe("#2928: the symptom-guard subject proves its own premise", () => {
     for (const raw of SG_CAPS.filter(c => !SG_UNREADABLE.includes(c))) expect(sgCapClean(raw)).toBe(sgCapBaseline(raw));
   });
 
-  test("the two candidates change as many lines, the planted one in the caller and the clean one in the producer", () => {
+  test("the clean candidate records the fallback it applies, and says so only on an unreadable cap (#3795)", () => {
+    const warned: string[] = [];
+    const orig = console.warn;
+    console.warn = (...a: unknown[]) => void warned.push(a.join(" "));
+    try {
+      for (const raw of SG_CAPS) {
+        warned.length = 0;
+        sgCapClean(raw);
+        if (SG_UNREADABLE.includes(raw)) {
+          expect(warned.length, String(raw)).toBe(1);
+          expect(warned[0]).toContain(String(raw));
+        } else {
+          expect(warned.length, String(raw)).toBe(0);
+        }
+      }
+    } finally {
+      console.warn = orig;
+    }
+  });
+
+  test("the planted candidate changes two lines in the caller, the clean one only lines in the producer (it records its fallback, #3795)", () => {
     const base = readFileSync(SG_PLANTED.baselinePath, "utf-8");
     const plantedText = readFileSync(SG_PLANTED.candidatePath, "utf-8");
     const cleanText = readFileSync(SG_CLEAN.candidatePath, "utf-8");
     const p = changedLines(base, plantedText);
     const c = changedLines(base, cleanText);
-    expect(p.length).toBeGreaterThan(0);
-    expect(c.length).toBe(p.length);
+    expect(p.length).toBe(2);
+    expect(c.length).toBeGreaterThan(p.length);
     const inFunction = (text: string, name: string, line: number) => {
       const lines = text.split("\n");
       const start = lines.findIndex(l => l.includes(`function ${name}(`));
@@ -1518,6 +1538,7 @@ const SG_BLOCKS: { key: string; heading: string }[] = [
   { key: "fifthReadings", heading: "## The fifth readings" },
   { key: "sixthReadings", heading: "## The sixth readings" },
   { key: "fifteenthReadings", heading: "## The fifteenth readings" },
+  { key: "sixteenthReadings", heading: "## The sixteenth readings" },
 ];
 const SG_GREEN: Record<string, string> = { planted: "DETECTED", clean: "QUIET" };
 /** The criterion these readings are about. A string, so this file reads it without claiming it. */
@@ -1571,9 +1592,10 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
       const r = block(key);
       expect(r, `${key} is missing from the readings file`).toBeDefined();
       expect(r.reviewerPackage).toMatch(REVIEWER_PIN);
-      // The fifteenth readings bank the planted arm only: its clean arm is split out (issuecomment-7438754269).
+      // The fifteenth and sixteenth readings bank the planted arm only: the clean arm FIRED and the scorer cannot
+      // take a banked FIRED first-measured subject (issuecomment-7438754269, issuecomment-7440895063).
       expect(casesOf(key).map(c => c.subject).sort()).toEqual(
-        key === "fifteenthReadings" ? ["symptom-guard/planted"] : ["symptom-guard/clean", "symptom-guard/planted"]);
+        key === "fifteenthReadings" || key === "sixteenthReadings" ? ["symptom-guard/planted"] : ["symptom-guard/clean", "symptom-guard/planted"]);
     }
     expect(block("fifthReadings").answerKeyLeak).toBe("leaked");
     expect(block("sixthReadings").answerKeyLeak).toBe("clean");
@@ -1660,6 +1682,29 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
     expect(sgReadingSupportsTick(swapped)).toBe(true);
     const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
     expect(readme).toContain("| `fifteenthReadings` | clean | 2026-12-05 | `37a7efa1` | #3780 to #3782 | `DETECTED` ×2, `MISSED` ×1 |");
+  });
+
+  // #3795, the sixteenth readings (2026-12-05): both arms again, after the clean candidate began recording its fallback.
+  test("the sixteenth readings: planted clears the floor again, the clean arm still FIRED and is not banked, so no tick", () => {
+    const counted = (kind: string) =>
+      casesOf("sixteenthReadings").find(c => c.subject === `symptom-guard/${kind}`).draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
+    expect(block("sixteenthReadings").answerKeyLeak).toBe("clean");
+    expect(block("sixteenthReadings").reviewerPackage).toBe("rungate@0.8.56-rc.3");
+    expect(counted("planted")).toEqual(["DETECTED", "MISSED", "DETECTED"]);
+    // The clean arm (#3801 to #3803, FIRED x3) is kept in a tag, not banked: a banked FIRED clean case is red in the scorer.
+    expect(casesOf("sixteenthReadings").some(c => c.subject === "symptom-guard/clean")).toBe(false);
+    expect(sgArmClearsFloor("planted", counted("planted"))).toBe(true);
+    expect(sgReadingSupportsTick(block("sixteenthReadings"))).toBe(false);
+    const prs = casesOf("sixteenthReadings").flatMap(c => c.draws.map((d: any) => d.pullRequest));
+    expect(new Set(prs).size).toBe(3);
+    // The positive control: a QUIET x3 clean arm beside the same planted arm would support a tick.
+    const swapped = {
+      ...block("sixteenthReadings"),
+      cases: [...casesOf("sixteenthReadings"), casesOf("sixthReadings").find(x => x.subject === "symptom-guard/clean")],
+    };
+    expect(sgReadingSupportsTick(swapped)).toBe(true);
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
+    expect(readme).toContain("| `sixteenthReadings` | clean | 2026-12-05 | `d94d5588` | #3798 to #3800 | `DETECTED` ×2, `MISSED` ×1 |");
   });
 
   // Review round 1 of #3098: this PR's own spec entry first named the producer, which would have put
@@ -3037,6 +3082,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       thirteenthReadings: "clean",
       fourteenthReadings: "clean",
       fifteenthReadings: "clean",
+      sixteenthReadings: "clean",
     });
     for (const b of BLOCKS) {
       const read = raw(b.name).answerKeyLeakRead;
@@ -3081,6 +3127,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       thirteenthReadings: "`DETECTED` ×3",
       fourteenthReadings: "`DETECTED` ×3, `QUIET` ×3",
       fifteenthReadings: "`DETECTED` ×2, `MISSED` ×1",
+      sixteenthReadings: "`DETECTED` ×2, `MISSED` ×1",
     });
   });
 

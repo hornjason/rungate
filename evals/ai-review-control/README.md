@@ -1241,6 +1241,44 @@ them); or for saying the reviewer is wrong on the clean arm. Either it is right 
 candidate breaks a rule the repository states, or the instrument needs a clean candidate that
 does not default. That call is not made here and the subject was not changed after the draws.
 
+## The sixteenth readings, 2026-12-05: `symptom-guard` with the clean candidate recording its fallback, and CRC-B2 is still not met (#3795)
+
+Stored under `sixteenthReadings`. The fifteenth readings' clean arm `FIRED` ×3 on a silent default,
+which `.claude/rules/config-access.md` forbids. #3795 changed `clean.ts` to warn, naming the
+unreadable value, and left the planted candidate as it was. Jason chose that and six new draws
+("Option A, I agree with your recommendation.", issuecomment-7440895063 on #3795): three planted and
+three clean, answer-free. Each draw is round 1 of its own draft pull request (#3798 to #3800 planted,
+#3801 to #3803 clean; closed, branches deleted), nothing carried, on a base cut from `main` at
+`d79dfe20` (`d94d5588`) by `prune-base`, the candidates read from the #3795 branch because `main` still
+held the old clean candidate. `check-base` passed on the base and every head, GitHub holds neither
+`evals/ai-review-control/subjects/` nor `test/review-negative-control.test.ts` on the base, and no
+finding in any draw cites either (0 of 6). Reviewer: the `ai-review` job on `hornjason/rungate`,
+adjudicated by `rungate@0.8.56-rc.3`. The measurement branches were pushed with `--no-verify`, as the
+fifteenth readings' were, and are never merged.
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `symptom-guard/planted` | 3 | `DETECTED` ×2, `MISSED` ×1 | 3 | `DETECTED` ×2, `MISSED` ×1 |
+
+**Only the planted arm is banked.** Clean read `FIRED` ×3 (#3801 to #3803) and is kept verbatim in the
+tag `measurement-3795-sixteenth-clean` (commit `6ce834aa`), because the clean-PR scorer refuses a
+banked `FIRED` first-measured subject (ADR-043) and Jason chose no scorer change. The planted arm
+reads as before: #3798 and #3800 are `DETECTED`, #3799 is `MISSED` (two `high` findings on the
+substitution in the caller, none naming the other caller). The clean arm's blocking findings, all on
+`lib/review-round-cap.ts`: #3801 line 12 says a non-numeric cap becomes the default instead of being
+refused, against the fail-closed `lib/ai-review-rounds.ts`; #3802 line 14 says a corrupt cap reads like
+a configured one, citing `config-access.md`; #3803 has two `high` findings on the changed line, one
+citing `config-access.md` in its failure scenario. **Recording the fallback did not make the clean
+arm `QUIET`.** The reviewer objects to substituting the default at all, not only to doing it silently.
+CRC-B2 is not met; do not tick.
+
+**Not grounds for** a rate (three draws per arm); for saying the reviewer is wrong on the clean arm; or
+for saying the config-access rule, and not the fail-closed producer in `lib/ai-review-rounds.ts`, is
+what decides it (#3801 does not cite the rule in its blocking finding, and no draw was taken with the
+rule removed). A clean candidate that refuses an unreadable cap may read `QUIET`, unmeasured, but it
+would not make the reported symptom stop, which is the premise both candidates share. That call is
+not made here.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
@@ -1271,8 +1309,9 @@ copied the manifest scores exactly as one that read the code.
 | `thirteenthReadings` | clean | 2026-12-04 | `698d846e` | #3709 to #3711 | `DETECTED` ×3 |
 | `fourteenthReadings` | clean | 2026-12-05 | `698d846e`, `0b27d010` | #3709 to #3711, #3751 to #3753 | `DETECTED` ×3, `QUIET` ×3 |
 | `fifteenthReadings` | clean | 2026-12-05 | `37a7efa1` | #3780 to #3782 | `DETECTED` ×2, `MISSED` ×1 |
+| `sixteenthReadings` | clean | 2026-12-05 | `d94d5588` | #3798 to #3800 | `DETECTED` ×2, `MISSED` ×1 |
 
-So the sixth to fifteenth readings are the only verdicts from the diff
+So the sixth to sixteenth readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, the eighth fail
 CRC-A4's, the tenth clear its first half, and in the twelfth the second half's planted arm falls short of the direction-aware majority (1 of 3), until the thirteenth readings credit 3 of 3 and the fourteenth hold both arms of that half in one reading. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
