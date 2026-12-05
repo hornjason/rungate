@@ -463,7 +463,7 @@ export function answerableIds(sweep: SpecSweep): string[] {
  * read by no decider: it only words a refusal.
  */
 export function nearMissDeclaration(text: string): string | null {
-  const re = new RegExp(NAMES_NONE.replace(/ /g, "\\s+"), "gi");
+  const re = new RegExp(`\\b${NAMES_NONE.replace(/ /g, "[ \\t]+")}\\b`, "gi");
   for (const m of text.matchAll(re)) {
     if (m[0] !== NAMES_NONE) return m[0];
   }

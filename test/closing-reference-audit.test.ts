@@ -279,3 +279,14 @@ describe("#3847: the criterion refusal names a near-miss declaration", () => {
     expect(nearMissDeclaration("serves no criterion, Serves No Criterion")).toBe("Serves No Criterion");
   });
 });
+
+describe("#3847: nearMissDeclaration matches the phrase, not a longer word or a line break", () => {
+  test("a longer word ending in 'serves' is not a near miss", () => {
+    expect(nearMissDeclaration("Observes No Criterion")).toBeNull();
+    expect(nearMissDeclaration("Preserves no criterion")).toBeNull();
+  });
+  test("a break between the words is not spanned", () => {
+    expect(nearMissDeclaration("Serves\nno criterion")).toBeNull();
+    expect(nearMissDeclaration("Serves  No   Criterion")).toBe("Serves  No   Criterion");
+  });
+});

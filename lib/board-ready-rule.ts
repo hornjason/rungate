@@ -150,7 +150,9 @@ export interface Rankable {
   /**
    * #3847: the `nearMissDeclaration` of the issue's title and body, when the
    * caller read them. Words a refusal only; no ranking reads it. Absent or
-   * `null` is "no near miss found or body not read".
+   * `null` is "no near miss found or body not read". Only `rankableFromRestIssue`
+   * (the `work-status` path) reads bodies today; `board-ready` and `board-mirror`
+   * build Rankables without one, so their refusal carries no near-miss line.
    */
   readonly nearMiss?: string | null;
 }
