@@ -279,8 +279,8 @@ export const AI_REVIEW_THREADS_REFUSAL = 1;
  * | `NOTHING_TO_POST` | 0 | no | the review located nothing to anchor |
  * | `UNMEASURED` | 0 | no | there was no reading to post FROM |
  * | `DEGRADED_NO_WRITE` | 0 | no | the token cannot write; see below |
- * | `BLOCKED_BY_PENDING_REVIEW` | 0 | no | locked, and the clear found nothing it could delete; see below |
- * | `FAILED` | any | **yes** | the producer is broken |
+ * | `BLOCKED_BY_PENDING_REVIEW` | 0 | **yes** (#3738) | locked, and the clear found nothing it could delete; see below |
+ * | `FAILED` | any | **yes** | the producer is broken, or a finding is on the conversation only |
  *
  * `UNMEASURED` is not a quieter `NOTHING_TO_POST`. A review that did not run
  * has not found zero findings, and a tree that cannot tell those apart is the
@@ -590,6 +590,9 @@ export async function postReviewThreads(
   let demoted = 0;
   let pullComments = 0;
   const alreadyOnConversation = new Set((comment?.existing ?? []).flatMap(threadKeysFrom));
+  // Keys this round put in a review thread on another file (#3078). A key on the
+  // conversation and in no thread is held to no answer (CRC-B8, #3738).
+  const placedInThread = new Set<string>();
   /** Keys this call put on the conversation, so a repeat can say WHEN (review of #2358). */
   const postedThisRound = new Set<string>();
   let forbidden = 0;
@@ -696,6 +699,10 @@ export async function postReviewThreads(
         const when =
           now === keys.length ? "earlier in this round" : now === 0 ? "from an earlier round" : "partly earlier in this round and partly from an earlier round";
         detail.push(`${where}: not in this pull request's diff, and already on its conversation ${when}, so not posted again`);
+        if (!keys.every(k => placedInThread.has(k))) {
+          failed += 1;
+          detail.push(`${where}: that finding is on the conversation and in no review thread, so nothing holds it to an answer — refusing the round (CRC-B8); rebase so the file is in the diff`);
+        }
         continue;
       }
       // #3078: another changed file takes it at file level first, because a
@@ -718,6 +725,7 @@ export async function postReviewThreads(
         for (const key of fresh.flatMap(threadKeysFrom)) {
           alreadyOnConversation.add(key);
           postedThisRound.add(key);
+          placedInThread.add(key);
         }
         posted += 1;
         detail.push(`${where}: not in this pull request's diff, so it was placed on ${relocatedTo} as a file-level thread`);
@@ -744,7 +752,14 @@ export async function postReviewThreads(
         }
         posted += 1;
         pullComments += 1;
-        detail.push(`${where}: not in this pull request's diff (422 ${request.line === null ? "at the file" : "at the line and at the file"}), so it was posted on the conversation instead`);
+        // The conversation is read by no answer reading (`ai-review-answered`
+        // holds review threads), so a finding only here is held to nothing: the
+        // round is refused rather than left to pass (CRC-B8, #3738).
+        failed += 1;
+        detail.push(
+          `${where}: not in this pull request's diff (422 ${request.line === null ? "at the file" : "at the line and at the file"}), so it was posted on the conversation instead, ` +
+            `where nothing holds it to an answer — refusing the round (CRC-B8); rebase so the file is in the diff`,
+        );
         continue;
       }
       // A 403 here is the token, not the finding: the fork branch below
@@ -874,9 +889,14 @@ export function threadsDetailLines(result: AiReviewThreadsResult, command: strin
   return result.detail.map(line => `${command}: ${escapeAnnotation(line)}`);
 }
 
-/** The exit code a round's outcome earns. Only `FAILED` refuses. */
+/**
+ * The exit code a round's outcome earns. `FAILED` refuses, and so does
+ * `BLOCKED_BY_PENDING_REVIEW` (#3738, CRC-B8): its findings are in no thread, so
+ * exiting 0 would let a round pass with findings held to no answer. Only the
+ * fork's read-only token degrades quietly, and that is out of scope (Jason, 2026-12-04).
+ */
 export function aiReviewThreadsExitCode(result: AiReviewThreadsResult): number {
-  return result.outcome === "FAILED" ? AI_REVIEW_THREADS_REFUSAL : 0;
+  return result.outcome === "FAILED" || result.outcome === "BLOCKED_BY_PENDING_REVIEW" ? AI_REVIEW_THREADS_REFUSAL : 0;
 }
 
 /**

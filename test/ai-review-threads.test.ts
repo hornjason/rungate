@@ -155,9 +155,9 @@ describe("postReviewThreads", () => {
     const { post } = recorder(refused);
     const { bodies, comment } = pullCommenter();
     const r = await postReviewThreads(reading([finding]), post, undefined, undefined, comment);
-    expect(r.outcome).toBe("POSTED");
+    expect(r.outcome).toBe("FAILED");
     expect(r.pullComments).toBe(1);
-    expect(aiReviewThreadsExitCode(r)).toBe(0);
+    expect(aiReviewThreadsExitCode(r)).toBe(1);
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).toContain("off-by-one");
     expect(bodies[0]).toContain("is not in this pull request's diff");
@@ -180,7 +180,7 @@ describe("postReviewThreads", () => {
     const again = pullCommenter(() => ({ ok: true }), first.bodies);
     const r = await postReviewThreads(reading([finding]), post, keyFor, undefined, again.comment);
     expect(again.bodies).toEqual([]);
-    expect(r.outcome).toBe("POSTED");
+    expect(r.outcome).toBe("FAILED");
     expect(r.detail.join("\n")).toContain("already");
   });
 
@@ -204,7 +204,7 @@ describe("postReviewThreads", () => {
     const { post } = recorder(() => ({ ok: false, status: 422, message: 'Validation Failed: {"resource":"PullRequestReviewComment","code":"invalid","field":"path"}' }));
     const { bodies, comment } = pullCommenter();
     const r = await postReviewThreads(reading([finding]), post, undefined, undefined, comment);
-    expect(r.outcome).toBe("POSTED");
+    expect(r.outcome).toBe("FAILED");
     expect(bodies).toHaveLength(1);
   });
 
@@ -234,7 +234,7 @@ describe("postReviewThreads", () => {
     const keyFor = () => "src/a.ts\u0000n:12\u0000off-by-one";
     const r = await postReviewThreads(reading([finding, { ...finding }]), post, keyFor, undefined, comment);
     expect(bodies).toHaveLength(1);
-    expect(r.outcome).toBe("POSTED");
+    expect(r.outcome).toBe("FAILED");
   });
 
   test("#2358 review: a fork's read-only token refusing the conversation comment degrades, it does not fail", async () => {
@@ -258,7 +258,7 @@ describe("postReviewThreads", () => {
     const { post } = recorder(() => ({ ok: false, status: 422, message: "Validation Failed", errors: [{ field: "path", code: "invalid" }] }));
     const { bodies, comment } = pullCommenter();
     const r = await postReviewThreads(reading([finding]), post, undefined, undefined, comment);
-    expect(r.outcome).toBe("POSTED");
+    expect(r.outcome).toBe("FAILED");
     expect(bodies).toHaveLength(1);
   });
 
@@ -284,7 +284,7 @@ describe("postReviewThreads", () => {
     }));
     const { bodies, comment } = pullCommenter();
     const r = await postReviewThreads(reading([finding]), post, undefined, undefined, comment);
-    expect(r.outcome).toBe("POSTED");
+    expect(r.outcome).toBe("FAILED");
     expect(bodies).toHaveLength(1);
   });
 
@@ -352,7 +352,7 @@ describe("postReviewThreads", () => {
     const { post } = recorder(refused);
     const { bodies, comment } = pullCommenter();
     const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post, undefined, undefined, comment);
-    expect(r.outcome).toBe("POSTED");
+    expect(r.outcome).toBe("FAILED");
     expect(r.pullComments).toBe(1);
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).toContain(REPLY_CONVENTION);
@@ -476,14 +476,15 @@ describe("postReviewThreads", () => {
     '"field":"line","message":"line must be part of the diff"}';
 
   test("a pending review is a state of the pull request, not a broken producer", async () => {
-    // Observed on #1731 across three runs. The identity holding the pending
-    // review is the job's own `github-actions[bot]`, so nobody can clear it
-    // from the UI; reddening a required check for it blocks a pull request
-    // whose review PASSED, for a reason no author can act on.
+    // Observed on #1731 across three runs, when it exited 0 because nobody could
+    // clear a lock held by the job's own identity. Since #3534 the job clears its
+    // own lock first; what reaches this outcome is a lock it could not free, and
+    // then the findings are in no thread. It exits non-zero (#3738, CRC-B8): a
+    // round that held findings to no answer must not pass.
     const { sent, post } = recorder(() => ({ ok: false, status: 422, message: PENDING_422 }));
     const r = await postReviewThreads(reading([finding]), post);
     expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
-    expect(aiReviewThreadsExitCode(r)).toBe(0);
+    expect(aiReviewThreadsExitCode(r)).toBe(1);
     expect(r.detail.join(" ")).toContain("pending review");
 
     // Only this branch can produce a single request. The demotion is the
@@ -1343,7 +1344,7 @@ describe("#2838: findings that share a file and line post as one thread", () => 
       },
     };
     const r = await postReviewThreads(reading(reworded), offDiff, keyOf, undefined, comment);
-    expect(r).toMatchObject({ outcome: "POSTED", pullComments: 1 });
+    expect(r).toMatchObject({ outcome: "FAILED", pullComments: 1 });
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).toContain("so these 3 findings could not go on it");
     for (const f of reworded) expect(bodies[0]).toContain(f.summary);
