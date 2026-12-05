@@ -1,0 +1,153 @@
+#!/usr/bin/env bun
+/**
+ * `bun scripts/board-hold.ts` — carry out a `Hold:` or `Unhold:` comment (#3789).
+ *
+ * `board-hold.yml` runs it on `issue_comment`, with the pipeline's token, so
+ * the label and the move are signed by the pipeline account. What it decides,
+ * and why only
+ * the repository owner and the pipeline account may hold, is in
+ * `lib/board-hold.ts`.
+ *
+ * Input is in the environment, never in argv, because a comment body is
+ * untrusted text: REPO (owner/name), ISSUE, COMMENT_AUTHOR, COMMENT_BODY.
+ * Exit 0 for applied and ignored; {@link EXIT_REFUSED} when a comment that
+ * should have held something could not, so the run shows red and says why.
+ *
+ * Relative imports are `../lib/` only, so a test can run a copy from a temp dir.
+ */
+import { applyHold, type HoldDeps, type HoldOutcome, type HoldTarget } from "../lib/board-hold";
+import { moveToColumn } from "../lib/board-intake-move";
+import { tryLoadRungateConfig } from "../lib/config-loader";
+import { readBoardIdReading, readHoldLabels, readPipelineAccount } from "../lib/config-readers";
+import { createGitHubClient } from "../lib/github";
+
+/** The one non-zero exit. Assigned once. */
+export const EXIT_REFUSED = 1;
+
+const TARGET_QUERY = `query($owner:String!,$name:String!,$number:Int!,$label:String!){
+  repository(owner:$owner,name:$name){
+    label(name:$label){ id }
+    issue(number:$number){
+      id state
+      labels(first:100){ pageInfo{ hasNextPage } nodes{ name } }
+      projectItems(first:50){ pageInfo{ hasNextPage } nodes{ id project{ id } } }
+    }
+  }
+}`;
+
+type Graphql = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
+
+/** The live deps: GraphQL reads and writes against one repository and one project. */
+export function liveDeps(repo: string, projectId: string, graphql: Graphql): HoldDeps {
+  const [owner, name] = repo.split("/");
+  return {
+    async read(issue, label): Promise<HoldTarget> {
+      const r = (await graphql(TARGET_QUERY, { owner, name, number: issue, label })) as {
+        repository?: {
+          label?: { id?: string } | null;
+          issue?: {
+            id?: string;
+            state?: string;
+            labels?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { name?: string }[] };
+            projectItems?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { id?: string; project?: { id?: string } }[] };
+          } | null;
+        };
+      };
+      const i = r.repository?.issue;
+      if (!i || typeof i.id !== "string") throw new Error(`issue #${issue} was not found in ${repo}`);
+      if (i.labels?.pageInfo?.hasNextPage !== false || i.projectItems?.pageInfo?.hasNextPage !== false) {
+        throw new Error(`#${issue}'s labels or cards run past one page, so its state was not read to the end`);
+      }
+      if (typeof i.state !== "string") throw new Error(`#${issue} carried no state, so whether it is closed was not read`);
+      const item = (i.projectItems.nodes ?? []).find(n => n.project?.id === projectId);
+      return {
+        issueId: i.id,
+        labelId: r.repository?.label?.id ?? null,
+        labeled: (i.labels.nodes ?? []).some(l => l.name?.toLowerCase() === label.toLowerCase()),
+        itemId: item?.id ?? null,
+        closed: i.state.toUpperCase() !== "OPEN",
+      };
+    },
+    async setLabel(target, on) {
+      const mutation = on ? "addLabelsToLabelable" : "removeLabelsFromLabelable";
+      await graphql(
+        `mutation($id:ID!,$labels:[ID!]!){ ${mutation}(input:{labelableId:$id,labelIds:$labels}){ clientMutationId } }`,
+        { id: target.issueId, labels: [target.labelId] },
+      );
+    },
+    async move(itemId, column) {
+      const result = await moveToColumn(
+        { projectId, itemId, column },
+        {
+          graphql: (q, v) => graphql(q, v),
+          sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+          log: line => console.log(line),
+        },
+      );
+      return result.ok ? null : result.message;
+    },
+  };
+}
+
+/** The outcome as workflow annotations, and the exit code it earns. */
+export function report(outcome: HoldOutcome): { lines: string[]; code: number } {
+  if (outcome.status === "applied") return { lines: [`::notice title=Board hold::${outcome.message}`], code: 0 };
+  if (outcome.status === "ignored") return { lines: [`::notice title=Board hold::ignored: ${outcome.why}`], code: 0 };
+  return { lines: [`::error title=Board hold::${outcome.why}`], code: EXIT_REFUSED };
+}
+
+export async function main(env: Record<string, string | undefined>, root: string): Promise<number> {
+  const out = (o: HoldOutcome) => {
+    const r = report(o);
+    for (const l of r.lines) (r.code === 0 ? console.log : console.error)(l);
+    return r.code;
+  };
+  const repo = (env.REPO ?? "").trim();
+  const issue = Number(env.ISSUE ?? "");
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repo) || !Number.isInteger(issue) || issue <= 0) {
+    return out({ status: "refused", why: `REPO ${JSON.stringify(repo)} and ISSUE ${JSON.stringify(env.ISSUE)} must be owner/name and an issue number. Nothing was read.` });
+  }
+  const board = readBoardIdReading(root);
+  if (board.status !== "present") {
+    return out({
+      status: "refused",
+      why: board.status === "absent" ? "no `board.id` is configured, so there is no board to move a card on" : `the board id is unreadable: ${board.why}`,
+    });
+  }
+  // A corrupt `board.pipelineAccount` is not a missing one: readPipelineAccount
+  // reads both as null, which would drop the pipeline's own Hold: under a green run.
+  const rawBoard = (tryLoadRungateConfig(root) as { board?: Record<string, unknown> } | null | undefined)?.board;
+  const rawAccount = rawBoard && typeof rawBoard === "object" ? rawBoard.pipelineAccount : undefined;
+  if (rawAccount !== undefined && (typeof rawAccount !== "string" || rawAccount.trim() === "")) {
+    return out({
+      status: "refused",
+      why: `the rungate config's \`board.pipelineAccount\` is ${JSON.stringify(rawAccount)}: it must be a non-blank string, or be absent`,
+    });
+  }
+  let client: ReturnType<typeof createGitHubClient>;
+  try {
+    client = createGitHubClient();
+  } catch (e) {
+    return out({ status: "refused", why: `no GitHub client, so nothing was read or written: ${(e as Error).message}` });
+  }
+  let holdLabels: string[];
+  try {
+    holdLabels = readHoldLabels(root);
+  } catch (e) {
+    return out({ status: "refused", why: `\`board.holdLabels\` could not be read: ${(e as Error).message}` });
+  }
+  const outcome = await applyHold(
+    {
+      issue,
+      body: env.COMMENT_BODY ?? "",
+      author: (env.COMMENT_AUTHOR ?? "").trim(),
+      owner: repo.split("/")[0]!,
+      pipelineAccount: readPipelineAccount(root),
+      holdLabels,
+    },
+    liveDeps(repo, board.id, (q, v) => client.graphql(q, v)),
+  );
+  return out(outcome);
+}
+
+if (import.meta.main) process.exitCode = await main(process.env, process.cwd());
