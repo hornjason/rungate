@@ -27,7 +27,7 @@ const TARGET_QUERY = `query($owner:String!,$name:String!,$number:Int!,$label:Str
   repository(owner:$owner,name:$name){
     label(name:$label){ id }
     issue(number:$number){
-      id
+      id state
       labels(first:100){ pageInfo{ hasNextPage } nodes{ name } }
       projectItems(first:50){ pageInfo{ hasNextPage } nodes{ id project{ id } } }
     }
@@ -46,6 +46,7 @@ export function liveDeps(repo: string, projectId: string, graphql: Graphql): Hol
           label?: { id?: string } | null;
           issue?: {
             id?: string;
+            state?: string;
             labels?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { name?: string }[] };
             projectItems?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { id?: string; project?: { id?: string } }[] };
           } | null;
@@ -56,12 +57,14 @@ export function liveDeps(repo: string, projectId: string, graphql: Graphql): Hol
       if (i.labels?.pageInfo?.hasNextPage !== false || i.projectItems?.pageInfo?.hasNextPage !== false) {
         throw new Error(`#${issue}'s labels or cards run past one page, so its state was not read to the end`);
       }
+      if (typeof i.state !== "string") throw new Error(`#${issue} carried no state, so whether it is closed was not read`);
       const item = (i.projectItems.nodes ?? []).find(n => n.project?.id === projectId);
       return {
         issueId: i.id,
         labelId: r.repository?.label?.id ?? null,
         labeled: (i.labels.nodes ?? []).some(l => l.name?.toLowerCase() === label.toLowerCase()),
         itemId: item?.id ?? null,
+        closed: i.state.toUpperCase() !== "OPEN",
       };
     },
     async setLabel(target, on) {

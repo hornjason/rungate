@@ -57,7 +57,7 @@ describe("#3789: what a comment declares", () => {
 
 function fakeDeps(target: Partial<HoldTarget> = {}, moveRefusal: string | null = null) {
   const calls: string[] = [];
-  const t: HoldTarget = { issueId: "I_1", labelId: "L_1", labeled: false, itemId: "PVTI_1", ...target };
+  const t: HoldTarget = { issueId: "I_1", labelId: "L_1", labeled: false, itemId: "PVTI_1", closed: false, ...target };
   const deps: HoldDeps = {
     read: async n => {
       calls.push(`read #${n}`);
@@ -142,6 +142,13 @@ describe("#3789: applying a hold", () => {
     expect(calls).toEqual([]);
   });
 
+  test("a Hold: on a closed issue is refused and writes nothing", async () => {
+    const f = fakeDeps({ closed: true });
+    const r = await applyHold(input("Hold: parked"), f.deps);
+    expect(r.status === "refused" && r.why).toContain("is closed");
+    expect(f.calls).toEqual(["read #3125"]);
+  });
+
   test("a missing label, a missing card and a refused move are each refused, naming which", async () => {
     const noLabel = await applyHold(input("Hold: x"), fakeDeps({ labelId: null }).deps);
     expect(noLabel.status === "refused" && noLabel.why).toContain(`no "${HOLD_LABEL}" label`);
@@ -186,7 +193,7 @@ describe("#3789: the hand-edit reading and a hold", () => {
     at,
     ...over,
   });
-  const hold: IssueCommentRead = { issue: 3125, author: OWNER, at: "2026-12-05T13:00:00Z", body: "Hold: waiting on Jason" };
+  const hold: IssueCommentRead = { issue: 3125, author: OWNER, at: "2026-12-05T13:00:00Z", body: "Hold: waiting on Jason", edited: false };
   const ctx = (comments: IssueCommentRead[]): HoldContext => ({
     comments,
     owner: OWNER,
@@ -211,6 +218,19 @@ describe("#3789: the hand-edit reading and a hold", () => {
     expect(v.status === "short" && v.edits).toHaveLength(2);
     // And with no hold context at all, as before this change.
     expect(handEditVerdict(writes, ID, null).status).toBe("short");
+  });
+
+  test("a hand move to Backlog after a `Hold:` with no helm-hold label write is still a hand edit", () => {
+    const moveOnly = [pipelineWrite, person("project status", "Backlog", "2026-12-05T13:02:00Z")];
+    const v = handEditVerdict(moveOnly, ID, null, ctx([hold]));
+    expect(v.status === "short" && v.edits).toHaveLength(1);
+    // A label write by somebody else does not vouch for the owner's move.
+    const stranger = [...moveOnly, person("labeled", HOLD_LABEL, "2026-12-05T13:00:20Z", { actor: "someone-else" })];
+    expect(handEditVerdict(stranger, ID, null, ctx([hold])).status).toBe("short");
+  });
+
+  test("a comment edited after posting excuses nothing", () => {
+    expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, edited: true }])).status).toBe("short");
   });
 
   test("a comment by somebody who may not hold excuses nothing", () => {
@@ -287,8 +307,11 @@ describe("#3789: the hand-edit reading and a hold", () => {
     };
     const r = boardWritesOf(node);
     expect("writes" in r && r.writes).toHaveLength(1);
-    expect("comments" in r && r.comments).toEqual([{ issue: 3125, author: OWNER, at: "2026-12-05T13:00:00Z", body: "Hold: waiting" }]);
+    expect("comments" in r && r.comments).toEqual([{ issue: 3125, author: OWNER, at: "2026-12-05T13:00:00Z", body: "Hold: waiting", edited: false }]);
     // A comment with no body is refused rather than read as one that declares nothing.
+    const editedNode = { ...node, timelineItems: { pageInfo: { hasNextPage: false }, nodes: [{ __typename: "IssueComment", createdAt: "2026-12-05T13:00:00Z", lastEditedAt: "2026-12-05T13:01:00Z", author: { login: OWNER }, body: "Hold: x" }] } };
+    const er = boardWritesOf(editedNode);
+    expect("comments" in er && er.comments[0]?.edited).toBe(true);
     const bad = { ...node, timelineItems: { pageInfo: { hasNextPage: false }, nodes: [{ __typename: "IssueComment", createdAt: "2026-12-05T13:00:00Z" }] } };
     expect("why" in boardWritesOf(bad)).toBe(true);
   });
@@ -346,6 +369,7 @@ describe("#3789: the live deps, against a fake graphql", () => {
   }
   const issueNode = (over: Record<string, unknown> = {}) => ({
     id: "I_1",
+    state: "OPEN",
     labels: { pageInfo: { hasNextPage: false }, nodes: [{ name: "Engine" }] },
     projectItems: {
       pageInfo: { hasNextPage: false },
@@ -360,7 +384,7 @@ describe("#3789: the live deps, against a fake graphql", () => {
   test("read asks for the label, the issue's labels and its cards, and picks the card on the configured project", async () => {
     const f = fake(issueNode());
     const t = await f.deps.read(3125, HOLD_LABEL);
-    expect(t).toEqual({ issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine" });
+    expect(t).toEqual({ issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine", closed: false });
     expect(f.calls[0]!.v).toEqual({ owner: "acme", name: "widgets", number: 3125, label: HOLD_LABEL });
     for (const part of ["label(name:$label)", "labels(first:100)", "projectItems(first:50)", "project{ id }"]) {
       expect(f.calls[0]!.q).toContain(part);
@@ -384,7 +408,7 @@ describe("#3789: the live deps, against a fake graphql", () => {
 
   test("setLabel adds with addLabelsToLabelable and removes with removeLabelsFromLabelable, by node id", async () => {
     const f = fake(issueNode());
-    const target: HoldTarget = { issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine" };
+    const target: HoldTarget = { issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine", closed: false };
     await f.deps.setLabel(target, true);
     await f.deps.setLabel(target, false);
     expect(f.calls[0]!.q).toContain("addLabelsToLabelable");

@@ -68,6 +68,8 @@ export interface HoldTarget {
   labeled: boolean;
   /** The issue's card on the configured project, or `null` when it is not on it. */
   itemId: string | null;
+  /** True unless the issue is open: a closed issue's card is where its work finished. */
+  closed: boolean;
 }
 
 export interface HoldDeps {
@@ -125,6 +127,9 @@ export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldO
       if (!target.labeled) return { status: "applied", message: `#${input.issue} did not carry ${HOLD_LABEL}; nothing to remove` };
       await deps.setLabel(target, false);
       return { status: "applied", message: `removed ${HOLD_LABEL} from #${input.issue}` };
+    }
+    if (target.closed) {
+      return { status: "refused", why: `#${input.issue} is closed, so its card stays where it finished and nothing was held` };
     }
     if (!target.labeled) await deps.setLabel(target, true);
     if (target.itemId === null) {

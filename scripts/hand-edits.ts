@@ -96,7 +96,7 @@ const ISSUE_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:Stri
         ... on AddedToProjectV2Event{ createdAt ${ACTOR} }
         ... on RemovedFromProjectV2Event{ createdAt ${ACTOR} }
         ... on ProjectV2ItemStatusChangedEvent{ createdAt ${ACTOR} status }
-        ... on IssueComment{ createdAt author{ login } body }
+        ... on IssueComment{ createdAt lastEditedAt author{ login } body }
       } } } } }`;
 
 type Node = Record<string, unknown>;

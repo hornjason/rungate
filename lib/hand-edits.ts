@@ -48,6 +48,8 @@ export interface IssueCommentRead {
   author: string | null;
   at: string;
   body: string;
+  /** True when the comment was edited after posting. */
+  edited: boolean;
 }
 
 /**
@@ -70,7 +72,7 @@ export interface HoldContext {
   pipelineAccount: string | null;
 }
 
-function declaredHoldWrite(w: BoardWrite, holds: HoldContext | undefined): boolean {
+function declaredHoldWrite(w: BoardWrite, holds: HoldContext | undefined, all: readonly BoardWrite[]): boolean {
   if (holds === undefined) return false;
   // Only the label a hold writes is excused, not every `board.holdLabels` entry.
   const label = sameLogin(HOLD_LABEL, w.detail) && holds.holdLabels.some(l => sameLogin(l, HOLD_LABEL));
@@ -80,7 +82,7 @@ function declaredHoldWrite(w: BoardWrite, holds: HoldContext | undefined): boole
   if (!held && !moved && !released) return false;
   const writeMs = Date.parse(w.at);
   return holds.comments.some(c => {
-    if (c.issue !== w.issue || c.author === null) return false;
+    if (c.issue !== w.issue || c.author === null || c.edited) return false;
     // The write must be the commenter's own: another person's label or move
     // within the window is a hand edit however the comment reads.
     if (w.actor === null || !sameLogin(w.actor, c.author)) return false;
@@ -90,7 +92,21 @@ function declaredHoldWrite(w: BoardWrite, holds: HoldContext | undefined): boole
     if (parsed.kind === "hold" && (parsed.reason === "" || released)) return false;
     if (parsed.kind === "unhold" && !released) return false;
     const gap = writeMs - Date.parse(c.at);
-    return gap >= 0 && gap <= HOLD_WINDOW_MS;
+    if (!(gap >= 0 && gap <= HOLD_WINDOW_MS)) return false;
+    if (!moved) return true;
+    // A Backlog move is the hold's own only beside the hold label the same
+    // commenter wrote in the same window: a hand move after a `Hold:` comment,
+    // with no label write, is still a hand edit.
+    return all.some(
+      o =>
+        o.issue === w.issue &&
+        o.kind === "labeled" &&
+        sameLogin(o.detail, HOLD_LABEL) &&
+        o.actor !== null &&
+        sameLogin(o.actor, c.author!) &&
+        Date.parse(o.at) - Date.parse(c.at) >= 0 &&
+        Date.parse(o.at) - Date.parse(c.at) <= HOLD_WINDOW_MS,
+    );
   });
 }
 
@@ -173,7 +189,7 @@ export function handEditVerdict(
     };
   }
   const edits = writes
-    .filter(w => Date.parse(w.at) >= sinceMs && isPersonWrite(w, account) && !declaredHoldWrite(w, holds))
+    .filter(w => Date.parse(w.at) >= sinceMs && isPersonWrite(w, account) && !declaredHoldWrite(w, holds, writes))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.issue - b.issue))
     .map(w => {
       const what = w.detail === "" ? w.kind : `${w.kind} ${w.detail}`;
@@ -282,7 +298,9 @@ export function boardWritesOf(raw: unknown): { writes: BoardWrite[]; comments: I
       if (body === null) return { why: `#${issue}'s ${type} carries no body` };
       if (parseHoldComment(body) !== null) {
         const login = (e.author as { login?: unknown } | null | undefined)?.login;
-        comments.push({ issue, author: typeof login === "string" ? login : null, at: e.createdAt, body });
+        // A comment edited after posting is not read as the hold it now says:
+        // its body at `createdAt` is unknown (and the workflow ran on that one).
+        comments.push({ issue, author: typeof login === "string" ? login : null, at: e.createdAt, body, edited: typeof e.lastEditedAt === "string" });
       }
       continue;
     }
