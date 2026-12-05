@@ -947,7 +947,8 @@ describe("JG-6c: CRC-B4's entry names every kind of blocking finding that is dem
   const source = readFileSync(join(import.meta.dir, "..", "lib", "scaffold", "ai-review-findings.ts"), "utf8");
 
   test("JG-6c: the code demotes exactly the kinds the entry names", () => {
-    const sites = source.split("\n").filter(l => l.trim() === "demoted += 1;").length;
+    // Any increment form, whatever the spacing, so `demoted++` or `demoted += 2` is counted too.
+    const sites = source.split("\n").filter(l => /\bdemoted\s*(\+=|\+\+)/.test(l)).length;
     expect(sites).toBe(DEMOTED_KINDS.length);
   });
 
