@@ -69,6 +69,7 @@ import {
   type ReviewFinding,
 } from "./ai-review-rounds";
 import { threadReadingFromJson } from "./ai-review-threads";
+import { normaliseRepoPath } from "./repo-path";
 import {
   AI_REVIEW_CARRY_ABSENT,
   AI_REVIEW_CARRY_READ,
@@ -200,6 +201,35 @@ function uniqueAnchor(
   const file = finding.file;
   if (typeof file !== "string" || file === "") return false;
   return count(file, text) === 1;
+}
+
+/**
+ * #3727 (CRC-B11, ADR-025 decision 2, Jason 2026-12-05 "option 2"): does ANY
+ * earlier round's thread name this finding's file, at any line? The one place
+ * the round-2 one-run rule asks. It deliberately does not ask whether a thread
+ * holds THIS finding: that is a heuristic over file, line and line text, and
+ * three review rounds on #3731 each found a way it fails toward PASS (a
+ * respelled path, an edited line, a reworded summary). Reading only the file
+ * (as `normaliseRepoPath` spells it) fails safe by construction: a file with
+ * any earlier thread is never one a one-run finding is demoted in.
+ *
+ * It answers `true` ("held") for anything it cannot establish, because a
+ * `false` lets a blocker be posted as advisory: an unmeasured thread list, a
+ * finding with no readable file, a thread key whose shape cannot be read.
+ */
+export function priorHoldsFile(inputs: Pick<SuppressionInputs, "threads">, finding: unknown): boolean {
+  const prior = priorKeysFrom(inputs.threads);
+  if (prior.status === "UNMEASURED") return true;
+  const want = normaliseRepoPath((finding as ReviewFinding).file);
+  if (want === null) return true;
+  return prior.keys.some(k => {
+    const parts = k.split("\u0000");
+    // A key whose shape cannot be read might hold this file: matched.
+    if (parts.length !== 3) return true;
+    // Likewise a file part `normaliseRepoPath` cannot read (quoted, empty, outside the repo).
+    const have = normaliseRepoPath(parts[0]);
+    return have === null || have === want;
+  });
 }
 
 /**

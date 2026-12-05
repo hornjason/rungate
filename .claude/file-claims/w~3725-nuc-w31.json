@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/3725-nuc-w31",
+      "paths": [
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3725
+    }
+  ]
+}

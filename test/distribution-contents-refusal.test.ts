@@ -36,8 +36,8 @@
  * after the publish, pinned to the version just published: a merge cannot run
  * it, because the tree is meant to differ from `latest` between releases.
  *
- * Exercises, without claiming, the criterion in CODE-REVIEW-CONVERGENCE-SPEC.md
- * that this partly serves: the step runs after the publish, so "refused" is not met.
+ * Serves CRC-M15 in CODE-REVIEW-CONVERGENCE-SPEC.md, ticked by #3725 from the bound test at the end of this file:
+ * the live half is the first drill's run id in the spec; the rollback job has never run live (the spec says so).
  *
  * Every input is passed in or served from 127.0.0.1, so the file is offline.
  * The live reading is `test/published-artifact.test.ts`'s.
@@ -583,18 +583,19 @@ esac
     expect(jobText(yml, "rollback")).toContain("PREVIOUS_LATEST: ${{ needs.release.outputs.previous_latest }}");
   });
 
-  // For #3506 (criterion CRC-M15 stays unticked): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.
-  test("the spec's audit bullet for the unticked criterion records the probe run that read the token's auth, and no longer says none is recorded", () => {
+  // For #3506 (criterion CRC-M15, ticked since #3725): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.
+  test("the spec's audit bullet for CRC-M15 records the probe run that read the token's auth, and no longer says none is recorded", () => {
     const spec = readFileSync(join(ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
     const bullet = spec.split("\n").find((l) => l.startsWith("- **CRC-M15** `lib/distribution-standing.ts`"));
     expect(bullet, "the audit bullet moved: find it again").toBeDefined();
     expect(bullet).toContain("47112080257");
     expect(bullet).not.toContain("no run is recorded yet");
     expect(bullet, "the run is recorded as a success, with the notice it printed").toContain("success: \"NPM_DEPRECATE_TOKEN wrote rungate@0.8.51");
-    expect(bullet, "recording a probe run does not tick the criterion").toContain("The item stays unticked");
+    expect(bullet, "the probe's entry still says the item stayed unticked at the time").toContain("The item stays unticked");
     const box = spec.split("\n").find((l) => /^- \[.\] CRC-M15:/.test(l));
     expect(box, "the criterion line moved: find it again").toBeDefined();
-    expect(box, "the criterion's own checkbox stays open").toMatch(/^- \[ \] CRC-M15:/);
+    // Ticked by #3725 (2026-12-05) from the CRC-M15 test at the end of this file; the history above is a record, not a state.
+    expect(box, "the box is ticked by sync-sc-status from the bound test").toMatch(/^- \[x\] CRC-M15:/);
   });
 
   // For #3644, which serves criterion CRC-M15 without completing it: the audit bullet's "Since #3627" entry described the first rollback
@@ -607,5 +608,33 @@ esac
     expect(since, "the entry must not describe the replaced version-list target").not.toContain("highest unrefused stable version");
     expect(since, "the entry names the pre-publish read the rollback moves latest to").toContain("previous_latest");
     expect(since, "the entry still says the criterion is not complete").toContain("Still open, so the item stays unticked");
+  });
+});
+
+// For #3725, which completes criterion CRC-M15. Jason, 2026-12-05, "#3725: B, no 2nd drill": the box ticks on the first live
+// drill plus the fake-registry tests above, and nothing new is published. The test below joins the two halves of the criterion's
+// sentence to the live reading it records, so a spec that dropped the drill's run id, or a refusal that stopped naming the package, fails here.
+describe("CRC-M15: the staleness check reads contents, not a version string", () => {
+  test("CRC-M15: a package whose version is acceptable and whose contents differ from the tree is refused, by name, and the live drill that read it is recorded", () => {
+    // Half one, on the fake registry: the version check is silent and the content check refuses, naming the package.
+    const { versionCheck, contentCheck } = ask(PUBLISHED_VERSION, TREE_DIFFERS);
+    expect(versionCheck, "the version check must be silent, or this proves nothing about contents").toEqual([]);
+    expect(contentCheck).toContain(`rungate@${PUBLISHED_VERSION}`);
+    expect(contentCheck).toContain("STALE");
+    // The pair varies only the file's hash: the same version with the same bytes is not refused.
+    expect(ask(PUBLISHED_VERSION, PUBLISHED).contentCheck).toBeNull();
+
+    // Half two, the live registry: the first drill's run id and the reading it printed are in the spec's audit bullet.
+    const spec = readFileSync(join(ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
+    const bullet = spec.split("\n").find((l) => l.startsWith("- **CRC-M15** `lib/distribution-standing.ts`"));
+    expect(bullet, "the audit bullet moved: find it again").toBeDefined();
+    expect(bullet).toContain("47389410183");
+    expect(bullet).toContain("differs from what this tree would publish in 1 files");
+
+    // Half three, the wiring: the release still runs the refusal, pinned to the version, with nothing that lets it through.
+    const step = contentsStep();
+    expect(step).toContain('--version "$VERSION"');
+    expect(step).not.toContain("continue-on-error");
+    expect(step).not.toContain("|| true");
   });
 });
