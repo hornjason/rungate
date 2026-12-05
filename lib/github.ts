@@ -18,6 +18,7 @@
  * eliminating the read-merge-write race condition that PUT would require.
  */
 
+import { spawnSync } from "node:child_process";
 import { Octokit } from "@octokit/rest";
 
 
@@ -176,11 +177,12 @@ export interface ListPRsOptions {
  * (D-4: single auth point, created once per process).
  */
 export function createGitHubClient(): GitHubClient {
-  const token = resolveGitHubToken();
+  const token = resolveGitHubToken() ?? ghAuthToken();
   if (!token) {
     throw new Error(
-      "GITHUB_TOKEN environment variable is not set — required for GitHub API access " +
-        "(GH_TOKEN is also accepted)",
+      "no GitHub credential found — GITHUB_TOKEN environment variable is not set, GH_TOKEN is not set, " +
+        "and `gh auth token` printed none (gh is not installed or not logged in); " +
+        "set GITHUB_TOKEN or GH_TOKEN, or run `gh auth login`",
     );
   }
   const baseUrl = resolveApiBaseUrl();
@@ -401,6 +403,32 @@ export function resolveGitHubToken(
     if (v && v.trim()) return v.trim();
   }
   return undefined;
+}
+
+/**
+ * The token `gh` holds for its stored login (#3817), or undefined.
+ *
+ * The last resort after `GITHUB_TOKEN` and `GH_TOKEN`: a session where `gh` is
+ * logged in and neither variable is exported (the hand-edits hook runs in the
+ * harness's environment, not the command's, so the usual
+ * `GITHUB_TOKEN="$(gh auth token)" cmd` prefix never reaches it). Both
+ * variables are removed from the child's environment, because `gh auth token`
+ * prints `GH_TOKEN` when it is set and says nothing of the stored login. Every
+ * failure — gh missing, not logged in, a hang, empty output — is "no token",
+ * and the caller's refusal names the three sources.
+ */
+export function ghAuthToken(): string | undefined {
+  const env: Record<string, string | undefined> = { ...process.env };
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  try {
+    const r = spawnSync("gh", ["auth", "token"], { encoding: "utf-8", timeout: 5_000, env, stdio: ["ignore", "pipe", "ignore"] });
+    if (r.status !== 0 || typeof r.stdout !== "string") return undefined;
+    const token = r.stdout.trim();
+    return token === "" ? undefined : token;
+  } catch {
+    return undefined;
+  }
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────

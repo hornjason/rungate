@@ -3,9 +3,9 @@
     {
       "owner": "w/3817-nuc-w40",
       "paths": [
-        "lib/github.ts",
-        "scripts/hand-edits.ts",
-        "test/github-token-fallback.test.ts"
+        "lib/payload-edit-guard.ts",
+        "test/github-client.test.ts",
+        "test/github-op.test.ts"
       ],
       "issue": 3817
     }

@@ -307,8 +307,8 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
       } catch (e) {
         return (
           `Cannot check this edit of #${issue} — its milestone could not be read (${String((e as Error)?.message ?? e)}). ` +
-          `The read goes through the GitHub API with GITHUB_TOKEN or GH_TOKEN, not gh's stored login, so set one ` +
-          `in the environment the hook runs in. ${why}`
+          `The read goes through the GitHub API with GITHUB_TOKEN, GH_TOKEN, or else \`gh auth token\`, so set one ` +
+          `of the first two in the environment the hook runs in, or log gh in. ${why}`
         );
       }
       if (family.test(title)) {
