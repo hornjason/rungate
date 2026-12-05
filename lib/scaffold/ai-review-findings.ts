@@ -1382,8 +1382,8 @@ export interface IdentifierDemotion {
   /**
    * #3567: the reviewer marked the finding a pure existence claim (`existenceClaim`
    * is exactly `true`). The two mechanical readings alone record a would-be
-   * demotion; this mark is recorded beside them. Nothing is demoted: every
-   * finding still blocks (ledger-only, #3567).
+   * demotion; this mark is recorded beside them. Without the mark nothing is
+   * demoted, and with it only the verifier group's unanimous vote demotes (#3717).
    */
   existenceClaim: boolean;
   /**

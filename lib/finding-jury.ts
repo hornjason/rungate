@@ -565,8 +565,10 @@ export interface DemotionReading {
  * group is at least the configured `demoteQuorum` large (itself refused below
  * `VERIFIER_DEMOTE_QUORUM`), and **every** verifier said
  * the finding is not real. Anything the rule cannot count is UNMEASURED and
- * does not demote, so a short or counterfeit ballot keeps the finding. Pure:
- * nothing calls it yet, so a voted-down finding still blocks.
+ * does not demote, so a short or counterfeit ballot keeps the finding. Pure.
+ * Its caller is `verifierDemotionGate` (lib/ai-review-jury.ts, #3717), which
+ * demotes a marked existence claim absent at head and base on this reading;
+ * every other finding's vote is recorded and still blocks.
  */
 export function demotionReading(votes: readonly VerifierVote[], config: DemotionConfig = {}): DemotionReading {
   const groupSize = config.groupSize ?? VERIFIER_GROUP_SIZE;

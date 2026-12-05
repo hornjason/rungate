@@ -864,8 +864,9 @@ export function readBallotDirectory(ballotDir: string): BallotReading {
  * (`.claude/rules/self-referential-tests.md`, Tier 1, last row).
  *
  * The seam is not a loophole, because there is nothing on the other side of
- * it to bypass: the gate changes no verdict. An entry point that forgets to
- * wire it records no votes and says so under
+ * it to bypass: `aiReviewJuryGate` changes no verdict. (`verifierDemotionGate`
+ * is a separate seam and does: it demotes a marked existence claim the group
+ * voted down, #3717.) An entry point that forgets to wire it records no votes and says so under
  * `AI_REVIEW_JURY_UNMEASURED_TITLE`.
  *
  * **Including when this function throws.** That is not a property of this

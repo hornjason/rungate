@@ -705,12 +705,17 @@ describe("CRC-B4 verifier-ballot demotion (#3717)", () => {
     const path = join(dir, "findings.json");
     writeFileSync(path, payload([c]));
     const log = console.log;
-    console.log = () => {};
+    const said: string[] = [];
+    console.log = (...a: unknown[]) => void said.push(a.join(" "));
     try {
       const run = async (reals: boolean[]) =>
         main([path], null, null, baseWith(["x"]), undefined, null, null, null, null, verifierDemotionGate(await ballots([[c, reals]])));
       expect(await run(NOT_REAL)).toBe(0);
+      expect(said.join("\n")).toContain("ai-review findings outcome: CLEAN");
+      said.length = 0;
       expect(await run([false, false, true])).not.toBe(0);
+      // the exit code is not specific to the mechanism: the blocking finding's own message is
+      expect(said.join("\n")).toContain("ai-review findings outcome: BLOCKED");
     } finally {
       console.log = log;
     }
