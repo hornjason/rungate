@@ -268,7 +268,8 @@ describe("#475 SC-5: a correct consumer is left alone", () => {
     // everything: a scaffold that rewrites a working spec on every run is
     // indistinguishable from one that cannot tell a working spec from a
     // broken one, and it would churn every consumer on every release.
-    const dir = consumer({ devDependencies: { rungate: "^0.3.0" } });
+    // It already has `scripts.test`: a pin without one gets it added (#3816).
+    const dir = consumer({ devDependencies: { rungate: "^0.3.0" }, scripts: { test: "bun test" } });
     const before = readFileSync(join(dir, "package.json"), "utf-8");
     const actions: string[] = [];
     addPaiHarnessDevDep(dir, actions, "0.4.2");

@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3816-rg-w373",
+      "paths": [
+        "lib/scaffold/write-steps.ts",
+        "test/scaffold-fresh-repo.test.ts"
+      ],
+      "issue": 3816
+    }
+  ]
+}
