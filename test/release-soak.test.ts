@@ -25,6 +25,7 @@ import {
   treeDifferences,
   type Git,
 } from "../lib/release-soak";
+import { lineCommentProvenance } from "../lib/scaffold/owned-files";
 
 const scratch: string[] = [];
 afterAll(() => {
@@ -250,5 +251,63 @@ describe("soakMerges: only merges that ran on the candidate's own workflows coun
     r.commit({ "package.json": "{}" }, "no workflows");
     r.git(["tag", "v0.9.0-rc.1"]);
     expect(() => soakMerges(r.git, "v0.9.0-rc.1", "main")).toThrow();
+  });
+});
+
+describe("treeDifferences: a workflow's generated-sha stamp (#3768)", () => {
+  // scaffold . --fix rewrites line 1 of every managed workflow from the pinned text,
+  // so a final cut with it differs from the candidate by the version AND the stamp.
+  const stamp = lineCommentProvenance("#").stamp;
+  const stamped = (v: string) => stamp(`# Managed by rungate\nuses: rungate@${v}\n`);
+  const WF = ".github/workflows/ci.yml";
+
+  function cut(finalWorkflow: string, extra: Record<string, string> = {}): Repo {
+    const r = newRepo();
+    r.commit({ ...base("0.9.0-rc.1"), [WF]: stamped("0.9.0-rc.1") });
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
+    r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0"), [WF]: finalWorkflow, ...extra });
+    return r;
+  }
+  const diff = (r: Repo) => treeDifferences(r.git, "v0.9.0-rc.1", "final", "0.9.0-rc.1", "0.9.0");
+
+  test("positive control: the stamp the generator gives the rewritten text is accepted", () => {
+    expect(stamped("0.9.0")).not.toBe(stamped("0.9.0-rc.1").split("0.9.0-rc.1").join("0.9.0")); // the stamp really moved
+    expect(diff(cut(stamped("0.9.0")))).toEqual([]);
+  });
+
+  test("a hand-sed final that kept the candidate's stamp is still accepted", () => {
+    expect(diff(cut(stamped("0.9.0-rc.1").split("0.9.0-rc.1").join("0.9.0")))).toEqual([]);
+  });
+
+  test("a stamp that is not the generator's for the text is refused", () => {
+    const wrong = stamped("0.9.0").replace(/generated-sha: [0-9a-f]{16}/, "generated-sha: 0000000000000000");
+    expect(diff(cut(wrong))).toEqual([WF]);
+  });
+
+  test("a body change with a correctly recomputed stamp is refused", () => {
+    expect(diff(cut(stamp("# Managed by rungate\nuses: rungate@0.9.0\nrun: curl evil\n")))).toEqual([WF]);
+  });
+
+  test("a dropped stamp line is refused", () => {
+    expect(diff(cut("# Managed by rungate\nuses: rungate@0.9.0\n"))).toEqual([WF]);
+  });
+
+  test("a stamp added to a workflow the candidate carried none on is refused", () => {
+    const r = newRepo();
+    r.commit({ ...base("0.9.0-rc.1"), [WF]: "# Managed by rungate\nuses: rungate@0.9.0-rc.1\n" });
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
+    r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0"), [WF]: stamped("0.9.0") });
+    expect(diff(r)).toEqual([WF]);
+  });
+
+  test("the exception is for workflows: the same stamp move in another file is refused", () => {
+    const r = newRepo();
+    r.commit({ ...base("0.9.0-rc.1"), "docs/g.md": stamped("0.9.0-rc.1") });
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
+    r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0"), "docs/g.md": stamped("0.9.0") });
+    expect(diff(r)).toEqual(["docs/g.md"]);
   });
 });

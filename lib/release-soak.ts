@@ -17,6 +17,10 @@
  */
 
 import { distTagFor } from "./release-preflight";
+import { lineCommentProvenance } from "./scaffold/owned-files";
+
+/** The one stamp writer the scaffold uses for `.github/workflows/*.yml` (#722): reused, so the guard and the generator cannot disagree. */
+const WORKFLOW_STAMP = lineCommentProvenance("#");
 
 /**
  * Runs `git <args>` in the repository under test and returns stdout. Throws on
@@ -89,6 +93,24 @@ function sameModuloStandingLine(want: string, have: string): boolean {
   return w.rest === h.rest && w.removed === h.removed;
 }
 
+/**
+ * `have` is `want`, or, for a managed workflow, `want` re-stamped: `scaffold . --fix`
+ * (RELEASING.md step 3) recomputes line 1's `# generated-sha:` from the rewritten
+ * text, so the final differs from the candidate by that line too (#3768). Only the
+ * exact stamp the generator gives `want`'s body is accepted; a body change, a
+ * dropped stamp or any other value on that line is still a difference.
+ */
+function sameFile(path: string, want: string, have: string): boolean {
+  if (want === have) return true;
+  // The candidate must have carried a stamp: `stamp` adds one to a bare text, and a
+  // final that gained a line the candidate lacked is not the candidate's tree.
+  return (
+    path.startsWith(`${WORKFLOWS_DIR}/`) &&
+    WORKFLOW_STAMP.declared(want) !== null &&
+    WORKFLOW_STAMP.stamp(want) === have
+  );
+}
+
 interface Entry {
   mode: string;
   id: string;
@@ -148,7 +170,7 @@ export function treeDifferences(
     if (c.id === f.id && !holdsVersion.has(path)) continue;
     const want = rewritten(git(["cat-file", "blob", c.id]), candidateVersion, finalVersion);
     const have = git(["cat-file", "blob", f.id]).toString("latin1");
-    if (path === STANDING_FILE ? !sameModuloStandingLine(want, have) : want !== have) {
+    if (path === STANDING_FILE ? !sameModuloStandingLine(want, have) : !sameFile(path, want, have)) {
       bad.push(path);
     }
   }
