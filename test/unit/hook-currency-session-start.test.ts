@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { preCommitHookScript } from '../../lib/scaffold/steps';
 import { prePushHookScript } from '../../lib/scaffold/pre-push-hook';
-import { freshenBase, generatorTreeIsCurrent, hooksDirIsForeign } from '../../scripts/check-installed-hook-currency';
+import { freshenBase, generatorTreeIsCurrent, hooksDirIsForeign, installHook } from '../../scripts/check-installed-hook-currency';
 
 /**
  * #879 — nothing RAN the installed-hook currency check, so #874's and #891's
@@ -312,6 +312,19 @@ describe('#3729: a stale managed hook is reinstalled at session start', () => {
     expect(r.out).toMatch(/NOT reinstalled.*core\.hooksPath/);
     // and the same repository's own hooks dir is still written
     expect(hooksDirIsForeign(dir, join(dir, '.git', 'hooks', 'pre-commit'))).toBeNull();
+  });
+
+  test('installHook replaces by rename: a new inode, no temp file left, executable', () => {
+    const dir = join(FIX, 'atomic');
+    mkdirSync(dir, { recursive: true });
+    const p = join(dir, 'pre-push');
+    writeFileSync(p, 'old\n', { mode: 0o755 });
+    const before = statSync(p).ino;
+    installHook(p, 'new\n');
+    expect(readFileSync(p, 'utf-8')).toBe('new\n');
+    expect(statSync(p).ino, 'written in place, not renamed over').not.toBe(before);
+    expect(statSync(p).mode & 0o111).not.toBe(0);
+    expect(readdirSync(dir)).toEqual(['pre-push']);
   });
 
   test('a hand-written hook is not replaced', () => {

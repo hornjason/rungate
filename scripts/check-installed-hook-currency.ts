@@ -64,7 +64,7 @@
  */
 
 import { execFileSync } from "child_process";
-import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join } from "path";
 import { fileURLToPath } from "url";
 
@@ -637,8 +637,21 @@ export function installHook(path: string, content: string): void {
         `replace the link, and re-run.`,
     );
   }
-  writeFileSync(path, content);
-  chmodSync(path, 0o755);
+  // Write beside it and rename over it: a push starting mid-write, or a write
+  // that fails part-way, never sees an empty or partial hook (rename is atomic).
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, content, { mode: 0o755 });
+    chmodSync(tmp, 0o755);
+    renameSync(tmp, path);
+  } catch (e) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // nothing was written
+    }
+    throw e;
+  }
 }
 
 function firstLine(e: unknown): string {
