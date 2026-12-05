@@ -121,6 +121,8 @@ import {
   criterionReadingOf,
   type FilingLedgerRow,
   REPO_FILINGS_PER_DAY,
+  repoFilingsCap,
+  type NetGrowthBasis,
 } from "../lib/issue-filing-gate";
 import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "../lib/board-mirror";
 import { API_BOOLEAN_FLAGS, filingDirectory, UNREADABLE_COMMAND } from "../lib/issue-create-override";
@@ -8961,5 +8963,152 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
     expect(reads, "the second filing read the same comments again").toBe(1);
     await gate(3, new Date(Date.parse(AT) + 60_000).toISOString());
     expect(reads, "a new comment on the tracker must be read").toBe(2);
+  });
+});
+
+/**
+ * #3791 (ADR-038 decision 2, amended): the per-repository budget follows the
+ * drain. Jason, 2026-12-05: "Yeah, I already said that I rec I go with your
+ * recommendations for the filing budget."
+ *
+ * The cap is `NET_GROWTH_CEILING` (36) while the trailing day's reading is
+ * MEASURED and closed > opened, and `REPO_FILINGS_PER_DAY` (24) otherwise:
+ * opened ≥ closed, UNMEASURED, or never read (fail closed).
+ */
+describe("#3791: the repository budget is 36 while the trailing day closed more than it opened, else 24", () => {
+  const at = "2026-12-05T13:00:00.000Z";
+  const ORIGIN = "owner/drain";
+  const remote: RemoteReading = { url: `https://github.com/${ORIGIN}.git`, error: null, missing: false };
+  const DIRECT = { mode: "direct", since: "2026-10-19", reason: "stabilising" };
+  const TITLE = "zqxjRepoDrain leaves a filing unrecorded";
+  const FILING =
+    `gh issue create --title "${TITLE}" ` +
+    `--body "lib/zqxj-repo-drain.ts loses 11 of 29 readings. Claim 7. ${DECLARED}"`;
+  let seq = 0;
+
+  /** `n` reservations against the repository, each by a run of its own. */
+  const reserved = (n: number): FilingLedgerRow[] =>
+    Array.from({ length: n }, (_, i) => ({
+      at,
+      key: `b.${seq++}/${at}/${i}${INTENT_KEY_SUFFIX}`,
+      id: "new",
+      title: `already filed ${i}`,
+      symptomHash: "h",
+      category: "correctness" as const,
+      severity: null,
+      disposition: "ISSUE" as const,
+      refusal: null,
+      emitted: false,
+      withheldBy: INTENT_PENDING,
+      jury: null,
+      duplicateOf: [],
+      overridden: false,
+      refiledAfter: null,
+      exemption: "out-of-pr-diff" as const,
+      intent: true,
+      run: `other-run-${i}`,
+      origin: ORIGIN,
+    }));
+
+  const tree = (committed: Record<string, unknown>): string => {
+    const root = freshRun();
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "x", ...committed }));
+    commitConfigTree(root);
+    return root;
+  };
+
+  const gate = (
+    spent: number,
+    growth: NetGrowthReading,
+    committed: Record<string, unknown> = { ship: DIRECT },
+    ledgerAfterAppend?: number,
+  ) => {
+    let appended = false;
+    return filingGate(FILING, {
+      projectRoot: tree(committed),
+      now: at,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => reserved(appended && ledgerAfterAppend !== undefined ? ledgerAfterAppend : spent),
+      appendLedger: () => {
+        appended = true;
+        return true;
+      },
+      readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
+      readPlan: { list: () => [] as string[], show: () => null },
+      readRemote: () => remote,
+      readGrowth: async () => growth,
+    });
+  };
+
+  test("FG-3791a: at 30 reserved with closed 44 > opened 32, the repository check admits", async () => {
+    const r = await gate(30, { reading: "MEASURED", opened: 32, closed: 44 });
+    expect(r.rows[0].refusal, "a draining repository is not held to 24").toBeNull();
+  });
+
+  test("FG-3791b: at 30 reserved with opened 40 >= closed 31, it refuses OVER_CAP naming cap 24", async () => {
+    const r = await gate(30, { reading: "MEASURED", opened: 40, closed: 31 });
+    expect(r.rows[0].refusal).toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 24 (opened 40 ≥ closed 31 in 24h)");
+  });
+
+  test("FG-3791c: opened == closed is not draining: cap 24", async () => {
+    const r = await gate(30, { reading: "MEASURED", opened: 31, closed: 31 });
+    expect(r.rows[0].refusal).toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 24 (opened 31 ≥ closed 31 in 24h)");
+  });
+
+  test("FG-3791d: at 30 reserved with an UNMEASURED reading, it refuses naming cap 24 and why", async () => {
+    const r = await gate(30, { reading: "UNMEASURED", why: "gh timed out" });
+    expect(r.rows[0].refusal).toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 24 (the trailing day is UNMEASURED: gh timed out)");
+  });
+
+  test("FG-3791e: with no reading taken at all (harness mode) the cap is 24", async () => {
+    const r = await gate(30, { reading: "MEASURED", opened: 32, closed: 44 }, { ship: { mode: "harness" } });
+    expect(r.rows[0].refusal, "the count is never read in harness mode, so it cannot raise the cap").toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 24 (");
+  });
+
+  test("FG-3791f: at 36 reserved with closed > opened, it refuses naming cap 36", async () => {
+    const r = await gate(36, { reading: "MEASURED", opened: 32, closed: 44 });
+    expect(r.rows[0].refusal).toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 36 (closed 44 > opened 32 in 24h)");
+  });
+
+  test("FG-3791g: the reservation stage decides against the same cap — a race at 36 loses naming cap 36", async () => {
+    // 30 are visible to the pre-read (admitted under 36); by the re-read after
+    // the intent is appended, 36 are. A reservation still comparing against 24
+    // would lose at the pre-read already, so this row separates the two sites.
+    const r = await gate(30, { reading: "MEASURED", opened: 32, closed: 44 }, { ship: DIRECT }, 36);
+    expect(r.rows[0].refusal).toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 36 (closed 44 > opened 32 in 24h)");
+  });
+
+  test("FG-3791h: reserveAllowance takes the cap it is given, and defaults to the stricter 24", () => {
+    const attempt = (repoCap: number | undefined) => {
+      const ledger = reserved(30);
+      return reserveAllowance({ ...ledger[0], key: `mine/${at}/0`, intent: false, run: "mine" }, "mine", {
+        now: Date.parse(at),
+        append: r => (ledger.push(r), true),
+        readLedger: () => ledger,
+        cap: 1000,
+        budgetKey: ORIGIN,
+        ...(repoCap === undefined ? {} : { repoCap }),
+      }).outcome;
+    };
+    expect(attempt(36)).toBe("WON");
+    expect(attempt(24)).toBe("LOST");
+    expect(attempt(undefined), "a door that passes none gets the lower number").toBe("LOST");
+  });
+
+  test("FG-3791i: repoFilingsCap is one decider over the basis", () => {
+    const m = (opened: number, closed: number): NetGrowthBasis => ({ reading: "MEASURED", opened, closed, ceiling: true });
+    expect(repoFilingsCap(m(32, 44)).cap).toBe(NET_GROWTH_CEILING);
+    expect(repoFilingsCap(m(44, 44)).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(m(45, 44)).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap({ reading: "UNMEASURED", why: "x" }).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(null).cap).toBe(REPO_FILINGS_PER_DAY);
+    // A row from before ADR-020 (`ceiling: false`) is a reading all the same.
+    expect(repoFilingsCap({ reading: "MEASURED", opened: 1, closed: 2, ceiling: false }).cap).toBe(NET_GROWTH_CEILING);
   });
 });
