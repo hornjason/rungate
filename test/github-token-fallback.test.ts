@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGitHubClient } from "../lib/github";
+import { createGitHubClient, resolveGitHubToken } from "../lib/github";
 import { payloadEditRefusal } from "../lib/payload-edit-guard";
 
 const KEYS = ["GITHUB_TOKEN", "GH_TOKEN", "PATH", "GITHUB_API_URL"] as const;
@@ -102,6 +102,23 @@ describe("createGitHubClient falls back to `gh auth token` (#3817)", () => {
     } finally {
       rmSync(argv, { force: true });
     }
+  });
+});
+
+describe("resolveGitHubToken itself falls back, so the precondition gates see a gh-only session (#3817)", () => {
+  test("both variables unset and a logged-in gh: the process environment resolves to gh's token", () => {
+    stubGh("echo gh-stored-token");
+    expect(resolveGitHubToken()).toBe("gh-stored-token");
+  });
+
+  test("an injected environment never runs gh", () => {
+    stubGh("echo gh-stored-token");
+    expect(resolveGitHubToken({})).toBeUndefined();
+  });
+
+  test("no login anywhere: undefined", () => {
+    stubGh("exit 1");
+    expect(resolveGitHubToken()).toBeUndefined();
   });
 });
 
