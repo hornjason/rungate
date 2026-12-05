@@ -58,6 +58,7 @@ describe("createGitHubClient falls back to `gh auth token` (#3817)", () => {
     // and say nothing about the stored login; the fallback must strip both.
     stubGh('[ -n "$GH_TOKEN$GITHUB_TOKEN" ] && exit 1; echo stored; exit 0');
     process.env.GH_TOKEN = "   "; // whitespace counts as absent, but is still set in the env
+    process.env.GITHUB_TOKEN = "   "; // likewise: each variable must be stripped on its own
     expect(() => createGitHubClient()).not.toThrow();
   });
 
