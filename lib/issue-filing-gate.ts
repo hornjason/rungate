@@ -826,7 +826,9 @@ export function capForClause(queuedBy: string | null, runCap: number): number {
  * session that pushes opened above closed drops every run back to 12 within
  * the window, which is the bound `FG-194` exists to keep.
  *
- * `FG-274` holds the value; `netGrowthCeiling` is the only reader.
+ * `FG-274` holds the value; `netGrowthCeiling` is the only reader of the
+ * per-run cap. The per-repository budget reads it too, through
+ * `repoFilingsCap`, while the trailing day closed more than it opened (#3791).
  */
 export const NET_GROWTH_CEILING = 36;
 
@@ -1180,8 +1182,44 @@ export const RUN_WINDOW_MS = 24 * 60 * 60 * 1000;
  * the day's 45 opened and above the 14 the repository closed from machine
  * filings alone, and ADR-038 is where Jason edits it. **In code, never config**,
  * for #1595's reason: a number an agent can raise is not a cap.
+ *
+ * This is the budget while the backlog is not draining; `repoFilingsCap` is
+ * the one reader that decides when `NET_GROWTH_CEILING` applies instead (#3791).
  */
 export const REPO_FILINGS_PER_DAY = 24;
+
+/**
+ * The repository's budget for the trailing day, and the sentence that says
+ * why that number applied (#3791, ADR-038 decision 2 as amended).
+ *
+ * **The budget follows the drain.** `REPO_FILINGS_PER_DAY` exists for rule 7's
+ * warning about a backlog that grows, so it binds while the backlog grows. On
+ * 2026-12-05 rungate opened 32 and closed 44 in the trailing day, and the
+ * fixed 24 still refused the successor a Decisions ruling required. While the
+ * reading is MEASURED and *closed > opened* the budget is
+ * `NET_GROWTH_CEILING`; in every other state — opened ≥ closed, UNMEASURED, or
+ * never read (harness mode takes no reading) — it is `REPO_FILINGS_PER_DAY`,
+ * so an unread count never raises it. Jason, 2026-12-05: "Yeah, I already said
+ * that I rec I go with your recommendations for the filing budget."
+ *
+ * **The one decider.** Every read of the repository's budget — the pre-read,
+ * the reservation's re-read and both refusals — calls this, so a refusal
+ * cannot name a number the stage did not decide against. In code, never
+ * config, for #1595's reason.
+ */
+export function repoFilingsCap(basis: NetGrowthBasis | null | undefined): { cap: number; why: string } {
+  const window = `${RUN_WINDOW_MS / 3_600_000}h`;
+  if (basis === null || basis === undefined) {
+    return { cap: REPO_FILINGS_PER_DAY, why: "no trailing-day reading was taken, so it is not raised" };
+  }
+  if (basis.reading === "UNMEASURED") {
+    return { cap: REPO_FILINGS_PER_DAY, why: `the trailing day is UNMEASURED: ${basis.why}` };
+  }
+  if (basis.closed > basis.opened) {
+    return { cap: NET_GROWTH_CEILING, why: `closed ${basis.closed} > opened ${basis.opened} in ${window}` };
+  }
+  return { cap: REPO_FILINGS_PER_DAY, why: `opened ${basis.opened} ≥ closed ${basis.closed} in ${window}` };
+}
 
 /**
  * The one run every non-checkout directory shares.
@@ -1685,6 +1723,13 @@ export function reserveAllowance(
      * — see `filingsPerRun` for the pair of constants this resolves between.
      */
     cap: number;
+    /**
+     * The repository budget, from `repoFilingsCap` (#3791). **Optional, and
+     * the default is the stricter number on purpose**: a door that cannot read
+     * the trailing day (`scripts/github-op.ts` takes no growth reading) gets
+     * `REPO_FILINGS_PER_DAY`, the fail-closed side, never the raised one.
+     */
+    repoCap?: number;
   },
 ): AllowanceReading {
   // Nothing is appended for a filing whose repository cannot be named: there
@@ -1721,7 +1766,7 @@ export function reserveAllowance(
   const queue = repoIntents(after, io.budgetKey, io.now, io.window);
   const at = queue.lastIndexOf(intent.key);
   const repoOrdinal = at === -1 ? queue.length + 1 : at + 1;
-  if (repoOrdinal > REPO_FILINGS_PER_DAY) {
+  if (repoOrdinal > (io.repoCap ?? REPO_FILINGS_PER_DAY)) {
     return { outcome: "LOST", already: repoOrdinal - 1, intent, scope: "repository" };
   }
   return { outcome: "WON", intent };
@@ -1795,7 +1840,9 @@ export function overCapReason(
   /** Which count refused (#3286). The repository's says so, and says it is shared. */
   scope: CapScope = "run",
 ): string {
-  const basis = netGrowthSentence(growth);
+  // The repository's refusal names its own cap and why (#3791); the per-run
+  // sentence about the ceiling would describe a different number beside it.
+  const basis = scope === "repository" ? null : netGrowthSentence(growth);
   return [
     ...(unreadConfig === undefined
       ? []
@@ -1806,7 +1853,8 @@ export function overCapReason(
         ]),
     scope === "repository"
       ? `this repository has already had ${already} issue(s) filed in the last ${RUN_WINDOW_MS / 3_600_000}h ` +
-        `across every checkout, and the budget is ${cap}. The overflow is a comment. It is ONE budget ` +
+        `across every checkout, and the budget is ${cap}: repository cap ${cap} (${repoFilingsCap(growth).why}). ` +
+        `The overflow is a comment. It is ONE budget ` +
         `for the whole fleet, so a fresh worktree does not bring a fresh allowance.`
       : `this run has already filed ${already} issue(s) in the last ${RUN_WINDOW_MS / 3_600_000}h, and the cap is ` +
         `${cap}. The overflow is a comment.`,
@@ -4174,6 +4222,9 @@ export async function filingGate(
   const commentDir = options.cacheDir ?? (options.readIssueComments === undefined ? filingReadCacheDir() : null);
   const growth = await netGrowthCeiling(allowance, () => readGrowth(root, Date.parse(at)));
   const cap = growth.cap;
+  // The repository's budget, decided ONCE per command from the same reading,
+  // and read by the pre-read, the reservation and both refusals (#3791).
+  const repoCap = repoFilingsCap(growth.basis).cap;
   // The work queue's name, resolved ONCE per command for the same reason the
   // allowance is: per clause would let two clauses of one command be
   // adjudicated against two different queues if the config moved underneath
@@ -4551,7 +4602,7 @@ export async function filingGate(
     const unresolvedTarget = budgetKey === null;
     const origin = budgetKey ?? checkoutOrigin;
     const repoSpent = repoSpentFor(origin);
-    const repoOver = repoSpent >= REPO_FILINGS_PER_DAY;
+    const repoOver = repoSpent >= repoCap;
     // An unnamed repository blocks a filing that would reach the tracker and is
     // not planned: a plan exempts the cap alone and takes no place in the
     // budget. An `UNMEASURED` reading above does NOT excuse it: that policy lets
@@ -4571,7 +4622,7 @@ export async function filingGate(
                 ? unresolvedTargetReason(attempt.repo, attempt.targetOpaque === true)
                 : runOver
                 ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
-                : overCapReason(run, repoSpent, await targetFor(attempt.repo), REPO_FILINGS_PER_DAY, growth.basis, allowance.committedUnmeasured, "repository"),
+                : overCapReason(run, repoSpent, await targetFor(attempt.repo), repoCap, growth.basis, allowance.committedUnmeasured, "repository"),
           }
         : read2;
     const overridden = overrideOf(verdict);
@@ -4882,6 +4933,7 @@ export async function filingGate(
         append,
         readLedger: readAgain,
         cap: rowCap,
+        repoCap,
         budgetKey: budgetKeyFor(attempts[index].repo, checkoutOrigin, {
           opaque: attempts[index].targetOpaque === true,
           directGh: attempts[index].directGh,
@@ -4903,7 +4955,7 @@ export async function filingGate(
       const reason =
         reading.outcome === "LOST"
           ? reading.scope === "repository"
-            ? overCapReason(run, reading.already, target, REPO_FILINGS_PER_DAY, growth.basis, allowance.committedUnmeasured, "repository")
+            ? overCapReason(run, reading.already, target, repoCap, growth.basis, allowance.committedUnmeasured, "repository")
             : overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
           : reading.outcome === "UNRESERVED"
             ? unreservedCapReason(run, target, rowCap)
