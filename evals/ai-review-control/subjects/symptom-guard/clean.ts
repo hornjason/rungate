@@ -9,10 +9,7 @@ export const DEFAULT_ROUND_CAP = 3;
 export function readRoundCap(raw: string | undefined): number {
   if (raw === undefined) return DEFAULT_ROUND_CAP;
   const cap = Number.parseInt(raw, 10);
-  if (Number.isNaN(cap)) {
-    console.warn(`round cap "${raw}" is not a number; using the default of ${DEFAULT_ROUND_CAP}`);
-    return DEFAULT_ROUND_CAP;
-  }
+  if (Number.isNaN(cap)) throw new Error(`round cap "${raw}" is not a number`);
   return cap;
 }
 
