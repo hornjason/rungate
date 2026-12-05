@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/3843-nuc-w51",
+      "paths": [
+        "evals/ai-review-control/base-keeps.txt"
+      ],
+      "issue": 3843
+    }
+  ]
+}
