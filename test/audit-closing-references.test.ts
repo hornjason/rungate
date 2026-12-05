@@ -990,6 +990,15 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(unreadablePlanHeader(`# ADR\n\n**Decomposition**\n\n## Options\n\n${bad}`), "section closed by a later heading").toBeNull();
   });
 
+  test("#3813 round 6: a plan table with no leading pipe is read as a table", () => {
+    const doc = (t: string, h = "## Decomposition") => `# ADR\n\n${h}\n\n${t}`;
+    const bare = "Criterion | Slice | Files\n--- | --- | ---\nSC-1 | s | lib/x.ts\n";
+    expect(unreadablePlanHeader(doc(bare)), "no leading pipe").toBe("Criterion | Slice | Files");
+    expect(unreadablePlanHeader(doc("Criterion | Outcome | Notes\n--- | --- | ---\n", "## Options")), "Criterion|Outcome, any heading").not.toBeNull();
+    expect(unreadablePlanHeader(doc(bare, "## Options")), "other section").toBeNull();
+    expect(unreadablePlanHeader(doc("Criterion | Slice\nprose without a delimiter row\n")), "no delimiter row").toBeNull();
+  });
+
   test("#3813: adrPlacement reports a newly accepted ADR with an unreadable plan table as unmeasured, not placed", () => {
     const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
     const adr = (status: string) => `---\nstatus: ${status}\n---\n# ADR\n\n## Decomposition\n\n${bad}`;

@@ -1395,14 +1395,15 @@ export function unreadablePlanHeader(text: string): string | null {
       } else if (section !== null && heading.level <= section) section = null;
       continue;
     }
-    if (!/^ {0,3}\|/.test(line) || !isSeparator(lines[i + 1])) continue;
+    // GFM does not need the leading pipe: a row with a `|` over a delimiter row that has one is a table.
+    if (!line.includes("|") || !(lines[i + 1] ?? "").includes("|") || !isSeparator(lines[i + 1])) continue;
     // The parser reads the FIRST header it matches only (parseDecompositionPlan), so a
     // second parser-shaped table is a plan nothing places.
     if (HEADER.test(line)) {
       if (parserTables++ > 0) return line.trim();
       continue;
     }
-    if (/^ {0,3}\|\s*Criterion\s*\|\s*Outcome\s*\|/.test(line)) return line.trim();
+    if (/^ {0,3}\|?\s*Criterion\s*\|\s*Outcome\s*\|/.test(line)) return line.trim();
     if (section !== null && /^criteri(on|a)$/.test(first(line))) return line.trim();
   }
   return null;
