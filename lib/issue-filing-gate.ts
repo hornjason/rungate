@@ -1431,7 +1431,8 @@ export const INTENT_KEY_SUFFIX = "#intent";
  * latency; with no settle by then the call is taken never to have run.
  *
  * **It fails closed in these ways.** Nothing lapses until a settle row WRITTEN
- * BY THE PostToolUse HOOK, of any run in this ledger, sits inside the window:
+ * BY THE PostToolUse HOOK (a settle, or the heartbeat `recordHeartbeat` writes on
+ * any Bash call), of any run in this ledger, sits inside the window:
  * the release hook's failure settles prove nothing about the success path, so a
  * consumer with only VerifyPhaseLock, or with VerifyPhaseLock and
  * FilingIntentRelease, keeps the 24 h behaviour. An intent naming no `tool_use_id` can only age out with the
@@ -1443,9 +1444,9 @@ export const INTENT_KEY_SUFFIX = "#intent";
  * alternative is 24 h of slots held by calls that never ran. The same edge holds
  * for a call still waiting on a permission prompt, or running under a raised Bash
  * timeout (`BASH_MAX_TIMEOUT_MS` above 30 min), past this bound. The proof is
- * also a successful call's settle, so a ledger with no settle row inside the
- * window (a fresh one whose first filing was denied) keeps the 24 h hold
- * (fail-closed; a heartbeat row on every Bash call is the successor's); a failed call that filed anyway, in a
+ * also written by any Bash call (`recordHeartbeat`), so a ledger with no such row
+ * inside the window (hook not installed, or silent for a day) keeps the 24 h
+ * hold (fail-closed); a failed call that filed anyway, in a
  * consumer without FilingIntentRelease, lapses like a lost Post event (fail-open).
  * Both are accepted.
  */
@@ -1992,6 +1993,60 @@ export function settleCommandIntents(
     if (wrote) settled++;
   }
   return settled === todo.length ? { outcome: "SETTLED", settled } : { outcome: "UNMEASURED" };
+}
+
+/** How stale the newest PostToolUse proof may get before a Bash call writes a fresh one. */
+export const HEARTBEAT_EVERY_MS = 60 * 60 * 1000;
+
+/**
+ * Write the proof `liveIntents` needs that the PostToolUse settle hook is
+ * installed, on a Bash call that settled nothing (#3821).
+ *
+ * Without it the proof only exists once a successful `gh issue create` has
+ * settled, so the first denied create in a fresh ledger would hold its slot for
+ * 24 h. A heartbeat is a settle row naming no intent (`settles`: the heartbeat
+ * key itself), written only when the newest PostToolUse-written row is older
+ * than `HEARTBEAT_EVERY_MS`: the hook running keeps the proof alive, so it
+ * does not age out of the window under a lapsed intent, at about one ledger
+ * write an hour rather than one per call. It never counts as an intent, a
+ * release or a filing.
+ */
+export function recordHeartbeat(
+  io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
+  now: number = Date.now(),
+): "WRITTEN" | "FRESH" | "UNMEASURED" {
+  const rows = io.readLedger();
+  if (rows === null) return "UNMEASURED";
+  for (const row of rows) {
+    if (row.settles == null || row.settledOn !== "PostToolUse") continue;
+    const at = Date.parse(row.at);
+    if (Number.isFinite(at) && now - at <= HEARTBEAT_EVERY_MS) return "FRESH";
+  }
+  const at = new Date(now).toISOString();
+  const key = `heartbeat/${at}${SETTLE_KEY_SUFFIX}`;
+  const wrote = io.append({
+    at,
+    run: null,
+    key,
+    id: "heartbeat",
+    title: "FilingIntentSettle heartbeat",
+    symptomHash: "heartbeat",
+    category: "correctness",
+    severity: null,
+    disposition: "DROP",
+    refusal: null,
+    emitted: false,
+    withheldBy: COMMAND_BLOCKED,
+    jury: null,
+    duplicateOf: [],
+    overridden: false,
+    refiledAfter: null,
+    exemption: null,
+    intent: false,
+    settles: key,
+    settledOn: "PostToolUse",
+  } as FilingLedgerRow);
+  return wrote ? "WRITTEN" : "UNMEASURED";
 }
 
 /**

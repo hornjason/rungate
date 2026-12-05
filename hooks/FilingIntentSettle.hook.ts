@@ -14,12 +14,14 @@
  * (see that constant for how it fails closed). FilingIntentRelease settles
  * the failures it keeps.
  *
- * Only a command that matches a live intent is in population, and only those
- * leave a record in `hook-firings.jsonl`.
+ * Every Bash call also runs `recordHeartbeat`, which writes a proof-of-life row
+ * at most once an hour so a ledger with no successful filing yet can still lapse
+ * a denied intent. Only a settle or a written heartbeat leaves a record in
+ * `hook-firings.jsonl`.
  */
 
 import { parseHookInput } from './lib/utils';
-import { readLedgerRows, recordAdjudication, settleCommandIntents } from '../lib/issue-filing-gate';
+import { readLedgerRows, recordAdjudication, recordHeartbeat, settleCommandIntents } from '../lib/issue-filing-gate';
 import { errorFacts, recordHookFiring } from '../lib/hook-evidence';
 
 const HOOK = 'FilingIntentSettle';
@@ -35,6 +37,9 @@ async function main() {
       { toolUseId, event: 'PostToolUse' },
       { readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) },
     );
+    // Every Bash call keeps the proof fresh, so a fresh ledger's first denied create lapses too.
+    const beat = recordHeartbeat({ readLedger: () => readLedgerRows(), append: row => recordAdjudication(row) });
+    if (beat === 'WRITTEN') recordHookFiring(HOOK, 'heartbeat', { sessionId: input.session_id });
     if (reading.outcome === 'NO_INTENT') process.exit(0);
     recordHookFiring(HOOK, reading.outcome.toLowerCase(), {
       sessionId: input.session_id,

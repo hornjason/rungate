@@ -21,6 +21,8 @@ import {
   repoIntents,
   reserveAllowance,
   settleCommandIntents,
+  recordHeartbeat,
+  HEARTBEAT_EVERY_MS,
   type FilingLedgerRow,
 } from "../lib/issue-filing-gate";
 
@@ -305,6 +307,32 @@ describe("#3821 an intent no Post event settled lapses after a Bash call's longe
     expect(repoIntents(ledger, ORIGIN, SOON), "inside the bound both count").toEqual([mine[0].key, theirs[0].key]);
   });
 
+  test("a heartbeat is the proof in a fresh ledger: the first denied create lapses, and without it nothing does", () => {
+    const denied = reserved("toolu_hb", "s.30/" + AT + "/0");
+    expect(budgetAt(denied, LATER), "no proof yet: fails closed").toBe(1);
+    expect(recordHeartbeat(io(denied), NOW + 10 * 60_000)).toBe("WRITTEN");
+    expect(budgetAt(denied, LATER), "the heartbeat proves the hook; the denied intent lapses").toBe(0);
+    expect(budgetAt(denied, SOON), "inside the bound it still counts").toBe(1);
+  });
+
+  test("a heartbeat is written at most once an hour, and a stale proof is refreshed", () => {
+    const ledger = reserved("toolu_hb2", "s.31/" + AT + "/0");
+    expect(recordHeartbeat(io(ledger), NOW)).toBe("WRITTEN");
+    const n = ledger.length;
+    expect(recordHeartbeat(io(ledger), NOW + HEARTBEAT_EVERY_MS - 1000)).toBe("FRESH");
+    expect(ledger.length).toBe(n);
+    expect(recordHeartbeat(io(ledger), NOW + HEARTBEAT_EVERY_MS + 1000)).toBe("WRITTEN");
+    expect(recordHeartbeat({ readLedger: () => null, append: () => true })).toBe("UNMEASURED");
+  });
+
+  test("a heartbeat row is no intent and no release: the budget and the run count read the same without it", () => {
+    const ledger = reserved("toolu_hb3", "s.32/" + AT + "/0");
+    recordHeartbeat(io(ledger), NOW + 1000);
+    expect(budgetAt(ledger, SOON)).toBe(1);
+    expect(intentsInRun(ledger, "run", SOON)).toBe(1);
+    expect(ledger.some(r => r.emitted === true && r.key?.startsWith("heartbeat/"))).toBe(false);
+  });
+
   test("a settle row older than the window proves nothing", () => {
     const denied = reserved("toolu_y", "s.12/" + AT + "/0");
     const old = reserved("toolu_z", "s.13/" + AT + "/0");
@@ -374,12 +402,17 @@ describe("#3821 FilingIntentSettle hook", () => {
     expect(out[1].settles).toBe(out[0].key);
   });
 
-  test("another id, no id and a non-Bash tool write nothing", () => {
+  test("another id or no id settles nothing (one heartbeat only), and a non-Bash tool writes nothing", () => {
     seed("toolu_q");
     run(SETTLE_HOOK, { hook_event_name: "PostToolUse", tool_use_id: "toolu_zzz" });
     run(SETTLE_HOOK, { hook_event_name: "PostToolUse" });
+    const out = rows();
+    expect(out.length, "the intent and one heartbeat; the second call finds it fresh").toBe(2);
+    expect(out[1].key?.startsWith("heartbeat/")).toBe(true);
+    expect(out[1].settles).toBe(out[1].key);
+    expect(out.filter(r => r.settles === out[0].key).length, "the reserved intent is not settled").toBe(0);
     run(SETTLE_HOOK, { hook_event_name: "PostToolUse", tool_use_id: "toolu_q", tool_name: "Read" });
-    expect(rows().length).toBe(1);
+    expect(rows().length).toBe(2);
   });
 
   test("the release hook settles an intent it keeps (a failure that may have filed), and not one it releases", () => {
