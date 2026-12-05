@@ -374,6 +374,20 @@ export const POSTFLIGHT_BUDGET_MS = 120_000;
 /** How often to re-read inside the budget. A cadence, not a budget knob. */
 export const POSTFLIGHT_DELAY_MS = 5_000;
 
+/**
+ * A candidate's poll window (#3748). A FINAL is covered by the receipt waiver in
+ * `postflightDecision` (receipt plus npm's "may take a few minutes" notice), but a
+ * candidate never is: its receipt names no dist-tag. So the window is all that can
+ * read a candidate green, and 120 s lost to npm's lag: rc.1 (run 47478075070)
+ * published at 04:43:20Z and npm's time field says 04:50:31Z. Twenty minutes
+ * clears that and v0.8.1's 16; exhausting it still ends UNMEASURED, so a
+ * version that never appears fails loudly.
+ */
+export const POSTFLIGHT_CANDIDATE_BUDGET_MS = 1_200_000;
+
+/** The candidate window's cadence: 81 reads rather than 241 against the registry. */
+export const POSTFLIGHT_CANDIDATE_DELAY_MS = 15_000;
+
 /** Reads the budget buys at a given cadence. The first read costs no wait. */
 export function postflightAttempts(budgetMs: number, delayMs: number): number {
   return Math.floor(budgetMs / delayMs) + 1;
@@ -429,8 +443,9 @@ export async function awaitRegistryServes(
     sleep?: (ms: number) => Promise<void>;
   } = {},
 ): Promise<PostflightReading> {
-  const budgetMs = opts.budgetMs ?? POSTFLIGHT_BUDGET_MS;
-  const delayMs = opts.delayMs ?? POSTFLIGHT_DELAY_MS;
+  const candidate = distTagFor(treeVersion) === "next";
+  const budgetMs = opts.budgetMs ?? (candidate ? POSTFLIGHT_CANDIDATE_BUDGET_MS : POSTFLIGHT_BUDGET_MS);
+  const delayMs = opts.delayMs ?? (candidate ? POSTFLIGHT_CANDIDATE_DELAY_MS : POSTFLIGHT_DELAY_MS);
   // An unbounded budget is the defect in the other direction — a poll that
   // retries until it goes green cannot fail — and a zero delay divides the
   // budget by nothing and never terminates.
