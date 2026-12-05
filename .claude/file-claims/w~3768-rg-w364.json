@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3768-rg-w364",
+      "paths": [
+        "lib/release-soak.ts",
+        "test/release-soak.test.ts",
+        "docs/guides/RELEASING.md"
+      ],
+      "issue": 3768
+    }
+  ]
+}
