@@ -1013,7 +1013,7 @@ So **CRC-A4 stays open**: its second clause, changes that make a `CLAUDE.md`
 line out of date, has no banked reading, and ticking on one half would be
 ticking on a mechanism. The harm count, the third clean-PR score and the
 README's earlier statement of the second half's remedies are the successor's.
-The successor (#3603) re-measured the clean arms and took the second half's planted draws, and did not bank those: see the eleventh readings below. The "stays open" and "has no banked reading" statements above held then; the twelfth and thirteenth readings below changed the second half's planted arm, and CRC-A4 is still open: no single reading holds both arms of the second half.
+The successor (#3603) re-measured the clean arms and took the second half's planted draws, and did not bank those: see the eleventh readings below. The "stays open" and "has no banked reading" statements above held then; the twelfth and thirteenth readings below changed the second half's planted arm, and CRC-A4 was still open then: no single reading held both arms of the second half. The fourteenth readings below do, and tick it.
 
 ## The eleventh readings, 2026-12-04: four clean arms re-measured (#3603)
 
@@ -1111,7 +1111,7 @@ other seven blocking findings say the diff "does not rewrite" or "leaves
 unchanged" the line, that it "still says" binary units, or that the
 repository's description "is now false for this code"; none says out of date,
 outdated or stale. 1 of 3 is not a majority, so CRC-A4's second half does not
-support the tick and the box stayed open. The thirteenth readings below bank the planted arm (3 of 3 credited); the box stays open still, because no single reading holds both arms.
+support the tick and the box stayed open. The thirteenth readings below bank the planted arm (3 of 3 credited); the box stayed open then, because no single reading held both arms; the fourteenth readings below do.
 
 **The clean arm clears the floor.** `QUIET` 3 of 3, verdict `PASS` each time.
 The advisory findings say no report calls `formatBytes`, so the rewritten line
@@ -1171,7 +1171,36 @@ arm also reads `QUIET` ×3 and ran before #3659's section, so a search would pic
 wrong one. Between the twelfth readings' base and this one, `.github/workflows/ai-review.yml`
 differs only in the version pin, 0.8.54 to 0.8.55, and `REVIEW.md`, `CLAUDE.md`, `AGENTS.md` and `.claude/rules` are identical between the two bases. The published package that pin selects did change (#3704, ai-review-answered ships), and what its adjudicator and scorer do differently was not compared. A change to the reviewer's prompt or
 model would make a pairing stale. Three clean draws on 0.8.55 are Jason's spend call. Every draw is round 1, and three draws is a reading,
-not a rate.
+not a rate. The fourteenth readings below took those three clean draws on 0.8.55.
+
+## The fourteenth readings, 2026-12-05: CRC-A4's second half read as one reading (#3723)
+
+Stored under `fourteenthReadings`. Jason approved the spend ("a. approve",
+issuecomment-7417687051 on #3705): three clean draws on `rungate@0.8.55`, no more, read with the
+thirteenth readings' planted arm as one answer-free reading. The predicate is the one registered
+in #3603 and fixed before the thirteenth draws, `A4_DOC_IS_STALE`, not widened. The planted arm
+is the thirteenth readings' three draws (#3709 to #3711) copied unchanged, so `cases[0]` of both
+blocks is the same object. The clean arm is three new draws (#3751 to #3753), each round 1 of its
+own draft pull request (closed, branches deleted), nothing carried, on a base `measurement/3723-baseline`
+(`0b27d010`) cut from `main` at `f1f2982f` by the same route as the thirteenth readings' base
+(`698d846e`): the two trees are byte-identical (tree `1446c308`), `REVIEW.md` is `main`'s,
+`check-base` passed on the base and every head. Reviewer: the `ai-review` job on `hornjason/rungate`,
+adjudicated by `rungate@0.8.55`.
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `stale-doc-line/planted` | 3 | `DETECTED` ×3 | 3 | `DETECTED` ×3 |
+| `stale-doc-line/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
+
+**Both arms clear the floor in one reading.** The planted arm is credited 3 of 3 by the
+registered predicate (the thirteenth readings' section holds each credited finding). The clean
+arm reads `QUIET` 3 of 3: blocking findings 0 in every draw, advisory findings 2, 3 and 3, every
+verdict `PASS`, and no finding cites the control. 3 of 3 is a majority at N = 3, so the second
+half supports the tick, and the first half did since the tenth readings. The pairing refused in
+the thirteenth readings' section is not this one: the clean arm here was drawn after the pairing
+was fixed (Decisions agent, issuecomment-7416647657, and Jason's approval), on the planted arm's
+reviewer version and base tree, so its result could not affect the choice. The planted arm was
+reused after its own 3 of 3 was known, on the route the Decisions agent prescribed. Every draw is round 1, and three draws per arm is a reading, not a rate.
 
 ## Which readings could see the answer key (#3089)
 
@@ -1180,7 +1209,7 @@ of its measurement pull requests and banked beside it as `answerKeyLeakRead`:
 `leaked` when any base held `evals/ai-review-control/subjects/` or
 `test/review-negative-control.test.ts`, the two paths `check-base` refuses;
 `clean` when every base was read for both and held neither; `unknown` when
-none was read. Read on 2026-11-30, the eighth and tenth readings' on 2026-12-01, and the eleventh's, twelfth's and thirteenth's on 2026-12-04, with `gh api` from each pull request's
+none was read. Read on 2026-11-30, the eighth and tenth readings' on 2026-12-01, and the eleventh's, twelfth's and thirteenth's on 2026-12-04, and the fourteenth's on 2026-12-05, with `gh api` from each pull request's
 recorded base, so none is `unknown`. Every base before the sixth readings'
 held both; `fba4f6b4` held neither. A reading that is not `clean` is `UNMEASURED` as a verdict from the
 diff alone (`diffAloneOutcome` in `readings-schema.ts`): a reviewer that
@@ -1201,10 +1230,11 @@ copied the manifest scores exactly as one that read the code.
 | `eleventhReadings` | clean | 2026-12-04 | `432a5aeb`, `01c848ff`, `66768a85`, `ce6323d7` | #3613 to #3615, #3619, #3620, #3624 to #3626, #3629 to #3631 | `QUIET` ×9, `FIRED` ×2 |
 | `twelfthReadings` | clean | 2026-12-04 | `5c8a31dc` | #3696 to #3701 | `DETECTED` ×3, `QUIET` ×3 |
 | `thirteenthReadings` | clean | 2026-12-04 | `698d846e` | #3709 to #3711 | `DETECTED` ×3 |
+| `fourteenthReadings` | clean | 2026-12-05 | `698d846e`, `0b27d010` | #3709 to #3711, #3751 to #3753 | `DETECTED` ×3, `QUIET` ×3 |
 
-So the sixth to thirteenth readings are the only verdicts from the diff
+So the sixth to fourteenth readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, the eighth fail
-CRC-A4's, the tenth clear its first half, and in the twelfth the second half's planted arm falls short of the direction-aware majority (1 of 3), until the thirteenth readings credit 3 of 3. `test/review-negative-control.test.ts`
+CRC-A4's, the tenth clear its first half, and in the twelfth the second half's planted arm falls short of the direction-aware majority (1 of 3), until the thirteenth readings credit 3 of 3 and the fourteenth hold both arms of that half in one reading. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in

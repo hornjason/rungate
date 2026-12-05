@@ -422,6 +422,8 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
     // #3661: the twelfth readings re-measure stale-doc-line/clean alone, so they cannot be their own entry and are excluded here.
     expect(third.excluded.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
       ["twelfthReadings", "stale-doc-line/clean", 3, 3, 0, 0, 0],
+      // #3723: the fourteenth readings do the same for the 0.8.55 clean arm.
+      ["fourteenthReadings", "stale-doc-line/clean", 3, 3, 0, 0, 0],
     ]);
     // Every subject the second score measured is measured again, or the reader is UNMEASURED (the swarm track).
     const secondSubjects = recorded[1]!.subjects.map(x => x.subject);
