@@ -188,14 +188,18 @@ export function keptImportsOfDropped(tracked: string[], drop: readonly string[],
   for (const file of tracked) {
     if (dropped.has(file) || !/\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(file)) continue;
     const text = read(file);
-    if (text === null) continue;
+    if (text === null) {
+      out.push(`${file} is kept and tracked but could not be read, so its imports are UNMEASURED and the base may not load.`);
+      continue;
+    }
     for (const spec of new Set(relativeImports(text))) {
       const base = posix.normalize(posix.join(posix.dirname(file), spec));
-      const candidates = [base, ...[".ts", ".tsx", ".mts", ".js", ".mjs", ".json"].map(e => base + e), ...[".ts", ".tsx", ".mts"].map(e => base.replace(/\.m?js$/, e)), posix.join(base, "index.ts"), posix.join(base, "index.js")];
+      const candidates = [base, ...[".ts", ".tsx", ".mts", ".js", ".mjs", ".json"].map(e => base + e), ...[".ts", ".tsx", ".mts"].map(e => base.replace(/\.m?js$/, e)), ...[".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"].map(e => posix.join(base, "index" + e))];
       // The file the import resolves to: the first candidate main tracks.
       const target = candidates.find(c => all.has(c));
-      // An answer key is never kept, so a kept test importing it is the base's known shape (the route deletes the key; the pre-push hook loads only the conformity suite's own closure), not a defect of the list.
-      if (target !== undefined && dropped.has(target) && !isAnswerKeyPath(target)) {
+      // An answer key is never kept, so a kept TEST importing it is the base's known shape (the route deletes the key; the pre-push hook loads only the conformity suite's own closure). A kept non-test file importing one is a base that does not load, and is named.
+      const keptTestOfKey = file.startsWith("test/") && target !== undefined && isAnswerKeyPath(target);
+      if (target !== undefined && dropped.has(target) && !keptTestOfKey) {
         out.push(`${file} imports ${JSON.stringify(spec)}, which is ${target}, and the allowlist does not name it, so the base would not load. Add ${target} to base-keeps.txt (after reading it for the answer) and re-record, or refresh the list.`);
       }
     }

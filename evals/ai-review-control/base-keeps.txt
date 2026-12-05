@@ -234,7 +234,6 @@ evals/discovery-finds-spec/prompt.md
 evals/discovery-finds-spec/scaffold.sh
 evals/incident-cases/README.md
 evals/incident-cases/cases.json
-evals/incident-cases/drive.ts
 evals/incident-cases/score.ts
 evals/marcus-ambiguous-spec/case.yaml
 evals/marcus-ambiguous-spec/graders/asks-or-clarifies.md
@@ -1458,7 +1457,6 @@ test/implement-empty-result.test.ts
 test/import-specifiers.test.ts
 test/incident-case-obligation.test.ts
 test/incident-cases.test.ts
-test/incident-drive.test.ts
 test/incident-gap.test.ts
 test/incident-review.test.ts
 test/incident-score.test.ts

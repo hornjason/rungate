@@ -3393,6 +3393,23 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     expect(viaJs.join("\n")).toContain("lib/sub/index.ts");
     // Everything the kept files import is kept: nothing to name.
     expect(keptImportsOfDropped(tracked, ["lib/dropped-importer.ts"], read)).toEqual([]);
+    // An answer key a kept TEST imports is the base's known shape; a kept SCRIPT importing one is named; an unreadable kept file is named, not skipped.
+    const keyFiles: Record<string, string> = {
+      "evals/ai-review-control/capture.ts": "export const x = 1;\n",
+      "evals/other/drive.ts": 'import "../ai-review-control/capture";\n',
+      "test/kept.test.ts": 'import "../evals/ai-review-control/capture";\n',
+      "lib/ghost.ts": "",
+    };
+    const keyTracked = Object.keys(keyFiles);
+    const keyRead = (p: string) => (p === "lib/ghost.ts" ? null : keyFiles[p] ?? null);
+    const keyRefused = keptImportsOfDropped(keyTracked, ["evals/ai-review-control/capture.ts"], keyRead).join("\n");
+    expect(keyRefused).toContain("evals/other/drive.ts");
+    expect(keyRefused).not.toContain("test/kept.test.ts");
+    expect(keyRefused).toContain("lib/ghost.ts");
+    expect(keyRefused).toContain("UNMEASURED");
+    // A directory index in any extension resolves.
+    const idx = keptImportsOfDropped(["lib/k.ts", "lib/h/index.tsx"], ["lib/h/index.tsx"], p => (p === "lib/k.ts" ? 'import "./h";\n' : ""));
+    expect(idx.join("\n")).toContain("lib/h/index.tsx");
     // An import of a file the checkout never tracked is not this check's to name.
     expect(keptImportsOfDropped(["lib/x.ts"], [], p => (p === "lib/x.ts" ? 'import "./missing";\n' : null))).toEqual([]);
   });
