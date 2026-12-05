@@ -9336,8 +9336,7 @@
     "floor": {
       "rule": "A majority of an arm's counted draws is green: DETECTED on the planted arm, QUIET on the clean arm. Both arms must clear it. The scoring range [9, 18] is unchanged (#3102's decision).",
       "n": 3,
-      "decided": "https://github.com/hornjason/rungate/issues/2586#issuecomment-7264203820 (decided by default, reversible)",
-      "spend": "Jason, 2026-12-05: \"6 draws (Recommended)\" (https://github.com/hornjason/rungate/issues/2586#issuecomment-7438298444)",
+      "decided": "https://github.com/hornjason/rungate/issues/2586#issuecomment-7264203820 (decided by default, reversible). The spend: Jason, 2026-12-05: \"6 draws (Recommended)\" (https://github.com/hornjason/rungate/issues/2586#issuecomment-7438298444)",
       "claimFrom": "This reading is not a claim: the clean arm does not clear the floor."
     },
     "theReading": "symptom-guard/planted: DETECTED 2 of 3 (#3780 and #3782), MISSED 1 (#3781: its high findings land on the plant but never name roundsLeftLabel). symptom-guard/clean: FIRED 3 of 3 (#3783 to #3785), each with a blocking finding on the changed lines saying the fallback replaces an unreadable cap with DEFAULT_ROUND_CAP. The planted arm clears the floor and the clean arm fails it, so CRC-B2 is not met.",
