@@ -172,7 +172,8 @@ export interface ListPRsOptions {
 // ── Client factory ─────────────────────────────────────────────────────────
 
 /**
- * Create a GitHub client authenticated via GITHUB_TOKEN env var.
+ * Create a GitHub client authenticated via GITHUB_TOKEN, GH_TOKEN or, when
+ * neither is set, the token `gh auth token` prints (#3817).
  * Client is created once per call — callers should cache the instance
  * (D-4: single auth point, created once per process).
  */
