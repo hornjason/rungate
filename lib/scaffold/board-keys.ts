@@ -1,6 +1,6 @@
 /**
  * `board.engineSpec` and `board.milestonePrefix` from the one spec that opted
- * in — #3815, SC-2738.
+ * in — #3815.
  *
  * `adr-accepted.yml` embeds both at scaffold time (`SPEC:` and `PREFIX:`), and
  * with either unset it places no milestones when an ADR is accepted. A
