@@ -205,6 +205,23 @@ describe("#3815: the conformity suite refuses a workflow that disagrees with the
     }
   });
 
+  test("keys unset and embedded empty is a violation when one spec is active, and agreement when none is", () => {
+    const withSpec = tree({ ".github/workflows/adr-accepted.yml": workflowFor(null, null), [SPEC_PATH]: ACTIVE("Fleetglass") }, { project: "x" });
+    try {
+      const v = boardKeyDrift(withSpec.root);
+      expect(v).toHaveLength(2);
+      expect(v[0]).toMatch(/SPEC: "" and board\.engineSpec is unset, but specs\/FLEET-SPEC\.md/);
+    } finally {
+      withSpec.cleanup();
+    }
+    const none = tree({ ".github/workflows/adr-accepted.yml": workflowFor(null, null) }, { project: "x" });
+    try {
+      expect(boardKeyDrift(none.root)).toEqual([]);
+    } finally {
+      none.cleanup();
+    }
+  });
+
   test("a project with no adr-accepted.yml is not this check's business", () => {
     const t = tree({}, { project: "x" });
     try {

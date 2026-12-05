@@ -95,6 +95,7 @@ import { workflowOverrides } from "./scaffold/managed-workflow";
 import { workflowDrift } from "./scaffold/workflow-drift";
 import { workflowCensus } from "./scaffold/workflow-census";
 import { boardInput } from "./scaffold/adr-accepted-workflow";
+import { activeSpecReading } from "./scaffold/board-keys";
 import { readBoardInputs } from "./config-readers";
 
 /**
@@ -5460,6 +5461,7 @@ export function boardKeyDrift(root: string): string[] {
   const text = readFileSync(path, "utf-8");
   const inputs = readBoardInputs(root);
   const violations: string[] = [];
+  let active: ReturnType<typeof activeSpecReading> | undefined;
   for (const [name, key, raw] of [
     ["SPEC", "engineSpec", inputs.engineSpec],
     ["PREFIX", "milestonePrefix", inputs.milestonePrefix],
@@ -5476,6 +5478,13 @@ export function boardKeyDrift(root: string): string[] {
       // Not a JSON string: compared as written, which will differ from any configured value.
     }
     const expected = boardInput(key, raw).value ?? "";
+    if (embedded === "" && expected === "" && active === undefined) active = activeSpecReading(root);
+    if (embedded === "" && expected === "" && active?.kind === "one") {
+      // Unset on both sides is agreement, but not when one spec opted in: scaffold
+      // would fill the key from it, so the empty embed is the state #3815 reports.
+      violations.push(`adr-accepted.yml embeds ${name}: "" and board.${key} is unset, but ${active.path} is the one spec declaring board scope active; bunx rungate scaffold . fills the key and regenerates the workflow`);
+      continue;
+    }
     if (embedded !== expected) {
       violations.push(
         `adr-accepted.yml embeds ${name}: ${line[1]}, but board.${key} in the config is ${raw === null ? "unset" : JSON.stringify(raw)} ` +
