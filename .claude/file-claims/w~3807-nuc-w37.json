@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3807-nuc-w37",
+      "paths": [
+        "lib/scaffold/write-steps.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/pre-push-hook.ts",
+        "lib/scaffold/owned-files.ts",
+        "test/scaffold-gates-suite-path.test.ts"
+      ],
+      "issue": 3807
+    }
+  ]
+}
