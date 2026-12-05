@@ -176,7 +176,8 @@ export function runScaffoldWriteSteps(
   safeDir(join(projectPath, "docs", "adr"), "docs/adr", actions);
   writeProcessFiles(projectPath, actions);
 
-  const testDirName = existsSync(join(projectPath, "test")) ? "test" : "tests";
+  // Always `test`, never `tests` (#3807): the generated `gates.yml`, the pre-push hook (`PRE_PUSH_SUITE`) and the owned-files entry all name `test/scaffold-conformity.test.ts`, so a suite written anywhere else is a file none of them runs.
+  const testDirName = "test";
   safeDir(join(projectPath, testDirName), testDirName, actions);
 
   // Before Phase 0.5 and before createCiWorkflows on purpose (#72): both decide
