@@ -3,9 +3,7 @@
     {
       "owner": "w/3817-nuc-w40",
       "paths": [
-        "lib/payload-edit-guard.ts",
-        "test/github-client.test.ts",
-        "test/github-op.test.ts"
+        "test/helpers/no-gh-login.ts"
       ],
       "issue": 3817
     }

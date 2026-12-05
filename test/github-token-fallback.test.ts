@@ -12,13 +12,13 @@
  * ran it.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGitHubClient } from "../lib/github";
 import { payloadEditRefusal } from "../lib/payload-edit-guard";
 
-const KEYS = ["GITHUB_TOKEN", "GH_TOKEN", "PATH"] as const;
+const KEYS = ["GITHUB_TOKEN", "GH_TOKEN", "PATH", "GITHUB_API_URL"] as const;
 let saved: Record<string, string | undefined>;
 let dirs: string[];
 
@@ -77,10 +77,30 @@ describe("createGitHubClient falls back to `gh auth token` (#3817)", () => {
     expect(() => createGitHubClient()).toThrow(/gh auth token/);
   });
 
-  test("a set variable still wins: gh is not asked", () => {
-    stubGh("echo 'gh must not be run' >&2; exit 99");
+  test("a set variable still wins: gh is never run", () => {
+    // The marker is the witness: a stub that merely exits non-zero would leave
+    // this green under the reversed order, because the variable still builds a client.
+    const marker = join(tmpdir(), `gh-ran-3817-${process.pid}`);
+    rmSync(marker, { force: true });
+    stubGh(`touch '${marker}'; exit 99`);
     process.env.GH_TOKEN = "ambient";
-    expect(() => createGitHubClient()).not.toThrow();
+    try {
+      expect(() => createGitHubClient()).not.toThrow();
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      rmSync(marker, { force: true });
+    }
+  });
+
+  test("gh is asked for github.com only, never GH_HOST's or its only host", () => {
+    const argv = join(tmpdir(), `gh-argv-3817-${process.pid}`);
+    stubGh(`echo "$@" > '${argv}'; echo stored`);
+    try {
+      createGitHubClient();
+      expect(readFileSync(argv, "utf-8").trim()).toBe("auth token --hostname github.com");
+    } finally {
+      rmSync(argv, { force: true });
+    }
   });
 });
 

@@ -245,6 +245,10 @@ describe("SC-893 of GITHUB-API-MIGRATION-SPEC.md: gh never reaches a subprocess"
     // #3548: `gh auth token` is the only way to read the keyring account a
     // close would run as; a hook has no Octokit token of its own to ask.
     "hooks/lib/close-account.ts",
+    // #3817: with GITHUB_TOKEN and GH_TOKEN unset the hand-edits hook (which
+    // runs in the harness's environment, not the command's) has only gh's
+    // stored login; `ghAuthToken` asks for it, pinned to github.com.
+    "lib/github.ts",
   ];
 
   test("no gh subprocess in lib/, hooks/ or gates/ beyond the one known", () => {

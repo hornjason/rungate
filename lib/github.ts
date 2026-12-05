@@ -416,13 +416,21 @@ export function resolveGitHubToken(
  * prints `GH_TOKEN` when it is set and says nothing of the stored login. Every
  * failure — gh missing, not logged in, a hang, empty output — is "no token",
  * and the caller's refusal names the three sources.
+ *
+ * `--hostname github.com`: without it gh answers for `GH_HOST` or its only
+ * configured host, and a GHES token would be sent to the host
+ * `resolveApiBaseUrl` allows (github.com or loopback). Not memoised: the
+ * client is built per call and a cached token would outlive a `gh auth
+ * logout`. A SC-893 exception, listed in `KNOWN_GH_SUBPROCESS`
+ * (`test/ticked-sc-cover.test.ts`): the hand-edits hook runs in the
+ * harness's environment, where only gh's stored login is reachable (#3817).
  */
 export function ghAuthToken(): string | undefined {
   const env: Record<string, string | undefined> = { ...process.env };
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;
   try {
-    const r = spawnSync("gh", ["auth", "token"], { encoding: "utf-8", timeout: 5_000, env, stdio: ["ignore", "pipe", "ignore"] });
+    const r = spawnSync("gh", ["auth", "token", "--hostname", "github.com"], { encoding: "utf-8", timeout: 5_000, env, stdio: ["ignore", "pipe", "ignore"] });
     if (r.status !== 0 || typeof r.stdout !== "string") return undefined;
     const token = r.stdout.trim();
     return token === "" ? undefined : token;
