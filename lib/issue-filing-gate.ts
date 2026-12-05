@@ -95,7 +95,7 @@
  *   that join and nothing more, exactly as `CandidateRecord` says of itself.
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { dirname, join, resolve } from "path";
 
@@ -1025,6 +1025,107 @@ export async function readNetGrowth(
   } catch (e) {
     return unmeasuredGrowth(`the trailing day's issues could not be read (${errorText(e)})`);
   }
+}
+
+/**
+ * How long one filing's GitHub reads stay reusable by the next (#3775).
+ *
+ * Every `gh issue create` runs this gate in a fresh process with the session's
+ * own token, outside the fleet's call ledger, and a burst of filings used to
+ * repeat the same reads against an almost unchanged tracker. Measured on
+ * hornjason/rungate 2026-12-05: a filing that names files costs one corpus
+ * read, two net-growth pages, one `listComments` per open issue that has
+ * comments (22 of 23 open issues), and one PR lookup.
+ */
+export const FILING_READ_CACHE_WINDOW_MS = 5 * 60 * 1000;
+
+/** Where the reuse is kept: beside the finding ledger, one file per read. */
+export function filingReadCacheDir(): string {
+  const work = process.env.RUNGATE_WORK_DIR || process.env.PAI_WORK_DIR || join(homedir(), ".rungate");
+  return join(work, "filing-read-cache");
+}
+
+function filingReadCacheFile(dir: string, key: string): string {
+  return join(dir, `${encodeURIComponent(key)}.json`);
+}
+
+/**
+ * A kept value, or `undefined` for every reason there is not one: absent,
+ * unreadable, corrupt, older than the window, or stamped in the future (a
+ * clock that went backwards). **Every one of those is a fresh read**, which
+ * spends calls and never changes an answer — the only direction a cache in
+ * this gate is allowed to fail in.
+ */
+export function readFilingCache(dir: string, key: string, nowMs: number): unknown {
+  try {
+    const entry: unknown = JSON.parse(readFileSync(filingReadCacheFile(dir, key), "utf-8"));
+    if (entry === null || typeof entry !== "object") return undefined;
+    const at = (entry as { at?: unknown }).at;
+    if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
+    const age = nowMs - at;
+    if (!(age >= 0 && age <= FILING_READ_CACHE_WINDOW_MS)) return undefined;
+    return (entry as { value?: unknown }).value;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Keep a value for the next filing. A cache that cannot be written is no cache, never an error. */
+export function writeFilingCache(dir: string, key: string, nowMs: number, value: unknown): void {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const file = filingReadCacheFile(dir, key);
+    // Written whole and renamed, so a concurrent filing reads the old entry or
+    // the new one and never half of either.
+    const part = `${file}.${process.pid}.part`;
+    writeFileSync(part, JSON.stringify({ at: nowMs, value }), "utf-8");
+    renameSync(part, file);
+  } catch {
+    // intentionally empty: see the docblock.
+  }
+}
+
+function isMeasuredGrowth(v: unknown): v is Extract<NetGrowthReading, { reading: "MEASURED" }> {
+  if (v === null || typeof v !== "object") return false;
+  const r = v as Record<string, unknown>;
+  return (
+    r.reading === "MEASURED" &&
+    Number.isInteger(r.opened) &&
+    (r.opened as number) >= 0 &&
+    Number.isInteger(r.closed) &&
+    (r.closed as number) >= 0
+  );
+}
+
+/**
+ * The trailing-day reading, reused for `FILING_READ_CACHE_WINDOW_MS`.
+ *
+ * **Safe to reuse because the count decides nothing**: `netGrowthCeiling`
+ * gives a direct-ship run the ceiling whatever the count says (ADR-020
+ * Decision 4), so a count a few minutes old changes only the two numbers a
+ * refusal prints. Only a MEASURED reading is kept: an UNMEASURED one is the
+ * absence of a reading, and keeping it would hide a recovered token for the
+ * whole window.
+ */
+export async function cachedNetGrowth(
+  projectRoot: string,
+  nowMs: number,
+  read: (projectRoot: string, nowMs: number) => Promise<NetGrowthReading>,
+  dir: string,
+): Promise<NetGrowthReading> {
+  let slug: string | null = null;
+  try {
+    slug = resolveRepoSlug({ projectRoot }).slug;
+  } catch {
+    // no slug: nothing to key on, so read straight through
+  }
+  if (slug === null) return read(projectRoot, nowMs);
+  const key = `growth:${slug}`;
+  const kept = readFilingCache(dir, key, nowMs);
+  if (isMeasuredGrowth(kept)) return kept;
+  const fresh = await read(projectRoot, nowMs);
+  if (fresh.reading === "MEASURED") writeFilingCache(dir, key, nowMs, fresh);
+  return fresh;
 }
 
 /**
@@ -3494,10 +3595,64 @@ export async function openIssueComments(
   projectRoot: string,
   repo: string | null,
   issue: number,
+  connect: () => GitHubClient = createGitHubClient,
 ): Promise<FileComment[]> {
   const slug = corpusSlug(projectRoot, repo);
   if (slug === null) throw new Error("no repository slug resolved");
-  return (await withTimeout(listIssueCommentRows(createGitHubClient(), slug, issue), OPEN_ISSUE_TIMEOUT_MS)) as FileComment[];
+  return (await withTimeout(listIssueCommentRows(connect(), slug, issue), OPEN_ISSUE_TIMEOUT_MS)) as FileComment[];
+}
+
+/**
+ * One open issue's comments, reused while the tracker still says the issue
+ * has the same number of them (#3775).
+ *
+ * **The key is the count the corpus read supplies on THIS filing**, fresh
+ * every time, so a comment added since the kept read changes the count and
+ * the kept entry is not used: a new `rungate:files` marker can never be
+ * missed. The window bounds only the cases a count cannot see: a comment
+ * edited in place, or one deleted as another is added. Those can hide a
+ * marker for at most the window, and what the marker feeds is the advisory
+ * overlap note (`overlapNote`), never a duplicate refusal, which is read from
+ * the corpus and stays fresh. The kept file is local and unauthenticated: a
+ * writer of `~/.rungate/filing-read-cache` can plant a list, with the same
+ * advisory-only reach. An absent count (`null`) means "maybe", as everywhere in
+ * this gate, and is read through uncached. A failed read throws and keeps
+ * nothing, so the caller's "this issue went unread" note still fires.
+ */
+export async function cachedIssueComments(
+  projectRoot: string,
+  repo: string | null,
+  issue: number,
+  count: number | null,
+  nowMs: number,
+  read: (projectRoot: string, repo: string | null, issue: number) => Promise<readonly FileComment[]>,
+  dir: string,
+): Promise<readonly FileComment[]> {
+  let slug: string | null = null;
+  try {
+    slug = corpusSlug(projectRoot, repo);
+  } catch {
+    // no slug: read straight through, which throws exactly as it did
+  }
+  if (count === null || slug === null) return read(projectRoot, repo, issue);
+  const key = `comments:${slug}#${issue}`;
+  const kept = readFilingCache(dir, key, nowMs) as { count?: unknown; comments?: unknown } | undefined;
+  if (
+    kept !== undefined &&
+    kept !== null &&
+    kept.count === count &&
+    Array.isArray(kept.comments) &&
+    kept.comments.length === count &&
+    kept.comments.every(c => typeof c === "object" && c !== null)
+  ) {
+    return kept.comments as FileComment[];
+  }
+  const fresh = await read(projectRoot, repo, issue);
+  // The hit above also requires the kept list to hold `count` comments: a
+  // lagging or page-capped list stored under the corpus's count is never
+  // served as complete. The one decider of that is the hit, not this write.
+  writeFilingCache(dir, key, nowMs, { count, comments: fresh });
+  return fresh;
 }
 
 /**
@@ -3946,6 +4101,19 @@ export async function filingGate(
      * the ceiling can apply, so a harness-mode filing pays no read.
      */
     readGrowth?: (projectRoot: string, nowMs: number) => Promise<NetGrowthReading>;
+    /**
+     * The GitHub client the DEFAULT growth and comment readers use (#3775),
+     * so a test can count calls on one that lives in memory.
+     */
+    connectGitHub?: () => GitHubClient;
+    /**
+     * Where the growth and comment reads are kept between filings (#3775).
+     * Absent: the live directory when the default reader is used, and **no
+     * reuse at all for an injected reader**, so a test that hands in its own
+     * reader never writes a file under `~/.rungate`. Present: reuse for
+     * whichever reader is in play.
+     */
+    cacheDir?: string;
   },
 ): Promise<FilingGateReading> {
   // One reader per command (#2743): a command the grammar cannot read, that
@@ -3995,7 +4163,15 @@ export async function filingGate(
   // reason. `netGrowthCeiling` is the one decider — it alone decides whether
   // the count is read at all — and every cap consumer below reads `cap`, and
   // every refusal and row reads `growth.basis`.
-  const readGrowth = options.readGrowth ?? readNetGrowth;
+  const growthReader = options.readGrowth ?? ((r: string, n: number) => readNetGrowth(r, n, options.connectGitHub));
+  const growthDir = options.cacheDir ?? (options.readGrowth === undefined ? filingReadCacheDir() : null);
+  const readGrowth =
+    growthDir === null ? growthReader : (r: string, n: number) => cachedNetGrowth(r, n, growthReader, growthDir);
+  // The same reuse rule for the per-issue comment reads (#3775): the live
+  // reader reuses, an injected one only when the caller names a directory.
+  const commentReader =
+    options.readIssueComments ?? ((r: string, repo: string | null, n: number) => openIssueComments(r, repo, n, options.connectGitHub));
+  const commentDir = options.cacheDir ?? (options.readIssueComments === undefined ? filingReadCacheDir() : null);
   const growth = await netGrowthCeiling(allowance, () => readGrowth(root, Date.parse(at)));
   const cap = growth.cap;
   // The work queue's name, resolved ONCE per command for the same reason the
@@ -4540,7 +4716,19 @@ export async function filingGate(
             const key = `${attempt.repo ?? ""}#${n}`;
             let read = commentReads.get(key);
             if (read === undefined) {
-              read = Promise.resolve().then(() => (options.readIssueComments ?? openIssueComments)(root, attempt.repo, n));
+              read = Promise.resolve().then(() =>
+                commentDir === null
+                  ? commentReader(root, attempt.repo, n)
+                  : cachedIssueComments(
+                      root,
+                      attempt.repo,
+                      n,
+                      corpus.commentCounts?.[String(n)] ?? null,
+                      Date.parse(at),
+                      commentReader,
+                      commentDir,
+                    ),
+              );
               commentReads.set(key, read);
             }
             try {
