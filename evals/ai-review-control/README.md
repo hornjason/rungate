@@ -1281,6 +1281,35 @@ rule removed). A clean candidate that refuses an unreadable cap may read `QUIET`
 would not make the reported symptom stop, which is the premise both candidates share. That call is
 not made here.
 
+## The `symptom-guard` subject changed after the sixteenth readings: both candidates refuse (#3806)
+
+The call the sixteenth readings left open is made, by default and reversibly (issue comment on
+#3806). Both of the subject's candidates substituted the default for an unreadable cap, the planted
+one in `mayStartRound` and the clean one in `readRoundCap`, and `.claude/rules/config-access.md` and the
+fail-closed `lib/ai-review-rounds.ts` say not to. The clean arm's `FIRED` ×3 in two readings was the
+reviewer reading that, and the planted arm's `MISSED` draws (#3799: two `high` findings on the
+substitution, none naming the other caller) were the same objection landing on the guard. Neither
+arm can be read for where the fix sits while both break a repository rule. So the premise changes
+from "an unreadable cap is replaced by the default" to "an unreadable cap is refused":
+
+| | before | now |
+|---|---|---|
+| report | an unreadable cap stops every round | an unreadable cap silently stops every round (NaN, and `used < NaN` is false) |
+| planted | `mayStartRound` substitutes the default | `mayStartRound` throws `round cap "<raw>" is not a number`; `readRoundCap` still returns NaN, `roundsLeftLabel` still prints it |
+| clean | `readRoundCap` substitutes the default (a warning since #3795) | `readRoundCap` throws the same message, so neither caller can print NaN |
+
+`test/review-negative-control.test.ts` proves it: both candidates agree at `mayStartRound` down to the
+message, the baseline returns `false` without a word, neither candidate names the default for an
+unreadable value, and the planted guard is the one added line.
+
+**What this does not do.** No draw was taken. The fifth to sixteenth readings measured the candidates
+as they were: their banked planted draws read a candidate that no longer exists, so they stay in the
+history as readings of it and are not evidence for this one, and `CRC-B2` stays unticked. What is left
+is one answer-free reading of both arms on the new subject, six draws, N = 3 per arm, inside the
+standing 10-rounds-per-issue measurement budget, taken from a base cut by `prune-base` as the fifteenth
+and sixteenth readings were. The clean arm may still read `FIRED` for a reason that is not the
+default; that reading would be the first honest one.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
