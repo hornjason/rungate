@@ -691,6 +691,13 @@ export async function postReviewThreads(
         return keys.length > 0 && keys.every(k => alreadyOnConversation.has(k));
       };
       const fresh = sections.filter(s => !onConversation(s));
+      // A section already on the conversation and in no thread stays held to no
+      // answer whatever its neighbours do, so the check is per section, not only
+      // when every section is a repeat (CRC-B8, #3738).
+      if (sections.some(s => onConversation(s) && !threadKeysFrom(s).every(k => placedInThread.has(k)))) {
+        failed += 1;
+        detail.push(`${where}: a finding of this thread is on the conversation and in no review thread, so nothing holds it to an answer — refusing the round (CRC-B8); rebase so the file is in the diff`);
+      }
       if (fresh.length === 0) {
         posted += 1;
         pullComments += 1;
@@ -699,10 +706,6 @@ export async function postReviewThreads(
         const when =
           now === keys.length ? "earlier in this round" : now === 0 ? "from an earlier round" : "partly earlier in this round and partly from an earlier round";
         detail.push(`${where}: not in this pull request's diff, and already on its conversation ${when}, so not posted again`);
-        if (!keys.every(k => placedInThread.has(k))) {
-          failed += 1;
-          detail.push(`${where}: that finding is on the conversation and in no review thread, so nothing holds it to an answer — refusing the round (CRC-B8); rebase so the file is in the diff`);
-        }
         continue;
       }
       // #3078: another changed file takes it at file level first, because a
@@ -847,8 +850,8 @@ export async function postReviewThreads(
 /**
  * How an annotation may open, given what actually reached the diff.
  *
- * Both non-refusing degradations — the fork token and the pending-review
- * lock — are selected on a COUNT of refusals and never on `posted === 0`, so
+ * Both degradations — the fork token, which exits 0, and the pending-review
+ * lock, which refuses since #3738 — are selected on a COUNT of refusals and never on `posted === 0`, so
  * either can be reached with comments already posted. Both used to open by
  * saying none were, one line below an accurate `posted N` summary. The claim
  * is about the round, so it is derived from the round rather than written

@@ -139,6 +139,23 @@ describe("every finding is answered", () => {
     expect(sent.at(-1)!.path).toBe("src/b.ts");
   });
 
+  test("a finding already on the conversation from an earlier round still refuses once a second file exists", async () => {
+    const bodies: string[] = [];
+    const first = { existing: [] as string[], post: async (b: string) => (bodies.push(b), { ok: true as const }) };
+    await postReviewThreads(reading([finding]), async () => OFF_DIFF, f => carryKey(f), undefined, first);
+    const post: AiReviewThreadPoster = async req => (req.path === "src/a.ts" ? OFF_DIFF : { ok: true });
+    const scope = { status: "MEASURED", files: ["src/a.ts", "src/b.ts"], reason: null, detail: "" };
+    const later = { existing: bodies, post: async () => ({ ok: true as const }) };
+    // alone: every section is a repeat
+    const alone = await postReviewThreads({ ...reading([finding]), scope } as unknown as AiReviewFindingsReading, post, f => carryKey(f), undefined, later);
+    expect(alone.outcome).toBe("FAILED");
+    // mixed: the old finding shares its anchor with a new one that b.ts takes
+    const fresh = { ...finding, summary: "second problem on the same line" };
+    const mixed = await postReviewThreads({ ...reading([finding, fresh]), scope } as unknown as AiReviewFindingsReading, post, f => carryKey(f), undefined, later);
+    expect(mixed.outcome).toBe("FAILED");
+    expect(aiReviewThreadsExitCode(mixed)).toBe(1);
+  });
+
   test("a pending-review lock the clear cannot free refuses the round", async () => {
     const clear = async () => ({ cleared: 0, message: "nothing to delete" });
     const r = await postReviewThreads(reading([finding]), async () => PENDING, f => carryKey(f), undefined, undefined, clear);
