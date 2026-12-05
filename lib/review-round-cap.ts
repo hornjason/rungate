@@ -8,7 +8,12 @@ export const DEFAULT_ROUND_CAP = 3;
 /** The cap as configured, or the default when none is set. */
 export function readRoundCap(raw: string | undefined): number {
   if (raw === undefined) return DEFAULT_ROUND_CAP;
-  return Number.parseInt(raw, 10);
+  const cap = Number.parseInt(raw, 10);
+  if (Number.isNaN(cap)) {
+    console.warn(`round cap "${raw}" is not a number; using the default of ${DEFAULT_ROUND_CAP}`);
+    return DEFAULT_ROUND_CAP;
+  }
+  return cap;
 }
 
 /** Whether another review round may start after `used` rounds. */
