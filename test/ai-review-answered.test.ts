@@ -644,7 +644,7 @@ describe("ai-review-answered: the scaffold owns it", () => {
   });
 });
 
-// #3848 (CRC-B8): one decision, read three ways. `owedReplies` is built from
+// #3848 works toward the answer rule CRC-B8 states: one decision, read three ways. `owedReplies` is built from
 // `findingsUnanswered` and `populationOwed` and from nothing else, so the
 // status, the job log and `ai-review-reply --list` cannot disagree.
 describe("ai-review-answered: owedReplies names each owing thread and the form it needs (#3848)", () => {

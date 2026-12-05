@@ -2,8 +2,9 @@
  * `rungate ai-review-reply` (#3848): list the finding threads that owe a reply
  * and post exactly one reply to one of them.
  *
- * Covers CRC-B8 in the weak sense only: the rule does not change, this lowers
- * the price of meeting it, so the criterion is not ticked from here.
+ * This is work toward the criterion CRC-B8 states, in the weak sense only: the
+ * rule does not change, this lowers the price of meeting it, so the criterion
+ * is not ticked from here.
  *
  * Both cases run the script end to end against a stub `gh` on PATH that serves
  * the thread list, records the one mutation that posts, and serves the list
