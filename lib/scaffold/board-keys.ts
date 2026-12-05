@@ -55,6 +55,15 @@ export function activeSpecReading(root: string): ActiveSpecReading {
 }
 
 /**
+ * Whether scaffold moves a monolith's config into `.claude/rungate/config.json`
+ * (where the board keys are filled) rather than auditing it in place (where they
+ * are only named). The one reading, shared by scaffold and {@link expectedBoardKeys}.
+ */
+export function monolithSplits(raw: Record<string, any>): boolean {
+  return Boolean(raw.roles || raw.hooks || raw.compliance);
+}
+
+/**
  * What `scaffold .` would embed in `adr-accepted.yml` as `SPEC:` and `PREFIX:`
  * for this tree: the config's keys as {@link readBoardInputs} reads them, with
  * an UNSET key replaced by what {@link boardKeyRepairs} would write into it.
@@ -69,11 +78,17 @@ export function activeSpecReading(root: string): ActiveSpecReading {
 export function expectedBoardKeys(root: string): { engineSpec: string | null; milestonePrefix: string | null } {
   const current = readBoardInputs(root);
   const resolved = resolveConfig(root);
-  const config: Record<string, any> = resolved.status === "resolved" ? { ...(resolved.config as Record<string, any>) } : {};
-  const repaired = boardKeyRepairs(config, activeSpecReading(root), {
-    file: RUNGATE_CONFIG_RELATIVE_PATH,
-    rewrites: resolved.status !== "resolved" || resolved.source === "directory",
-  });
+  let config: Record<string, any> = {};
+  let rewrites = true;
+  if (resolved.status === "resolved") {
+    config = { ...(resolved.config as Record<string, any>) };
+    if (resolved.source === "monolith") {
+      // The raw file decides, as it does in scaffold: the resolved copy is
+      // normalised and may hold sections the file never had.
+      rewrites = monolithSplits(JSON.parse(readFileSync(resolved.path, "utf-8")));
+    }
+  }
+  const repaired = boardKeyRepairs(config, activeSpecReading(root), { file: RUNGATE_CONFIG_RELATIVE_PATH, rewrites });
   const filled: Record<string, unknown> = repaired.changed ? repaired.config.board : {};
   const pick = (key: "engineSpec" | "milestonePrefix"): string | null =>
     current[key] ?? (typeof filled[key] === "string" && filled[key].trim() !== "" ? filled[key].trim() : null);

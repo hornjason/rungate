@@ -100,7 +100,7 @@ import {
 } from "../test-command-positions";
 import { ciSetupStep } from "../ci-setup-step";
 import { DEFAULT_PROFILE, isRuleIncluded, type ScaffoldProfile } from "./profiles";
-import { activeSpecReading, boardKeyRepairs } from "./board-keys";
+import { activeSpecReading, boardKeyRepairs, monolithSplits } from "./board-keys";
 import { referencedPaths } from "../agents-md-refs";
 import { DOC_CATEGORIES, scanDocsDirectory } from "../doc-routing";
 import { agentTestCommand, inferredTestCommand, testCommandDecision } from "../test-command";
@@ -1204,7 +1204,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
     }
 
     // Check if monolith has roles/hooks/compliance to split
-    if (existing.roles || existing.hooks || existing.compliance) {
+    if (monolithSplits(existing)) {
       splitMonolithToDirectory(root, existing, actions);
       // #2050: the split wrote a fresh config.json, which is the directory
       // layout's file and gets the same repair as any other.

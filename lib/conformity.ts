@@ -5461,7 +5461,14 @@ export function boardKeyDrift(root: string): string[] {
   if (!existsSync(path)) return [];
   if (workflowCensus(root).notOwned.includes("adr-accepted.yml")) return [];
   const text = readFileSync(path, "utf-8");
-  const expectedKeys = expectedBoardKeys(root);
+  let expectedKeys: ReturnType<typeof expectedBoardKeys>;
+  try {
+    expectedKeys = expectedBoardKeys(root);
+  } catch (err) {
+    // A config that will not parse is named, never read as an agreement: the
+    // expected embed is UNMEASURED, and scaffold refuses the same config.
+    return [`UNMEASURED: what adr-accepted.yml should embed could not be read — ${(err as Error).message}`];
+  }
   const violations: string[] = [];
   for (const [name, key, raw] of [
     ["SPEC", "engineSpec", expectedKeys.engineSpec],

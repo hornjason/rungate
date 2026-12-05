@@ -154,6 +154,14 @@ function consumer(config: unknown, embedded: { engineSpec: string | null; milest
   return tree({ [WORKFLOW_PATH]: workflowFor(embedded.engineSpec, embedded.milestonePrefix), ...extra }, config);
 }
 
+/** The same tree on the monolith layout: `.claude/rungate.json`, no `.claude/rungate/`. */
+function monolithTree(files: Record<string, string>, config: unknown) {
+  const t = tree(files, config);
+  rmSync(join(t.root, ".claude", "rungate"), { recursive: true, force: true });
+  writeFileSync(join(t.root, ".claude", "rungate.json"), JSON.stringify(config, null, 2));
+  return t;
+}
+
 function violations(t: { root: string; cleanup: () => void }): string[] {
   try {
     return boardKeyDrift(t.root);
@@ -213,15 +221,30 @@ describe("#3842: the conformity suite refuses an adr-accepted.yml whose SPEC: or
     expect(stale[0]).toMatch(/SPEC: "specs\/OLD\.md".*specs\/ELSE\.md/);
   });
 
-  test("a monolith config is never rewritten, so its unset keys embed empty and an empty embed agrees", () => {
-    const t = tree({ [WORKFLOW_PATH]: workflowFor(null, null), [SPEC_PATH]: ACTIVE("Fleetglass") }, { project: "x" });
-    rmSync(join(t.root, ".claude", "rungate"), { recursive: true, force: true });
-    writeFileSync(join(t.root, ".claude", "rungate.json"), JSON.stringify({ project: "x" }));
+  test("a simple monolith is never rewritten, so its unset keys embed empty and an empty embed agrees", () => {
+    const t = monolithTree({ [WORKFLOW_PATH]: workflowFor(null, null), [SPEC_PATH]: ACTIVE("Fleetglass") }, { project: "x" });
     expect(violations(t)).toEqual([]);
   });
 
+  test("a monolith that scaffold splits (it holds roles, hooks or compliance) is rewritten, so an empty embed is stale", () => {
+    const t = monolithTree({ [WORKFLOW_PATH]: workflowFor(null, null), [SPEC_PATH]: ACTIVE("Fleetglass") }, { project: "x", roles: {} });
+    const v = violations(t);
+    expect(v).toHaveLength(2);
+    expect(v[0]).toContain(SPEC_PATH);
+  });
+
+  test("a config that will not parse is UNMEASURED and named, never an agreement", () => {
+    const t = tree({ [WORKFLOW_PATH]: workflowFor(null, null) }, { project: "x" });
+    writeFileSync(join(t.root, ".claude", "rungate", "config.json"), "{ not json");
+    const v = violations(t);
+    expect(v).toHaveLength(1);
+    expect(v[0]).toMatch(/^UNMEASURED: .*could not be read/);
+  });
+
   test("one decider: expectedBoardKeys equals what readBoardInputs reads after a real scaffold, over every reading and config shape", () => {
-    const fixtures: { files: Record<string, string>; config: Record<string, unknown> }[] = [
+    const fixtures: { files: Record<string, string>; config: Record<string, unknown>; monolith?: boolean }[] = [
+      { files: { [SPEC_PATH]: ACTIVE("Fleetglass") }, config: { project: "x", roles: {} }, monolith: true },
+      { files: { [SPEC_PATH]: ACTIVE("Fleetglass") }, config: { project: "x" }, monolith: true },
       { files: {}, config: { project: "x" } },
       { files: { [SPEC_PATH]: ACTIVE("Fleetglass") }, config: { project: "x" } },
       { files: { [SPEC_PATH]: ACTIVE("Fleetglass") }, config: { project: "x", board: { milestonePrefix: "Mine" } } },
@@ -232,8 +255,8 @@ describe("#3842: the conformity suite refuses an adr-accepted.yml whose SPEC: or
       { files: { [SPEC_PATH]: ACTIVE("Fleetglass") }, config: { project: "x", board: { engineSpec: 7 } } },
       { files: { [SPEC_PATH]: ACTIVE("Fleetglass") }, config: { project: "x", board: "nope" } },
     ];
-    for (const { files, config } of fixtures) {
-      const t = tree(files, config);
+    for (const { files, config, monolith } of fixtures) {
+      const t = monolith ? monolithTree(files, config) : tree(files, config);
       try {
         const predicted = expectedBoardKeys(t.root);
         generateOrAuditProjectHarness(t.root, []);
