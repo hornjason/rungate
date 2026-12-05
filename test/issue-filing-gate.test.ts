@@ -8706,7 +8706,8 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
  * - `cachedNetGrowth` not writing the entry: the 30 s, wiring cases red (two walks);
  * - `readFilingCache` ignoring the window: the third-filing case red;
  * - `cachedIssueComments` keyed without the count: the comment-added case red;
- * - the wiring in `filingGate` reading `growthReader` directly: the wiring case red.
+ * - the wiring in `filingGate` reading `growthReader` directly: the growth wiring case red;
+ * - the wiring reading `commentReader` directly: the comments wiring case red.
  */
 describe("#3775: the gate's growth and comment reads are reused between filings", () => {
   const T0 = Date.parse("2026-12-05T12:00:00.000Z");
@@ -8900,5 +8901,42 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
     await gate();
     await gate();
     expect(reads, "an injected reader was reused with no directory named").toBe(2);
+  });
+
+  test("through filingGate: a silent open issue's comments are read once across two filings, and again when its count moves", async () => {
+    const root = slugTree("comments-wired", {});
+    const filesHeading = headingFor(ISSUE_SECTIONS.find(s => s.id === "files")!);
+    const silent = {
+      id: "1500",
+      title: "an open issue that names its files elsewhere",
+      body: `\`probe1500\` in lib/probe-1500.ts drops 1500 of 41 commands.\n\n${filesHeading}\n\nNot named yet — name the files before starting.\n`,
+    };
+    // A filing that NAMES a file, as FG-310's does: only then are comments read.
+    const naming = [
+      "`zqxjReadReuse` in lib/cli-commands.ts drops 17 of 41 commands. Claim 7.",
+      `${EXEMPTION_PREFIX} out-of-pr-diff`,
+      ...requiredSections("everyday-work").map(s =>
+        s.id === "files" ? `${headingFor(s)}\n\n- \`lib/cli-commands.ts\`\n` : `${headingFor(s)}\n\nx\n`,
+      ),
+    ].join("\n\n");
+    const namingCmd = `gh issue create --title "zqxjReadReuse drops a sweep it started" --body ${shellQuoted(naming)}`;
+    let reads = 0;
+    const gate = (count: number, now: string) =>
+      filingGate(namingCmd, {
+        projectRoot: root,
+        now,
+        readExisting: async () => measuredCorpus([silent], [], { "1500": count }, true),
+        readIssueComments: async () => {
+          reads += 1;
+          return [];
+        },
+        readLedger: () => [],
+        cacheDir: dir,
+      });
+    await gate(2, AT);
+    await gate(2, new Date(Date.parse(AT) + 30_000).toISOString());
+    expect(reads, "the second filing read the same comments again").toBe(1);
+    await gate(3, new Date(Date.parse(AT) + 60_000).toISOString());
+    expect(reads, "a new comment on the tracker must be read").toBe(2);
   });
 });
