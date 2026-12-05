@@ -1,4 +1,4 @@
-# generated-sha: 4d2ce7942e02f0ef
+# generated-sha: 4bd554855e53120b
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
@@ -21,7 +21,7 @@ on:
 
 permissions:
   contents: read
-  # The label and the one comment are the whole point.
+  # The label and the one comment, a successor issue, and its queue label.
   issues: write
 
 # One run per issue at a time; the daily sweep has its own group.
@@ -308,10 +308,14 @@ jobs:
   # Criteria cell stayed empty. This starts that run. The job holds
   # actions: write and no board token, and runs no CLI: phase-order.yml's own
   # token step writes the cell, adds no card (a card a maintainer removed
-  # stays removed) and is one idempotent run of default-branch code.
+  # stays removed) and is one idempotent run of default-branch code. It starts only
+  # for an issue whose author has repository access: an author without any can edit
+  # the body, and that must not start a run that holds the board token (the rule
+  # phase-order.yml states for itself). Such an issue gets its cell at the next
+  # milestone event instead.
   start-phase-order:
     needs: criterion-label
-    if: ${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'edited' && needs.criterion-label.outputs.moved == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'edited' && needs.criterion-label.outputs.moved == 'true' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) }}
     runs-on: "ubuntu-24.04"
     permissions:
       actions: write

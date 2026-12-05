@@ -561,6 +561,21 @@ describe("#3764: an issue an edited event placed has its Criteria cell written b
     for (const s of j.steps) expect(s.run ?? "").not.toMatch(/bunx|\$\{\{/);
   });
 
+  // The dispatched phase-order.yml holds the board token, so an edit reaches it transitively:
+  // the dispatch is held to an issue whose author has repository access.
+  test("#3764: the dispatch starts only for an issue whose author has repository access", () => {
+    const cond = dispatchJob().if ?? "";
+    expect(cond).toContain("github.event.issue.author_association");
+    for (const a of ["OWNER", "MEMBER", "COLLABORATOR"]) expect(cond).toContain(a);
+    for (const a of ["NONE", "CONTRIBUTOR", "FIRST_TIME"]) expect(cond).not.toContain(a);
+  });
+
+  test("#3764: the committed criterion-label.yml carries the generator's dispatch condition and comment", () => {
+    const committed = readFileSync(join(ROOT, ".github/workflows/criterion-label.yml"), "utf8");
+    expect(committed).toContain(dispatchJob().if!);
+    expect(committed).toContain("The label and the one comment, a successor issue, and its queue label.");
+  });
+
   test("#3764: no step an edited event can reach reads RUNGATE_PROJECT_TOKEN", () => {
     for (const [name, job] of Object.entries(jobs())) {
       for (const s of job.steps) {

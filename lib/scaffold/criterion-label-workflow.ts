@@ -409,10 +409,14 @@ ${indent(`${projectTokenGuard()}\n${boardProjectRun(cli, "Criteria column", `${c
   # Criteria cell stayed empty. This starts that run. The job holds
   # actions: write and no board token, and runs no CLI: ${PHASE_ORDER_WORKFLOW_FILE}'s own
   # token step writes the cell, adds no card (a card a maintainer removed
-  # stays removed) and is one idempotent run of default-branch code.
+  # stays removed) and is one idempotent run of default-branch code. It starts only
+  # for an issue whose author has repository access: an author without any can edit
+  # the body, and that must not start a run that holds the board token (the rule
+  # ${PHASE_ORDER_WORKFLOW_FILE} states for itself). Such an issue gets its cell at the next
+  # milestone event instead.
   ${CRITERION_LABEL_DISPATCH_JOB}:
     needs: ${CRITERION_LABEL_JOB}
-    if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'edited' && needs.${CRITERION_LABEL_JOB}.outputs.moved == 'true' }}
+    if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'edited' && needs.${CRITERION_LABEL_JOB}.outputs.moved == 'true' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) }}
     runs-on: ${opts.runsOn}
     permissions:
       actions: write
