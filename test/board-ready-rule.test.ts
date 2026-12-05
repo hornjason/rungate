@@ -2231,6 +2231,8 @@ describe("#3759: a consumer's board.holdLabels keep a card out of Ready", () => 
     expect(holdLabelsIn({ board: { holdLabels: [" needs-info ", "x"] } })).toEqual(["needs-info", "x"]);
     expect(() => holdLabelsIn({ board: { holdLabels: "needs-info" } })).toThrow(/board\.holdLabels/);
     expect(() => holdLabelsIn({ board: { holdLabels: [3] } })).toThrow(/board\.holdLabels/);
+    expect(() => holdLabelsIn({ board: "ready-for-human" })).toThrow(/`board`/);
+    expect(() => holdLabelsIn({ board: ["ready-for-human"] })).toThrow(/`board`/);
     expect(() => holdLabelsIn({ board: { holdLabels: ["a", ""] } })).toThrow(/board\.holdLabels/);
   });
 });

@@ -986,7 +986,7 @@ export async function main(argv: string[]): Promise<number> {
   // #3759: `board.holdLabels` keep a card out of Ready on this promotion path
   // too, not only in `scripts/board-ready.ts`. A held card is not moved at all
   // (it stays in its column), and a card already in Ready is never touched here.
-  const holdLabels = readHoldLabels(root);
+  const holdLabels = values.ready ? readHoldLabels(root) : [];
   const readyChanges = writable
     // A card whose blocker count was not read is UNMEASURED, not unblocked:
     // its 0 is a default, so it is neither promoted nor demoted here.

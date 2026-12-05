@@ -412,7 +412,10 @@ export function readHoldLabels(projectRoot: string): string[] {
 
 export function holdLabelsIn(config: unknown): string[] {
   const board = (config as Record<string, unknown> | null | undefined)?.board;
-  if (!board || typeof board !== "object" || Array.isArray(board)) return [];
+  if (board === undefined) return [];
+  if (typeof board !== "object" || Array.isArray(board)) {
+    throw new Error(`the rungate config's \`board\` is ${JSON.stringify(board)}, not an object, so \`board.holdLabels\` cannot be read`);
+  }
   const raw = (board as Record<string, unknown>).holdLabels;
   if (raw === undefined) return [];
   // A corrupt declaration is not an absent one: reading `"ready-for-human"` or
