@@ -359,7 +359,8 @@ export interface PostflightReading {
 }
 
 /**
- * The whole poll window, as ONE exported constant (#445 SC-4).
+ * A FINAL's poll window, as ONE exported constant (#445 SC-4). A candidate has
+ * its own, `POSTFLIGHT_CANDIDATE_BUDGET_MS` below (#3748).
  *
  * #407 shipped the window as two numbers — ten attempts, three seconds apart
  * — so widening it meant reasoning about their product, and the next person
@@ -382,6 +383,11 @@ export const POSTFLIGHT_DELAY_MS = 5_000;
  * published at 04:43:20Z and npm's time field says 04:50:31Z. Twenty minutes
  * clears that and v0.8.1's 16; exhausting it still ends UNMEASURED, so a
  * version that never appears fails loudly.
+ *
+ * Why this is not the "bigger guess" #445 rejected: that objection was to
+ * widening the window for a final, whose lag a receipt waiver already covers
+ * with no wait. A candidate has no such waiver, so the window is its only
+ * mechanism, and the bound is measured twice (rc.1's ~7 min, v0.8.1's ~16).
  */
 export const POSTFLIGHT_CANDIDATE_BUDGET_MS = 1_200_000;
 

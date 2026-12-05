@@ -442,6 +442,14 @@ describe("#407: the postflight tolerates the registry's lag without losing its b
     expect(got.waitedMs).toBe(POSTFLIGHT_BUDGET_MS);
     expect(POSTFLIGHT_CANDIDATE_BUDGET_MS).toBeGreaterThan(POSTFLIGHT_BUDGET_MS);
     expect(POSTFLIGHT_CANDIDATE_BUDGET_MS, "longer than npm's observed ~7 min lag").toBeGreaterThanOrEqual(600_000);
+    expect(POSTFLIGHT_CANDIDATE_BUDGET_MS, "a bound, not an open-ended poll").toBeLessThanOrEqual(3_600_000);
+    expect(POSTFLIGHT_CANDIDATE_DELAY_MS).toBeGreaterThanOrEqual(1000);
+    expect(POSTFLIGHT_CANDIDATE_DELAY_MS).toBeLessThan(POSTFLIGHT_CANDIDATE_BUDGET_MS);
+    // As for finals: the cadence changes how often it looks, not how long.
+    for (const delay of [5000, 15_000, 30_000]) {
+      const spent = (postflightAttempts(POSTFLIGHT_CANDIDATE_BUDGET_MS, delay) - 1) * delay;
+      expect(spent, `a ${delay}ms cadence moved the candidate window`).toBe(POSTFLIGHT_CANDIDATE_BUDGET_MS);
+    }
   });
 
   test("SC-1421: the unconfirmed reading names the elapsed wait and names neither cause", async () => {

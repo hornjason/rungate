@@ -5,7 +5,9 @@
       "paths": [
         "lib/release-preflight.ts",
         "test/release-guard.test.ts",
-        "docs/guides/RELEASING.md"
+        "docs/guides/RELEASING.md",
+        "scripts/release-guard.ts",
+        "specs/HARNESS-STANDARD.md"
       ],
       "issue": 3748
     }

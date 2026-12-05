@@ -2283,7 +2283,8 @@ replace the message outright, which is the 4 above. None of the four is left
 in the tree; all were run and reverted.
 
 > **Superseded by #445.** `POSTFLIGHT_ATTEMPTS` no longer exists; the window
-> is one constant, `POSTFLIGHT_BUDGET_MS`. The sentence this section defends
+> is one constant, `POSTFLIGHT_BUDGET_MS` (a candidate's is
+> `POSTFLIGHT_CANDIDATE_BUDGET_MS`, #3748). The sentence this section defends
 > — *the refusal says how long it waited* — survives, but the refusal itself
 > does not: exhausting the budget now produces UNMEASURED. The reason is the
 > next section, and it is that this section's fix was a bigger number rather

@@ -161,7 +161,7 @@ async function main(): Promise<void> {
   // cleanly and this step still refused, because it read the registry about a
   // second after the publish and the packument was still serving 0.2.1.
   // `--budget-ms` and `--delay-ms` exist so the test suite can drive the
-  // exhaustion branch without two minutes of real sleep; the workflow passes
+  // exhaustion branch without two minutes (a candidate: twenty) of real sleep; the workflow passes
   // neither, which test/release-guard.test.ts asserts.
   const num = (name: string): number | undefined => {
     const raw = arg(name);
