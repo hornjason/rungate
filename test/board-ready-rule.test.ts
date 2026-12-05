@@ -2240,3 +2240,22 @@ describe("#3759: the writer applies the hold filter before every later step", ()
     expect(script).toContain("heldByLabelLines(heldByLabel)");
   });
 });
+
+describe("#3759 review: label case, the expedite lane and the second promotion path", () => {
+  test("label matching is case-insensitive, as GitHub's is", () => {
+    const { held } = withoutHeldLabels([item(20, 1, ["needs-info"])], ["Needs-Info"]);
+    expect(held).toEqual([{ number: 20, labels: ["Needs-Info"] }]);
+  });
+
+  test("a hold-labelled card that also carries the expedite label is not a candidate to honour", () => {
+    const both = item(21, 1, ["work-this-next", "ready-for-human"]);
+    const { kept } = withoutHeldLabels([both, item(22, 1)], ["ready-for-human"]);
+    const reading = workNextReading(kept, 2, "COMPLETE", "work-this-next");
+    expect(reading.honoured.has(21)).toBe(false);
+  });
+
+  test("board-mirror --ready drops held promotions on its own path", () => {
+    const mirror = readFileSync(join(import.meta.dir, "..", "scripts", "board-mirror.ts"), "utf-8");
+    expect(mirror).toContain("c.to !== READY || withoutHeldLabels([c.item], holdLabels).held.length === 0");
+  });
+});

@@ -40,7 +40,7 @@ import { parseArgs } from "util";
 import { createGitHubClient, listIssueCommentRows } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
 import { attachFileComments, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
-import { enginePrefixReading, readExpediteLabel, readQueueLabel } from "../lib/config-readers";
+import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel } from "../lib/config-readers";
 import {
   ghWithoutGhToken,
   inMilestoneFamily,
@@ -57,6 +57,7 @@ import {
   selectReady,
   type ActiveMilestone,
   type ReadyFileClaims,
+  withoutHeldLabels,
   workNextReading,
   type WorkNextReading,
   type ReadyOccupancy,
@@ -982,12 +983,17 @@ export async function main(argv: string[]): Promise<number> {
   const expediteLabel = readExpediteLabel(root);
 
   const { writable, occupied } = readyPopulation(items);
+  // #3759: `board.holdLabels` keep a card out of Ready on this promotion path
+  // too, not only in `scripts/board-ready.ts`. A held card is not moved at all
+  // (it stays in its column), and a card already in Ready is never touched here.
+  const holdLabels = readHoldLabels(root);
   const readyChanges = writable
     // A card whose blocker count was not read is UNMEASURED, not unblocked:
     // its 0 is a default, so it is neither promoted nor demoted here.
     .filter(i => i.blockersRead !== false)
     .map(i => ({ item: i, to: isReady(i) ? READY : BACKLOG }))
-    .filter(c => c.to !== c.item.status);
+    .filter(c => c.to !== c.item.status)
+    .filter(c => c.to !== READY || withoutHeldLabels([c.item], holdLabels).held.length === 0);
   // #2007: an incumbent outside the focus, which `isReady` alone keeps. A card
   // already changing (blocked, so leaving for Backlog) is not added twice.
   const changing = new Set(readyChanges.map(c => c.item.number));

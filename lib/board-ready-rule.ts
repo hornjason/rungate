@@ -1390,7 +1390,9 @@ export function withoutHeldLabels<T extends Rankable>(
   const kept: T[] = [];
   const held: HeldByLabel[] = [];
   for (const c of candidates) {
-    const carried = holdLabels.filter(l => c.labels.includes(l));
+    // GitHub label names are case-insensitive, so the match is too.
+    const have = c.labels.map(l => l.toLowerCase());
+    const carried = holdLabels.filter(l => have.includes(l.toLowerCase()));
     if (carried.length === 0) kept.push(c);
     else held.push({ number: c.number, labels: carried });
   }
