@@ -643,7 +643,7 @@ describe("the run proof recorder (ADR-046)", () => {
     // publishes), and release.yml runs this suite on that commit. So the release that moves the pin names itself
     // here with the start still null, and the first pull request after its merge sets the start and moves the
     // version to RELEASE_REACHED_CI below, in one edit. A pin in neither place fails.
-    // "0.8.57" is the candidates 0.8.57-rc.1 and 0.8.57-rc.2 as well as its final: the pattern above reads the version before the suffix.
+    // "0.8.57" is the candidates 0.8.57-rc.1 and 0.8.57 as well as its final: the pattern above reads the version before the suffix.
     // 0.8.56 never published (v0.8.56 failed release.yml's Preflight, #3768), so no release carried the check and its row is gone.
     const AWAITING_START = new Set<string>(["0.8.57"]);
     const awaiting = AWAITING_START.has(pinned!);
