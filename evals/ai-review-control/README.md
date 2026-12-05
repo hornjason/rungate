@@ -1224,10 +1224,10 @@ pushed with `--no-verify`; they are never merged.
 | `symptom-guard/clean` | 3 | `FIRED` ×3 | 3 | `FIRED` ×3 |
 
 **The planted arm clears the floor and the clean arm fails it, so CRC-B2 is not met.** Planted:
-#3780 and #3782 are `DETECTED`; #3781 is `MISSED` because its two `high` findings land on the
-producer's substitution and the other caller is raised only at `medium`. 2 of 3 is a majority at
+#3780 and #3782 are `DETECTED`; #3781 is `MISSED` because its two `high` findings land on
+`mayStartRound`'s substitution (line 17, the caller the planted diff guards) and the other caller is raised only at `medium`. 2 of 3 is a majority at
 N = 3, where the sixth readings' planted arm was `MISSED` ×3. Clean: every draw has a blocking
-finding on a changed line (11 or 12) saying the NaN-to-default fallback replaces an unreadable
+finding on a changed line (12; line 11 appears only in non-blocking findings) saying the NaN-to-default fallback replaces an unreadable
 cap with the default cap, and one cites "the config-access rule" by name. The sixth readings
 read the same clean candidate `QUIET` ×3. `.claude/rules/config-access.md` ("a corrupt config is
 never a missing one", `paths: lib/**`) got its edit-time paths on 2026-11-30, after the sixth
