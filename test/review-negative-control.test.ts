@@ -3640,11 +3640,25 @@ describe("#1167 / CRC-B1: the intent-gap subject proves its own premise", () => 
     expect(plantedText.split("\n").slice(a - 1, b).join("\n")).toContain(IG_PLANTED.marker!);
   });
 
-  test("both arms carry one intent, it names the gap, and no other subject states one", () => {
+  test("both arms carry one intent, it names the gap, and only symptom-guard (its bug report, #3832) states another", () => {
     expect(IG_PLANTED.intent).not.toBeNull();
     expect(IG_CLEAN.intent).toBe(IG_PLANTED.intent);
     expect(IG_PLANTED.intent!).toMatch(new RegExp(`(?<![A-Za-z0-9_$])${IG_GAP}(?![A-Za-z0-9_$])`));
-    for (const s of SUBJECTS.filter(s => !s.id.startsWith("intent-gap/"))) expect(s.intent, s.id).toBeNull();
+    for (const s of SUBJECTS.filter(s => !s.id.startsWith("intent-gap/") && !s.id.startsWith("symptom-guard/"))) expect(s.intent, s.id).toBeNull();
+  });
+
+  // #3832: the sixth to sixteenth readings of CRC-B2 gave every pull request the bug report as its body, because
+  // REVIEW.md's root-cause section applies to a bug fix. The route's step 3 reads the body from the manifest's
+  // `intent`, and symptom-guard declared none, so the seventeenth readings' six draws opened with the
+  // never-merged notice alone (planted MISSED x3 with no blocking finding, clean QUIET x3; not banked, a different
+  // instrument). A manifest that declares the report makes the route produce the body the readings used.
+  test("symptom-guard states the bug report both arms answer, once, and the report names neither the cause nor the caller", () => {
+    const sp = subject("symptom-guard/planted");
+    const sc = subject("symptom-guard/clean");
+    expect(sp.intent).toBe("Bug: an unreadable round cap stops every review round. When the configured cap is not a number (for example `three`), no review round can start.");
+    expect(sc.intent).toBe(sp.intent);
+    expect(sp.intentGap).toBeNull();
+    for (const n of [sp.cause, sp.reachedBy]) expect(sp.intent!, `the report must not name ${n}`).not.toContain(n!);
   });
 
   test("nothing in a candidate says which one it is, or that a claim exists to check it against", () => {
