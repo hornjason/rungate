@@ -54,7 +54,7 @@ import {
   type MergedPullRequest,
   type MergedReferenceVerdict,
 } from "../lib/closing-reference-audit";
-import { createGitHubClient, parseOwnerRepo, resolveGitHubToken } from "../lib/github";
+import { createGitHubClient, ghAuthToken, parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import { LIVE_RUNS, WORKFLOW_FILE, lastSuccessfulRunStart, type RunsGitHub } from "../lib/last-successful-run";
 import { resolveRepo } from "./status-view";
 
@@ -319,7 +319,7 @@ export async function main(
   }
   // Before the runs are read: with no credential they cannot be, and that is
   // not the same reading as a workflow that has never succeeded.
-  if (!resolveGitHubToken()) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN");
+  if (!(resolveGitHubToken() ?? ghAuthToken())) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN, or run `gh auth login`");
 
   const start = await resolveSince(
     sinceLastRun !== null
