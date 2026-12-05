@@ -35,13 +35,20 @@ import { join } from "node:path";
 import {
   AI_REVIEW_ANSWERED_CONTEXT,
   AI_REVIEW_ANSWERED_DESCRIPTION_MAX,
+  AI_REVIEW_POPULATION_REPLY_FORM,
   AI_REVIEW_THREAD_POPULATION_MARKER,
   AI_REVIEW_THREAD_SEVERITY_MARKER,
   answeredStatus,
   type AnsweredHeadFacts,
   type AnsweredThread,
 } from "../lib/scaffold/ai-review-findings";
-import { AI_REVIEW_THREAD_KEY_MARKER, AI_REVIEW_THREAD_UNKEYED_MARKER } from "../lib/scaffold/ai-review-step";
+import { AI_REVIEW_LEDGER_UNCHANGED_KEY } from "../lib/ai-review-rounds";
+import { headCovered } from "../scripts/ai-review-answered";
+import {
+  AI_REVIEW_LEDGER_UNCHANGED_FIELD,
+  AI_REVIEW_THREAD_KEY_MARKER,
+  AI_REVIEW_THREAD_UNKEYED_MARKER,
+} from "../lib/scaffold/ai-review-step";
 import {
   AI_REVIEW_ANSWERED_COMMAND,
   AI_REVIEW_ANSWERED_JOB,
@@ -517,6 +524,113 @@ describe("ai-review-answered: the script sets the status", () => {
     expect(r.status).toBeNull();
     expect(r.code).toBe(0);
     expect(r.out).toContain("no pull request");
+  });
+});
+
+// #3796: a merge of main that leaves the diff unchanged moves the head, and the
+// #3585 skip step writes no round for it; it records its own run id on the
+// round it repeats. The head is covered when a successful run on it is on a
+// measured round's `unchanged` list, and on no other evidence.
+describe("ai-review-answered: a head skipped for an unchanged diff is covered by the earlier round (#3796)", () => {
+  const SKIPPED_RUN = 9001;
+  const ranSkipped = { workflow_runs: [{ id: SKIPPED_RUN, name: "AI Review", status: "completed", conclusion: "success" }] };
+  const ledgerOf = (round: Record<string, unknown>) => ({
+    id: 1,
+    body:
+      "<!-- rungate:ai-review-ledger:v1 -->\n```json\n" +
+      JSON.stringify({ rounds: [{ round: 1, sha: OLD, findings: [], verdict: "pass", ...round }] }) +
+      "\n```",
+    user: { login: "github-actions[bot]", type: "Bot" },
+  });
+
+  test("the skipped run's id on a measured round is success, not 'no measured round'", () => {
+    const r = runScript({
+      threads: graphqlThreads([]),
+      runs: ranSkipped,
+      comments: [[ledgerOf({ unchanged: [String(SKIPPED_RUN)] })]],
+      trigger: "review",
+    });
+    expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+  });
+
+  test("control: the same run with the id on no round (the diff changed, or the record never landed) is still error", () => {
+    const r = runScript({
+      threads: graphqlThreads([]),
+      runs: ranSkipped,
+      comments: [[ledgerOf({ unchanged: ["1234"] })]],
+      trigger: "review",
+    });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("no review ran");
+  });
+
+  test("control: a round with no `unchanged` list covers only its own head", () => {
+    const r = runScript({ threads: graphqlThreads([]), runs: ranSkipped, comments: [[ledgerOf({})]], trigger: "review" });
+    expect(r.status).toMatchObject({ state: "error" });
+  });
+
+  test("an unmeasured round carrying the id covers nothing", () => {
+    const r = runScript({
+      threads: graphqlThreads([]),
+      runs: ranSkipped,
+      comments: [[ledgerOf({ findings: null, unchanged: [String(SKIPPED_RUN)] })]],
+      trigger: "review",
+    });
+    expect(r.status).toMatchObject({ state: "error" });
+  });
+
+  test("a covered head still holds an unanswered finding", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Open")]),
+      runs: ranSkipped,
+      comments: [[ledgerOf({ unchanged: [String(SKIPPED_RUN)] })]],
+      trigger: "review",
+    });
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("headCovered: own sha, or a successful run id on a measured round; nothing else", () => {
+    const own = { sha: HEAD, measured: true };
+    const carried = { sha: OLD, measured: true, unchangedRuns: ["7"] };
+    expect(headCovered([own], HEAD, [])).toBe(true);
+    expect(headCovered([carried], HEAD, ["7"])).toBe(true);
+    expect(headCovered([carried], HEAD, ["8"])).toBe(false);
+    expect(headCovered([carried], HEAD, [])).toBe(false);
+    expect(headCovered([{ ...carried, measured: false }], HEAD, ["7"])).toBe(false);
+  });
+
+  test("the ledger key the reader uses is the field the skip step writes", () => {
+    expect(AI_REVIEW_LEDGER_UNCHANGED_KEY).toBe(AI_REVIEW_LEDGER_UNCHANGED_FIELD);
+  });
+});
+
+describe("ai-review-answered: a refused class-finding reply names the form it wants (#3796)", () => {
+  test("a class thread with no population reply: the description carries the form", () => {
+    const d = answeredStatus({
+      trigger: "review",
+      threads: [finding("Same bug in every handler", { classOf: 4, replies: [person("fixed the one line")] })],
+      head: COVERED,
+      headSha: HEAD,
+    });
+    expect(d.write && d.state).toBe("failure");
+    expect(d.write && d.description).toContain(AI_REVIEW_POPULATION_REPLY_FORM);
+    expect(d.write && d.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+  });
+
+  test("with plain unanswered threads too, the count and first thread are the class thread's", () => {
+    const d = answeredStatus({
+      trigger: "review",
+      threads: [finding("Plain one"), finding("Plain two"), finding("Class bug", { classOf: 4, replies: [person("fixed")] })],
+      head: COVERED,
+      headSha: HEAD,
+    });
+    expect(d.write && d.description).toContain("1 class thread(s) need a reply");
+    expect(d.write && d.description).toContain("First: Class bug");
+  });
+
+  test("control: a plain unanswered thread does not claim a population form", () => {
+    const d = answeredStatus({ trigger: "review", threads: [finding("Open")], head: COVERED, headSha: HEAD });
+    expect(d.write && d.description).not.toContain("population");
   });
 });
 
