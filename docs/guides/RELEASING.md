@@ -155,7 +155,9 @@ npm view rungate version
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
   bun bin/rungate.ts scaffold . --fix   # moves every `bunx rungate@` pin
-  git status --short )                  # only package.json, SUCCESS.md, .github/workflows/*;
+  git status --short )                  # only package.json, SUCCESS.md, .github/workflows/*
+                                        # (each workflow's line 1 `# generated-sha:` stamp moves
+                                        # with its pins: the soak guard accepts exactly that stamp);
                                         # `git checkout --` anything else (CODE-MAP.md churns)
 
 # 4. Census
