@@ -18,11 +18,12 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { specCriteriaIn } from "../lib/board-mirror";
 import { closingCriteria } from "../lib/closing-reference-audit";
+import { unreadablePlanHeader } from "../lib/issue-decomposition";
 import { PRE_PR_EVIDENCE_PREFIX } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "audit-closing-references.ts");
@@ -923,10 +924,52 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(r.err).toContain(ADR);
   });
 
-  test("a table whose header the parser does not read as a plan is not refused", () => {
-    const root = checkout({ "ADR-901-a-fixture.md": adr("proposed").replace(TABLE, "| Criterion | Outcome | Notes |\n|---|---|---|\n| x | y | z |\n") });
-    const r = run(SCRIPT, payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
-    expect(r.code, r.err).toBe(0);
+  // #3813: this case used to expect `0` ("a table `--decompose` would not read
+  // is not a plan it could fail to place"). That reading let hornjason/fleetglass
+  // #2 and #4 merge an ADR whose plan was never placed; a plan-shaped table the
+  // parser does not read is now refused at pull-request time, by name.
+  const UNREADABLE = [
+    ["Criterion | Outcome | Notes", "| Criterion | Outcome | Notes |\n|---|---|---|\n| x | y | z |\n"],
+    ["Criterion | Slice | Files (fleetglass#2)", "| Criterion | Slice | Files |\n|---|---|---|\n| SC-2737 | a slice | lib/x.ts |\n"],
+  ] as const;
+  const NEEDED = "| Criterion | Outcome | Files | Milestone | Blocked by |";
+
+  test("#3813: a Decomposition table in a header the parser does not read is refused, proposed or accepted, and names the header it needs", () => {
+    for (const [label, bad] of UNREADABLE) {
+      for (const status of ["proposed", "accepted"]) {
+        const root = checkout({ "ADR-901-a-fixture.md": adr(status).replace(TABLE, bad) });
+        const real = run(SCRIPT, payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
+        expect(real.code, `${label} ${status}: ${real.err}${real.out}`).toBe(REFUSE_EXIT);
+        expect(real.err).toContain(ADR);
+        expect(real.err).toContain(NEEDED);
+        const mutant = run(buildMutant(), payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
+        expect(mutant.code, `${label} ${status}: the mutant should not refuse`).toBe(0);
+        expect(mutant.err, "the mutant reached the refusal and printed it").toContain("no table the parser reads");
+      }
+    }
+  });
+
+  test("#3813: the same ADR in the parser's shape, a Decomposition section of prose, another status, or an unchanged file are not refused", () => {
+    const bad = UNREADABLE[1][1];
+    const cases: Array<[string, string, string]> = [
+      ["parser's shape, accepted", adr("accepted"), ADR],
+      ["prose section, accepted", adr("accepted", false), ADR],
+      ["prose section, proposed", adr("proposed", false), ADR],
+      ["unreadable table, superseded", adr("superseded").replace(TABLE, bad), ADR],
+      ["unreadable table, file not changed", adr("accepted").replace(TABLE, bad), "lib/x.ts"],
+    ];
+    for (const [label, text, path] of cases) {
+      const root = checkout({ "ADR-901-a-fixture.md": text });
+      const r = run(SCRIPT, payload([{ path, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
+      expect(r.code, `${label}: ${r.err}`).toBe(0);
+    }
+  });
+
+  test("#3813: the real docs/adr/ tree holds no ADR this check would refuse", () => {
+    const dir = join(import.meta.dir, "..", "docs", "adr");
+    for (const name of readdirSync(dir).filter(n => /^ADR-.*\.md$/.test(n))) {
+      expect(unreadablePlanHeader(readFileSync(join(dir, name), "utf-8")), name).toBeNull();
+    }
   });
 
   test("it is refused with the switch off too, and when the status is quoted or capitalised", () => {
