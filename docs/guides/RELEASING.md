@@ -152,12 +152,23 @@ npm view rungate version
 #    the candidate's version gets the final's, so `git grep -l 'X.Y.Z-rc.N'`
 #    must list nothing before you commit, and `git checkout --` below must not
 #    undo one of them.
+#    The pin in .github/workflows/closing-references.yml moves with the others,
+#    and a census case in test/pre-pr-evidence-reading.test.ts reads it: the
+#    `X.Y.Z` it names must be in that case's `AWAITING_START` (a release still
+#    waiting for its window start) or in `RELEASE_REACHED_CI`. When this step
+#    moves the pin to an `X.Y.Z` in neither, add `X.Y.Z` to `AWAITING_START`,
+#    here, before step 4: release.yml runs the suite on the tagged commit, so
+#    a pin in neither list is a red at step 4 (0.8.57-rc.1) and no tag. A final
+#    of the same `X.Y.Z` needs neither edit (`0.8.57-rc.1` to `0.8.57`): the
+#    case reads the version before the suffix.
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
   bun bin/rungate.ts scaffold . --fix   # moves every `bunx rungate@` pin
-  git status --short )                  # only package.json, SUCCESS.md, .github/workflows/*
-                                        # (each workflow's line 1 `# generated-sha:` stamp moves
-                                        # with its pins: the soak guard accepts exactly that stamp);
+  git status --short )                  # only package.json, SUCCESS.md, .github/workflows/*,
+                                        # and test/pre-pr-evidence-reading.test.ts once you add
+                                        # `X.Y.Z` to AWAITING_START (each workflow's line 1
+                                        # `# generated-sha:` stamp moves with its pins: the soak
+                                        # guard accepts exactly that stamp);
                                         # `git checkout --` anything else (CODE-MAP.md churns)
 
 # 4. Census
@@ -198,7 +209,8 @@ npm view rungate version
     sleep 10
   done
   [ -n "$RUN" ] || { echo "UNMEASURED: no rehearsal run for $HEAD_SHA: no tag"; exit 1; }
-  gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: the reader judges it
+  gh run watch "$RUN" --exit-status --interval 60 >/dev/null || true   # red is expected: the reader judges it
+#    (--interval 60: a bare `gh run watch` polls every 3 s, 1,094 REST requests in one 17.5-minute rehearsal)
   bun scripts/release-rehearsal-read.ts --run "$RUN" --sha "$HEAD_SHA" )   # exits non-zero unless it ACCEPTED
 #    Record the run URL it prints on the release issue: it is the step 4b reading.
 #    scripts/release-rehearsal-read.ts owns the acceptance (#3542; its tests:
@@ -254,7 +266,10 @@ npm view rungate version
 gh pr create -R hornjason/rungate --label ai-review-override \
   --title "chore(release): X.Y.Z — <what it ships>" --body-file <file>
 #    The body says `Fixes #<step-0 issue>`. For each SC-N the issue cites, it
-#    also says "does not complete SC-N", one phrase per id.
+#    also says "does not complete SC-N", one phrase per id. A release PR must
+#    name the closing keyword itself: closing-references exempts only a session
+#    record and a dependency bump (`owesNoClosingReference`,
+#    lib/closing-reference-audit.ts), so a release PR without one is refused.
 
 # 9. Merge BY HAND once `test` passes. Never --auto on this label.
 #    `--by-hand`, because the label refuses the arming mode (WAIVED_REVIEW,
@@ -271,6 +286,17 @@ MODE=--merge   # candidate; set MODE=--squash for a final
 # 10. Rebase every open PR onto main. See "Moving the pins" below. A
 #     generator PR that was waiting on this release: rebase it, run
 #     `scaffold . --fix` so its pin moves to X.Y.Z, and push.
+
+# 11. First PR after the release merges: the window start. When step 3 added
+#     `X.Y.Z` to `AWAITING_START` in test/pre-pr-evidence-reading.test.ts, the
+#     first pull request after the release's merge sets `RUN_PROOF_WINDOW_START`
+#     in lib/pre-pr-evidence-reading.ts to the release PR's merge time
+#     (`gh pr view <N> --json mergedAt`), and moves `X.Y.Z` from `AWAITING_START`
+#     to `RELEASE_REACHED_CI` with that same time, in one edit: the case fails
+#     when either moves alone. The final of the same `X.Y.Z` is cut from
+#     the candidate's tag, so its tree still holds step 3's edit and nothing
+#     more: do this once, after the candidate's merge, and not again after
+#     the final's.
 ```
 
 Steps 5 and 9 run in that order: the package publishes before the PR merges.

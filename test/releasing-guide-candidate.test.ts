@@ -127,7 +127,7 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
 describe("RELEASING.md: a release moving the closing-references pin edits the window-start lists (#3810)", () => {
   const READING_TEST = "test/pre-pr-evidence-reading.test.ts";
   const step3 = GUIDE.slice(GUIDE.indexOf("# 3. In the worktree"), GUIDE.indexOf("# 4. Census"));
-  const step10 = GUIDE.slice(GUIDE.indexOf("# 10. Rebase"), GUIDE.indexOf("\n```", GUIDE.indexOf("# 10. Rebase")));
+  const step11 = GUIDE.slice(GUIDE.indexOf("# 11. First PR"), GUIDE.indexOf("\n```", GUIDE.indexOf("# 11. First PR")));
 
   test("the names the guide cites exist where it says they do", () => {
     const owner = readFileSync(join(ROOT, READING_TEST), "utf-8");
@@ -141,19 +141,20 @@ describe("RELEASING.md: a release moving the closing-references pin edits the wi
     expect(step3).toContain(READING_TEST);
     expect(step3).toContain("closing-references.yml");
     // The expected-status line must name the file, not only the prose above it.
-    expect(step3).toMatch(/only package\.json, SUCCESS\.md, \.github\/workflows\/\*,[^\n]*test\/pre-pr-evidence-reading\.test\.ts/);
+    expect(step3).toMatch(/only package\.json, SUCCESS\.md, \.github\/workflows\/\*,[\s#]*and test\/pre-pr-evidence-reading\.test\.ts/);
   });
 
   test("step 3 says a final of the same X.Y.Z needs no edit, because the test reads the version before the suffix", () => {
-    expect(step3).toContain("A final of the same `X.Y.Z` needs neither edit");
-    expect(step3).toContain("before the suffix");
+    const flat = step3.replace(/\s*\n#\s*/g, " "); // the guide wraps its comment lines
+    expect(flat).toContain("A final of the same `X.Y.Z` needs neither edit");
+    expect(flat).toContain("before the suffix");
   });
 
   test("a step after the release merges sets RUN_PROOF_WINDOW_START and moves the version to RELEASE_REACHED_CI, in one edit", () => {
-    expect(step10).toContain("RUN_PROOF_WINDOW_START");
-    expect(step10).toContain("RELEASE_REACHED_CI");
-    expect(step10).toContain("AWAITING_START");
-    expect(step10).toContain("one edit");
+    expect(step11).toContain("RUN_PROOF_WINDOW_START");
+    expect(step11).toContain("RELEASE_REACHED_CI");
+    expect(step11).toContain("AWAITING_START");
+    expect(step11).toContain("one edit");
   });
 
   test("step 4b's watch polls at 60 s, not gh's 3 s default (13,935 REST requests in one day, 2026-12-05)", () => {
