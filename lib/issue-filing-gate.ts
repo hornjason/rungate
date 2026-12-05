@@ -97,6 +97,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
+import { hookRegistration, readRegistrationScopes } from "./hook-scopes";
 import { dirname, join, resolve } from "path";
 
 import { githubSlugFromRemoteUrl, resolveRepoSlug } from "./branch-cleanup";
@@ -1430,9 +1431,10 @@ export const INTENT_KEY_SUFFIX = "#intent";
  * (its 600 000 ms default timeout). Thirty minutes covers that plus sibling-hook
  * latency; with no settle by then the call is taken never to have run.
  *
- * **It fails closed in these ways.** Nothing lapses until a settle row WRITTEN
- * BY THE PostToolUse HOOK (a settle, or the heartbeat `recordHeartbeat` writes on
- * any Bash call), of any run in this ledger, sits inside the window:
+ * **It fails closed in these ways.** Nothing lapses until the ledger holds proof the
+ * settle hook is installed: a settle row WRITTEN BY THE PostToolUse HOOK (a settle, or the heartbeat `recordHeartbeat` writes on
+ * any Bash call), or a `Registration` row `recordRegistrationProof` writes when
+ * the hook is in a settings scope, of any run in this ledger, sits inside the window:
  * the release hook's failure settles prove nothing about the success path, so a
  * consumer with only VerifyPhaseLock, or with VerifyPhaseLock and
  * FilingIntentRelease, keeps the 24 h behaviour. An intent naming no `tool_use_id` can only age out with the
@@ -1568,7 +1570,7 @@ function liveIntents(
   for (const row of rows) {
     if (row.settles == null) continue;
     const written = Date.parse(row.at);
-    if (row.settledOn === "PostToolUse" && Number.isFinite(written) && now - written <= window) {
+    if ((row.settledOn === "PostToolUse" || row.settledOn === "Registration") && Number.isFinite(written) && now - written <= window) {
       proven = true;
     }
     if (typeof row.toolUseId === "string") settled.add(row.toolUseId);
@@ -2047,6 +2049,73 @@ export function recordHeartbeat(
     settledOn: "PostToolUse",
   } as FilingLedgerRow);
   return wrote ? "WRITTEN" : "UNMEASURED";
+}
+
+/**
+ * Write the proof `liveIntents` needs from the hook's REGISTRATION, not from a
+ * Post event, on the PreToolUse path (#3821, edge (a)).
+ *
+ * A ledger whose first Bash call is a `gh issue create` a sibling denies has no
+ * PostToolUse-written row: the settle hook and its heartbeat run only after a
+ * call that ran. When `FilingIntentSettle` is registered in a settings scope
+ * (`hookRegistered`), the hook WILL fire after any call that runs, so its
+ * absence for this intent says the call never ran, and that is the evidence the
+ * lapse needs. Not registered, or not measurable, writes nothing: a create that
+ * ran in a consumer without the hook keeps the 24 h hold. At most one row an
+ * hour, like `recordHeartbeat`, so it stays inside the window under a lapsed
+ * intent.
+ */
+export function recordRegistrationProof(
+  io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
+  hookRegistered: () => boolean,
+  now: number = Date.now(),
+): "WRITTEN" | "FRESH" | "NOT_REGISTERED" | "UNMEASURED" {
+  let registered = false;
+  try {
+    registered = hookRegistered();
+  } catch {
+    return "UNMEASURED";
+  }
+  if (!registered) return "NOT_REGISTERED";
+  const rows = io.readLedger();
+  if (rows === null) return "UNMEASURED";
+  for (const row of rows) {
+    if (row.settles == null || row.settledOn !== "Registration") continue;
+    const at = Date.parse(row.at);
+    if (Number.isFinite(at) && now - at <= HEARTBEAT_EVERY_MS) return "FRESH";
+  }
+  const at = new Date(now).toISOString();
+  const key = `registration/${at}${SETTLE_KEY_SUFFIX}`;
+  const wrote = io.append({
+    at,
+    run: null,
+    key,
+    id: "registration",
+    title: "FilingIntentSettle registered",
+    symptomHash: "registration",
+    category: "correctness",
+    severity: null,
+    disposition: "DROP",
+    refusal: null,
+    emitted: false,
+    withheldBy: COMMAND_BLOCKED,
+    jury: null,
+    duplicateOf: [],
+    overridden: false,
+    refiledAfter: null,
+    exemption: null,
+    intent: false,
+    settles: key,
+    settledOn: "Registration",
+  } as FilingLedgerRow);
+  return wrote ? "WRITTEN" : "UNMEASURED";
+}
+
+/** Is `FilingIntentSettle` registered in any settings scope of this project or machine? Throws on an unreadable scope that leaves it unproven. */
+export function filingIntentSettleRegistered(projectRoot: string, home: string = homedir()): boolean {
+  const readFile = (path: string): string | null => (existsSync(path) ? readFileSync(path, "utf-8") : null);
+  const scopes = readRegistrationScopes(projectRoot, home, readFile, []);
+  return hookRegistration("FilingIntentSettle", scopes).verdict === "registered";
 }
 
 /**
@@ -2898,8 +2967,8 @@ export interface FilingLedgerRow {
    * a `toolUseId` that never gets one lapses after `ORPHAN_AFTER_MS`.
    */
   settles?: string | null;
-  /** Which Post event wrote a settle row. Only `PostToolUse` proves the success-path hook is installed. */
-  settledOn?: "PostToolUse" | "PostToolUseFailure" | null;
+  /** Which Post event wrote a settle row. `PostToolUse` proves the success-path hook is installed by its running; `Registration` by its settings entry (`recordRegistrationProof`). */
+  settledOn?: "PostToolUse" | "PostToolUseFailure" | "Registration" | null;
   /**
    * The `tool_use_id` of the Bash call this intent reserved for (#3809).
    *

@@ -22,6 +22,7 @@ import {
   reserveAllowance,
   settleCommandIntents,
   recordHeartbeat,
+  recordRegistrationProof,
   HEARTBEAT_EVERY_MS,
   type FilingLedgerRow,
 } from "../lib/issue-filing-gate";
@@ -313,6 +314,22 @@ describe("#3821 an intent no Post event settled lapses after a Bash call's longe
     expect(recordHeartbeat(io(denied), NOW + 10 * 60_000)).toBe("WRITTEN");
     expect(budgetAt(denied, LATER), "the heartbeat proves the hook; the denied intent lapses").toBe(0);
     expect(budgetAt(denied, SOON), "inside the bound it still counts").toBe(1);
+  });
+
+  test("a registered settle hook is the proof in a fresh ledger: a denied first create lapses; unregistered, or unmeasured, it holds", () => {
+    const denied = reserved("toolu_rg", "s.40/" + AT + "/0");
+    expect(budgetAt(denied, LATER), "no proof yet: fails closed").toBe(1);
+    const unreg = reserved("toolu_rg2", "s.41/" + AT + "/0");
+    expect(recordRegistrationProof(io(unreg), () => false, NOW + 1000)).toBe("NOT_REGISTERED");
+    expect(recordRegistrationProof(io(unreg), () => { throw new Error("unreadable scope"); }, NOW + 1000)).toBe("UNMEASURED");
+    expect(budgetAt(unreg, LATER), "hook not registered: the create may have run, the 24 h hold stays").toBe(1);
+    expect(recordRegistrationProof(io(denied), () => true, NOW + 1000)).toBe("WRITTEN");
+    expect(budgetAt(denied, LATER), "hook registered: the denied intent lapses after the bound").toBe(0);
+    expect(budgetAt(denied, SOON), "inside the bound it still counts").toBe(1);
+    const n = denied.length;
+    expect(recordRegistrationProof(io(denied), () => true, NOW + 2000)).toBe("FRESH");
+    expect(denied.length).toBe(n);
+    expect(recordRegistrationProof({ readLedger: () => null, append: () => true }, () => true)).toBe("UNMEASURED");
   });
 
   test("a heartbeat is written at most once an hour, and a stale proof is refreshed", () => {
