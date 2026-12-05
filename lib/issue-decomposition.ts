@@ -1144,7 +1144,15 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
   // refuses nothing, so an old unreadable status cannot hold up a plan
   // another ADR accepts in the same push.
   if (why !== null) return before === after ? { kind: "none", rows: [] } : { kind: "unmeasured", rows: [], why };
-  if (newlyAccepted(before, after)) return { kind: "accepted", rows: parseDecompositionPlan(after).rows };
+  if (newlyAccepted(before, after)) {
+    // #3813: a plan-shaped table the parser does not read would be placed as
+    // "accepted" with fewer rows, or none, and the run would end green. Say so.
+    const unreadable = unreadablePlanHeader(after);
+    if (unreadable !== null) {
+      return { kind: "unmeasured", rows: [], why: `has a plan-shaped table the parser does not read (header \`${unreadable}\`)` };
+    }
+    return { kind: "accepted", rows: parseDecompositionPlan(after).rows };
+  }
   // #2992: `after` has no unreadable status here (refused above) unless it is
   // no ADR at all, which places nothing. An unreadable `before` with an
   // accepted `after` was an acceptance, returned above.
@@ -1364,17 +1372,12 @@ export function unreadablePlanHeader(text: string): string | null {
       .trim()
       .toLowerCase();
   const isSeparator = (l: string | undefined) => l !== undefined && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(l);
-  let fence: string | null = null; // the opening marker of the fenced block we are inside
+  // The shared fence reader (#2130): a quoted table is never read.
+  const { roles } = readFences(lines);
   let section: number | null = null; // the level of the Decomposition heading we are inside
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (mark !== undefined) {
-      if (fence === null) fence = mark;
-      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
+    if (roles[i] !== "prose") continue;
     const heading = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
     if (heading) {
       const level = heading[1]!.length;

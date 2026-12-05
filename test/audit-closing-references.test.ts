@@ -23,7 +23,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { specCriteriaIn } from "../lib/board-mirror";
 import { closingCriteria } from "../lib/closing-reference-audit";
-import { unreadablePlanHeader } from "../lib/issue-decomposition";
+import { adrPlacement, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { PRE_PR_EVIDENCE_PREFIX } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "audit-closing-references.ts");
@@ -963,6 +963,15 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
       const r = run(SCRIPT, payload([{ path, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
       expect(r.code, `${label}: ${r.err}`).toBe(0);
     }
+  });
+
+  test("#3813: adrPlacement reports a newly accepted ADR with an unreadable plan table as unmeasured, not placed", () => {
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
+    const adr = (status: string) => `---\nstatus: ${status}\n---\n# ADR\n\n## Decomposition\n\n${bad}`;
+    const got = adrPlacement(adr("proposed"), adr("accepted"));
+    expect(got.kind).toBe("unmeasured");
+    expect(got.why).toContain("| Criterion | Slice | Files |");
+    expect(got.rows).toEqual([]);
   });
 
   test("#3813: unreadablePlanHeader reads every table, not fenced text, and only plan-shaped ones", () => {
