@@ -8829,6 +8829,18 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
     expect(reads, "past the window the comments are read afresh").toBe(5);
   });
 
+  test("a comment list that disagrees with the count it is keyed by is never kept", async () => {
+    const root = slugTree("comment-lag", {});
+    let reads = 0;
+    const lagging = async () => {
+      reads += 1;
+      return [comment(1)] as never; // the tracker says 3, the list endpoint still shows 1
+    };
+    await cachedIssueComments(root, null, 1500, 3, T0, lagging, dir);
+    await cachedIssueComments(root, null, 1500, 3, T0 + 1_000, lagging, dir);
+    expect(reads, "a short list was served as complete").toBe(2);
+  });
+
   test("a failed comment read throws and keeps nothing", async () => {
     const root = slugTree("comment-fail", {});
     let reads = 0;
@@ -8927,7 +8939,7 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
         readExisting: async () => measuredCorpus([silent], [], { "1500": count }, true),
         readIssueComments: async () => {
           reads += 1;
-          return [];
+          return Array.from({ length: count }, (_, i) => comment(i + 1)) as never;
         },
         readLedger: () => [],
         cacheDir: dir,

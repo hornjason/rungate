@@ -3609,8 +3609,11 @@ export async function openIssueComments(
  * **The key is the count the corpus read supplies on THIS filing**, fresh
  * every time, so a comment added since the kept read changes the count and
  * the kept entry is not used: a new `rungate:files` marker can never be
- * missed. The window bounds only the one case a count cannot see, a comment
- * edited in place. An absent count (`null`) means "maybe", as everywhere in
+ * missed. The window bounds only the cases a count cannot see: a comment
+ * edited in place, or one deleted as another is added. Those can hide a
+ * marker for at most the window, and what the marker feeds is the advisory
+ * overlap note (`overlapNote`), never a duplicate refusal, which is read from
+ * the corpus and stays fresh. An absent count (`null`) means "maybe", as everywhere in
  * this gate, and is read through uncached. A failed read throws and keeps
  * nothing, so the caller's "this issue went unread" note still fires.
  */
@@ -3632,10 +3635,19 @@ export async function cachedIssueComments(
   if (count === null || slug === null) return read(projectRoot, repo, issue);
   const key = `comments:${slug}#${issue}`;
   const kept = readFilingCache(dir, key, nowMs) as { count?: unknown; comments?: unknown } | undefined;
-  if (kept !== undefined && kept !== null && kept.count === count && Array.isArray(kept.comments)) {
+  if (
+    kept !== undefined &&
+    kept !== null &&
+    kept.count === count &&
+    Array.isArray(kept.comments) &&
+    kept.comments.length === count
+  ) {
     return kept.comments as FileComment[];
   }
   const fresh = await read(projectRoot, repo, issue);
+  // The hit above also requires the kept list to hold `count` comments: a
+  // lagging or page-capped list stored under the corpus's count is never
+  // served as complete. The one decider of that is the hit, not this write.
   writeFilingCache(dir, key, nowMs, { count, comments: fresh });
   return fresh;
 }
