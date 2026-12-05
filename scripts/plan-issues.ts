@@ -557,8 +557,27 @@ async function acceptedSinceLastRun(root: string, repo: string, workflowFile: st
   return acceptedSince(root, start.sha);
 }
 
-/** A heading naming a Decomposition section (#3814): an ADR with one has a plan, so no readable table in it is a refusal. */
-const DECOMPOSITION_SECTION = /^ {0,3}#{1,6}\s+Decomposition\b/m;
+/**
+ * #3814: does a `## Decomposition` section hold a Markdown table (a `|` line
+ * over a `|---|` separator)? Called only when `hasDecompositionTable` found no
+ * Criterion | Outcome header, so a yes is a plan written in a shape the reader
+ * refuses (fleetglass: `| Criterion | Slice | Files |`). A section of prose, as
+ * `docs/adr/TEMPLATE.md` leaves it for a decision-only ADR (ADR-019, ADR-038,
+ * ADR-041, ADR-042), is "nothing to place" and still passes. Fenced code is
+ * blanked first, so an ADR quoting a table in a fence is not read as one.
+ */
+export function hasUnreadablePlanTable(text: string): boolean {
+  const lines = text.replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ {0,3}\1[ \t]*$/gm, m => m.replace(/[^\n]/g, "")).split("\n");
+  const start = lines.findIndex(l => /^ {0,3}#{1,6}\s+Decomposition\b/.test(l));
+  if (start < 0) return false;
+  const level = /^ {0,3}(#+)/.exec(lines[start])![1].length;
+  for (let i = start + 1; i < lines.length; i++) {
+    const heading = /^ {0,3}(#+)\s/.exec(lines[i]);
+    if (heading && heading[1].length <= level) return false;
+    if (/^\s*\|.*\|\s*$/.test(lines[i]) && /^\s*\|[\s:|-]*-[\s:|-]*\|?\s*$/.test(lines[i + 1] ?? "")) return true;
+  }
+  return false;
+}
 
 function acceptedSince(root: string, since: string): number {
   const git = (...args: string[]) => spawnSync("git", ["-C", root, ...args], { encoding: "utf-8" });
@@ -592,12 +611,12 @@ function acceptedSince(root: string, since: string): number {
     }
     if (placement.kind === "none") continue;
     if (hasDecompositionTable(after)) console.log(path);
-    else if (DECOMPOSITION_SECTION.test(after)) {
+    else if (hasUnreadablePlanTable(after)) {
       // #3814: the ADR says it has a plan and the reader found none. Saying
       // "nothing to place" on a green run is how fleetglass's merge placed
       // nothing and read as success (run 47542804573).
       unmeasured.push(
-        `plan-issues: UNMEASURED — ${path} was accepted and has a Decomposition section, but no table with a Criterion | Outcome header, so its plan could not be read. Nothing is placed from it.`,
+        `plan-issues: UNMEASURED — ${path} was accepted and has a Decomposition section whose table has no Criterion | Outcome header, so its plan could not be read. Nothing is placed from it.`,
       );
     } else console.error(`plan-issues: ${path} was accepted, and carries no Decomposition table — nothing to place.`);
   }

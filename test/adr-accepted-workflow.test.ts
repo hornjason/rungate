@@ -26,7 +26,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { adrPlacement, adrStatus, closedIssueCounts, newlyAccepted, SUCCESSOR_ISSUE_MARKER, trustedAuthored } from "../lib/issue-decomposition";
 import { TRUSTED_ASSOCIATIONS, WORKFLOW_BOT_LOGIN } from "../lib/github";
-import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
+import { REFUSAL_EXIT, hasUnreadablePlanTable, main as planIssuesMain } from "../scripts/plan-issues";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { actionRef } from "../lib/workflow-actions";
 import {
@@ -64,14 +64,17 @@ const adr = (status: string, table = true) =>
     "",
   ].join("\n");
 
+/** A decision-only ADR's section, as docs/adr/TEMPLATE.md leaves it (ADR-019, -038, -041, -042): prose, no table (#3814). */
+const PROSE_PLAN = ["", "## Decomposition", "", "None: this ADR decides and files nothing. On merge adr-accepted.yml places nothing.", ""].join("\n");
+
 /** A `## Decomposition` section whose table has no Criterion | Outcome header, so the reader finds none (#3814). */
 const UNREADABLE_PLAN = [
   "",
   "## Decomposition",
   "",
-  "| Issue | What |",
-  "|---|---|",
-  "| split the repo | lib/a.ts |",
+  "| Criterion | Slice | Files |",
+  "|---|---|---|",
+  "| SC-1 | split the repo | lib/a.ts |",
   "",
 ].join("\n");
 
@@ -298,6 +301,35 @@ describe("SC-2738: plan-issues --accepted-since lists what a push accepted", () 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("SC-2738 (#3814) CONTROL: an accepted ADR whose Decomposition section is prose (the template's decision-only shape) still passes", async () => {
+    const { dir, git } = repo();
+    try {
+      writeFileSync(join(dir, "docs/adr/ADR-103-prose.md"), adr("proposed", false) + PROSE_PLAN);
+      git("add", "-A");
+      git("commit", "-q", "-m", "before");
+      const before = git("rev-parse", "HEAD");
+      writeFileSync(join(dir, "docs/adr/ADR-103-prose.md"), adr("accepted", false) + PROSE_PLAN);
+      git("add", "-A");
+      git("commit", "-q", "-m", "accept");
+      const r = await since(dir, before);
+      expect(r.code).toBe(0);
+      expect(r.out).toBe("");
+      expect(r.err).toContain("nothing to place");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("SC-2738 (#3814): hasUnreadablePlanTable reads the section's table, not the heading, and not a fenced one", () => {
+    expect(hasUnreadablePlanTable(adr("accepted", false) + UNREADABLE_PLAN)).toBe(true);
+    expect(hasUnreadablePlanTable(adr("accepted", false) + PROSE_PLAN)).toBe(false);
+    expect(hasUnreadablePlanTable(adr("accepted", false))).toBe(false);
+    // A table under a LATER heading of the same level is not the section's.
+    expect(hasUnreadablePlanTable(adr("accepted", false) + PROSE_PLAN + "\n## Consequences\n\n| a | b |\n|---|---|\n| 1 | 2 |\n")).toBe(false);
+    // A table quoted in a fence is an example, not a plan.
+    expect(hasUnreadablePlanTable(adr("accepted", false) + PROSE_PLAN + "\n```\n| a | b |\n|---|---|\n```\n")).toBe(false);
   });
 
   test("SC-2738 (#3814) CONTROL: an accepted ADR with no Decomposition section still passes, and says so", async () => {
@@ -1502,6 +1534,12 @@ describe("SC-2738 (#3814): the generated acceptance step is red when it would pl
     const r = runStep(BOARD, adr("accepted"));
     expect(r.status).toBe(0);
     expect(r.output).toBe("any=true\n");
+  });
+
+  test("CONTROL: an accepted ADR with a prose Decomposition section exits 0 and says any=false", () => {
+    const r = runStep(BOARD, adr("accepted", false) + PROSE_PLAN);
+    expect(r.status).toBe(0);
+    expect(r.output).toBe("any=false\n");
   });
 
   test("CONTROL: an accepted ADR with no Decomposition section exits 0 and says any=false", () => {
