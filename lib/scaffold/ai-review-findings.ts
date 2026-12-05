@@ -3192,14 +3192,15 @@ function readPayload(
         // #3567: ONLY the literal `true` marks an existence claim. A string "true",
         // a 1 or a missing field is not one, so a malformed marker blocks.
         const marked = finding[AI_REVIEW_FINDING_FIELDS.existenceClaim] === true;
-        // Re-scope of #3579 (Decisions agent, #3567): demote NOTHING. The mark is
-        // the model's own boolean and head/base text cannot tell an invented name
-        // from a missing check, so every finding still blocks. The ledger records
-        // the mark and both readings; the verifier ballot (CRC-B4's real decider)
-        // is a successor issue.
+        // #3717 (CRC-B4's deciding half). Head and base text cannot tell an
+        // invented name from a missing check, and the mark is the model's own
+        // boolean (#3567), so neither decides alone. The finding is demoted only
+        // when it is marked AND a verifier group, convened over its own ballot
+        // directories, voted it not real. Anything short of that blocks, as it
+        // did when the ballot was only recorded.
         const existenceClaim = marked;
         if (baseReading.kind === "absent" && agreeing >= IDENTIFIER_DEMOTE_READINGS) {
-          identifierDemotions.push({
+          const entry: IdentifierDemotion = {
             item,
             file: identifiers.file,
             head: citedLines?.revisions?.head ?? null,
@@ -3207,13 +3208,45 @@ function readPayload(
             headCounts: identifiers.counts,
             baseCounts: baseReading.counts,
             existenceClaim,
-          });
+            demoted: false,
+          };
+          identifierDemotions.push(entry);
+          let decision: VerifierDemotionDecision | undefined;
+          if (existenceClaim && verifierDemotion !== null) {
+            try {
+              decision = verifierDemotion(item, list);
+            } catch (err) {
+              // A gate that throws is a group that could not be convened: refuse, block.
+              decision = {
+                demote: false,
+                reason: `the verifier gate threw: ${err instanceof Error ? err.message : String(err)}`,
+                refusal: "VERIFIER_GATE_THREW",
+                reading: null,
+              };
+            }
+            entry.verifier = decision;
+          }
+          if (decision !== undefined && decision.demote) {
+            entry.demoted = true;
+            demoted += 1;
+            identifierDemoted.push(item);
+            detail.push(
+              `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
+                `reviewer read AND at the base ref, and none of them is in either; the reviewer ` +
+                `marked it an existence claim and the verifier group voted it not real ` +
+                `(${decision.reason}). It is reported and does not block (CRC-B4, #3717)`,
+            );
+            return;
+          }
           detail.push(
             `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
               `reviewer read AND at the base ref, and none of them is in either. Two mechanical ` +
-              `readings agree. It WOULD have been demoted; it still blocks, because ` +
-              `${marked ? "the reviewer's mark is its own boolean and " : ""}head and base text cannot tell an ` +
-              `invented name from a missing check (#3546, #3567). ` +
+              `readings agree, and it still blocks: ` +
+              (decision !== undefined
+                ? `the verifier group did not demote it (${decision.reason}). `
+                : !existenceClaim
+                  ? `the reviewer did not mark it an existence claim, and head and base text cannot tell an invented name from a missing check (#3546, #3567). `
+                  : `no verifier ballot was supplied to decide it. `) +
               `The ledger records the identifier, the head, the base and both counts`,
           );
         } else detail.push(
@@ -3233,22 +3266,20 @@ function readPayload(
             `It keeps blocking: an unreadable head is not an absent identifier`,
         );
       }
-      // CRC-B4's verifier quorum does NOT appear here, and its absence is
-      // the decision rather than an omission.
+      // CRC-B4's verifier quorum subtracts from this list for ONE class of
+      // finding only (#3717): a marked existence claim whose cited
+      // identifiers are absent at the head AND at the base ref, in the
+      // branch above. Both earlier objections are answered for that class.
+      // The group is independent: one action invocation per verifier, each
+      // with its own ballot directory (#1481). And the input is not
+      // writable by the branch under review: the base reading comes from
+      // `origin/<base>` (#3546), so code that argues itself clean cannot
+      // supply the name that demotes the finding about itself.
       //
-      // A quorum that subtracts from this list is a gate whose input is the
-      // thing it gates: the verifier reads the cited file at the HEAD
-      // checkout, so code that argues itself clean would be voting on the
-      // finding about itself. And the group that would cast those votes is
-      // not independent — `AI_REVIEW_ALLOWED_TOOLS` grants
-      // `Read,Grep,Glob,Write` and `AI_REVIEW_DENY_RULES` denies `Task`, so
-      // a verifier step cannot spawn anything and N votes from one
-      // invocation are one opinion written down N times.
-      //
-      // Until both are fixed — structural independence, and a base-ref read
-      // — the ballot is RECORDED and never acted on. `main` runs the gate
-      // for the ledger and the annotation; this list is untouched by it.
-      // See `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` under CRC-B4.
+      // Every other blocking finding stays here and is only RECORDED: `main`
+      // runs the gate for the ledger and the annotation, and a vote on a
+      // finding about missing code changes nothing. See
+      // `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` under CRC-B4.
       //
       // #1879, and LAST of the demotions rather than first. A finding that is
       // both pre-existing and an unrun claim is reported as pre-existing,
@@ -3849,6 +3880,7 @@ function readArgv(
   suppress: AiReviewSuppressionGate | null,
   citedLines: CitedLines | null = null,
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
+  verifierDemotion: VerifierDemotionGate | null = null,
 ): AiReviewFindingsReading {
   const extra = argumentsBeyondTheContract(argv);
   if (extra.length > 0) {
@@ -3883,7 +3915,7 @@ function readArgv(
         null,
         lineCounts,
       )
-    : readAiReviewFindingsFile(path, scope, suppress, citedLines, lineCounts);
+    : readAiReviewFindingsFile(path, scope, suppress, citedLines, lineCounts, verifierDemotion);
 }
 
 /**
@@ -3916,8 +3948,12 @@ export function main(
   // this module imports no ledger. It is handed each demotion at decision time
   // and returns one sentence per row it could not write. `null` records nothing.
   onDemotion: ((demotions: readonly IdentifierDemotion[]) => string[]) | null = null,
+  // CRC-B4 (#3717): the verifier group's decision on a marked existence claim
+  // absent at head and base, bound by the wrapper over its ballot directory
+  // like `jury`. `null` demotes nothing.
+  verifierDemotion: VerifierDemotionGate | null = null,
 ): number {
-  const read = readArgv(argv, suppress, citedLines, lineCounts);
+  const read = readArgv(argv, suppress, citedLines, lineCounts, verifierDemotion);
   // A population owed, or a finding unanswered, is a `::warning` and decides
   // nothing (ADR-045 decision 2, #3584): `ai-review` says whether the reviewer
   // ran and found a blocking finding, and the `ai-review-answered` status holds
@@ -3953,8 +3989,12 @@ export function main(
   //
   // So the votes are counted, written to the finding ledger at decision
   // time, and announced. Nothing below reads `gate` except the annotation.
-  // CRC-B4's *"surfaced only if enough agree"* clause is therefore NOT
-  // satisfied, and the spec says so rather than this comment alone.
+  // #3717 changed one thing: both reasons are answered for a marked
+  // existence claim absent at head and base, and `readPayload` demotes that
+  // class on `verifierDemotion` BEFORE this gate runs, so a demoted finding
+  // is not in `blockingReported`. For every other finding CRC-B4's *"surfaced
+  // only if enough agree"* clause is still NOT satisfied, and the spec says
+  // so rather than this comment alone.
   //
   // **The ballot directory is NOT a third positional argument**, and that
   // is deliberate rather than incidental. `argumentsBeyondTheContract`

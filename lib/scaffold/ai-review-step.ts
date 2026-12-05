@@ -15117,6 +15117,10 @@ export function buildReviewRunStep(
     // pull request to comment on. Read from the event rather than from a
     // second `github.event_name` test, so there is one decider.
     `    ${AI_REVIEW_THREADS_PR_VAR}: \${{ github.event.pull_request.number }}`,
+    // CRC-B4 (#3717): the verifiers' ballot directory, so a marked existence
+    // claim the group voted down opens no thread. The same output the
+    // adjudicator reads; restated because a step's `env:` does not carry (#826).
+    `    ${AI_REVIEW_BALLOT_DIR_ENV}: \${{ steps.${AI_REVIEW_EVIDENCE_STEP_ID}.outputs.${AI_REVIEW_BALLOT_DIR_OUTPUT} }}`,
     ...unchangedFlag,
     // The HEAD sha, because `commit_id` anchors a review comment and a
     // comment anchored to the wrong commit is 422 or, worse, lands outdated.

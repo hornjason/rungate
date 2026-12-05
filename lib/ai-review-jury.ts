@@ -113,6 +113,7 @@ import {
   classifyCategory,
   juryCategory,
   juryReading,
+  demotionReading,
   parseVotes,
   severityOf,
   VERIFIER_DEMOTE_QUORUM,
@@ -125,6 +126,8 @@ import {
   AI_REVIEW_JURY_NOTICE_TITLE,
   advisoryKey,
   type IdentifierDemotion,
+  type VerifierDemotionDecision,
+  type VerifierDemotionGate,
 } from "./scaffold/ai-review-findings";
 import {
   AI_REVIEW_BALLOT_BASENAME,
@@ -553,14 +556,12 @@ export function juryLedgerRow(
 }
 
 /**
- * CRC-B4's deciding half (#3546): one identifier reading, as a ledger row. Ledger-only (#3567 re-scope): nothing is demoted on it, the finding still blocks, and `existenceClaim` records the reviewer's own mark.
+ * CRC-B4's deciding half (#3546, #3717): one identifier reading, as a ledger row. `existenceClaim` records the reviewer's own mark; `identifierDemotion.demoted` is true only when the verifier group voted the marked finding not real, and then the row is a DROP carrying the verifiers' own votes.
  *
- * The two mechanical readings are written as the two votes of a group of two,
- * both `real: false`, so the row reads under the same `demotionReading` the
- * model ballot will use and a later threshold needs no second vocabulary. The
- * ballot here is the two mechanical readings, so `real: false` twice is what a
- * demotion WOULD read; `identifierDemotion.demoted` is the decision, false until
- * the verifier ballot is built (#3567). The
+ * Not demoted, the two mechanical readings are written as the two votes of a
+ * group of two, both `real: false`, so the row reads under the same
+ * `demotionReading` the model ballot uses and a later threshold needs no second
+ * vocabulary. The
  * identifier, head, base and both counts are first-class on the row
  * (`identifierDemotion`), written now: a re-run would read a different tree.
  */
@@ -578,6 +579,7 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
     { verifier: "head-read", real: false, reason: `0 occurrences at the head ${demotion.head ?? "(unknown)"} (${show(demotion.headCounts)})` },
     { verifier: "base-read", real: false, reason: `0 occurrences at the base ${demotion.base ?? "(unknown)"} (${show(demotion.baseCounts)})` },
   ];
+  const demoted = demotion.demoted === true;
   const batch = filingBatch(at);
   return {
     at,
@@ -589,30 +591,31 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
     symptomHash: symptomHash(finding),
     category: classifyCategory(finding),
     severity: null,
-    // Not a DROP in either case: the row records the two readings, and
-    // `identifierDemotion.demoted` says whether the finding was demoted on them
-    // (#3567) or kept blocking and kept its thread (#3546, decided 2026-12-03).
-    disposition: "COMMENT",
-    refusal: null,
-    // `emitted` and `withheldBy` stay as for a finding that reached a reader:
-    // a demoted finding is still in the reported list and the annotation, and
-    // `withheldBy` is a closed vocabulary with no reason for it (the invariant
-    // is `withheldBy === null` exactly when `emitted`). It opens no thread, and
-    // only `identifierDemotion.demoted` says so; a reader counting `emitted`
-    // as threads opened must read that field too.
-    emitted: true,
-    withheldBy: null,
-    jury: {
-      reading: "MEASURED",
-      passed: false,
-      votes: 2,
-      agree: 0,
-      quorum: VERIFIER_DEMOTE_QUORUM,
-      groupSize: 2,
-      ballot,
-      disagreed: false,
-      unmeasuredReasons: [],
-    },
+    // A demoted finding (#3717) is a DROP withheld by NO_QUORUM, the closed
+    // vocabulary's reason for "the group did not call it real", so
+    // `withheldBy === null` holds exactly when `emitted`. A finding that was
+    // not demoted keeps blocking and keeps its thread, so it is a COMMENT.
+    disposition: demoted ? "DROP" : "COMMENT",
+    refusal: demoted ? "NO_QUORUM" : null,
+    emitted: !demoted,
+    withheldBy: demoted ? "NO_QUORUM" : null,
+    // Demoted: the verifiers' own reading (each vote, the agreement count and
+    // whether they disagreed), because that is what decided it. Otherwise the
+    // two mechanical readings as a group of two, as before; the real ballot of
+    // a finding that kept blocking is written by `juryLedgerRow`.
+    jury: demoted
+      ? ((demotion.verifier?.reading ?? null) as JuryReading | null)
+      : {
+          reading: "MEASURED",
+          passed: false,
+          votes: 2,
+          agree: 0,
+          quorum: VERIFIER_DEMOTE_QUORUM,
+          groupSize: 2,
+          ballot,
+          disagreed: false,
+          unmeasuredReasons: [],
+        },
     duplicateOf: [],
     overridden: false,
     refiledAfter: null,
@@ -625,8 +628,81 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
       headCounts: demotion.headCounts,
       baseCounts: demotion.baseCounts,
       existenceClaim: demotion.existenceClaim,
-      demoted: false, // #3567 re-scope: no identifier reading demotes; the verifier ballot is a successor
+      demoted,
+      // #3717: what the verifier group said, or `null` when none was asked.
+      verifier: demotion.verifier === undefined ? null : { demote: demotion.verifier.demote, reason: demotion.verifier.reason, refusal: demotion.verifier.refusal },
     },
+  };
+}
+
+/**
+ * CRC-B4's deciding half (#3717): the verifier group's decision on ONE marked
+ * existence claim whose cited identifiers are absent at head and base.
+ *
+ * Demote only when the ballot directory is readable, the finding's key names no
+ * other finding in the payload, and `demotionReading` says the group is
+ * complete, distinct and unanimous that the finding is not real (which meets
+ * `VERIFIER_DEMOTE_QUORUM` by construction). One `real` vote keeps it blocking.
+ * Everything else is `demote: false` with a named `refusal`, so a group that
+ * could not be convened is loud rather than a pass.
+ *
+ * The directory is read once, on the first finding asked about. `reading` is the
+ * `juryReading` the same votes produce, so the ledger row has the vocabulary
+ * every other row has (votes, agree, disagreed).
+ */
+export function verifierDemotionGate(ballotDir: string): VerifierDemotionGate {
+  let source: BallotReading | null = null;
+  const refuse = (reason: string, refusal: string, reading: unknown = null): VerifierDemotionDecision => ({
+    demote: false,
+    reason,
+    refusal,
+    reading,
+  });
+  const asObject = (item: unknown): Record<string, unknown> =>
+    item !== null && typeof item === "object" && !Array.isArray(item) ? (item as Record<string, unknown>) : {};
+  return (finding, all) => {
+    if (source === null) source = readBallotDirectory(ballotDir);
+    if (source.ballots === null) {
+      return refuse(source.unmeasured ?? NO_GROUP_CONVENED, "UNMEASURED");
+    }
+    const key = advisoryKey(asObject(finding));
+    const sharing = all.filter(other => advisoryKey(asObject(other)) === key).length;
+    if (sharing > 1) {
+      return refuse(
+        `${sharing} findings share the identity [key ${key}], so a ballot filed under it names no one of them`,
+        "UNMEASURED",
+      );
+    }
+    const cast = source.ballots[key];
+    if (cast === undefined) return refuse(`${NO_GROUP_CONVENED} [key ${key}]`, "UNMEASURED");
+    let votes: readonly VerifierVote[];
+    try {
+      votes = parseVotes(cast);
+    } catch (e) {
+      return refuse(`the verifier ballot [key ${key}] could not be read: ${(e as Error).message}`, "UNMEASURED");
+    }
+    const reading = juryReading(votes);
+    const decision = demotionReading(votes);
+    if (decision.reading === "UNMEASURED") {
+      return refuse(
+        `the verifier group [key ${key}] did not produce a countable ballot: ${decision.unmeasuredReasons.join("; ")}`,
+        "UNMEASURED",
+        reading,
+      );
+    }
+    if (!decision.demote) {
+      return refuse(
+        `${decision.votes - decision.falseVotes} of ${decision.votes} verifiers called it real, so it is not voted down [key ${key}]`,
+        "KEPT",
+        reading,
+      );
+    }
+    return {
+      demote: true,
+      reason: `${decision.falseVotes} of ${decision.votes} verifiers voted it not real, demote quorum ${decision.demoteQuorum} [key ${key}]`,
+      refusal: null,
+      reading,
+    };
   };
 }
 
