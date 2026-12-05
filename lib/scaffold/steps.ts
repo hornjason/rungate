@@ -1783,7 +1783,9 @@ export function generateCodeMapStep(
           : existedBefore
             // #3769: the generator leaves a map that already describes this
             // file set alone, and `UPDATED:` would say a write happened.
-            ? readFileSync(codeMapPath, "utf-8") === before
+            // Read from what the generator SAID, not from comparing bytes: a
+            // generator that rewrites identical content did write.
+            ? result.stdout.toString().includes("Unchanged:") && readFileSync(codeMapPath, "utf-8") === before
               ? "SKIP: CODE-MAP.md (already describes this file set)"
               : "UPDATED: CODE-MAP.md"
             : "CREATED: CODE-MAP.md",
