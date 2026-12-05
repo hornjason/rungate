@@ -122,7 +122,7 @@ describe("#2532: on a closed issue, the job files a successor for each criterion
 describe("#2542: the sweep runs daily, and a filed successor reaches the board", () => {
   const steps = () => doc().jobs[CRITERION_LABEL_JOB]!.steps;
   const sweep = () => steps().find(s => (s.run ?? "").includes("criterion-successor --sweep"));
-  const queue = () => steps().find(s => (s.run ?? "").includes("board-mirror --queue-label"));
+  const queue = () => steps().find(s => s.name === "Queue label on the filed successors");
   const criteria = () => steps().find(s => (s.run ?? "").includes('board-mirror --project "$project" --write'));
 
   test("#2542: the sweep runs the published --sweep mode, on the schedule and by hand only, with the job's own token", () => {

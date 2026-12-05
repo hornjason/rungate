@@ -1,4 +1,4 @@
-# generated-sha: 186a471794f765e5
+# generated-sha: 73ead02036e8f08d
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
@@ -69,6 +69,7 @@ jobs:
       # would refuse never stops it. A phase with no milestone refuses, and the
       # job goes red on purpose.
       - name: Place the issue in its criterion's phase
+        id: placement
         if: github.event_name == 'issues' && (github.event.action == 'opened' || github.event.action == 'edited')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -81,7 +82,27 @@ jobs:
             echo "::warning title=Issue placement UNMEASURED::the pinned rungate release has no 'plan-issues --place --issue'; issue #$ISSUE was not placed. Bump the pin to a release that carries it."
             exit 0
           fi
-          bunx rungate@0.8.56-rc.1 plan-issues --place --issue "$ISSUE" --repo "$GITHUB_REPOSITORY" --write
+          # The output is kept so the run can tell a placement that moved the
+          # issue (a `placed` line) from one that moved nothing (#3757). The
+          # command's own exit code stays the step's.
+          out="$RUNNER_TEMP/placement.out"
+          rc=0
+          bunx rungate@0.8.56-rc.1 plan-issues --place --issue "$ISSUE" --repo "$GITHUB_REPOSITORY" --write | tee "$out" || rc=$?
+          if grep -q '^  placed ' "$out"; then echo "moved=true" >> "$GITHUB_OUTPUT"; fi
+          exit "$rc"
+
+      # #3757 (SC-2777): the milestone that step wrote used the job's own token,
+      # which fires no `milestoned` event, so phase-order.yml never ran
+      # `board-mirror --queue-label` for the issue and it sat in a phase
+      # milestone with no queue label, short on the F1 reading. A run whose
+      # placement moved nothing writes no label. The label is an issue write
+      # the job's `issues: write` covers: no board token, so nothing here
+      # puts the board's token behind a repeatable `edited` event.
+      - name: Queue label on the issue just placed
+        if: ${{ !cancelled() && steps.placement.outputs.moved == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bunx rungate@0.8.56-rc.1 board-mirror --queue-label --repo "$GITHUB_REPOSITORY" --write
 
       # #2532: a criterion this close left unticked and named by no open issue
       # gets one successor, in its phase milestone. A second run files none.
