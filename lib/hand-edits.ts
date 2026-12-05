@@ -30,6 +30,73 @@ export interface BoardWrite {
   actorType: string | null;
   /** ISO time GitHub recorded. */
   at: string;
+  /** The `Hold:` run that made this write, when a marker that run left names it (#3794). */
+  holdRun?: string;
+}
+
+/**
+ * Evidence a `Hold:`/`Unhold:` run leaves (#3794). Under the owner's token the
+ * run's label and Status writes carry the owner's login, so neither the actor
+ * nor a time window near a `Hold:` comment can tell them from a hand edit. What
+ * can: a comment `board-hold.yml` posts under `GITHUB_TOKEN`, as the Bot
+ * `github-actions`, only after the script exited 0. A person cannot sign as
+ * that Bot, a refused or red run posts none, and it lists the writes the run
+ * made, each excusing one write.
+ */
+export const HOLD_RUN_MARKER = "<!-- rungate-board-hold";
+
+/** The timeline item type that carries a marker; `scripts/hand-edits.ts` asks for it. */
+export const HOLD_MARKER_ITEM = "ISSUE_COMMENT";
+
+/** How long before its marker a run's writes may sit: the run's own length, not a hand edit's. */
+export const HOLD_RUN_WINDOW_MS = 120_000;
+
+export interface HoldRunMarker {
+  issue: number;
+  run: string;
+  /** Each as a write reads: `labeled helm-hold`, `project status Backlog`. */
+  wrote: string[];
+  at: string;
+}
+
+export function holdRunMarker(run: string, wrote: readonly string[]): string {
+  return `${HOLD_RUN_MARKER} run=${run} wrote=${wrote.join("|")} -->`;
+}
+
+/** The marker a comment body is, or `null`. The body's first characters must be the marker. */
+export function parseHoldRunMarker(body: unknown): { run: string; wrote: string[] } | null {
+  if (typeof body !== "string") return null;
+  const m = /^<!-- rungate-board-hold run=(\d+) wrote=([^\n>]*) -->/.exec(body);
+  if (!m) return null;
+  return { run: m[1]!, wrote: m[2]!.split("|").map(s => s.trim()).filter(s => s !== "") };
+}
+
+function isActionsBot(actor: string | null, actorType: string | null): boolean {
+  return actorType === "Bot" && actor !== null && /^github-actions(\[bot\])?$/i.test(actor);
+}
+
+/**
+ * Mark the writes a successful hold run made. A marker excuses at most the
+ * writes it lists, one each, on its own issue, in the {@link HOLD_RUN_WINDOW_MS}
+ * before it; a write no marker lists stays a person's.
+ */
+export function excuseHoldRunWrites(writes: readonly BoardWrite[], markers: readonly HoldRunMarker[]): BoardWrite[] {
+  const out = writes.map(w => ({ ...w }));
+  for (const m of markers) {
+    const markerMs = Date.parse(m.at);
+    for (const said of m.wrote) {
+      const hit = out.find(
+        w =>
+          w.holdRun === undefined &&
+          w.issue === m.issue &&
+          `${w.kind} ${w.detail}`.toLowerCase() === said.toLowerCase() &&
+          Date.parse(w.at) <= markerMs &&
+          Date.parse(w.at) >= markerMs - HOLD_RUN_WINDOW_MS,
+      );
+      if (hit) hit.holdRun = m.run;
+    }
+  }
+  return out;
 }
 
 export type HandEditVerdict =
@@ -53,6 +120,7 @@ function sameLogin(a: string, b: string): boolean {
  * toward refusing.
  */
 export function isPersonWrite(w: BoardWrite, pipelineAccount: string): boolean {
+  if (w.holdRun !== undefined) return false;
   if (w.actor === null) return true;
   if (w.actorType === "Bot") return false;
   return !sameLogin(w.actor, pipelineAccount);
@@ -213,8 +281,19 @@ export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: s
     return { why: `#${issue}'s timeline was not read to the end` };
   }
   const writes: BoardWrite[] = [];
+  const markers: HoldRunMarker[] = [];
   for (const e of items.nodes as Node[]) {
     const type = typeof e?.__typename === "string" ? e.__typename : "an untyped event";
+    if (type === "IssueComment") {
+      // A comment is evidence, not a write. Only the Bot's marker counts; a person's
+      // comment that reads like one (an owner forging it) is ignored.
+      const by = actorOf({ actor: e.author });
+      const marker = isActionsBot(by.actor, by.actorType) ? parseHoldRunMarker(e.body) : null;
+      if (marker === null) continue;
+      if (typeof e.createdAt !== "string") return { why: `#${issue}'s hold-run marker has no time` };
+      markers.push({ issue, ...marker, at: e.createdAt });
+      continue;
+    }
     const known = BOARD_WRITE_EVENTS[type];
     if (!known) return { why: `#${issue}'s timeline holds ${type}, which this reading does not describe` };
     if (typeof e.createdAt !== "string") return { why: `#${issue}'s ${type} has no time` };
@@ -232,5 +311,5 @@ export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: s
     const editor = actorOf({ actor: e.editor });
     writes.push({ issue, kind: "body edited", detail: "", ...editor, at: e.editedAt });
   }
-  return { writes };
+  return { writes: excuseHoldRunWrites(writes, markers) };
 }

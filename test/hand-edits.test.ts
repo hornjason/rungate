@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { boardWritesOf, handEditVerdict, isPersonWrite, type BoardWrite } from "../lib/hand-edits";
+import {
+  boardWritesOf,
+  excuseHoldRunWrites,
+  handEditVerdict,
+  holdRunMarker,
+  isPersonWrite,
+  parseHoldRunMarker,
+  type BoardWrite,
+} from "../lib/hand-edits";
 
 /**
  * #1722: the hand-edit reading SC-2625 is measured by.
@@ -225,5 +233,96 @@ describe("#1722: reading one issue's writes", () => {
       }),
     );
     expect("why" in noNumber && noNumber.why).toContain("does not say what it wrote");
+  });
+});
+
+/**
+ * #3794: under the owner's token a Hold:/Unhold: run's writes carry the owner's
+ * login. The run is told from a person by the marker it leaves (a comment
+ * `github-actions` signs after a successful write), never by actor and time.
+ * Rows: the three review findings of #3790, plus a forged marker.
+ */
+describe("#3794: a hold run's own writes under the owner's token", () => {
+  const OWNER = "hornjason";
+  const ID = { account: BOT, since: "2026-11-18T10:00:00Z" };
+  const pageOf = (nodes: unknown[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+  const label = (at: string, actor = OWNER) => ({
+    __typename: "LabeledEvent",
+    createdAt: at,
+    actor: { __typename: "User", login: actor },
+    label: { name: "helm-hold" },
+  });
+  const status = (at: string) => ({
+    __typename: "ProjectV2ItemStatusChangedEvent",
+    createdAt: at,
+    actor: { __typename: "User", login: OWNER },
+    status: "Backlog",
+  });
+  const marker = (at: string, wrote: string[], by = { __typename: "Bot", login: "github-actions" }) => ({
+    __typename: "IssueComment",
+    createdAt: at,
+    author: by,
+    body: holdRunMarker("123", wrote),
+  });
+  const piped = write({ kind: "milestoned", at: "2026-11-18T10:30:00Z" }); // opens the window
+  const verdictOf = (nodes: unknown[]) => {
+    const r = boardWritesOf({
+      number: 9001,
+      createdAt: "2026-11-16T00:00:00Z",
+      userContentEdits: pageOf([]),
+      timelineItems: pageOf(nodes),
+    });
+    if (!("writes" in r)) throw new Error(r.why);
+    return handEditVerdict([piped, ...r.writes], ID, null);
+  };
+  const LISTED = ["labeled helm-hold", "project status Backlog"];
+
+  test("a successful run's label and Status writes under the owner's login are not hand edits", () => {
+    const v = verdictOf([label("2026-12-05T10:00:00Z"), status("2026-12-05T10:00:05Z"), marker("2026-12-05T10:00:09Z", LISTED)]);
+    expect(v.status).toBe("met");
+  });
+
+  test("the owner's hand label near their own Hold: with no marker is a hand edit", () => {
+    const v = verdictOf([label("2026-12-05T10:00:00Z")]);
+    expect(v.status === "short" && v.edits).toEqual(["#9001 labeled helm-hold — by hornjason at 2026-12-05T10:00:00Z"]);
+  });
+
+  test("a refused or red run leaves no marker, so its label write is a hand edit", () => {
+    // The run labelled, then the move was refused: the script exited non-zero and posted nothing.
+    const v = verdictOf([label("2026-12-05T10:00:00Z"), status("2026-12-05T10:00:05Z")]);
+    expect(v.status === "short" && v.edits.length).toBe(2);
+  });
+
+  test("a marker a person posts excuses nothing: only the Bot's counts", () => {
+    const v = verdictOf([
+      label("2026-12-05T10:00:00Z"),
+      marker("2026-12-05T10:00:09Z", ["labeled helm-hold"], { __typename: "User", login: OWNER }),
+    ]);
+    expect(v.status).toBe("short");
+  });
+
+  test("a marker excuses only what it lists, once each, and only just before it", () => {
+    const hand = verdictOf([
+      label("2026-12-05T10:00:00Z"),
+      label("2026-12-05T10:00:03Z"), // a second hand label beside the run's one
+      marker("2026-12-05T10:00:09Z", ["labeled helm-hold"]),
+    ]);
+    expect(hand.status === "short" && hand.edits.length).toBe(1);
+    const unlisted = verdictOf([status("2026-12-05T10:00:05Z"), marker("2026-12-05T10:00:09Z", ["labeled helm-hold"])]);
+    expect(unlisted.status).toBe("short");
+    const stale = verdictOf([label("2026-12-05T09:00:00Z"), marker("2026-12-05T10:00:09Z", ["labeled helm-hold"])]);
+    expect(stale.status).toBe("short");
+  });
+
+  test("a marker for another issue's run excuses nothing here", () => {
+    const writes = [write({ issue: 9002, kind: "labeled", detail: "helm-hold", actor: OWNER, at: "2026-12-05T10:00:00Z" })];
+    const out = excuseHoldRunWrites(writes, [{ issue: 9001, run: "1", wrote: ["labeled helm-hold"], at: "2026-12-05T10:00:05Z" }]);
+    expect(isPersonWrite(out[0]!, BOT)).toBe(true);
+  });
+
+  test("the marker round-trips, and prose that merely mentions it is not one", () => {
+    expect(parseHoldRunMarker(holdRunMarker("77", LISTED))).toEqual({ run: "77", wrote: LISTED });
+    expect(parseHoldRunMarker(`see ${holdRunMarker("77", LISTED)}`)).toBeNull();
+    expect(parseHoldRunMarker(undefined)).toBeNull();
   });
 });

@@ -20,6 +20,7 @@ import { moveToColumn } from "../lib/board-intake-move";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { readBoardIdReading, readHoldLabels, readPipelineAccount } from "../lib/config-readers";
 import { createGitHubClient } from "../lib/github";
+import { holdRunMarker } from "../lib/hand-edits";
 
 /** The one non-zero exit. Assigned once. */
 export const EXIT_REFUSED = 1;
@@ -96,7 +97,30 @@ export function report(outcome: HoldOutcome): { lines: string[]; code: number } 
   return { lines: [`::error title=Board hold::${outcome.why}`], code: EXIT_REFUSED };
 }
 
-export async function main(env: Record<string, string | undefined>, root: string): Promise<number> {
+/** Post `body` on an issue under `token`. Rejects on any non-2xx so the caller can say the marker is missing. */
+export type MarkerPoster = (repo: string, issue: number, body: string) => Promise<void>;
+
+/**
+ * The live poster. It signs with the workflow's `GITHUB_TOKEN`, so GitHub
+ * names the author the Bot `github-actions`, which the hand-edit reading
+ * trusts and a person cannot sign as (#3794). Never the project token.
+ */
+export function livePoster(token: string): MarkerPoster {
+  return async (repo, issue, body) => {
+    const res = await fetch(`https://api.github.com/repos/${repo}/issues/${issue}/comments`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+      body: JSON.stringify({ body }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  };
+}
+
+export async function main(
+  env: Record<string, string | undefined>,
+  root: string,
+  inject: { deps?: HoldDeps; poster?: MarkerPoster } = {},
+): Promise<number> {
   const out = (o: HoldOutcome) => {
     const r = report(o);
     for (const l of r.lines) (r.code === 0 ? console.log : console.error)(l);
@@ -124,11 +148,14 @@ export async function main(env: Record<string, string | undefined>, root: string
       why: `the rungate config's \`board.pipelineAccount\` is ${JSON.stringify(rawAccount)}: it must be a non-blank string, or be absent`,
     });
   }
-  let client: ReturnType<typeof createGitHubClient>;
-  try {
-    client = createGitHubClient();
-  } catch (e) {
-    return out({ status: "refused", why: `no GitHub client, so nothing was read or written: ${(e as Error).message}` });
+  let deps = inject.deps;
+  if (deps === undefined) {
+    try {
+      const client = createGitHubClient();
+      deps = liveDeps(repo, board.id, (q, v) => client.graphql(q, v));
+    } catch (e) {
+      return out({ status: "refused", why: `no GitHub client, so nothing was read or written: ${(e as Error).message}` });
+    }
   }
   let holdLabels: string[];
   try {
@@ -145,8 +172,26 @@ export async function main(env: Record<string, string | undefined>, root: string
       pipelineAccount: readPipelineAccount(root),
       holdLabels,
     },
-    liveDeps(repo, board.id, (q, v) => client.graphql(q, v)),
+    deps,
   );
+  if (outcome.status !== "applied" || outcome.wrote.length === 0) return out(outcome);
+  // The writes are made. The marker is what lets the hand-edit reading tell them
+  // from a person's under the owner's token, so a run that cannot leave it is red.
+  const run = (env.RUN_ID ?? "").trim();
+  const token = (env.MARKER_TOKEN ?? "").trim();
+  const unmarked = (why: string): number =>
+    out({
+      status: "refused",
+      why: `${outcome.message}, but ${why}, so the hand-edit reading will count ${outcome.wrote.join(" and ")} as a hand edit`,
+    });
+  if (!/^\d+$/.test(run)) return unmarked(`RUN_ID ${JSON.stringify(env.RUN_ID)} is not a run number`);
+  const poster = inject.poster ?? (token === "" ? null : livePoster(token));
+  if (poster === null) return unmarked("MARKER_TOKEN (the workflow's GITHUB_TOKEN) is not set");
+  try {
+    await poster(repo, issue, holdRunMarker(run, outcome.wrote));
+  } catch (e) {
+    return unmarked(`its marker comment was not posted (${(e as Error).message})`);
+  }
   return out(outcome);
 }
 

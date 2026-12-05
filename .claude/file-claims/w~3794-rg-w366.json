@@ -6,7 +6,11 @@
         "lib/hand-edits.ts",
         "scripts/hand-edits.ts",
         "lib/board-hold.ts",
-        "test/hand-edits.test.ts"
+        "test/hand-edits.test.ts",
+        "scripts/board-hold.ts",
+        ".github/workflows/board-hold.yml",
+        "test/board-hold.test.ts",
+        "test/hand-edits-script.test.ts"
       ],
       "issue": 3794
     }
