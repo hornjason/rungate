@@ -2673,12 +2673,12 @@ describe("#3661: the twelfth readings bank both arms of CRC-A4's second half; th
   });
 });
 
-// #3705, CRC-A4: the thirteenth readings are the second half's planted arm only, three draws,
+// #3705: the thirteenth readings are the second half's planted arm only, three draws,
 // taken after the predicate was registered (issuecomment-7414961754) and Jason's spend approval
 // (issuecomment-7415119971). The registered predicate credits all three. A pairing with the twelfth's
-// clean arm was refused (issuecomment-7416647657), so the box stays open.
-// covers CRC-A4 (CODE-REVIEW-CONVERGENCE-SPEC.md): both halves' tick conditions are read here.
-describe("#3705: the thirteenth readings bank CRC-A4's second-half planted arm, the registered predicate credits 3 of 3, and the box stays open", () => {
+// clean arm was refused (issuecomment-7416647657), so the box stayed open until the fourteenth readings.
+// The claim on the criterion moved to the fourteenth readings' describe (#3723), which is what ticks it.
+describe("#3705: the thirteenth readings bank the second half's planted arm, the registered predicate credits 3 of 3, and that reading alone does not tick", () => {
   const block =A4_READINGS.thirteenthReadings;
   const cases = (block?.cases ?? []) as any[];
   const planted = cases[0];
