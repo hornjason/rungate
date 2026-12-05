@@ -39,6 +39,8 @@ import {
   distTagFor,
   NPM_REGISTRY,
   POSTFLIGHT_BUDGET_MS,
+  POSTFLIGHT_CANDIDATE_BUDGET_MS,
+  POSTFLIGHT_CANDIDATE_DELAY_MS,
   POSTFLIGHT_DELAY_MS,
   parsePublishReceipt,
   postflightAnnotation,
@@ -378,6 +380,76 @@ describe("#407: the postflight tolerates the registry's lag without losing its b
     expect(got.attempts, "it gave up early or looped past its bound").toBe(5);
     expect(reg.reads()).toBe(5);
     expect(clock.slept).toHaveLength(4); // no sleep after the last read
+  });
+
+  // #3748: rc.1's release.yml run 47478075070 published, then read the version
+  // absent 25 times over 120 s; npm's time field says it landed ~7 min after
+  // the receipt. A candidate is never waived by its receipt (it names no
+  // dist-tag), so the window is the only thing that can read it green.
+  /** A registry where the candidate shows up, with `next` naming it, after `lagReads` reads. */
+  function laggingCandidateRegistry(candidate: string, lagReads: number) {
+    let reads = 0;
+    const impl = (async () => {
+      const landed = reads++ >= lagReads;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          versions: { "0.2.1": {}, ...(landed ? { [candidate]: {} } : {}) },
+          "dist-tags": landed ? { latest: "0.2.1", next: candidate } : { latest: "0.2.1" },
+        }),
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+    return { impl, reads: () => reads };
+  }
+
+  test("#3748: a candidate that becomes visible after 7 minutes reads green", async () => {
+    // 28 reads at the candidate cadence = 420 s of waiting before it appears.
+    const reg = laggingCandidateRegistry("0.3.0-rc.1", 28);
+    const clock = recordingSleep();
+    const got = await awaitRegistryServes("rungate", "0.3.0-rc.1", {
+      fetchImpl: reg.impl,
+      sleep: clock.sleep,
+    });
+    expect(got.verdict.unmeasured, got.verdict.unmeasured ?? undefined).toBeNull();
+    expect(got.verdict.published).toBe(true);
+    expect(got.waitedMs, "it read green inside the old 120 s window").toBeGreaterThan(120_000);
+    expect(got.waitedMs).toBe(28 * POSTFLIGHT_CANDIDATE_DELAY_MS);
+  });
+
+  test("#3748: a candidate that never appears is still refused, after the candidate window", async () => {
+    const reg = laggingCandidateRegistry("0.3.0-rc.1", 9999);
+    const clock = recordingSleep();
+    const got = await awaitRegistryServes("rungate", "0.3.0-rc.1", {
+      fetchImpl: reg.impl,
+      sleep: clock.sleep,
+    });
+    expect(got.verdict.published, "an absent candidate was waved through").toBe(false);
+    expect(got.verdict.unmeasured).not.toBeNull();
+    expect(got.waitedMs).toBe(POSTFLIGHT_CANDIDATE_BUDGET_MS);
+    expect(got.attempts).toBe(
+      postflightAttempts(POSTFLIGHT_CANDIDATE_BUDGET_MS, POSTFLIGHT_CANDIDATE_DELAY_MS),
+    );
+  });
+
+  test("#3748: a final keeps the 120 s window - its receipt waiver, not a long poll, covers lag", async () => {
+    const reg = laggingRegistry("0.2.1", "0.3.0", 9999);
+    const clock = recordingSleep();
+    const got = await awaitRegistryServes("rungate", "0.3.0", {
+      fetchImpl: reg.impl,
+      sleep: clock.sleep,
+    });
+    expect(got.waitedMs).toBe(POSTFLIGHT_BUDGET_MS);
+    expect(POSTFLIGHT_CANDIDATE_BUDGET_MS).toBeGreaterThan(POSTFLIGHT_BUDGET_MS);
+    expect(POSTFLIGHT_CANDIDATE_BUDGET_MS, "longer than npm's observed ~7 min lag").toBeGreaterThanOrEqual(600_000);
+    expect(POSTFLIGHT_CANDIDATE_BUDGET_MS, "a bound, not an open-ended poll").toBeLessThanOrEqual(3_600_000);
+    expect(POSTFLIGHT_CANDIDATE_DELAY_MS).toBeGreaterThanOrEqual(1000);
+    expect(POSTFLIGHT_CANDIDATE_DELAY_MS).toBeLessThan(POSTFLIGHT_CANDIDATE_BUDGET_MS);
+    // As for finals: the cadence changes how often it looks, not how long.
+    for (const delay of [5000, 15_000, 30_000]) {
+      const spent = (postflightAttempts(POSTFLIGHT_CANDIDATE_BUDGET_MS, delay) - 1) * delay;
+      expect(spent, `a ${delay}ms cadence moved the candidate window`).toBe(POSTFLIGHT_CANDIDATE_BUDGET_MS);
+    }
   });
 
   test("SC-1421: the unconfirmed reading names the elapsed wait and names neither cause", async () => {

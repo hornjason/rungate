@@ -35,7 +35,11 @@ pins every workflow at the candidate, and the candidate's PR merges, so every
 workflow on `main` runs it. The standing line names the candidate on both
 halves once it is on `next`. A consumer that wants to go first, ahead of the
 soak, runs `bunx rungate@next scaffold . --fix`; `ci.reviewPin` still holds one
-job at one version.
+job at one version. The candidate's postflight polls for 20 minutes
+(`POSTFLIGHT_CANDIDATE_BUDGET_MS`, #3748), because npm's receipt waiver covers a
+final and never a candidate: rc.1's run read the version absent over 120 s and
+npm served it about 7 minutes after the publish. A version that never appears
+still ends UNMEASURED; never re-tag or re-run a publish that landed.
 
 **The soak.** A candidate has soaked when three pull requests merged into `main`
 while `main`'s workflows were the candidate's own. The guard counts them from

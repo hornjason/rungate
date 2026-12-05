@@ -359,7 +359,8 @@ export interface PostflightReading {
 }
 
 /**
- * The whole poll window, as ONE exported constant (#445 SC-4).
+ * A FINAL's poll window, as ONE exported constant (#445 SC-4). A candidate has
+ * its own, `POSTFLIGHT_CANDIDATE_BUDGET_MS` below (#3748).
  *
  * #407 shipped the window as two numbers — ten attempts, three seconds apart
  * — so widening it meant reasoning about their product, and the next person
@@ -373,6 +374,25 @@ export const POSTFLIGHT_BUDGET_MS = 120_000;
 
 /** How often to re-read inside the budget. A cadence, not a budget knob. */
 export const POSTFLIGHT_DELAY_MS = 5_000;
+
+/**
+ * A candidate's poll window (#3748). A FINAL is covered by the receipt waiver in
+ * `postflightDecision` (receipt plus npm's "may take a few minutes" notice), but a
+ * candidate never is: its receipt names no dist-tag. So the window is all that can
+ * read a candidate green, and 120 s lost to npm's lag: rc.1 (run 47478075070)
+ * published at 04:43:20Z and npm's time field says 04:50:31Z. Twenty minutes
+ * clears that and v0.8.1's 16; exhausting it still ends UNMEASURED, so a
+ * version that never appears fails loudly.
+ *
+ * Why this is not the "bigger guess" #445 rejected: that objection was to
+ * widening the window for a final, whose lag a receipt waiver already covers
+ * with no wait. A candidate has no such waiver, so the window is its only
+ * mechanism, and the bound is measured twice (rc.1's ~7 min, v0.8.1's ~16).
+ */
+export const POSTFLIGHT_CANDIDATE_BUDGET_MS = 1_200_000;
+
+/** The candidate window's cadence: 81 reads rather than 241 against the registry. */
+export const POSTFLIGHT_CANDIDATE_DELAY_MS = 15_000;
 
 /** Reads the budget buys at a given cadence. The first read costs no wait. */
 export function postflightAttempts(budgetMs: number, delayMs: number): number {
@@ -429,8 +449,9 @@ export async function awaitRegistryServes(
     sleep?: (ms: number) => Promise<void>;
   } = {},
 ): Promise<PostflightReading> {
-  const budgetMs = opts.budgetMs ?? POSTFLIGHT_BUDGET_MS;
-  const delayMs = opts.delayMs ?? POSTFLIGHT_DELAY_MS;
+  const candidate = distTagFor(treeVersion) === "next";
+  const budgetMs = opts.budgetMs ?? (candidate ? POSTFLIGHT_CANDIDATE_BUDGET_MS : POSTFLIGHT_BUDGET_MS);
+  const delayMs = opts.delayMs ?? (candidate ? POSTFLIGHT_CANDIDATE_DELAY_MS : POSTFLIGHT_DELAY_MS);
   // An unbounded budget is the defect in the other direction — a poll that
   // retries until it goes green cannot fail — and a zero delay divides the
   // budget by nothing and never terminates.
