@@ -1071,15 +1071,26 @@ describe("AC-C5 (#1381): the reviewer is told the truth about the carry", () => 
  * run rather than asserted once in a pull request description.
  */
 
+/**
+ * jq ≤1.7's `index`, written out so the mutant does not depend on the jq that
+ * is installed (#3763). jq 1.8 fixed `index()` to count codepoints, so a mutant
+ * that called it would read the fixed extractor's answer on a jq 1.8 machine
+ * and its witness could not be red. This returns the BYTE offset of the first
+ * match (the length of the text before it, in UTF-8 bytes), or null, on both.
+ */
+function byteIndex(haystack: string, needle: string): string {
+  return `((${haystack} | split(${needle})) | if length < 2 then null else (.[0] | utf8bytelength) end)`;
+}
+
 /** The pre-#1568 extractor, for mutating the real script back to it. */
 const SLICE_EXTRACTOR = [
-  `    | (\$b | index(\$m)) as \$i`,
+  `    | ${byteIndex("$b", "$m")} as \$i`,
   `    | (if \$i == null then error("marker") else \$b[\$i:] end) as \$after`,
-  `    | (\$after | index(\$f)) as \$j`,
+  `    | ${byteIndex("$after", "$f")} as \$j`,
   `    | (if \$j == null then error("fence") else \$after[\$j:] end) as \$block`,
-  `    | (\$block | index("\\n")) as \$k`,
+  `    | ${byteIndex("$block", '"\\n"')} as \$k`,
   `    | (if \$k == null then error("fence") else \$block[\$k + 1:] end) as \$rest`,
-  '    | ($rest | index("\\n```")) as $l',
+  `    | ${byteIndex("$rest", '"\\n```"')} as $l`,
   `    | if \$l == null then error("unterminated") else \$rest[:\$l] end`,
 ].join("\n");
 
