@@ -314,20 +314,27 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
   const pkgPath = join(projectPath, "package.json");
   if (!existsSync(pkgPath)) return;
   let pkg: Record<string, any>;
+  let raw = "";
   try {
-    pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
+    raw = readFileSync(pkgPath, "utf-8");
+    pkg = JSON.parse(raw);
     if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("not a JSON object");
   } catch (e) {
     actions.push(`OWED: package.json scripts.test — package.json could not be read (${(e as Error).message}), so nothing was written; add "scripts": { "test": "bun test" }`);
     return;
   }
-  if (pkg.scripts?.test) return;
+  // `!== undefined`, as PKG-2 reads it: an empty `"test": ""` is the consumer's, not ours to replace.
+  if (pkg.scripts?.test !== undefined) return;
   if (pkg.scripts !== undefined && (pkg.scripts === null || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts))) {
     actions.push("OWED: package.json scripts.test — \"scripts\" is not an object, so nothing was written; add a \"test\" script");
     return;
   }
   pkg.scripts = { ...(pkg.scripts ?? {}), test: "bun test" };
-  writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+  // Keep the file's own indent and line endings: this runs on the path that used to leave package.json alone.
+  const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? 2;
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const body = JSON.stringify(pkg, null, indent) + "\n";
+  writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
   actions.push("UPDATED: package.json (scripts.test)");
 }
 

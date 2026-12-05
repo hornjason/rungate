@@ -43,6 +43,19 @@ describe("ensurePackageTestScript (SC-73)", () => {
     expect(read(root).scripts).toEqual({ build: "tsc", test: "bun test" });
   });
 
+  test("keeps the file's tab indent and CRLF line endings", () => {
+    const root = repoWith('{\r\n\t"name": "fg"\r\n}\r\n');
+    ensurePackageTestScript(root, []);
+    expect(readFileSync(join(root, "package.json"), "utf-8")).toBe('{\r\n\t"name": "fg",\r\n\t"scripts": {\r\n\t\t"test": "bun test"\r\n\t}\r\n}\r\n');
+  });
+
+  test("an empty existing scripts.test is left alone", () => {
+    const text = '{"name":"fg","scripts":{"test":""}}';
+    const root = repoWith(text);
+    ensurePackageTestScript(root, []);
+    expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(text);
+  });
+
   test("never overwrites an existing scripts.test, and writes nothing", () => {
     const text = '{"name":"fg","scripts":{"test":"vitest"}}';
     const root = repoWith(text);
