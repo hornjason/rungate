@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3726-rg-w339",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        ".github/workflows/criterion-label.yml",
+        "test/criterion-label-workflow.test.ts"
+      ],
+      "issue": 3726
+    }
+  ]
+}

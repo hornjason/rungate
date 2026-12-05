@@ -66,6 +66,7 @@
  */
 
 import { boardProjectRun } from "./board-project-step";
+import { UPDATE_BOT_LOGIN } from "../github";
 
 /** The file this module generates, under `.github/workflows/`. */
 export const CRITERION_LABEL_WORKFLOW_FILE = "criterion-label.yml";
@@ -115,10 +116,47 @@ function successorRun(cli: string, args: string): string {
  * between those two jobs, and this step stays with the one it feeds.
  */
 function addFiledToBoardRun(): string {
+  return addToBoardRun(
+    ['out="$RUNNER_TEMP/criterion-successor.out"'],
+    `$(sed -n 's/^filed #\\([0-9][0-9]*\\).*/\\1/p' "$out")`,
+  );
+}
+
+/**
+ * #3726: the one issue an `opened` event names, put on the board. `opened`
+ * only: board-intake.yml already holds this same token behind `opened`, once
+ * per issue; `edited` is repeatable by an author on any issue they filed
+ * (and would re-add a card a maintainer removed), so the token never sits
+ * behind it, as phase-order.yml's header says. An issue placed by an edit
+ * gets no Criteria cell in that run, and none until a person edits its
+ * milestone (the same gap this job had before #3726): NOT covered here, a
+ * Follow-up that needs a trusted trigger rather than this job's `edited`.
+ * The issue is added before its Criteria cell is written: `board-intake.yml`
+ * adds it on the same
+ * event in a separate workflow, so nothing orders the two, and `board-mirror`
+ * writes only cards already there: a mirror that wins the race writes nothing
+ * and exits 0. Adding an item already on the board returns the existing one.
+ */
+function addPlacedToBoardRun(): string {
+  return addToBoardRun([], '"$ISSUE"');
+}
+
+/** The board's token, or UNMEASURED: an absent secret must not turn every issue event red (board-intake.yml warns the same way). */
+function projectTokenGuard(): string {
   return [
-    'out="$RUNNER_TEMP/criterion-successor.out"',
+    'if [ -z "$GITHUB_TOKEN" ]; then',
+    '  echo "::warning title=Criteria column::UNMEASURED — RUNGATE_PROJECT_TOKEN is not set, so the issue was not put on the board and its Criteria cell was not written."',
+    "  exit 0",
+    "fi",
+  ].join("\n");
+}
+
+/** `prelude` sets whatever `ids` reads; `ids` is the shell word list of issue numbers to add. */
+function addToBoardRun(prelude: string[], ids: string): string {
+  return [
+    ...prelude,
     "failed=0",
-    `for n in $(sed -n 's/^filed #\\([0-9][0-9]*\\).*/\\1/p' "$out"); do`,
+    `for n in ${ids}; do`,
     // The node id is read with the job's own token: the board's token is a
     // project token and may not read this repository's issues.
     '  content=$(GH_TOKEN="$READ_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id) || content=""',
@@ -298,5 +336,33 @@ ${indent(boardProjectRun(cli, "Criteria column", addFiledToBoardRun()))}
           PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
         run: |
 ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project "$project" --write`))}
+
+      # #3726 (SC-2779): the milestone the placement step wrote used the job's
+      # own token, which fires no \`milestoned\` event, so phase-order.yml never
+      # ran for it and the issue's Criteria cell stayed empty until a person
+      # edited a milestone. For an issue an \`opened\` event milestoned, the
+      # cell is written here, in that run; an issue an \`edited\` event placed
+      # is NOT covered: no step here fills it, and its cell stays empty until
+      # a person edits a milestone. After a refused placement too: the issue
+      # is still on the board, and its cell does not depend on its milestone. The issue is put
+      # on the board first: board-intake.yml does it on the same event, in a
+      # separate workflow, and the mirror writes only cards already there.
+      - name: Put the issue just placed on the board
+        if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login != '${UPDATE_BOT_LOGIN}' }}
+        env:
+          GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          READ_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
+          ISSUE: \${{ github.event.issue.number }}
+        run: |
+${indent(`${projectTokenGuard()}\n${boardProjectRun(cli, "Criteria column", addPlacedToBoardRun())}`)}
+
+      - name: Criteria column on the issue just placed
+        if: \${{ !cancelled() && github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login != '${UPDATE_BOT_LOGIN}' }}
+        env:
+          GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
+        run: |
+${indent(`${projectTokenGuard()}\n${boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project "$project" --write`)}`)}
 `;
 }
