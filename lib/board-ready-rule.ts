@@ -42,7 +42,7 @@
  * before the gate can go.
  */
 
-import { NAMES_NONE, NEEDS_CRITERION_LABEL, openFrontier, phaseOf } from "./board-mirror";
+import { NAMES_NONE, NEEDS_CRITERION_LABEL, nearMissDeclaration, nearMissLine, openFrontier, phaseOf } from "./board-mirror";
 import { inMilestoneFamily } from "./live-issues";
 
 /**
@@ -147,6 +147,12 @@ export interface Rankable {
    * count that was read.
    */
   readonly unblocks?: number | null;
+  /**
+   * #3847: the `nearMissDeclaration` of the issue's title and body, when the
+   * caller read them. Words a refusal only; no ranking reads it. Absent or
+   * `null` is "no near miss found or body not read".
+   */
+  readonly nearMiss?: string | null;
 }
 
 /**
@@ -182,6 +188,7 @@ export function rankableFromRestIssue(i: any): Rankable {
       typeof i.issue_dependencies_summary?.blocking === "number"
         ? (i.issue_dependencies_summary.blocking as number)
         : null,
+    nearMiss: nearMissDeclaration(`${i.title ?? ""}\n${i.body ?? ""}`),
   };
 }
 
@@ -482,10 +489,17 @@ export function workNextReading(
   const refused = needsCriterionRefusal(population, carrying);
   const asking = carrying.filter(n => !refused.includes(n));
   const refusedNames = refused.map(n => `#${n}`).join(", ");
+  // #3847: a refused carrier that did write the declaration in the wrong case is
+  // told so, by number — it still does not answer the criterion question.
+  const nearMissNote = refused
+    .map(n => ({ n, m: population.find(i => i.number === n)?.nearMiss ?? null }))
+    .filter((x): x is { n: number; m: string } => x.m !== null)
+    .map(x => ` #${x.n}: ${nearMissLine(x.m)}.`)
+    .join("");
   const refusedNote =
     refused.length === 0
       ? ""
-      : ` Refused: ${refusedNames}, which carr${refused.length === 1 ? "ies" : "y"} ${NEEDS_CRITERION_LABEL}.`;
+      : ` Refused: ${refusedNames}, which carr${refused.length === 1 ? "ies" : "y"} ${NEEDS_CRITERION_LABEL}.${nearMissNote}`;
   const askingNames = asking.map(n => `#${n}`).join(", ");
   const facts: WorkNextFacts = {
     carries: carrying.length > 0,
@@ -544,7 +558,7 @@ export function workNextReading(
         why:
           `REFUSED — ${refusedNames} carr${refused.length === 1 ? "ies" : "y"} "${label}" and also ` +
           `${NEEDS_CRITERION_LABEL}, so NOTHING was promoted: an issue that names no criterion is ` +
-          `never expedited. Name the criterion it serves, or "${NAMES_NONE}", and the label lifts.`,
+          `never expedited. Name the criterion it serves, or "${NAMES_NONE}", and the label lifts.${nearMissNote}`,
       };
     case "OVER_BOUND_DEPTH":
       return {

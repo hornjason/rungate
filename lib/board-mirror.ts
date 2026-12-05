@@ -455,6 +455,26 @@ export function answerableIds(sweep: SpecSweep): string[] {
   return [...sweep.ids, ...sweep.collisions.map(c => c.id)];
 }
 
+/**
+ * #3847: the first case-insensitive match of `NAMES_NONE` in `text` that is
+ * not the exact literal, or `null`. `Serves no criterion: x` is a near miss —
+ * `criterionAnswer` still does not count it (the exact spelling is deliberate,
+ * so nobody opts out by accident), but a refusal can now say why. Pure, and
+ * read by no decider: it only words a refusal.
+ */
+export function nearMissDeclaration(text: string): string | null {
+  const re = new RegExp(NAMES_NONE.replace(/ /g, "\\s+"), "gi");
+  for (const m of text.matchAll(re)) {
+    if (m[0] !== NAMES_NONE) return m[0];
+  }
+  return null;
+}
+
+/** The one added line a refusal carries when the issue has a near miss (#3847). */
+export function nearMissLine(match: string): string {
+  return `Found "${match}" — the declaration is lowercase: "${NAMES_NONE}"`;
+}
+
 export function criterionAnswer(
   issue: { readonly title: string; readonly body?: string | null },
   criterionIds: readonly string[],

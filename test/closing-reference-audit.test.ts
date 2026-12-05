@@ -10,6 +10,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   CLOSING_KEYWORDS,
+  closingRequirement,
+  closingRequirementMessage,
   inertClosingMessage,
   inertClosingReferences,
   isDependencyManifest,
@@ -18,6 +20,7 @@ import {
   updateBotAuthored,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
+import { criterionAnswer, nearMissDeclaration } from "../lib/board-mirror";
 
 // The real shape, reduced to the two lines that matter. Built by string
 // concatenation so the backticks that cause the defect are unambiguous in the
@@ -234,5 +237,45 @@ describe("the update bot's dependency bump", () => {
     expect(owesNoClosingReference(["SUCCESS.md"], null)).toBe(true);
     expect(owesNoClosingReference(["bun.lock"], RENOVATE)).toBe(true);
     expect(owesNoClosingReference(["bun.lock"], null)).toBe(false);
+  });
+});
+
+/**
+ * #3847, serves no criterion (SC-2609 and SC-2616 keep their spelling rule):
+ * the refusal names a near miss, `criterionAnswer` still does not answer.
+ */
+describe("#3847: the criterion refusal names a near-miss declaration", () => {
+  const criteria = { ids: ["SC-1"], unticked: [] };
+  const refuse = (title: string, body: string) => {
+    const f = closingRequirement(
+      ["lib/x.ts"], null, new Map([[7, { title, body }]]), criteria, "", 1, "o/r", "rerun-it",
+    );
+    expect(f?.kind).toBe("NO_CRITERION");
+    return closingRequirementMessage(f!, 9);
+  };
+
+  test("'Serves no criterion: x' is still refused, and the refusal names the near miss", () => {
+    const msg = refuse("t", "Serves no criterion: cleanup");
+    expect(msg).toContain('#7: Found "Serves no criterion" — the declaration is lowercase: "serves no criterion"');
+    expect(nearMissDeclaration("Serves no criterion: cleanup")).toBe("Serves no criterion");
+    expect(criterionAnswer({ title: "t", body: "Serves no criterion" }, ["SC-1"]).answered).toBe(false);
+  });
+
+  test("the exact literal passes as today", () => {
+    const f = closingRequirement(
+      ["lib/x.ts"], null, new Map([[7, { title: "t", body: "It serves no criterion." }]]), criteria, "", 1, "o/r", "r",
+    );
+    expect(f).toBeNull();
+    expect(nearMissDeclaration("serves no criterion")).toBeNull();
+  });
+
+  test("a body with neither gets no near-miss line", () => {
+    const msg = refuse("t", "nothing declared here");
+    expect(msg).not.toContain("Found ");
+    expect(msg).toEndWith("re-run this check after: rerun-it");
+  });
+
+  test("a case variant sitting after an exact literal is not what is reported", () => {
+    expect(nearMissDeclaration("serves no criterion, Serves No Criterion")).toBe("Serves No Criterion");
   });
 });
