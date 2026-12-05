@@ -108,7 +108,7 @@ function plant(root: string, rel: string, src: string): void {
  * `writeSites(root, …)` directly, because they are planted and mutated.
  */
 const REAL_TREE_SCAN_TIMEOUT_MS = 30_000;
-let realTree:ReturnType<typeof writeSites> | undefined;
+let realTree: ReturnType<typeof writeSites> | undefined;
 function realSites(): ReturnType<typeof writeSites> {
   realTree ??= writeSites(REPO);
   return realTree;
