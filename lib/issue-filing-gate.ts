@@ -1428,7 +1428,7 @@ export const INTENT_KEY_SUFFIX = "#intent";
  * told is that a call which RAN is settled by one of the two Post events
  * (`settleCommandIntents`), and Bash stops a call at 10 minutes at the longest
  * (its 600 000 ms default timeout). Thirty minutes covers that plus sibling-hook
- * latency and a permission prompt; with no settle by then the call never ran.
+ * latency; with no settle by then the call is taken never to have run.
  *
  * **It fails closed in these ways.** Nothing lapses until a settle row WRITTEN
  * BY THE PostToolUse HOOK, for the intent's own run (checkout), sits inside the
@@ -1441,7 +1441,13 @@ export const INTENT_KEY_SUFFIX = "#intent";
  * **What it does not cover:** a Post event that is lost (the settle hook crashes
  * or times out, its append fails, the CLI dies mid-command) lets a call that DID
  * file lapse after this long — the one fail-open edge, accepted because the
- * alternative is 24 h of slots held by calls that never ran.
+ * alternative is 24 h of slots held by calls that never ran. The same edge holds
+ * for a call still waiting on a permission prompt, or running under a raised Bash
+ * timeout (`BASH_MAX_TIMEOUT_MS` above 30 min), past this bound. The proof is
+ * also a successful call's settle in this run, so a run whose first filing was
+ * denied keeps the 24 h hold (fail-closed); a failed call that filed anyway, in a
+ * consumer without FilingIntentRelease, lapses like a lost Post event (fail-open).
+ * Both are accepted.
  */
 export const ORPHAN_AFTER_MS = 30 * 60 * 1000;
 
@@ -1959,7 +1965,7 @@ export type CommandSettleReading =
  * `ORPHAN_AFTER_MS`. Never releases; `releaseCommandIntents` decides that.
  */
 export function settleCommandIntents(
-  call: { toolUseId: string | null | undefined; event: "PostToolUse" | "PostToolUseFailure" },
+  call: { toolUseId: string | null | undefined; event: "PostToolUse" | "PostToolUseFailure"; at?: string },
   io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
 ): CommandSettleReading {
   if (!call.toolUseId) return { outcome: "NO_INTENT" };
@@ -1974,6 +1980,8 @@ export function settleCommandIntents(
     const wrote = io.append({
       ...intent,
       key: `${intent.key}${SETTLE_KEY_SUFFIX}`,
+      // The write time, not the intent's: `liveIntents` windows the proof by it.
+      at: call.at ?? new Date().toISOString(),
       intent: false,
       settles: intent.key,
       settledOn: call.event,

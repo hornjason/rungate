@@ -260,7 +260,7 @@ const LATER = NOW + ORPHAN_AFTER_MS + 60_000;
 const SOON = NOW + ORPHAN_AFTER_MS - 60_000;
 const budgetAt = (ledger: FilingLedgerRow[], at: number) => repoIntents(ledger, ORIGIN, at).length;
 const settle = (ledger: FilingLedgerRow[], id: string, event: "PostToolUse" | "PostToolUseFailure" = "PostToolUse") =>
-  settleCommandIntents({ toolUseId: id, event }, io(ledger));
+  settleCommandIntents({ toolUseId: id, event, at: new Date(NOW + 5 * 60_000).toISOString() }, io(ledger));
 
 describe("#3821 an intent no Post event settled lapses after a Bash call's longest run", () => {
   test("a denied call's intent stops counting once the settle hook is proven installed, a settled one keeps counting", () => {
@@ -327,6 +327,15 @@ describe("#3821 an intent no Post event settled lapses after a Bash call's longe
     const ledger = [...denied, ...ran];
     settle(ledger, "toolu_n");
     expect(intentsInRun(ledger, "run", LATER)).toBe(1);
+  });
+
+  test("the settle row carries the write time, not the intent's reservation time", () => {
+    const ledger = reserved("toolu_t", "s.20/" + AT + "/0");
+    const wrote = new Date(NOW + 7 * 60_000).toISOString();
+    expect(settleCommandIntents({ toolUseId: "toolu_t", event: "PostToolUse", at: wrote }, io(ledger)).outcome).toBe("SETTLED");
+    const row = ledger.find(r => r.settles != null);
+    expect(row?.at, "the intent was reserved at AT; the settle was written later").toBe(wrote);
+    expect(row?.at).not.toBe(AT);
   });
 
   test("settling writes only for a live intent that names the call", () => {
