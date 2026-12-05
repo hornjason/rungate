@@ -833,6 +833,27 @@ export function generatorTreeIsCurrent(generatorRoot: string, base: string): str
 const GENERATOR_INPUTS = ["lib"];
 
 /**
+ * The generated hook text is project-specific, so it may only be written into a
+ * hooks directory THIS repository owns (`<git-common-dir>/hooks`). A
+ * `core.hooksPath` that points elsewhere (a directory several repositories
+ * share) would have each repository's session rewrite the other's hook. Returns
+ * the refusal, or null when the directory is this repository's own.
+ */
+export function hooksDirIsForeign(project: string, hookPath: string): string | null {
+  try {
+    const common = execFileSync("git", ["-C", project, "rev-parse", "--git-common-dir"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const own = realpathSync(join(isAbsolute(common) ? common : join(project, common), "hooks"));
+    if (realpathSync(dirname(hookPath)) === own) return null;
+    return `${dirname(hookPath)} is not this repository's own hooks directory (core.hooksPath), so a hook written there may be shared with another repository`;
+  } catch {
+    return `this repository's own hooks directory could not be read, so ${hookPath} was left alone`;
+  }
+}
+
+/**
  * A remote-tracking `base` (`origin/main`) is only as fresh as the last fetch, and
  * a tree at a stale ref passes the ancestry test while being behind the real main.
  * Fetch it first, bounded; a fetch that fails is a refusal, not a pass. A local
@@ -873,6 +894,11 @@ export async function refreshStaleHooks(
       }
       if (behind !== null) {
         lines.push(`Hook currency: ${hook.name} is STALE and was NOT reinstalled: ${behind}`);
+        continue;
+      }
+      const foreign = hooksDirIsForeign(project, path);
+      if (foreign !== null) {
+        lines.push(`Hook currency: ${hook.name} is STALE and was NOT reinstalled: ${foreign}`);
         continue;
       }
       installHook(path, hook.content);

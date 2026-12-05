@@ -5,7 +5,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { preCommitHookScript } from '../../lib/scaffold/steps';
 import { prePushHookScript } from '../../lib/scaffold/pre-push-hook';
-import { freshenBase, generatorTreeIsCurrent } from '../../scripts/check-installed-hook-currency';
+import { freshenBase, generatorTreeIsCurrent, hooksDirIsForeign } from '../../scripts/check-installed-hook-currency';
 
 /**
  * #879 — nothing RAN the installed-hook currency check, so #874's and #891's
@@ -291,6 +291,21 @@ describe('#3729: a stale managed hook is reinstalled at session start', () => {
     git(dir, ['remote', 'add', 'origin', remote]);
     git(dir, ['push', '-q', 'origin', 'main']);
     expect(freshenBase(dir, 'origin/main')).toBeNull();
+  });
+
+  test('a stale managed hook in a core.hooksPath directory is not written, and says why', () => {
+    const stale = `${CURRENT}# stale\n`;
+    const dir = repo('refresh-hookspath', stale);
+    const shared = join(FIX, 'shared-hooks');
+    mkdirSync(shared, { recursive: true });
+    writeFileSync(join(shared, 'pre-commit'), stale, { mode: 0o755 });
+    git(dir, ['config', 'core.hooksPath', shared]);
+    const r = runHook(dir, CURRENT_TREE);
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(join(shared, 'pre-commit'), 'utf-8')).toBe(stale);
+    expect(r.out).toMatch(/NOT reinstalled.*core\.hooksPath/);
+    // and the same repository's own hooks dir is still written
+    expect(hooksDirIsForeign(dir, join(dir, '.git', 'hooks', 'pre-commit'))).toBeNull();
   });
 
   test('a hand-written hook is not replaced', () => {
