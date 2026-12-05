@@ -36,8 +36,8 @@
  * after the publish, pinned to the version just published: a merge cannot run
  * it, because the tree is meant to differ from `latest` between releases.
  *
- * Exercises, without claiming, the criterion in CODE-REVIEW-CONVERGENCE-SPEC.md
- * that this partly serves: the step runs after the publish, so "refused" is not met.
+ * Serves CRC-M15 in CODE-REVIEW-CONVERGENCE-SPEC.md, ticked by #3725 from the bound test at the end of this file:
+ * the live half is the first drill's run id in the spec; the rollback job has never run live (the spec says so).
  *
  * Every input is passed in or served from 127.0.0.1, so the file is offline.
  * The live reading is `test/published-artifact.test.ts`'s.
@@ -583,8 +583,8 @@ esac
     expect(jobText(yml, "rollback")).toContain("PREVIOUS_LATEST: ${{ needs.release.outputs.previous_latest }}");
   });
 
-  // For #3506 (criterion CRC-M15 stays unticked): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.
-  test("the spec's audit bullet for the unticked criterion records the probe run that read the token's auth, and no longer says none is recorded", () => {
+  // For #3506 (criterion CRC-M15, ticked since #3725): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.
+  test("the spec's audit bullet for CRC-M15 records the probe run that read the token's auth, and no longer says none is recorded", () => {
     const spec = readFileSync(join(ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
     const bullet = spec.split("\n").find((l) => l.startsWith("- **CRC-M15** `lib/distribution-standing.ts`"));
     expect(bullet, "the audit bullet moved: find it again").toBeDefined();
@@ -630,5 +630,11 @@ describe("CRC-M15: the staleness check reads contents, not a version string", ()
     expect(bullet, "the audit bullet moved: find it again").toBeDefined();
     expect(bullet).toContain("47389410183");
     expect(bullet).toContain("differs from what this tree would publish in 1 files");
+
+    // Half three, the wiring: the release still runs the refusal, pinned to the version, with nothing that lets it through.
+    const step = contentsStep();
+    expect(step).toContain('--version "$VERSION"');
+    expect(step).not.toContain("continue-on-error");
+    expect(step).not.toContain("|| true");
   });
 });
