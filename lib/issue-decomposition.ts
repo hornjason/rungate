@@ -1371,10 +1371,11 @@ export function unreadablePlanHeader(text: string): string | null {
       .split("|")[0]!
       .trim()
       .toLowerCase();
-  const isSeparator = (l: string | undefined) => l !== undefined && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(l);
+  const isSeparator = (l: string | undefined) => l !== undefined && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l);
   // The shared fence reader (#2130): a quoted table is never read.
   const { roles } = readFences(lines);
   let section: number | null = null; // the level of the Decomposition heading we are inside
+  let parserTables = 0; // the tables the parser's own header matched so far
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (roles[i] !== "prose") continue;
@@ -1385,7 +1386,13 @@ export function unreadablePlanHeader(text: string): string | null {
       else if (section !== null && level <= section) section = null;
       continue;
     }
-    if (!/^ {0,3}\|/.test(line) || !isSeparator(lines[i + 1]) || HEADER.test(line)) continue;
+    if (!/^ {0,3}\|/.test(line) || !isSeparator(lines[i + 1])) continue;
+    // The parser reads the FIRST header it matches only (parseDecompositionPlan), so a
+    // second parser-shaped table is a plan nothing places.
+    if (HEADER.test(line)) {
+      if (parserTables++ > 0) return line.trim();
+      continue;
+    }
     if (hasDecompositionTable(line)) return line.trim();
     if (section !== null && /^criteri(on|a)$/.test(first(line))) return line.trim();
   }

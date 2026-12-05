@@ -965,6 +965,13 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     }
   });
 
+  test("#3813 round 2: a one-hyphen delimiter row and a second parser-shaped table are both refused", () => {
+    const doc = (body: string) => `# ADR\n\n## Decomposition\n\n${body}`;
+    expect(unreadablePlanHeader(doc("| Criterion | Slice | Files |\n|-|-|-|\n| SC-1 | s | lib/x.ts |\n")), "one hyphen").toBe("| Criterion | Slice | Files |");
+    expect(unreadablePlanHeader(doc(`${TABLE}\n${TABLE}`)), "second parser-shaped table").not.toBeNull();
+    expect(unreadablePlanHeader(doc(TABLE)), "one parser-shaped table").toBeNull();
+  });
+
   test("#3813: adrPlacement reports a newly accepted ADR with an unreadable plan table as unmeasured, not placed", () => {
     const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
     const adr = (status: string) => `---\nstatus: ${status}\n---\n# ADR\n\n## Decomposition\n\n${bad}`;
