@@ -441,9 +441,10 @@ describe("an ignored .rungate/ beside node_modules/ does not hold a finished wor
     writeFileSync(join(wt, ".env.local"), "SECRET=1\n");
     const reading = cleanReading(wt);
     expect(reading.measured).toBe(true);
-    const value = (reading as { value: { clean: boolean; entries: number } }).value;
+    const value = (reading as { value: { clean: boolean; entries: number; ignoredHeld?: string[] } }).value;
     expect(value.clean).toBe(false);
-    expect(value.entries).toBe(1);
+    expect(value.entries).toBe(0);
+    expect(value.ignoredHeld).toEqual([".env.local"]);
   });
 
   for (const rel of [
@@ -459,7 +460,7 @@ describe("an ignored .rungate/ beside node_modules/ does not hold a finished wor
       const wt = worktreeIgnoring();
       mkdirSync(join(wt, ".rungate", ...rel.split("/").slice(0, -1)), { recursive: true });
       writeFileSync(join(wt, ".rungate", rel), "{}\n");
-      expect(holdsIgnoredWork(wt)).toBe(true);
+      expect(holdsIgnoredWork(wt).length).toBeGreaterThan(0);
     });
   }
 
@@ -467,7 +468,7 @@ describe("an ignored .rungate/ beside node_modules/ does not hold a finished wor
     const wt = worktreeIgnoring();
     rmSync(join(wt, "node_modules"), { recursive: true });
     symlinkSync(tmpdir(), join(wt, "node_modules"));
-    expect(holdsIgnoredWork(wt)).toBe(false);
+    expect(holdsIgnoredWork(wt)).toEqual([]);
   });
 
   test("an ignored FILE named .rungate still holds the worktree (#3471 round 1)", () => {
@@ -475,11 +476,150 @@ describe("an ignored .rungate/ beside node_modules/ does not hold a finished wor
     rmSync(join(wt, ".rungate"), { recursive: true });
     writeFileSync(join(wt, ".rungate"), "notes\n");
     writeFileSync(join(wt, ".gitignore"), "node_modules/\n.rungate\n");
-    expect(holdsIgnoredWork(wt)).toBe(true);
+    expect(holdsIgnoredWork(wt).length).toBeGreaterThan(0);
   });
 
   test("a failed listing still reads as holding some", () => {
-    expect(holdsIgnoredWork(join(tmpdir(), `no-such-dir-${Date.now()}`))).toBe(true);
+    expect(holdsIgnoredWork(join(tmpdir(), `no-such-dir-${Date.now()}`)).length).toBeGreaterThan(0);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * #3761: nested node_modules, empty ignored directories, and a reason that
+ * names the reading that held the tree
+ * ------------------------------------------------------------------ */
+
+describe("an ignored-file hold is named, and rebuilt or empty ignored paths do not hold (#3761)", () => {
+  function worktreeWith(ignore: string, rebuiltIgnored?: string[]) {
+    const root = scratchDir("ignored-3761");
+    git(root, "init", "-q", "-b", "main");
+    writeFileSync(join(root, ".gitignore"), ignore);
+    writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
+    // A tracked file in dashboard/ keeps git from collapsing it to one `dashboard/` entry, as in DDB.
+    mkdirSync(join(root, "dashboard"), { recursive: true });
+    writeFileSync(join(root, "dashboard", "package.json"), "{}\n");
+    if (rebuiltIgnored) {
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(
+        join(root, ".claude", "rungate", "config.json"),
+        JSON.stringify({ worktrees: { rebuiltIgnored } }),
+      );
+    }
+    git(root, "add", "-A");
+    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base");
+    const wt = join(root, "..", `wt-3761-${Date.now()}-${fixtureSeq++}`);
+    scratch.push(wt);
+    git(root, "worktree", "add", "-q", "-b", `feature/3761-${fixtureSeq}`, wt);
+    return wt;
+  }
+  const valueOf = (wt: string) =>
+    (cleanReading(wt) as { value: { clean: boolean; entries: number; ignoredHeld?: string[] } }).value;
+
+  test("a tree holding only dashboard/node_modules/ reads clean", () => {
+    const wt = worktreeWith("node_modules/\n");
+    mkdirSync(join(wt, "dashboard", "node_modules", "pkg"), { recursive: true });
+    writeFileSync(join(wt, "dashboard", "node_modules", "pkg", "i.js"), "x\n");
+    expect(holdsIgnoredWork(wt)).toEqual([]);
+    expect(valueOf(wt)).toEqual({ clean: true, entries: 0 });
+  });
+
+  test("a nested node_modules SYMLINK reads clean", () => {
+    const wt = worktreeWith("node_modules\n");
+    symlinkSync(tmpdir(), join(wt, "dashboard", "node_modules"));
+    expect(holdsIgnoredWork(wt)).toEqual([]);
+  });
+
+  test("an empty ignored data/cache/ reads clean", () => {
+    const wt = worktreeWith("data/\n");
+    mkdirSync(join(wt, "data", "cache"), { recursive: true });
+    expect(valueOf(wt)).toEqual({ clean: true, entries: 0 });
+  });
+
+  test("an ignored directory holding a file is not empty: it holds, by name", () => {
+    const wt = worktreeWith("data/\n");
+    mkdirSync(join(wt, "data", "cache"), { recursive: true });
+    writeFileSync(join(wt, "data", "cache", "keep.json"), "{}\n");
+    expect(holdsIgnoredWork(wt)).toEqual(["data/"]);
+  });
+
+  test("an ignored .env.local is kept, named as an ignored-file hold and not as a change", () => {
+    const wt = worktreeWith("node_modules/\n.env.local\n");
+    mkdirSync(join(wt, "dashboard", "node_modules"), { recursive: true });
+    writeFileSync(join(wt, ".env.local"), "SECRET=1\n");
+    expect(valueOf(wt)).toEqual({ clean: false, entries: 0, ignoredHeld: [".env.local"] });
+  });
+
+  test("evidenceFor says `ignored files held: .env.local`, not `1 uncommitted change(s)`", () => {
+    const wt = worktreeWith(".env.local\n");
+    writeFileSync(join(wt, ".env.local"), "SECRET=1\n");
+    const readings = { ...allAbandonedWard(), clean: cleanReading(wt) } as Readings;
+    const why = evidenceFor(RECORD, readings).join(" | ");
+    expect(why).toContain("ignored files held: .env.local");
+    expect(why).not.toContain("uncommitted change");
+  });
+
+  test("evidenceFor still says `N uncommitted change(s)` for a git status entry", () => {
+    const wt = worktreeWith("node_modules/\n");
+    writeFileSync(join(wt, "new.ts"), "x\n");
+    const readings = { ...allAbandonedWard(), clean: cleanReading(wt) } as Readings;
+    expect(evidenceFor(RECORD, readings).join(" | ")).toContain("1 uncommitted change(s)");
+  });
+
+  test("worktrees.rebuiltIgnored lets test-results/x.json pass", () => {
+    const wt = worktreeWith("test-results/\n", ["test-results/"]);
+    mkdirSync(join(wt, "test-results"));
+    writeFileSync(join(wt, "test-results", "x.json"), "{}\n");
+    expect(valueOf(wt)).toEqual({ clean: true, entries: 0 });
+  });
+
+  test("without rebuiltIgnored the same test-results/x.json holds", () => {
+    const wt = worktreeWith("test-results/\n");
+    mkdirSync(join(wt, "test-results"));
+    writeFileSync(join(wt, "test-results", "x.json"), "{}\n");
+    expect(holdsIgnoredWork(wt)).toEqual(["test-results/"]);
+  });
+
+  test("a configured prefix does not widen to a sibling that merely starts with the same letters", () => {
+    const wt = worktreeWith("test-results/\ntest-results-notes/\n", ["test-results/"]);
+    mkdirSync(join(wt, "test-results-notes"));
+    writeFileSync(join(wt, "test-results-notes", "n.txt"), "mine\n");
+    expect(holdsIgnoredWork(wt)).toEqual(["test-results-notes/"]);
+  });
+
+  test("a malformed rebuiltIgnored (absolute, `..`, non-string) names nothing", () => {
+    const wt = worktreeWith("data/\nother/\n", ["/", "..", "", "../data", 7 as unknown as string, "other"]);
+    mkdirSync(join(wt, "data"));
+    writeFileSync(join(wt, "data", "x"), "x\n");
+    mkdirSync(join(wt, "other"));
+    writeFileSync(join(wt, "other", "y"), "y\n");
+    // The valid `other` entry is honoured and every malformed one is dropped: the
+    // filter ran, and it did not drop everything.
+    expect(holdsIgnoredWork(wt)).toEqual(["data/"]);
+  });
+
+  test("an ignored regular FILE named node_modules at depth still holds (somebody's notes)", () => {
+    const wt = worktreeWith("node_modules\n");
+    writeFileSync(join(wt, "dashboard", "node_modules"), "notes\n");
+    expect(holdsIgnoredWork(wt)).toEqual(["dashboard/node_modules"]);
+  });
+
+  test("an ignored directory holding a symlink or a deep file is not empty", () => {
+    const wt = worktreeWith("data/\n");
+    mkdirSync(join(wt, "data", "a", "b"), { recursive: true });
+    symlinkSync(tmpdir(), join(wt, "data", "a", "b", "link"));
+    expect(holdsIgnoredWork(wt)).toEqual(["data/"]);
+  });
+
+  test("a config that cannot be read makes the reading UNMEASURED, never clean", () => {
+    // `.claude/` is ignored here so the broken config is invisible to `git status`
+    // and the ignored-file reading, which is the one that reads it, is reached.
+    const wt = worktreeWith("data/\n.claude/\n");
+    mkdirSync(join(wt, "data"));
+    writeFileSync(join(wt, "data", "x"), "x\n");
+    mkdirSync(join(wt, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(wt, ".claude", "rungate", "config.json"), "{not json");
+    const reading = cleanReading(wt);
+    expect(reading.measured).toBe(false);
   });
 });
 

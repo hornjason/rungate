@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3761-nuc-w29",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "test/worktree-census.test.ts"
+      ],
+      "issue": 3761
+    }
+  ]
+}

@@ -80,6 +80,7 @@ import { execFileSync } from "child_process";
 import { lstatSync, readdirSync, realpathSync, writeFileSync } from "fs";
 import { join } from "path";
 import { landedOnMain } from "../lib/worktree-landed";
+import { configuredRebuiltIgnored } from "../lib/config-loader";
 import { gitIsolatedArgs, gitIsolatedEnv } from "../lib/git-isolation";
 
 /**
@@ -350,7 +351,14 @@ export function mergeReading(
  * config of `status.showUntrackedFiles=no` would otherwise hide untracked work
  * from this reading (and from `git worktree remove`'s own refusal).
  */
-export function cleanReading(dir: string): Measured<{ clean: boolean; entries: number }> {
+/** `entries` counts `git status` lines; `ignoredHeld` names the ignored paths that held the tree (#3761). */
+export interface CleanReading {
+  clean: boolean;
+  entries: number;
+  ignoredHeld?: string[];
+}
+
+export function cleanReading(dir: string): Measured<CleanReading> {
   let out: string;
   try {
     out = censusGit(["--no-optional-locks", "-C", dir, "status", "--porcelain", "--untracked-files=all"]);
@@ -360,8 +368,42 @@ export function cleanReading(dir: string): Measured<{ clean: boolean; entries: n
   }
   const lines = out.split("\n").filter(l => l.trim() !== "");
   // An ignored file is invisible to `status` and deleted by `worktree remove`.
-  const ignored = lines.length === 0 && holdsIgnoredWork(dir);
-  return took({ clean: lines.length === 0 && !ignored, entries: lines.length + (ignored ? 1 : 0) });
+  // `entries` counts `status` lines only; an ignored-file hold is named in
+  // `ignoredHeld`, so the reason can say which reading held the tree (#3761).
+  let ignoredHeld: string[] = [];
+  if (lines.length === 0) {
+    try {
+      ignoredHeld = holdsIgnoredWork(dir);
+    } catch (e) {
+      const msg = String((e as Error).message || "").split("\n")[0].trim();
+      return couldNotRead(`worktrees.rebuiltIgnored unreadable: ${msg}`);
+    }
+  }
+  return took({
+    clean: lines.length === 0 && ignoredHeld.length === 0,
+    entries: lines.length,
+    ...(ignoredHeld.length > 0 ? { ignoredHeld } : {}),
+  });
+}
+
+/** A regular file, or anything unreadable (so it holds): never a directory or a symlink. */
+function isRegularFile(abs: string): boolean {
+  try {
+    return lstatSync(abs).isFile();
+  } catch {
+    return true;
+  }
+}
+
+/** True when nothing but directories lies under `abs` — `git worktree remove` loses nothing there. */
+function holdsNoFiles(abs: string): boolean {
+  let entries;
+  try {
+    entries = readdirSync(abs, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  return entries.every(e => e.isDirectory() && holdsNoFiles(join(abs, e.name)));
 }
 
 /**
@@ -373,31 +415,51 @@ export function cleanReading(dir: string): Measured<{ clean: boolean; entries: n
  * A listing that fails reads as "holds some": the grace is for rows we are
  * sure about. (#3420 round 2)
  */
-export function holdsIgnoredWork(dir: string): boolean {
+export function holdsIgnoredWork(
+  dir: string,
+  rebuiltIgnored: () => string[] = () => configuredRebuiltIgnored(dir),
+): string[] {
   let out: string;
   try {
     out = censusGit(["--no-optional-locks", "-C", dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]);
   } catch {
-    return true;
+    return ["(the ignored-file listing failed)"];
   }
-  // `node_modules` may be a symlink (regenerable), so both forms pass; `.rungate` only as a
-  // DIRECTORY: a bare `.rungate` is a file or symlink that may hold someone's notes.
-  const REBUILT = new Set(["node_modules", "node_modules/", ".rungate/"]);
-  const held = out.split("\n").some(l => l.trim() !== "" && !REBUILT.has(l.trim()));
-  if (held) return true;
+  // `node_modules` passes at ANY depth, directory or symlink (regenerable: `dashboard/node_modules/`
+  // is rebuilt exactly as the top-level one is); `.rungate` only at the top, as a DIRECTORY: a
+  // bare `.rungate` is a file or symlink that may hold someone's notes. An ignored directory
+  // holding no files passes too. Everything else is a hold, unless the consumer names it.
+  const listed = out.split("\n").map(l => l.trim()).filter(l => l !== "");
+  const candidates = listed.filter(l => {
+    if (l === ".rungate/") return false;
+    if (l.replace(/\/$/, "").split("/").pop() === "node_modules") {
+      // A directory or a symlink an install rebuilds; a regular FILE of that name is somebody's notes.
+      return isRegularFile(join(dir, l));
+    }
+    if (l.endsWith("/") && holdsNoFiles(join(dir, l))) return false;
+    return true;
+  });
+  // Read the config only when something is left to excuse: a stale or broken config must not
+  // turn a tree the built-in rules already pass into an unreadable one.
+  const prefixes = candidates.length > 0 ? rebuiltIgnored().map(p => p.replace(/\/+$/, "")) : [];
+  const held = candidates.filter(l => {
+    const bare = l.replace(/\/$/, "");
+    return !prefixes.some(p => bare === p || bare.startsWith(`${p}/`));
+  });
   // `.rungate/` is exempt only while everything ignored inside it is a report a command
   // regenerates. An ALLOWLIST: any other file (transcripts, history, iteration logs, a
   // record nobody listed) holds the worktree, so an unlisted writer errs toward keeping.
-  if (out.split("\n").some(l => l.trim() === ".rungate/")) {
+  if (listed.includes(".rungate/")) {
     let inner: string;
     try {
       inner = censusGit(["--no-optional-locks", "-C", dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--", ".rungate"]);
     } catch {
-      return true;
+      return [...held, ".rungate/"];
     }
-    return inner.split("\n").some(l => l.trim() !== "" && !REGENERATED_RUNGATE.has(l.trim()));
+    const stray = inner.split("\n").map(l => l.trim()).filter(l => l !== "" && !REGENERATED_RUNGATE.has(l));
+    held.push(...stray);
   }
-  return false;
+  return held;
 }
 
 /** The only files under `.rungate/` a command rebuilds (`writeFindingsReport`, #3471 round 3). */
@@ -582,7 +644,7 @@ export function ageReading(
 
 export interface Readings {
   merge: Measured<{ state: MergeState; pr: number | null }>;
-  clean: Measured<{ clean: boolean; entries: number }>;
+  clean: Measured<CleanReading>;
   holders: Measured<Holder[]>;
   age: Measured<AgeValue>;
 }
@@ -668,7 +730,14 @@ export function evidenceFor(record: WorktreeRecord, r: Readings): string[] {
     why.push(`merge: ${r.merge.value.state}`);
   }
   if (!r.clean.measured) why.push(`clean UNMEASURED (${r.clean.why})`);
-  else if (!r.clean.value.clean) why.push(`${r.clean.value.entries} uncommitted change(s)`);
+  else if (!r.clean.value.clean) {
+    const { entries, ignoredHeld } = r.clean.value;
+    if (entries > 0 || !ignoredHeld?.length) why.push(`${entries} uncommitted change(s)`);
+    if (ignoredHeld?.length) {
+      const more = ignoredHeld.length > 3 ? ` (+${ignoredHeld.length - 3} more)` : "";
+      why.push(`ignored files held: ${ignoredHeld.slice(0, 3).join(", ")}${more}`);
+    }
+  }
   if (!r.holders.measured) why.push(`holders UNMEASURED (${r.holders.why})`);
   else if (r.holders.value.length > 0) {
     const names = [...new Set(r.holders.value.map(h => `${h.command}[${h.pid}]`))].slice(0, 4);
@@ -690,7 +759,7 @@ export interface CensusRow {
   verdict: Verdict;
   readings: {
     merge: Measured<{ state: MergeState; pr: number | null }>;
-    clean: Measured<{ clean: boolean; entries: number }>;
+    clean: Measured<CleanReading>;
     holders: Measured<{ count: number; by: string[] }>;
     age: Measured<{ newestMtimeMs: number; ageMs: number; stale: boolean }>;
   };
