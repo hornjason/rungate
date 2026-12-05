@@ -1831,7 +1831,7 @@ export const FILED_ISSUE_URL = /https?:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/issues\/\d
  * the intent standing — the cap fails closed (#3809).
  */
 export type CommandReleaseReading =
-  /** The command failed and no issue URL is in its output: its intents were given back. */
+  /** The command failed with an error that proves nothing was sent: its intents were given back. */
   | { outcome: "RELEASED"; released: number }
   /** The command's output names a created issue, so its intent is a real filing. */
   | { outcome: "KEPT_FILED" }
@@ -1841,6 +1841,25 @@ export type CommandReleaseReading =
   | { outcome: "UNMEASURED" }
   /** No live intent carries this `tool_use_id`: nothing to do, nothing written. */
   | { outcome: "NO_INTENT" };
+
+/**
+ * `gh issue create` errors raised BEFORE any request reaches GitHub: a body
+ * file that cannot be read, no credentials, a flag or usage error. Each is
+ * matched by a case in test/filing-intent-release.test.ts. Anything else —
+ * network, timeout, 5xx, a kill, unknown text — is not in this list.
+ */
+export const PROVABLY_UNSENT_ERROR = new RegExp(
+  [
+    String.raw`open [^\n]+: no such file or directory`,
+    String.raw`open [^\n]+: permission denied`,
+    String.raw`gh auth login`,
+    String.raw`unknown flag: `,
+    String.raw`required flag\(s\) .* not set`,
+    String.raw`must provide \`?--title\`? and \`?--body\``,
+    String.raw`accepts \d+ arg\(s\), received \d+`,
+    String.raw`unknown command "`,
+  ].join("|"),
+);
 
 /**
  * Whether a Bash command is one simple invocation, so its failure IS its
@@ -1863,7 +1882,8 @@ export function isPlainCommand(command: string | null | undefined): boolean {
  * PostToolUseFailure hook that cannot rebuild the intent's key and so finds it
  * by `toolUseId`.
  *
- * **Only a failure with no issue URL releases.** A successful call (`failed`
+
+ * **Only a failure whose output matches `PROVABLY_UNSENT_ERROR` releases.** A successful call (`failed`
  * false) never does, whatever it printed: gh prints the URL on success and a
  * success without one was redirected, which is unreadable, not unfiled. An
  * interrupted call may have created the issue before the interrupt.
@@ -1904,6 +1924,10 @@ export function releaseCommandIntents(
   if (!call.failed || call.interrupted === true || typeof call.output !== "string" || !isPlainCommand(call.command)) {
     return { outcome: "KEPT_UNREADABLE" };
   }
+  // Only an error that proves nothing was sent releases (Decisions ruling,
+  // #3809 comment): a network error, timeout, kill or any unrecognised output
+  // may follow a create the server already accepted, so those keep the intent.
+  if (!PROVABLY_UNSENT_ERROR.test(call.output)) return { outcome: "KEPT_UNREADABLE" };
   let released = 0;
   for (const intent of live) if (releaseAllowance(intent, io.append)) released++;
   return released === live.length ? { outcome: "RELEASED", released } : { outcome: "UNMEASURED" };

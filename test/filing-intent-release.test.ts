@@ -99,6 +99,43 @@ describe("#3809 releaseCommandIntents", () => {
     }
   });
 
+  test("only an error that proves nothing was sent releases; network, timeout, kill and unknown text keep the intent", () => {
+    const unsent = [
+      "open /x/body.md: no such file or directory",
+      "open /x/body.md: permission denied",
+      "To get started with GitHub CLI, please run:  gh auth login",
+      "unknown flag: --bogus",
+      "required flag(s) \"title\" not set",
+      "must provide `--title` and `--body` (or `--fill`) when not running interactively",
+      "accepts 0 arg(s), received 1",
+      'unknown command "creat" for "gh issue"',
+    ];
+    for (const out of unsent) {
+      const ledger = reserved("toolu_u");
+      expect(
+        releaseCommandIntents({ command: CMD, toolUseId: "toolu_u", failed: true, output: `Exit code 1\n${out}` }, io(ledger)).outcome,
+        out,
+      ).toBe("RELEASED");
+      expect(budget(ledger)).toBe(0);
+    }
+    const maybeSent = [
+      "error connecting to api.github.com",
+      "Post \"https://api.github.com/graphql\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+      "HTTP 502: Bad Gateway",
+      "Killed",
+      "something nobody has seen before",
+      "",
+    ];
+    for (const out of maybeSent) {
+      const ledger = reserved("toolu_v");
+      expect(
+        releaseCommandIntents({ command: CMD, toolUseId: "toolu_v", failed: true, output: `Exit code 1\n${out}` }, io(ledger)).outcome,
+        out,
+      ).toBe("KEPT_UNREADABLE");
+      expect(budget(ledger)).toBe(1);
+    }
+  });
+
   test("no matching intent writes nothing: other id, no id, unnamed intent, already released", () => {
     const ledger = reserved("toolu_d");
     for (const id of ["toolu_other", null, undefined, ""]) {
