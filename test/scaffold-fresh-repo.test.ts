@@ -1,5 +1,7 @@
 /**
- * A fresh scaffold must pass its own PKG-2 check (#3816, SC-73).
+ * A fresh scaffold must pass its own PKG-2 check (#3816, SC-73). This file covers
+ * the `scripts.test` field only: PKG-2 also needs `"type": "module"`, which the scaffold
+ * does not write yet (a follow-up on SC-73), so a package.json without it still fails there.
  *
  * hornjason/fleetglass had `devDependencies.rungate` already, so
  * `addPaiHarnessDevDep` took its SKIP path and returned before it reached the
