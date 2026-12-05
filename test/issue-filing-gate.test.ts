@@ -9075,11 +9075,17 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
     expect(r.refusal ?? "").toContain("repository cap 36 (closed 44 > opened 32 in 24h)");
   });
 
-  test("FG-3791g: the reservation stage decides against the same cap — a race at 36 loses naming cap 36", async () => {
-    // 30 are visible to the pre-read (admitted under 36); by the re-read after
-    // the intent is appended, 36 are. A reservation still comparing against 24
-    // would lose at the pre-read already, so this row separates the two sites.
-    const r = await gate(30, { reading: "MEASURED", opened: 32, closed: 44 }, { ship: DIRECT }, 36);
+  test("FG-3791g: the reservation stage decides against the same cap — a race to 35 is admitted, a race to 36 loses naming cap 36", async () => {
+    // The pre-read sees 30 and admits under 36. By the re-read after the
+    // intent is appended, 35 or 36 are visible. At 35 the intent's ordinal is
+    // 36, within 36 but over 24: a reservation that still compared against 24
+    // would lose it, so the admit row is the one that binds the reservation
+    // stage. At 36 the ordinal is 37 and both numbers refuse, so that row binds
+    // only the number the refusal names.
+    const growth: NetGrowthReading = { reading: "MEASURED", opened: 32, closed: 44 };
+    const admitted = await gate(30, growth, { ship: DIRECT }, 35);
+    expect(admitted.rows[0].refusal, "ordinal 36 of 36 is within the budget").toBeNull();
+    const r = await gate(30, growth, { ship: DIRECT }, 36);
     expect(r.rows[0].refusal).toBe("OVER_CAP");
     expect(r.refusal ?? "").toContain("repository cap 36 (closed 44 > opened 32 in 24h)");
   });

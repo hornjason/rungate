@@ -1843,6 +1843,7 @@ export function overCapReason(
   // The repository's refusal names its own cap and why (#3791); the per-run
   // sentence about the ceiling would describe a different number beside it.
   const basis = scope === "repository" ? null : netGrowthSentence(growth);
+  const repoReading = repoFilingsCap(growth);
   return [
     ...(unreadConfig === undefined
       ? []
@@ -1853,7 +1854,9 @@ export function overCapReason(
         ]),
     scope === "repository"
       ? `this repository has already had ${already} issue(s) filed in the last ${RUN_WINDOW_MS / 3_600_000}h ` +
-        `across every checkout, and the budget is ${cap}: repository cap ${cap} (${repoFilingsCap(growth).why}). ` +
+        // The number and its reason come from ONE call, so they cannot describe
+        // different decisions; for this scope the `cap` parameter is not read.
+        `across every checkout, and the budget is ${repoReading.cap}: repository cap ${repoReading.cap} (${repoReading.why}). ` +
         `The overflow is a comment. It is ONE budget ` +
         `for the whole fleet, so a fresh worktree does not bring a fresh allowance.`
       : `this run has already filed ${already} issue(s) in the last ${RUN_WINDOW_MS / 3_600_000}h, and the cap is ` +
