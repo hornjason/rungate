@@ -31,9 +31,10 @@ on:
 permissions:
   contents: read
 
-# One at a time, never cancelled: a run can be mid-write.
+# One at a time per issue, never cancelled: a run can be mid-write, and a
+# single shared slot would drop the middle of three pending runs.
 concurrency:
-  group: board-hold
+  group: board-hold-${{ github.event.issue.number }}
   cancel-in-progress: false
 
 jobs:

@@ -12,7 +12,8 @@ import {
   type HoldTarget,
 } from "../lib/board-hold";
 import { boardWritesOf, handEditVerdict, type BoardWrite, type HoldContext, type IssueCommentRead } from "../lib/hand-edits";
-import { EXIT_REFUSED, report } from "../scripts/board-hold";
+import { EXIT_REFUSED, liveDeps, report } from "../scripts/board-hold";
+import { HAND_EDITS_REFUSAL_EXIT, main, type HandEditsSource } from "../scripts/hand-edits";
 
 /**
  * #3789: a `Hold:` comment makes the pipeline label a payload issue and move
@@ -29,7 +30,11 @@ const ID = { account: BOT, since: SINCE };
 describe("#3789: what a comment declares", () => {
   test("`Hold:` and `Unhold:` at the start declare; anything else does not", () => {
     expect(parseHoldComment("Hold: waiting on Jason")).toEqual({ kind: "hold", reason: "waiting on Jason" });
-    expect(parseHoldComment("  Hold:data not landed\nsecond line")).toEqual({ kind: "hold", reason: "data not landed\nsecond line" });
+    expect(parseHoldComment("Hold:data not landed\nsecond line")).toEqual({ kind: "hold", reason: "data not landed\nsecond line" });
+    // The workflow's `startsWith` filter starts no run for a leading space or newline,
+    // so the parser must not read one as a declaration either.
+    expect(parseHoldComment("  Hold: indented")).toBeNull();
+    expect(parseHoldComment("\nHold: after a newline")).toBeNull();
     expect(parseHoldComment("Unhold: Jason answered")).toEqual({ kind: "unhold", reason: "Jason answered" });
     expect(parseHoldComment("Unhold:")).toEqual({ kind: "unhold", reason: "" });
     expect(parseHoldComment("Hold:")).toEqual({ kind: "hold", reason: "" });
@@ -213,6 +218,28 @@ describe("#3789: the hand-edit reading and a hold", () => {
     expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, author: null }])).status).toBe("short");
   });
 
+  test("a different person's write within the window is a hand edit, even after the owner's Hold:", () => {
+    const other = [
+      pipelineWrite,
+      person("labeled", HOLD_LABEL, "2026-12-05T13:00:20Z", { actor: "someone-else" }),
+      person("project status", "Backlog", "2026-12-05T13:00:30Z", { actor: null, actorType: null }),
+    ];
+    const v = handEditVerdict(other, ID, null, ctx([hold]));
+    expect(v.status === "short" && v.edits).toHaveLength(2);
+    // The commenter's own write, compared without case, is excused.
+    const own = [pipelineWrite, person("labeled", HOLD_LABEL, "2026-12-05T13:00:20Z", { actor: "HornJason" })];
+    expect(handEditVerdict(own, ID, null, ctx([hold])).status).toBe("met");
+  });
+
+  test("only helm-hold is excused: another configured hold label stays a hand edit", () => {
+    const other = [pipelineWrite, person("labeled", "board-reading", "2026-12-05T13:00:20Z")];
+    const v = handEditVerdict(other, ID, null, ctx([hold]));
+    expect(v.status === "short" && v.edits).toHaveLength(1);
+    const unhold = { ...hold, body: "Unhold: ok" };
+    const released = [pipelineWrite, person("unlabeled", "board-reading", "2026-12-05T13:00:20Z")];
+    expect(handEditVerdict(released, ID, null, ctx([unhold])).status).toBe("short");
+  });
+
   test("a comment on another issue, or after the writes, or past the window, excuses nothing", () => {
     expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, issue: 3139 }])).status).toBe("short");
     expect(handEditVerdict(writes, ID, null, ctx([{ ...hold, at: "2026-12-05T13:05:00Z" }])).status).toBe("short");
@@ -284,5 +311,129 @@ describe("#3789: the workflow", () => {
 
   test("it writes with the pipeline's project token, not the built-in one", () => {
     expect(yml).toContain("GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}");
+  });
+
+  test("the concurrency group is per issue, so one issue's runs cannot drop another's pending run", () => {
+    expect(yml).toMatch(/group: board-hold-\$\{\{ github\.event\.issue\.number \}\}/);
+    expect(yml).toContain("cancel-in-progress: false");
+  });
+
+  test("the `if:` filter and the parser agree on what begins a hold comment", () => {
+    const m = /startsWith\(github\.event\.comment\.body, '([^']+)'\) \|\| startsWith\(github\.event\.comment\.body, '([^']+)'\)/.exec(yml);
+    expect(m?.slice(1)).toEqual(["Hold:", "Unhold:"]);
+    for (const w of [" Hold: x", "\nUnhold: x"]) expect(parseHoldComment(w)).toBeNull();
+  });
+});
+
+describe("#3789: the live deps, against a fake graphql", () => {
+  const PROJECT = "PVT_board";
+  function fake(issue: Record<string, unknown> | null, label: { id: string } | null = { id: "LA_1" }) {
+    const calls: { q: string; v: Record<string, unknown> }[] = [];
+    const graphql = async (q: string, v: Record<string, unknown>) => {
+      calls.push({ q, v });
+      return { repository: { label, issue } };
+    };
+    return { calls, deps: liveDeps("acme/widgets", PROJECT, graphql) };
+  }
+  const issueNode = (over: Record<string, unknown> = {}) => ({
+    id: "I_1",
+    labels: { pageInfo: { hasNextPage: false }, nodes: [{ name: "Engine" }] },
+    projectItems: {
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        { id: "PVTI_other", project: { id: "PVT_other" } },
+        { id: "PVTI_mine", project: { id: PROJECT } },
+      ],
+    },
+    ...over,
+  });
+
+  test("read asks for the label, the issue's labels and its cards, and picks the card on the configured project", async () => {
+    const f = fake(issueNode());
+    const t = await f.deps.read(3125, HOLD_LABEL);
+    expect(t).toEqual({ issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine" });
+    expect(f.calls[0]!.v).toEqual({ owner: "acme", name: "widgets", number: 3125, label: HOLD_LABEL });
+    for (const part of ["label(name:$label)", "labels(first:100)", "projectItems(first:50)", "project{ id }"]) {
+      expect(f.calls[0]!.q).toContain(part);
+    }
+  });
+
+  test("read sees an existing label without case, a missing label, and a card on no configured project", async () => {
+    const labelled = fake(issueNode({ labels: { pageInfo: { hasNextPage: false }, nodes: [{ name: "Helm-Hold" }] } }));
+    expect((await labelled.deps.read(1, HOLD_LABEL)).labeled).toBe(true);
+    const none = fake(issueNode({ projectItems: { pageInfo: { hasNextPage: false }, nodes: [{ id: "x", project: { id: "PVT_other" } }] } }), null);
+    const t = await none.deps.read(1, HOLD_LABEL);
+    expect(t.itemId).toBeNull();
+    expect(t.labelId).toBeNull();
+  });
+
+  test("read refuses a missing issue and a truncated page rather than reading it as 'not labelled'", async () => {
+    await expect(fake(null).deps.read(1, HOLD_LABEL)).rejects.toThrow(/was not found/);
+    const long = fake(issueNode({ labels: { pageInfo: { hasNextPage: true }, nodes: [] } }));
+    await expect(long.deps.read(1, HOLD_LABEL)).rejects.toThrow(/past one page/);
+  });
+
+  test("setLabel adds with addLabelsToLabelable and removes with removeLabelsFromLabelable, by node id", async () => {
+    const f = fake(issueNode());
+    const target: HoldTarget = { issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine" };
+    await f.deps.setLabel(target, true);
+    await f.deps.setLabel(target, false);
+    expect(f.calls[0]!.q).toContain("addLabelsToLabelable");
+    expect(f.calls[1]!.q).toContain("removeLabelsFromLabelable");
+    for (const c of f.calls) expect(c.v).toEqual({ id: "I_1", labels: ["LA_1"] });
+  });
+});
+
+describe("#3789: scripts/hand-edits.ts end to end with a Hold comment on the timeline", () => {
+  const BOT_ = "rungate-bot";
+  const since = "2026-11-18T10:00:00Z";
+  const REPO_ = `${OWNER}/widgets`;
+  const actor = (login: string) => ({ __typename: "User", login });
+  function source(events: Record<string, unknown>[]) {
+    return (): HandEditsSource => ({
+      graphql: async (q, v) => {
+        if (q.includes("milestones(")) {
+          return {
+            repository: {
+              milestones: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [{ title: "Convergence Phase 1", issues: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ number: 3125 }] } }],
+              },
+            },
+          };
+        }
+        void v;
+        return {
+          repository: {
+            issue: {
+              number: 3125,
+              createdAt: "2026-11-01T00:00:00Z",
+              userContentEdits: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: events },
+            },
+          },
+        };
+      },
+      repoEvents: async page => (page === 1 ? [{ event: "labeled", created_at: "2020-01-01T00:00:00Z", issue: { number: 1 } }] : []),
+    });
+  }
+  const run = (events: Record<string, unknown>[], holdLabels: string[]) =>
+    main(["--prefix", "Convergence", "--repo", REPO_], { source: source(events), identity: { account: BOT_, since }, holdLabels });
+  const base = { __typename: "ProjectV2ItemStatusChangedEvent", createdAt: "2026-11-18T10:00:00Z", actor: actor(BOT_), status: "Ready" };
+  const comment = { __typename: "IssueComment", createdAt: "2026-12-05T13:00:00Z", author: { login: OWNER }, body: "Hold: waiting on Jason" };
+  const heldBy = (who: string) => [
+    { __typename: "LabeledEvent", createdAt: "2026-12-05T13:00:20Z", actor: actor(who), label: { name: HOLD_LABEL } },
+    { __typename: "ProjectV2ItemStatusChangedEvent", createdAt: "2026-12-05T13:00:30Z", actor: actor(who), status: "Backlog" },
+  ];
+
+  test("MET with the comment and the owner's own writes; SHORT without the comment, without a configured label, or by another person", async () => {
+    const met = await run([base, comment, ...heldBy(OWNER)], LABELS);
+    expect(met.code).toBe(0);
+    expect(met.lines.join("\n")).toContain("MET");
+    const bare = await run([base, ...heldBy(OWNER)], LABELS);
+    expect(bare.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(bare.lines.join("\n")).toContain("2 hand edit(s)");
+    expect((await run([base, comment, ...heldBy(OWNER)], [])).code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect((await run([base, comment, ...heldBy("stranger")], LABELS)).code).toBe(HAND_EDITS_REFUSAL_EXIT);
   });
 });

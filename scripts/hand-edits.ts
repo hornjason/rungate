@@ -366,10 +366,19 @@ export async function main(
 
 if (import.meta.main) {
   const root = process.cwd();
+  let holdLabels: string[];
+  try {
+    holdLabels = readHoldLabels(root);
+  } catch (e) {
+    // A corrupt `board.holdLabels` leaves the reading unable to say which
+    // writes a hold declared: UNMEASURED, never a quiet "excuse nothing".
+    console.log(`${COMMAND}: UNMEASURED — \`board.holdLabels\` could not be read: ${(e as Error).message}`);
+    process.exit(HAND_EDITS_REFUSAL_EXIT);
+  }
   const out = await main(process.argv.slice(2), {
     source: liveSource,
     identity: { account: readPipelineAccount(root), since: readPipelineSince(root) },
-    holdLabels: readHoldLabels(root),
+    holdLabels,
   });
   for (const l of out.lines) console.log(l);
   process.exit(out.code);

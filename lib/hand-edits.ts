@@ -16,7 +16,7 @@
  *
  * The network half is `scripts/hand-edits.ts`.
  */
-import { HOLD_WINDOW_MS, holdAuthorised, parseHoldComment } from "./board-hold";
+import { HOLD_LABEL, HOLD_WINDOW_MS, holdAuthorised, parseHoldComment } from "./board-hold";
 
 /** One write to the board, as GitHub recorded it on an issue. */
 export interface BoardWrite {
@@ -72,7 +72,8 @@ export interface HoldContext {
 
 function declaredHoldWrite(w: BoardWrite, holds: HoldContext | undefined): boolean {
   if (holds === undefined) return false;
-  const label = holds.holdLabels.some(l => sameLogin(l, w.detail));
+  // Only the label a hold writes is excused, not every `board.holdLabels` entry.
+  const label = sameLogin(HOLD_LABEL, w.detail) && holds.holdLabels.some(l => sameLogin(l, HOLD_LABEL));
   const held = w.kind === "labeled" && label;
   const moved = w.kind === "project status" && w.detail === holds.column;
   const released = w.kind === "unlabeled" && label;
@@ -80,6 +81,9 @@ function declaredHoldWrite(w: BoardWrite, holds: HoldContext | undefined): boole
   const writeMs = Date.parse(w.at);
   return holds.comments.some(c => {
     if (c.issue !== w.issue || c.author === null) return false;
+    // The write must be the commenter's own: another person's label or move
+    // within the window is a hand edit however the comment reads.
+    if (w.actor === null || !sameLogin(w.actor, c.author)) return false;
     if (!holdAuthorised(c.author, holds.owner, holds.pipelineAccount)) return false;
     const parsed = parseHoldComment(c.body);
     if (parsed === null) return false;

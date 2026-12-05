@@ -36,13 +36,15 @@ export interface HoldComment {
 /**
  * What a comment body declares, or `null` when it declares nothing.
  *
- * The word and its colon must begin the comment (leading whitespace aside),
- * spelled `Hold:` or `Unhold:`. A `Hold:` with no reason is still a hold
- * comment, returned with an empty reason so the caller can refuse it by name.
+ * The word and its colon must be the first characters of the comment, spelled
+ * `Hold:` or `Unhold:` — no leading whitespace, because the workflow's
+ * `startsWith` filter would not start a run for one. A `Hold:` with no reason
+ * is still a hold comment, returned with an empty reason so the caller can
+ * refuse it by name.
  */
 export function parseHoldComment(body: unknown): HoldComment | null {
   if (typeof body !== "string") return null;
-  const m = /^\s*(Hold|Unhold):[ \t]*([\s\S]*)$/.exec(body);
+  const m = /^(Hold|Unhold):[ \t]*([\s\S]*)$/.exec(body);
   if (!m) return null;
   return { kind: m[1] === "Hold" ? "hold" : "unhold", reason: m[2]!.trim() };
 }
