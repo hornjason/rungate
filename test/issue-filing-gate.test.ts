@@ -132,7 +132,7 @@ import {
   missingSections,
   requiredSections,
 } from "../lib/issue-shape";
-import { loadRungateConfig, readCommittedConfig } from "../lib/config-loader";
+import { loadRungateConfig, readCommittedConfig, type CommittedFiles } from "../lib/config-loader";
 import { DROPPED_CATEGORIES } from "../lib/finding-jury";
 import { duplicateCollisions, symptomKeys, type ArbiterRefusal } from "../lib/finding-arbiter";
 import type { FilingAdjudication } from "../lib/issue-filing-gate";
@@ -8842,6 +8842,15 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
   });
 
   const AT = "2026-12-05T12:00:00.000Z";
+  /** The committed config the cap is read from (#1964), handed in: the slug tree has no resolvable remote main. */
+  const directConfig = (): CommittedFiles => ({
+    ref: "origin/main",
+    readable: true,
+    show: (rel: string) =>
+      rel.endsWith("config.json")
+        ? JSON.stringify({ project: "x", ship: { mode: "direct", since: "2026-10-19", reason: "stabilising" } })
+        : null,
+  });
   const filingCmd =
     'gh issue create --title "zqxjReadReuse drops a sweep it started" ' +
     `--body "lib/issue-filing-gate.ts drops 3 of 41 rows over 900 runs. Claim 7. ${DECLARED}"`;
@@ -8858,6 +8867,7 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
         appendLedger: () => true,
         readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
         readPlan: { list: () => [] as string[], show: () => null },
+        readConfigAt: directConfig(),
         connectGitHub: () => walkClient(calls, () => [opened(1)]),
         cacheDir: dir,
       });
@@ -8881,6 +8891,7 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
         appendLedger: () => true,
         readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
         readPlan: { list: () => [] as string[], show: () => null },
+        readConfigAt: directConfig(),
         readGrowth: async () => {
           reads += 1;
           return { reading: "MEASURED", opened: 1, closed: 0 };
