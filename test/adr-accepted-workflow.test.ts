@@ -332,6 +332,18 @@ describe("SC-2738: plan-issues --accepted-since lists what a push accepted", () 
     expect(hasUnreadablePlanTable(adr("accepted", false) + PROSE_PLAN + "\n```\n| a | b |\n|---|---|\n```\n")).toBe(false);
   });
 
+  test("SC-2738 (#3814): a table with no outer pipes is still a table, and a longer closing fence still closes", () => {
+    const head = adr("accepted", false);
+    const bare = "\n## Decomposition\n\nCriterion | Slice | Files\n--- | --- | ---\nSC-1 | split the repo | lib/a.ts\n";
+    expect(hasUnreadablePlanTable(head + bare)).toBe(true);
+    // Prose with one pipe and a thematic break below it is not a table.
+    expect(hasUnreadablePlanTable(head + "\n## Decomposition\n\nchoose a | b\n---\nmore prose\n")).toBe(false);
+    // A four-backtick close of a three-backtick fence ends the fence; the
+    // unreadable table after it is read, not blanked with the later fence.
+    const longClose = "\n```\nquoted\n````\n" + bare + "\n```\nlater\n```\n";
+    expect(hasUnreadablePlanTable(head + longClose)).toBe(true);
+  });
+
   test("SC-2738 (#3814) CONTROL: an accepted ADR with no Decomposition section still passes, and says so", async () => {
     const { dir, git } = repo();
     try {

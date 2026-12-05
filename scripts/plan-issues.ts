@@ -567,14 +567,19 @@ async function acceptedSinceLastRun(root: string, repo: string, workflowFile: st
  * blanked first, so an ADR quoting a table in a fence is not read as one.
  */
 export function hasUnreadablePlanTable(text: string): boolean {
-  const lines = text.replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ {0,3}\1[ \t]*$/gm, m => m.replace(/[^\n]/g, "")).split("\n");
+  // A closing fence is at least as long as its opener (CommonMark), same character.
+  const lines = text
+    .replace(/^ {0,3}(?:(`{3,})[\s\S]*?^ {0,3}\1`*|(~{3,})[\s\S]*?^ {0,3}\2~*)[ \t]*$/gm, m => m.replace(/[^\n]/g, ""))
+    .split("\n");
   const start = lines.findIndex(l => /^ {0,3}#{1,6}\s+Decomposition\b/.test(l));
   if (start < 0) return false;
   const level = /^ {0,3}(#+)/.exec(lines[start])![1].length;
   for (let i = start + 1; i < lines.length; i++) {
     const heading = /^ {0,3}(#+)\s/.exec(lines[i]);
     if (heading && heading[1].length <= level) return false;
-    if (/^\s*\|.*\|\s*$/.test(lines[i]) && /^\s*\|[\s:|-]*-[\s:|-]*\|?\s*$/.test(lines[i + 1] ?? "")) return true;
+    // GFM allows a table with no outer pipes (`a | b` over `--- | ---`): a pipe in both lines is enough.
+    const sep = lines[i + 1] ?? "";
+    if (lines[i].includes("|") && sep.includes("|") && /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(sep)) return true;
   }
   return false;
 }
