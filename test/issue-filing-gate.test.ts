@@ -671,7 +671,7 @@ beforeAll(() => {
   symlinkSync(join(REPO, "lib"), join(scratch, "lib"));
   symlinkSync(join(REPO, "hooks", "lib"), join(mutantDir, "lib"));
 
-  const WIRING = "const gate = await filingGate(cmd, { projectRoot: process.cwd() });";
+  const WIRING = "const gate = await filingGate(cmd, { projectRoot: process.cwd(), toolUseId });";
   const source = readFileSync(HOOK, "utf-8");
   const occurrences = source.split(WIRING).length - 1;
   // Seventh shape: a mutation that did not apply reddens for the wrong
@@ -4275,6 +4275,30 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     }
     return { cleared, refused };
   }
+
+  test("#3809: the intent a Bash command reserves carries that command's tool_use_id, and only the intent", async () => {
+    // The release hook runs as another process and can only name the
+    // intent by this id (test/filing-intent-release.test.ts). Without the
+    // option the intent is unnameable, which reads as `null`.
+    const rowsOut: FilingLedgerRow[] = [];
+    const reserve = async (toolUseId?: string) => {
+      rowsOut.length = 0;
+      await filingGate(second, {
+        projectRoot: freshRun(),
+        now: AT,
+        ...(toolUseId === undefined ? {} : { toolUseId }),
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => rowsOut,
+        appendLedger: row => (rowsOut.push(row), true),
+        readTarget: async () => onPr,
+      });
+      return rowsOut.filter(r => r.intent === true);
+    };
+    const named = await reserve("toolu_gate_3809");
+    expect(named.length, "the command reserved one intent").toBe(1);
+    expect(named[0].toolUseId).toBe("toolu_gate_3809");
+    expect((await reserve())[0].toolUseId, "no id given: unnameable, not undefined-by-accident").toBeNull();
+  });
 
   test("FG-314: a swarm of fresh checkouts shares ONE daily budget per repository (#3286)", async () => {
     // Every checkout here has an allowance of its own and has filed nothing,

@@ -191,6 +191,8 @@ repository, so their refs are visible from both. A copy out of
 `evals/ai-review-control/` cannot work in a tree that deleted it, so each
 file is read from `origin/main`. `check-base` and `prune-base` read `base-keeps.txt` from the checkout they run in, so run them from the primary checkout at `origin/main`: a checkout whose list was edited judges a base by its own edit.
 
+**The base must load, not only be allowed (#3808).** `prune-base` reads the relative imports of every file it keeps, and when one resolves to a file the list does not name it refuses before any `git rm`, naming the importer, the import and the file to add to `base-keeps.txt`; read that file for the answer first, then list it. A kept test's import of an answer-key path is not named (a kept script's is): the route deletes the key, and the pre-push hook loads only the conformity suite's own closure. Without this, a module merged to main after `recordedAt` and imported by a listed file was dropped, the pre-push hook refused the base as UNMEASURED ("the conformity suite did not load"), and the fifteenth and sixteenth readings' branches went out with `--no-verify`. `check-base` repeats the reading on the cut branch against its merge-base with `origin/main`, and refuses (UNMEASURED) when there is none. The route needs no `--no-verify`; the live check is `git push --dry-run` of the cut branch, which must print a conformity result.
+
 ```bash
 # 1. the base: main without the answer key, then the subject's baseline at its own reviewPath
 git worktree add -q -b measurement/<n>-baseline /tmp/m<n> origin/main

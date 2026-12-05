@@ -54,7 +54,7 @@ import {
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
-import { ANSWER_KEY_PATHS, BASE_KEEPS_PATH, answerNames, defectLines, isAnswerKeyPath, loadBaseKeeps, measurementBaseViolations, parseBaseKeeps, readBaseTree, readImportingFiles, staleDocBase, unlistedPaths, unmarkedPlants } from "../evals/ai-review-control/run";
+import { ANSWER_KEY_PATHS, BASE_KEEPS_PATH, answerNames, defectLines, isAnswerKeyPath, keptImportsOfDropped, loadBaseKeeps, measurementBaseViolations, parseBaseKeeps, readBaseTree, readImportingFiles, staleDocBase, unlistedPaths, unmarkedPlants } from "../evals/ai-review-control/run";
 import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
 import {
   BEHAVIOUR_TABLES,
@@ -3021,6 +3021,8 @@ function leakRepo(files: Record<string, string>): string {
   }
   git("add", "-A");
   git("commit", "--quiet", "-m", "base");
+  // The main this base was cut from: check-base reads what the base lost against it (#3808).
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
   return dir;
 }
 
@@ -3364,6 +3366,91 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       expect(left).not.toContain("scripts/gained-after-the-list-was-recorded.ts");
       expect(left).not.toContain("evals/ai-review-control/subjects/described-defect/subject.json");
       expect(unlistedPaths(left, keeps)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3808: a kept file's import of a file the list drops is named, so a base that would not load is refused before the prune", () => {
+    const files: Record<string, string> = {
+      "lib/kept.ts": 'import { a } from "./gained";\nimport { b } from "./sub/index";\nexport const k = a + b;\n',
+      "lib/gained.ts": 'import { c } from "../scripts/deeper.js";\nexport const a = c;\n',
+      "lib/sub/index.ts": "export const b = 1;\n",
+      "scripts/deeper.ts": "export const c = 1;\n",
+      "lib/dropped-importer.ts": 'import "./kept";\n',
+    };
+    const tracked = Object.keys(files);
+    const read = (p: string) => files[p] ?? null;
+    // Importer kept, imported file dropped: named, with both paths and the specifier.
+    const refused = keptImportsOfDropped(tracked, ["lib/gained.ts", "lib/dropped-importer.ts"], read);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain("lib/kept.ts");
+    expect(refused[0]).toContain("./gained");
+    expect(refused[0]).toContain("lib/gained.ts");
+    // A dropped file importing a dropped file is not a problem: neither is in the base.
+    expect(refused.join("\n")).not.toContain("dropped-importer");
+    // The `.js` spelling of a `.ts` file and a directory's index resolve.
+    const viaJs = keptImportsOfDropped(tracked, ["scripts/deeper.ts", "lib/sub/index.ts"], read);
+    expect(viaJs.join("\n")).toContain("scripts/deeper.ts");
+    expect(viaJs.join("\n")).toContain("lib/sub/index.ts");
+    // Everything the kept files import is kept: nothing to name.
+    expect(keptImportsOfDropped(tracked, ["lib/dropped-importer.ts"], read)).toEqual([]);
+    // An answer key a kept TEST imports is the base's known shape; a kept SCRIPT importing one is named; an unreadable kept file is named, not skipped.
+    const keyFiles: Record<string, string> = {
+      "evals/ai-review-control/capture.ts": "export const x = 1;\n",
+      "evals/other/drive.ts": 'import "../ai-review-control/capture";\n',
+      "test/kept.test.ts": 'import "../evals/ai-review-control/capture";\n',
+      "lib/ghost.ts": "",
+    };
+    const keyTracked = Object.keys(keyFiles);
+    const keyRead = (p: string) => (p === "lib/ghost.ts" ? null : keyFiles[p] ?? null);
+    const keyRefused = keptImportsOfDropped(keyTracked, ["evals/ai-review-control/capture.ts"], keyRead).join("\n");
+    expect(keyRefused).toContain("evals/other/drive.ts");
+    expect(keyRefused).not.toContain("test/kept.test.ts");
+    expect(keyRefused).toContain("lib/ghost.ts");
+    expect(keyRefused).toContain("UNMEASURED");
+    // A directory index in any extension resolves.
+    const idx = keptImportsOfDropped(["lib/k.ts", "lib/h/index.tsx"], ["lib/h/index.tsx"], p => (p === "lib/k.ts" ? 'import "./h";\n' : ""));
+    expect(idx.join("\n")).toContain("lib/h/index.tsx");
+    // An import of a file the checkout never tracked is not this check's to name.
+    expect(keptImportsOfDropped(["lib/x.ts"], [], p => (p === "lib/x.ts" ? 'import "./missing";\n' : null))).toEqual([]);
+  });
+
+  test("#3808: `run.ts prune-base` refuses a kept file importing a module main gained after the list, names both, and removes nothing", () => {
+    const keeps = loadBaseKeeps(BASE_KEEPS_PATH, SG);
+    const listed = "lib/ai-review-rounds.ts";
+    expect(keeps, "the fixture's kept file must be on the list").toContain(listed);
+    const gained = "lib/gained-after-the-list-was-recorded.ts";
+    expect(keeps, "the fixture's gained module must be off the list").not.toContain(gained);
+    const dir = leakRepo({
+      [listed]: 'import { g } from "./gained-after-the-list-was-recorded";\nexport const x = g;\n',
+      [gained]: "export const g = 1;\n",
+    });
+    try {
+      const before = Bun.spawnSync(["git", "ls-files"], { cwd: dir, stdout: "pipe" }).stdout.toString();
+      const r = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "prune-base", SG.id, "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+      expect(r.exitCode, r.stdout.toString()).toBe(1);
+      const err = r.stderr.toString();
+      expect(err).toContain(listed);
+      expect(err).toContain(gained);
+      expect(err).toContain("base-keeps.txt");
+      expect(Bun.spawnSync(["git", "ls-files"], { cwd: dir, stdout: "pipe" }).stdout.toString()).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3808: `run.ts check-base` names a kept file importing a file the base lost since main, and refuses a base with no main to compare", () => {
+    const dir = leakRepo({ "lib/kept.ts": 'import { l } from "./lost";\nexport const k = l;\n', "lib/lost.ts": "export const l = 1;\n" });
+    const run = (ref: string) => Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "check-base", SG.id, ref, "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+    try {
+      Bun.spawnSync(["git", "rm", "-q", "lib/lost.ts"], { cwd: dir });
+      Bun.spawnSync(["git", "commit", "--quiet", "-m", "lose"], { cwd: dir });
+      const out = run("HEAD").stdout.toString();
+      expect(out).toContain("lib/kept.ts imports");
+      expect(out).toContain("lib/lost.ts");
+      Bun.spawnSync(["git", "update-ref", "-d", "refs/remotes/origin/main"], { cwd: dir });
+      expect(run("HEAD").stdout.toString()).toContain("UNMEASURED");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

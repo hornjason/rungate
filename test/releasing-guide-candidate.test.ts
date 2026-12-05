@@ -117,3 +117,61 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     }
   });
 });
+
+/**
+ * #3810: the pin `scaffold . --fix` moves in closing-references.yml is read by a census case that wants the
+ * version in `AWAITING_START` (or `RELEASE_REACHED_CI`). A guide that does not say so sends the operator into a
+ * red at step 4 the guide does not expect (0.8.57-rc.1 hit it). The names are read from the files that own them,
+ * so a rename there turns the guide's cited name stale here.
+ */
+describe("RELEASING.md: a release moving the closing-references pin edits the window-start lists (#3810)", () => {
+  const READING_TEST = "test/pre-pr-evidence-reading.test.ts";
+  const step3 = GUIDE.slice(GUIDE.indexOf("# 3. In the worktree"), GUIDE.indexOf("# 4. Census"));
+  const step11 = GUIDE.slice(GUIDE.indexOf("# 11. First PR"), GUIDE.indexOf("\n```", GUIDE.indexOf("# 11. First PR")));
+
+  test("the names the guide cites exist where it says they do", () => {
+    const owner = readFileSync(join(ROOT, READING_TEST), "utf-8");
+    expect(owner).toContain("AWAITING_START");
+    expect(owner).toContain("RELEASE_REACHED_CI");
+    expect(readFileSync(join(ROOT, "lib/pre-pr-evidence-reading.ts"), "utf-8")).toContain("RUN_PROOF_WINDOW_START");
+  });
+
+  test("step 3 adds the moved pin to AWAITING_START and lists the test file in the expected git status", () => {
+    expect(step3).toContain("AWAITING_START");
+    expect(step3).toContain(READING_TEST);
+    expect(step3).toContain("closing-references.yml");
+    // The expected-status line must name the file, not only the prose above it.
+    expect(step3).toMatch(/only package\.json, SUCCESS\.md, \.github\/workflows\/\*,[\s#]*and test\/pre-pr-evidence-reading\.test\.ts/);
+  });
+
+  test("step 3 says a final of the same X.Y.Z needs no edit, because the test reads the version before the suffix", () => {
+    const flat = step3.replace(/\s*\n#\s*/g, " "); // the guide wraps its comment lines
+    expect(flat).toContain("A final of the same `X.Y.Z` needs neither edit");
+    expect(flat).toContain("before the suffix");
+  });
+
+  test("a step after the release merges sets RUN_PROOF_WINDOW_START and moves the version to RELEASE_REACHED_CI, in one edit", () => {
+    expect(GUIDE).toContain("# 11. First PR");
+    const flat = step11.replace(/\s*\n#\s*/g, " ");
+    expect(flat).toContain("RUN_PROOF_WINDOW_START");
+    expect(flat).toContain("lib/pre-pr-evidence-reading.ts");
+    expect(flat).toContain("gh pr view <N> --json mergedAt");
+    expect(flat).toContain("RELEASE_REACHED_CI");
+    expect(flat).toContain("AWAITING_START");
+    expect(flat).toContain("in one edit");
+    expect(flat).toContain("not again after the final's");
+  });
+
+  test("step 8 says a release PR names its own closing keyword, because closing-references exempts only two kinds", () => {
+    const step8 = GUIDE.slice(GUIDE.indexOf("# 8. Open the PR"), GUIDE.indexOf("# 9. Merge BY HAND")).replace(/\s*\n#\s*/g, " ");
+    expect(step8).toContain("A release PR must name the closing keyword itself");
+    expect(step8).toContain("owesNoClosingReference");
+    expect(readFileSync(join(ROOT, "lib/closing-reference-audit.ts"), "utf-8")).toContain("export function owesNoClosingReference");
+  });
+
+  test("step 4b's watch polls at 60 s, not gh's 3 s default (13,935 REST requests in one day, 2026-12-05)", () => {
+    const step4b = GUIDE.slice(GUIDE.indexOf("# 4b"), GUIDE.indexOf("# 5."));
+    expect(step4b).toContain('gh run watch "$RUN" --exit-status --interval 60');
+    expect(GUIDE).not.toMatch(/gh run watch "\$RUN" --exit-status(?! --interval 60)/);
+  });
+});

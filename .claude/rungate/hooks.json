@@ -184,6 +184,17 @@
     "description": "Gates gh issue create: the VERIFY-phase lock, and the finding adjudication (#1261)"
   },
   {
+    "name": "FilingIntentRelease",
+    "hookFor": "PostToolUseFailure",
+    "command": "bun ${RUNGATE_HOOKS_DIR}/FilingIntentRelease.hook.ts",
+    "enabled": true,
+    "deployToConsumers": false,
+    "notDeployedReason": "OPT-IN, paired with VerifyPhaseLock, which reserves the filing allowance this gives back. Ships in the tarball; register it wherever VerifyPhaseLock is registered.",
+    "scope": "user",
+    "matcher": "Bash",
+    "description": "Gives back the filing allowance a failed `gh issue create` reserved, by tool_use_id, so a command that filed nothing does not hold a daily slot for 24 h (#3809)"
+  },
+  {
     "name": "WorkflowStateGuard",
     "hookFor": "PreToolUse",
     "command": "bun ${RUNGATE_HOOKS_DIR}/WorkflowStateGuard.hook.ts",
