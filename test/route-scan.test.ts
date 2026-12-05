@@ -180,6 +180,8 @@ describe("#2974: scanRoutesAndPages, called from lib", () => {
       `export const COMPUTED_SEGMENT = ${JSON.stringify(COMPUTED_SEGMENT)};`,
       // The stub travels in the environment, so no data is spliced into code.
       `export function scanRoutesAndPages() { return JSON.parse(process.env.ROUTE_SCAN_STUB!); }`,
+      // #3769: the generator also reads the scanned file set (sourceFiles) for CODE-MAP's scanned-files line.
+      `export function sourceFiles() { return []; }`,
     ].join("\n");
     const preload = join(mkdtempSync(join(scratch, "stub-")), "stub.ts");
     const filter = `^${LIB.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`;
