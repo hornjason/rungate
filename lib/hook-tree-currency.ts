@@ -651,7 +651,7 @@ export const FOLDER_SYNC_ENV = "RUNGATE_FOLDER_SYNC";
  * the string `true` — not `TRUE`, not `1`, not a prefix. A loose reading of a
  * switch that moves checkouts turns it on by accident; the convention is
  * `RUNGATE_REQUIRE_AI_REVIEW`'s (`.claude/rules/config-access.md`). Off,
- * HookCurrency is #1216's report-only reading, unchanged.
+ * HookCurrency moves no checkout (it still reinstalls stale git hooks, #3729).
  */
 export function folderSyncEnabled(env: NodeJS.ProcessEnv): boolean {
   return env[FOLDER_SYNC_ENV] === "true";

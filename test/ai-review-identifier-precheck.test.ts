@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -327,6 +327,7 @@ describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time
       baseCounts: { TRIGGER_NAME: 0 },
       existenceClaim: false,
       demoted: false,
+      verifier: null, // no verifier group was asked: the finding is not marked
     });
     expect(row.withheldBy).toBeNull(); // it reached a reader
     expect(row.key).toContain("/d0");
@@ -531,5 +532,192 @@ describe("CRC-B4 (#3567, re-scoped): the existenceClaim mark is recorded and dem
     const { identifierDemotionLedgerRow } = await import("../lib/ai-review-jury");
     const row = identifierDemotionLedgerRow(read([claim()]).identifierDemotions![0], "2026-12-03T14:00:00.000Z", 0);
     expect(row.identifierDemotion).toMatchObject({ existenceClaim: true, demoted: false, headCounts: { TRIGGER_NAME: 0 }, baseCounts: { TRIGGER_NAME: 0 } });
+  });
+});
+
+/**
+ * CRC-B4's deciding half (#3717): a MARKED existence claim whose identifiers are
+ * absent at head and base is demoted only when the verifier group, one ballot
+ * file per verifier, voted it not real unanimously over a complete group.
+ * Covers CRC-B4 (does not complete it: nothing here reads a live ledger row).
+ */
+describe("CRC-B4 verifier-ballot demotion (#3717)", () => {
+  const SUMMARY = "TRIGGER_NAME does not exist in this file";
+  const claim = (over: Record<string, unknown> = {}) =>
+    finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"], [f.existenceClaim]: true, [f.summary]: SUMMARY, ...over });
+
+  /** One directory per verifier, one file per directory; `reals[i]` is verifier i's vote on the finding. */
+  const ballots = async (entries: Array<[Record<string, unknown>, boolean[]]>, size?: number): Promise<string> => {
+    const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { AI_REVIEW_BALLOT_BASENAME, AI_REVIEW_BALLOT_KEY } = await import("../lib/scaffold/ai-review-step");
+    const dir = mkdtempSync(join(tmpdir(), "crc-b4-ballot-"));
+    created.push(dir);
+    const n = size ?? Math.max(...entries.map(([, reals]) => reals.length));
+    for (let i = 0; i < n; i++) {
+      const own = join(dir, `verifier-${i}`);
+      mkdirSync(own, { recursive: true });
+      writeFileSync(
+        join(own, AI_REVIEW_BALLOT_BASENAME),
+        JSON.stringify({
+          [AI_REVIEW_BALLOT_KEY]: entries
+            .filter(([, reals]) => i < reals.length)
+            .map(([fnd, reals]) => ({
+              file: fnd[f.file],
+              summary: fnd[f.summary],
+              votes: [{ verifier: `verifier-${i}`, real: reals[i], reason: reals[i] ? "reproduced it" : "the symbol was never in this file" }],
+            })),
+        }),
+      );
+    }
+    return dir;
+  };
+  const created: string[] = [];
+  afterAll(async () => {
+    const { rmSync } = await import("node:fs");
+    for (const d of created) rmSync(d, { recursive: true, force: true });
+  });
+
+  const readWith = async (fs: Record<string, unknown>[], dir: string, reader: CitedLines = baseWith(["x"])) => {
+    const { verifierDemotionGate } = await import("../lib/ai-review-jury");
+    return readAiReviewFindings(payload(fs), undefined as never, null, reader, undefined, verifierDemotionGate(dir));
+  };
+  const NOT_REAL = [false, false, false];
+
+  test("witness: all three verifiers vote it not real, so it is demoted: no thread, not blocking, not BLOCKED", async () => {
+    const { reviewThreadPlan } = await import("../lib/scaffold/ai-review-findings");
+    const c = claim();
+    const r = await readWith([c], await ballots([[c, NOT_REAL]]));
+    expect(r.identifierDemotedReported).toHaveLength(1);
+    expect(r.blockingReported).toEqual([]);
+    expect(r.outcome).not.toBe("BLOCKED");
+    expect(reviewThreadPlan(r).requests).toEqual([]);
+    expect(r.identifierDemotions![0].demoted).toBe(true);
+  });
+
+  test("the ledger row carries every verifier's vote and a DROP withheld by NO_QUORUM", async () => {
+    const { identifierDemotionLedgerRow } = await import("../lib/ai-review-jury");
+    const c = claim();
+    const r = await readWith([c], await ballots([[c, NOT_REAL]]));
+    const row = identifierDemotionLedgerRow(r.identifierDemotions![0], "2026-12-05T10:00:00.000Z", 0);
+    expect(row.identifierDemotion).toMatchObject({ existenceClaim: true, demoted: true, verifier: { demote: true, refusal: null } });
+    expect(row.emitted).toBe(false);
+    expect(row.disposition).toBe("DROP");
+    expect(row.withheldBy).toBe("NO_QUORUM");
+    expect(row.jury!.ballot.map(v => v.verifier)).toEqual(["verifier-0", "verifier-1", "verifier-2"]);
+    expect(row.jury!.ballot.map(v => v.real)).toEqual([false, false, false]);
+    expect(row.jury!.disagreed).toBe(false);
+  });
+
+  test("two not real and one real keeps it blocking, and the ledger records that the verifiers disagreed", async () => {
+    const { identifierDemotionLedgerRow } = await import("../lib/ai-review-jury");
+    const c = claim();
+    const r = await readWith([c], await ballots([[c, [false, false, true]]]));
+    expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.blockingReported).toHaveLength(1);
+    const row = identifierDemotionLedgerRow(r.identifierDemotions![0], "2026-12-05T10:00:00.000Z", 0);
+    expect(row.identifierDemotion).toMatchObject({ demoted: false, verifier: { demote: false, refusal: "KEPT" } });
+    expect(row.emitted).toBe(true);
+  });
+
+  test("a short group (two of three) blocks, naming UNMEASURED", async () => {
+    const c = claim();
+    const r = await readWith([c], await ballots([[c, [false, false]]], 3));
+    expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.identifierDemotions![0].verifier!.refusal).toBe("UNMEASURED");
+  });
+
+  test("the same unanimous votes on a finding NOT marked as an existence claim still block", async () => {
+    const c = claim({ [f.existenceClaim]: false });
+    const r = await readWith([c], await ballots([[c, NOT_REAL]]));
+    expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("an empty or missing ballot directory blocks with a named UNMEASURED refusal", async () => {
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const missing = await readWith([claim()], join(tmpdir(), "crc-b4-no-such-ballot-dir"));
+    expect(missing.outcome).toBe("BLOCKED");
+    expect(missing.identifierDemotions![0].verifier!.refusal).toBe("UNMEASURED");
+    const empty = await readWith([claim()], await ballots([], 0));
+    expect(empty.outcome).toBe("BLOCKED");
+    expect(empty.identifierDemotions![0].verifier!.refusal).toBe("UNMEASURED");
+  });
+
+  test("an identifier present at the base blocks whatever the verifiers said", async () => {
+    const c = claim();
+    const r = await readWith([c], await ballots([[c, NOT_REAL]]), baseWith(["export const TRIGGER_NAME = 1;"]));
+    expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("two findings sharing file and summary both block: a ballot under that key names neither", async () => {
+    const a = claim();
+    const b = claim({ [f.line]: 2 });
+    const r = await readWith([a, b], await ballots([[a, NOT_REAL]]));
+    expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.blockingReported).toHaveLength(2);
+  });
+
+  test("a voted-down claim beside an unvoted one demotes only the one the group voted down", async () => {
+    const a = claim();
+    const b = claim({ [f.summary]: "OTHER_NAME does not exist here", [f.citedIdentifiers]: ["OTHER_NAME"] });
+    const r = await readWith([a, b], await ballots([[a, NOT_REAL]]));
+    expect(r.identifierDemotedReported).toHaveLength(1);
+    expect(r.blockingReported).toHaveLength(1);
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("a gate that throws is a refusal: the finding blocks", () => {
+    const r = readAiReviewFindings(payload([claim()]), undefined as never, null, baseWith(["x"]), undefined, () => {
+      throw new Error("boom");
+    });
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.identifierDemotedReported).toEqual([]);
+  });
+
+  test("an always-demote gate would demote a split group; the real gate holds it", async () => {
+    const c = claim();
+    const r = readAiReviewFindings(payload([c]), undefined as never, null, baseWith(["x"]), undefined, () => ({
+      demote: true,
+      reason: "mutant",
+      refusal: null,
+      reading: null,
+    }));
+    expect(r.identifierDemotedReported).toHaveLength(1);
+    const real = await readWith([c], await ballots([[c, [false, false, true]]]));
+    expect(real.identifierDemotedReported).toEqual([]); // the real gate is the one holding the split group
+  });
+
+  test("main exits 0 for a demoted finding and non-zero when the group split", async () => {
+    const { main } = await import("../lib/scaffold/ai-review-findings");
+    const { verifierDemotionGate } = await import("../lib/ai-review-jury");
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "crc-b4-main-ballot-"));
+    created.push(dir);
+    const c = claim();
+    const path = join(dir, "findings.json");
+    writeFileSync(path, payload([c]));
+    const log = console.log;
+    const said: string[] = [];
+    console.log = (...a: unknown[]) => void said.push(a.join(" "));
+    try {
+      const run = async (reals: boolean[]) =>
+        main([path], null, null, baseWith(["x"]), undefined, null, null, null, null, verifierDemotionGate(await ballots([[c, reals]])));
+      expect(await run(NOT_REAL)).toBe(0);
+      expect(said.join("\n")).toContain("ai-review findings outcome: CLEAN");
+      said.length = 0;
+      expect(await run([false, false, true])).not.toBe(0);
+      // the exit code is not specific to the mechanism: the blocking finding's own message is
+      expect(said.join("\n")).toContain("ai-review findings outcome: BLOCKED");
+    } finally {
+      console.log = log;
+    }
   });
 });

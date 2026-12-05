@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3729-nuc-w25",
+      "paths": [
+        "lib/hook-tree-currency.ts",
+        "specs/HOOK-ARCHITECTURE-SPEC.md"
+      ],
+      "issue": 3729
+    }
+  ]
+}

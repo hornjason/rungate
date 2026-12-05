@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 /**
- * HookCurrency.hook.ts — report installed git hooks that are not what the
- * generator produces today (#879)
+ * HookCurrency.hook.ts — reinstall stale installed git hooks, report the rest (#879, #3729)
  *
  * SC-370 (HOOK-ARCHITECTURE-SPEC): Hook SC traceability
  * SC-371 (HOOK-ARCHITECTURE-SPEC): No hook exceeds 150 lines
@@ -15,7 +14,7 @@
  * #874 and #891 taught the check which hooks git runs; neither reached anybody
  * until something ran it, because `.git/hooks/` is untracked and nothing in
  * the repository can say a pre-commit predates a fix. Thin trigger: every
- * decision is `scripts/check-installed-hook-currency.ts`.
+ * decision is `scripts/check-installed-hook-currency.ts`, including the one write: reinstalling a stale managed hook (#3729).
  *
  * ## The second reading: Claude Code hooks, not git hooks (#1216)
  *
@@ -51,6 +50,7 @@ import { acquireSyncLock } from '../lib/folder-sync-lock';
 import { liveClaimReport } from '../lib/hook-scopes';
 import {
   readHookCurrency,
+  refreshStaleHooks,
   currencyClass,
   currencyLines,
   defaultGeneratorRoot,
@@ -59,7 +59,7 @@ import {
 
 /**
  * A SessionStart hook never fails the session. Every exit here is 0 (#879's
- * third criterion), so the only thing it can do about a stale hook is SAY so.
+ * third criterion), so it never fails on a stale hook: it reinstalls it (#3729) or SAYS so.
  * That is why the refusal CLASS matters more than the exit code: without it,
  * "no pre-commit is installed" and "the pre-commit predates #728" arrive
  * under one label, and the harmless one trains the operator to ignore both.
@@ -115,6 +115,7 @@ try {
 }
 
 try {
+  for (const line of await refreshStaleHooks(PROJECT_ROOT, defaultGeneratorRoot(), process.env.RUNGATE_HOOK_REFRESH_BASE || 'origin/main')) report(line); // #3729, before the read
   const { current, refusals } = await readHookCurrency(PROJECT_ROOT, defaultGeneratorRoot());
   const cls = currencyClass(refusals);
   if (cls === null) {

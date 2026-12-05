@@ -91,7 +91,7 @@
  * deviation from CRC-N4 as written — see the deviations table in
  * `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`.
  */
-import { aiReviewJuryGate, recordIdentifierDemotions } from "../lib/ai-review-jury";
+import { aiReviewJuryGate, recordIdentifierDemotions, verifierDemotionGate } from "../lib/ai-review-jury";
 import { productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { main, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings";
 import {
@@ -105,6 +105,11 @@ const jury =
   ballotDir === undefined || ballotDir === ""
     ? null
     : (blocking: readonly unknown[]) => aiReviewJuryGate(blocking, ballotDir);
+
+// CRC-B4 (#3717): the same ballot directory decides a marked existence claim
+// absent at head and base. `ai-review-threads.ts` builds the same gate, so the
+// finding that is demoted here opens no thread there.
+const verifierDemotion = ballotDir === undefined || ballotDir === "" ? null : verifierDemotionGate(ballotDir);
 
 // Assembled in `lib/`, not here. This command and `ai-review-threads.ts` must
 // form the SAME gate from the same file, and two hand-written literals is how
@@ -136,4 +141,4 @@ const {
 // NOT_SUPPLIED and nothing is judged on its line.
 const lineCounts = readAiReviewLineCounts(process.env[AI_REVIEW_LINE_COUNTS_PATH_VAR]);
 
-process.exit(main(process.argv.slice(2), jury, suppress, citedLines, lineCounts, populationOwed, findingsUnanswered, recurrence, recordIdentifierDemotions));
+process.exit(main(process.argv.slice(2), jury, suppress, citedLines, lineCounts, populationOwed, findingsUnanswered, recurrence, recordIdentifierDemotions, verifierDemotion));

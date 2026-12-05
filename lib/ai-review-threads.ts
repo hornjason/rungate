@@ -279,8 +279,8 @@ export const AI_REVIEW_THREADS_REFUSAL = 1;
  * | `NOTHING_TO_POST` | 0 | no | the review located nothing to anchor |
  * | `UNMEASURED` | 0 | no | there was no reading to post FROM |
  * | `DEGRADED_NO_WRITE` | 0 | no | the token cannot write; see below |
- * | `BLOCKED_BY_PENDING_REVIEW` | 0 | no | locked, and the clear found nothing it could delete; see below |
- * | `FAILED` | any | **yes** | the producer is broken |
+ * | `BLOCKED_BY_PENDING_REVIEW` | 0 | **yes** (#3738) | locked, and the clear found nothing it could delete; see below |
+ * | `FAILED` | any | **yes** | the producer is broken, or a finding is on the conversation only |
  *
  * `UNMEASURED` is not a quieter `NOTHING_TO_POST`. A review that did not run
  * has not found zero findings, and a tree that cannot tell those apart is the
@@ -590,6 +590,9 @@ export async function postReviewThreads(
   let demoted = 0;
   let pullComments = 0;
   const alreadyOnConversation = new Set((comment?.existing ?? []).flatMap(threadKeysFrom));
+  // Keys this round put in a review thread on another file (#3078). A key on the
+  // conversation and in no thread is held to no answer (CRC-B8, #3738).
+  const placedInThread = new Set<string>();
   /** Keys this call put on the conversation, so a repeat can say WHEN (review of #2358). */
   const postedThisRound = new Set<string>();
   let forbidden = 0;
@@ -688,6 +691,13 @@ export async function postReviewThreads(
         return keys.length > 0 && keys.every(k => alreadyOnConversation.has(k));
       };
       const fresh = sections.filter(s => !onConversation(s));
+      // A section already on the conversation and in no thread stays held to no
+      // answer whatever its neighbours do, so the check is per section, not only
+      // when every section is a repeat (CRC-B8, #3738).
+      if (sections.some(s => onConversation(s) && !threadKeysFrom(s).every(k => placedInThread.has(k)))) {
+        failed += 1;
+        detail.push(`${where}: a finding of this thread is on the conversation and in no review thread, so nothing holds it to an answer — refusing the round (CRC-B8); rebase so the file is in the diff`);
+      }
       if (fresh.length === 0) {
         posted += 1;
         pullComments += 1;
@@ -718,6 +728,7 @@ export async function postReviewThreads(
         for (const key of fresh.flatMap(threadKeysFrom)) {
           alreadyOnConversation.add(key);
           postedThisRound.add(key);
+          placedInThread.add(key);
         }
         posted += 1;
         detail.push(`${where}: not in this pull request's diff, so it was placed on ${relocatedTo} as a file-level thread`);
@@ -744,7 +755,14 @@ export async function postReviewThreads(
         }
         posted += 1;
         pullComments += 1;
-        detail.push(`${where}: not in this pull request's diff (422 ${request.line === null ? "at the file" : "at the line and at the file"}), so it was posted on the conversation instead`);
+        // The conversation is read by no answer reading (`ai-review-answered`
+        // holds review threads), so a finding only here is held to nothing: the
+        // round is refused rather than left to pass (CRC-B8, #3738).
+        failed += 1;
+        detail.push(
+          `${where}: not in this pull request's diff (422 ${request.line === null ? "at the file" : "at the line and at the file"}), so it was posted on the conversation instead, ` +
+            `where nothing holds it to an answer — refusing the round (CRC-B8); rebase so the file is in the diff`,
+        );
         continue;
       }
       // A 403 here is the token, not the finding: the fork branch below
@@ -799,16 +817,8 @@ export async function postReviewThreads(
     if (forbidden > 0) detail.push(`${forbidden} further review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, so not held to an answer (CRC-B8 residual: fork)`);
     return { outcome: "FAILED", attempted: threads.length, posted, demoted, pullComments, together, detail };
   }
-  if (forbidden > 0) {
-    // #3078, the declared residual: a fork's read-only token cannot post
-    // anywhere, so these findings are held to no answer. Said, not hidden.
-    detail.push(
-      `${forbidden} review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, ` +
-        `so ${forbidden === 1 ? "its finding is" : "their findings are"} not held to an answer (CRC-B8 residual: fork). ` +
-        `The adjudicator's annotation still carries them.`,
-    );
-    return { outcome: "DEGRADED_NO_WRITE", attempted: threads.length, posted, demoted, pullComments, together, detail };
-  }
+  // A pending-review lock refuses (#3738), so it outranks the fork excuse: a round
+  // with both has a finding in no thread that the fork scope does not cover.
   if (pending > 0) {
     return {
       outcome: "BLOCKED_BY_PENDING_REVIEW",
@@ -819,6 +829,16 @@ export async function postReviewThreads(
       together,
       detail,
     };
+  }
+  if (forbidden > 0) {
+    // #3078, the declared residual: a fork's read-only token cannot post
+    // anywhere, so these findings are held to no answer. Said, not hidden.
+    detail.push(
+      `${forbidden} review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, ` +
+        `so ${forbidden === 1 ? "its finding is" : "their findings are"} not held to an answer (CRC-B8 residual: fork). ` +
+        `The adjudicator's annotation still carries them.`,
+    );
+    return { outcome: "DEGRADED_NO_WRITE", attempted: threads.length, posted, demoted, pullComments, together, detail };
   }
   detail.push(
     `posted ${posted} review ${posted === 1 ? "comment" : "comments"}` +
@@ -832,8 +852,8 @@ export async function postReviewThreads(
 /**
  * How an annotation may open, given what actually reached the diff.
  *
- * Both non-refusing degradations — the fork token and the pending-review
- * lock — are selected on a COUNT of refusals and never on `posted === 0`, so
+ * Both degradations — the fork token, which exits 0, and the pending-review
+ * lock, which refuses since #3738 — are selected on a COUNT of refusals and never on `posted === 0`, so
  * either can be reached with comments already posted. Both used to open by
  * saying none were, one line below an accurate `posted N` summary. The claim
  * is about the round, so it is derived from the round rather than written
@@ -874,9 +894,14 @@ export function threadsDetailLines(result: AiReviewThreadsResult, command: strin
   return result.detail.map(line => `${command}: ${escapeAnnotation(line)}`);
 }
 
-/** The exit code a round's outcome earns. Only `FAILED` refuses. */
+/**
+ * The exit code a round's outcome earns. `FAILED` refuses, and so does
+ * `BLOCKED_BY_PENDING_REVIEW` (#3738, CRC-B8): its findings are in no thread, so
+ * exiting 0 would let a round pass with findings held to no answer. Only the
+ * fork's read-only token degrades quietly, and that is out of scope (Jason, 2026-12-04).
+ */
 export function aiReviewThreadsExitCode(result: AiReviewThreadsResult): number {
-  return result.outcome === "FAILED" ? AI_REVIEW_THREADS_REFUSAL : 0;
+  return result.outcome === "FAILED" || result.outcome === "BLOCKED_BY_PENDING_REVIEW" ? AI_REVIEW_THREADS_REFUSAL : 0;
 }
 
 /**

@@ -64,7 +64,7 @@
  */
 
 import { execFileSync } from "child_process";
-import { chmodSync, existsSync, lstatSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join } from "path";
 import { fileURLToPath } from "url";
 
@@ -519,7 +519,9 @@ export function currencyRefusal(
   if (installed === generated) return null;
 
   const missing = properties.filter(p => !installed.includes(p.probe));
-  const how = `Re-run this script with --install, or \`bun bin/rungate.ts scaffold .\`.`;
+  const how =
+    `Re-run this script with --install from a checkout that is current with origin/main ` +
+    `(--install does not check that), or \`bun bin/rungate.ts scaffold .\`.`;
 
   // The scanner first, and on its own sentence. A hook that predates a fix to
   // the PROJECT-STATE arm stages the wrong file; a hook whose scanner is short
@@ -635,8 +637,21 @@ export function installHook(path: string, content: string): void {
         `replace the link, and re-run.`,
     );
   }
-  writeFileSync(path, content);
-  chmodSync(path, 0o755);
+  // Write beside it and rename over it: a push starting mid-write, or a write
+  // that fails part-way, never sees an empty or partial hook (rename is atomic).
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, content, { mode: 0o755 });
+    chmodSync(tmp, 0o755);
+    renameSync(tmp, path);
+  } catch (e) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // nothing was written
+    }
+    throw e;
+  }
 }
 
 function firstLine(e: unknown): string {
@@ -745,6 +760,181 @@ export async function readHookCurrency(
     else current.push(`${hook.name} is current at ${path}`);
   }
   return { current, refusals };
+}
+
+/**
+ * Reinstall every STALE managed hook from the generator (#3729).
+ *
+ * #3732 fixed `lib/scaffold/pre-push-hook.ts` and nothing re-installed the
+ * hook into a checkout that already had one, so the copy git runs stayed on
+ * its 2026-11-07 text. The SessionStart hook calls this before it reads, so a
+ * merged hook change reaches the next push with no hand step.
+ *
+ * The decider is `currencyRefusal`, asked again here: only a verdict of
+ * `STALE` is acted on, which is the managed marker present and the bytes
+ * different. Absent and hand-written are UNMEASURED and are never written,
+ * and `installHook` refuses a symlink.
+ *
+ * **Only from a generator tree that is not behind `base`.** `.git/hooks` is
+ * shared by every linked worktree, and the generator here is the checkout the
+ * registered hook file lives in: a session on a tree older than #3732 would
+ * rewrite the shared hook back to the OLD text, and the next current session
+ * would rewrite it forward again. `generatorTreeIsCurrent` answers by git
+ * ancestry; a tree that is behind, or whose base cannot be read, writes
+ * nothing and says why, and the read that follows reports the staleness.
+ *
+ * Every hook is attempted and every failure becomes a line: one unreadable or
+ * unwritable hook must not hide the rewrite of another, or the report of a
+ * rewrite already made. Local edits to a managed hook are replaced, as a
+ * re-scaffold has always replaced them, and the line says so.
+ */
+export function generatorNotOwnCheckout(generatorRoot: string): string | null {
+  try {
+    const top = execFileSync("git", ["-C", generatorRoot, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (top === "" || realpathSync(top) !== realpathSync(generatorRoot)) {
+      return `the generator at ${generatorRoot} is not a git checkout of its own, so its history cannot be read`;
+    }
+    return null;
+  } catch {
+    return `the generator at ${generatorRoot} is not a git checkout, so its history cannot be read`;
+  }
+}
+
+export function generatorTreeIsCurrent(generatorRoot: string, base: string): string | null {
+  // A generator that is not its own work tree (a consumer's node_modules/rungate)
+  // resolves every git call below to the ENCLOSING repository, whose history and
+  // ignore rules are not the generator's: the guard would pass vacuously there.
+  const notOwn = generatorNotOwnCheckout(generatorRoot);
+  if (notOwn !== null) return notOwn;
+  try {
+    execFileSync("git", ["-C", generatorRoot, "merge-base", "--is-ancestor", base, "HEAD"], {
+      stdio: "ignore",
+    });
+  } catch (e) {
+    const code = (e as { status?: number }).status;
+    return code === 1
+      ? `the generator tree ${generatorRoot} is behind ${base}`
+      : `${base} could not be read in the generator tree ${generatorRoot}`;
+  }
+  // Ancestry says nothing about the BYTES generatorHooks will import: an
+  // uncommitted edit, or a branch ahead of base that changed the generator,
+  // would install text no merged commit holds into a hook every worktree runs.
+  // Install only what `base` itself holds: the generator's inputs must equal it.
+  try {
+    const changed = execFileSync(
+      "git",
+      ["-C", generatorRoot, "status", "--porcelain", "--", ...GENERATOR_INPUTS],
+      { encoding: "utf8" },
+    );
+    if (changed.trim().length > 0) {
+      return `the generator inputs in ${generatorRoot} have uncommitted changes`;
+    }
+    execFileSync("git", ["-C", generatorRoot, "diff", "--quiet", base, "--", ...GENERATOR_INPUTS], {
+      stdio: "ignore",
+    });
+    return null;
+  } catch (e) {
+    const code = (e as { status?: number }).status;
+    return code === 1
+      ? `the generator inputs in ${generatorRoot} differ from ${base}, so they are not merged text`
+      : `the generator inputs in ${generatorRoot} could not be compared with ${base}`;
+  }
+}
+
+/**
+ * What generatorHooks reads from the generator tree: lib/scaffold/steps.ts reaches
+ * about sixty modules under lib/, and the generated pre-commit also depends on the
+ * package name (package.json) and on which scripts/ exist (the updater it names).
+ */
+const GENERATOR_INPUTS = ["lib", "scripts", "package.json"];
+
+/**
+ * The generated hook text is project-specific, so it may only be written into a
+ * hooks directory THIS repository owns (`<git-common-dir>/hooks`). A
+ * `core.hooksPath` that points elsewhere (a directory several repositories
+ * share) would have each repository's session rewrite the other's hook. Returns
+ * the refusal, or null when the directory is this repository's own.
+ */
+export function hooksDirIsForeign(project: string, hookPath: string): string | null {
+  try {
+    const common = execFileSync("git", ["-C", project, "rev-parse", "--git-common-dir"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const own = realpathSync(join(isAbsolute(common) ? common : join(project, common), "hooks"));
+    if (realpathSync(dirname(hookPath)) === own) return null;
+    return `${dirname(hookPath)} is not this repository's own hooks directory (core.hooksPath), so a hook written there may be shared with another repository`;
+  } catch {
+    return `this repository's own hooks directory could not be read, so ${hookPath} was left alone`;
+  }
+}
+
+/**
+ * A remote-tracking `base` (`origin/main`) is only as fresh as the last fetch, and
+ * a tree at a stale ref passes the ancestry test while being behind the real main.
+ * Fetch it first, bounded; a fetch that fails is a refusal, not a pass. A local
+ * base (a branch, `HEAD`) needs no fetch. Returns the refusal or null.
+ */
+export function freshenBase(generatorRoot: string, base: string): string | null {
+  const m = /^(?:refs\/remotes\/)?([^/]+)\/(.+)$/.exec(base);
+  if (!m || base.startsWith("refs/heads/")) return null;
+  // Never fetch into an enclosing repository; generatorTreeIsCurrent refuses it.
+  if (generatorNotOwnCheckout(generatorRoot) !== null) return null;
+  try {
+    execFileSync("git", ["-C", generatorRoot, "fetch", "--quiet", m[1], m[2]], {
+      stdio: "ignore",
+      timeout: 15000,
+    });
+    return null;
+  } catch {
+    return `${base} could not be fetched, so it may be older than the real main`;
+  }
+}
+
+export async function refreshStaleHooks(
+  project: string,
+  generatorRoot: string,
+  base: string,
+): Promise<string[]> {
+  const hooks = await generatorHooks(generatorRoot, project);
+  const lines: string[] = [];
+  let behind: string | null | undefined;
+  for (const hook of hooks) {
+    let path = hook.name;
+    try {
+      path = installedHookPath(project, hook.name);
+      const verdict = currencyRefusal(
+        readIfPresent(path), hook.content, hook.marker, path, hook.patterns, hook.name, hook.properties,
+      );
+      if (verdict?.cls !== "STALE") continue;
+      if (behind === undefined) {
+        behind = freshenBase(generatorRoot, base) ?? generatorTreeIsCurrent(generatorRoot, base);
+      }
+      if (behind !== null) {
+        lines.push(`Hook currency: ${hook.name} is STALE and was NOT reinstalled: ${behind}`);
+        continue;
+      }
+      const foreign = hooksDirIsForeign(project, path);
+      if (foreign !== null) {
+        lines.push(`Hook currency: ${hook.name} is STALE and was NOT reinstalled: ${foreign}`);
+        continue;
+      }
+      installHook(path, hook.content);
+      lines.push(
+        `Hook currency: ${hook.name} was STALE, reinstalled from the generator at ${path} (local edits to it are replaced)`,
+      );
+    } catch (e) {
+      // An unreadable symlink or non-file (UNMEASURED) is the read's to report;
+      // an INSTALL refusal is not, and must be a line here.
+      if (!(e instanceof HookRefused) || e.refusalClass !== "UNMEASURED") {
+        lines.push(`Hook currency: ${hook.name} was NOT reinstalled: ${firstLine(e)}`);
+      }
+    }
+  }
+  return lines;
 }
 
 /**

@@ -301,8 +301,9 @@ export function specChokepointViolations(
   root: string,
   dirs: readonly string[] = SWEPT_DIRS,
   classified: Record<string, string> = NOT_A_SPEC_PATH,
+  scanned?: WriteSite[],
 ): WriteSite[] {
-  return writeSites(root, dirs).filter(
+  return (scanned ?? writeSites(root, dirs)).filter(
     (s) => s.specTargeting && s.file !== CHOKEPOINT && !(`${s.file}::${s.target}` in classified),
   );
 }
@@ -322,8 +323,9 @@ export function undeterminedTargets(
   root: string,
   dirs: readonly string[] = SWEPT_DIRS,
   declared: Record<string, string> = REASSIGNABLE_TARGETS,
+  scanned?: WriteSite[],
 ): WriteSite[] {
-  return writeSites(root, dirs).filter(
+  return (scanned ?? writeSites(root, dirs)).filter(
     (s) => s.reassignable && s.file !== CHOKEPOINT && !(`${s.file}::${s.target}` in declared),
   );
 }
@@ -387,8 +389,9 @@ export function declaredOpaque(root: string): string[] {
 export function opaqueDrift(
   root: string,
   dirs: readonly string[] = SWEPT_DIRS,
+  scanned?: WriteSite[],
 ): { added: string[]; removed: string[] } {
-  const found = writeSites(root, dirs)
+  const found = (scanned ?? writeSites(root, dirs))
     .filter((s) => s.opaque && s.file !== CHOKEPOINT)
     .map(opaqueFingerprint)
     .sort();

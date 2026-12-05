@@ -56,7 +56,8 @@ import {
 } from "../lib/scaffold/ai-review-findings";
 import { carryKey } from "../lib/ai-review-rounds";
 import { productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
-import { AI_REVIEW_THREADS_PATH_VAR } from "../lib/scaffold/ai-review-step";
+import { verifierDemotionGate } from "../lib/ai-review-jury";
+import { AI_REVIEW_BALLOT_DIR_ENV, AI_REVIEW_THREADS_PATH_VAR } from "../lib/scaffold/ai-review-step";
 import { threadsSummaryLine } from "../lib/ai-review-unmeasured";
 
 const COMMAND = "ai-review-threads";
@@ -162,6 +163,8 @@ const { gate: suppress, lineTextFor, linesOf } = productionSuppression(
   suppressionCheckoutRoot(),
 );
 
+const ballotDirectory = process.env[AI_REVIEW_BALLOT_DIR_ENV];
+
 const reading = readAiReviewFindingsFile(
   parsed.findings,
   readAiReviewChangedFiles(parsed.changed),
@@ -170,6 +173,11 @@ const reading = readAiReviewFindingsFile(
   // demotes opens no thread here. This step runs first, so it forms the decision
   // itself from the same inputs.
   linesOf,
+  undefined,
+  // CRC-B4 (#3717): the same verifier decision the adjudicator reads, over the
+  // same ballot directory, so a finding the group voted down opens no thread.
+  // Unset, nothing is demoted and every finding keeps its thread.
+  ballotDirectory === undefined || ballotDirectory === "" ? null : verifierDemotionGate(ballotDirectory),
 );
 
 const client = createGitHubClient();
@@ -272,8 +280,9 @@ if (result.outcome === "FAILED") {
   );
 } else if (result.outcome === "BLOCKED_BY_PENDING_REVIEW") {
   console.log(
-    `::warning title=AI review threads::${threadsLandedPhrase(result)}: this pull request already ` +
-      `holds a pending review, and GitHub allows one per identity per pull request. If this ` +
+    `::error title=AI review threads::${threadsLandedPhrase(result)}: this pull request already ` +
+      `holds a pending review, and GitHub allows one per identity per pull request, so these findings are in no ` +
+      `thread and held to no answer (CRC-B8); the round is refused until the lock is freed. If this ` +
       `job's own identity holds it, the job tried to clear it (see the thread detail above); if a ` +
       `person or another identity holds it, only they can submit or delete it, from their "Finish ` +
       `your review" banner. The findings are in ` +

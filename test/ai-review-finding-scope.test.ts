@@ -736,7 +736,7 @@ describe("#1357: a blocking finding citing a line past the end of its file does 
     // part of the work toward CRC-B8, and `recurrence` since #3276 (toward CRC-A8); all
     // three are bound from the thread list like the gate.
     expect(wrapper).toContain(
-      "process.exit(main(process.argv.slice(2), jury, suppress, citedLines, lineCounts, populationOwed, findingsUnanswered, recurrence, recordIdentifierDemotions));",
+      "process.exit(main(process.argv.slice(2), jury, suppress, citedLines, lineCounts, populationOwed, findingsUnanswered, recurrence, recordIdentifierDemotions, verifierDemotion));",
     );
     expect(AI_REVIEW_LINE_COUNTS_PATH_VAR.length).toBeGreaterThan(0);
   });

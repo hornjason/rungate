@@ -2300,8 +2300,10 @@ export interface FilingLedgerRow {
     baseCounts: Record<string, number>;
     /** #3567: the reviewer marked the finding a pure existence claim. */
     existenceClaim?: boolean;
-    /** #3567: the finding was demoted on these readings; `false` is a would-be demotion that still blocked. */
+    /** #3567, #3717: the finding was demoted: marked an existence claim, absent at head and base, and voted not real by the verifier group. `false` blocked. */
     demoted?: boolean;
+    /** #3717: what the verifier group said (`null`: none was asked). The votes themselves are in the row's `jury`. */
+    verifier?: { demote: boolean; reason: string; refusal: string | null } | null;
   };
   at: string;
   /**

@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/3717-rg-w343",
+      "paths": [
+        "lib/ai-review-jury.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/ai-review-step.ts",
+        "scripts/ai-review-threads.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-identifier-precheck.test.ts",
+        "test/ai-review-jury-gate.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3717
+    }
+  ]
+}
