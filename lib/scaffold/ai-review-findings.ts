@@ -2315,13 +2315,16 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
     // #3796: a class thread wants a reply of one exact form, and the 140
     // characters are all pr-watch relays, so the form leads and the thread
     // follows. The form is spelled once, in `AI_REVIEW_POPULATION_REPLY_FORM`.
-    const owedClass = owed.status === "MEASURED" && owed.owed.length > 0;
+    // The count and the first thread are the OWED class threads', not the
+    // plain unanswered ones listed before them in `named`.
+    const owedList = owed.status === "MEASURED" ? owed.owed : [];
+    const owedFirst = (owedList[0] ?? "").replace(/^"|"( \(.*\))?$/g, "");
     return {
       write: true,
       state: "failure",
       description: cutDescription(
-        owedClass
-          ? `${named.length} thread(s) need a reply: ${AI_REVIEW_POPULATION_REPLY_FORM}. First: ${first}`
+        owedList.length > 0
+          ? `${owedList.length} class thread(s) need a reply: ${AI_REVIEW_POPULATION_REPLY_FORM}. First: ${owedFirst}`
           : `${named.length} finding thread(s) unanswered, reply on each. First: ${first}`,
       ),
     };

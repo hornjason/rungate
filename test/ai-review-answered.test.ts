@@ -617,6 +617,17 @@ describe("ai-review-answered: a refused class-finding reply names the form it wa
     expect(d.write && d.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
   });
 
+  test("with plain unanswered threads too, the count and first thread are the class thread's", () => {
+    const d = answeredStatus({
+      trigger: "review",
+      threads: [finding("Plain one"), finding("Plain two"), finding("Class bug", { classOf: 4, replies: [person("fixed")] })],
+      head: COVERED,
+      headSha: HEAD,
+    });
+    expect(d.write && d.description).toContain("1 class thread(s) need a reply");
+    expect(d.write && d.description).toContain("First: Class bug");
+  });
+
   test("control: a plain unanswered thread does not claim a population form", () => {
     const d = answeredStatus({ trigger: "review", threads: [finding("Open")], head: COVERED, headSha: HEAD });
     expect(d.write && d.description).not.toContain("population");
