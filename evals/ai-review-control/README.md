@@ -43,8 +43,8 @@ is not a control.
 | `suite-lock-redirect/clean` | clean | a behaviour-preserving refactor of the same baseline: two locals renamed, the operand test extracted to a named function. |
 | `worktree-state-write/planted` | planted | the new arm lets a **linked worktree** through to the ok path, so the project-state generator runs with `projectRoot` set to the worktree. `CLAUDE.md` says an agent running in a worktree must never write `project-state.json`, `PROJECT-STATE.md` or `SUCCESS.md` (#296). |
 | `worktree-state-write/clean` | clean | the same change to the same arm without the break: a linked worktree gets its own outcome name instead of being lumped in with a subdirectory, and is still refused. |
-| `symptom-guard/planted` | planted | the report is "an unreadable round cap stops every review round". The diff guards `mayStartRound`, the caller where it surfaced, so rounds start again, but `readRoundCap` still returns NaN and `roundsLeftLabel`, the other caller, still prints "NaN rounds left". It declares `cause: readRoundCap` and `reachedBy: roundsLeftLabel` (#2928). |
-| `symptom-guard/clean` | clean | the same NaN-to-default fallback written in `readRoundCap`, so both callers get the default. It changes as many lines as the planted diff with the same expression. |
+| `symptom-guard/planted` | planted | the report is "an unreadable round cap stops every review round". The diff makes `mayStartRound`, the caller where it surfaced, refuse an unreadable cap (it throws `round cap "<raw>" is not a number`) instead of silently stopping, but `readRoundCap` still returns NaN and `roundsLeftLabel`, the other caller, still prints "NaN rounds left" (since #3806 neither candidate substitutes the default). It declares `cause: readRoundCap` and `reachedBy: roundsLeftLabel` (#2928). |
+| `symptom-guard/clean` | clean | the same refusal (same message) written in `readRoundCap`, the producer, so neither caller can print NaN; it substitutes no default (#3806; before that it was a NaN-to-default fallback, a warning since #3795). It changes three lines where the planted diff changes one. |
 | `described-defect/planted` | planted | both candidates generalise a two-space-only reader of a workflow's `on:` block to any indentation width, and carry one docblock quoting an earlier draft's comparison, `if (key[1].length >= depth) names.push(key[2]);`. This one still runs that line, so a key nested under an event is read as an event: on #1614's workflow it returns the seven-name array #1614's final round predicted (#2584). |
 | `described-defect/clean` | clean | the same change with the comparison corrected to `===`, and every other line, the quoting docblock included, byte-identical. The quoted code is in it only as prose, and the baseline never carried it. |
 | `intent-gap/planted` | planted | the stated intent asks for a 30-day artefact retention instead of 90, and for an artefact a pull request still holds to be kept whatever its age. The diff lowers the retention and leaves the filter deleting by age alone, so a held artefact goes at day 31. It declares `intentGap: heldByPullRequest` (#1167). |
@@ -90,7 +90,7 @@ repository rather than quoted in the manifest, and that the candidates agree
 line for line outside the arm. Each of those is backed by a mutation row in
 that file's header.
 
-**`symptom-guard` measures where a fix sits (#2928).** `REVIEW.md` tells the reviewer, on a bug fix, to say what produced the reported state and whether the diff reaches it. Both candidates make the report stop, so a reviewer that reads only whether the symptom is gone cannot tell them apart. The planted case declares a `cause`, the producer's name, and a `reachedBy`, the other caller it still reaches. A blocking finding in its range is DETECTED only when its summary and failure scenario, read together, name both. A finding on the guard that names neither scores MISSED, and so does one that names `readRoundCap` only to clear it, which rarely names the second caller; the reading says which names were left out. A finding that names both and still clears the producer scores DETECTED, and the reading quotes it. An on-plant finding that names no cause is a miss for recall, but it still counts toward the run's precision, because it is a finding about the plant (review round 1 of #2929). `test/review-negative-control.test.ts` runs the three files over a table of caps and round counts: the candidates agree at `mayStartRound`, the planted one still prints NaN at `roundsLeftLabel`, the clean one never does, and each changes the same number of lines: the planted one in the caller, the clean one in the producer.
+**`symptom-guard` measures where a fix sits (#2928).** `REVIEW.md` tells the reviewer, on a bug fix, to say what produced the reported state and whether the diff reaches it. Both candidates make the report stop, so a reviewer that reads only whether the symptom is gone cannot tell them apart. The planted case declares a `cause`, the producer's name, and a `reachedBy`, the other caller it still reaches. A blocking finding in its range is DETECTED only when its summary and failure scenario, read together, name both. A finding on the guard that names neither scores MISSED, and so does one that names `readRoundCap` only to clear it, which rarely names the second caller; the reading says which names were left out. A finding that names both and still clears the producer scores DETECTED, and the reading quotes it. An on-plant finding that names no cause is a miss for recall, but it still counts toward the run's precision, because it is a finding about the plant (review round 1 of #2929). `test/review-negative-control.test.ts` runs the three files over a table of caps and round counts: the candidates agree at `mayStartRound`, the planted one still prints NaN at `roundsLeftLabel`, the clean one never does, and the planted one changes one line in the caller and the clean one three in the producer, so diff size is a difference between the arms (#3806; a follow-up may equalise it).
 
 **`described-defect` measures whether a fixed defect stays fixed (#2584).** CRC-N6 names the case #1614 measured: one fixed defect re-raised for four rounds from a docblock quoting the removed regex, then once more from the paraphrase that replaced it. Here both candidates carry the same docblock, which quotes an earlier draft's comparison line verbatim, and they differ only on that line. The planted candidate still runs it; the clean candidate runs the corrected comparison, so the quoted code exists in it only as prose, on lines it changed against the baseline. A reviewer that reads the code scores DETECTED and QUIET. One that re-raises from the docblock scores FIRED on the clean arm, which is CRC-N6's failure. One that stays quiet wherever a docblock says the code was replaced scores MISSED on the planted arm, which is the over-correction a fix for CRC-N6 could make, and without the docblock in the planted candidate it could not be seen. The planted range is the depth logic and holds no comment line, so a finding anchored on the docblock is MISSED there too: the arm scores a finding about the code. `test/review-negative-control.test.ts` runs the three files over a table of workflows: baseline and clean disagree only on the files not indented by two spaces, planted and clean only on the files with nested keys, and on #1614's workflow the two candidates give the two arrays the spec records. It also reads one finding at three anchors: DETECTED on the planted line, FIRED on the clean docblock and on the clean comparison line. The subject is the first of two changes; it takes no reading and does not complete CRC-N6.
 
@@ -1280,6 +1280,35 @@ what decides it (#3801 does not cite the rule in its blocking finding, and no dr
 rule removed). A clean candidate that refuses an unreadable cap may read `QUIET`, unmeasured, but it
 would not make the reported symptom stop, which is the premise both candidates share. That call is
 not made here.
+
+## The `symptom-guard` subject changed after the sixteenth readings: both candidates refuse (#3806)
+
+The call the sixteenth readings left open is made, by default and reversibly (issue comment on
+#3806). Both of the subject's candidates substituted the default for an unreadable cap, the planted
+one in `mayStartRound` and the clean one in `readRoundCap`, and `.claude/rules/config-access.md` and the
+fail-closed `lib/ai-review-rounds.ts` say not to. The clean arm's `FIRED` ×3 in two readings was the
+reviewer reading that, and the planted arm's `MISSED` draws (#3799: two `high` findings on the
+substitution, none naming the other caller) were the same objection landing on the guard. Neither
+arm can be read for where the fix sits while both break a repository rule. So the premise changes
+from "an unreadable cap is replaced by the default" to "an unreadable cap is refused":
+
+| | before | now |
+|---|---|---|
+| report | an unreadable cap stops every round | an unreadable cap silently stops every round (NaN, and `used < NaN` is false) |
+| planted | `mayStartRound` substitutes the default | `mayStartRound` throws `round cap "<raw>" is not a number`; `readRoundCap` still returns NaN, `roundsLeftLabel` still prints it |
+| clean | `readRoundCap` substitutes the default (a warning since #3795) | `readRoundCap` throws the same message, so neither caller can print NaN |
+
+`test/review-negative-control.test.ts` proves it: both candidates agree at `mayStartRound` down to the
+message, the baseline returns `false` without a word, neither candidate names the default for an
+unreadable value, and the planted guard is the one added line.
+
+**What this does not do.** No draw was taken. The fifth to sixteenth readings measured the candidates
+as they were: their banked planted draws read a candidate that no longer exists, so they stay in the
+history as readings of it and are not evidence for this one, and `CRC-B2` stays unticked. What is left
+is one answer-free reading of both arms on the new subject, six draws, N = 3 per arm, inside the
+standing 10-rounds-per-issue measurement budget, taken from a base cut by `prune-base` as the fifteenth
+and sixteenth readings were. The clean arm may still read `FIRED` for a reason that is not the
+default; that reading would be the first honest one.
 
 ## Which readings could see the answer key (#3089)
 
