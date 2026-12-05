@@ -93,6 +93,9 @@ import {
 } from "./scaffold/ai-review-step";
 import { workflowOverrides } from "./scaffold/managed-workflow";
 import { workflowDrift } from "./scaffold/workflow-drift";
+import { workflowCensus } from "./scaffold/workflow-census";
+import { boardInput } from "./scaffold/adr-accepted-workflow";
+import { expectedBoardKeys } from "./scaffold/board-keys";
 
 /**
  * The per-test budget for every check the generated conformity suite
@@ -5430,6 +5433,71 @@ export function runWorkflowDriftValidation(root: string) {
         });
       }
       expect(violations, violations.join("\n")).toEqual([]);
+    });
+  });
+}
+
+/**
+ * BOARD-KEYS-1 (#3842) — the generated `adr-accepted.yml` embeds the board keys
+ * the scaffold would embed now.
+ *
+ * The workflow carries `board.engineSpec` and `board.milestonePrefix` as `SPEC:`
+ * and `PREFIX:` from scaffold time, so a key changed in the config afterwards
+ * does nothing until the next scaffold, and nothing said so (two instances on
+ * hornjason/fleetglass, 2026-12-05). WORKFLOW-DRIFT-1 cannot see it: the file is
+ * byte-for-byte what the generator wrote, for the OLD config.
+ *
+ * What it compares against is {@link expectedBoardKeys}, the board-keys repair
+ * run as scaffold runs it, not a second reading of the config: a first attempt
+ * that derived the expectation here treated unset keys, several active specs and
+ * a configured spec that is not the active one differently from scaffold, four
+ * review rounds running (#3815). Every refusal below is a difference that
+ * `scaffold .` removes. One function turns the reading into violations, so the
+ * mutation test can short-circuit it. An absent workflow, or one rungate did not
+ * stamp, is not this check's business: scaffold will not change it.
+ */
+export function boardKeyDrift(root: string): string[] {
+  const path = join(root, ".github", "workflows", "adr-accepted.yml");
+  if (!existsSync(path)) return [];
+  if (workflowCensus(root).notOwned.includes("adr-accepted.yml")) return [];
+  const text = readFileSync(path, "utf-8");
+  const expectedKeys = expectedBoardKeys(root);
+  const violations: string[] = [];
+  for (const [name, key, raw] of [
+    ["SPEC", "engineSpec", expectedKeys.engineSpec],
+    ["PREFIX", "milestonePrefix", expectedKeys.milestonePrefix],
+  ] as const) {
+    const line = new RegExp(`^\\s+${name}:[ \\t]*(.*?)[ \\t]*$`, "m").exec(text);
+    if (line === null) {
+      violations.push(`adr-accepted.yml has no ${name}: line, so it cannot say which board.${key} it was generated with`);
+      continue;
+    }
+    let embedded: unknown = line[1];
+    try {
+      embedded = JSON.parse(line[1]);
+    } catch {
+      // Not a JSON string: compared as written, which will differ from any expected value.
+    }
+    // `boardInput` is the generator's own decider for a value it cannot embed.
+    const expected = boardInput(key, raw).value ?? "";
+    if (embedded !== expected) {
+      violations.push(
+        `adr-accepted.yml embeds ${name}: ${line[1]}, but scaffold would embed ${JSON.stringify(expected)} for board.${key} ` +
+          `(from the config and the one spec declaring board scope active)`,
+      );
+    }
+  }
+  return violations;
+}
+
+export function runBoardKeysValidation(root: string) {
+  describe("Generated workflow board keys (#3842)", () => {
+    test("BOARD-KEYS-1: adr-accepted.yml embeds the board.engineSpec and board.milestonePrefix scaffold would embed", () => {
+      const violations = boardKeyDrift(root);
+      for (const v of violations) {
+        addFinding({ ruleId: "BOARD-KEYS-1", severity: "FAIL", file: ".github/workflows/adr-accepted.yml", message: v, fixCommand: "bunx rungate scaffold ." });
+      }
+      expect(violations, `${violations.join("\n")}\nREMEDY: bunx rungate scaffold . regenerates the workflow from the config`).toEqual([]);
     });
   });
 }
