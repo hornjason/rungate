@@ -67,7 +67,11 @@ export function boardKeyRepairs(
 ): { config: Record<string, any>; changed: boolean; lines: string[] } {
   const raw = config.board;
   if (raw !== undefined && (raw === null || typeof raw !== "object" || Array.isArray(raw))) {
-    return { config, changed: false, lines: [] };
+    return {
+      config,
+      changed: false,
+      lines: [`OWED: "board" in ${file} is ${JSON.stringify(raw)}, not an object, so scaffold did not touch it and board.engineSpec and board.milestonePrefix are unset; make "board" an object holding both`],
+    };
   }
   const board: Record<string, unknown> = raw ?? {};
   // A key that is present but not a string is a value somebody set wrongly,

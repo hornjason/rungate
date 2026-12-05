@@ -66,6 +66,14 @@ describe("#3815: scaffold writes the board keys from the one active spec", () =>
     expect(same.board.engineSpec).toBe(SPEC_PATH);
   });
 
+  test("a board that is not an object is named OWED, never read as missing", () => {
+    for (const bad of ["fleetglass", null, ["x"]]) {
+      const r = boardKeyRepairs({ project: "x", board: bad }, { kind: "one", path: SPEC_PATH, prefix: "F" }, { file: "c" });
+      expect(r.changed).toBe(false);
+      expect(r.lines.join("\n")).toMatch(/OWED: "board" in c is .*not an object/);
+    }
+  });
+
   test("a key that is present but not a string is named, never replaced", () => {
     const r = boardKeyRepairs({ project: "x", board: { engineSpec: 42 } }, { kind: "one", path: SPEC_PATH, prefix: "F" }, { file: "c" });
     expect(r.changed).toBe(false);
