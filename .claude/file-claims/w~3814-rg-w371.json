@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3814-rg-w371",
+      "paths": [
+        "scripts/plan-issues.ts",
+        "test/adr-accepted-workflow.test.ts"
+      ],
+      "issue": 3814
+    }
+  ]
+}
