@@ -108,7 +108,10 @@ async function main() {
   // unadjudicated generally — open issues sat flat at 32 across three
   // readings while 8 closed and 8 were filed — so a gate that only runs
   // inside one phase would leave the intake rate untouched.
-  const gate = await filingGate(cmd, { projectRoot: process.cwd() });
+  // `tool_use_id` rides onto every intent this command reserves, so
+  // FilingIntentRelease can give them back if the command then fails (#3809).
+  const toolUseId = typeof payload.tool_use_id === 'string' ? payload.tool_use_id : null;
+  const gate = await filingGate(cmd, { projectRoot: process.cwd(), toolUseId });
   const unrecorded = gate.rows.filter(row => !recordAdjudication(row)).length;
   // A refusal says the override "is recorded beside the refusal it waived".
   // When the write failed that sentence is false, and a security control
