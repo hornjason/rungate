@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3763-rg-w354",
+      "paths": [
+        "test/ai-review-carry-forward.test.ts",
+        "test/ai-review-ledger-step.test.ts"
+      ],
+      "issue": 3763
+    }
+  ]
+}
