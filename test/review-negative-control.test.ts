@@ -3335,6 +3335,9 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       const shared = readImportingFiles(dir, "HEAD");
       expect(shared, "the fixture's importer is not found, so equal readings prove nothing").toEqual(["src/uses.ts"]);
       expect(own.importing).toEqual(shared);
+      // The working-tree path (ref null), the one the main-tree test below uses.
+      expect(readImportingFiles(dir, null)).toEqual(["src/uses.ts"]);
+      expect(readBaseTree(dir, null, SG.file, SG_NAMES, null, [], null).importing).toEqual(["src/uses.ts"]);
       expect(readBaseTree(dir, "HEAD", SG.file, SG_NAMES, null, [], null, shared)).toEqual(own);
       // The parameter is what is reported, not a re-read: a sentinel no grep would return comes back.
       expect(readBaseTree(dir, "HEAD", SG.file, SG_NAMES, null, [], null, ["sentinel.ts"]).importing).toEqual(["sentinel.ts"]);

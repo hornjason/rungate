@@ -243,7 +243,7 @@ export function readBaseTree(
       : split(gitOut(repo, ["grep", "-l", "-z", mode, ...patterns.flatMap(n => ["-e", n]), ...(ref === null ? [] : [ref]), "--"], [0, 1])).map(p =>
           p.startsWith(prefix) ? p.slice(prefix.length) : p,
         );
-  const importing = sharedImporting === null ? grepFiles([SUBJECT_IMPORT], "-E") : [...sharedImporting];
+  const importing = sharedImporting === null ? readImportingFiles(repo, ref) : [...sharedImporting];
   const quoting = grepFiles(planted, "-F");
   const read = (path: string) =>
     !paths.includes(path) ? null
