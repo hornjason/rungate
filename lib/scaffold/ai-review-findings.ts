@@ -1370,7 +1370,7 @@ export type CitedIdentifierReading =
  */
 export const IDENTIFIER_DEMOTE_READINGS = 2;
 
-/** A finding whose cited identifiers occur at neither head nor base (CRC-B4, #3546). It is recorded and still blocks (#3567). */
+/** A finding whose cited identifiers occur at neither head nor base (CRC-B4, #3546). It is always recorded; it is demoted only when it is marked an existence claim AND the verifier group voted it not real (#3717), and otherwise it still blocks (#3567). */
 export interface IdentifierDemotion {
   /** The finding as read. */
   item: unknown;
@@ -1386,7 +1386,45 @@ export interface IdentifierDemotion {
    * finding still blocks (ledger-only, #3567).
    */
   existenceClaim: boolean;
+  /**
+   * #3717: the verifier group's decision on this finding, or `undefined` when
+   * no group was asked (no ballot directory, or the finding is not marked an
+   * existence claim). The finding is demoted exactly when `existenceClaim` is
+   * true AND `verifier.demote` is true; `demoted` says which happened.
+   */
+  verifier?: VerifierDemotionDecision;
+  /** #3717: the finding was demoted on the two readings plus the verifiers' vote: no thread, not blocking. */
+  demoted: boolean;
 }
+
+/**
+ * What the verifier group said about ONE existence claim whose cited
+ * identifiers are absent at head and base (CRC-B4, #3717). Plain data, so this
+ * file imports nothing from `lib/` (see `AiReviewJuryGate`); `lib/ai-review-jury.ts`
+ * builds it from the ballot directory.
+ *
+ * `demote` is true only for a complete, distinct group that voted the finding
+ * not real (`demotionReading`'s rule). Everything else is `false` with a
+ * `refusal` naming why, so a group that could not be convened or a ballot that
+ * could not be read keeps the finding blocking, loudly.
+ */
+export interface VerifierDemotionDecision {
+  demote: boolean;
+  /** One sentence, for the annotation. */
+  reason: string;
+  /** The named refusal when `demote` is false and the group did not produce a countable ballot; `null` otherwise. */
+  refusal: string | null;
+  /** The jury reading (`JuryReading`) the votes produced, or `null` when no group was convened. Written to the ledger row. */
+  reading: unknown;
+}
+
+/**
+ * The verifier group's decision on an existence claim, injected like
+ * `AiReviewJuryGate` and for the same reason. It is handed the finding and
+ * every finding in the payload, so a ballot filed under an identity two
+ * findings share is refused rather than credited to one of them.
+ */
+export type VerifierDemotionGate = (finding: unknown, all: readonly unknown[]) => VerifierDemotionDecision;
 /** How many times `needle` occurs in `lines`, counted literally and across lines. */
 function occurrences(lines: readonly string[], needle: string): number {
   let n = 0;
@@ -1521,13 +1559,14 @@ export interface AiReviewFindingsReading {
    */
   identifierAbsentReported?: unknown[];
   /**
-   * CRC-B4's deciding half (#3546): the subset of `identifierAbsentReported`
-   * whose names are absent at the base ref too. These do NOT block and get no
-   * thread; they stay in `reported`. Absent on a reading built before this
-   * existed; `[]` is "checked, none".
+   * CRC-B4's deciding half (#3717): the subset of `identifierAbsentReported`
+   * that is marked an existence claim, absent at the base ref too, AND voted
+   * not real by the verifier group. These do NOT block and get no thread; they
+   * stay in `reported`. Without a ballot nothing is in here. Absent on a
+   * reading built before this existed; `[]` is "checked, none".
    */
   identifierDemotedReported?: unknown[];
-  /** The evidence for each entry of `identifierDemotedReported`, in the same order, for the ledger. */
+  /** The evidence for every finding absent at head and base, demoted or not (`demoted` says which), for the ledger. */
   identifierDemotions?: IdentifierDemotion[];
   /**
    * CRC-B7's tag for each entry of `reported`, BY PAYLOAD INDEX, or `null`
@@ -2730,6 +2769,7 @@ export function readAiReviewFindings(
   suppress: AiReviewSuppressionGate | null = null,
   citedLines: CitedLines | null = null,
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
+  verifierDemotion: VerifierDemotionGate | null = null,
 ): AiReviewFindingsReading {
   const preExisting: unknown[] = [];
   // #1357, appended to by `readPayload` for `preExisting`'s reason.
@@ -2737,6 +2777,8 @@ export function readAiReviewFindings(
   // CRC-B4 (#3446), appended to by `readPayload` for the same reason.
   const identifierAbsent: unknown[] = [];
   const identifierDemotions: IdentifierDemotion[] = [];
+  // #3717: the subset of `identifierDemotions` the verifier group demoted.
+  const identifierDemoted: unknown[] = [];
   // Appended to by `readPayload`, for the same reason `preExisting` is: the
   // entries belong to the reading its caller composes, and every early return
   // in there is a state in which the split had not happened yet.
@@ -2760,6 +2802,8 @@ export function readAiReviewFindings(
     pastEnd,
     identifierAbsent,
     identifierDemotions,
+    verifierDemotion,
+    identifierDemoted,
   );
   const composed = {
     // #1883: carried on the reading so every later render counts by search.
@@ -2773,9 +2817,8 @@ export function readAiReviewFindings(
       lineCounts.status === "MEASURED" ? pastEnd : null,
     ),
     identifierAbsentReported: identifierAbsent,
-    // #3567 re-scope: nothing is demoted on an identifier reading; every one is
-    // ledger-only (#3546). The field stays so a reader and the scope line keep working.
-    identifierDemotedReported: [],
+    // #3717: only a finding the verifier group voted not real is in here.
+    identifierDemotedReported: identifierDemoted,
     identifierDemotions,
     suppressedReported: suppressed,
     suppressionReasons: suppression.reasons,
@@ -2845,6 +2888,8 @@ function readPayload(
   pastEnd: unknown[] = [],
   identifierAbsent: unknown[] = [],
   identifierDemotions: IdentifierDemotion[] = [],
+  verifierDemotion: VerifierDemotionGate | null = null,
+  identifierDemoted: unknown[] = [],
 ): AiReviewFindingsReading {
   if (raw === null) {
     return unmeasured(["FINDINGS_FILE_ABSENT"], ["no findings payload was produced"]);
@@ -3461,6 +3506,7 @@ export function readAiReviewFindingsFile(
   suppress: AiReviewSuppressionGate | null = null,
   citedLines: CitedLines | null = null,
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
+  verifierDemotion: VerifierDemotionGate | null = null,
 ): AiReviewFindingsReading {
   let raw: string;
   try {
@@ -3487,7 +3533,7 @@ export function readAiReviewFindingsFile(
       lineCounts,
     );
   }
-  return readAiReviewFindings(raw, scope, suppress, citedLines, lineCounts);
+  return readAiReviewFindings(raw, scope, suppress, citedLines, lineCounts, verifierDemotion);
 }
 
 /** The sentence a refusal prints, or `null` when there is nothing to refuse. */
