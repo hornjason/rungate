@@ -30,12 +30,13 @@ import {
   RUNS_TOTAL_KEY,
   severityStrictness,
 } from "../lib/ai-review-drafts";
-import { aiReviewSuppressionGate } from "../lib/ai-review-suppression";
+import { aiReviewSuppressionGate, priorHoldsFile } from "../lib/ai-review-suppression";
 import { carryKey } from "../lib/ai-review-rounds";
 import {
   advisoryKey,
   AI_REVIEW_BLOCK_VERDICT,
   readAiReviewFindings,
+  readReviewRound,
   severityBlocks,
   summaryReading,
   threadBody,
@@ -47,7 +48,7 @@ import {
   scopeMeasured,
   type AiReviewLineCountReading,
 } from "../lib/scaffold/ai-review-findings";
-import { MERGE_DRAFTS_REFUSED_EXIT } from "../scripts/ai-review-merge-drafts";
+import { main, MERGE_DRAFTS_REFUSED_EXIT } from "../scripts/ai-review-merge-drafts";
 
 const finding = (file: string, summary: string, severity = "high", line = 1) => ({
   severity,
@@ -895,6 +896,263 @@ describe("#3707: rungate ai-review-merge-drafts reads the demotion inputs beside
       const r = run(args(out));
       expect(r.status).toBe(0);
       expect(existsSync(out)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// ── #3727 (CRC-B11, CRC-N4, toward CRC-B4): from round 2 a NEW blocker one run raised is advisory ──
+describe("#3727: from round 2 a new blocking finding only one of the round's runs raised is posted as advisory", () => {
+  const SUMMARY = "Token is logged in the error path";
+  const blocker = finding("lib/a.ts", SUMMARY, "high", 50);
+  const threeRuns = (a: unknown[], b: unknown[] = [], c: unknown[] = []) => [
+    { path: "d1", text: draft(a) },
+    { path: "d2", text: draft(b, "PASS") },
+    { path: "d3", text: draft(c, "PASS") },
+  ];
+  const sevOf = (m: ReturnType<typeof mergeDrafts>) => (m.payload!.findings as Record<string, unknown>[]).map(f => f.severity);
+  const never = () => false;
+  const LINE = "  logger.error(token);";
+  const threadsHolding = (f: Record<string, unknown>, lineText = LINE) =>
+    JSON.stringify([{ isResolved: false, body: threadBody(f, carryKey(f, lineText)) }]);
+  const inputs = (threads: string | null, occurrences?: number) => ({
+    threads,
+    lineTextFor: () => LINE as string | undefined,
+    ...(occurrences === undefined ? {} : { anchorOccurrences: () => occurrences }),
+  });
+
+  test("round 2, one of three runs, matching no earlier thread: advisory, with its count, and the merge's verdict agrees", () => {
+    const m = mergeDrafts(threeRuns([blocker]), { round: 2, priorMatched: never });
+    expect(sevOf(m)).toEqual(["medium"]);
+    expect(m.blocks).toBe(false);
+    const r = readAiReviewFindings(JSON.stringify(m.payload));
+    expect(r.outcome).toBe("CLEAN");
+    expect(threadBody((m.payload!.findings as Record<string, unknown>[])[0])).toContain("1 of 3 review runs raised this.");
+  });
+
+  test("round 1, an unread round and a missing prior reader demote nothing", () => {
+    for (const ctx of [{ round: 1, priorMatched: never }, { round: null, priorMatched: never }, {}, { round: 3 }]) {
+      const m = mergeDrafts(threeRuns([blocker]), ctx);
+      expect(sevOf(m)).toEqual(["high"]);
+      expect(m.blocks).toBe(true);
+    }
+  });
+
+  test("two runs raising it blocks in round 2; so does a finding an earlier thread holds", () => {
+    const two = mergeDrafts(threeRuns([blocker], [blocker]), { round: 2, priorMatched: never });
+    expect(sevOf(two)).toEqual(["high"]);
+    const held = mergeDrafts(threeRuns([blocker]), { round: 2, priorMatched: () => true });
+    expect(sevOf(held)).toEqual(["high"]);
+    expect(held.blocks).toBe(true);
+  });
+
+  test("a partial round demotes nothing: with a run unheard, one run raising it is not known", () => {
+    const m = mergeDrafts([{ path: "d1", text: draft([blocker]) }, { path: "d2", text: draft([], "PASS") }, { path: "d3", text: "not json" }], {
+      round: 2,
+      priorMatched: never,
+    });
+    expect(sevOf(m)).toEqual(["high"]);
+  });
+
+  test("one defect worded three ways by three runs counts 3 runs on each copy and is not demoted", () => {
+    const m = mergeDrafts(
+      threeRuns([finding("lib/a.ts", "Token is logged", "high", 50)], [finding("lib/a.ts", "Secret reaches the log", "high", 50)], [finding("lib/a.ts", "Credential written to stderr", "high", 51)]),
+      { round: 2, priorMatched: never },
+    );
+    const kept = m.payload!.findings as Record<string, unknown>[];
+    expect(kept.map(f => f[RUNS_RAISED_KEY])).toEqual([3, 3, 3]);
+    expect(sevOf(m)).toEqual(["high", "high", "high"]);
+  });
+
+  test("the bridging case (lines 10, 12, then 11 across three runs) counts 3 runs in every order", () => {
+    const at = (line: number, words: string) => finding("lib/a.ts", words, "high", line);
+    const orders = [
+      [at(10, "one"), at(12, "two"), at(11, "three")],
+      [at(11, "three"), at(10, "one"), at(12, "two")],
+      [at(12, "two"), at(11, "three"), at(10, "one")],
+    ];
+    for (const order of orders) {
+      const m = mergeDrafts(threeRuns([order[0]], [order[1]], [order[2]]), { round: 2, priorMatched: never });
+      expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([3, 3, 3]);
+    }
+  });
+
+  test("one defect cited two lines apart by two runs counts 2 runs, so it is not demoted (round-1 finding on #3731)", () => {
+    const m = mergeDrafts(threeRuns([finding("lib/x.ts", "Same defect", "high", 552)], [finding("lib/x.ts", "Same defect", "high", 554)]), {
+      round: 2,
+      priorMatched: never,
+    });
+    expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([2, 2]);
+  });
+
+  test("two findings on distant lines of one file stay two clusters of one run", () => {
+    const m = mergeDrafts(threeRuns([finding("lib/a.ts", "one", "high", 10)], [finding("lib/a.ts", "two", "high", 40)]), {
+      round: 2,
+      priorMatched: never,
+    });
+    expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([1, 1]);
+  });
+
+  test("identical wording in one file counts as one defect however far apart the lines are (round-2 finding on #3731)", () => {
+    const m = mergeDrafts(threeRuns([finding("lib/x.ts", "Same defect", "high", 100)], [finding("lib/x.ts", "Same defect", "high", 160)]), {
+      round: 2,
+      priorMatched: never,
+    });
+    expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([2, 2]);
+  });
+
+  // Option 2 (Jason, 2026-12-05): the earlier-thread reading is the FILE, at any line, in any wording.
+  describe("priorHoldsFile: any earlier thread naming the file holds it, at any line, in any wording or spelling", () => {
+    const at = (file: string, line: number, summary: string) => threadsHolding(finding(file, summary, "high", line), "  some other text;");
+    test("a thread at a far line, in other words, with other line text, holds the file", () => {
+      expect(priorHoldsFile({ threads: at("lib/a.ts", 400, "Entirely different defect") }, blocker)).toBe(true);
+    });
+    test("an earlier thread spelled ./lib/a.ts holds lib/a.ts", () => {
+      expect(priorHoldsFile({ threads: at("./lib/a.ts", 7, "Other") }, blocker)).toBe(true);
+    });
+    test("a thread in another file does not hold it, and an empty list holds nothing", () => {
+      expect(priorHoldsFile({ threads: at("lib/other.ts", 50, SUMMARY) }, blocker)).toBe(false);
+      expect(priorHoldsFile({ threads: "[]" }, blocker)).toBe(false);
+    });
+    test("an unmeasured prior, a finding with no readable file and a thread key of unreadable shape all answer held", () => {
+      expect(priorHoldsFile({ threads: null }, blocker)).toBe(true);
+      expect(priorHoldsFile({ threads: "not json" }, blocker)).toBe(true);
+      expect(priorHoldsFile({ threads: "[]" }, { severity: "high", summary: "no file" })).toBe(true);
+      expect(priorHoldsFile({ threads: JSON.stringify([{ isResolved: false, body: threadBody(blocker, "not-a-three-part-key") }]) }, blocker)).toBe(true);
+    });
+  });
+
+  describe("no other run raised any finding in the file, at any distance", () => {
+    const demote = (a: unknown[], b: unknown[] = [], c: unknown[] = []) => mergeDrafts(threeRuns(a, b, c), { round: 2, priorMatched: never });
+    test("another run's finding 500 lines away, in other words, keeps the one-run blocker blocking", () => {
+      const m = demote([blocker], [finding("lib/a.ts", "Unrelated naming nit", "low", 550)]);
+      expect(sevOf(m)).toEqual(["high", "low"]);
+      expect(m.blocks).toBe(true);
+    });
+    test("another run's finding in a file spelled ./lib/a.ts counts too", () => {
+      expect(sevOf(demote([blocker], [finding("./lib/a.ts", "Different", "low", 300)]))).toEqual(["high", "low"]);
+    });
+    test("another run's finding in a different file does not hold it, so it is still demoted", () => {
+      expect(sevOf(demote([blocker], [finding("lib/b.ts", "Elsewhere", "low", 50)]))).toEqual(["medium", "low"]);
+    });
+    test("anything unreadable beside it holds it: another run's unreadable path, another run's non-object finding, a thread key's unreadable file", () => {
+      for (const bad of ["../x.ts", "", "\"lib/\\303\\251.ts\""]) {
+        expect(sevOf(demote([blocker], [finding(bad, "Other", "low", 9)]))[0]).toBe("high");
+      }
+      expect(sevOf(demote([blocker], ["not an object"]))[0]).toBe("high");
+      expect(priorHoldsFile({ threads: JSON.stringify([{ isResolved: false, body: threadBody(blocker, "../x.ts\u0000t:a\u0000s") }]) }, blocker)).toBe(true);
+    });
+    test("the blocker's own unreadable file is not demoted", () => {
+      expect(sevOf(demote([finding("../x.ts", SUMMARY, "high", 50)]))).toEqual(["high"]);
+    });
+    test("the same run's own second finding in the file does not hold it", () => {
+      const m = demote([blocker, finding("lib/a.ts", "Second one, far away", "high", 300)]);
+      expect(sevOf(m)).toEqual(["medium", "medium"]);
+      expect(m.blocks).toBe(false);
+    });
+  });
+
+  describe("the command reads the round and the earlier threads from beside the payload", () => {
+    const run = (round: string | null, threads: string | null, drafts: unknown[][]) => {
+      const dir = mkdtempSync(join(tmpdir(), "merge3727-"));
+      try {
+        if (round !== null) writeFileSync(join(dir, "ai-review-round.txt"), `review_round=${round}\nround_budget=3\n`);
+        if (threads !== null) writeFileSync(join(dir, "ai-review-threads.json"), threads);
+        const paths = drafts.map((d, i) => {
+          const p = join(dir, `d${i + 1}.json`);
+          writeFileSync(p, draft(d, d.length === 0 ? "PASS" : "BLOCK"));
+          return p;
+        });
+        const out = join(dir, "findings.json");
+        const code = main(["--out", out, ...paths], { GITHUB_WORKSPACE: dir });
+        return { code, payload: JSON.parse(readFileSync(out, "utf-8")) as { findings: Record<string, unknown>[] } };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    test("round 1, no round file, no thread file and an unparseable thread file demote nothing", () => {
+      for (const [round, threads] of [["1", "[]"], [null, "[]"], ["2", null], ["2", "not json"]] as const) {
+        expect(run(round, threads, [[blocker], [], []]).payload.findings[0].severity).toBe("high");
+      }
+    });
+    test("with the cited line readable and no earlier thread holding it, round 2 posts the one-run blocker as advisory", () => {
+      const dir = mkdtempSync(join(tmpdir(), "merge3727-"));
+      try {
+        mkdirSync(join(dir, "lib"));
+        writeFileSync(join(dir, "lib", "a.ts"), `${Array.from({ length: 60 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n")}\n`);
+        writeFileSync(join(dir, "ai-review-round.txt"), "review_round=2\n");
+        writeFileSync(join(dir, "ai-review-threads.json"), "[]");
+        const paths = [[blocker], [], []].map((d, i) => {
+          const p = join(dir, `d${i + 1}.json`);
+          writeFileSync(p, draft(d, d.length === 0 ? "PASS" : "BLOCK"));
+          return p;
+        });
+        const out = join(dir, "findings.json");
+        expect(main(["--out", out, ...paths], { GITHUB_WORKSPACE: dir })).toBe(0);
+        const findings = (JSON.parse(readFileSync(out, "utf-8")) as { findings: Record<string, unknown>[] }).findings;
+        expect(findings.map(f => f.severity)).toEqual(["medium"]);
+        expect(readFileSync(out, "utf-8")).toContain('"runs_raised": 1');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  test("three runs raising a line-1 finding in three wordings are one cluster and block", () => {
+    const m = mergeDrafts(threeRuns([finding("lib/a.ts", "No strict header", "high", 1)], [finding("lib/a.ts", "Missing use strict", "high", 1)], [finding("lib/a.ts", "Header lacks directive", "high", 1)]), {
+      round: 2,
+      priorMatched: never,
+    });
+    expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([3, 3, 3]);
+    expect(sevOf(m)).toEqual(["high", "high", "high"]);
+  });
+
+  test("one defect cited as lib/a.ts and ./lib/a.ts by two runs is one cluster of two runs", () => {
+    const m = mergeDrafts(threeRuns([finding("lib/a.ts", "Token is logged", "high", 50)], [finding("./lib/a.ts", "Secret reaches the log", "high", 50)]), {
+      round: 2,
+      priorMatched: never,
+    });
+    expect((m.payload!.findings as Record<string, unknown>[]).map(f => f[RUNS_RAISED_KEY])).toEqual([2, 2]);
+    expect(sevOf(m)).toEqual(["high", "high"]);
+  });
+
+  test("end to end: an earlier thread in the same file at a far line, in other words, over other text: the one-run blocker keeps blocking", () => {
+    const dir = mkdtempSync(join(tmpdir(), "merge3727-"));
+    try {
+      mkdirSync(join(dir, "lib"));
+      const lines = Array.from({ length: 60 }, (_, i) => `const line${i + 1} = ${i + 1};`);
+      writeFileSync(join(dir, "lib", "a.ts"), `${lines.join("\n")}\n`);
+      const earlier = finding("lib/a.ts", "Some other defect entirely", "high", 5);
+      writeFileSync(join(dir, "ai-review-round.txt"), "review_round=2\n");
+      writeFileSync(join(dir, "ai-review-threads.json"), threadsHolding(earlier, lines[4]));
+      const paths = [[blocker], [], []].map((d, i) => {
+        const p = join(dir, `d${i + 1}.json`);
+        writeFileSync(p, draft(d, d.length === 0 ? "PASS" : "BLOCK"));
+        return p;
+      });
+      const out = join(dir, "findings.json");
+      expect(main(["--out", out, ...paths], { GITHUB_WORKSPACE: dir })).toBe(0);
+      expect((JSON.parse(readFileSync(out, "utf-8")) as { findings: Record<string, unknown>[] }).findings.map(f => f.severity)).toEqual(["high"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("readReviewRound reads review_round and nothing it cannot trust", () => {
+    const dir = mkdtempSync(join(tmpdir(), "round3727-"));
+    try {
+      const at = (text: string) => {
+        const p = join(dir, "r.txt");
+        writeFileSync(p, text);
+        return readReviewRound(p);
+      };
+      expect(at("review_round=2\nround_budget=3\n")).toBe(2);
+      expect(at("review_round=0\n")).toBeNull();
+      expect(at("review_round=two\n")).toBeNull();
+      expect(at("round_budget=3\n")).toBeNull();
+      expect(readReviewRound(join(dir, "absent.txt"))).toBeNull();
+      expect(readReviewRound(undefined)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

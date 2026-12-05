@@ -67,9 +67,13 @@ added. CRC-M18 is retired with the trial that proved it.
    answered: three Haiku runs cost $0.05, against $0.60 for one Sonnet run
    today. Each run is a separate action invocation, as CRC-B4's verifiers
    already are, so the runs are independent by construction. A finding
-   raised by one run blocks exactly as it would alone; the merge removes
-   duplicates, including identical wording one line apart, and does not
-   vote anything away.
+   raised by one run blocks as it would alone in round 1; from round 2 a
+   one-run blocking finding is posted as advisory, saying how many runs
+   raised it, only when its file has no earlier thread at any line and no
+   other run raised any finding in that file at any distance (Jason,
+   2026-12-05, "option 2"); the rule compares files, never lines or wording,
+   so it fails toward blocking. Anything else needs two runs to block. The merge removes duplicates, including identical
+   wording one line apart, and does not vote anything else away.
 3. **The generated job passes the job's own token to the action — the DA
    recommends.** The reviewer has no shell and posts nothing itself; the
    threads are posted by a later step with `GITHUB_TOKEN`. The App's
