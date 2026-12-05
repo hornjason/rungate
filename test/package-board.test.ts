@@ -28,6 +28,7 @@ import { tmpdir } from "os";
 import { dirname, join, relative, resolve } from "path";
 import { assembledFiles, readBoundaryTable } from "../lib/package-boundaries";
 import { buildPackageFromTable } from "../lib/package-build";
+import { noGhLogin } from "./helpers/no-gh-login";
 
 setDefaultTimeout(60_000); // each case starts bun; a loaded machine outruns the 5s default
 const ROOT = resolve(import.meta.dir, "..");
@@ -136,7 +137,9 @@ describe("it runs the board and planning commands a consumer workflow calls, on 
   test("board-conformance, which status-view runs for its health reading, runs from the package and needs no bin/rungate.ts", () => {
     const out = join(scratch, "readings.json");
     // No credential: the snapshot refuses locally, so this takes no network. The reading is UNMEASURED; what matters is that the script ran.
-    const r = run(["board-conformance", "--emit-readings", out], { GITHUB_TOKEN: "", GH_TOKEN: "" });
+    const noGh = noGhLogin();
+    const r = run(["board-conformance", "--emit-readings", out], { GITHUB_TOKEN: "", GH_TOKEN: "", PATH: noGh.PATH });
+    noGh.cleanup();
     expect(r.out + r.err).toContain("board-conformance:");
     expect(r.out + r.err).not.toContain("Cannot find module");
     expect(readFileSync(join(OUT, "scripts/status-view.ts"), "utf-8")).not.toMatch(/"bin",\s*"rungate\.ts"/);

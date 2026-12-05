@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/3817-nuc-w40",
+      "paths": [
+        "test/helpers/no-gh-login.ts"
+      ],
+      "issue": 3817
+    }
+  ]
+}

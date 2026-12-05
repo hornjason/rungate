@@ -16,7 +16,7 @@
  * token-bearing client somewhere harmless.
  */
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { parseFlags } from "../scripts/github-op";
@@ -628,13 +628,22 @@ describe("#137: failure is loud, because silence is the bug being fixed", () => 
 
   test("no credential is a clear error here, not a 401 somewhere else", async () => {
     reset();
-    const { stderr, exitCode } = await runOp(
-      ["comment", "--repo", "owner/name", "--issue", "42", "--body", "hi"],
-      { GITHUB_TOKEN: "", GH_TOKEN: "" },
-    );
-    expect(exitCode).toBe(1);
-    expect(stderr).toContain("GITHUB_TOKEN");
-    expect(captured).toHaveLength(0);
+    // #3817: with both variables empty the client asks `gh auth token`, so `gh`
+    // is a never-logged-in stub ahead of the real PATH, not this machine's login.
+    const noGh = mkdtempSync(join(tmpdir(), "no-gh-"));
+    writeFileSync(join(noGh, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    try {
+      const { stderr, exitCode } = await runOp(
+        ["comment", "--repo", "owner/name", "--issue", "42", "--body", "hi"],
+        { GITHUB_TOKEN: "", GH_TOKEN: "", PATH: `${noGh}:${process.env.PATH}` },
+      );
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("GITHUB_TOKEN");
+      expect(stderr).toContain("gh auth token");
+      expect(captured).toHaveLength(0);
+    } finally {
+      rmSync(noGh, { recursive: true, force: true });
+    }
   });
 });
 

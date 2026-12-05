@@ -3625,9 +3625,10 @@ export function unmeasuredCorpus(why: string, dropped: readonly CorpusDrop[] = [
  * has, and a subprocess needs the CLI installed and authenticated there.
  *
  * **The cost, stated because it decides what this gate does on a dev box:**
- * `createGitHubClient` needs `GITHUB_TOKEN` or `GH_TOKEN`, and a developer's
- * GitHub credential usually lives in the CLI's keyring and not in the
- * environment. With no token the dedupe is UNMEASURED,
+ * `createGitHubClient` needs `GITHUB_TOKEN`, `GH_TOKEN` or (#3817) the token
+ * `gh auth token` prints, and a developer's GitHub credential usually lives
+ * in the CLI's keyring and not in the environment, which the #3817 fallback
+ * now reads. With no token anywhere (including a logged-out `gh`) the dedupe is UNMEASURED,
  * and only the category stage runs. That is visible rather than silent — the
  * ledger row says `UNMEASURED` and the agent is told — and it is the honest
  * reading: nobody asked the tracker. Export a token, or supply the set below.
