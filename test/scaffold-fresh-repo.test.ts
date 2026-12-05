@@ -9,10 +9,10 @@
  * path, when it is missing — and never overwrites one that is there.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { ensurePackageTestScript } from "../lib/scaffold/write-steps";
+import { addPaiHarnessDevDep, ensurePackageTestScript } from "../lib/scaffold/steps";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -47,6 +47,31 @@ describe("ensurePackageTestScript (SC-73)", () => {
     const root = repoWith('{\r\n\t"name": "fg"\r\n}\r\n');
     ensurePackageTestScript(root, []);
     expect(readFileSync(join(root, "package.json"), "utf-8")).toBe('{\r\n\t"name": "fg",\r\n\t"scripts": {\r\n\t\t"test": "bun test"\r\n\t}\r\n}\r\n');
+  });
+
+  test("a one-line package.json stays compact", () => {
+    const root = repoWith('{"name":"fg"}');
+    ensurePackageTestScript(root, []);
+    expect(readFileSync(join(root, "package.json"), "utf-8")).toBe('{"name":"fg","scripts":{"test":"bun test"}}\n');
+  });
+
+  test("a symlinked package.json is refused and its target is not written", () => {
+    const outside = repoWith('{"name":"outside"}');
+    const root = mkdtempSync(join(tmpdir(), "scaffold-fresh-"));
+    roots.push(root);
+    symlinkSync(join(outside, "package.json"), join(root, "package.json"));
+    const actions: string[] = [];
+    ensurePackageTestScript(root, actions);
+    expect(readFileSync(join(outside, "package.json"), "utf-8")).toBe('{"name":"outside"}');
+    expect(actions.join("\n")).toContain("REFUSED: package.json scripts.test");
+  });
+
+  test("addPaiHarnessDevDep itself adds it on the skip path, for any caller", () => {
+    const root = repoWith(JSON.stringify({ name: "fg", devDependencies: { rungate: "^0.8.55" } }));
+    const actions: string[] = [];
+    addPaiHarnessDevDep(root, actions, "0.8.55");
+    expect(actions.join("\n")).toContain("SKIP: rungate devDep");
+    expect(read(root).scripts.test).toBe("bun test");
   });
 
   test("an empty existing scripts.test is left alone", () => {

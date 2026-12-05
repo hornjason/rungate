@@ -6062,6 +6062,47 @@ export function harnessDepPlan(pkg: unknown, targetRange: string): HarnessDepPla
   };
 }
 
+/**
+ * #3816, SC-73: the generated suite's PKG-2 needs `scripts.test`. `addPaiHarnessDevDep` writes it
+ * on its add/migrate paths and calls this on its skip path, so a package.json that already pins
+ * rungate still gets it. It adds `bun test` (the default `scanProject` uses) when `scripts.test`
+ * is missing and never overwrites one. A package.json it cannot read as an object, a symbolic
+ * link, or a non-object `scripts` is reported and left untouched. (A malformed file never gets
+ * this far: `addPaiHarnessDevDep` parses it first and throws, as it did before.)
+ */
+export function ensurePackageTestScript(projectPath: string, actions: string[]): void {
+  const pkgPath = join(projectPath, "package.json");
+  if (!existsSync(pkgPath)) return;
+  // A write would follow a link out of the project, as `safeWrite` refuses to.
+  if (lstatSync(pkgPath).isSymbolicLink()) {
+    actions.push("REFUSED: package.json scripts.test (a symbolic link; the scaffold does not write through one, and the target may be outside this project)");
+    return;
+  }
+  let pkg: Record<string, any>;
+  let raw = "";
+  try {
+    raw = readFileSync(pkgPath, "utf-8");
+    pkg = JSON.parse(raw);
+    if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("not a JSON object");
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add "scripts": { "test": "bun test" }`);
+    return;
+  }
+  // `!== undefined`, as PKG-2 reads it: an empty `"test": ""` is the consumer's, not ours to replace.
+  if (pkg.scripts?.test !== undefined) return;
+  if (pkg.scripts !== undefined && (pkg.scripts === null || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts))) {
+    actions.push("UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so nothing was written; add a \"test\" script");
+    return;
+  }
+  pkg.scripts = { ...(pkg.scripts ?? {}), test: "bun test" };
+  // Keep the file's own indent (none, for a one-line file) and line endings: this path used to leave package.json alone.
+  const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? (raw.includes("\n") ? 2 : 0);
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const body = JSON.stringify(pkg, null, indent) + "\n";
+  writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
+  actions.push("UPDATED: package.json (scripts.test)");
+}
+
 export function addPaiHarnessDevDep(root: string, actions: string[], version?: string): void {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return;
@@ -6081,6 +6122,8 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
   const plan = harnessDepPlan(pkg, harnessDevDepRange(version));
   if (plan.action === "skip") {
     actions.push(`SKIP: rungate devDep (${plan.reason})`);
+    // The pin is right, but `scripts.test` is a separate fact PKG-2 checks (#3816).
+    ensurePackageTestScript(root, actions);
     return;
   }
 

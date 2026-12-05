@@ -272,7 +272,6 @@ What does this workflow produce?
   seedSuccessDoc(projectPath, actions);
   runAuditSpecsFix(projectPath, actions);
   addPaiHarnessDevDep(projectPath, actions);
-  ensurePackageTestScript(projectPath, actions);
   createClaudeMdBridge(projectPath, actions);
   // See STEPS_NOT_MINIMAL.
   if (isStepIncluded("createCiWorkflows", profile)) {
@@ -301,41 +300,6 @@ What does this workflow produce?
 
   // Leaves the tree. See STEPS_NOT_REHEARSED.
   if (!rehearsing) postScaffoldCommit(projectPath, actions, { commit });
-}
-
-/**
- * #3816, SC-73: the generated suite's PKG-2 needs `scripts.test`. `addPaiHarnessDevDep` writes it
- * only on its add/migrate paths and returns early on skip, so a package.json that already pins
- * rungate got no `scripts.test` and the scaffold's own suite failed on its own output. This runs on
- * every path: it adds `bun test` (the default `scanProject` uses) when `scripts.test` is missing
- * and never overwrites one. An unreadable package.json is reported OWED and left untouched.
- */
-export function ensurePackageTestScript(projectPath: string, actions: string[]): void {
-  const pkgPath = join(projectPath, "package.json");
-  if (!existsSync(pkgPath)) return;
-  let pkg: Record<string, any>;
-  let raw = "";
-  try {
-    raw = readFileSync(pkgPath, "utf-8");
-    pkg = JSON.parse(raw);
-    if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("not a JSON object");
-  } catch (e) {
-    actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add "scripts": { "test": "bun test" }`);
-    return;
-  }
-  // `!== undefined`, as PKG-2 reads it: an empty `"test": ""` is the consumer's, not ours to replace.
-  if (pkg.scripts?.test !== undefined) return;
-  if (pkg.scripts !== undefined && (pkg.scripts === null || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts))) {
-    actions.push("UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so nothing was written; add a \"test\" script");
-    return;
-  }
-  pkg.scripts = { ...(pkg.scripts ?? {}), test: "bun test" };
-  // Keep the file's own indent and line endings: this runs on the path that used to leave package.json alone.
-  const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? 2;
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const body = JSON.stringify(pkg, null, indent) + "\n";
-  writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
-  actions.push("UPDATED: package.json (scripts.test)");
 }
 
 /**
