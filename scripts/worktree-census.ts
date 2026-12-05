@@ -386,6 +386,15 @@ export function cleanReading(dir: string): Measured<CleanReading> {
   });
 }
 
+/** A regular file, or anything unreadable (so it holds): never a directory or a symlink. */
+function isRegularFile(abs: string): boolean {
+  try {
+    return lstatSync(abs).isFile();
+  } catch {
+    return true;
+  }
+}
+
 /** True when nothing but directories lies under `abs` — `git worktree remove` loses nothing there. */
 function holdsNoFiles(abs: string): boolean {
   let entries;
@@ -423,7 +432,10 @@ export function holdsIgnoredWork(
   const listed = out.split("\n").map(l => l.trim()).filter(l => l !== "");
   const candidates = listed.filter(l => {
     if (l === ".rungate/") return false;
-    if (l.replace(/\/$/, "").split("/").pop() === "node_modules") return false;
+    if (l.replace(/\/$/, "").split("/").pop() === "node_modules") {
+      // A directory or a symlink an install rebuilds; a regular FILE of that name is somebody's notes.
+      return isRegularFile(join(dir, l));
+    }
     if (l.endsWith("/") && holdsNoFiles(join(dir, l))) return false;
     return true;
   });
