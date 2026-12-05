@@ -98,25 +98,48 @@ function plant(root: string, rel: string, src: string): void {
 
 // ── The real tree ─────────────────────────────────────────────────
 
+/**
+ * The real tree is parsed ONCE and every case below reads that one result
+ * (#3657). Each `writeSites(REPO)` parses every source under lib/, scripts/,
+ * gates/, bin/, hooks/, workflows/ and .github/ (~2.5 s on a loaded runner),
+ * and the BASELINE case alone scanned twice: it timed out at 5062 ms on main's
+ * CI at da42d1ef8 and 5031 ms here. The tree is read-only for the whole run, so
+ * sharing the parse cannot go stale; fixture trees below still call
+ * `writeSites(root, …)` directly, because they are planted and mutated.
+ */
+const REAL_TREE_SCAN_TIMEOUT_MS = 30_000;
+let realTree: ReturnType<typeof writeSites> | undefined;
+function realSites(): ReturnType<typeof writeSites> {
+  realTree ??= writeSites(REPO);
+  return realTree;
+}
+
 describe("#1552: the real tree routes every spec write through the chokepoint", () => {
   test("BASELINE: no raw write primitive aims at a spec path", () => {
-    const sites = writeSites(REPO);
+    const sites = realSites();
     // Vacuity control, read before the verdict: a sweep that found nothing
     // classifies perfectly and means nothing.
     expect(sites.length, "the sweep found no write sites at all").toBeGreaterThan(100);
     expect(
-      specChokepointViolations(REPO).map((s) => `${s.file}:${s.line} ${s.target}`),
+      specChokepointViolations(REPO, undefined, undefined, sites).map(
+        (s) => `${s.file}:${s.line} ${s.target}`,
+      ),
       `a raw write primitive aims at a spec path outside ${CHOKEPOINT}. Route it ` +
         `through writeSpec(), or — if the target is not a spec — add it to ` +
         `NOT_A_SPEC_PATH in lib/spec-write-sweep.ts with what it writes instead (#1552)`,
     ).toEqual([]);
-  });
+    // This case pays for the one shared parse of the tree, so it carries the
+    // backstop budget: before the parse was shared it scanned twice (5031 ms
+    // here, 5062 ms on main's CI at da42d1ef8, `timed out after 5000ms`); now
+    // it scans once (~2.9 s here). 30 s is ~6x the old worst reading, as for
+    // CORPUS_SCAN_TIMEOUT_MS in test/verify-title-check.test.ts (#3657).
+  }, REAL_TREE_SCAN_TIMEOUT_MS);
 
   test("POSITIVE CONTROL: the chokepoint's own write is the one site the sweep sees", () => {
     // Without this row the green above is satisfied by a detector that sees
     // nothing. The chokepoint really does write a spec path, and the
     // instrument really does find it — by name, not by count.
-    const seen = writeSites(REPO)
+    const seen = realSites()
       .filter((s) => s.specTargeting)
       .map((s) => s.file);
     expect(seen).toEqual([CHOKEPOINT]);
@@ -131,7 +154,7 @@ describe("#1552: the real tree routes every spec write through the chokepoint", 
       "lib/scaffold/steps.ts::tsconfigPath": "a consumer's tsconfig.json",
       "lib/scaffold/steps.ts::gitignorePath": "a consumer's .gitignore",
     };
-    const sites = writeSites(REPO);
+    const sites = realSites();
     for (const [key, why] of Object.entries(reasons)) {
       const [file, target] = key.split("::");
       const hit = sites.filter((s) => s.file === file && s.target === target);
@@ -155,7 +178,7 @@ describe("#1552: the real tree routes every spec write through the chokepoint", 
       "an entry here is a spec writer that was exempted instead of migrated — " +
         "route it through writeSpec(), or justify what it writes instead",
     ).toEqual([]);
-    const keys = new Set(writeSites(REPO).map((s) => `${s.file}::${s.target}`));
+    const keys = new Set(realSites().map((s) => `${s.file}::${s.target}`));
     expect(
       Object.keys(NOT_A_SPEC_PATH).filter((k) => !keys.has(k)),
       "these sites no longer exist — delete the entry",
@@ -167,7 +190,7 @@ describe("#1552: the real tree routes every spec write through the chokepoint", 
     // is one whose value at the write cannot be established, so without this
     // it reads exactly like a target the resolver followed and cleared.
     expect(
-      undeterminedTargets(REPO).map((s) => `${s.file}::${s.target}`),
+      undeterminedTargets(REPO, undefined, undefined, realSites()).map((s) => `${s.file}::${s.target}`),
       "this write's target is built from a let/var, so the sweep cannot say " +
         "what it writes. Make the binding const, or add it to " +
         "REASSIGNABLE_TARGETS in lib/spec-write-sweep.ts with what it writes (#1566)",
@@ -178,7 +201,7 @@ describe("#1552: the real tree routes every spec write through the chokepoint", 
     // the two-empty-collections shape, and a stale entry is an exemption for
     // a site that no longer exists.
     const reassignable = new Set(
-      writeSites(REPO)
+      realSites()
         .filter((s) => s.reassignable)
         .map((s) => `${s.file}::${s.target}`),
     );
@@ -196,7 +219,7 @@ describe("#1552: the real tree routes every spec write through the chokepoint", 
     // follow read identically to one it followed and cleared, because nothing
     // downstream distinguished the two — a fourth state no consumer reads is
     // the same as not having it.
-    const { added, removed } = opaqueDrift(REPO);
+    const { added, removed } = opaqueDrift(REPO, undefined, realSites());
     expect(
       added,
       `these write sites are OPAQUE — the sweep cannot establish what they ` +
@@ -275,7 +298,7 @@ describe("#1552: the real tree routes every spec write through the chokepoint", 
     // Two deciders that agree are behaviourally one decider. Every
     // reassignable site is opaque, so the populations overlap by construction
     // and only their SIZES can say whether the wider one is doing any work.
-    const sites = writeSites(REPO).filter((s) => s.file !== CHOKEPOINT);
+    const sites = realSites().filter((s) => s.file !== CHOKEPOINT);
     const opaque = sites.filter((s) => s.opaque);
     const reassignable = sites.filter((s) => s.reassignable);
     expect(reassignable.every((s) => s.opaque), "reassignable must imply opaque").toBe(true);
@@ -295,7 +318,7 @@ describe("#1552: the real tree routes every spec write through the chokepoint", 
     // Two deciders that agree are behaviourally one decider. These answer
     // different questions about the same population and the counts must
     // differ, or one of them is dead and no behavioural test can say which.
-    const sites = writeSites(REPO);
+    const sites = realSites();
     const specTargeting = sites.filter((s) => s.specTargeting).length;
     const reassignable = sites.filter((s) => s.reassignable).length;
     expect(specTargeting).toBe(1); // the chokepoint
@@ -716,7 +739,7 @@ describe("#1552: writers the static sweep cannot see are declared, not silent", 
     // If someone widens the detector to the whole line, this blindness
     // disappears and so does the reason for the list above. Then delete it.
     expect(
-      writeSites(REPO).find((s) => s.file === "hooks/DocHygiene.hook.ts")?.specTargeting,
+      realSites().find((s) => s.file === "hooks/DocHygiene.hook.ts")?.specTargeting,
       "the sweep can now see DocHygiene's target — drop the GUARDED_UPSTREAM entry",
     ).toBe(false);
   });
