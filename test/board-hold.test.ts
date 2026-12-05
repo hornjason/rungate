@@ -11,6 +11,7 @@ import {
   type HoldDeps,
   type HoldTarget,
 } from "../lib/board-hold";
+import { holdRunMarker, parseHoldRunMarker } from "../lib/hand-edits";
 import { EXIT_REFUSED, liveDeps, main, report } from "../scripts/board-hold";
 
 /**
@@ -97,6 +98,14 @@ describe("#3789: applying a hold", () => {
     expect(calls).toEqual(["read #3125", `move PVTI_1 -> Backlog`]);
   });
 
+  test("a card already in Backlog is moved but the run does not claim a Status write (#3794)", async () => {
+    const { deps } = fakeDeps({ labeled: true, column: HOLD_COLUMN });
+    const out = await applyHold(input("Hold: again", BOT), deps);
+    expect(out.status === "applied" && out.wrote).toEqual([]);
+    const elsewhere = await applyHold(input("Hold: x", BOT), fakeDeps({ labeled: true, column: "Ready" }).deps);
+    expect(elsewhere.status === "applied" && elsewhere.wrote).toEqual([`project status ${HOLD_COLUMN}`]);
+  });
+
   test("`Unhold:` removes the label and does not move the card", async () => {
     const { deps, calls } = fakeDeps({ labeled: true });
     const out = await applyHold(input("Unhold: Jason answered"), deps);
@@ -167,7 +176,7 @@ describe("#3789: applying a hold", () => {
   test("a refusal exits non-zero and an applied or ignored comment exits zero", () => {
     expect(EXIT_REFUSED).not.toBe(0);
     expect(report({ status: "refused", why: "x" }).code).toBe(EXIT_REFUSED);
-    expect(report({ status: "applied", message: "x" }).code).toBe(0);
+    expect(report({ status: "applied", message: "x", wrote: [] }).code).toBe(0);
     expect(report({ status: "ignored", why: "x" }).code).toBe(0);
     expect(report({ status: "refused", why: "x" }).lines[0]).toContain("::error");
   });
@@ -240,7 +249,7 @@ describe("#3789: the live deps, against a fake graphql", () => {
   test("read asks for the label, the issue's labels and its cards, and picks the card on the configured project", async () => {
     const f = fake(issueNode());
     const t = await f.deps.read(3125, HOLD_LABEL);
-    expect(t).toEqual({ issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine", closed: false });
+    expect(t).toEqual({ issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine", column: null, closed: false });
     expect(f.calls[0]!.v).toEqual({ owner: "acme", name: "widgets", number: 3125, label: HOLD_LABEL });
     for (const part of ["label(name:$label)", "labels(first:100)", "projectItems(first:50)", "project{ id }"]) {
       expect(f.calls[0]!.q).toContain(part);
@@ -305,5 +314,101 @@ describe("#3789: a corrupt board.pipelineAccount is refused, not read as unset",
     }
     const absent = await run(undefined);
     expect(absent.text).not.toContain("board.pipelineAccount");
+  });
+});
+
+describe("#3794: a successful run leaves its marker, and a run that cannot is red", () => {
+  const withRoot = async <T>(f: (root: string) => Promise<T>): Promise<T> => {
+    const root = mkdtempSync(join(tmpdir(), "board-hold-"));
+    try {
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(
+        join(root, ".claude", "rungate.json"),
+        JSON.stringify({ board: { id: "PVT_x", pipelineAccount: BOT, holdLabels: [HOLD_LABEL] } }),
+      );
+      return await f(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const quiet = async (f: () => Promise<number>) => {
+    const logs: string[] = [];
+    const [ol, oe] = [console.log, console.error];
+    console.log = console.error = (...a: unknown[]) => void logs.push(a.join(" "));
+    try {
+      return { code: await f(), text: logs.join("\n") };
+    } finally {
+      [console.log, console.error] = [ol, oe];
+    }
+  };
+  const env = (over: Record<string, string> = {}) => ({
+    REPO: "o/r",
+    ISSUE: "7",
+    COMMENT_AUTHOR: "o",
+    COMMENT_BODY: "Hold: waiting",
+    RUN_ID: "555",
+    MARKER_TOKEN: "ghs_x",
+    ...over,
+  });
+
+  test("applyHold names each write it made, and nothing it skipped", async () => {
+    const fresh = await applyHold(input("Hold: x"), fakeDeps().deps);
+    expect(fresh.status === "applied" && fresh.wrote).toEqual(["labeled helm-hold", "project status Backlog"]);
+    const again = await applyHold(input("Hold: x"), fakeDeps({ labeled: true }).deps);
+    expect(again.status === "applied" && again.wrote).toEqual(["project status Backlog"]);
+    const off = await applyHold(input("Unhold: x"), fakeDeps({ labeled: true }).deps);
+    expect(off.status === "applied" && off.wrote).toEqual(["unlabeled helm-hold"]);
+    const noop = await applyHold(input("Unhold: x"), fakeDeps().deps);
+    expect(noop.status === "applied" && noop.wrote).toEqual([]);
+  });
+
+  test("an applied hold posts exactly one marker listing its writes, on its own issue", async () => {
+    const posted: { repo: string; issue: number; body: string }[] = [];
+    const r = await withRoot(root =>
+      quiet(() => main(env(), root, { deps: fakeDeps().deps, poster: async (repo, issue, body) => void posted.push({ repo, issue, body }) })),
+    );
+    expect(r.code).toBe(0);
+    expect(posted).toEqual([{ repo: "o/r", issue: 7, body: holdRunMarker("555", ["labeled helm-hold", "project status Backlog"]) }]);
+    expect(parseHoldRunMarker(posted[0]!.body)).toEqual({ run: "555", wrote: ["labeled helm-hold", "project status Backlog"] });
+  });
+
+  test("a refused run, an ignored comment and a no-op unhold post no marker", async () => {
+    const posted: string[] = [];
+    const poster = async (_r: string, _i: number, body: string) => void posted.push(body);
+    await withRoot(async root => {
+      const refused = await quiet(() => main(env(), root, { deps: fakeDeps({}, "no").deps, poster }));
+      expect(refused.code).toBe(EXIT_REFUSED);
+      const ignored = await quiet(() => main(env({ COMMENT_AUTHOR: "stranger" }), root, { deps: fakeDeps().deps, poster }));
+      expect(ignored.code).toBe(0);
+      const noop = await quiet(() => main(env({ COMMENT_BODY: "Unhold: x" }), root, { deps: fakeDeps().deps, poster }));
+      expect(noop.code).toBe(0);
+    });
+    expect(posted).toEqual([]);
+  });
+
+  test("writes made but no marker posted is red and says the reading will count them", async () => {
+    await withRoot(async root => {
+      const failed = await quiet(() =>
+        main(env(), root, { deps: fakeDeps().deps, poster: async () => { throw new Error("HTTP 403"); } }),
+      );
+      expect(failed.code).toBe(EXIT_REFUSED);
+      expect(failed.text).toContain("HTTP 403");
+      expect(failed.text).toContain("hand edit");
+      const noToken = await quiet(() => main(env({ MARKER_TOKEN: "" }), root, { deps: fakeDeps().deps }));
+      expect(noToken.code).toBe(EXIT_REFUSED);
+      expect(noToken.text).toContain("MARKER_TOKEN");
+      const noRun = await quiet(() => main(env({ RUN_ID: "" }), root, { deps: fakeDeps().deps, poster: async () => {} }));
+      expect(noRun.code).toBe(EXIT_REFUSED);
+    });
+  });
+
+  test("the workflow signs the marker with GITHUB_TOKEN, never the project token, and may write issues", () => {
+    const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "board-hold.yml"), "utf-8");
+    expect(yml).toContain("MARKER_TOKEN: ${{ github.token }}");
+    expect(yml).toContain("RUN_ID: ${{ github.run_id }}");
+    expect(yml).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*issues: write/);
+    const src = readFileSync(join(import.meta.dir, "..", "scripts", "board-hold.ts"), "utf-8");
+    expect(src).toContain("env.MARKER_TOKEN");
+    expect(src).not.toMatch(/GH_TOKEN[^\n]*livePoster|livePoster\([^)]*GH_TOKEN/);
   });
 });

@@ -64,6 +64,8 @@ export interface HoldTarget {
   labeled: boolean;
   /** The issue's card on the configured project, or `null` when it is not on it. */
   itemId: string | null;
+  /** The card's Status before the run, when read. A write onto the value it already holds leaves no event, so the marker must not claim one (#3794). */
+  column?: string | null;
   /** True unless the issue is open: a closed issue's card is where its work finished. */
   closed: boolean;
 }
@@ -87,7 +89,8 @@ export interface HoldInput {
 export type HoldOutcome =
   | { status: "ignored"; why: string }
   | { status: "refused"; why: string }
-  | { status: "applied"; message: string };
+  /** `wrote` is each write this run made, as `lib/hand-edits.ts` reads it: the marker lists them (#3794). */
+  | { status: "applied"; message: string; wrote: string[] };
 
 export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldOutcome> {
   const comment = parseHoldComment(input.body);
@@ -120,14 +123,18 @@ export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldO
   }
   try {
     if (comment.kind === "unhold") {
-      if (!target.labeled) return { status: "applied", message: `#${input.issue} did not carry ${HOLD_LABEL}; nothing to remove` };
+      if (!target.labeled) return { status: "applied", message: `#${input.issue} did not carry ${HOLD_LABEL}; nothing to remove`, wrote: [] };
       await deps.setLabel(target, false);
-      return { status: "applied", message: `removed ${HOLD_LABEL} from #${input.issue}` };
+      return { status: "applied", message: `removed ${HOLD_LABEL} from #${input.issue}`, wrote: [`unlabeled ${HOLD_LABEL}`] };
     }
     if (target.closed) {
       return { status: "refused", why: `#${input.issue} is closed, so its card stays where it finished and nothing was held` };
     }
-    if (!target.labeled) await deps.setLabel(target, true);
+    const wrote: string[] = [];
+    if (!target.labeled) {
+      await deps.setLabel(target, true);
+      wrote.push(`labeled ${HOLD_LABEL}`);
+    }
     if (target.itemId === null) {
       return {
         status: "refused",
@@ -138,7 +145,14 @@ export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldO
     if (refused !== null) {
       return { status: "refused", why: `#${input.issue} carries ${HOLD_LABEL} but its card did not move to ${HOLD_COLUMN}: ${refused}` };
     }
-    return { status: "applied", message: `labelled #${input.issue} ${HOLD_LABEL} and moved its card to ${HOLD_COLUMN} (${comment.reason.replace(/\s+/g, " ")})` };
+    // Already in the column: the write changes nothing and the timeline holds no event for it, so
+    // listing it would excuse a person's own earlier move to Backlog.
+    if (!sameLogin(target.column ?? "", HOLD_COLUMN)) wrote.push(`project status ${HOLD_COLUMN}`);
+    return {
+      status: "applied",
+      message: `labelled #${input.issue} ${HOLD_LABEL} and moved its card to ${HOLD_COLUMN} (${comment.reason.replace(/\s+/g, " ")})`,
+      wrote,
+    };
   } catch (e) {
     return { status: "refused", why: `a write for #${input.issue} stopped on a fault, so its state is UNKNOWN: ${(e as Error).message}` };
   }

@@ -13,22 +13,27 @@
 #
 # Only the repository owner and `board.pipelineAccount` may hold: the script
 # ignores a comment from anybody else and says so. Whether a hold run's own
-# writes count as hand edits is not decided here (the successor of #3789).
+# writes count as hand edits is decided by the marker comment the script posts
+# under GITHUB_TOKEN after a successful write (#3794), not by who signed them.
 #
 # The comment body is untrusted text. It reaches the script through the
 # environment and is never interpolated into a `run:` line.
 #
 # Needs the RUNGATE_PROJECT_TOKEN secret: a token that can write the project
-# board, which GITHUB_TOKEN cannot. It must be the pipeline account's, or the
-# writes are signed by someone the reading does not know.
+# board, which GITHUB_TOKEN cannot. Either the pipeline account's or the
+# owner's works: the marker, not the signature, tells the reading they are the run's.
 name: Board — a Hold comment holds the card out of Ready
 
 on:
   issue_comment:
     types: [created]
 
+# issues: write is for the marker comment only (#3794): it is posted under
+# GITHUB_TOKEN, as the Bot github-actions, after the label and move succeeded.
+# `lib/hand-edits.ts` reads that marker as the evidence a run made its writes.
 permissions:
   contents: read
+  issues: write
 
 # One at a time per issue, never cancelled: a run can be mid-write. GitHub
 # keeps one pending run per group, so a burst of comments on ONE issue can still
@@ -57,6 +62,8 @@ jobs:
       - name: Carry out the Hold or Unhold
         env:
           GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          MARKER_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
           ISSUE: ${{ github.event.issue.number }}
           COMMENT_AUTHOR: ${{ github.event.comment.user.login }}

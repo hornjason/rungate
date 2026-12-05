@@ -32,7 +32,7 @@ import { parseArgs } from "node:util";
 import { readPipelineAccount, readPipelineSince } from "../lib/config-readers";
 import { createGitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
-import { BOARD_WRITE_EVENTS, boardWritesOf, handEditVerdict, type BoardWrite, type PipelineIdentity } from "../lib/hand-edits";
+import { BOARD_WRITE_EVENTS, HOLD_MARKER_ITEM, boardWritesOf, handEditVerdict, type BoardWrite, type PipelineIdentity } from "../lib/hand-edits";
 import { inMilestoneFamily, readMilestonePrefix } from "../lib/live-issues";
 
 /** Every refusal exits through this, once, except the page-cap UNMEASURED (HAND_EDITS_LIMIT_EXIT). */
@@ -71,6 +71,7 @@ const ISSUE_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:Stri
     userContentEdits(first:100){ pageInfo{ hasNextPage endCursor } nodes{ editedAt editor{ __typename login } } }
     timelineItems(first:100, after:$after, itemTypes:[${Object.values(BOARD_WRITE_EVENTS)
       .map(e => e.item)
+      .concat(HOLD_MARKER_ITEM)
       .join(",")}]){
       pageInfo{ hasNextPage endCursor }
       nodes{ __typename
@@ -86,6 +87,7 @@ const ISSUE_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:Stri
         ... on AddedToProjectV2Event{ createdAt ${ACTOR} }
         ... on RemovedFromProjectV2Event{ createdAt ${ACTOR} }
         ... on ProjectV2ItemStatusChangedEvent{ createdAt ${ACTOR} status }
+        ... on IssueComment{ createdAt lastEditedAt author{ __typename login } body }
       } } } } }`;
 
 type Node = Record<string, unknown>;
