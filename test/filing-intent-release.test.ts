@@ -294,18 +294,15 @@ describe("#3821 an intent no Post event settled lapses after a Bash call's longe
     expect(budgetAt(ledger, LATER)).toBe(2);
   });
 
-  test("the proof is the intent's own run's: another checkout's settle row lets nothing of this one lapse", () => {
+  test("the proof is the ledger's: another run's settle row lets a denied intent of this one lapse", () => {
     const mine = reserved("toolu_v", "s.9/" + AT + "/0", "run-a");
     const theirs = reserved("toolu_w", "s.10/" + AT + "/0", "run-b");
     const ledger = [...mine, ...theirs];
     settle(ledger, "toolu_w");
-    expect(repoIntents(ledger, ORIGIN, LATER), "run-a never proved the hook, run-b did and its call settled").toEqual([
-      mine[0].key,
+    expect(repoIntents(ledger, ORIGIN, LATER), "run-a's denied intent lapses on run-b's proof; run-b's settled one counts").toEqual([
       theirs[0].key,
     ]);
-    const other = reserved("toolu_x", "s.11/" + AT + "/0", "run-b");
-    ledger.push(...other);
-    expect(repoIntents(ledger, ORIGIN, LATER), "run-b's unsettled intent lapses; run-a's does not").toEqual([mine[0].key, theirs[0].key]);
+    expect(repoIntents(ledger, ORIGIN, SOON), "inside the bound both count").toEqual([mine[0].key, theirs[0].key]);
   });
 
   test("a settle row older than the window proves nothing", () => {

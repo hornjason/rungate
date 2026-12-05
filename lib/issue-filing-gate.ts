@@ -1431,11 +1431,10 @@ export const INTENT_KEY_SUFFIX = "#intent";
  * latency; with no settle by then the call is taken never to have run.
  *
  * **It fails closed in these ways.** Nothing lapses until a settle row WRITTEN
- * BY THE PostToolUse HOOK, for the intent's own run (checkout), sits inside the
- * window: the release hook's failure settles prove nothing about the success
- * path, and another checkout's proof is not this one's, so a consumer with only
- * VerifyPhaseLock, or with VerifyPhaseLock and FilingIntentRelease, keeps the
- * 24 h behaviour. An intent naming no `tool_use_id` can only age out with the
+ * BY THE PostToolUse HOOK, of any run in this ledger, sits inside the window:
+ * the release hook's failure settles prove nothing about the success path, so a
+ * consumer with only VerifyPhaseLock, or with VerifyPhaseLock and
+ * FilingIntentRelease, keeps the 24 h behaviour. An intent naming no `tool_use_id` can only age out with the
  * day. And the Post hooks settle a call whatever it printed.
  *
  * **What it does not cover:** a Post event that is lost (the settle hook crashes
@@ -1444,8 +1443,9 @@ export const INTENT_KEY_SUFFIX = "#intent";
  * alternative is 24 h of slots held by calls that never ran. The same edge holds
  * for a call still waiting on a permission prompt, or running under a raised Bash
  * timeout (`BASH_MAX_TIMEOUT_MS` above 30 min), past this bound. The proof is
- * also a successful call's settle in this run, so a run whose first filing was
- * denied keeps the 24 h hold (fail-closed); a failed call that filed anyway, in a
+ * also a successful call's settle, so a ledger with no settle row inside the
+ * window (a fresh one whose first filing was denied) keeps the 24 h hold
+ * (fail-closed; a heartbeat row on every Bash call is the successor's); a failed call that filed anyway, in a
  * consumer without FilingIntentRelease, lapses like a lost Post event (fail-open).
  * Both are accepted.
  */
@@ -1558,16 +1558,17 @@ function liveIntents(
   // a cancelled reservation from a later one wearing the same name, and
   // this file is append-only, so order is the thing it always has.
   const live: (string | null)[] = [];
-  // #3821: which calls a Post event settled, and which runs have PROVEN the
-  // PostToolUse settle hook installed (a PostToolUse settle row of that run
-  // inside the window). See ORPHAN_AFTER_MS.
+  // #3821: which calls a Post event settled, and whether this ledger has PROVEN
+  // the PostToolUse settle hook installed (a PostToolUse settle row of ANY run
+  // inside the window: the ledger is one file per machine, so the row shows the
+  // hook is installed here). See ORPHAN_AFTER_MS.
   const settled = new Set<string>();
-  const provenRuns = new Set<string>();
+  let proven = false;
   for (const row of rows) {
     if (row.settles == null) continue;
     const written = Date.parse(row.at);
-    if (row.settledOn === "PostToolUse" && typeof row.run === "string" && Number.isFinite(written) && now - written <= window) {
-      provenRuns.add(row.run);
+    if (row.settledOn === "PostToolUse" && Number.isFinite(written) && now - written <= window) {
+      proven = true;
     }
     if (typeof row.toolUseId === "string") settled.add(row.toolUseId);
   }
@@ -1583,8 +1584,7 @@ function liveIntents(
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && now - at > window) continue;
     if (
-      typeof row.run === "string" &&
-      provenRuns.has(row.run) &&
+      proven &&
       typeof row.toolUseId === "string" &&
       !settled.has(row.toolUseId) &&
       Number.isFinite(at) &&
