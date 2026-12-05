@@ -18,7 +18,8 @@ import { HARNESS_PACKAGE, isHarnessItself } from "../harness-identity";
 import { scanSpecs } from "../scanner";
 import { projectStateDerivation, projectStateKeyFileRows } from "../project-state-derivation";
 import { generateAgentBriefs as buildAgentBriefsContent } from "../generators/agent-briefs";
-import { generateCodeMap as buildCodeMapContent } from "../generators/code-map";
+import { generateCodeMap as buildCodeMapContent, readScannedFilesLine, scannedFilesLine } from "../generators/code-map";
+import { sourceFiles } from "../route-scan";
 import { buildAgentMeta, DEFAULT_AGENT_META } from "../create-brief";
 import { buildDefaultRoles, buildDefaultHooks } from "./defaults";
 import {
@@ -1749,7 +1750,10 @@ export function generateCodeMapStep(
           { timeout: 5_000 }
         );
         const commits = parseInt(gitResult.stdout.toString().trim()) || 0;
-        if (commits < 50) {
+        // #3769: a map that is young but describes another file set is not fresh;
+        // the stale-map gate would reject it, so the generator has to run.
+        const sameFileSet = readScannedFilesLine(content) === scannedFilesLine(sourceFiles(root));
+        if (commits < 50 && sameFileSet) {
           actions.push(`SKIP: CODE-MAP.md (${daysSince.toFixed(0)}d old, ${commits} commits — still fresh)`);
           return;
         }
@@ -1783,8 +1787,9 @@ export function generateCodeMapStep(
           : existedBefore
             // #3769: the generator leaves a map that already describes this
             // file set alone, and `UPDATED:` would say a write happened.
-            // Read from what the generator SAID, not from comparing bytes: a
-            // generator that rewrites identical content did write.
+            // Both must hold: the generator said `Unchanged:` AND the bytes
+            // are identical, so a generator that rewrites identical content,
+            // or says Unchanged while writing, still reads as UPDATED.
             ? result.stdout.toString().includes("Unchanged:") && readFileSync(codeMapPath, "utf-8") === before
               ? "SKIP: CODE-MAP.md (already describes this file set)"
               : "UPDATED: CODE-MAP.md"

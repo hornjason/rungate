@@ -145,4 +145,21 @@ describe("#3769 CODE-MAP scanned-files reading", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("a young map that describes another file set is regenerated, not reported fresh", () => {
+    const root = scratch();
+    try {
+      generate(root);
+      // The map is young (updated today), then the tree gains a file.
+      writeFileSync(join(root, "src", "b.ts"), "export const b = 2;\n");
+      expect(drift(root)).not.toBeNull();
+      const actions: string[] = [];
+      generateCodeMapStep(root, actions);
+      expect(actions.join("\n")).not.toContain("still fresh");
+      expect(actions.join("\n")).toContain("UPDATED: CODE-MAP.md");
+      expect(drift(root)).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
