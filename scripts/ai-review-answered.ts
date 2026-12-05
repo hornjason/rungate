@@ -36,6 +36,8 @@ import {
   answeredStatus,
   type AnsweredHeadFacts,
   type AnsweredThread,
+  owedReplies,
+  owingLine,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
 import { AI_REVIEW_WORKFLOW_NAME } from "../lib/scaffold/ai-review-unmeasured-workflow";
@@ -91,10 +93,10 @@ function gh(args: string[]) {
 }
 
 const THREADS_QUERY =
-  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id isResolved comments(first:50){nodes{body author{__typename login} originalCommit{oid}}}}}}}}";
+  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine isResolved comments(first:50){nodes{body author{__typename login} originalCommit{oid}}}}}}}}";
 
 /** Every thread on the pull request, or why they could not be read. */
-function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | { reason: string } {
+export function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | { reason: string } {
   const [owner, name] = repo.split("/") as [string, string];
   const threads: AnsweredThread[] = [];
   let cursor = "";
@@ -122,6 +124,10 @@ function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | 
       }
       const first = comments[0];
       threads.push({
+        // #3848: the id a reply is posted against, and where the thread sits.
+        id: typeof node?.id === "string" ? node.id : null,
+        path: typeof node?.path === "string" ? node.path : null,
+        line: typeof node?.line === "number" ? node.line : typeof node?.originalLine === "number" ? node.originalLine : null,
         // A null thread keeps its slot with a null body, so the readers count
         // it as unread rather than skipping it.
         body: first?.body ?? null,
@@ -210,6 +216,14 @@ export function main(argv: string[]): number {
   }
 
   const read = readThreads(args.repo, args.pr);
+  // #3848: the status carries a count and one thread; the log names them all,
+  // from the same `owedReplies` reading the status was decided on.
+  if ("threads" in read) {
+    const reading = owedReplies(read.threads);
+    if (reading.status === "MEASURED") {
+      for (const o of reading.owing) console.log(owingLine(read.threads[o.index]!, o.form));
+    }
+  }
   const head = readHead(args.repo, args.pr, args.sha);
   let decision = answeredStatus({
     trigger: args.trigger,

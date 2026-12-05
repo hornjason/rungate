@@ -91,7 +91,14 @@ function run(argv: string[], opts: { afterUnchanged?: boolean; threads?: Fixture
     const after = before.map((t, i) => {
       const target = argv[argv.indexOf("--thread") + 1];
       return `T${i}` === target && !opts.afterUnchanged
-        ? { ...t, replies: [...(t.replies ?? []), { body: "(posted)" }] }
+        ? {
+            ...t,
+            // What GitHub would hold after the post: the reply the call asked for.
+            replies: [
+              ...(t.replies ?? []),
+              { body: argv.includes("--population") ? "Fixed: r. population: 2 sites, 0 defective — search: y" : "Fixed: r" },
+            ],
+          }
         : t;
     });
     writeFileSync(join(dir, "before.json"), JSON.stringify(graphql(before)));

@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: 426182830916da2a
+generated-sha: 0519854a4a263a0d
 ---
 
 ## Command Routing
@@ -64,5 +64,6 @@ Generated from the CLI's command registry. Run one as
 | `ai-review-threads` | Post an AI review's findings onto the PR's diff as review threads |
 | `ai-review-merge-drafts` | Merge an AI review round's drafts into one payload, duplicates removed |
 | `ai-review-answered` | Set the answered status from finding threads |
+| `ai-review-reply` | List the finding threads that owe a reply, or post one reply to one |
 | `record-ai-review-unmeasured` | Record which kind of unmeasured each AI-review round was |
 | `read-review-execution` | Read what an AI review run did — tool calls, reviews posted; refuse on UNMEASURED |

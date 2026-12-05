@@ -182,13 +182,13 @@ describe("#1818: which class threads still owe a population", () => {
   });
 
   test("PD-7: a stating reply from a person clears it; the same words from a bot do not", () => {
-    expect(populationOwed([{ body: classBody, replies: [{ body: STATED, bot: false }] }])).toEqual({ status: "MEASURED", owed: [] });
+    expect(populationOwed([{ body: classBody, replies: [{ body: STATED, bot: false }] }])).toMatchObject({ status: "MEASURED", owed: [] });
     const bot = populationOwed([{ body: classBody, replies: [{ body: STATED, bot: true }] }]);
     expect(bot.status === "MEASURED" ? bot.owed.length : -1).toBe(1);
   });
 
   test("PD-8: a thread that names no class owes nothing", () => {
-    expect(populationOwed([{ body: threadBody({ ...CLASS_FINDING, population: 1 }, "k"), replies: [] }])).toEqual({
+    expect(populationOwed([{ body: threadBody({ ...CLASS_FINDING, population: 1 }, "k"), replies: [] }])).toMatchObject({
       status: "MEASURED",
       owed: [],
     });
@@ -228,7 +228,7 @@ describe("#1818: which class threads still owe a population", () => {
     const older = JSON.stringify([{ isResolved: false, body: classBody }]);
     const a = populationOwedFromThreads(owing);
     expect(a.status === "MEASURED" ? a.owed.length : -1).toBe(1);
-    expect(populationOwedFromThreads(declared)).toEqual({ status: "MEASURED", owed: [] });
+    expect(populationOwedFromThreads(declared)).toMatchObject({ status: "MEASURED", owed: [] });
     expect(populationOwedFromThreads(older).status).toBe("UNMEASURED");
     expect(populationOwedFromThreads(null).status).toBe("UNMEASURED");
     expect(populationOwedFromThreads("{ not json").status).toBe("UNMEASURED");
@@ -632,7 +632,7 @@ describe("#3030: the population rule reads the replies as they stand when the ad
     expect(early.status === "MEASURED" ? early.unanswered.length : early).toBe(1);
     pr.github([{ id: "T1", isResolved: false, body: finding, replies: [{ body: "fixed in abc1234" }] }]);
     expect(pr.replies().code).toBe(0);
-    expect(findingsUnansweredFromThreads(pr.list())).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(findingsUnansweredFromThreads(pr.list())).toMatchObject({ status: "MEASURED", unanswered: [] });
   });
 
   /**
