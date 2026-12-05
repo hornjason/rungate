@@ -151,10 +151,22 @@ describe("RELEASING.md: a release moving the closing-references pin edits the wi
   });
 
   test("a step after the release merges sets RUN_PROOF_WINDOW_START and moves the version to RELEASE_REACHED_CI, in one edit", () => {
-    expect(step11).toContain("RUN_PROOF_WINDOW_START");
-    expect(step11).toContain("RELEASE_REACHED_CI");
-    expect(step11).toContain("AWAITING_START");
-    expect(step11).toContain("one edit");
+    expect(GUIDE).toContain("# 11. First PR");
+    const flat = step11.replace(/\s*\n#\s*/g, " ");
+    expect(flat).toContain("RUN_PROOF_WINDOW_START");
+    expect(flat).toContain("lib/pre-pr-evidence-reading.ts");
+    expect(flat).toContain("gh pr view <N> --json mergedAt");
+    expect(flat).toContain("RELEASE_REACHED_CI");
+    expect(flat).toContain("AWAITING_START");
+    expect(flat).toContain("in one edit");
+    expect(flat).toContain("not again after the final's");
+  });
+
+  test("step 8 says a release PR names its own closing keyword, because closing-references exempts only two kinds", () => {
+    const step8 = GUIDE.slice(GUIDE.indexOf("# 8. Open the PR"), GUIDE.indexOf("# 9. Merge BY HAND")).replace(/\s*\n#\s*/g, " ");
+    expect(step8).toContain("A release PR must name the closing keyword itself");
+    expect(step8).toContain("owesNoClosingReference");
+    expect(readFileSync(join(ROOT, "lib/closing-reference-audit.ts"), "utf-8")).toContain("export function owesNoClosingReference");
   });
 
   test("step 4b's watch polls at 60 s, not gh's 3 s default (13,935 REST requests in one day, 2026-12-05)", () => {

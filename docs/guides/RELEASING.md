@@ -158,7 +158,8 @@ npm view rungate version
 #    waiting for its window start) or in `RELEASE_REACHED_CI`. When this step
 #    moves the pin to an `X.Y.Z` in neither, add `X.Y.Z` to `AWAITING_START`,
 #    here, before step 4: release.yml runs the suite on the tagged commit, so
-#    a pin in neither list is a red at step 4 (0.8.57-rc.1) and no tag. A final
+#    a pin in neither list is a red at step 4 (0.8.57-rc.1), and again in 4b's
+#    rehearsal, and no tag. A final
 #    of the same `X.Y.Z` needs neither edit (`0.8.57-rc.1` to `0.8.57`): the
 #    case reads the version before the suffix.
 ( set -euo pipefail
