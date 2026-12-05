@@ -1102,10 +1102,15 @@ function isMeasuredGrowth(v: unknown): v is Extract<NetGrowthReading, { reading:
 /**
  * The trailing-day reading, reused for `FILING_READ_CACHE_WINDOW_MS`.
  *
- * **Safe to reuse because the count decides nothing**: `netGrowthCeiling`
- * gives a direct-ship run the ceiling whatever the count says (ADR-020
- * Decision 4), so a count a few minutes old changes only the two numbers a
- * refusal prints. Only a MEASURED reading is kept: an UNMEASURED one is the
+ * **Reused only on the fail-closed side.** `netGrowthCeiling` gives a
+ * direct-ship run the ceiling whatever the count says (ADR-020 Decision 4),
+ * but the count does decide the repository budget (#3791): `repoFilingsCap`
+ * raises it from 24 to 36 while *closed > opened*. A kept reading that says
+ * so could be a drain that has since reversed, and would admit up to 12
+ * filings over the budget for the rest of the window, so it is never reused:
+ * a draining reading is read afresh every time. A kept reading with
+ * *opened ≥ closed* can only hold the budget at 24, the lower number, so it
+ * is reused. Only a MEASURED reading is kept: an UNMEASURED one is the
  * absence of a reading, and keeping it would hide a recovered token for the
  * whole window.
  */
@@ -1124,9 +1129,9 @@ export async function cachedNetGrowth(
   if (slug === null) return read(projectRoot, nowMs);
   const key = `growth:${slug}`;
   const kept = readFilingCache(dir, key, nowMs);
-  if (isMeasuredGrowth(kept)) return kept;
+  if (isMeasuredGrowth(kept) && kept.closed <= kept.opened) return kept;
   const fresh = await read(projectRoot, nowMs);
-  if (fresh.reading === "MEASURED") writeFilingCache(dir, key, nowMs, fresh);
+  if (fresh.reading === "MEASURED" && fresh.closed <= fresh.opened) writeFilingCache(dir, key, nowMs, fresh);
   return fresh;
 }
 

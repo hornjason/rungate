@@ -8788,6 +8788,24 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
     }
   });
 
+  test("#3791: a draining reading (closed > opened) is never reused; a growing one is", async () => {
+    const root = slugTree("drain", {});
+    let state: { opened: number; closed: number } = { opened: 32, closed: 44 };
+    let walks = 0;
+    const read = async () => {
+      walks += 1;
+      return { reading: "MEASURED" as const, ...state };
+    };
+    const first = await cachedNetGrowth(root, T0, read, dir);
+    expect(first).toMatchObject({ closed: 44 });
+    state = { opened: 45, closed: 44 };
+    const second = await cachedNetGrowth(root, T0 + 30_000, read, dir);
+    expect(second, "a stale drain kept the 36 cap after the drain reversed").toMatchObject({ opened: 45, closed: 44 });
+    expect(walks).toBe(2);
+    await cachedNetGrowth(root, T0 + 60_000, read, dir);
+    expect(walks, "a growing reading is the fail-closed side and is reused").toBe(2);
+  });
+
   test("an UNMEASURED growth reading is not kept: a recovered token is used at once", async () => {
     const root = slugTree("unmeasured", {});
     const calls = { walks: 0 };
