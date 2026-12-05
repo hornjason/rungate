@@ -519,7 +519,9 @@ export function currencyRefusal(
   if (installed === generated) return null;
 
   const missing = properties.filter(p => !installed.includes(p.probe));
-  const how = `Re-run this script with --install, or \`bun bin/rungate.ts scaffold .\`.`;
+  const how =
+    `Re-run this script with --install from a checkout that is current with origin/main ` +
+    `(--install does not check that), or \`bun bin/rungate.ts scaffold .\`.`;
 
   // The scanner first, and on its own sentence. A hook that predates a fix to
   // the PROJECT-STATE arm stages the wrong file; a hook whose scanner is short
@@ -778,14 +780,39 @@ export function generatorTreeIsCurrent(generatorRoot: string, base: string): str
     execFileSync("git", ["-C", generatorRoot, "merge-base", "--is-ancestor", base, "HEAD"], {
       stdio: "ignore",
     });
-    return null;
   } catch (e) {
     const code = (e as { status?: number }).status;
     return code === 1
       ? `the generator tree ${generatorRoot} is behind ${base}`
       : `${base} could not be read in the generator tree ${generatorRoot}`;
   }
+  // Ancestry says nothing about the BYTES generatorHooks will import: an
+  // uncommitted edit, or a branch ahead of base that changed the generator,
+  // would install text no merged commit holds into a hook every worktree runs.
+  // Install only what `base` itself holds: the generator's inputs must equal it.
+  try {
+    const changed = execFileSync(
+      "git",
+      ["-C", generatorRoot, "status", "--porcelain", "--", ...GENERATOR_INPUTS],
+      { encoding: "utf8" },
+    );
+    if (changed.trim().length > 0) {
+      return `the generator inputs in ${generatorRoot} have uncommitted changes`;
+    }
+    execFileSync("git", ["-C", generatorRoot, "diff", "--quiet", base, "--", ...GENERATOR_INPUTS], {
+      stdio: "ignore",
+    });
+    return null;
+  } catch (e) {
+    const code = (e as { status?: number }).status;
+    return code === 1
+      ? `the generator inputs in ${generatorRoot} differ from ${base}, so they are not merged text`
+      : `the generator inputs in ${generatorRoot} could not be compared with ${base}`;
+  }
 }
+
+/** What generatorHooks imports from the generator tree. */
+const GENERATOR_INPUTS = ["lib/scaffold", "lib/secret-patterns.ts"];
 
 export async function refreshStaleHooks(
   project: string,
@@ -813,8 +840,9 @@ export async function refreshStaleHooks(
         `Hook currency: ${hook.name} was STALE, reinstalled from the generator at ${path} (local edits to it are replaced)`,
       );
     } catch (e) {
-      // A symlink or non-file (HookRefused UNMEASURED) is the read's to report.
-      if (!(e instanceof HookRefused)) {
+      // An unreadable symlink or non-file (UNMEASURED) is the read's to report;
+      // an INSTALL refusal is not, and must be a line here.
+      if (!(e instanceof HookRefused) || e.refusalClass !== "UNMEASURED") {
         lines.push(`Hook currency: ${hook.name} was NOT reinstalled: ${firstLine(e)}`);
       }
     }

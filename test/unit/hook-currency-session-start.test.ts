@@ -233,6 +233,25 @@ describe('#3729: a stale managed hook is reinstalled at session start', () => {
     expect(generatorTreeIsCurrent(dir, 'nope')).toMatch(/could not be read/);
   });
 
+  test('generatorTreeIsCurrent: uncommitted or unmerged generator inputs are refused', () => {
+    const dir = join(FIX, 'inputs');
+    mkdirSync(join(dir, 'lib', 'scaffold'), { recursive: true });
+    git(dir, ['init', '-q', '-b', 'main']);
+    git(dir, ['config', 'user.email', 't@example.com']);
+    git(dir, ['config', 'user.name', 'T']);
+    writeFileSync(join(dir, 'lib', 'scaffold', 'steps.ts'), 'export const a = 1;\n');
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-q', '-m', 'base']);
+    git(dir, ['branch', 'base']);
+    expect(generatorTreeIsCurrent(dir, 'base')).toBeNull();
+    // uncommitted edit
+    writeFileSync(join(dir, 'lib', 'scaffold', 'steps.ts'), 'export const a = 2;\n');
+    expect(generatorTreeIsCurrent(dir, 'base')).toMatch(/uncommitted changes/);
+    // committed on a branch ahead of base: not merged text
+    git(dir, ['commit', '-q', '-am', 'edit']);
+    expect(generatorTreeIsCurrent(dir, 'base')).toMatch(/differ from base/);
+  });
+
   test('a hand-written hook is not replaced', () => {
     const body = '#!/bin/sh\n# mine\nexit 0\n';
     const dir = repo('refresh-hand-written', body);
