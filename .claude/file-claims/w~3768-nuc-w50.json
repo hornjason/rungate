@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3768-nuc-w50",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ai-review-every-finding-answered.test.ts",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3768
+    }
+  ]
+}
