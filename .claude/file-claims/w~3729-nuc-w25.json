@@ -3,9 +3,8 @@
     {
       "owner": "w/3729-nuc-w25",
       "paths": [
-        "scripts/check-installed-hook-currency.ts",
-        "hooks/HookCurrency.hook.ts",
-        "test/unit/hook-currency-session-start.test.ts"
+        "lib/hook-tree-currency.ts",
+        "specs/HOOK-ARCHITECTURE-SPEC.md"
       ],
       "issue": 3729
     }

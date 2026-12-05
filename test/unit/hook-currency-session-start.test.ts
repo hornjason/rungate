@@ -5,6 +5,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { preCommitHookScript } from '../../lib/scaffold/steps';
 import { prePushHookScript } from '../../lib/scaffold/pre-push-hook';
+import { generatorTreeIsCurrent } from '../../scripts/check-installed-hook-currency';
 
 /**
  * #879 — nothing RAN the installed-hook currency check, so #874's and #891's
@@ -78,8 +79,8 @@ function repo(name: string, preCommit: string | null): string {
 }
 
 /** The hook, run the way a session runs it: from inside the project. */
-function runHook(cwd: string) {
-  const r = spawnSync('bun', [HOOK], { cwd, encoding: 'utf-8' });
+function runHook(cwd: string, env: Record<string, string> = {}) {
+  const r = spawnSync('bun', [HOOK], { cwd, encoding: 'utf-8', env: { ...process.env, ...env } });
   return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
 
@@ -176,6 +177,9 @@ describe('#879: a stale hook produces the message and a current one does not', (
 
 // ── #3729: a merged hook change reaches an existing checkout ─────────────
 
+/** `HEAD` is always an ancestor of itself: the generator tree counts as current. */
+const CURRENT_TREE = { RUNGATE_HOOK_REFRESH_BASE: 'HEAD' };
+
 describe('#3729: a stale managed hook is reinstalled at session start', () => {
   test('a stale pre-push and pre-commit are rewritten to the generator output, and said so', () => {
     // #3732 changed only the generator; the copy git runs stayed on its old
@@ -187,46 +191,81 @@ describe('#3729: a stale managed hook is reinstalled at session start', () => {
     const commitAt = join(dir, '.git', 'hooks', 'pre-commit');
     writeFileSync(pushAt, `${prePushHookScript()}# stale\n`, { mode: 0o755 });
 
-    const r = runHook(dir);
+    const r = runHook(dir, CURRENT_TREE);
 
     expect(r.code, r.err).toBe(0);
     expect(readFileSync(pushAt, 'utf-8'), 'the stale pre-push was left as it was').toBe(
       prePushHookScript(),
     );
-    expect(readFileSync(commitAt, 'utf-8'), 'the stale pre-commit was left as it was').toBe(
-      CURRENT,
-    );
+    expect(readFileSync(commitAt, 'utf-8'), 'the stale pre-commit was left as it was').toBe(CURRENT);
     expect(r.out, 'it rewrote the hooks and said nothing').toMatch(/reinstalled/);
     expect(r.out).toContain('pre-push');
     // Read again, the tree is current: the same session does not also call it stale.
     expect(r.out).toMatch(/2 installed hook\(s\) current/);
   });
 
+  test('a generator tree behind its base, or with an unreadable base, writes nothing and says why', () => {
+    // The shared `.git/hooks` must not be rewritten to the OLD text by a session
+    // whose own tree predates the fix. A ref that does not exist cannot be an
+    // ancestor, so it takes the same path as "behind".
+    const stale = `${CURRENT}# stale\n`;
+    const dir = repo('refresh-behind', stale);
+    const r = runHook(dir, { RUNGATE_HOOK_REFRESH_BASE: 'refs/heads/no-such-base' });
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(join(dir, '.git', 'hooks', 'pre-commit'), 'utf-8')).toBe(stale);
+    expect(r.out).toMatch(/NOT reinstalled/);
+    expect(r.out).toContain('STALE');
+    expect(r.out).not.toMatch(/was STALE, reinstalled/);
+  });
+
+  test('generatorTreeIsCurrent: equal is current, a base ahead of HEAD is behind', () => {
+    const dir = join(FIX, 'ancestry');
+    mkdirSync(dir, { recursive: true });
+    git(dir, ['init', '-q', '-b', 'main']);
+    git(dir, ['config', 'user.email', 't@example.com']);
+    git(dir, ['config', 'user.name', 'T']);
+    git(dir, ['commit', '-q', '--allow-empty', '-m', 'one']);
+    git(dir, ['commit', '-q', '--allow-empty', '-m', 'two']);
+    git(dir, ['branch', 'ahead']);
+    git(dir, ['reset', '-q', '--hard', 'HEAD~1']);
+    expect(generatorTreeIsCurrent(dir, 'HEAD')).toBeNull();
+    expect(generatorTreeIsCurrent(dir, 'ahead')).toMatch(/behind ahead/);
+    expect(generatorTreeIsCurrent(dir, 'nope')).toMatch(/could not be read/);
+  });
+
   test('a hand-written hook is not replaced', () => {
     const body = '#!/bin/sh\n# mine\nexit 0\n';
     const dir = repo('refresh-hand-written', body);
-    const r = runHook(dir);
+    const r = runHook(dir, CURRENT_TREE);
     expect(r.code, r.err).toBe(0);
     expect(readFileSync(join(dir, '.git', 'hooks', 'pre-commit'), 'utf-8')).toBe(body);
     expect(r.out).not.toMatch(/reinstalled/);
   });
 
-  test('a symlinked stale hook is reported, never written through', () => {
+  test('a symlinked hook is reported, never written through, and does not stop the next hook', () => {
+    // pre-commit is declared before pre-push: a symlinked pre-commit must not
+    // end the loop before the stale pre-push is reached.
     const dir = repo('refresh-symlink', CURRENT);
-    const pushAt = join(dir, '.git', 'hooks', 'pre-push');
-    const elsewhere = join(dir, 'elsewhere-pre-push');
-    writeFileSync(elsewhere, `${prePushHookScript()}# stale\n`);
-    rmSync(pushAt);
-    symlinkSync(elsewhere, pushAt);
-    const r = runHook(dir);
+    const hooks = join(dir, '.git', 'hooks');
+    const commitAt = join(hooks, 'pre-commit');
+    const pushAt = join(hooks, 'pre-push');
+    const elsewhere = join(dir, 'elsewhere-pre-commit');
+    writeFileSync(elsewhere, `${CURRENT}# stale\n`);
+    rmSync(commitAt);
+    symlinkSync(elsewhere, commitAt);
+    writeFileSync(pushAt, `${prePushHookScript()}# stale\n`, { mode: 0o755 });
+
+    const r = runHook(dir, CURRENT_TREE);
+
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('UNMEASURED');
-    expect(readFileSync(elsewhere, 'utf-8'), 'wrote through a symlink').toBe(
-      `${prePushHookScript()}# stale\n`,
+    expect(readFileSync(elsewhere, 'utf-8'), 'wrote through a symlink').toBe(`${CURRENT}# stale\n`);
+    expect(readFileSync(pushAt, 'utf-8'), 'a symlinked pre-commit hid the stale pre-push').toBe(
+      prePushHookScript(),
     );
-    expect(r.out).not.toMatch(/reinstalled/);
   });
 });
+
 
 // ── A tree with nothing installed is UNMEASURED, and survivable ──────────
 

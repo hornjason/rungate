@@ -14,7 +14,7 @@
  * #874 and #891 taught the check which hooks git runs; neither reached anybody
  * until something ran it, because `.git/hooks/` is untracked and nothing in
  * the repository can say a pre-commit predates a fix. Thin trigger: every
- * decision is `scripts/check-installed-hook-currency.ts`.
+ * decision is `scripts/check-installed-hook-currency.ts`, including the one write: reinstalling a stale managed hook (#3729).
  *
  * ## The second reading: Claude Code hooks, not git hooks (#1216)
  *
@@ -115,7 +115,7 @@ try {
 }
 
 try {
-  for (const line of await refreshStaleHooks(PROJECT_ROOT, defaultGeneratorRoot())) report(line); // #3729, before the read
+  for (const line of await refreshStaleHooks(PROJECT_ROOT, defaultGeneratorRoot(), process.env.RUNGATE_HOOK_REFRESH_BASE || 'origin/main')) report(line); // #3729, before the read
   const { current, refusals } = await readHookCurrency(PROJECT_ROOT, defaultGeneratorRoot());
   const cls = currencyClass(refusals);
   if (cls === null) {

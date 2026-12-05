@@ -758,22 +758,65 @@ export async function readHookCurrency(
  * The decider is `currencyRefusal`, asked again here: only a verdict of
  * `STALE` is acted on, which is the managed marker present and the bytes
  * different. Absent and hand-written are UNMEASURED and are never written,
- * and `installHook` refuses a symlink. A refused write is left for the read
- * that follows to report. Returns one line per hook it rewrote.
+ * and `installHook` refuses a symlink.
+ *
+ * **Only from a generator tree that is not behind `base`.** `.git/hooks` is
+ * shared by every linked worktree, and the generator here is the checkout the
+ * registered hook file lives in: a session on a tree older than #3732 would
+ * rewrite the shared hook back to the OLD text, and the next current session
+ * would rewrite it forward again. `generatorTreeIsCurrent` answers by git
+ * ancestry; a tree that is behind, or whose base cannot be read, writes
+ * nothing and says why, and the read that follows reports the staleness.
+ *
+ * Every hook is attempted and every failure becomes a line: one unreadable or
+ * unwritable hook must not hide the rewrite of another, or the report of a
+ * rewrite already made. Local edits to a managed hook are replaced, as a
+ * re-scaffold has always replaced them, and the line says so.
  */
-export async function refreshStaleHooks(project: string, generatorRoot: string): Promise<string[]> {
+export function generatorTreeIsCurrent(generatorRoot: string, base: string): string | null {
+  try {
+    execFileSync("git", ["-C", generatorRoot, "merge-base", "--is-ancestor", base, "HEAD"], {
+      stdio: "ignore",
+    });
+    return null;
+  } catch (e) {
+    const code = (e as { status?: number }).status;
+    return code === 1
+      ? `the generator tree ${generatorRoot} is behind ${base}`
+      : `${base} could not be read in the generator tree ${generatorRoot}`;
+  }
+}
+
+export async function refreshStaleHooks(
+  project: string,
+  generatorRoot: string,
+  base: string,
+): Promise<string[]> {
+  const hooks = await generatorHooks(generatorRoot, project);
   const lines: string[] = [];
-  for (const hook of await generatorHooks(generatorRoot, project)) {
-    const path = installedHookPath(project, hook.name);
-    const verdict = currencyRefusal(
-      readIfPresent(path), hook.content, hook.marker, path, hook.patterns, hook.name, hook.properties,
-    );
-    if (verdict?.cls !== "STALE") continue;
+  let behind: string | null | undefined;
+  for (const hook of hooks) {
+    let path = hook.name;
     try {
+      path = installedHookPath(project, hook.name);
+      const verdict = currencyRefusal(
+        readIfPresent(path), hook.content, hook.marker, path, hook.patterns, hook.name, hook.properties,
+      );
+      if (verdict?.cls !== "STALE") continue;
+      if (behind === undefined) behind = generatorTreeIsCurrent(generatorRoot, base);
+      if (behind !== null) {
+        lines.push(`Hook currency: ${hook.name} is STALE and was NOT reinstalled: ${behind}`);
+        continue;
+      }
       installHook(path, hook.content);
-      lines.push(`Hook currency: ${hook.name} was STALE, reinstalled from the generator at ${path}`);
+      lines.push(
+        `Hook currency: ${hook.name} was STALE, reinstalled from the generator at ${path} (local edits to it are replaced)`,
+      );
     } catch (e) {
-      if (!(e instanceof HookRefused)) throw e;
+      // A symlink or non-file (HookRefused UNMEASURED) is the read's to report.
+      if (!(e instanceof HookRefused)) {
+        lines.push(`Hook currency: ${hook.name} was NOT reinstalled: ${firstLine(e)}`);
+      }
     }
   }
   return lines;
