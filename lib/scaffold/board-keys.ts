@@ -70,6 +70,16 @@ export function boardKeyRepairs(
     return { config, changed: false, lines: [] };
   }
   const board: Record<string, unknown> = raw ?? {};
+  // A key that is present but not a string is a value somebody set wrongly,
+  // not a missing one: name it, never replace it.
+  const mistyped = (["engineSpec", "milestonePrefix"] as const).filter(k => board[k] !== undefined && board[k] !== null && typeof board[k] !== "string");
+  if (mistyped.length > 0) {
+    return {
+      config,
+      changed: false,
+      lines: [`OWED: ${mistyped.map(k => `board.${k}`).join(" and ")} in ${file} is not a string (${mistyped.map(k => JSON.stringify(board[k])).join(", ")}), so scaffold did not replace it; set a string value`],
+    };
+  }
   const specSet = isSet(board.engineSpec);
   const prefixSet = isSet(board.milestonePrefix);
   if (specSet && prefixSet) return { config, changed: false, lines: [] };
@@ -100,6 +110,17 @@ export function boardKeyRepairs(
       lines: [
         `OWED: ${unset} in ${file} — board.engineSpec is ${configured}, but the one spec declaring board scope active is ${reading.path} (prefix ${reading.prefix}); ` +
           `scaffold will not pair them. Set "milestonePrefix" under "board" to that spec's prefix, or opt ${configured} in — ${consequence}`,
+      ],
+    };
+  }
+  if (!specSet && prefixSet && String(board.milestonePrefix).trim() !== reading.prefix) {
+    // The mirror case: a configured prefix that is not the active spec's own.
+    return {
+      config,
+      changed: false,
+      lines: [
+        `OWED: ${unset} in ${file} — board.milestonePrefix is ${String(board.milestonePrefix).trim()}, but the one spec declaring board scope active is ${reading.path} (prefix ${reading.prefix}); ` +
+          `scaffold will not pair them. Set "engineSpec" under "board" to the spec whose prefix that is — ${consequence}`,
       ],
     };
   }

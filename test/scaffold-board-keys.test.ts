@@ -59,7 +59,20 @@ describe("#3815: scaffold writes the board keys from the one active spec", () =>
     expect(board.milestonePrefix).toBe("Mine");
     const half = scaffold({ [SPEC_PATH]: ACTIVE("Fleetglass") }, { project: "x", board: { milestonePrefix: "Mine" } });
     expect(half.board.milestonePrefix).toBe("Mine");
-    expect(half.board.engineSpec).toBe(SPEC_PATH);
+    // a prefix that is not the active spec's own is not paired with its path
+    expect(half.board.engineSpec).toBeUndefined();
+    expect(half.said).toMatch(/OWED: board\.engineSpec .*milestonePrefix is Mine/);
+    const same = scaffold({ [SPEC_PATH]: ACTIVE("Fleetglass") }, { project: "x", board: { milestonePrefix: "Fleetglass" } });
+    expect(same.board.engineSpec).toBe(SPEC_PATH);
+  });
+
+  test("a key that is present but not a string is named, never replaced", () => {
+    const r = boardKeyRepairs({ project: "x", board: { engineSpec: 42 } }, { kind: "one", path: SPEC_PATH, prefix: "F" }, { file: "c" });
+    expect(r.changed).toBe(false);
+    expect(r.lines.join("\n")).toMatch(/OWED: board\.engineSpec .*not a string \(42\)/);
+    const arr = boardKeyRepairs({ project: "x", board: { milestonePrefix: 7 } }, { kind: "one", path: SPEC_PATH, prefix: "F" }, { file: "c" });
+    expect(arr.changed).toBe(false);
+    expect(arr.config.board.milestonePrefix).toBe(7);
   });
 
   test("two active specs: nothing is written, and both keys are named OWED", () => {
