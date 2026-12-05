@@ -1095,6 +1095,20 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     }
   });
 
+  test("#3813 round 4: a cut list is UNMEASURED when an accepted ADR with an unreadable plan is outside it", () => {
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
+    const text = `---\nstatus: accepted\n---\n# ADR\n\n## Decomposition\n\n${bad}`;
+    const root = checkout({ "ADR-903-unreadable.md": text });
+    for (const extra of [{}, { filesTotal: 101 }]) {
+      const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
+      expect(r.code, JSON.stringify(extra)).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("UNMEASURED");
+      expect(r.err).toContain("docs/adr/ADR-903-unreadable.md");
+    }
+    const whole = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), filesTotal: 1 }) }, THIS_REPO, ON, root);
+    expect(whole.code, whole.err).toBe(0);
+  });
+
   test("a list cut short, or with no total, is UNMEASURED when a proposed ADR with a plan is outside it", () => {
     const root = checkout({ "ADR-901-a-fixture.md": adr("proposed") });
     for (const extra of [{}, { filesTotal: 101 }]) {

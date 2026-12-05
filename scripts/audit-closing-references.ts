@@ -348,6 +348,25 @@ async function main(): Promise<void> {
   // does not read (fleetglass#2 and #4: `| Criterion | Slice | Files |`) skips
   // both plan checks as "no plan", merges, and has its plan never placed. Refused
   // by name, with the header the parser needs. Any other status is not read.
+  // A cut file list may hide such an ADR, as it may the proposed one above: the checkout's own
+  // ADRs with an unreadable plan that the list did not name are UNMEASURED when the list was cut.
+  const planUnread = (existsSync(adrDir) ? readdirSync(adrDir) : [])
+    .map(name => `docs/adr/${name}`)
+    .filter(p => ADR_PATH.test(p) && p !== ADR_TEMPLATE_PATH && !changedAdrs.has(p))
+    .filter(p => {
+      const text = readFileSync(join(process.cwd(), p), "utf-8");
+      return matchAdrStatus(text, { status: s => s === "proposed" || s === "accepted", unmeasured: () => false }) && unreadablePlanHeader(text) !== null;
+    })
+    .sort();
+  if (planUnread.length > 0 && (typeof filesTotal !== "number" || filesTotal > changedPaths.length)) {
+    refuse(
+      (typeof filesTotal !== "number"
+        ? "the payload carries no filesTotal number, so whether the changed-file list was cut short was never read"
+        : `this pull request changes ${filesTotal} file(s) and only ${changedPaths.length} were fetched`) +
+        `, so whether it changes ${planUnread.map(p => `\`${p}\``).join(", ")}, an ADR whose Decomposition table the parser does not read, ` +
+        `was never read. UNMEASURED, not clean (#3813).`,
+    );
+  }
   const unreadablePlans = [...changedAdrs]
     .filter(p => p !== ADR_TEMPLATE_PATH)
     .sort()
