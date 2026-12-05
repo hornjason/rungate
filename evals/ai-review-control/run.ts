@@ -621,7 +621,9 @@ function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubje
   let violations: string[];
   try {
     const planted = defectLines(subjects, subject);
-    violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null, planted, loadBaseKeeps(BASE_KEEPS_PATH, subject)));
+    const tree = readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null, planted, loadBaseKeeps(BASE_KEEPS_PATH, subject));
+    violations = measurementBaseViolations(subject, names, tree);
+    violations.push(...baseImportViolations(repo, ref, tree.paths));
     // #3272. No defect line to search for is an unread quote check, not a pass.
     const unmarked = unmarkedPlants(subjects, subject);
     if (planted.length === 0 || unmarked.length > 0) {
@@ -638,6 +640,23 @@ function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubje
   }
   process.stdout.write(`${ref} cannot carry a reading of ${subject.id}:\n${violations.map(v => `  ${v}\n`).join("")}`);
   return REFUSED;
+}
+
+/**
+ * #3808. The same refusal prune-base makes, read on a base already cut: the files
+ * the base lost since the main commit it was cut from (the merge-base with
+ * origin/main) must not be imported by a file it kept. Reading against main's
+ * own tracked set keeps this free of imports main never resolved (quoted
+ * specifiers). A merge-base that cannot be found is UNMEASURED, not a pass.
+ */
+function baseImportViolations(repo: string, ref: string, basePaths: string[]): string[] {
+  const mb = spawnSync("git", ["merge-base", ref, "origin/main"], { cwd: repo, encoding: "utf-8" });
+  const from = mb.status === 0 ? mb.stdout.trim() : "";
+  if (from === "") return [`no merge-base of ${ref} with origin/main, so whether a kept file imports a file the base lost is UNMEASURED.`];
+  const mainTracked = gitOut(repo, ["ls-tree", "-r", "--name-only", "-z", from], [0]).split("\0").filter(Boolean);
+  const kept = new Set(basePaths);
+  const lost = mainTracked.filter(p => !kept.has(p));
+  return keptImportsOfDropped(mainTracked, lost, p => (kept.has(p) ? gitOut(repo, ["show", `${ref}:${p}`], [0]) : null));
 }
 
 /** `--name value`, or `null` when the flag is absent or carries no value. */

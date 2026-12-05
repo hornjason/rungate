@@ -3021,6 +3021,8 @@ function leakRepo(files: Record<string, string>): string {
   }
   git("add", "-A");
   git("commit", "--quiet", "-m", "base");
+  // The main this base was cut from: check-base reads what the base lost against it (#3808).
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
   return dir;
 }
 
@@ -3433,6 +3435,22 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       expect(err).toContain(gained);
       expect(err).toContain("base-keeps.txt");
       expect(Bun.spawnSync(["git", "ls-files"], { cwd: dir, stdout: "pipe" }).stdout.toString()).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3808: `run.ts check-base` names a kept file importing a file the base lost since main, and refuses a base with no main to compare", () => {
+    const dir = leakRepo({ "lib/kept.ts": 'import { l } from "./lost";\nexport const k = l;\n', "lib/lost.ts": "export const l = 1;\n" });
+    const run = (ref: string) => Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "check-base", SG.id, ref, "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+    try {
+      Bun.spawnSync(["git", "rm", "-q", "lib/lost.ts"], { cwd: dir });
+      Bun.spawnSync(["git", "commit", "--quiet", "-m", "lose"], { cwd: dir });
+      const out = run("HEAD").stdout.toString();
+      expect(out).toContain("lib/kept.ts imports");
+      expect(out).toContain("lib/lost.ts");
+      Bun.spawnSync(["git", "update-ref", "-d", "refs/remotes/origin/main"], { cwd: dir });
+      expect(run("HEAD").stdout.toString()).toContain("UNMEASURED");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
