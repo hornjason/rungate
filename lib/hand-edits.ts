@@ -16,6 +16,7 @@
  *
  * The network half is `scripts/hand-edits.ts`.
  */
+import { HOLD_WINDOW_MS, holdAuthorised, parseHoldComment } from "./board-hold";
 
 /** One write to the board, as GitHub recorded it on an issue. */
 export interface BoardWrite {
@@ -36,6 +37,58 @@ export type HandEditVerdict =
   | { status: "unmeasured"; why: string }
   | { status: "met"; since: string; read: number }
   | { status: "short"; since: string; read: number; edits: string[] };
+
+/**
+ * A comment on an issue, as the hold reading needs it (#3789): who wrote it,
+ * when, and what it began with. Only comments that parse as `Hold:` or
+ * `Unhold:` are kept, so the list stays small.
+ */
+export interface IssueCommentRead {
+  issue: number;
+  author: string | null;
+  at: string;
+  body: string;
+}
+
+/**
+ * What excuses a hold's own writes (#3789). `Hold: <reason>` is the declared
+ * source for labelling an issue with a hold label and moving its card to
+ * Backlog, so those two writes, made within {@link HOLD_WINDOW_MS} after it,
+ * are the declaration carried out, not a hand edit. `Unhold:` excuses the
+ * label's removal the same way.
+ *
+ * Only a comment by `owner` or by the pipeline account declares anything. The
+ * same writes with no such comment before them stay hand edits.
+ */
+export interface HoldContext {
+  comments: readonly IssueCommentRead[];
+  owner: string;
+  holdLabels: readonly string[];
+  /** The column a hold moves a card to. */
+  column: string;
+  /** Who else may declare: the pipeline account. */
+  pipelineAccount: string | null;
+}
+
+function declaredHoldWrite(w: BoardWrite, holds: HoldContext | undefined): boolean {
+  if (holds === undefined) return false;
+  const label = holds.holdLabels.some(l => sameLogin(l, w.detail));
+  const held = w.kind === "labeled" && label;
+  const moved = w.kind === "project status" && w.detail === holds.column;
+  const released = w.kind === "unlabeled" && label;
+  if (!held && !moved && !released) return false;
+  const writeMs = Date.parse(w.at);
+  return holds.comments.some(c => {
+    if (c.issue !== w.issue || c.author === null) return false;
+    if (!holdAuthorised(c.author, holds.owner, holds.pipelineAccount)) return false;
+    const parsed = parseHoldComment(c.body);
+    if (parsed === null) return false;
+    if (parsed.kind === "hold" && (parsed.reason === "" || released)) return false;
+    if (parsed.kind === "unhold" && !released) return false;
+    const gap = writeMs - Date.parse(c.at);
+    return gap >= 0 && gap <= HOLD_WINDOW_MS;
+  });
+}
 
 function sameLogin(a: string, b: string): boolean {
   // GitHub logins are case-insensitive: `Rungate-Bot` signs as the same
@@ -86,6 +139,7 @@ export function handEditVerdict(
   writes: readonly BoardWrite[] | null,
   identity: PipelineIdentity,
   unreadable: string | null,
+  holds?: HoldContext,
 ): HandEditVerdict {
   const { account, since } = identity;
   if (account === null) {
@@ -115,7 +169,7 @@ export function handEditVerdict(
     };
   }
   const edits = writes
-    .filter(w => Date.parse(w.at) >= sinceMs && isPersonWrite(w, account))
+    .filter(w => Date.parse(w.at) >= sinceMs && isPersonWrite(w, account) && !declaredHoldWrite(w, holds))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.issue - b.issue))
     .map(w => {
       const what = w.detail === "" ? w.kind : `${w.kind} ${w.detail}`;
@@ -198,7 +252,7 @@ export const BOARD_WRITE_EVENTS: Readonly<
  * time, or an event type this table does not describe would each make the
  * reading cleaner than the issue is.
  */
-export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: string } {
+export function boardWritesOf(raw: unknown): { writes: BoardWrite[]; comments: IssueCommentRead[] } | { why: string } {
   const n = raw as Node | null | undefined;
   if (!n || typeof n.number !== "number") return { why: "an issue node carried no number" };
   const issue = n.number;
@@ -213,8 +267,21 @@ export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: s
     return { why: `#${issue}'s timeline was not read to the end` };
   }
   const writes: BoardWrite[] = [];
+  const comments: IssueCommentRead[] = [];
   for (const e of items.nodes as Node[]) {
     const type = typeof e?.__typename === "string" ? e.__typename : "an untyped event";
+    // A comment is not a board write. It is read only for a `Hold:` or
+    // `Unhold:` (#3789), the declared source that excuses a hold's own writes.
+    if (type === "IssueComment") {
+      if (typeof e.createdAt !== "string") return { why: `#${issue}'s ${type} has no time` };
+      const body = textOf(e.body);
+      if (body === null) return { why: `#${issue}'s ${type} carries no body` };
+      if (parseHoldComment(body) !== null) {
+        const login = (e.author as { login?: unknown } | null | undefined)?.login;
+        comments.push({ issue, author: typeof login === "string" ? login : null, at: e.createdAt, body });
+      }
+      continue;
+    }
     const known = BOARD_WRITE_EVENTS[type];
     if (!known) return { why: `#${issue}'s timeline holds ${type}, which this reading does not describe` };
     if (typeof e.createdAt !== "string") return { why: `#${issue}'s ${type} has no time` };
@@ -232,5 +299,5 @@ export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: s
     const editor = actorOf({ actor: e.editor });
     writes.push({ issue, kind: "body edited", detail: "", ...editor, at: e.editedAt });
   }
-  return { writes };
+  return { writes, comments };
 }

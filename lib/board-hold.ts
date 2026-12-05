@@ -1,0 +1,142 @@
+/**
+ * A `Hold:` comment is how a card leaves Ready by the pipeline, not by hand (#3789).
+ *
+ * `board.holdLabels` (#3759, #3786) keep the Ready filler from promoting an
+ * issue a worker may not take. For a payload issue the only way to add that
+ * label was a hand edit, which SC-2625 refuses, so ten held cards sat in
+ * Ready. The declared source is a comment on the issue:
+ *
+ *  - `Hold: <reason>` labels the issue `helm-hold` and moves its card to Backlog;
+ *  - `Unhold: <reason, optional>` removes the label, and the label event
+ *    re-runs `board-ready.yml`'s top-up, which decides whether it goes back.
+ *
+ * Only the pipeline account or the repository owner may post one: anyone can
+ * comment on a public issue, and a hold nobody authorised is a way to keep
+ * work off the board. A comment from anybody else is ignored and says so.
+ *
+ * Pure but for the injected {@link HoldDeps}, so a test drives every branch.
+ * The hand-edit reading excuses the same writes when a person made them
+ * within {@link HOLD_WINDOW_MS} of such a comment (`lib/hand-edits.ts`).
+ */
+
+/** The label a hold writes. It must be one of `board.holdLabels`, or it holds nothing. */
+export const HOLD_LABEL = "helm-hold";
+
+/** The column a held card is moved to. */
+export const HOLD_COLUMN = "Backlog";
+
+/** How long after a hold comment its label and move still read as that comment's. */
+export const HOLD_WINDOW_MS = 10 * 60_000;
+
+export interface HoldComment {
+  kind: "hold" | "unhold";
+  reason: string;
+}
+
+/**
+ * What a comment body declares, or `null` when it declares nothing.
+ *
+ * The word and its colon must begin the comment (leading whitespace aside),
+ * spelled `Hold:` or `Unhold:`. A `Hold:` with no reason is still a hold
+ * comment, returned with an empty reason so the caller can refuse it by name.
+ */
+export function parseHoldComment(body: unknown): HoldComment | null {
+  if (typeof body !== "string") return null;
+  const m = /^\s*(Hold|Unhold):[ \t]*([\s\S]*)$/.exec(body);
+  if (!m) return null;
+  return { kind: m[1] === "Hold" ? "hold" : "unhold", reason: m[2]!.trim() };
+}
+
+function sameLogin(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/** True when `author` is the repository owner or the pipeline account. */
+export function holdAuthorised(author: string, owner: string, pipelineAccount: string | null): boolean {
+  if (author.trim() === "") return false;
+  if (owner.trim() !== "" && sameLogin(author, owner)) return true;
+  return pipelineAccount !== null && pipelineAccount.trim() !== "" && sameLogin(author, pipelineAccount);
+}
+
+/** What the issue looks like on the board right now. */
+export interface HoldTarget {
+  issueId: string;
+  /** The hold label's node id, or `null` when the repository has no such label. */
+  labelId: string | null;
+  labeled: boolean;
+  /** The issue's card on the configured project, or `null` when it is not on it. */
+  itemId: string | null;
+}
+
+export interface HoldDeps {
+  read(issue: number, label: string): Promise<HoldTarget>;
+  setLabel(target: HoldTarget, on: boolean): Promise<void>;
+  /** Move the card to `column`, verified; returns a refusal message or `null`. */
+  move(itemId: string, column: string): Promise<string | null>;
+}
+
+export interface HoldInput {
+  issue: number;
+  body: string;
+  author: string;
+  owner: string;
+  pipelineAccount: string | null;
+  holdLabels: readonly string[];
+}
+
+export type HoldOutcome =
+  | { status: "ignored"; why: string }
+  | { status: "refused"; why: string }
+  | { status: "applied"; message: string };
+
+export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldOutcome> {
+  const comment = parseHoldComment(input.body);
+  if (comment === null) return { status: "ignored", why: "the comment does not begin `Hold:` or `Unhold:`" };
+  if (!holdAuthorised(input.author, input.owner, input.pipelineAccount)) {
+    return {
+      status: "ignored",
+      why:
+        `${input.author || "an unnamed author"} is neither the repository owner (${input.owner || "unread"}) nor the ` +
+        `pipeline account (${input.pipelineAccount ?? "not configured"}), so the comment holds nothing`,
+    };
+  }
+  if (comment.kind === "hold" && comment.reason === "") {
+    return { status: "refused", why: `\`Hold:\` on #${input.issue} names no reason, so nothing was held. Say why after the colon.` };
+  }
+  if (!input.holdLabels.some(l => sameLogin(l, HOLD_LABEL))) {
+    return {
+      status: "refused",
+      why: `\`board.holdLabels\` does not name "${HOLD_LABEL}", so labelling #${input.issue} with it would hold nothing. Nothing was written.`,
+    };
+  }
+  let target: HoldTarget;
+  try {
+    target = await deps.read(input.issue, HOLD_LABEL);
+  } catch (e) {
+    return { status: "refused", why: `#${input.issue} could not be read, so nothing was written: ${(e as Error).message}` };
+  }
+  if (target.labelId === null) {
+    return { status: "refused", why: `the repository has no "${HOLD_LABEL}" label, so #${input.issue} was not changed` };
+  }
+  try {
+    if (comment.kind === "unhold") {
+      if (!target.labeled) return { status: "applied", message: `#${input.issue} did not carry ${HOLD_LABEL}; nothing to remove` };
+      await deps.setLabel(target, false);
+      return { status: "applied", message: `removed ${HOLD_LABEL} from #${input.issue}` };
+    }
+    if (!target.labeled) await deps.setLabel(target, true);
+    if (target.itemId === null) {
+      return {
+        status: "refused",
+        why: `#${input.issue} now carries ${HOLD_LABEL} but has no card on the configured board, so there was no card to move to ${HOLD_COLUMN}`,
+      };
+    }
+    const refused = await deps.move(target.itemId, HOLD_COLUMN);
+    if (refused !== null) {
+      return { status: "refused", why: `#${input.issue} carries ${HOLD_LABEL} but its card did not move to ${HOLD_COLUMN}: ${refused}` };
+    }
+    return { status: "applied", message: `labelled #${input.issue} ${HOLD_LABEL} and moved its card to ${HOLD_COLUMN} (${comment.reason})` };
+  } catch (e) {
+    return { status: "refused", why: `a write for #${input.issue} stopped on a fault, so its state is UNKNOWN: ${(e as Error).message}` };
+  }
+}
