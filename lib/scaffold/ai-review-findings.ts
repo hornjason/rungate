@@ -2080,8 +2080,19 @@ export interface PopulationThread {
  * `ai-review-answered` status holds the reply.
  */
 export type PopulationOwedReading =
-  | { status: "MEASURED"; owed: string[] }
+  | { status: "MEASURED"; owed: string[]; owing: OwingThread[] }
   | { status: "UNMEASURED"; reason: string };
+
+/**
+ * One thread that owes a reply (#3848): its index in the list the reader was
+ * given, its sentence, and the form the reply still needs. `reply` is any
+ * person's reply; `population` is one that states the population.
+ */
+export interface OwingThread {
+  index: number;
+  sentence: string;
+  form: "reply" | "population";
+}
 
 export const POPULATION_REPLIES_NOT_READ =
   "carried no replies — a carry step older than CRC-N7 writes none — " +
@@ -2114,9 +2125,10 @@ function threadSeverityBlocks(body: unknown): boolean | null {
 
 export function populationOwed(threads: readonly PopulationThread[]): PopulationOwedReading {
   const owed: string[] = [];
+  const owing: OwingThread[] = [];
   let classes = 0;
   let unread = 0;
-  for (const t of threads) {
+  for (const [index, t] of threads.entries()) {
     const population = threadPopulationFrom(t.body);
     if (population === null) continue;
     classes++;
@@ -2130,12 +2142,15 @@ export function populationOwed(threads: readonly PopulationThread[]): Population
     const advisory = threadSeverityBlocks(t.body) === false;
     if (t.replies.some(r => !r.bot && (advisory || populationDeclared(r.body)))) continue;
     const first = String(t.body).split("\n")[0]!.replace(/^\*\*[^*]+\*\* — /, "");
-    owed.push(`"${first.length > 160 ? `${first.slice(0, 157)}...` : first}" (declared population ${population})`);
+    const sentence = `"${first.length > 160 ? `${first.slice(0, 157)}...` : first}"`;
+    owed.push(`${sentence} (declared population ${population})`);
+    // An advisory thread with no reply wants any reply, not the population line.
+    owing.push({ index, sentence, form: advisory ? "reply" : "population" });
   }
   if (owed.length === 0 && unread > 0) {
     return { status: "UNMEASURED", reason: `${unread} of ${classes} class thread(s): ${POPULATION_REPLIES_NOT_READ}` };
   }
-  return { status: "MEASURED", owed };
+  return { status: "MEASURED", owed, owing };
 }
 
 /** The annotation title a population owed is warned under (CRC-N7). */
@@ -2177,7 +2192,7 @@ export function populationOwedRefusal(owed: readonly string[]): string {
  * #2851); the status holds that, not the round (#3584).
  */
 export type FindingsUnansweredReading =
-  | { status: "MEASURED"; unanswered: string[] }
+  | { status: "MEASURED"; unanswered: string[]; owing: OwingThread[] }
   | { status: "UNMEASURED"; reason: string };
 
 export const UNANSWERED_REPLIES_NOT_READ =
@@ -2185,9 +2200,10 @@ export const UNANSWERED_REPLIES_NOT_READ =
 
 export function findingsUnanswered(threads: readonly PopulationThread[]): FindingsUnansweredReading {
   const unanswered: string[] = [];
+  const owing: OwingThread[] = [];
   let findings = 0;
   let unread = 0;
-  for (const t of threads) {
+  for (const [index, t] of threads.entries()) {
     if (typeof t.body !== "string") {
       findings++;
       unread++;
@@ -2203,12 +2219,58 @@ export function findingsUnanswered(threads: readonly PopulationThread[]): Findin
     }
     if (t.replies.some(r => !r.bot)) continue;
     const first = String(t.body).split("\n")[0]!.replace(/^\*\*[^*]+\*\* — /, "");
-    unanswered.push(`"${first.length > 160 ? `${first.slice(0, 157)}...` : first}"`);
+    const sentence = `"${first.length > 160 ? `${first.slice(0, 157)}...` : first}"`;
+    unanswered.push(sentence);
+    owing.push({ index, sentence, form: "reply" });
   }
   if (unanswered.length === 0 && unread > 0) {
     return { status: "UNMEASURED", reason: `${unread} of ${findings} finding thread(s) ${UNANSWERED_REPLIES_NOT_READ}` };
   }
-  return { status: "MEASURED", unanswered };
+  return { status: "MEASURED", unanswered, owing };
+}
+
+/**
+ * #3848 (CRC-B8): every thread that owes a reply, and the form it still needs.
+ *
+ * Built from `findingsUnanswered` and `populationOwed` and from nothing else, so
+ * the status, the job log and `rungate ai-review-reply --list` read one
+ * decision. Sorted by index, the order the threads were listed in. UNMEASURED
+ * only when no thread is known to owe and one could not be read, the same
+ * reading `answeredStatus` always made.
+ */
+export type OwedRepliesReading =
+  | { status: "MEASURED"; owing: OwingThread[] }
+  | { status: "UNMEASURED"; reason: string };
+
+export function owedReplies(threads: readonly PopulationThread[]): OwedRepliesReading {
+  const unanswered = findingsUnanswered(threads);
+  const owed = populationOwed(threads);
+  const owing = [
+    ...(unanswered.status === "MEASURED" ? unanswered.owing : []),
+    ...(owed.status === "MEASURED" ? owed.owing : []),
+  ].sort((a, b) => a.index - b.index);
+  if (owing.length > 0) return { status: "MEASURED", owing };
+  if (unanswered.status === "UNMEASURED") return { status: "UNMEASURED", reason: unanswered.reason };
+  if (owed.status === "UNMEASURED") return { status: "UNMEASURED", reason: owed.reason };
+  return { status: "MEASURED", owing };
+}
+
+/** The first line of a thread's finding, without its severity word. */
+function threadFirstLine(body: unknown): string {
+  return String(body ?? "").split("\n")[0]!.replace(/^\*\*[^*]+\*\* — /, "");
+}
+
+/**
+ * One owing thread as the job log and `ai-review-reply --list` print it:
+ * `<thread id> <path>:<line> <first line> <form>`. One formatter, so the two
+ * cannot print different lines for the same thread.
+ */
+export function owingLine(
+  thread: { id?: string | null; path?: string | null; line?: number | null; body: unknown },
+  form: OwingThread["form"],
+): string {
+  const where = thread.path ? `${thread.path}${thread.line ? `:${thread.line}` : ""}` : "(no path)";
+  return `${thread.id ?? "(no id)"} ${where} ${threadFirstLine(thread.body)} ${form}`;
 }
 
 /** The annotation title an unanswered finding is warned under (CRC-B8). */
@@ -2236,6 +2298,10 @@ export const AI_REVIEW_ANSWERED_DESCRIPTION_MAX = 140;
 export interface AnsweredThread extends PopulationThread {
   /** The commit the thread's first comment was made on, when the query read it. */
   commitOid?: string | null;
+  /** GitHub's node id for the thread, which a reply is posted against (#3848). */
+  id?: string | null;
+  path?: string | null;
+  line?: number | null;
 }
 
 /** What was read about the head's `AI Review` runs and the ledger. */
@@ -2263,6 +2329,9 @@ export type AnsweredDecision =
 
 /** The reply a class finding wants, as the status description names it (#3796). */
 export const AI_REVIEW_POPULATION_REPLY_FORM = "population: N sites, M defective — search: <what>";
+
+/** The command the status points a shepherd at (#3848). */
+export const AI_REVIEW_REPLY_LIST_COMMAND = "rungate ai-review-reply --list";
 
 function cutDescription(text: string): string {
   return text.length <= AI_REVIEW_ANSWERED_DESCRIPTION_MAX
@@ -2303,34 +2372,28 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
     return err(`Review threads not read: ${input.threadsReason ?? "unknown reason"}. Re-run to clear.`);
   }
 
-  const unanswered = findingsUnanswered(input.threads);
-  const owed = populationOwed(input.threads);
-  const named = [
-    ...(unanswered.status === "MEASURED" ? unanswered.unanswered : []),
-    ...(owed.status === "MEASURED" ? owed.owed : []),
-  ];
-  if (named.length > 0) {
-    // The count and the first thread, not every thread: the cap is 140.
-    const first = named[0]!.replace(/^"|"( \(.*\))?$/g, "");
-    // #3796: a class thread wants a reply of one exact form, and the 140
-    // characters are all pr-watch relays, so the form leads and the thread
-    // follows. The form is spelled once, in `AI_REVIEW_POPULATION_REPLY_FORM`.
-    // The count and the first thread are the OWED class threads', not the
-    // plain unanswered ones listed before them in `named`.
-    const owedList = owed.status === "MEASURED" ? owed.owed : [];
-    const owedFirst = (owedList[0] ?? "").replace(/^"|"( \(.*\))?$/g, "");
+  // #3848: one decision, `owedReplies`, for the status, the job log and
+  // `ai-review-reply --list`. It counts both kinds of owing thread and names
+  // the form each needs; the command the description points at lists them.
+  const reading = owedReplies(input.threads);
+  if (reading.status === "MEASURED" && reading.owing.length > 0) {
+    const population = reading.owing.filter(o => o.form === "population").length;
+    // The count and the first thread, not every thread: the cap is 140, and
+    // everything past the command is the first thing cut.
+    const first = reading.owing[0]!.sentence.replace(/^"|"$/g, "");
+    // The population form is spelled once, in `AI_REVIEW_POPULATION_REPLY_FORM`,
+    // and begins with the word "population:" the sentence needs.
+    const lead =
+      population > 0
+        ? `${reading.owing.length} thread(s) owe a reply, ${population} needs ${AI_REVIEW_POPULATION_REPLY_FORM}.`
+        : `${reading.owing.length} thread(s) owe a reply.`;
     return {
       write: true,
       state: "failure",
-      description: cutDescription(
-        owedList.length > 0
-          ? `${owedList.length} class thread(s) need a reply: ${AI_REVIEW_POPULATION_REPLY_FORM}. First: ${owedFirst}`
-          : `${named.length} finding thread(s) unanswered, reply on each. First: ${first}`,
-      ),
+      description: cutDescription(`${lead} List: ${AI_REVIEW_REPLY_LIST_COMMAND}. First: ${first}`),
     };
   }
-  if (unanswered.status === "UNMEASURED") return err(`Replies not read: ${unanswered.reason}`);
-  if (owed.status === "UNMEASURED") return err(`Replies not read: ${owed.reason}`);
+  if (reading.status === "UNMEASURED") return err(`Replies not read: ${reading.reason}`);
 
   const { completedConclusions, roundMeasured } = input.head;
   if (input.trigger === "reply" && completedConclusions.length === 0) {

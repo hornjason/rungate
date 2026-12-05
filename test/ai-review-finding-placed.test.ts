@@ -85,12 +85,12 @@ describe("findings that were never posted are placed on the first changed file (
     expect(placed!.body).toContain(`<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `);
 
     const silent = findingsUnanswered([{ body: placed!.body, replies: [] }]);
-    expect(silent).toEqual({ status: "MEASURED", unanswered: [`"The retry never backs off"`] });
+    expect(silent).toMatchObject({ status: "MEASURED", unanswered: [`"The retry never backs off"`] });
 
     const answered = findingsUnanswered([
       { body: placed!.body, replies: [{ body: "Pre-existing; out of scope here.", bot: false }] },
     ]);
-    expect(answered).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(answered).toMatchObject({ status: "MEASURED", unanswered: [] });
   });
 
   test("FP-3: a blocking finding demoted because its file is not in the diff is placed the same way", () => {

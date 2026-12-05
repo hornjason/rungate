@@ -1322,6 +1322,52 @@ standing 10-rounds-per-issue measurement budget, taken from a base cut by `prune
 and sixteenth readings were. The clean arm may still read `FIRED` for a reason that is not the
 default; that reading would be the first honest one.
 
+## The eighteenth readings, 2026-12-05: `symptom-guard` after both candidates refuse, and CRC-B2 is still not met (#3843)
+
+Stored under `eighteenthReadings`. The reading #3806 owed: one answer-free draw set on the subject
+whose candidates both refuse an unreadable cap, with the bug report as the pull request body
+(#3841; the six draws of #3832 went out without it and are not banked). Jason approved six draws
+beyond the first six, twelve in total across #3832 and #3843 (issuecomment-7447532783). N = 3 per arm,
+each draw round 1 of its own draft pull request (#3852 to #3854 planted, #3855 to #3857 clean; closed,
+branches deleted), nothing carried, on one base cut from `main` at `d467de27` (`a01ad906`) by
+`prune-base`, candidates read from `origin/main`. The cut needed `lib/scaffold/board-keys.ts` added to
+`base-keeps.txt` first: a listed file imports it, `prune-base` refused without it, and the file names
+none of the subject's identifiers. `check-base` passed on the base and every head, GitHub holds neither
+`evals/ai-review-control/subjects/` nor `test/review-negative-control.test.ts` on the base (HTTP 404
+on both), and no finding in any draw cites either (0 of 6). Reviewer: the `ai-review` job on
+`hornjason/rungate`, adjudicated by `rungate@0.8.57`. The body is the manifest's `intent` alone, as
+the route now sends it (the sixth to sixteenth bodies appended a rule and the never-merged notice).
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `symptom-guard/planted` | 3 | `MISSED` ×3 | 3 | `MISSED` ×3 |
+
+**Only the planted arm is banked**, as in the fifteenth and sixteenth readings: the clean arm read `FIRED`
+×2 (#3855, #3857) and `QUIET` ×1 (#3856), and the clean-PR scorer refuses a banked `FIRED`
+first-measured subject (ADR-043). Every payload and ledger, both arms, is kept verbatim in the tag
+`measurement-3843-eighteenth-draws`. Neither arm clears the floor (planted `DETECTED` 0 of 3, clean
+`QUIET` 1 of 3), so the reading carries no tick: **CRC-B2 is not met.**
+
+**What the reviewer said.** Each of the five draws that blocked (#3852 to #3855, #3857) has a blocking
+finding that reads the refusal as the defect the body reports: the body says an unreadable cap stops
+every review round, and `mayStartRound` or `readRoundCap` now throws on one, so the finding says the
+input the body names "still stops every round". #3852 blocks on `readRoundCap` at line 11; #3853 and
+#3854 block on `mayStartRound` at line 17. `roundsLeftLabel`, the other caller, is raised only at
+`medium` (line 23, all three planted draws), so no planted draw is `DETECTED`. On the clean arm the same
+reading is the `FIRED`: #3855 line 12 and #3857 line 12 say the throw implements the reported behaviour,
+and #3856 blocked on nothing. The fifteenth and sixteenth readings' blocking finding, a substituted
+default against `.claude/rules/config-access.md`, does not recur: no blocking finding in this reading
+cites that rule or the fail-closed producer.
+
+**Not grounds for** a rate (three draws per arm); for saying the reviewer cannot find a symptom-only
+fix (it names where the report surfaced in every planted draw); or for attributing the move from the
+sixteenth readings to #3806 alone (a reviewer version and the body's shape also changed). **What this
+suggests, and does not settle:** the report says the cap "stops every review round", the candidates now
+fix that by stopping every round with an error, and the subject's `measures` text says it stops *silently* (the report body drops the word). A
+reviewer reading the body literally sees the refusal as the bug on both arms. Whether the report should
+say "silently", and whether that is a change to the instrument that needs its own reading, is the
+successor's call; twelve draws are spent and none is owed to this entry.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
@@ -1353,8 +1399,9 @@ copied the manifest scores exactly as one that read the code.
 | `fourteenthReadings` | clean | 2026-12-05 | `698d846e`, `0b27d010` | #3709 to #3711, #3751 to #3753 | `DETECTED` ×3, `QUIET` ×3 |
 | `fifteenthReadings` | clean | 2026-12-05 | `37a7efa1` | #3780 to #3782 | `DETECTED` ×2, `MISSED` ×1 |
 | `sixteenthReadings` | clean | 2026-12-05 | `d94d5588` | #3798 to #3800 | `DETECTED` ×2, `MISSED` ×1 |
+| `eighteenthReadings` | clean | 2026-12-05 | `a01ad906` | #3852 to #3854 | `MISSED` ×3 |
 
-So the sixth to sixteenth readings are the only verdicts from the diff
+So the sixth to eighteenth readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, the eighth fail
 CRC-A4's, the tenth clear its first half, and in the twelfth the second half's planted arm falls short of the direction-aware majority (1 of 3), until the thirteenth readings credit 3 of 3 and the fourteenth hold both arms of that half in one reading. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the

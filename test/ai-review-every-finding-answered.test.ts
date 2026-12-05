@@ -17,10 +17,9 @@
  * free (`BLOCKED_BY_PENDING_REVIEW`). Both used to exit 0, so the round passed
  * with a finding held to no answer. Both now refuse the round, driven below.
  *
- * Toward the criterion, not ticking it (ADR-045 decision 9): the generated gate runs the
- * published rungate its workflow pin names. The pin is the candidate 0.8.56-rc.3,
- * which carries this and refuses both; `latest` (0.8.55) still exits 0 on both
- * until the final 0.8.56 is cut.
+ * The generated gate runs the published rungate its workflow pin names. Until a release
+ * carried #3738 the box stayed open (ADR-045 decision 9); 0.8.57 is on `latest` and both
+ * workflows pin it, which the last describe reads, and that describe ticks CRC-B8.
  *
  * Scope, decided by Jason on 2026-12-04 (#3573): a pull request from a fork is
  * outside the criterion. Its read-only token cannot post a thread, and neither
@@ -29,6 +28,10 @@
  * a stated exclusion and not a hole nobody reads.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { compareVersions } from "../lib/published-artifact";
 
 import {
   aiReviewThreadsExitCode,
@@ -182,5 +185,33 @@ describe("every finding is answered", () => {
     expect(result.outcome).toBe("DEGRADED_NO_WRITE");
     expect(aiReviewThreadsExitCode(result)).toBe(0);
     expect(result.detail.join("\n")).toContain("not held to an answer");
+  });
+});
+
+// The last gate on the box (ADR-045 decision 9): the code above refuses the round in every
+// placement that holds a finding to nothing, but the generated workflows run the PUBLISHED
+// rungate their pin names. Until a published release carried #3738 the pin ran code that still
+// exited 0 on both residuals. 0.8.56-rc.1 was the first tree with #3738 (`git tag --contains
+// d85348ca`); 0.8.57 is on npm `latest`, and both workflows that decide the answer read it.
+describe("CRC-B8: every finding is answered", () => {
+  const FIRST_RELEASE_WITH_3738 = "0.8.56";
+  const pinsOf = (workflow: string): string[] => {
+    const text = readFileSync(join(import.meta.dir, "..", ".github", "workflows", workflow), "utf8");
+    return [...text.matchAll(/bunx rungate@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)/g)].map(m => m[1]);
+  };
+
+  test("CRC-B8: the workflows that post and hold the threads pin a published release that carries the refusal", () => {
+    const readings: Record<string, string[]> = {};
+    for (const workflow of ["ai-review.yml", "ai-review-answered.yml"]) readings[workflow] = pinsOf(workflow);
+    // Observed running: a workflow that lost its pin reads no pins, and an empty list would pass below.
+    for (const pins of Object.values(readings)) expect(pins.length).toBeGreaterThan(0);
+    // A pin below the first release with #3738 (0.8.55, `latest` before 0.8.57) runs code that exits 0
+    // on both residuals; a candidate pin (a prerelease suffix) is not a release on `latest` at all.
+    const below = Object.entries(readings).flatMap(([workflow, pins]) =>
+      pins
+        .filter(pin => pin.includes("-") || (compareVersions(pin, FIRST_RELEASE_WITH_3738) ?? -1) < 0)
+        .map(pin => `${workflow} pins ${pin}`),
+    );
+    expect(below).toEqual([]);
   });
 });

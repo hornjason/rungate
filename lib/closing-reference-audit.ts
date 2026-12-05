@@ -52,7 +52,7 @@
  * that exists, the loosened rule is wrong nineteen times out of twenty-one.
  */
 
-import { NAMES_NONE, answerableIds, criterionAnswer, specCriteriaIn } from "./board-mirror";
+import { NAMES_NONE, answerableIds, criterionAnswer, nearMissDeclaration, nearMissLine, specCriteriaIn } from "./board-mirror";
 import { UPDATE_BOT_LOGIN } from "./github";
 import { idBoundedPattern } from "./sc-ids";
 import { declaredClosingIn } from "./local-work";
@@ -347,7 +347,7 @@ export function excusesCriterion(prBody: string, id: string): boolean {
  */
 export type ClosingRequirementFailure =
   | { kind: "NO_ISSUE"; rawReferenceCount: number; repoNameWithOwner: string; rerun: string }
-  | { kind: "NO_CRITERION"; issues: number[]; rerun: string }
+  | { kind: "NO_CRITERION"; issues: number[]; rerun: string; nearMisses: string }
   | {
       kind: "UNTICKED";
       /** Each closed issue and the unticked, unexcused criteria it names. */
@@ -386,7 +386,18 @@ export function closingRequirement(
   const issues = ordered
     .filter(([, issue]) => !criterionAnswer(issue, criteria.ids).answered)
     .map(([n]) => n);
-  if (issues.length > 0) return { kind: "NO_CRITERION", issues, rerun };
+  if (issues.length > 0) {
+    // #3847: an issue that wrote the declaration in the wrong case is told so,
+    // by number. `criterionAnswer` above is unchanged — it still does not answer.
+    const nearMisses = issues
+      .map(n => {
+        const issue = linkedIssues.get(n)!;
+        const match = nearMissDeclaration(`${issue.title}\n${issue.body}`);
+        return match === null ? "" : `\n#${n}: ${nearMissLine(match)}`;
+      })
+      .join("");
+    return { kind: "NO_CRITERION", issues, rerun, nearMisses };
+  }
 
   const unticked = ordered
     .map(([issue, body]) => ({
@@ -436,8 +447,9 @@ export function closingRequirementMessage(f: ClosingRequirementFailure, prNumber
     `PR #${prNumber} closes issue(s) #${f.issues.join(", #")}, whose title and body name ` +
     `neither a criterion any spec states nor "${NAMES_NONE}".\n\n` +
     `Add the criterion it serves to the issue, or the exact words "${NAMES_NONE}" if it ` +
-    `is cleanup. Editing an issue fires no pull-request event, so re-run this check after: ` +
-    `${f.rerun}`
+    `is cleanup. ` +
+    `Editing an issue fires no pull-request event, so re-run this check after: ` +
+    `${f.rerun}${f.nearMisses}`
   );
 }
 
