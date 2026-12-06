@@ -237,7 +237,7 @@ export function filingOverrideLabelFor(load: () => string | null): string | null
  * days before the gate shipped: the token was in circulation before there
  * was anything to override.
  *
- * Nothing legitimate is lost. The three declarations remain, cost one line,
+ * Nothing legitimate is lost. The declarations remain, cost one line,
  * and a filing carrying one still goes through — `FG-176` is that control.
  * What is removed is the route that beats the gate by making the filing
  * WORSE: delete the declaration, add the label.
@@ -2388,7 +2388,7 @@ export function uncountableCapReason(run: string, target: CommentTarget): string
  * in those words. Nothing here reads how bad the finding is. It reads whether
  * somebody said which of three things is true of it.
  *
- * The values are the three #1595 names, verbatim. Adding a fourth is an edit
+ * The first three values are the #1595 names, verbatim; #3881 added `jason-ask`. Adding another is an edit
  * to this object and a row in `test/issue-filing-gate.test.ts`; widening it to
  * anything a caller can spell is the failure the whole mechanism exists to
  * prevent.
@@ -2405,7 +2405,7 @@ export const COMMENT_EXEMPTIONS = {
   "jason-ask": "the repository owner asked for this issue, in words recorded on the tracker",
 } as const;
 
-/** One of the three declarations above. There is no fourth and no `other`. */
+/** One of the four declarations above (the fourth, `jason-ask`, is #3881). There is no fifth and no `other`. */
 export type CommentExemption = keyof typeof COMMENT_EXEMPTIONS;
 
 /**
@@ -2546,7 +2546,7 @@ export function noCriterionReason(): string {
 /**
  * Which declaration a filing makes, or `null` for none.
  *
- * **The token must be one of the three.** A prefix with an unknown word after
+ * **The token must be one of the four.** A prefix with an unknown word after
  * it reads as no declaration at all rather than as a declaration of something
  * else, because the hole in every format-only check is a value nobody can
  * look up — the same hole `namedClaim` closes by BOUNDING the claim number
@@ -5054,7 +5054,10 @@ export async function filingGate(
         options.readJasonAskComment ?? (ref => openJasonAskComment(ref, options.connectGitHub)),
       );
       if (checked.verified) jasonAskBy = checked.url;
-      else if (read2Class.outcome !== "REFUSE") {
+      else {
+        // Replaces a refusal the clause already carried (NO_CLAIM, DUPLICATE)
+        // too: those are waivable by the override label, and an unverified
+        // `jason-ask` must reach no label that could carry it to the tracker.
         read2 = { ...read2Class, outcome: "REFUSE", refusal: "JASON_ASK_UNVERIFIED", reason: checked.reason };
       }
     }

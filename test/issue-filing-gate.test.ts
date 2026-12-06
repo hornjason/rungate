@@ -9320,6 +9320,21 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
     expect(r.rows[0].refusal).toBe("UNMEASURED_CAP");
   });
 
+  test("FG-333: no label carries an UNVERIFIED jason-ask past a waivable refusal, under the cap or at it", async () => {
+    // The clause is claimless, so it already carries NO_CLAIM — which
+    // `--label arbiter-override` waives. Verification must replace that
+    // refusal, not defer to it, or the label lands an unverified ask.
+    const claimless = `gh issue create --repo hornjason/rungate --label ${FILING_OVERRIDE_LABEL} --title "adjustable filing cap exemption" --body ${shellQuoted(
+      `\`pullRequestCache\` in lib/pr-cache.ts holds 72 entries for 36 hours.\n\n${ASK_DECLARED}\n\n${LINE}\n${URL}`,
+    )}`;
+    for (const ledger of [() => [], spent] as const) {
+      const bad = await run(claimless, commentBy("someone-else"), ledger);
+      expect(bad.rows[0].refusal, "the label waives nothing here").toBe("JASON_ASK_UNVERIFIED");
+      expect(bad.rows[0].emitted).toBe(false);
+      expect(bad.refusal).not.toBeNull();
+    }
+  });
+
   test("FG-332: the citation parse, the declaration token and the refusal text", () => {
     expect(jasonAskCitation(`x\n${LINE} (recorded at ${URL})`)).toMatchObject({
       line: LINE,
