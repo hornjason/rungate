@@ -98,6 +98,23 @@ describe("SC-2847: a token GitHub refuses is OWED with the command that replaces
     expect(calls.length).toBe(1);
   });
 
+  test("HTTP 403 from an organisation's SAML enforcement is a refusal of the token", async () => {
+    const { transport } = fake([{ status: 403, body: { message: "Resource protected by organization SAML enforcement" } }]);
+    expect(owedWith(await tryToken(TOKEN, SLUG, BOARD, transport))).toContain("403");
+  });
+
+  test("a message-only SAML error inside a 200 is a refusal of the token", async () => {
+    const { transport } = fake([{ status: 200, body: { data: null, errors: [{ message: "Resource protected by organization SAML enforcement. You must grant your token access." }] } }]);
+    expect(owedWith(await tryToken(TOKEN, SLUG, BOARD, transport))).toContain("SAML");
+  });
+
+  test("a NOT_FOUND names the other cause, so a wrong slug or board.id does not read as a bad token", async () => {
+    const repo = await tryToken(TOKEN, SLUG, BOARD, fake([ok({ repository: null })]).transport);
+    expect(owedWith(repo)).toContain("check the origin remote's slug");
+    const board = await tryToken(TOKEN, SLUG, BOARD, fake([repoSeen, ok({ node: null })]).transport);
+    expect(owedWith(board)).toContain("check board.id");
+  });
+
   test("the repository does not come back: the token cannot see it, and the board is never asked", async () => {
     const { transport, calls } = fake([gqlError("NOT_FOUND", "Could not resolve to a Repository")]);
     const r = await tryToken(TOKEN, SLUG, BOARD, transport);
@@ -133,6 +150,7 @@ describe("SC-2847: a reach that could not be tried is UNMEASURED with its reason
     ["a 502", [{ status: 502, body: null }], "HTTP 502"],
     ["no network", [new Error("connect ECONNREFUSED")], "ECONNREFUSED"],
     ["a rate limit", [gqlError("RATE_LIMITED", "API rate limit exceeded")], "rate limit"],
+    ["a 403 that is a secondary rate limit, not a refusal of the token", [{ status: 403, body: { message: "You have exceeded a secondary rate limit" } }], "limited the caller"],
     ["an answer with no data", [{ status: 200, body: "not json" }], "no data"],
     ["the board read failing after the repository passed", [repoSeen, { status: 500, body: null }], "HTTP 500"],
     ["a write that errors for another reason", [repoSeen, boardSeen(true), gqlError("INTERNAL", "boom")], "boom"],
@@ -169,7 +187,7 @@ describe("SC-2847: the token is never printed", () => {
       await tryToken(TOKEN, SLUG, BOARD, fake([new Error(`request with ${TOKEN} failed`)]).transport),
       await tryToken(TOKEN, SLUG, BOARD, fake([repoSeen, new Error(`${TOKEN}`)]).transport),
       await tryToken(TOKEN, SLUG, BOARD, fake([gqlError("NOT_FOUND", `no repo for ${TOKEN}`)]).transport),
-      await tryToken(TOKEN, SLUG, BOARD, fake([repoSeen, boardSeen(true), written]).transport),
+      await tryToken(TOKEN, SLUG, BOARD, fake([{ status: 403, body: { message: `token ${TOKEN} blocked by policy` } }]).transport),
     ];
     for (const r of outcomes) {
       expect(everything(r)).not.toContain(TOKEN);

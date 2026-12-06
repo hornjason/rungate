@@ -72,6 +72,11 @@ const BOARD_WRITE = "mutation($id:ID!,$title:String!){updateProjectV2(input:{pro
 /** Error types that are GitHub saying this token may not do the thing. */
 const REFUSAL_TYPES = new Set(["NOT_FOUND", "FORBIDDEN", "INSUFFICIENT_SCOPES"]);
 
+/** A 403 that is GitHub limiting the caller, not refusing the token. */
+const RATE_LIMIT_WORDS = /rate limit|abuse|secondary/i;
+/** Messages with no error type that are an organisation refusing this token (SAML enforcement, token policy). */
+const POLICY_WORDS = /saml|single sign-on|\bsso\b|personal access token.*(polic|forbidden|not allowed)/i;
+
 type Answer = { data: Record<string, unknown> } | { owed: string } | { unmeasured: string };
 
 interface GqlError {
@@ -82,11 +87,18 @@ interface GqlError {
 /** Turn one response into data, a refusal of the token, or a question left unanswered. Never throws. */
 function classify(r: GraphQLResponse, what: string): Answer {
   if (r.status === 401) return { owed: `GitHub rejected the token (HTTP 401) when asked ${what}` };
+  const body = r.body as { data?: unknown; errors?: unknown; message?: unknown } | null;
+  if (r.status === 403) {
+    // A 403 is either GitHub limiting the caller (nothing was learned about the token) or refusing the
+    // token itself (an organisation's SAML or token policy): only the first is a question left open.
+    const message = typeof body?.message === "string" ? body.message : "";
+    if (RATE_LIMIT_WORDS.test(message)) return { unmeasured: `${what}: GitHub limited the caller (HTTP 403${message ? `: ${message}` : ""})` };
+    return { owed: `GitHub refused the token (HTTP 403${message ? `: ${message}` : ""}) when asked ${what}` };
+  }
   if (r.status !== 200) return { unmeasured: `${what}: GitHub answered HTTP ${r.status}` };
-  const body = r.body as { data?: unknown; errors?: unknown } | null;
   const errors = Array.isArray(body?.errors) ? (body.errors as GqlError[]) : [];
   const data = body?.data !== null && typeof body?.data === "object" ? (body.data as Record<string, unknown>) : null;
-  const refused = errors.find(e => e.type !== undefined && REFUSAL_TYPES.has(e.type));
+  const refused = errors.find(e => (e.type !== undefined && REFUSAL_TYPES.has(e.type)) || (e.message !== undefined && POLICY_WORDS.test(e.message)));
   if (refused) return { owed: `${what}: ${refused.type}${refused.message ? ` — ${refused.message}` : ""}` };
   if (errors.length > 0) return { unmeasured: `${what}: ${errors.map(e => e.message ?? e.type ?? "an error").join("; ")}` };
   if (data === null) return { unmeasured: `${what}: GitHub's answer had no data` };
@@ -135,7 +147,7 @@ export async function tryToken(
     const repoAnswer = unwrap(await call(REPOSITORY_QUERY, { owner, name }, `for repository ${slug}`));
     if ("kind" in repoAnswer) return repoAnswer;
     const repository = repoAnswer.data.repository as { id?: unknown } | null | undefined;
-    if (typeof repository?.id !== "string") return { kind: "OWED", why: `the token cannot see repository ${slug}` };
+    if (typeof repository?.id !== "string") return { kind: "OWED", why: `the token cannot see repository ${slug} (or it does not exist: check the origin remote's slug before replacing the token)` };
 
     if (boardId === null) {
       return { kind: "UNMEASURED", why: `the token reaches ${slug}, but board.id is not set, so no board write was tried` };
@@ -143,7 +155,7 @@ export async function tryToken(
     const boardAnswer = unwrap(await call(BOARD_QUERY, { id: boardId }, `for board ${boardId}`));
     if ("kind" in boardAnswer) return boardAnswer;
     const board = boardAnswer.data.node as { id?: unknown; title?: unknown; viewerCanUpdate?: unknown } | null | undefined;
-    if (board === null || board === undefined) return { kind: "OWED", why: `the token cannot see board ${boardId}` };
+    if (board === null || board === undefined) return { kind: "OWED", why: `the token cannot see board ${boardId} (or no such board exists: check board.id in the config before replacing the token)` };
     if (typeof board.title !== "string" || board.viewerCanUpdate === undefined) {
       return { kind: "UNMEASURED", why: `${boardId} is not a project board GitHub would describe (no title or viewerCanUpdate came back)` };
     }
