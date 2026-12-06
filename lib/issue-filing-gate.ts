@@ -2682,106 +2682,6 @@ export async function verifyJasonAsk(
   return { verified: true, url: cited.url };
 }
 
-/** One `jason-ask` the ledger admitted that the audit could not stand behind. */
-export interface JasonAskAuditFinding {
-  url: string;
-  problem: string;
-}
-
-/**
- * The audit Jason's ruling asked for (#3881). **No production code calls it yet**
- * (a readout row is the Follow-up in PR #3882); tests are its only caller. Every `jason-ask` the ledger
- * admitted is read again, so a forged or since-edited record turns a row red.
- *
- * A row counts when it carries `jasonAskBy` and reached the tracker or was
- * reserved (`emitted` or `intent`). Each distinct URL is read once. It is
- * a finding when the comment cannot be read, is not by `owner`, does not open
- * with `Jason, <date>: "<words>"`, or — when `promptLog` is given — its quoted
- * words appear nowhere in Jason's own prompt log. A URL admitting more than one
- * filing is a finding too: one ask admits one filing.
- */
-export async function auditJasonAsks(
-  rows: readonly FilingLedgerRow[],
-  owner: string,
-  read: (ref: { owner: string; repo: string; commentId: number }) => Promise<JasonAskComment>,
-  promptLog: string | null = null,
-): Promise<JasonAskAuditFinding[]> {
-  // One filing is counted once. It writes an intent row (`<key>#intent`) and
-  // later an outcome row (`<key>`) carrying the same `jasonAskBy`: count the
-  // intent row, unless it was released or settled, and count an emitted row
-  // only when no intent row stands for it.
-  // A filing is counted once, by its base key (the outcome row's key; the
-  // intent row's key minus the intent suffix). It counts when its outcome row
-  // was emitted, or when its intent row still stands (neither released nor
-  // settled without an emission). A settled intent beside an emitted outcome
-  // is the normal Bash path: the outcome row counts it.
-  const keys = new Set(rows.map(r => r.key));
-  const filings = new Map<string, { by: string; counted: boolean }>();
-  let unkeyed = 0;
-  for (const r of rows) {
-    if (typeof r.jasonAskBy !== "string") continue;
-    const isIntent = r.intent === true;
-    // A row with no session key (CLAUDE_CODE_SESSION_ID unset) is its own filing:
-    // it is audited under a private base, never skipped and never merged.
-    const base =
-      typeof r.key !== "string"
-        ? `\u0000unkeyed#${unkeyed++}`
-        : isIntent && r.key.endsWith(INTENT_KEY_SUFFIX)
-          ? r.key.slice(0, -INTENT_KEY_SUFFIX.length)
-          : r.key;
-    let counted = false;
-    if (isIntent) {
-      counted = typeof r.key !== "string" || (!keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`) && !keys.has(`${r.key}${SETTLE_KEY_SUFFIX}`));
-    } else if (r.emitted === true) {
-      counted = true;
-    }
-    const prev = filings.get(base);
-    filings.set(base, { by: r.jasonAskBy, counted: counted || (prev?.counted ?? false) });
-  }
-  // The ask's identity is the comment, not its spelling: owner and repo
-  // case-folded, the comment id as a number, `issues` and `pull` alike.
-  const counts = new Map<string, number>();
-  const spelled = new Map<string, string>();
-  for (const f of filings.values()) {
-    if (!f.counted) continue;
-    const c = jasonAskCitation(`Jason, 2000-01-01: "x"\n${f.by}`);
-    const id = c === null ? f.by : `${c.owner.toLowerCase()}/${c.repo.toLowerCase()}#${c.commentId}`;
-    if (!spelled.has(id)) spelled.set(id, f.by);
-    counts.set(id, (counts.get(id) ?? 0) + 1);
-  }
-  const out: JasonAskAuditFinding[] = [];
-  for (const [id, n] of counts) {
-    const url = spelled.get(id) ?? id;
-    const cited = jasonAskCitation(`Jason, 2000-01-01: "x"\n${url}`);
-    if (cited === null) {
-      out.push({ url, problem: "the ledger's citation is not a comment URL" });
-      continue;
-    }
-    if (n > 1) out.push({ url, problem: `one ask admitted ${n} filings` });
-    let comment: JasonAskComment;
-    try {
-      comment = await read(cited);
-    } catch (e) {
-      out.push({ url, problem: `the comment could not be read (${e instanceof Error ? e.message : String(e)})` });
-      continue;
-    }
-    if (String(comment.login ?? "").toLowerCase() !== owner.toLowerCase()) {
-      out.push({ url, problem: `the comment is by ${comment.login || "an unnamed account"}, not ${owner}` });
-      continue;
-    }
-    const first = String(comment.body ?? "").trimStart().split("\n", 1)[0];
-    const quoted = /^Jason, \d{4}-\d{2}-\d{2}: "([^"\n]+)"/.exec(first);
-    if (quoted === null) {
-      out.push({ url, problem: "the comment no longer opens with a `Jason, <date>: \"<words>\"` line" });
-      continue;
-    }
-    if (promptLog !== null && !promptLog.includes(quoted[1])) {
-      out.push({ url, problem: "the quoted words appear nowhere in Jason's prompt log" });
-    }
-  }
-  return out;
-}
-
 /** The live reader of a cited comment: one REST read, under the tracker's ceiling. */
 export async function openJasonAskComment(
   ref: { owner: string; repo: string; commentId: number },
@@ -5172,10 +5072,9 @@ export async function filingGate(
         options.readJasonAskComment ?? (ref => openJasonAskComment(ref, options.connectGitHub)),
       );
       // One ask admitting one filing is NOT enforced here: it is split out of
-      // #3881 (Decisions ruling, #3881 issuecomment-7457879004). `auditJasonAsks`
-      // can flag a reused ask after the fact, but nothing runs it yet: wiring it as a
-      // readout row against Jason's prompt log is a Follow-up (PR #3882), so until
-      // then a reused ask is flagged by nothing.
+      // #3881 (Decisions ruling, #3881 issuecomment-7457879004), and the audit
+      // that re-reads admitted asks is split out too (ruling 7460151625): until
+      // those land, a reused ask is flagged by nothing.
       if (checked.verified) {
         jasonAskBy = checked.url;
       } else {
