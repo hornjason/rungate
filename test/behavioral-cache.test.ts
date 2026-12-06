@@ -259,8 +259,11 @@ describe("behavioral-cache: lookup table structure", () => {
     // the ceiling stays what is left. Decided by default; reply on #3869 to
     // reverse (drop the tag instead, as #2898 did).
     // 36 → 43 with ADR-048 (#3913): SC-2850..SC-2854, CRC-N8 and CRC-B18 are
-    // the repeat-fixed-at-source claims, each proved by the row the ADR's
-    // Decomposition names, and the ceiling stays what is left. Decided by
+    // the repeat-fixed-at-source claims; all but SC-2853 and SC-2854 are proved by
+    // the row the ADR's
+    // Decomposition names (those two merged first as #3911 and #3912, no row,
+    // and stay unticked until a test names them), and the ceiling stays what
+    // is left. Decided by
     // default; reply on #3913 to reverse (drop the tag instead, as #2898 did).
     expect(untestable).toBeLessThanOrEqual(43);
   });
