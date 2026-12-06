@@ -487,7 +487,8 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
  * caller exits non-zero on any, so a CI step that passes a flag sees the refusal.
  */
 export async function applyRepoSettingFlags(root: string, args: string[], write: GhWrite = LIVE_GH_WRITE, audit = false): Promise<{ lines: string[]; unmeasured: number }> {
-  const flags = parseRepoSettingFlags(args);
+  // Decided by default (#3900): a bare --setup in an audit (no --fix) is a read, so it writes nothing; --setup with --fix, or a named flag, is the ask.
+  const flags = parseRepoSettingFlags(audit ? args.filter(a => a !== "--setup") : args);
   if (!anyRepoSetting(flags)) return { lines: [], unmeasured: 0 };
   const outcomes = applyRepoSettings(await readSetup(root), flags, write);
   // An audit's rehearsal covers files, not a repository setting: say so, so "changed" is not read as rehearsed.
