@@ -2838,9 +2838,13 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
       milestone: FOCUS,
       labels,
     });
+    // Depth is the throughput cap raised to `board.readyFloor` (#3915 sets it
+    // to 5 in this repository's config). Four cards already in Ready leave one
+    // free slot at any floor up to 5, so exactly one card still moves.
+    const held = [201, 202, 203, 204].map((n) => ({ ...card(n), status: "Ready" }));
     return plan({
       delivered: 0,
-      items: [card(101), card(102), card(103, labelled ? [EXPEDITE!] : [])],
+      items: [card(101), card(102), card(103, labelled ? [EXPEDITE!] : []), ...held],
       openIssues: [101, 102, 103],
     });
   }
