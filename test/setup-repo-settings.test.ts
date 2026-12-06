@@ -1,9 +1,10 @@
 /**
- * Part of #3900 (ADR-047): `rungate scaffold` takes `--merge-settings` and
+ * Covers SC-2844 (SPEC-TO-BOARD-PIPELINE-SPEC.md), ADR-047; #3900 and #3933:
+ * `rungate scaffold` takes `--protect`, `--merge-settings` and
  * `--require-closing-ref`, each on under `--setup`. Each writes to GitHub only
  * when asked, a second run changes nothing, and a setting it cannot read or
- * write is UNMEASURED with its reason. `--protect` is the successor issue's.
- * Every case here hands the writer a fake `gh` and counts the calls it makes:
+ * write is UNMEASURED with its reason.
+ * Every case here hands the writer a fake that counts the calls it makes:
  * a write that is not recorded did not happen, and a plain scaffold records none.
  */
 import { describe, expect, test } from "bun:test";
@@ -72,7 +73,7 @@ const settled = (over: { human?: HumanStepReadings; repoSettings?: ReturnType<ty
   repoSettings: over.repoSettings ?? read(ON),
 });
 
-describe("the two flags, each on under --setup", () => {
+describe("SC-2844: the three flags, each on under --setup", () => {
   test("each flag turns on its own setting and no other", () => {
     expect(parseRepoSettingFlags(["."])).toEqual(NONE);
     expect(parseRepoSettingFlags([".", "--protect"])).toEqual({ ...NONE, protect: true });
@@ -85,7 +86,7 @@ describe("the two flags, each on under --setup", () => {
   });
 });
 
-describe("a plain scaffold changes no repository setting", () => {
+describe("SC-2844: a plain scaffold changes no repository setting", () => {
   test("with no flag set, nothing is written even when every setting is wrong", async () => {
     const { writer, calls } = recorder();
     const wrong = settled({
@@ -101,7 +102,7 @@ const PROTECT = { ...NONE, protect: true };
 const prot = (value: Record<string, unknown>) =>
   human({ protection: read({ branch: "main", contexts: [], statusChecks: "required-checks", conversationResolution: true, ...value }) as never });
 
-describe("--protect: the default branch requires the process checks and conversation resolution", () => {
+describe("SC-2844: --protect: the default branch requires the process checks and conversation resolution", () => {
   test("an unprotected branch gets a new rule: the missing checks, conversation resolution, nothing else", async () => {
     const { writer, calls } = recorder();
     const out = await applyRepoSettings(settled({ human: prot({ statusChecks: "unprotected", conversationResolution: false }) }), PROTECT, writer);
@@ -229,7 +230,7 @@ describe("--protect: the default branch requires the process checks and conversa
   });
 });
 
-describe("--merge-settings", () => {
+describe("SC-2844: --merge-settings", () => {
   test("only the settings that are off are turned on", async () => {
     const { writer, calls } = recorder();
     const out = await applyRepoSettings(
@@ -284,7 +285,7 @@ describe("--merge-settings", () => {
   });
 });
 
-describe("--require-closing-ref", () => {
+describe("SC-2844: --require-closing-ref", () => {
   test("a variable that is not exactly true is set to true", async () => {
     for (const value of [null, "false", "TRUE", "1"]) {
       const { writer, calls } = recorder();

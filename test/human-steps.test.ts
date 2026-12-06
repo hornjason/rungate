@@ -86,11 +86,12 @@ describe("SC-2749: every human step still owed is one command", () => {
     expect(lines[0]).not.toContain("-X POST");
   });
 
-  test("a protected branch requiring no checks is never sent a call that would replace its rule", () => {
+  test("a protected branch requiring no checks is sent to --protect (a read-then-rewrite), never a raw call that would replace its rule", () => {
     const lines = humanSteps({ ...allSet, protection: read({ branch: "main", contexts: [], statusChecks: "no-required-checks" }) });
     expect(lines).toHaveLength(2);
     expect(lines[1]).toStartWith(tokenRow);
-    expect(lines[0]).toStartWith("OWED: require closing-references on main");
+    expect(lines[0]).toStartWith("OWED: bunx rungate scaffold . --protect");
+    expect(lines[0]).toContain("requiring closing-references");
     expect(lines[0], "PUT replaces the existing protection; POST 404s without required checks").not.toMatch(/-X (PUT|POST)/);
   });
 
