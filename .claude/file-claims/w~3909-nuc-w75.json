@@ -5,9 +5,7 @@
       "paths": [
         "lib/issue-filing-gate.ts",
         "test/issue-filing-gate.test.ts",
-        "scripts/jason-ask-audit.ts",
-        "test/jason-ask-audit.test.ts",
-        "lib/cli-commands.ts"
+        "specs/sc-reservations.json"
       ],
       "issue": 3909
     }
