@@ -40,7 +40,11 @@ remote.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review `git diff origin/HEAD...` (committed
    work only), given only that diff and the issue, not your notes or
-   reasoning. Fix what it finds that is real, commit, and
+   reasoning. Paste the output of `git diff origin/HEAD...` and the issue body
+   into the reviewer's prompt, and never ask it to run git in your checkout: an
+   isolated reviewer is refused there and reviews blind. A reviewer that must
+   run tests does so in its own isolated worktree, at your head (`git fetch`
+   the branch there), never by changing into yours. Fix what it finds that is real, commit, and
    run the same tests again{{CENSUS_AGAIN}}, so the body shows the last run's output.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
