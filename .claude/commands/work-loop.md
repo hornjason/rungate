@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 574d2bd1b33c91be
+generated-sha: fce64d13923a6403
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -39,9 +39,13 @@ remote.
    Keep that command and its verbatim output for the pull request body: "the
    tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
-   that did not write the change review `git diff origin/HEAD...` (committed
-   work only), given only that diff and the issue, not your notes or
-   reasoning. Fix what it finds that is real, commit, and
+   that did not write the change review the diff `git diff origin/HEAD...`
+   prints (committed work only), given only that diff and the issue, not your
+   notes or reasoning. Paste the output of `git diff origin/HEAD...` and the issue body
+   into the reviewer's prompt, and never ask it to run git in your checkout: an
+   isolated reviewer is refused there and reviews blind. A reviewer that must
+   run tests does so in its own isolated worktree, at your head (push the branch, then
+   `git fetch` it there), never by changing into yours. Fix what it finds that is real, commit, and
    run the same tests again (run `bun scripts/census-routing.ts` again now and run the census tests it names too: they follow the diff, and the change adds rows the test-first run did not see), so the body shows the last run's output.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then

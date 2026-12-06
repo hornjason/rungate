@@ -553,6 +553,9 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
     expect(reviewStep).toContain("`git diff origin/main...`");
     expect(reviewStep).toContain("only the diff and the issue");
     expect(reviewStep).toContain("findings in the PR body");
+    expect(reviewStep, "the diff and the issue are pasted into the reviewer's prompt").toContain("Paste that");
+    expect(reviewStep).toContain("reviewer's prompt");
+    expect(reviewStep).toContain("never ask it to run git in your checkout");
     const review = reviewStep.indexOf("fresh-context subagent");
     const open = reviewStep.indexOf("open the PR");
     expect(open, "step 5 no longer says to open the PR").toBeGreaterThan(-1);

@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/3921-nuc-w76",
+      "paths": [
+        ".claude/commands/work-loop.md"
+      ],
+      "issue": 3921
+    }
+  ]
+}
