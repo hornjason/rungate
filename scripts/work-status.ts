@@ -251,8 +251,8 @@ const askedMilestone = (() => {
 const token = resolveGitHubToken();
 if (!token) {
   const why =
-    "UNMEASURED: no GitHub credential. Set GH_TOKEN or GITHUB_TOKEN — " +
-    'export GITHUB_TOKEN="$(gh auth token)"';
+    "UNMEASURED: no GitHub credential. GITHUB_TOKEN and GH_TOKEN are not set and `gh` holds no login — " +
+    "run `gh auth login`, or set GH_TOKEN";
   console.error(why);
   ended(2, why);
   process.exit(2);

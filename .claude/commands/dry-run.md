@@ -4,7 +4,7 @@ description: Show a proposal as a dry run — the real planning tools without --
 doc-type: reference
 status: active
 updated: 2026-11-12
-generated-sha: d87529654ac95565
+generated-sha: 74ed3d35a9879a1d
 ---
 
 Show **$ARGUMENTS** as a dry run (step 2 of the four-step process,
@@ -54,14 +54,14 @@ none, say so and stop.
      `git -C "<checkout>" rev-parse --short HEAD`, so every run names the tree it read.
 1. Read the document. Find its decomposition table
    (`| Criterion | Outcome | Files | Milestone | Blocked by |`).
-2. Run the real dry runs from the primary checkout, read-only, with
-   `env -u GH_TOKEN` wrapping each call that reaches GitHub. Each tool reads
-   `GITHUB_TOKEN` and reports UNMEASURED without it, so pass it as shown. The spec and
+2. Run the real dry runs from the primary checkout, read-only. Each tool reads
+   `GITHUB_TOKEN`, then `GH_TOKEN`, then the login `gh` holds, and reports UNMEASURED
+   naming the missing login without one: run `gh auth login`. The spec and
    milestone prefix are `board.engineSpec` and `board.milestonePrefix` in the rungate config.
-   - issues and order links: `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts plan-issues --decompose <doc> --repo <owner/name>`
-   - milestones, if the document adds or moves a phase: `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts plan-spec <spec> --repo <owner/name> --prefix <prefix>`
-   - phase-order links: `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts plan-deps --repo <owner/name> --milestone-prefix <prefix>`
-   - what Ready holds now: `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun scripts/work-status.ts` (START HERE section only)
+   - issues and order links: `bun bin/rungate.ts plan-issues --decompose <doc> --repo <owner/name>`
+   - milestones, if the document adds or moves a phase: `bun bin/rungate.ts plan-spec <spec> --repo <owner/name> --prefix <prefix>`
+   - phase-order links: `bun bin/rungate.ts plan-deps --repo <owner/name> --milestone-prefix <prefix>`
+   - what Ready holds now: `bun scripts/work-status.ts` (START HERE section only)
 
    If the table is not yet in parser shape, copy it into a `mktemp -d`
    scratch file, run against that, label the ids `PLACEHOLDER`, and delete
