@@ -70,6 +70,7 @@ const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   acknowledgements: read({}),
   logins: goodLogins,
   publishing: read({ publishers: [], secrets: read([]), workflowText: "", slug: "o/n" }),
+  repoSettings: read({ autoMerge: true, deleteBranchOnMerge: true, updateBranch: true }),
   trust: read({ file: "/home/p/.claude.json", acceptedAt: "/nowhere", configDir: null }),
   ...over,
 });
@@ -141,7 +142,7 @@ describe("SC-2842: the closing line counts only what was read", () => {
   test("with today's table the line does not say nothing owed: the steps with no reading yet are UNMEASURED, not MET", () => {
     const rows = evaluateSteps(ctx({ acknowledgements: read({ renovate: { by: "p", at: "2026-12-06T00:00:00.000Z" } }) }));
     const pendingKeys = rows.filter(r => r.state.kind === "UNMEASURED").map(r => r.step.key);
-    expect(pendingKeys).toEqual(expect.arrayContaining(["merge-settings", "bot", "labels", "ai-review", "ai-review-credential"]));
+    expect(pendingKeys).toEqual(expect.arrayContaining(["bot", "labels", "ai-review", "ai-review-credential"]));
     expect(pendingKeys).not.toContain("trust");
     expect(setupReport(rows).at(-1)).not.toContain(NOTHING_OWED);
   });
@@ -196,6 +197,12 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
     for (const key of ["protect", "require-closing-ref", "board-token"]) {
       expect(stateOf(key, ctx({ human }))).toMatchObject({ kind: "UNMEASURED", why: expect.stringContaining("no GitHub repository") });
     }
+  });
+
+  test("#3900: step 2 is MET with all three merge settings on, OWED with one off, UNMEASURED when unread", () => {
+    expect(stateOf("merge-settings", ctx()).kind).toBe("MET");
+    expect(stateOf("merge-settings", ctx({ repoSettings: read({ autoMerge: false, deleteBranchOnMerge: true, updateBranch: true }) })).kind).toBe("OWED");
+    expect(stateOf("merge-settings", ctx({ repoSettings: unmeasured("gh exited 1") }))).toEqual({ kind: "UNMEASURED", why: "gh exited 1" });
   });
 
   test("an unrequired process check is OWED on step 1; none missing is still UNMEASURED (conversation resolution is not read)", () => {

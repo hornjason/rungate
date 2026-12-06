@@ -13,7 +13,7 @@ import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
 import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/human-steps";
-import { acknowledgeCommand, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
+import { acknowledgeCommand, applyRepoSettingFlags, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
 import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
@@ -43,7 +43,7 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--acknowledge renovate]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--merge-settings] [--require-closing-ref] [--acknowledge renovate]");
   process.exit(1);
 }
 
@@ -175,13 +175,16 @@ if (isStepIncluded("createCiWorkflows", profile)) {
   if (modelPinNote) console.log(`\n${modelPinNote}`);
 }
 
+// ADR-047, #3900: the flags write to GitHub with or without --fix (an audit says so); UNMEASURED exits 1. The table below only reads.
+const repoSettingFlags = await applyRepoSettingFlags(projectPath, args, undefined, !fix);
+for (const line of repoSettingFlags.lines) console.log(line);
 // #2051, SC-2749: what the scaffold cannot do. Read, never written, and
 // printed after the report so it is the last thing a reader sees. Each line is
 // one command, or UNMEASURED with why — never "done". It ends with the project
 // board's row: board.id, and whether the project token can write it (#2485).
 if (setup) {
   // ADR-047, SC-2842: the one table of setup steps replaces the three-step list
-  // below, which it subsumes, and ends on one closing line. Reads only.
+  // below, which it subsumes, and ends on one closing line. The table reads only.
   console.log("\nSetup:");
   for (const line of setupReport(evaluateSteps(await readSetup(projectPath)))) console.log(`  ${line}`);
 } else {
@@ -193,4 +196,4 @@ if (isStepIncluded("createCiWorkflows", profile)) console.log(`  ${renovateAppSt
 for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
 }
 
-if (refusals > 0) process.exit(1);
+if (refusals > 0 || repoSettingFlags.unmeasured > 0) process.exit(1);

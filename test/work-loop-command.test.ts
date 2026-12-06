@@ -245,6 +245,22 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
     expect(review).toContain("run the same tests again");
   });
 
+  // #3921: a reviewer spawned with worktree isolation cannot run git in the
+  // worker's checkout (the isolation guard refuses the cd), so it traced the
+  // code by hand. The worker pastes the diff into the prompt instead.
+  test("the worker pastes the diff and the issue into the reviewer's prompt and never sends it into the worker's checkout (#3921)", () => {
+    const review = step("5. **Fresh-context review:**", 6);
+    expect(review).toContain("Paste the output of `git diff origin/HEAD...`");
+    expect(review).toContain("into the reviewer's prompt");
+    expect(review).toContain("never ask it to run git in your checkout");
+    expect(review).toContain("its own isolated worktree");
+    expect(review).toContain("never by changing into yours");
+    expect(review).toContain("and the issue body");
+    expect(review).toContain("push the branch, then `git fetch` it there");
+    // the opening no longer tells the reviewer to run the command itself
+    expect(review).not.toContain("review `git diff origin/HEAD...`");
+  });
+
   test("the pull request body carries both: the command with its verbatim output, and the review's findings", () => {
     const pr = step("6. **Pull request:**", 7);
     expect(pr).toContain("`Fixes #<N>`");
