@@ -4374,6 +4374,8 @@ export const AI_REVIEW_EVENT_ACTION_VAR = "AI_REVIEW_EVENT_ACTION";
 /** The ledger entry's own fields: the digest the round reviewed, and how many later pushes repeated it. */
 export const AI_REVIEW_LEDGER_DIGEST_FIELD = "digest";
 export const AI_REVIEW_LEDGER_UNCHANGED_FIELD = "unchanged";
+/** #3887: the base commit the round's merge ref was built on (null when unknown). */
+export const AI_REVIEW_LEDGER_BASE_FIELD = "base";
 /** The check's title on a push that is not reviewed again; `N` is the round it repeats. */
 export const aiReviewUnchangedTitle = (round: string): string => `diff unchanged since round ${round}: not reviewed again`;
 
@@ -4487,6 +4489,42 @@ case "@{prior}" in success|failure) ;; *) finish "round @{last_round} has no rea
 # says nothing about the diff, and the diff is reviewed.
 if [ "@{prior}" = failure ] && [ "@{blocking}" != yes ]; then finish "round @{last_round} failed without a blocking verdict, so this round runs in full."; fi
 
+# #3887: a blocked round is not repeated when the base branch has changed a file
+# one of its blocking findings names. A fix that landed on the base (a split
+# successor merged, or a change in a file the reviewer cannot read) leaves the
+# pull request's own diff where it was, so the digest cannot see it; the files
+# the base changed since that round can. The round's base is the commit its
+# ledger entry recorded; the files come from the compare API, which needs no
+# checkout of the old base. Anything that cannot be read leaves the repeat as
+# it was: this only ever allows a fresh round, it never blocks one.
+if [ "@{blocking}" = yes ]; then
+  moved_reading=$(printf '%s' "@{fenced}" | jq -r --argjson at "@{last_round}" --argjson sev '@SEVERITIES@' '
+      (if type == "array" then . else .rounds end)
+      | ([ .[] | select(type == "object" and (.round | type) == "number" and (.round | floor) == $at) ] | last // {}) as $r
+      | (($r.@BASEFIELD@ // "") | if type == "string" then . else "" end),
+        ([ ($r.@FINDINGSKEY@ // []) | if type == "array" then .[] else empty end
+           | select(type == "object" and ((.severity // "") as $s | ($sev | index($s)) != null))
+           | .file | strings ] | unique | .[])' 2>/dev/null) || moved_reading=""
+  last_base=$(printf '%s\n' "@{moved_reading}" | sed -n 1p) || last_base=""
+  blocked_files=$(printf '%s\n' "@{moved_reading}" | sed '1d') || blocked_files=""
+  case "@{last_base}" in
+    ""|*[!0-9a-f]*) ;;
+    *)
+      if [ -n "@{blocked_files}" ] && [ "@{last_base}" != "@{base}" ]; then
+        if changed=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/compare/@{last_base}...@{base}?per_page=100" | jq -r 'if (.files | type) == "array" and (.files | length) < 100 then .files[].filename else error("unmeasured") end' 2>/dev/null); then
+          hit=""
+          while IFS= read -r f; do
+            if [ -n "@{f}" ] && printf '%s\n' "@{changed}" | grep -Fxq -- "@{f}"; then hit="@{f}"; break; fi
+          done <<< "@{blocked_files}"
+          if [ -n "@{hit}" ]; then finish "round @{last_round} blocked on @{hit}, which the base branch has changed since that round, so this round runs in full (#3887)."; fi
+        else
+          echo "::notice title=AI review diff digest::the files the base changed since round @{last_round} could not be read, so its blocking verdict is repeated as before."
+        fi
+      fi
+      ;;
+  esac
+fi
+
 # Recorded BEFORE it is decided, on the round it repeats, as the id of THIS run:
 # the round counter subtracts these runs, and a list of ids is not counted twice
 # when this job is re-run. A record that did not land means the run is NOT
@@ -4526,6 +4564,9 @@ finish ""
     .replaceAll("@BLOCK@", AI_REVIEW_BLOCK_VERDICT)
     .replaceAll("@UNCHANGEDFIELD@", AI_REVIEW_LEDGER_UNCHANGED_FIELD)
     .replaceAll("@DIGESTFIELD@", AI_REVIEW_LEDGER_DIGEST_FIELD)
+    .replaceAll("@BASEFIELD@", AI_REVIEW_LEDGER_BASE_FIELD)
+    .replaceAll("@FINDINGSKEY@", AI_REVIEW_FINDINGS_KEY)
+    .replaceAll("@SEVERITIES@", JSON.stringify(AI_REVIEW_BLOCKING_SEVERITIES))
     .replaceAll("@EVENTACTION@", AI_REVIEW_EVENT_ACTION_VAR)
     .replaceAll("@EVENT@", AI_REVIEW_EVENT_VAR)
     .replaceAll("@PR@", AI_REVIEW_LEDGER_PR_VAR)
@@ -13885,12 +13926,13 @@ if ! entry=\$(printf '%s\\n' "\${findings}" | jq -nc \\
   --arg identity '${AI_REVIEW_LEDGER_IDENTITY_V1}' \\
   --arg version "\${${AI_REVIEW_LEDGER_VERSION_VAR}:-}" \\
   --arg digest "\${${AI_REVIEW_DIFF_DIGEST_VAR}:-}" \\
+  --arg base "\${${AI_REVIEW_BUILT_ON_VAR}:-}" \\
   --argjson round "\${round}" \\
   --argjson turns "\${turns}" \\
   --argjson verdict "\${verdict}" \\
   --argjson review_scope "\${review_scope}" \\
   --argjson scope_reads "\${scope_reads}" \\
-  'input as \$findings | {at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, ${AI_REVIEW_LEDGER_VERSION_FIELD}:(if \$version == "" then null else \$version end), round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_CARRY_SCOPE_KEY}:\$review_scope, ${AI_REVIEW_LEDGER_SCOPE_READS_FIELD}:\$scope_reads, ${AI_REVIEW_LEDGER_DIGEST_FIELD}:(if \$digest == "" then null else \$digest end), ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
+  'input as \$findings | {at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, ${AI_REVIEW_LEDGER_VERSION_FIELD}:(if \$version == "" then null else \$version end), round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_CARRY_SCOPE_KEY}:\$review_scope, ${AI_REVIEW_LEDGER_SCOPE_READS_FIELD}:\$scope_reads, ${AI_REVIEW_LEDGER_DIGEST_FIELD}:(if \$digest == "" then null else \$digest end), ${AI_REVIEW_LEDGER_BASE_FIELD}:(if \$base == "" then null else \$base end), ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
   ledger_note "this round's entry could not be assembled, so nothing was recorded."
   exit 0
 fi
@@ -15088,6 +15130,10 @@ export function buildReviewRunStep(
     // #3585. The digest of the diff this round reviewed, recorded on its
     // entry; and whether this push is one that was not reviewed at all.
     `    ${AI_REVIEW_DIFF_DIGEST_VAR}: ${unchangedOut(AI_REVIEW_UNCHANGED_DIGEST_OUTPUT)}`,
+    // #3887. The base commit this round's merge ref was built on, recorded on
+    // its entry, so a later unchanged-diff push can ask whether the base
+    // changed a file a blocking finding names.
+    `    ${AI_REVIEW_BUILT_ON_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`,
     ...unchangedFlag,
     `  run: |`,
     ...runBody(buildPersistScript()),

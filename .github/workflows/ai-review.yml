@@ -1,4 +1,4 @@
-# generated-sha: 3bbff48d1f3e652e
+# generated-sha: 5e413ee45f3f8c4e
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -557,6 +557,34 @@ jobs:
           if ! prior=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/actions/runs/${last_run}" | jq -r '.conclusion // ""'); then finish "round ${last_round}'s conclusion could not be read, so this round runs in full."; fi
           case "${prior}" in success|failure) ;; *) finish "round ${last_round} has no readable conclusion (${prior:-none}), so this round runs in full." ;; esac
           if [ "${prior}" = failure ] && [ "${blocking}" != yes ]; then finish "round ${last_round} failed without a blocking verdict, so this round runs in full."; fi
+
+          if [ "${blocking}" = yes ]; then
+            moved_reading=$(printf '%s' "${fenced}" | jq -r --argjson at "${last_round}" --argjson sev '["critical","high"]' '
+                (if type == "array" then . else .rounds end)
+                | ([ .[] | select(type == "object" and (.round | type) == "number" and (.round | floor) == $at) ] | last // {}) as $r
+                | (($r.base // "") | if type == "string" then . else "" end),
+                  ([ ($r.findings // []) | if type == "array" then .[] else empty end
+                     | select(type == "object" and ((.severity // "") as $s | ($sev | index($s)) != null))
+                     | .file | strings ] | unique | .[])' 2>/dev/null) || moved_reading=""
+            last_base=$(printf '%s\n' "${moved_reading}" | sed -n 1p) || last_base=""
+            blocked_files=$(printf '%s\n' "${moved_reading}" | sed '1d') || blocked_files=""
+            case "${last_base}" in
+              ""|*[!0-9a-f]*) ;;
+              *)
+                if [ -n "${blocked_files}" ] && [ "${last_base}" != "${base}" ]; then
+                  if changed=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/compare/${last_base}...${base}?per_page=100" | jq -r 'if (.files | type) == "array" and (.files | length) < 100 then .files[].filename else error("unmeasured") end' 2>/dev/null); then
+                    hit=""
+                    while IFS= read -r f; do
+                      if [ -n "${f}" ] && printf '%s\n' "${changed}" | grep -Fxq -- "${f}"; then hit="${f}"; break; fi
+                    done <<< "${blocked_files}"
+                    if [ -n "${hit}" ]; then finish "round ${last_round} blocked on ${hit}, which the base branch has changed since that round, so this round runs in full (#3887)."; fi
+                  else
+                    echo "::notice title=AI review diff digest::the files the base changed since round ${last_round} could not be read, so its blocking verdict is repeated as before."
+                  fi
+                fi
+                ;;
+            esac
+          fi
 
           cid=$(printf '%s' "${selected}" | jq -r '.id // empty') || cid=""
           case "${cid}${GITHUB_RUN_ID:-}" in *[!0-9]*|"") finish "the ledger comment or this run could not be identified, so this round runs in full." ;; esac
@@ -4455,6 +4483,7 @@ jobs:
           AI_REVIEW_LEDGER_API: ${{ github.api_url }}
           AI_REVIEW_LEDGER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AI_REVIEW_DIFF_DIGEST: ${{ steps.ai-review-unchanged.outputs.digest }}
+          AI_REVIEW_BUILT_ON: ${{ steps.ai-review-restore-untrusted.outputs.built_on }}
           AI_REVIEW_UNCHANGED: ${{ steps.ai-review-unchanged.outputs.unchanged }}
           AI_REVIEW_UNCHANGED_OF: ${{ steps.ai-review-unchanged.outputs.of_round }}
         run: |
@@ -4695,12 +4724,13 @@ jobs:
             --arg identity 'file+text+summary@v1' \
             --arg version "${AI_REVIEW_LEDGER_VERSION:-}" \
             --arg digest "${AI_REVIEW_DIFF_DIGEST:-}" \
+            --arg base "${AI_REVIEW_BUILT_ON:-}" \
             --argjson round "${round}" \
             --argjson turns "${turns}" \
             --argjson verdict "${verdict}" \
             --argjson review_scope "${review_scope}" \
             --argjson scope_reads "${scope_reads}" \
-            'input as $findings | {at:$at, sha:$sha, merge:$merge, run:$run, attempt:$attempt, identity:$identity, version:(if $version == "" then null else $version end), round:$round, turns:$turns, verdict:$verdict, review_scope:$review_scope, scope_reads:$scope_reads, digest:(if $digest == "" then null else $digest end), findings:$findings}'); then
+            'input as $findings | {at:$at, sha:$sha, merge:$merge, run:$run, attempt:$attempt, identity:$identity, version:(if $version == "" then null else $version end), round:$round, turns:$turns, verdict:$verdict, review_scope:$review_scope, scope_reads:$scope_reads, digest:(if $digest == "" then null else $digest end), base:(if $base == "" then null else $base end), findings:$findings}'); then
             ledger_note "this round's entry could not be assembled, so nothing was recorded."
             exit 0
           fi
