@@ -118,6 +118,12 @@
       "from": 2839,
       "to": 2841,
       "note": "ADR-042 criteria (#3434); above SC-2838, the highest id reserved 2026-12-03"
+    },
+    {
+      "owner": "w/3869-nuc-w57",
+      "from": 2842,
+      "to": 2849,
+      "note": "ADR-047 consumer-setup criteria (#3869); above SC-2841, the highest id reserved 2026-12-06"
     }
   ]
 }
