@@ -717,9 +717,11 @@ acceptance test, so it is also the honest answer to *when is the engine done*
 - [ ] SC-2843: `rungate scaffold --bot <login>` makes that login a collaborator on the repository with write access and a writer on the project board, defaulting to `rungate-bot` under `--setup`, and reads both back afterwards; a login it cannot read access for is printed `UNMEASURED`, never done (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
-- [ ] SC-2844: `rungate scaffold` takes `--protect`, `--merge-settings` and `--require-closing-ref`, each a flag an agent sets with no person (ADR-047): `--protect` makes the default branch require the process checks and conversation resolution, `--merge-settings` turns on auto-merge, delete-branch-on-merge and update-branch, and `--require-closing-ref` sets `RUNGATE_REQUIRE_CLOSING_REF` to `true`; each is on under `--setup`, writes to GitHub only when asked so a plain scaffold changes no repository setting, a second run changes nothing, and a setting it cannot read or write is printed `UNMEASURED` with its reason (behavioral)
+- [x] SC-2844: `rungate scaffold` takes `--protect`, `--merge-settings` and `--require-closing-ref`, each a flag an agent sets with no person (ADR-047): `--protect` makes the default branch require the process checks and conversation resolution, `--merge-settings` turns on auto-merge, delete-branch-on-merge and update-branch, and `--require-closing-ref` sets `RUNGATE_REQUIRE_CLOSING_REF` to `true`; each is on under `--setup`, writes to GitHub only when asked so a plain scaffold changes no repository setting, a second run changes nothing, and a setting it cannot read or write is printed `UNMEASURED` with its reason (behavioral)
       needs: test
       placement: Phase 7
+      proved-by: test/setup-repo-settings.test.ts "SC-2844: the three flags, each on under --setup"
+      fingerprint: f4d717c8
 - [ ] SC-2845: `rungate scaffold --board new|<id>` and `--hold-labels` make or adopt the project board through `board-init`, write `board.holdLabels` (default `helm-hold, ready-for-human, needs-info`) and `board.engineSpec`, `board.milestonePrefix` and `board.expediteLabel` into the config, and create the labels `work-this-next`, `helm-hold` and `needs-criterion` on the repository, each on under `--setup` and a second run changing nothing (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
