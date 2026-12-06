@@ -434,3 +434,140 @@ export async function boardInit(opts: {
     return no(`GitHub could not be read (${(e as Error).message})`);
   }
 }
+
+// ── Keys and labels (ADR-047, SC-2845, #3902) ──────────────────
+
+/** `board.holdLabels` when none is set: the Ready filler never promotes an issue carrying one. */
+export const DEFAULT_HOLD_LABELS: readonly string[] = ["helm-hold", "ready-for-human", "needs-info"];
+/** `board.queueLabel` when none is set: the label board-intake and helm-file put on queued work. */
+export const DEFAULT_QUEUE_LABEL = "engine";
+/** `board.expediteLabel` when none is set: the label that promotes an issue to the top of Ready. */
+export const DEFAULT_EXPEDITE_LABEL = "work-this-next";
+
+export interface SetupLabel {
+  name: string;
+  color: string;
+  description: string;
+}
+
+/** The three labels setup always creates (SC-2845); the queue and hold labels are added from config. */
+export const FIXED_SETUP_LABELS: readonly SetupLabel[] = [
+  { name: "work-this-next", color: "FBCA04", description: "Promotes the issue to the top of Ready" },
+  { name: "helm-hold", color: "B60205", description: "Held: the Ready filler will not promote it" },
+  { name: "needs-criterion", color: "D93F0B", description: "Names no criterion: closing-references will refuse its pull request" },
+];
+
+const KNOWN_LABELS: Readonly<Record<string, Omit<SetupLabel, "name">>> = {
+  "ready-for-human": { color: "D93F0B", description: "Waits on a person" },
+  "needs-info": { color: "D876E3", description: "Waits on information" },
+};
+
+const isSetKey = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+/**
+ * The `board` keys setup writes, and only the ones that change (SC-2845).
+ * `holdLabels` is replaced only when the person asked for a list (`--hold-labels
+ * a,b`); every other key is written into an UNSET key only, because a value
+ * somebody set is a decision (`.claude/rules/config-access.md`). A key that is
+ * set but of the wrong type is left alone, never replaced.
+ */
+export function boardSetupKeys(
+  current: Record<string, unknown> | undefined,
+  ask: { holdLabels: readonly string[] | null; engineSpec: string | null; milestonePrefix: string | null },
+): Record<string, unknown> {
+  const board = current ?? {};
+  const out: Record<string, unknown> = {};
+  if (ask.holdLabels !== null) {
+    if (JSON.stringify(board.holdLabels) !== JSON.stringify(ask.holdLabels)) out.holdLabels = [...ask.holdLabels];
+  } else if (board.holdLabels === undefined || board.holdLabels === null) {
+    out.holdLabels = [...DEFAULT_HOLD_LABELS];
+  }
+  const fill = (key: string, value: string | null) => {
+    if (value !== null && (board[key] === undefined || board[key] === null || board[key] === "")) out[key] = value;
+  };
+  fill("expediteLabel", DEFAULT_EXPEDITE_LABEL);
+  fill("queueLabel", DEFAULT_QUEUE_LABEL);
+  fill("engineSpec", ask.engineSpec);
+  fill("milestonePrefix", ask.milestonePrefix);
+  return out;
+}
+
+/** The labels to create for a board block: the fixed three, then the queue, expedite and hold labels it names. Compared case-insensitively, as GitHub does. */
+export function setupLabelsFor(board: Record<string, unknown>): SetupLabel[] {
+  const named = [board.queueLabel, board.expediteLabel, ...(Array.isArray(board.holdLabels) ? board.holdLabels : [])].filter(isSetKey).map(n => n.trim());
+  const all: SetupLabel[] = [...FIXED_SETUP_LABELS];
+  for (const name of named) {
+    if (all.some(l => l.name.toLowerCase() === name.toLowerCase())) continue;
+    all.push({ name, ...(KNOWN_LABELS[name] ?? { color: "EDEDED", description: "" }) });
+  }
+  return all;
+}
+
+/** What setup needs of a repository's labels. Injected so a test never reaches the network. */
+export interface LabelApi {
+  hasLabel(repo: string, name: string): Promise<boolean>;
+  createLabel(repo: string, label: SetupLabel): Promise<void>;
+}
+
+/**
+ * Make each label that is missing. A label that exists is never touched, so a
+ * second run creates nothing. Without `write` it only reads and names what it
+ * would create. A refusal throws: the caller says UNMEASURED, never "created".
+ */
+export async function ensureLabels(api: LabelApi, repo: string, wanted: readonly SetupLabel[], write: boolean): Promise<{ created: string[]; present: string[] }> {
+  const created: string[] = [];
+  const present: string[] = [];
+  for (const label of wanted) {
+    if (await api.hasLabel(repo, label.name)) {
+      present.push(label.name);
+      continue;
+    }
+    if (write) await api.createLabel(repo, label);
+    created.push(label.name);
+  }
+  return { created, present };
+}
+
+/** `--board new|<id>` and `--hold-labels [a,b,c]` out of argv; the indices of the values the project path must skip. */
+export type BoardFlags =
+  | { kind: "off" }
+  | { kind: "refused"; why: string }
+  | { kind: "on"; board: "new" | string; holdLabels: string[] | null; valueAts: number[] };
+
+/**
+ * Whether scaffold is asked to make the board. `--setup` turns it on as `new`
+ * (an adopted board when `board.id` is set), except in an audit, where a bare
+ * `--setup` only reads (#3900). `--hold-labels` alone also turns it on. The
+ * value of `--hold-labels` is optional: a following argument that starts with
+ * `--` or is the project path is not one, so write `--hold-labels=a,b` there.
+ */
+export function parseBoardFlags(args: string[], opts: { audit: boolean }): BoardFlags {
+  const valueAts: number[] = [];
+  let board: string | null = null;
+  let holdLabels: string[] | null = null;
+  let asked = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--board" || a.startsWith("--board=")) {
+      asked = true;
+      const v = a === "--board" ? args[i + 1] : a.slice("--board=".length);
+      if (v === undefined || v.trim() === "" || v.startsWith("--")) return { kind: "refused", why: "--board needs `new` or a project id after it" };
+      if (a === "--board") valueAts.push(i + 1);
+      board = v.trim();
+    } else if (a === "--hold-labels" || a.startsWith("--hold-labels=")) {
+      asked = true;
+      const raw = a === "--hold-labels" ? undefined : a.slice("--hold-labels=".length);
+      if (raw !== undefined) {
+        holdLabels = raw.split(",").map(s => s.trim()).filter(s => s !== "");
+        if (holdLabels.length === 0) return { kind: "refused", why: "--hold-labels= needs at least one label" };
+      }
+      // `--hold-labels a,b`: a value only when it holds a comma, so a bare path after the flag stays the project path.
+      else if (args[i + 1] !== undefined && !args[i + 1].startsWith("--") && args[i + 1].includes(",")) {
+        holdLabels = args[i + 1].split(",").map(s => s.trim()).filter(s => s !== "");
+        valueAts.push(i + 1);
+      }
+    }
+  }
+  if (!asked) return opts.audit || !args.includes("--setup") ? { kind: "off" } : { kind: "on", board: "new", holdLabels: null, valueAts };
+  return { kind: "on", board: board ?? "new", holdLabels, valueAts };
+}

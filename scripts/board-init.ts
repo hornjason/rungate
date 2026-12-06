@@ -14,6 +14,13 @@
  * nothing unless an issue opened, or left the board, since the first: then it
  * adds that issue. `lib/board-init.ts` decides; this reads, writes and reports.
  *
+ * `--keys-and-labels` (what `rungate scaffold --board` runs, ADR-047, SC-2845)
+ * also writes the board keys `holdLabels` (`--hold-labels a,b` sets the list;
+ * the default is `helm-hold, ready-for-human, needs-info`), `expediteLabel`,
+ * `queueLabel`, `engineSpec` and `milestonePrefix` into an UNSET key, and creates
+ * the labels `work-this-next`, `helm-hold`, `needs-criterion`, the queue label and
+ * the hold labels on the repository. `--board <id>` adopts that project.
+ *
  * The repository is `--repo`, then `GITHUB_REPOSITORY`, then the origin
  * remote (`rungate board`'s resolver). The board is owned by the repository's
  * owner unless `--owner` says otherwise (Jason, 2026-11-19, ADR-023). The token
@@ -22,10 +29,14 @@
  */
 import { resolve } from "path";
 
-import { boardInit, describeLeftOff, type BoardApi, type ProjectReading } from "../lib/board-init";
+import {
+  boardInit, boardSetupKeys, describeLeftOff, ensureLabels, parseBoardFlags, setupLabelsFor,
+  type BoardApi, type LabelApi, type ProjectReading,
+} from "../lib/board-init";
 import { readBoardProjectId } from "../lib/config-readers";
 import { resolveConfig, writeBoardConfig } from "../lib/config-loader";
-import { createGitHubClient, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
+import { createGitHubClient, createLabel, hasLabel, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
+import { expectedBoardKeys } from "../lib/scaffold/board-keys";
 import { nextCursor } from "../lib/graphql-cursor";
 import { resolveRepo } from "./status-view";
 
@@ -45,6 +56,14 @@ function whole<T>(conn: { totalCount?: unknown; nodes?: unknown } | undefined, w
   if (!conn || !Array.isArray(conn.nodes) || typeof conn.totalCount !== "number") throw new Error(`the project's ${what} could not be read`);
   if (conn.totalCount !== conn.nodes.length) throw new Error(`the project has ${conn.totalCount} ${what} and ${conn.nodes.length} were read`);
   return conn.nodes as T[];
+}
+
+/** The repository's labels, read and made through Octokit (#3902). */
+export function liveLabelApi(client: GitHubClient): LabelApi {
+  return {
+    hasLabel: (repo, name) => hasLabel(client, repo, name),
+    createLabel: (repo, label) => createLabel(client, repo, label),
+  };
 }
 
 export function liveBoardApi(client: GitHubClient): BoardApi {
@@ -198,7 +217,7 @@ async function pagedWhole<T>(what: string, page: (cursor: string | null) => Prom
   return all;
 }
 
-export async function main(argv: string[], root = process.cwd(), api?: BoardApi, sleep?: (ms: number) => Promise<void>): Promise<number> {
+export async function main(argv: string[], root = process.cwd(), api?: BoardApi, sleep?: (ms: number) => Promise<void>, labelApi?: LabelApi): Promise<number> {
   const refuse = (why: string) => {
     console.error(`board-init: UNMEASURED — ${why}. Nothing was written to config.`);
     return REFUSAL_EXIT;
@@ -223,13 +242,47 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
   if (ownerFlag === "") return refuse("--owner needs a login after it");
   const owner = ownerFlag ?? repo.split("/")[0];
 
-  let board = api;
-  if (!board) {
-    if (!resolveGitHubToken()) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN to a token with the project scope, or run `gh auth login`");
-    board = liveBoardApi(createGitHubClient());
+  // SC-2845: `--board <id>` adopts that project, and `--keys-and-labels` adds the keys and the labels.
+  const setupKeys = argv.includes("--keys-and-labels");
+  const asked = parseBoardFlags(argv, { audit: false });
+  if (asked.kind === "refused") return refuse(asked.why);
+  const holdLabels = asked.kind === "on" ? asked.holdLabels : null;
+  const configured = readBoardProjectId(projectRoot);
+  let boardId = configured;
+  if (asked.kind === "on" && asked.board !== "new") {
+    if (configured !== null && configured !== asked.board) return refuse(`board.id is ${configured} and --board names ${asked.board}; board-init will not replace a board that is set`);
+    boardId = asked.board;
   }
 
-  const r = await boardInit({ repo, owner, boardId: readBoardProjectId(projectRoot), write, api: board, sleep });
+  let board = api;
+  let labels = labelApi;
+  if (!board || (setupKeys && !labels)) {
+    if (!resolveGitHubToken()) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN to a token with the project scope, or run `gh auth login`");
+    const client = createGitHubClient();
+    board ??= liveBoardApi(client);
+    labels ??= liveLabelApi(client);
+  }
+
+  // The keys and labels this run settles, from the config as it stands.
+  let keys: Record<string, unknown> | undefined;
+  let wantedLabels: ReturnType<typeof setupLabelsFor> = [];
+  if (setupKeys) {
+    const resolved = resolveConfig(projectRoot);
+    const raw = resolved.status === "resolved" ? (resolved.config as Record<string, unknown>).board : undefined;
+    if (raw !== undefined && (raw === null || typeof raw !== "object" || Array.isArray(raw))) return refuse("board in the config is not a block, so its keys cannot be written");
+    const current = raw as Record<string, unknown> | undefined;
+    const spec = expectedBoardKeys(projectRoot);
+    keys = boardSetupKeys(current, { holdLabels, engineSpec: spec.engineSpec, milestonePrefix: spec.milestonePrefix });
+    wantedLabels = setupLabelsFor({ ...(current ?? {}), ...keys });
+  }
+  const setupLines = async (): Promise<string[]> => {
+    if (!setupKeys || !labels) return [];
+    const out = Object.keys(keys ?? {}).map(k => `${write ? "set" : "would set"} board.${k}`);
+    const l = await ensureLabels(labels, repo, wantedLabels, write);
+    return [...out, ...l.created.map(n => `${write ? "created" : "would create"} the label ${n}`), ...(l.created.length === 0 ? [`the labels ${l.present.join(", ")} are on ${repo}`] : [])];
+  };
+
+  const r = await boardInit({ repo, owner, boardId, write, api: board, sleep });
   for (const c of r.kind === "PLANNED" ? [] : r.changed) console.log(`board-init: ${c}`);
   if (r.kind === "UNMEASURED") return refuse(r.why);
   // #3248: named in the preview and the write alike, and never a step, so a
@@ -238,14 +291,19 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
   if (r.kind === "PLANNED") {
     if (r.steps.length === 0) console.log("board-init: the board is whole; nothing to do.");
     for (const s of r.steps) console.log(`board-init: would ${s}`);
-    if (r.steps.length > 0) console.log("board-init: nothing was changed; --write makes these changes and writes board.id and board.fields.");
+    try {
+      for (const l of await setupLines()) console.log(`board-init: ${l}`);
+    } catch (e) {
+      return refuse(`the labels could not be read (${(e as Error).message})`);
+    }
+    if (r.steps.length > 0 || Object.keys(keys ?? {}).length > 0) console.log("board-init: nothing was changed; --write makes these changes and writes board.id and board.fields.");
     return 0;
   }
   // #2514: the board is whole by now, so a refused config write is reported
   // like every other refusal. The next run finds the board by its title.
   let written: { path: string; changed: boolean };
   try {
-    written = writeBoardConfig(projectRoot, { id: r.projectId, fields: r.fields });
+    written = writeBoardConfig(projectRoot, { id: r.projectId, fields: r.fields, ...(keys ? { keys } : {}) });
   } catch (e) {
     return refuse(`the board ${r.projectId} is whole on GitHub, but its ids could not be written into the config (${(e as Error).message})`);
   }
@@ -254,6 +312,11 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
       ? `board-init: wrote board.id and board.fields into ${written.path}.`
       : `board-init: ${written.path} already names this board; nothing changed.`,
   );
+  try {
+    for (const l of await setupLines()) console.log(`board-init: ${l}`);
+  } catch (e) {
+    return refuse(`the board and its config are whole, but a label could not be made (${(e as Error).message})`);
+  }
   return 0;
 }
 

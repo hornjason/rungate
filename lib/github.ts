@@ -57,6 +57,9 @@ export interface GitHubClient {
       listComments: (params: { owner: string; repo: string; issue_number: number; per_page?: number; page?: number }) => Promise<{ data: any[] }>;
       createMilestone: (params: { owner: string; repo: string; title: string; description?: string }) => Promise<{ data: any }>;
       updateMilestone: (params: { owner: string; repo: string; milestone_number: number; title?: string; description?: string }) => Promise<{ data: any }>;
+      /** One repository label by name; 404 when there is none (#3902). */
+      getLabel: (params: { owner: string; repo: string; name: string }) => Promise<{ data: any }>;
+      createLabel: (params: { owner: string; repo: string; name: string; color?: string; description?: string }) => Promise<{ data: any }>;
     };
     pulls: {
       create: (params: { owner: string; repo: string; title: string; head: string; base: string; body?: string; draft?: boolean }) => Promise<{ data: any }>;
@@ -1082,6 +1085,32 @@ export async function updateRepoSettings(
 ): Promise<void> {
   const { owner, repo } = parseOwnerRepo(repoSlug);
   await client.rest.repos.update({ owner, repo, ...settings });
+}
+
+/**
+ * Whether a repository has the label `name` (#3902). Only a 404 is "no": any
+ * other failure is thrown, never read as absent, so a refused read cannot
+ * turn into a create.
+ */
+export async function hasLabel(client: GitHubClient, repoSlug: string, name: string): Promise<boolean> {
+  const { owner, repo } = parseOwnerRepo(repoSlug);
+  try {
+    await client.rest.issues.getLabel({ owner, repo, name });
+    return true;
+  } catch (err) {
+    if ((err as { status?: number }).status === 404) return false;
+    throw err;
+  }
+}
+
+/** Create a repository label. Throws the client's error when GitHub refuses. */
+export async function createLabel(
+  client: GitHubClient,
+  repoSlug: string,
+  label: { name: string; color: string; description: string },
+): Promise<void> {
+  const { owner, repo } = parseOwnerRepo(repoSlug);
+  await client.rest.issues.createLabel({ owner, repo, ...label });
 }
 
 /**
