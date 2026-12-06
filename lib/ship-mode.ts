@@ -237,7 +237,11 @@ and the reason above are the answer.
    touches. Paste the command and its verbatim output into the PR body; "tests
    pass" in prose is not evidence.
 5. **Before the PR opens, commit, then have a fresh-context subagent review
-   \`git diff origin/main...\`**, given only the diff and the issue, and put
+   \`git diff origin/main...\`**, given only the diff and the issue. Paste that
+   command's output and the issue body into the reviewer's prompt, and never
+   ask it to run git in your checkout: an isolated reviewer is refused there
+   and reviews blind. One that must run tests does so in its own worktree,
+   after you push the branch and it fetches it. Put
    its findings in the PR body under the heading \`## Pre-PR review\` (what
    \`closing-references\` reads), or a line under that heading saying it
    found none; if you fix any, re-run step 4. Then open the
