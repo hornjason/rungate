@@ -34,7 +34,6 @@ import {
   RENOVATE_APP_URL,
   readHumanSteps,
   requireClosingRefLine,
-  requiredChecksLines,
   secretLine,
   type HumanStepProbes,
   type HumanStepReadings,
@@ -47,6 +46,7 @@ import {
   liveRepoWriter,
   mergeSettingsState,
   parseRepoSettingFlags,
+  planProtection,
   readRepoSettings,
   repoSettingsReport,
   type RepoSettings,
@@ -356,7 +356,10 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     read: c => {
       const repo = repoOf(c.human);
       if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
-      return fromLines(requiredChecksLines(c.human, repo.slug), pending("SC-2844", "whether the default branch requires conversation resolution"));
+      const plan = planProtection(c.human);
+      if (plan.kind === "MET") return { kind: "MET", detail: plan.detail };
+      if (plan.kind === "UNMEASURED") return { kind: "UNMEASURED", why: plan.why };
+      return { kind: "OWED", command: `bunx rungate scaffold . --protect   # ${plan.summary}` };
     },
   },
   {

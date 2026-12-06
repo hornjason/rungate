@@ -16,7 +16,8 @@
  * token-bearing client somewhere harmless.
  */
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { spawnSync } from "child_process";
 import { tmpdir } from "os";
 import { join } from "path";
 import { parseFlags } from "../scripts/github-op";
@@ -413,6 +414,66 @@ describe("#137: scripts/github-op.ts performs the GitHub write the prompt used t
     expect(exitCode).not.toBe(0);
     expect(stderr).toContain("repository budget");
     expect(stderr).not.toContain("this run has already filed");
+    expect(captured.length, "nothing reached the tracker").toBe(0);
+  });
+
+  // #3934: this door must take the committed repository-budget floor too, or a
+  // consumer whose config raises `board.filingsPerRun` to 36 is stopped at 24 here.
+  test("issue-create: a committed board.filingsPerRun of 36 raises the repository budget past 24; without it the 25th is refused (#3934)", async () => {
+    const seed = (root: string, ledger: string) => {
+      const now = new Date().toISOString();
+      const row = (i: number) => JSON.stringify({
+        at: now, key: `other${i}.1/${now}/0#intent`, id: "new", title: "t", symptomHash: "h",
+        category: "correctness", severity: null, disposition: "ISSUE", refusal: null, emitted: false,
+        withheldBy: "INTENT_PENDING", jury: null, duplicateOf: [], overridden: false, refiledAfter: null,
+        exemption: "out-of-pr-diff", intent: true, run: `other-checkout-${i}`, origin: "owner/name",
+      });
+      writeFileSync(ledger, Array.from({ length: REPO_FILINGS_PER_DAY }, (_, i) => row(i)).join("\n") + "\n");
+      void root;
+    };
+    const checkout = (filingsPerRun: number | null) => {
+      const scratch = filingScratch();
+      // A real checkout whose origin names owner/name and whose remote main carries the config.
+      const git = (...args: string[]) => {
+        // late-env-ok: the child is `git` building a fixture checkout.
+        const r = spawnSync("git", ["-C", scratch.root, "-c", "user.email=t@example.invalid", "-c", "user.name=t", ...args], { encoding: "utf-8" });
+        if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+      };
+      mkdirSync(join(scratch.root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(
+        join(scratch.root, ".claude", "rungate", "config.json"),
+        JSON.stringify({ project: "x", board: filingsPerRun === null ? {} : { filingsPerRun } }),
+      );
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("commit", "-q", "-m", "fixture");
+      const bare = `${scratch.root}.remote.git`;
+      // late-env-ok: the child is `git` creating a bare fixture remote.
+      spawnSync("git", ["init", "-q", "--bare", bare], { encoding: "utf-8" });
+      git("remote", "add", "origin", "https://github.com/owner/name.git");
+      git("config", `url.${bare}.insteadOf`, "https://github.com/owner/name.git");
+      git("push", "-q", "-f", "origin", "HEAD:refs/heads/main");
+      seed(scratch.root, scratch.env.RUNGATE_FINDING_LEDGER);
+      return scratch;
+    };
+
+    reset();
+    stub("POST", "/repos/owner/name/issues", { number: 99, html_url: "https://x/99" });
+    const raised = checkout(36);
+    const ok = await runOp([
+      "issue-create", "--repo", "owner/name", "--title", "T", "--body", "b", "--project-root", raised.root,
+    ], raised.env);
+    expect(ok.exitCode, ok.stderr).toBe(0);
+    expect(captured.length, "the 25th filing reached the tracker").toBe(1);
+
+    reset();
+    stub("POST", "/repos/owner/name/issues", { number: 99, html_url: "https://x/99" });
+    const plain = checkout(null);
+    const refused = await runOp([
+      "issue-create", "--repo", "owner/name", "--title", "T", "--body", "b", "--project-root", plain.root,
+    ], plain.env);
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stderr).toContain("repository budget is 24");
     expect(captured.length, "nothing reached the tracker").toBe(0);
   });
 

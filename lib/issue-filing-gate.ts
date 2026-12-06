@@ -543,6 +543,13 @@ export type FilingCapReading = {
    */
   unreadable: boolean;
   /**
+   * The committed `board.filingsPerRun`, when it is above
+   * `REPO_FILINGS_PER_DAY` (#3934): the floor `repoFilingsCap` takes, so the
+   * repository's budget follows the run cap this consumer set. Absent in
+   * every other state, including a corrupt override, which raises nothing.
+   */
+  repoBudget?: number;
+  /**
    * Which setting could not be read, for the note (#2070). Absent when
    * `unreadable` is false; the note's default names the `ship` block.
    */
@@ -570,17 +577,20 @@ export type FilingCapReading = {
 };
 
 /**
- * The highest per-run cap `board.filingsPerRun` may set (#2070 review).
+ * The highest per-run cap `board.filingsPerRun` may set (#2070 review, #3934).
  *
- * The direct-ship allowance itself, so the override can lower a harness
- * project's cap or raise it to what direct mode already gets, and no
- * further. FG-194 bounds that allowance because #1595's swarm filed 57 in a
- * day; an override with no ceiling walked straight past it. Tied to the
- * constant rather than a second literal, so raising one is raising both and
- * FG-194 still decides. A value above it is refused, not clamped: a silent
- * clamp is a cap nobody chose, reported as if somebody had.
+ * `NET_GROWTH_CEILING`, the most a draining repository's run already gets, so
+ * a consumer still being stabilised can raise its own cap to it in committed
+ * config and no further (it was the direct-ship 12 until #3934). #1595's swarm
+ * filed 57 in a day and 36 stays under it; an override with no ceiling walked
+ * straight past that (#2070). A literal because `NET_GROWTH_CEILING` is declared
+ * further down and a `const` read before it is a TDZ error; the override test
+ * asserts the two are equal, so raising one is raising both. A value above it is refused, not
+ * clamped: a silent clamp is a cap nobody chose, reported as if somebody had.
+ * In code, never config: the config picks a number up to this, a raise of the
+ * ceiling is a reviewed commit (SC-2753).
  */
-export const FILING_CAP_OVERRIDE_MAX = FILINGS_PER_RUN_DIRECT;
+export const FILING_CAP_OVERRIDE_MAX = 36;
 
 /** The per-run cap override's config path, as the note names it (#2070). */
 export const FILING_CAP_OVERRIDE_SOURCE = "`board.filingsPerRun`";
@@ -613,7 +623,14 @@ export function filingsPerRunFor(
     // block is touched: it does not depend on the ship block, so a corrupt
     // one must not be able to discard it (review of #2075).
     const override = filingCapOverride(config);
-    if (typeof override === "number") return { cap: override, unreadable: false, direct: false };
+    if (typeof override === "number") {
+      return {
+        cap: override,
+        unreadable: false,
+        direct: false,
+        ...(override > REPO_FILINGS_PER_DAY ? { repoBudget: override } : {}),
+      };
+    }
     if (override === "unusable") {
       return { cap: FILINGS_PER_RUN, unreadable: true, unreadableSource: FILING_CAP_OVERRIDE_SOURCE, direct: false };
     }
@@ -1216,7 +1233,25 @@ export const REPO_FILINGS_PER_DAY = 24;
  * cannot name a number the stage did not decide against. In code, never
  * config, for #1595's reason.
  */
-export function repoFilingsCap(basis: NetGrowthBasis | null | undefined): { cap: number; why: string } {
+export function repoFilingsCap(
+  basis: NetGrowthBasis | null | undefined,
+  /**
+   * The committed `board.filingsPerRun`, when it is above the budget (#3934):
+   * a FLOOR, whatever the drain reading says. A run cap of 36 under a
+   * repository budget of 24 would refuse the 25th filing of a consumer that
+   * chose 36. It never lowers the budget, and it is read from committed config
+   * only (`FilingCapReading.repoBudget`), so a session cannot raise its own.
+   */
+  floor?: number | null,
+): { cap: number; why: string } {
+  const base = repoFilingsCapByReading(basis);
+  if (typeof floor === "number" && floor > REPO_FILINGS_PER_DAY && floor >= base.cap) {
+    return { cap: floor, why: `${FILING_CAP_OVERRIDE_SOURCE} sets ${floor} in the committed config, above ${base.cap} (${base.why})` };
+  }
+  return base;
+}
+
+function repoFilingsCapByReading(basis: NetGrowthBasis | null | undefined): { cap: number; why: string } {
   const window = `${RUN_WINDOW_MS / 3_600_000}h`;
   if (basis === null || basis === undefined) {
     return { cap: REPO_FILINGS_PER_DAY, why: "no trailing-day reading was taken, so it is not raised" };
@@ -2259,11 +2294,13 @@ export function overCapReason(
   unreadConfig?: string,
   /** Which count refused (#3286). The repository's says so, and says it is shared. */
   scope: CapScope = "run",
+  /** The committed override that raised the repository's budget (#3934), so the number named is the one decided. */
+  repoBudget?: number,
 ): string {
   // The repository's refusal names its own cap and why (#3791); the per-run
   // sentence about the ceiling would describe a different number beside it.
   const basis = scope === "repository" ? null : netGrowthSentence(growth);
-  const repoReading = repoFilingsCap(growth);
+  const repoReading = repoFilingsCap(growth, repoBudget);
   return [
     ...(unreadConfig === undefined
       ? []
@@ -4909,7 +4946,7 @@ export async function filingGate(
   const cap = growth.cap;
   // The repository's budget, decided ONCE per command from the same reading,
   // and read by the pre-read, the reservation and both refusals (#3791).
-  const repoCap = repoFilingsCap(growth.basis).cap;
+  const repoCap = repoFilingsCap(growth.basis, allowance.repoBudget).cap;
   // The work queue's name, resolved ONCE per command for the same reason the
   // allowance is: per clause would let two clauses of one command be
   // adjudicated against two different queues if the config moved underneath
@@ -5076,8 +5113,12 @@ export async function filingGate(
   // held to the fixed number, never to a drain it did not read (#3791).
   const budgetKeyOf = (a: { repo: string | null; targetOpaque?: boolean; directGh?: boolean }): string | null =>
     budgetKeyFor(a.repo, checkoutOrigin, { opaque: a.targetOpaque === true, directGh: a.directGh });
-  const repoCapFor = (key: string | null): { cap: number; basis: NetGrowthBasis | null } =>
-    key === checkoutOrigin ? { cap: repoCap, basis: growth.basis } : { cap: REPO_FILINGS_PER_DAY, basis: null };
+  // The committed override raises the budget of this checkout's repository
+  // alone, for the same reason the drain does (#3934).
+  const repoCapFor = (key: string | null): { cap: number; basis: NetGrowthBasis | null; floor?: number } =>
+    key === checkoutOrigin
+      ? { cap: repoCap, basis: growth.basis, floor: allowance.repoBudget }
+      : { cap: REPO_FILINGS_PER_DAY, basis: null };
   const emittedInCommand = new Map<string, number>();
   const repoSpentFor = (key: string): number =>
     (uncountable ? 0 : repoIntents(priorRows ?? [], key, nowMs).length) + (emittedInCommand.get(key) ?? 0);
@@ -5360,7 +5401,7 @@ export async function filingGate(
                 ? unresolvedTargetReason(attempt.repo, attempt.targetOpaque === true)
                 : runOver
                 ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
-                : overCapReason(run, repoSpent, await targetFor(attempt.repo), clauseRepo.cap, clauseRepo.basis, allowance.committedUnmeasured, "repository"),
+                : overCapReason(run, repoSpent, await targetFor(attempt.repo), clauseRepo.cap, clauseRepo.basis, allowance.committedUnmeasured, "repository", clauseRepo.floor),
           }
         : read2;
     const overridden = overrideOf(verdict);
@@ -5698,7 +5739,7 @@ export async function filingGate(
             "Ask again in a new comment, or file this as a comment on the issue it belongs to."
           : reading.outcome === "LOST"
           ? reading.scope === "repository"
-            ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository")
+            ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository", repoCapFor(budgetKeyOf(attempts[index])).floor)
             : overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
           : reading.outcome === "UNRESERVED"
             ? unreservedCapReason(run, target, rowCap)

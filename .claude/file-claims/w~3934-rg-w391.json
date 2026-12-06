@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3934-rg-w391",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "test/filing-cap-override.test.ts",
+        "docs/adr/ADR-016-the-filing-cap-meters-net-growth.md",
+        "test/issue-filing-gate.test.ts",
+        "scripts/github-op.ts",
+        "test/github-op.test.ts"
+      ],
+      "issue": 3934
+    }
+  ]
+}
