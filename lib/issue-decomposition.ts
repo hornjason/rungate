@@ -1408,13 +1408,16 @@ export function unreadablePlanHeader(text: string): string | null {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (roles[i] !== "prose") continue;
-    const atx = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    // A quoted heading is still the author's heading: read the heading shapes through the quote strip.
+    const unquote = (l: string) => l.replace(/^ {0,3}(>\s*)+/, "");
+    const hl = unquote(line);
+    const atx = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(hl);
     // A setext heading is a prose line over a `===` (level 1) or `---` (level 2) underline;
     // a bold-only line (`**5. Decomposition**`) is read as a heading below every `#` level.
-    const underline = /^ {0,3}(=+|-+)\s*$/.exec(lines[i + 1] ?? "");
-    const setext = !atx && line.trim() !== "" && !/^ {0,3}\|/.test(line) && underline ? underline : null;
-    const bold = !atx && !setext && !line.includes("|") ? /^ {0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/.exec(line) : null;
-    const heading = atx ? { level: atx[1]!.length, text: atx[2]! } : setext ? { level: setext[1]!.startsWith("=") ? 1 : 2, text: line } : bold ? { level: 7, text: bold[1]! } : null;
+    const underline = /^ {0,3}(=+|-+)\s*$/.exec(unquote(lines[i + 1] ?? ""));
+    const setext = !atx && hl.trim() !== "" && !/^ {0,3}\|/.test(hl) && underline ? underline : null;
+    const bold = !atx && !setext && !hl.includes("|") ? /^ {0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/.exec(hl) : null;
+    const heading = atx ? { level: atx[1]!.length, text: atx[2]! } : setext ? { level: setext[1]!.startsWith("=") ? 1 : 2, text: hl } : bold ? { level: 7, text: bold[1]! } : null;
     if (heading) {
       if (/decomposition/i.test(heading.text)) {
         // A nested heading that names Decomposition never narrows the section already open.

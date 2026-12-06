@@ -1051,6 +1051,11 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(unreadablePlanHeader(doc("a | b\n---\n")), "a setext underline is no delimiter row").toBeNull();
     // #3827 finding 1: a quoted non-plan table's delimiter row is read through the same strip.
     expect(unreadablePlanHeader(doc("> | ID | Outcome | Files |\n> |---|---|---|\n> | C-1 | s | lib/x.ts |\n")), "quoted table, quoted delimiter").not.toBeNull();
+    // The heading readers go through the same strip: a quoted Decomposition heading opens the section.
+    const plain = "| ID | Outcome | Files |\n|---|---|---|\n| C-1 | s | lib/x.ts |\n";
+    expect(unreadablePlanHeader(`# A\n\n> ## Decomposition\n\n${plain}`), "quoted atx heading").toBe("| ID | Outcome | Files |");
+    expect(unreadablePlanHeader(`# A\n\n> Decomposition\n> ---\n\n${plain}`), "quoted setext heading").toBe("| ID | Outcome | Files |");
+    expect(unreadablePlanHeader(`# A\n\n> **Decomposition**\n\n${plain}`), "quoted bold heading").toBe("| ID | Outcome | Files |");
   });
 
   test("#3813 round 12: a fenced example header ahead of the real plan is not the plan, and a plan after an unclosed fence is refused", () => {
