@@ -1,4 +1,4 @@
-# generated-sha: 5e413ee45f3f8c4e
+# generated-sha: e601ef579e2e3150
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1184,6 +1184,23 @@ jobs:
             carry_note "the pull request's existing review threads could not be read, so a finding already raised may be raised again: $1"
           }
 
+          threads_split_issues() {
+            local acc="$1" nums n issue next issues='{}'
+            local api_base="${AI_REVIEW_LEDGER_API:-https://api.github.com}"
+            nums=$(printf '%s' "${acc}" | jq -r '[.[]? | select(type == "object") | (.replies // [])[]? | select(type == "object") | .body | select(type == "string") | scan("(?i)split to #([0-9]+)")[0]] | unique | .[:10] | .[]' 2>/dev/null) || nums=""
+            for n in ${nums}; do
+              if issue=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api_base}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${n}" 2>/dev/null) \
+                && next=$(printf '%s' "${issue}" | jq -c --argjson acc "${issues}" --arg n "${n}" '$acc + {($n): {state: (.state // ""), body: (.body // ""), pullRequest: has("pull_request")}}' 2>/dev/null); then
+                issues="${next}"
+              fi
+            done
+            if [ "${issues}" = '{}' ]; then
+              printf '%s' "${acc}"
+              return 0
+            fi
+            printf '%s' "${acc}" | jq -c --argjson issues "${issues}" 'map(if type == "object" then ([(.replies // [])[]? | select(type == "object") | .body | select(type == "string") | scan("(?i)split to #([0-9]+)")[0]]) as $ns | . + {issues: ($issues | with_entries(select(.key as $k | $ns | index($k))))} else . end)' 2>/dev/null || printf '%s' "${acc}"
+          }
+
           threads_fetch() {
             local threads_out="$1"
             if ! command -v jq >/dev/null 2>&1; then
@@ -1237,7 +1254,7 @@ jobs:
               fi
 
               if ! threads_acc=$(printf '%s' "${response}" | jq -c --argjson acc "${threads_acc}" \
-                '$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot")}]}]'); then
+                '$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot"), login:(.author.login // null)}]}]'); then
                 threads_unmeasured "the review threads on page ${threads_page} could not be reshaped."
                 return 0
               fi
@@ -1247,6 +1264,7 @@ jobs:
                 return 0
               fi
               if ! printf '%s' "${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
+                threads_acc=$(threads_split_issues "${threads_acc}")
                 if ! printf '%s' "${threads_acc}" > "${threads_out}"; then
                   rm -f "${threads_out}" 2>/dev/null || :
                   threads_unmeasured "the thread list could not be written to ${threads_out}."
@@ -5183,6 +5201,23 @@ jobs:
             echo "::warning title=AI review replies not re-read::$(escape_annotation "the review threads' replies could not be re-read before the adjudicator decided, so a reply posted after this job started is not read: $1")"
           }
 
+          threads_split_issues() {
+            local acc="$1" nums n issue next issues='{}'
+            local api_base="${AI_REVIEW_LEDGER_API:-https://api.github.com}"
+            nums=$(printf '%s' "${acc}" | jq -r '[.[]? | select(type == "object") | (.replies // [])[]? | select(type == "object") | .body | select(type == "string") | scan("(?i)split to #([0-9]+)")[0]] | unique | .[:10] | .[]' 2>/dev/null) || nums=""
+            for n in ${nums}; do
+              if issue=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api_base}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${n}" 2>/dev/null) \
+                && next=$(printf '%s' "${issue}" | jq -c --argjson acc "${issues}" --arg n "${n}" '$acc + {($n): {state: (.state // ""), body: (.body // ""), pullRequest: has("pull_request")}}' 2>/dev/null); then
+                issues="${next}"
+              fi
+            done
+            if [ "${issues}" = '{}' ]; then
+              printf '%s' "${acc}"
+              return 0
+            fi
+            printf '%s' "${acc}" | jq -c --argjson issues "${issues}" 'map(if type == "object" then ([(.replies // [])[]? | select(type == "object") | .body | select(type == "string") | scan("(?i)split to #([0-9]+)")[0]]) as $ns | . + {issues: ($issues | with_entries(select(.key as $k | $ns | index($k))))} else . end)' 2>/dev/null || printf '%s' "${acc}"
+          }
+
           threads_fetch() {
             local threads_out="$1"
             if ! command -v jq >/dev/null 2>&1; then
@@ -5236,7 +5271,7 @@ jobs:
               fi
 
               if ! threads_acc=$(printf '%s' "${response}" | jq -c --argjson acc "${threads_acc}" \
-                '$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot")}]}]'); then
+                '$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot"), login:(.author.login // null)}]}]'); then
                 threads_unmeasured "the review threads on page ${threads_page} could not be reshaped."
                 return 0
               fi
@@ -5246,6 +5281,7 @@ jobs:
                 return 0
               fi
               if ! printf '%s' "${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
+                threads_acc=$(threads_split_issues "${threads_acc}")
                 if ! printf '%s' "${threads_acc}" > "${threads_out}"; then
                   rm -f "${threads_out}" 2>/dev/null || :
                   threads_unmeasured "the thread list could not be written to ${threads_out}."

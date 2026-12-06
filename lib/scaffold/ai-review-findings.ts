@@ -1425,6 +1425,26 @@ export interface VerifierDemotionDecision {
  * findings share is refused rather than credited to one of them.
  */
 export type VerifierDemotionGate = (finding: unknown, all: readonly unknown[]) => VerifierDemotionDecision;
+
+/**
+ * Whether ONE blocking finding is held by another open issue (#3891, CRC-N4).
+ * Plain data, for `VerifierDemotionDecision`'s reason: this file imports
+ * nothing from `lib/`, so `lib/ai-review-split.ts` builds the gate from the
+ * carry step's thread list.
+ *
+ * `demote` is true only when the finding's own thread holds a pipeline-account
+ * reply `split to #N` and #N is OPEN and its body quotes the finding's
+ * file:line. A demoted finding is still reported, still re-reported on every
+ * round, and blocks again the round after #N closes: only whether it blocks
+ * changes, never whether it is said.
+ */
+export interface SplitDemotionDecision {
+  demote: boolean;
+  /** One sentence, for the annotation. */
+  reason: string;
+}
+
+export type SplitDemotionGate = (finding: unknown) => SplitDemotionDecision;
 /** How many times `needle` occurs in `lines`, counted literally and across lines. */
 function occurrences(lines: readonly string[], needle: string): number {
   let n = 0;
@@ -2870,6 +2890,7 @@ export function readAiReviewFindings(
   citedLines: CitedLines | null = null,
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
   verifierDemotion: VerifierDemotionGate | null = null,
+  splitDemotion: SplitDemotionGate | null = null,
 ): AiReviewFindingsReading {
   const preExisting: unknown[] = [];
   // #1357, appended to by `readPayload` for `preExisting`'s reason.
@@ -2904,6 +2925,7 @@ export function readAiReviewFindings(
     identifierDemotions,
     verifierDemotion,
     identifierDemoted,
+    splitDemotion,
   );
   const composed = {
     // #1883: carried on the reading so every later render counts by search.
@@ -2990,6 +3012,7 @@ function readPayload(
   identifierDemotions: IdentifierDemotion[] = [],
   verifierDemotion: VerifierDemotionGate | null = null,
   identifierDemoted: unknown[] = [],
+  splitDemotion: SplitDemotionGate | null = null,
 ): AiReviewFindingsReading {
   if (raw === null) {
     return unmeasured(["FINDINGS_FILE_ABSENT"], ["no findings payload was produced"]);
@@ -3399,6 +3422,27 @@ function readPayload(
         );
         return;
       }
+      // #3891 (CRC-N4), AFTER every other demotion: the finding's thread holds a
+      // pipeline-account `split to #N` reply and #N is open and quotes its
+      // file:line, so the PR no longer owns the block. It stays in `reported`
+      // and is said again next round; it blocks again once #N closes.
+      if (splitDemotion !== null) {
+        let split: SplitDemotionDecision;
+        try {
+          split = splitDemotion(item);
+        } catch (err) {
+          // A gate that throws decided nothing: the finding keeps blocking.
+          split = { demote: false, reason: `the split gate threw: ${err instanceof Error ? err.message : String(err)}` };
+        }
+        if (split.demote) {
+          demoted += 1;
+          detail.push(
+            `finding ${i} is held by an open issue: ${split.reason}. It is reported and does not block ` +
+              `while that issue is open, and blocks again when it closes (CRC-N4, #3891)`,
+          );
+          return;
+        }
+      }
       blocking.push(item);
       // Tagged through the same binding every other render uses. By here the
       // tag is `Important` by construction — the severity blocks and the
@@ -3638,6 +3682,7 @@ export function readAiReviewFindingsFile(
   citedLines: CitedLines | null = null,
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
   verifierDemotion: VerifierDemotionGate | null = null,
+  splitDemotion: SplitDemotionGate | null = null,
 ): AiReviewFindingsReading {
   let raw: string;
   try {
@@ -3664,7 +3709,7 @@ export function readAiReviewFindingsFile(
       lineCounts,
     );
   }
-  return readAiReviewFindings(raw, scope, suppress, citedLines, lineCounts, verifierDemotion);
+  return readAiReviewFindings(raw, scope, suppress, citedLines, lineCounts, verifierDemotion, splitDemotion);
 }
 
 /** The sentence a refusal prints, or `null` when there is nothing to refuse. */
@@ -3981,6 +4026,7 @@ function readArgv(
   citedLines: CitedLines | null = null,
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
   verifierDemotion: VerifierDemotionGate | null = null,
+  splitDemotion: SplitDemotionGate | null = null,
 ): AiReviewFindingsReading {
   const extra = argumentsBeyondTheContract(argv);
   if (extra.length > 0) {
@@ -4015,7 +4061,7 @@ function readArgv(
         null,
         lineCounts,
       )
-    : readAiReviewFindingsFile(path, scope, suppress, citedLines, lineCounts, verifierDemotion);
+    : readAiReviewFindingsFile(path, scope, suppress, citedLines, lineCounts, verifierDemotion, splitDemotion);
 }
 
 /**
@@ -4052,8 +4098,13 @@ export function main(
   // absent at head and base, bound by the wrapper over its ballot directory
   // like `jury`. `null` demotes nothing.
   verifierDemotion: VerifierDemotionGate | null = null,
+  // #3891 (CRC-N4): a blocking finding whose thread holds a pipeline-account
+  // `split to #N` reply, with #N open and quoting its file:line, is reported
+  // and does not block. Bound by the wrapper from the same thread list. `null`
+  // demotes nothing.
+  splitDemotion: SplitDemotionGate | null = null,
 ): number {
-  const read = readArgv(argv, suppress, citedLines, lineCounts, verifierDemotion);
+  const read = readArgv(argv, suppress, citedLines, lineCounts, verifierDemotion, splitDemotion);
   // A population owed, or a finding unanswered, is a `::warning` and decides
   // nothing (ADR-045 decision 2, #3584): `ai-review` says whether the reviewer
   // ran and found a blocking finding, and the `ai-review-answered` status holds

@@ -128,6 +128,7 @@ const {
   populationOwed,
   findingsUnanswered,
   recurrence,
+  splitDemotion,
 } = productionSuppression(process.env[AI_REVIEW_THREADS_PATH_VAR], root);
 
 // One line, and `process.exit(main(` is load-bearing text: AC-4 in
@@ -141,4 +142,4 @@ const {
 // NOT_SUPPLIED and nothing is judged on its line.
 const lineCounts = readAiReviewLineCounts(process.env[AI_REVIEW_LINE_COUNTS_PATH_VAR]);
 
-process.exit(main(process.argv.slice(2), jury, suppress, citedLines, lineCounts, populationOwed, findingsUnanswered, recurrence, recordIdentifierDemotions, verifierDemotion));
+process.exit(main(process.argv.slice(2), jury, suppress, citedLines, lineCounts, populationOwed, findingsUnanswered, recurrence, recordIdentifierDemotions, verifierDemotion, splitDemotion));
