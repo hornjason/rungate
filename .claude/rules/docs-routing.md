@@ -1,6 +1,6 @@
 ---
 description: Documentation routing and file creation conventions
-generated-sha: 011c0acf38e83227
+generated-sha: a583ade72681b141
 ---
 
 ## Documentation Routing
@@ -16,6 +16,7 @@ generated-sha: 011c0acf38e83227
 | Guides — setup, onboarding, reference | `docs/guides/` |
 | Reference — standing reference material (a file's `status:`, where it has one, says if it is current) | `reference/` |
 | incidents | `docs/incidents/` |
+| spikes | `docs/spikes/` |
 
 ## Where to Create Things
 
