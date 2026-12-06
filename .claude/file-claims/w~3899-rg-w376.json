@@ -9,7 +9,8 @@
         "test/setup-steps.test.ts",
         ".claude/spec-write-opaque-ratchet.json",
         "CODE-MAP.md",
-        "scripts/contract-parity.ts"
+        "scripts/contract-parity.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
       ],
       "issue": 3899
     }
