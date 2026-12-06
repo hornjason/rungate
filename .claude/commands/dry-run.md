@@ -4,7 +4,7 @@ description: Show a proposal as a dry run — the real planning tools without --
 doc-type: reference
 status: active
 updated: 2026-11-12
-generated-sha: 74ed3d35a9879a1d
+generated-sha: 5e5b8e17335ffb63
 ---
 
 Show **$ARGUMENTS** as a dry run (step 2 of the four-step process,
@@ -58,7 +58,7 @@ none, say so and stop.
    `GITHUB_TOKEN`, then `GH_TOKEN`, then the login `gh` holds, and reports UNMEASURED
    naming the missing login without one: run `gh auth login`. The spec and
    milestone prefix are `board.engineSpec` and `board.milestonePrefix` in the rungate config.
-   - issues and order links: `bun bin/rungate.ts plan-issues --decompose <doc> --repo <owner/name>`
+   - issues and order links: `bun bin/rungate.ts plan-issues --decompose <doc> --repo <owner/name> --dry-run`
    - milestones, if the document adds or moves a phase: `bun bin/rungate.ts plan-spec <spec> --repo <owner/name> --prefix <prefix>`
    - phase-order links: `bun bin/rungate.ts plan-deps --repo <owner/name> --milestone-prefix <prefix>`
    - what Ready holds now: `bun scripts/work-status.ts` (START HERE section only)
