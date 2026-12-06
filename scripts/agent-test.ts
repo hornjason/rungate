@@ -3,10 +3,15 @@
  * files its diff changes, plus the `bun test` line `scripts/census-routing.ts`
  * prints. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>]
  *
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
+ *
+ * A run gives bun a per-test timeout (#3924): `--timeout <ms>`, default LOCAL_TIMEOUT_MS. Bun's
+ * own 5,000 ms holds on CI's quiet runner and false-fails on a loaded laptop; CI runs
+ * `bun test` and keeps it. The first line names the budget, and a test that failed by
+ * timing out is reported as a timeout. `--print` is unchanged: the bare `bun test` line.
  *
  * A run (#3663) prints the log path first, then one `agent-test: suite …` line as
  * each test file finishes, so silence of a minute or two means a hang. The whole
@@ -32,6 +37,9 @@ import { join } from "path";
 /** The single refusal code: one site, so a mutant of it is one edit. */
 export const REFUSED = 2;
 
+/** #3924: the per-test budget of a local run; CI's `bun test` keeps bun's own 5,000 ms. */
+export const LOCAL_TIMEOUT_MS = 60000;
+
 const argv = process.argv.slice(2);
 const flag = (n: string) => {
   const i = argv.indexOf(`--${n}`);
@@ -39,6 +47,12 @@ const flag = (n: string) => {
 };
 const root = flag("root") ?? process.cwd();
 const base = flag("base");
+const timeoutArg = flag("timeout");
+const timeoutMs = timeoutArg === undefined ? LOCAL_TIMEOUT_MS : /^[1-9]\d*$/.test(timeoutArg) ? Number(timeoutArg) : NaN;
+if (!Number.isSafeInteger(timeoutMs)) {
+  console.error(`agent-test: --timeout needs a whole number of milliseconds, got "${timeoutArg}"`);
+  process.exit(REFUSED);
+}
 
 function git(args: string[], cwd = root): string {
   const r = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe" });
@@ -101,11 +115,14 @@ if (argv.includes("--print")) {
 // would leave nothing to read a suite from, so the child runs without it.
 const logPath = flag("log") ?? join(mkdtempSync(join(tmpdir(), "rg-agent-test-")), "agent-test.log");
 writeFileSync(logPath, "");
-console.log(`agent-test: log ${logPath}`);
+console.log(`agent-test: log ${logPath} — per-test timeout ${timeoutMs} ms (CI keeps bun's 5000 ms)`);
 
 const SUITE_HEADER = /^(\S.*\.[cm]?[jt]sx?):$/; // bun prints `path:` before a file's tests
 const stripTime = (t: string) => t.replace(/ \[[\d.]+m?s\]$/, "");
 const failedTitles: string[] = [];
+const timedOut = new Set<string>(); // failed titles whose only reason was the timeout
+const TIMED_OUT = /^\s*\^ this test timed out after (\d+) ?ms/; // the line bun prints under the (fail) line
+let lastFail: string | undefined;
 let suite: { name: string; pass: number; fail: number } | undefined;
 let totalPass = 0;
 let totalFail = 0;
@@ -130,7 +147,11 @@ function onLine(line: string) {
   } else if (suite && line.startsWith("(pass) ")) suite.pass++;
   else if (suite && line.startsWith("(fail) ")) {
     suite.fail++;
-    failedTitles.push(`${suite.name} > ${stripTime(line.slice(7))}`);
+    lastFail = `${suite.name} > ${stripTime(line.slice(7))}`;
+    failedTitles.push(lastFail);
+  } else if (lastFail && TIMED_OUT.test(line)) {
+    timedOut.add(lastFail);
+    lastFail = undefined;
   }
 }
 
@@ -154,7 +175,7 @@ async function pump(stream: ReadableStream<Uint8Array>) {
 async function runSuites(): Promise<{ exitCode: number }> {
   // bun 1.3.14 switches to its quiet reporter for any of these three (checked one by one).
   const { CLAUDECODE: _a, AGENT: _b, REPL_ID: _c, ...env } = process.env;
-  const child = Bun.spawn(["bun", "test", ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
+  const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
   await Promise.all([pump(child.stdout), pump(child.stderr)]);
   endSuite();
   return { exitCode: (await child.exited) ?? REFUSED };
@@ -164,7 +185,8 @@ const run = await runSuites();
 console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
 if (run.exitCode !== 0) {
-  for (const t of failedTitles) console.log(`agent-test: failed ${t}`);
+  for (const t of failedTitles) console.log(`agent-test: failed ${t}${timedOut.has(t) ? ` — timed out after ${timeoutMs} ms` : ""}`);
+  if (timedOut.size) console.log(`agent-test: ${timedOut.size} timed out of ${failedTitles.length} failed — a timeout is the budget, not an assertion; rerun with --timeout <ms> to see whether it passes`);
   if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
   console.log(`agent-test: full output in ${logPath}`);
 }
