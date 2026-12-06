@@ -990,6 +990,7 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(unreadablePlanHeader(`# ADR\n\n**Decomposition**\n\n## Options\n\n${bad}`), "section closed by a later heading").toBeNull();
     expect(unreadablePlanHeader(`# ADR\n\n**Decomposition**\n\n### Plan\n\n${bad}`), "bold heading, ATX sub-heading beneath it").toBe(want);
     expect(unreadablePlanHeader(`# ADR\n\n**5. Decomposition**\n\n### Plan\n\n${bad}`), "numbered bold heading, sub-heading").toBe(want);
+    expect(unreadablePlanHeader("# ADR\n\n## Decomposition\n\n**Criterion** | Slice | **Files**\n--- | --- | ---\nSC-1 | s | lib/x.ts\n"), "bold first and last cell is a table row, not a heading").toBe("**Criterion** | Slice | **Files**");
   });
 
   test("#3813 round 6: a plan table with no leading pipe is read as a table", () => {

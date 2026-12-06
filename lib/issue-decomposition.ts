@@ -1372,6 +1372,7 @@ export function unreadablePlanHeader(text: string): string | null {
       .replace(/^\|/, "")
       .split("|")[0]!
       .trim()
+      .replace(/^(\*\*|__)(.*)\1$/, "$2")
       .toLowerCase();
   const isSeparator = (l: string | undefined) => l !== undefined && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l);
   // The shared fence reader (#2130): a quoted table is never read.
@@ -1386,7 +1387,7 @@ export function unreadablePlanHeader(text: string): string | null {
     // a bold-only line (`**5. Decomposition**`) is read as a heading below every `#` level.
     const underline = /^ {0,3}(=+|-+)\s*$/.exec(lines[i + 1] ?? "");
     const setext = !atx && line.trim() !== "" && !/^ {0,3}\|/.test(line) && underline ? underline : null;
-    const bold = !atx && !setext ? /^ {0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/.exec(line) : null;
+    const bold = !atx && !setext && !line.includes("|") ? /^ {0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/.exec(line) : null;
     const heading = atx ? { level: atx[1]!.length, text: atx[2]! } : setext ? { level: setext[1]!.startsWith("=") ? 1 : 2, text: line } : bold ? { level: 7, text: bold[1]! } : null;
     if (heading) {
       if (/decomposition/i.test(heading.text)) {
