@@ -99,7 +99,7 @@ export function threadReading(
  * format keeps one reader. Model text cannot spell a marker: `threadBody`
  * shows its `<!--` as `&lt;!--`.
  */
-function threadKeysFrom(body: unknown): string[] {
+export function threadKeysFrom(body: unknown): string[] {
   if (typeof body !== "string") return [];
   const opener = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `;
   const keys: string[] = [];

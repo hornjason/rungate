@@ -6676,7 +6676,31 @@ fi
  * with its own warning, and writes nothing.
  */
 function threadsFetchFunction(): string {
-  return `threads_fetch() {
+  return `# #3891: for each issue a reply names with \`split to #N\` (at most ten), read its
+# state and body and attach them, as \`issues\`, to the threads whose replies
+# name it. Who wrote the reply is the reader's question (\`login\` is kept on
+# each reply); this only fetches. An issue that could not be read is left
+# out, which the reader takes as "not open", so a failed read keeps a finding
+# blocking and never demotes one. It never fails the list: with no jq, no
+# reply naming an issue, or an unreadable response, the list comes back as given.
+threads_split_issues() {
+  local acc="\$1" nums n issue next issues='{}'
+  local api_base="\${${AI_REVIEW_LEDGER_API_VAR}:-https://api.github.com}"
+  nums=\$(printf '%s' "\${acc}" | jq -r '[.[]? | select(type == "object") | (.replies // [])[]? | select(type == "object") | .body | select(type == "string") | scan("(?i)split to #([0-9]+)")[0]] | unique | .[:10] | .[]' 2>/dev/null) || nums=""
+  for n in \${nums}; do
+    if issue=\$(curl -sS -f --max-time 20 -H "Authorization: Bearer \${${AI_REVIEW_LEDGER_TOKEN_VAR}}" -H "Accept: application/vnd.github+json" "\${api_base}/repos/\${${AI_REVIEW_LEDGER_REPO_VAR}}/issues/\${n}" 2>/dev/null) \\
+      && next=\$(printf '%s' "\${issue}" | jq -c --argjson acc "\${issues}" --arg n "\${n}" '\$acc + {(\$n): {state: (.state // ""), body: (.body // ""), author: (.user.login // ""), pullRequest: has("pull_request")}}' 2>/dev/null); then
+      issues="\${next}"
+    fi
+  done
+  if [ "\${issues}" = '{}' ]; then
+    printf '%s' "\${acc}"
+    return 0
+  fi
+  printf '%s' "\${acc}" | jq -c --argjson issues "\${issues}" 'map(if type == "object" then ([(.replies // [])[]? | select(type == "object") | .body | select(type == "string") | scan("(?i)split to #([0-9]+)")[0]]) as \$ns | . + {issues: (\$issues | with_entries(select(.key as \$k | \$ns | index(\$k))))} else . end)' 2>/dev/null || printf '%s' "\${acc}"
+}
+
+threads_fetch() {
   local threads_out="\$1"
   if ! command -v jq >/dev/null 2>&1; then
     threads_unmeasured "jq is not on this runner and the GraphQL response is JSON."
@@ -6751,7 +6775,7 @@ function threadsFetchFunction(): string {
     # skip an entry whose body is not a string and have a negative control;
     # jq silently dropping it would be a second decider with none.
     if ! threads_acc=\$(printf '%s' "\${response}" | jq -c --argjson acc "\${threads_acc}" \\
-      '\$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot")}]}]'); then
+      '\$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot"), login:(.author.login // null)}]}]'); then
       threads_unmeasured "the review threads on page \${threads_page} could not be reshaped."
       return 0
     fi
@@ -6770,6 +6794,9 @@ function threadsFetchFunction(): string {
       return 0
     fi
     if ! printf '%s' "\${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
+      # #3891: the issues a \`split to #N\` reply names, read once the list is complete.
+      # In a condition, so \`bash -e\` reads its status: a failed attachment keeps the list as it was.
+      if threads_split=\$(threads_split_issues "\${threads_acc}"); then threads_acc="\${threads_split}"; fi
       # In a condition, because the runner runs this under \`bash -e\`: a bare
       # write that failed (a full disk, an unwritable directory) ended the
       # step non-zero, and the steps after it did not run (#3107 review). A

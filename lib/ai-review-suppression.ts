@@ -69,6 +69,8 @@ import {
   type ReviewFinding,
 } from "./ai-review-rounds";
 import { threadReadingFromJson } from "./ai-review-threads";
+import { splitDemotionFromThreads } from "./ai-review-split";
+import { readPipelineAccount } from "./config-readers";
 import { normaliseRepoPath } from "./repo-path";
 import {
   AI_REVIEW_CARRY_ABSENT,
@@ -80,6 +82,7 @@ import {
 } from "./scaffold/ai-review-step";
 import type {
   AiReviewSuppressionGate,
+  SplitDemotionGate,
   FindingsUnansweredReading,
   PopulationOwedReading,
   PopulationThread,
@@ -420,6 +423,8 @@ export function productionSuppression(
   findingsUnanswered: FindingsUnansweredReading | null;
   /** #3276: the classes the earlier threads carry, from the same list; `null` when none is plumbed. */
   recurrence: AiReviewRecurrenceGate | null;
+  /** #3891 (CRC-N4): a blocking finding held by an open split issue, from the same list; `null` when none is plumbed. */
+  splitDemotion: SplitDemotionGate | null;
 } {
   const reader = checkoutLineReader(root);
   // CRC-B4 (#3546): the base read, from the ref the restore step fetched. The
@@ -447,7 +452,23 @@ export function productionSuppression(
           lineTextFor: reader.lineTextFor,
           anchorOccurrences: reader.occurrencesOf,
         });
-  return { gate, lineTextFor: reader.lineTextFor, linesOf: citedLines, populationOwed: owed, findingsUnanswered: unanswered, recurrence };
+  // #3891: the pipeline account, through the config reader. Only read when a
+  // thread list is plumbed. A corrupt config throws here and is not read as "no
+  // account" (.claude/rules/config-access.md); an absent one is `null`, which
+  // trusts no reply and demotes nothing.
+  const splitDemotion =
+    threadsPath === undefined || threadsPath === ""
+      ? null
+      : splitDemotionFromThreads(readOrNull(threadsPath), readPipelineAccount(root), reader.lineTextFor);
+  return {
+    gate,
+    lineTextFor: reader.lineTextFor,
+    linesOf: citedLines,
+    populationOwed: owed,
+    findingsUnanswered: unanswered,
+    recurrence,
+    splitDemotion,
+  };
 }
 
 /**

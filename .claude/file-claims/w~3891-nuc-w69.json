@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3891-nuc-w69",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "scripts/ai-review-answered.ts",
+        ".github/workflows/ai-review.yml",
+        "lib/scaffold/ai-review-step.ts"
+      ],
+      "issue": 3891
+    }
+  ]
+}
