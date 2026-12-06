@@ -294,6 +294,13 @@ describe("#990: the rule file's block is the router's table", () => {
     expect(tests).toContain("test/board-ready-rule.test.ts");
   });
 
+  test("a hunk inside a multi-line array names no key, and widens to the config readers", () => {
+    const { tests } = censusTestsFor([
+      change({ path: ".claude/rungate/config.json", added: ['      "helm-hold",'] }),
+    ]);
+    expect(tests).toContain("test/board-ready-rule.test.ts");
+  });
+
   test("a config key no test spells routes nothing from the config row, and another file's diff does not fire it", () => {
     const none = censusTestsFor([
       change({

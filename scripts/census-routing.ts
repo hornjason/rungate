@@ -856,11 +856,14 @@ function testFilesUnder(root: string, dir = "test"): string[] {
  */
 export function committedConfigKeyReaders(root: string, c: Change): string[] {
   const keys = configKeysChanged(c);
-  if (keys.length === 0) return [];
-  const keyRes = keys.map(k => new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`));
+  // A -U0 hunk inside a multi-line array names no key. The row then widens to
+  // every suite that reads the committed config, never to none.
+  const anyKey = keys.length === 0 && (c.added.length > 0 || c.removed.length > 0);
+  if (keys.length === 0 && !anyKey) return [];
+  const keyRes = keys.map(k => new RegExp(`(?<![\\w$])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w$])`));
   return testFilesUnder(root).filter(t => {
     const text = readFileSync(join(root, t), "utf-8");
-    return /config\.json/.test(text) && /rungate/.test(text) && keyRes.some(re => re.test(text));
+    return /config\.json/.test(text) && /rungate/.test(text) && (anyKey || keyRes.some(re => re.test(text)));
   });
 }
 
