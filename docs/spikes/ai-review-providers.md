@@ -1,6 +1,6 @@
 ---
 doc-type: research
-governs: .github/workflows/ai-review.yml
+governs: lib/scaffold/ai-review-step.ts
 created: 2026-12-06
 status: active
 owner: jason
@@ -49,8 +49,13 @@ Both secrets set: OAuth wins and the API key is never passed on. The check is
 always named `ai-review`, whichever mode ran. Bedrock is not resolved: ADR-025
 says the action supports Bedrock, Foundry and Anthropic's workload identity
 federation, and the job "resolves none", to be added when a consumer asks.
-`scripts/nightly-review.ts` carries its own copy of the same mode resolution,
-so a new mode is two edits.
+`scripts/nightly-review.ts` carries its own mode resolution, so a new mode
+would likely need an edit there too (the author's inference). It differs in one
+way that matters here: it uses Vertex only if the federation step succeeded and
+otherwise falls through to OAuth and then the API key. So if Vertex access
+ends, the nightly review survives on a secret and the pull-request job does
+not, because the pull-request job emits `vertex` as a generated literal with no
+fallback.
 
 ## The options
 
@@ -134,9 +139,11 @@ Cloud experience.
 each of 3 runs; the earlier default `claude-sonnet-5` $0.60 to $0.70 per run.
 Three runs per round gives $0.05 per round on Haiku. Rounds per PR averaged 2.7
 (737 runs over 273 branches, 2026-11-14 to 2026-11-22). So about $0.13 per PR
-on Haiku and about $1.88 on Sonnet. This is an estimate from a replay, not 10
-live rounds, and it is the only figure in this report that was measured at
-all.
+on Haiku. The audit's own Sonnet figure of about $1.88 per PR is $0.70 times
+2.7 with one run per round, the older job shape; on today's three runs per
+round Sonnet would be about $5.6. The 2.7 was also counted under that older
+shape. This is an estimate from a replay, not 10 live rounds, and it is the
+only figure in this report that was measured at all.
 
 **Rate limits and what a hit does.** READ, from a comment in the scaffold: the
 default region moved to `global` because `us-east5` returned 429 on a quota.
@@ -232,17 +239,21 @@ check. Nothing falls back to a secret, because `ci.vertex` outranks them.
 
 ### The trap
 
-The fix is a pull request (remove or change `ci.vertex`, re-scaffold), and
-that pull request also needs a green `ai-review`. Two things get it past:
+The fix is a pull request (remove or change `ci.vertex`, re-scaffold), and it
+regenerates `ai-review.yml`. READ: the review action refuses to run when the
+workflow file differs from the copy on the default branch, so a pull request
+that edits the workflow produces no findings payload, by design, and the job
+goes red ("UNMEASURED, not a passing review"). The scaffold's own comment says
+that without a waiver the file "can never be changed again, including to fix
+it". So the fix PR will not go green on the new credential, however well the
+secret is set. This is the expected route, not an edge case:
 
-- The workflow that runs on a `pull_request` event is the one in the pull
-  request's merge ref. So the fix PR runs the new mode on itself, and goes green
-  if the new credential is already set as a secret. This is GitHub's documented
-  behaviour and the reasoning of this spike; no run in this spike exercised it.
-- If it does not, the `ai-review-override` label turns the red into a pass and
-  disarms auto-merge, so the merge is manual. Anyone with write can apply it.
-  It is attribution and not gatekeeping, and it survives later pushes, so
-  remove it afterwards.
+- The `ai-review-override` label turns that red into a pass, records WAIVED,
+  and disarms auto-merge, so the merge is manual. Anyone with write can apply
+  it. It is attribution and not gatekeeping, and it survives later pushes, so
+  remove it after the merge.
+- Whether the new mode would have authenticated is then not tested by that PR.
+  The first PR after the merge is the first run of the new workflow.
 
 ### Order of steps
 
@@ -254,19 +265,22 @@ that costs time is 4.
    Anthropic Console account that is not the employer's. It is inert while
    `ci.vertex` is set, because Vertex outranks it. Confirm nothing else uses
    the name.
-2. **Rehearse on one repository.** Open a pull request on rungate that removes
-   `ci.vertex` and re-scaffolds, and watch which mode the job logs. This is the
-   claim the runbook leans on, and it is untested. Do not merge it until the day
-   it is needed.
+2. **Rehearse the two halves on one repository.** First, draft the pull
+   request that removes `ci.vertex` and re-scaffolds, and confirm its
+   `ai-review` goes red by design and that the label waives it; close it
+   unmerged. Second, to see the API key authenticate, run the job in a
+   throwaway repository with only the secret set, since a workflow-editing PR
+   cannot show it. Neither has been run in this spike.
 3. **The day access ends: stop the bleed.** Tell the lanes. Merges are blocked
    everywhere, so pause auto-merge arming rather than letting pull requests
    pile up red.
-4. **Re-point, repository by repository, rungate first.** In each, open the PR
-   from step 2 (remove `ci.vertex`, re-scaffold, commit the regenerated
-   `ai-review.yml`). If its own `ai-review` goes green on the API key, merge as
-   normal. If not, apply `ai-review-override` to that one PR and merge by hand.
+4. **Re-point, repository by repository, rungate first.** In each, open the
+   PR from step 2 (remove `ci.vertex`, re-scaffold, commit the regenerated
+   `ai-review.yml`), apply `ai-review-override` to that one PR, and merge by
+   hand: the label disarms auto-merge. Then remove the label.
 5. **Rebase the pull requests that were blocked.** Their next push runs the
-   merged workflow. Remove any `ai-review-override` label that was applied.
+   merged workflow, which is the first real run on the API key; if it fails,
+   read the job's error before assuming the key is wrong.
 6. **Set `RUNGATE_REQUIRE_AI_REVIEW` to `true`** on each repository once the
    key is confirmed, so a missing key fails rather than passing.
 7. **Re-measure cost** on the first real bills, since the estimate is Vertex's.
@@ -301,7 +315,7 @@ evaluated in this spike.
   UNMEASURED (no credential in this lane).
 - Every VENDOR line for data handling, limits and retention: unverified here.
 - Branch protection on all three repositories: UNMEASURED (no admin).
-- The rehearsal in step 2 of the runbook, which the whole switch-over depends
-  on.
+- The two rehearsals in step 2 of the runbook: that the label waives the fix
+  PR, and that the API key authenticates once the workflow is merged.
 - `docs/research/ai-review-audit.md` says the API key wins when both secrets are
   set; the code and `AI-REVIEW.md` say OAuth wins.
