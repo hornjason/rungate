@@ -2637,10 +2637,11 @@ export function jasonAskIdentity(url: string): string | null {
  * (`<key>#intent`) and later an outcome row (`<key>`), both carrying the same
  * `jasonAskBy`, so a filing is named by its base key: the outcome row's key, or
  * the intent row's key minus the suffix. It is `counted` when its outcome row
- * was emitted, or its intent row still stands — neither released nor settled
- * without an emission. A RELEASED reservation never reached the tracker and a
- * SETTLED one stands behind its outcome row, so neither is consumption of the
- * ask. A row with no session key is its own filing under a private base.
+ * was emitted and its intent was not released, or its intent row still stands —
+ * neither released nor settled without an emission. A RELEASED reservation never
+ * reached the tracker, so neither its intent nor the outcome row written ahead of
+ * it is consumption of the ask; a SETTLED one stands behind its outcome row, so
+ * the ask stays spent. A row with no session key is its own filing under a private base.
  *
  * `before` limits WHICH filings are looked at to those with a row ahead of that
  * ledger position, so a reservation can ask what came before it; every row is
@@ -2669,7 +2670,9 @@ export function askFilings(
     const counted =
       r.intent === true
         ? typeof r.key !== "string" || (!keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`) && !keys.has(`${r.key}${SETTLE_KEY_SUFFIX}`))
-        : r.emitted === true;
+        : // The hook appends the outcome row at PreToolUse and releases the INTENT later, when the
+          // command provably sent nothing: an outcome row whose intent was released is not consumption.
+          r.emitted === true && (typeof r.key !== "string" || !keys.has(`${r.key}${INTENT_KEY_SUFFIX}${RELEASE_KEY_SUFFIX}`));
     const prev = filings.get(base);
     filings.set(base, { by: r.jasonAskBy, counted: counted || (prev?.counted ?? false) });
   });

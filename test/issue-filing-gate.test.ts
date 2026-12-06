@@ -9365,6 +9365,17 @@ describe("FG-325..FG-339: a verified recorded ask waives the cap for one filing"
     const released = { ...gave, key: "k3#intent#released", intent: false, releases: "k3#intent" };
     const afterRelease = await run(filing(), commentBy("hornjason"), () => [...spent(), gave, released]);
     expect(afterRelease.rows[0].refusal, "a released reservation is not consumption").toBeNull();
+    // The shape the hook really writes: VerifyPhaseLock appends the outcome row (emitted, keyed
+    // `k4`) at PreToolUse, and FilingIntentRelease gives the intent back later when the command
+    // provably sent nothing. The outcome row must not keep the ask spent.
+    const outcome = { ...spent()[0], key: "k4", jasonAskBy: URL, emitted: true, intent: false };
+    const intent4 = { ...outcome, key: "k4#intent", emitted: false, intent: true };
+    const released4 = { ...intent4, key: "k4#intent#released", intent: false, releases: "k4#intent" };
+    const afterHookRelease = await run(filing(), commentBy("hornjason"), () => [...spent(), intent4, outcome, released4]);
+    expect(afterHookRelease.rows[0].refusal, "an outcome row whose intent was released is not consumption").toBeNull();
+    const settled4 = { ...intent4, key: "k4#intent#settled", intent: false, settles: "k4#intent" };
+    const afterSettle = await run(filing(), commentBy("hornjason"), () => [...spent(), intent4, outcome, settled4]);
+    expect(afterSettle.rows[0].refusal, "a settled filing stays consumed").toBe("JASON_ASK_UNVERIFIED");
     const standing = await run(filing(), commentBy("hornjason"), () => [...spent(), gave]);
     expect(standing.rows[0].refusal, "a standing reservation is").toBe("JASON_ASK_UNVERIFIED");
   });
