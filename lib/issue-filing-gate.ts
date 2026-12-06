@@ -1809,13 +1809,6 @@ export function reserveAllowance(
      * `REPO_FILINGS_PER_DAY`, the fail-closed side, never the raised one.
      */
     repoCap?: number;
-    /**
-     * The intent is appended and counted, and neither ceiling can refuse it
-     * (#3881): a filing a verified `jason-ask` admitted. The append and the
-     * read-back still happen, so an unwritable or unreadable ledger still
-     * refuses and the count stays honest. Absent means the cap applies.
-     */
-    waiveCap?: boolean;
   },
 ): AllowanceReading {
   // Nothing is appended for a filing whose repository cannot be named: there
@@ -1846,7 +1839,6 @@ export function reserveAllowance(
   const after = io.readLedger();
   if (after === null) return { outcome: "UNCOUNTABLE", intent };
   const ordinal = intentOrdinal(after, intent.key, run, io.now, io.window);
-  if (io.waiveCap === true) return { outcome: "WON", intent };
   if (ordinal > io.cap) return { outcome: "LOST", already: ordinal - 1, intent, scope: "run" };
   // The repository's budget, from the SAME re-read, so a filing in flight in
   // another checkout is as visible here as one in this one (#3286).
@@ -5126,9 +5118,9 @@ export async function filingGate(
     // REST. A declaration that cannot be verified is refused on its own
     // reason (`JASON_ASK_UNVERIFIED`) whether or not the cap is hit — it is a
     // false claim about who asked, and falling back to the cap would report on
-    // the count, which was never the question. Verified, it waives the cap's
-    // REFUSAL below and nothing else: the clause is still counted, reserved
-    // and written to the ledger, so the 24-hour count stays honest.
+    // the count, which was never the question. Verified, it is
+    // recorded on the row (`jasonAskBy`) and waives nothing: the cap still
+    // applies until #3909 ships the waiver with its reuse refusal.
     let jasonAskBy: string | null = null;
     let read2: FilingAdjudication = read2Class;
     if (read2Class.exemption === "jason-ask") {
@@ -5304,16 +5296,9 @@ export async function filingGate(
     // the clause through, and a clause that reaches the tracker must be counted
     // against SOME repository, so the reservation stage refuses it too (#3449).
     const unresolvedBlocks = unresolvedTarget && !planned.planned;
-    // A verified `jason-ask` waives the SPENT arm only, like a plan: an
-    // unreadable ledger or an unnamed repository still refuses, because the
-    // filing has to be countable for its waiver to be recorded (#3881).
-    const capped = uncountable || unresolvedBlocks || ((runOver || repoOver) && !planned.planned && jasonAskBy === null);
-    if (jasonAskBy !== null && wouldEmit && (runOver || repoOver) && !planned.planned) {
-      notes.push(
-        `[FindingArbiter] "${attempt.title}" is over the filing cap and was admitted on the repository owner's recorded ask ${jasonAskBy}. ` +
-          "It is counted and written to the ledger with exemption jason-ask; only the cap's refusal was waived.",
-      );
-    }
+    // A verified `jason-ask` waives NOTHING here: the cap waiver and its reuse
+    // refusal ship together in #3909 (Decisions ruling, #3881 issuecomment-7458249003).
+    const capped = uncountable || unresolvedBlocks || ((runOver || repoOver) && !planned.planned);
     const verdict: FilingAdjudication =
       wouldEmit && capped
         ? {
@@ -5640,9 +5625,6 @@ export async function filingGate(
         cap: rowCap,
         repoCap: repoCapFor(budgetKeyOf(attempts[index])).cap,
         budgetKey: budgetKeyOf(attempts[index]),
-        // Read off the row, never verified again: `jasonAskBy` was decided
-        // once, above, from the cited comment (#3881).
-        waiveCap: row.jasonAskBy != null,
       });
       if (reading.outcome === "WON") {
         reserved.push(reading.intent);

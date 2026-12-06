@@ -9189,14 +9189,15 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
 /**
  * FG-325..FG-336: the cap's fourth route — `Cannot be a comment: jason-ask` (#3881).
  *
- * A filing past the cap is admitted when its body quotes the repository
- * owner's recorded words and cites the comment that holds them. Every row
+ * A filing declaring `jason-ask` is verified against the repository
+ * owner's recorded words and the comment that holds them; it waives NO cap
+ * (the waiver is #3909). Every row
  * holds the ALLOWANCE fixed — spent, in this run — and varies what the cited
  * comment says, who wrote it, or whether it could be read. FG-326 is the
- * control: the same spent allowance with no `jason-ask` is `OVER_CAP`, so the
- * admission in FG-325 is the exemption and not an allowance that never bound.
+ * control: a spent allowance with no `jason-ask` is `OVER_CAP`; FG-325 shows a
+ * verified ask is `OVER_CAP` too.
  */
-describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", () => {
+describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap", () => {
   let dir: string;
   const at = "2026-12-06T12:00:00.000Z";
   const WORDS = "2. Yes, and make the filing cap adjustable";
@@ -9258,23 +9259,20 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
     mkdirSync(dir, { recursive: true });
   });
 
-  test("FG-325: at the cap, an owner comment that opens with the quoted line admits the filing, counted", async () => {
+  test("FG-325: at the cap, a verified owner ask is read once and recorded, but the cap still refuses OVER_CAP", async () => {
     const reads: unknown[] = [];
     const appended: any[] = [];
     const r = await run(filing(), async ref => (reads.push(ref), commentBy("hornjason")()), spent, appended);
     expect(r.rows, "one clause").toHaveLength(1);
-    expect(r.rows[0].refusal, "the cap's refusal is waived").toBeNull();
-    expect(r.refusal).toBeNull();
-    expect(r.rows[0].emitted).toBe(true);
+    expect(r.rows[0].refusal, "the cap is not waived (#3909 carries the waiver)").toBe("OVER_CAP");
+    expect(r.rows[0].emitted).toBe(false);
     expect(r.rows[0].exemption, "the ledger row shows the exemption").toBe("jason-ask");
-    expect(r.rows[0].jasonAskBy, "and names the comment it rode in on").toBe(URL);
     expect(reads, "one REST read of the cited comment, once").toMatchObject([
       { owner: "hornjason", repo: "agent-workbench", commentId: 7448664804 },
     ]);
-    expect(
-      appended.some(x => x.intent === true && x.jasonAskBy === URL),
-      "the intent is still written to the ledger, so the count stays honest",
-    ).toBe(true);
+    const under = await run(filing(), commentBy("hornjason"), () => []);
+    expect(under.rows[0].refusal, "under the cap a verified ask files normally").toBeNull();
+    expect(under.rows[0].jasonAskBy).toBe(URL);
   });
 
   test("FG-326 CONTROL: the SAME spent allowance without a jason-ask declaration is OVER_CAP, and nothing is read", async () => {
@@ -9318,7 +9316,7 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
     expect(reads).toBe(0);
   });
 
-  test("FG-331: a verified ask waives the cap's refusal only — an unreadable ledger still refuses", async () => {
+  test("FG-331: an unreadable ledger still refuses a verified ask", async () => {
     const r = await run(filing(), commentBy("hornjason"), () => null);
     expect(r.rows[0].refusal).toBe("UNMEASURED_CAP");
   });
@@ -9341,7 +9339,7 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
   test("FG-334: the gate does not itself refuse a reused ask — that is split out (successor issue); the audit flags it", async () => {
     const used = [...spent(), { ...spent()[0], key: "k2", jasonAskBy: URL, emitted: true, intent: false }];
     const again = await run(filing(), commentBy("hornjason"), () => used);
-    expect(again.rows[0].refusal, "no ledger-based consumed check in this change").toBeNull();
+    expect(again.rows[0].refusal, "no ledger-based consumed check in this change; the cap still binds").toBe("OVER_CAP");
   });
 
   test("FG-335: the cited date must match the comment's creation, and the URL must be the owner's own repository", async () => {
