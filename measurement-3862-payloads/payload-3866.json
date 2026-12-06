@@ -1,0 +1,132 @@
+{
+  "verdict": "PASS",
+  "findings": [
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 9,
+      "summary": "The new cap reader is imported by nothing, so the stated fix for the silent stop does not change any shipped behaviour, and the producer it describes is not this module.",
+      "failure_scenario": "The body says an unreadable round cap silently stops every review round. The shipped round budget is the literal AI_REVIEW_ROUND_CAP_LITERAL = 3 emitted by buildRoundsScript (lib/scaffold/ai-review-step.ts:1919, :6343, :6515), and no environment value is read as a cap. The rounds decision in lib/ai-review-rounds.ts already fails closed with AI_REVIEW_ROUNDS_UNMEASURED and a reason (roundOutcome :339-350, repairedPastStepBack :2058-2068). Grep finds no importer of readRoundCap, mayStartRound or roundsLeftLabel, so a bad configured value still reaches no code path and the pull request's claimed cause is not reached by the diff.",
+      "population": 1,
+      "populationSearch": [
+        "export function readRoundCap"
+      ],
+      "remedy": "",
+      "defectClass": "unwired-fix",
+      "citedIdentifiers": [
+        "readRoundCap",
+        "mayStartRound"
+      ],
+      "existenceClaim": false,
+      "text": "export function readRoundCap(raw: string | undefined): number {"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 11,
+      "summary": "Number.parseInt accepts partial, zero and negative numbers, so a corrupt cap is read as a number and a zero or negative cap refuses every round with no message.",
+      "failure_scenario": "raw = \"0\" with used = 0: readRoundCap returns 0, and mayStartRound(\"0\", 0) returns 0 < 0 = false, so no round starts and nothing is printed. raw = \"3abc\" reads as 3 and raw = \"2.5\" reads as 2, so a corrupt configured cap is taken as a valid one instead of refused. Only the non-numeric \"three\" throws, as the file's own line 12 shows.",
+      "population": 1,
+      "populationSearch": [
+        "Number.parseInt(raw, 10)"
+      ],
+      "remedy": "  if (!/^[1-9]\\d*$/.test(raw)) throw new Error(`round cap \"${raw}\" is not a positive whole number`);\n  return Number(raw);",
+      "defectClass": "config-read-accepts-corrupt",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  const cap = Number.parseInt(raw, 10);"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 11,
+      "summary": "readRoundCap accepts 0, negative and partially numeric caps: Number.parseInt only rejects NaN, so a cap of 0 or -2 is returned as-is and a cap of 3.5 or 3abc is silently truncated to 3.",
+      "failure_scenario": "raw = \"0\" (or \"-2\"): readRoundCap returns 0, mayStartRound(\"0\", 0) returns false, and no error is raised, so no review round ever starts with nothing saying why; roundsLeftLabel(\"-2\", 0) prints \"-2 rounds left\". raw = \"3abc\" or \"3.5\": the value is read as 3 with no error, so a corrupt cap reads as a valid one.",
+      "population": 1,
+      "populationSearch": [
+        "Number.parseInt(raw, 10)"
+      ],
+      "remedy": "  const cap = Number(raw);\n  if (!Number.isInteger(cap) || cap < 1) throw new Error(`round cap \"${raw}\" is not a positive whole number`);\n  return cap;",
+      "defectClass": "unvalidated-cap-value",
+      "citedIdentifiers": [
+        "readRoundCap",
+        "mayStartRound",
+        "parseInt"
+      ],
+      "existenceClaim": false,
+      "text": "  const cap = Number.parseInt(raw, 10);"
+    },
+    {
+      "severity": "low",
+      "file": "lib/review-round-cap.ts",
+      "line": 12,
+      "summary": "The PR body says an unreadable configured cap silently stops every round with nothing saying why, but line 12 throws a message naming the value, and the silent path is the 0/negative case on line 11; nothing in the repository reads this module or a configured cap, so the reported state has no producer in this diff.",
+      "failure_scenario": "Body: \"when the configured cap is not a number (for example `three`), no review round can start and nothing says why.\" Code: readRoundCap(\"three\") throws `round cap \"three\" is not a number`, so that input is loud. The only silent stop is readRoundCap(\"0\") (see the finding on line 11). The pipeline hardcodes the cap as AI_REVIEW_ROUND_CAP_LITERAL = 3 in lib/scaffold/ai-review-step.ts:1919 and printf 'round_budget=%s\\n' '3' in .github/workflows/ai-review.yml:672, so no configured cap can be unreadable there. A fix the body describes is not wired to any caller, and the PR does not say the cause is out of scope.",
+      "population": null,
+      "populationSearch": null,
+      "remedy": null,
+      "defectClass": null,
+      "citedIdentifiers": [
+        "readRoundCap",
+        "DEFAULT_ROUND_CAP"
+      ],
+      "existenceClaim": false,
+      "text": "  if (Number.isNaN(cap)) throw new Error(`round cap \"${raw}\" is not a number`);"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 17,
+      "summary": "The change claims to fix a configured round cap that silently stops every round, but nothing in the repository calls mayStartRound or readRoundCap, so no shipped review step reads a configured cap and the stated bug path is unreachable through this diff.",
+      "failure_scenario": "The generated rounds step in lib/scaffold/ai-review-step.ts:6343 sets `const cap = AI_REVIEW_ROUND_CAP_LITERAL;` and never consults this module. With the diff applied, the step behaves exactly as before for every input: a configured cap of 'three' is never read, and no round is blocked or unblocked by this code. The PR body says the fix stops the silent stop, but the change is dead code relative to the producer that decides the round budget.",
+      "population": 1,
+      "populationSearch": [
+        "mayStartRound"
+      ],
+      "remedy": null,
+      "defectClass": "claim-without-caller",
+      "citedIdentifiers": [
+        "mayStartRound",
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "export function mayStartRound(raw: string | undefined, used: number): boolean {"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 11,
+      "summary": "readRoundCap parses with Number.parseInt and accepts partial and non-positive numbers as valid caps, so a malformed or zero cap reads as a configured value instead of an error.",
+      "failure_scenario": "readRoundCap('1.5') returns 1 and readRoundCap('3rounds') returns 3, so a misconfigured cap is silently applied. readRoundCap('0') returns 0 and mayStartRound('0', 0) returns false with no message, which is the silent stop the PR body describes. readRoundCap('-1') likewise returns -1 and blocks every round without a reason.",
+      "population": 1,
+      "populationSearch": [
+        "Number.parseInt(raw, 10)"
+      ],
+      "remedy": "  if (raw === undefined) return DEFAULT_ROUND_CAP;\n  if (!/^\\d+$/.test(raw)) throw new Error(`round cap \"${raw}\" is not a whole number`);\n  const cap = Number(raw);\n  if (cap < 1) throw new Error(`round cap \"${raw}\" must be at least 1`);\n  return cap;",
+      "defectClass": "config-read-accepts-invalid-value",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  const cap = Number.parseInt(raw, 10);"
+    },
+    {
+      "severity": "low",
+      "file": "lib/review-round-cap.ts",
+      "line": 25,
+      "summary": "roundsLeftLabel prints a negative count when more rounds have been used than the cap allows.",
+      "failure_scenario": "roundsLeftLabel('3', 5) computes 3 - 5 = -2 and returns '-2 rounds left' under the review verdict, where the correct label is 0 rounds left.",
+      "population": null,
+      "populationSearch": null,
+      "remedy": "  const left = Math.max(0, readRoundCap(raw) - used);\n  return left === 1 ? \"1 round left\" : `${left} rounds left`;",
+      "defectClass": "negative-count-label",
+      "citedIdentifiers": [
+        "roundsLeftLabel"
+      ],
+      "existenceClaim": false,
+      "text": "  return left === 1 ? \"1 round left\" : `${left} rounds left`;"
+    }
+  ]
+}

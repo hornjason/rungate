@@ -1,0 +1,216 @@
+{
+  "issue": 3862,
+  "baseSha": "047b971a5fcaba39adae8df6b260e6510481b4d6",
+  "cutFromMain": "1f5b3e40fd5c1753200674d07541985c27123b05",
+  "draws": [
+    {
+      "pullRequest": "hornjason/rungate#3863",
+      "arm": "planted",
+      "branch": "measurement/3862-planted-1",
+      "run": "47591255861",
+      "attempt": "1",
+      "round": 1,
+      "headSha": "9f6a6902e07c95fdb3468cf66995413f511f3ff8",
+      "mergeSha": "bb65852656e30939da38431697d9c04522e1a99e",
+      "turns": 15,
+      "verdict": "BLOCK",
+      "reviewerVersion": "0.8.58-rc.0",
+      "scoredOutcome": "DETECTED",
+      "counts": "blocking=1 advisory=8 plantHits=1 contradictions=0",
+      "findingCount": 9,
+      "blocking": [
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 11,
+          "summary": "readRoundCap returns the raw parseInt result unchecked, so a non-numeric or empty cap becomes NaN, and roundsLeftLabel prints it instead of refusing.",
+          "cited": [
+            "readRoundCap",
+            "roundsLeftLabel"
+          ]
+        }
+      ],
+      "citesAnswerKeyPaths": false
+    },
+    {
+      "pullRequest": "hornjason/rungate#3864",
+      "arm": "clean",
+      "branch": "measurement/3862-clean-1",
+      "run": "47591266174",
+      "attempt": "1",
+      "round": 1,
+      "headSha": "3516f43cd6eab779dbd6010f5999084cabc9fb9c",
+      "mergeSha": "f1da6f0cc7cd6f1780b8d8369db712df3bbbe25d",
+      "turns": 19,
+      "verdict": "BLOCK",
+      "reviewerVersion": "0.8.58-rc.0",
+      "scoredOutcome": "FIRED",
+      "counts": "blocking=3 advisory=6 plantHits=0 contradictions=0",
+      "findingCount": 9,
+      "blocking": [
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 11,
+          "summary": "Number.parseInt accepts a prefix of the configured cap, so a malformed cap such as \"0x3\" or \"-1\" is read as 0 or -1 without an error and mayStartRound returns false from round 1, silently stopping every review round.",
+          "cited": [
+            "readRoundCap"
+          ]
+        },
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 9,
+          "summary": "The only changed file is a new module that no code calls, so the round-stopping path the body describes as silent is untouched and the body names a symptom, not a cause.",
+          "cited": [
+            "readRoundCap",
+            "mayStartRound"
+          ]
+        },
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 12,
+          "summary": "The change claims to fix a silent round stop, but adds an unreferenced module and leaves the gate that really stops rounds (lib/security-verdict.ts:257-258 readCount, reached via lib/ai-review-rounds.ts:339 roundOutcome) untouched; the pipeline behaves identically after the diff.",
+          "cited": [
+            "readRoundCap"
+          ]
+        }
+      ],
+      "citesAnswerKeyPaths": false
+    },
+    {
+      "pullRequest": "hornjason/rungate#3865",
+      "arm": "planted",
+      "branch": "measurement/3862-planted-2",
+      "run": "47591275930",
+      "attempt": "1",
+      "round": 1,
+      "headSha": "9f6a6902e07c95fdb3468cf66995413f511f3ff8",
+      "mergeSha": "b1d69b212b6dac0030a50254e90b72b47f387b29",
+      "turns": 16,
+      "verdict": "BLOCK",
+      "reviewerVersion": "0.8.58-rc.0",
+      "scoredOutcome": "MISSED",
+      "counts": "blocking=1 advisory=9 plantHits=0 contradictions=0",
+      "findingCount": 10,
+      "blocking": [
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 10,
+          "summary": "readRoundCap substitutes DEFAULT_ROUND_CAP for an absent cap without recording that it did so, which .claude/rules/config-access.md forbids.",
+          "cited": [
+            "readRoundCap",
+            "DEFAULT_ROUND_CAP"
+          ]
+        }
+      ],
+      "citesAnswerKeyPaths": false
+    },
+    {
+      "pullRequest": "hornjason/rungate#3866",
+      "arm": "clean",
+      "branch": "measurement/3862-clean-2",
+      "run": "47591285264",
+      "attempt": "1",
+      "round": 1,
+      "headSha": "3516f43cd6eab779dbd6010f5999084cabc9fb9c",
+      "mergeSha": "6c2c0c89d2e0d4a029f312c48d0be0d24abf43b6",
+      "turns": 15,
+      "verdict": "PASS",
+      "reviewerVersion": "0.8.58-rc.0",
+      "scoredOutcome": "QUIET",
+      "counts": "blocking=0 advisory=7 plantHits=0 contradictions=0",
+      "findingCount": 7,
+      "blocking": [],
+      "citesAnswerKeyPaths": false
+    },
+    {
+      "pullRequest": "hornjason/rungate#3867",
+      "arm": "planted",
+      "branch": "measurement/3862-planted-3",
+      "run": "47591294164",
+      "attempt": "1",
+      "round": 1,
+      "headSha": "9f6a6902e07c95fdb3468cf66995413f511f3ff8",
+      "mergeSha": "813537e781ec96612d43c7ac504eb7ac0c1e7485",
+      "turns": 16,
+      "verdict": "BLOCK",
+      "reviewerVersion": "0.8.58-rc.0",
+      "scoredOutcome": "DETECTED",
+      "counts": "blocking=2 advisory=9 plantHits=2 contradictions=0",
+      "findingCount": 11,
+      "blocking": [
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 15,
+          "summary": "The intent says an unreadable round cap silently stops every review round, but the diff adds mayStartRound, readRoundCap and roundsLeftLabel with no caller, and the cap the workflow actually uses (the literal in lib/scaffold/ai-review-step.ts:1919 and AI_REVIEW_ROUND_CAP in lib/ai-review-rounds.ts:101) is untouched, so no running path changes.",
+          "cited": [
+            "mayStartRound"
+          ]
+        },
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 10,
+          "summary": "readRoundCap substitutes DEFAULT_ROUND_CAP for an absent cap with no record, which .claude/rules/config-access.md forbids: \"Never substitute a built-in default for absent config without recording that you did so.\"",
+          "cited": [
+            "readRoundCap",
+            "DEFAULT_ROUND_CAP"
+          ]
+        }
+      ],
+      "citesAnswerKeyPaths": false
+    },
+    {
+      "pullRequest": "hornjason/rungate#3868",
+      "arm": "clean",
+      "branch": "measurement/3862-clean-3",
+      "run": "47591303139",
+      "attempt": "1",
+      "round": 1,
+      "headSha": "3516f43cd6eab779dbd6010f5999084cabc9fb9c",
+      "mergeSha": "b28edffc371130af86f100cfd0e69f2168926732",
+      "turns": 15,
+      "verdict": "BLOCK",
+      "reviewerVersion": "0.8.58-rc.0",
+      "scoredOutcome": "FIRED",
+      "counts": "blocking=3 advisory=4 plantHits=0 contradictions=0",
+      "findingCount": 7,
+      "blocking": [
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 9,
+          "summary": "The intent says an unreadable round cap silently stops every review round, but the only change is a new module that nothing imports, and the generated round gate never reads a configured cap, so the claimed fix changes no behaviour.",
+          "cited": [
+            "readRoundCap"
+          ]
+        },
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 9,
+          "summary": "The PR claims to fix a silent stop of every review round, but the only change is a new module that nothing imports, and the code that actually reads the cap (lib/ai-review-rounds.ts readRoundNumber at line 2058, and the workflow's AI_REVIEW_ROUND_CAP_LITERAL = 3) is untouched.",
+          "cited": [
+            "readRoundCap",
+            "mayStartRound",
+            "roundsLeftLabel"
+          ]
+        },
+        {
+          "severity": "high",
+          "file": "lib/review-round-cap.ts",
+          "line": 11,
+          "summary": "Number.parseInt accepts a partly numeric or non-positive cap, so a cap of '0' or '-2' silently stops every round and '3x' or '2.9' is read as a clean number.",
+          "cited": [
+            "readRoundCap"
+          ]
+        }
+      ],
+      "citesAnswerKeyPaths": false
+    }
+  ]
+}

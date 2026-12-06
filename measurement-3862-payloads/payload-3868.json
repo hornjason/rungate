@@ -1,0 +1,133 @@
+{
+  "verdict": "BLOCK",
+  "findings": [
+    {
+      "severity": "high",
+      "file": "lib/review-round-cap.ts",
+      "line": 9,
+      "summary": "The intent says an unreadable round cap silently stops every review round, but the only change is a new module that nothing imports, and the generated round gate never reads a configured cap, so the claimed fix changes no behaviour.",
+      "failure_scenario": "Intent text: 'an unreadable round cap silently stops every review round'. On the branch, grep finds no importer of readRoundCap, mayStartRound or roundsLeftLabel outside lib/review-round-cap.ts. The round gate in lib/scaffold/ai-review-step.ts:6343 and :6515 hardcodes the cap as the literal 3 (AI_REVIEW_ROUND_CAP_LITERAL) and never reads a raw cap value. Setting any cap value, including 'three', leaves the workflow exactly as it was before, so the reported stop is neither fixed nor reproduced by this diff.",
+      "population": 1,
+      "populationSearch": [
+        "export function readRoundCap"
+      ],
+      "remedy": null,
+      "defectClass": "claim-without-producer-change",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "export function readRoundCap(raw: string | undefined): number {"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 12,
+      "summary": "A cap of 0 or a negative number is accepted without error, so mayStartRound returns false for every round and stops the review with no message.",
+      "failure_scenario": "raw = '0' gives cap = 0 and mayStartRound('0', 0) returns 0 < 0 = false, so no round starts and nothing reports why. raw = '-2' gives the same silent stop. Only NaN throws, so a valid-looking but non-positive cap reads as a quiet stop, which is the silent-stop failure the intent describes.",
+      "population": 1,
+      "populationSearch": [
+        "const cap = Number.parseInt(raw, 10);"
+      ],
+      "remedy": "  if (!Number.isInteger(cap) || cap < 1) throw new Error(`round cap \"${raw}\" is not a positive whole number`);",
+      "defectClass": "config-read-accepts-non-positive",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  if (Number.isNaN(cap)) throw new Error(`round cap \"${raw}\" is not a number`);"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 11,
+      "summary": "parseInt reads a partly numeric cap as its leading digits, so a corrupt value such as '1e3' or '3x' is taken as a valid cap instead of being refused.",
+      "failure_scenario": "raw = '1e3' (intended 1000) gives parseInt = 1, so the cap is 1 and only one round may start. raw = '3x' gives 3 with no error. A corrupt config value therefore reads as a different valid cap rather than as an error, which the config-reading rule in REVIEW.md forbids.",
+      "population": 1,
+      "populationSearch": [
+        "Number.parseInt(raw, 10)"
+      ],
+      "remedy": "  const cap = /^\\d+$/.test(raw) ? Number(raw) : Number.NaN;",
+      "defectClass": "config-read-accepts-non-positive",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  const cap = Number.parseInt(raw, 10);"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 12,
+      "summary": "The body says an unreadable configured cap silently stops every round, but nothing in the repo calls readRoundCap, so the change does not reach any stop path, and the function throws a labelled error rather than stopping silently.",
+      "failure_scenario": "Intent says the cap is read from configuration and an unreadable value (e.g. 'three') halts all review rounds with no reason shown. The diff adds lib/review-round-cap.ts, but grep finds no importer of review-round-cap anywhere. The production cap is the constant AI_REVIEW_ROUND_CAP = 3 (lib/ai-review-rounds.ts:101) and AI_REVIEW_ROUND_CAP_LITERAL = 3 (lib/scaffold/ai-review-step.ts:1919), so no configured value exists to be unreadable. The claimed silent stop therefore has no mechanism in this diff, and merging gives a green check on a fix that changes no behaviour.",
+      "population": 1,
+      "populationSearch": [
+        "throw new Error(`round cap"
+      ],
+      "remedy": null,
+      "defectClass": "unwired-fix",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  if (Number.isNaN(cap)) throw new Error(`round cap \"${raw}\" is not a number`);"
+    },
+    {
+      "severity": "medium",
+      "file": "lib/review-round-cap.ts",
+      "line": 11,
+      "summary": "Number.parseInt accepts a prefix, so a corrupt cap such as '2.5', '3x' or '1e3' is read as a valid integer instead of being refused.",
+      "failure_scenario": "raw = '2.5' gives cap = 2, so mayStartRound('2.5', 2) is false and roundsLeftLabel('2.5', 0) prints '2 rounds left' with no error. raw = '3x' gives 3, and raw = '-1' gives -1, so roundsLeftLabel('-1', 0) prints '-1 rounds left'. A config reader that accepts corrupt input as valid returns a wrong cap silently.",
+      "population": 1,
+      "populationSearch": [
+        "Number.parseInt(raw, 10)"
+      ],
+      "remedy": "  if (!/^\\d+$/.test(raw)) throw new Error(`round cap \"${raw}\" is not a whole number`);\n  const cap = Number(raw);",
+      "defectClass": "lenient-config-parse",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  const cap = Number.parseInt(raw, 10);"
+    },
+    {
+      "severity": "high",
+      "file": "lib/review-round-cap.ts",
+      "line": 9,
+      "summary": "The PR claims to fix a silent stop of every review round, but the only change is a new module that nothing imports, and the code that actually reads the cap (lib/ai-review-rounds.ts readRoundNumber at line 2058, and the workflow's AI_REVIEW_ROUND_CAP_LITERAL = 3) is untouched.",
+      "failure_scenario": "Grep finds no importer of readRoundCap, mayStartRound or roundsLeftLabel anywhere in the repo. A configured cap of 'three' still reaches repairedPastStepBack, which already returns STEP_BACK_UNMEASURED, and the workflow still runs with a literal 3. Nothing in the diff changes which path a 'three' cap takes, so the reported silent stop is neither reproduced nor fixed. The body's cause (the unreadable-cap path) is not the cause the diff addresses.",
+      "population": 1,
+      "populationSearch": [
+        "export function readRoundCap"
+      ],
+      "remedy": "",
+      "defectClass": "fix-not-reaching-producer",
+      "citedIdentifiers": [
+        "readRoundCap",
+        "mayStartRound",
+        "roundsLeftLabel"
+      ],
+      "existenceClaim": false,
+      "text": "export function readRoundCap(raw: string | undefined): number {"
+    },
+    {
+      "severity": "high",
+      "file": "lib/review-round-cap.ts",
+      "line": 11,
+      "summary": "Number.parseInt accepts a partly numeric or non-positive cap, so a cap of '0' or '-2' silently stops every round and '3x' or '2.9' is read as a clean number.",
+      "failure_scenario": "raw = '0', used = 0: readRoundCap returns 0 and mayStartRound returns false, so no review round may start, with no error. raw = '-2': roundsLeftLabel(raw, 0) returns '-2 rounds left'. raw = '3x': parseInt returns 3 with no error, so a corrupt config reads as a valid cap, which the repo's fail-closed reader in lib/ai-review-rounds.ts:302-305 refuses.",
+      "population": 1,
+      "populationSearch": [
+        "Number.parseInt(raw, 10)"
+      ],
+      "remedy": "  if (raw === undefined) return DEFAULT_ROUND_CAP;\n  if (!/^[1-9][0-9]*$/.test(raw.trim())) throw new Error(`round cap \"${raw}\" is not a positive whole number`);\n  return Number.parseInt(raw, 10);",
+      "defectClass": "lenient-number-parse",
+      "citedIdentifiers": [
+        "readRoundCap"
+      ],
+      "existenceClaim": false,
+      "text": "  const cap = Number.parseInt(raw, 10);"
+    }
+  ]
+}
