@@ -116,7 +116,7 @@ function holdParagraph(id: string): string {
   return [
     `This issue carries \`${NEEDS_RUN_LABEL}\`: ${id} is \`needs: run\`, and no worker can make the run, so a repo that names \`${NEEDS_RUN_LABEL}\` in \`board.holdLabels\` keeps this card out of Ready.`,
     `Whoever takes the run — the person or session that will run the command and record the reading — removes the label to start it.`,
-    `\`work-this-next\` does not lift the label: board-ready ranks that label, but checks held labels separately, and this issue keeps that order.`,
+    `Adding \`work-this-next\` does not lift \`${NEEDS_RUN_LABEL}\`: board-ready ranks \`work-this-next\` cards, but it checks held labels separately and first, and this issue keeps that order.`,
   ].join(" ");
 }
 
