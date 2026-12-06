@@ -154,7 +154,7 @@ export function humanSteps(r: HumanStepReadings): string[] {
   const closingRef = requireClosingRefLine(r, slug);
   if (closingRef !== null) out.push(closingRef);
   out.push(...unreadWorkflows);
-  out.push(...requiredChecksLines(r, slug));
+  out.push(...requiredChecksLines(r));
   out.push(boardRow(r.boardId, r.secretPresent));
   return out;
 }
@@ -177,45 +177,78 @@ export function requireClosingRefLine(r: HumanStepReadings, slug: string): strin
   return null;
 }
 
-/** One line per process check the default branch does not require, or one UNMEASURED line. Empty when every check is required. */
-export function requiredChecksLines(r: HumanStepReadings, slug: string): string[] {
-  const out: string[] = [];
-  if (r.processChecks.length > 0) {
-    if (r.protection.kind === "UNMEASURED") {
-      out.push(`UNMEASURED: required checks (${r.processChecks.join(", ")}) — ${r.protection.why}`);
-    } else {
-      const { branch, contexts, statusChecks } = r.protection.value;
-      const missing = r.processChecks.filter(c => !contexts.includes(c));
-      if (missing.length > 0 && statusChecks === "required-checks") {
-        for (const check of missing) {
-          out.push(
-            `OWED: gh api -X POST repos/${slug}/branches/${branch}/protection/required_status_checks/contexts ` +
-              `-f 'contexts[]=${check}'   # ${check} runs on every pull request and blocks nothing until it is required; a merge bot of your own must wait for it too`,
-          );
-        }
-      } else if (missing.length > 0 && statusChecks === "unprotected") {
-        // PUT replaces the whole rule, which is safe only because there is no
-        // rule yet: it protects the branch and requires the missing checks.
-        const body = {
-          required_status_checks: { strict: false, contexts: missing },
-          enforce_admins: null,
-          required_pull_request_reviews: null,
-          restrictions: null,
-        };
-        out.push(
-          `OWED: gh api -X PUT repos/${slug}/branches/${branch}/protection --input - <<<'${JSON.stringify(body)}'` +
-            `   # ${branch} is unprotected; this protects it and requires ${missing.join(", ")}, nothing else`,
-        );
-      } else if (missing.length > 0) {
-        // Protected with no required checks: the POST above 404s here, so the
-        // rule is read and written back whole — what `--protect` does (#3933).
-        out.push(
-          `OWED: bunx rungate scaffold . --protect   # ${branch} is protected with no required checks; this reads its rule and writes it back requiring ${missing.join(", ")}`,
-        );
-      }
-    }
+// ── The protection plan ────────────────────────────────────────
+
+export type ProtectionPlan =
+  | { kind: "MET"; detail: string }
+  | { kind: "UNMEASURED"; why: string }
+  | {
+      kind: "WRITE";
+      branch: string;
+      /** `create`: no rule yet; `rewrite`: GET the rule and PUT it back with the additions; `add-checks`: POST the missing contexts. */
+      shape: "create" | "rewrite" | "add-checks";
+      toAdd: string[];
+      /** What the write does, in the words the OWED line and the report both print. */
+      summary: string;
+      /** Set when part of the ask could not be decided: the write still happens, and the outcome is UNMEASURED with this. */
+      unknown?: string;
+    };
+
+/**
+ * What `--protect` must do, from readings already taken. GitHub has no endpoint
+ * for conversation resolution alone, nor one that adds a check to a rule with
+ * none, so those are a whole-rule PUT; a rule that already requires checks takes
+ * the missing ones by POST. The write (`setup-repo-settings.ts`), the setup
+ * table's OWED line and the human-steps list all read THIS, so none of them can
+ * describe a different write than the one made (#3926 drifted three times, #3936).
+ */
+export function planProtection(h: HumanStepReadings): ProtectionPlan {
+  if (h.protection.kind === "UNMEASURED") return { kind: "UNMEASURED", why: h.protection.why };
+  const { branch, contexts, statusChecks, conversationResolution } = h.protection.value;
+  let toAdd = h.processChecks.filter(c => !contexts.includes(c));
+  let unknown: string | undefined;
+  if (h.unreadableWorkflows.length > 0) {
+    unknown = `process workflows could not be read (${h.unreadableWorkflows.join(", ")}), so the checks to require are unknown`;
+    toAdd = [];
   }
-  return out;
+  const resolutionUnread = conversationResolution === null || conversationResolution === undefined;
+  if (resolutionUnread && statusChecks !== "unprotected") {
+    unknown = [unknown, `whether ${branch} requires conversation resolution could not be read`].filter(Boolean).join("; ");
+  }
+  const needsResolution = statusChecks === "unprotected" || conversationResolution === false;
+  const list = toAdd.length > 0 ? ` and requires ${toAdd.join(", ")}` : "";
+  const nothing = (): ProtectionPlan =>
+    unknown !== undefined
+      ? { kind: "UNMEASURED", why: unknown }
+      : { kind: "MET", detail: `${branch} requires ${h.processChecks.join(", ") || "no process check"} and conversation resolution` };
+
+  if (statusChecks === "unprotected") {
+    if (unknown !== undefined) return { kind: "UNMEASURED", why: unknown }; // no guessed check list for a new rule
+    return { kind: "WRITE", branch, shape: "create", toAdd, summary: `protect ${branch}: require conversation resolution${list}` };
+  }
+  if (statusChecks === "no-required-checks" ? needsResolution || toAdd.length > 0 : needsResolution) {
+    return { kind: "WRITE", branch, shape: "rewrite", toAdd, unknown, summary: `rewrite the rule on ${branch}: require conversation resolution${list}` };
+  }
+  if (toAdd.length > 0) {
+    return { kind: "WRITE", branch, shape: "add-checks", toAdd, unknown, summary: `require ${toAdd.join(", ")} on ${branch}` };
+  }
+  return nothing();
+}
+
+/**
+ * The lines a plan owes, the one place its text is made: the OWED command, and
+ * UNMEASURED beside it when part of the ask could not be decided. Empty when met.
+ */
+export function protectionLines(plan: ProtectionPlan): string[] {
+  if (plan.kind === "MET") return [];
+  if (plan.kind === "UNMEASURED") return [`UNMEASURED: branch protection — ${plan.why}`];
+  const owed = `OWED: bunx rungate scaffold . --protect   # ${plan.summary}`;
+  return plan.unknown === undefined ? [owed] : [owed, `UNMEASURED: branch protection — ${plan.unknown}`];
+}
+
+/** The protection lines for the readings: one OWED command from the plan, or UNMEASURED. Empty when the rule is as `--protect` would leave it. */
+export function requiredChecksLines(r: HumanStepReadings): string[] {
+  return protectionLines(planProtection(r));
 }
 
 /**
