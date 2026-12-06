@@ -15,9 +15,8 @@ import { mergeBaseReadApplies } from "../lib/live-board-items.ts";
 import {
   BOARD_LIVE_READINGS_ISSUE,
   BOARD_PIPELINE_FILES,
-  checkoutMergeBase,
+  mergeBaseItemReader,
   mergeBaseReadingOf,
-  removeMergeBase,
   splitInherited,
   BOARD_PIPELINE_PREFIXES,
   liveBoardDecision,
@@ -282,9 +281,9 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     expect(mergeBaseReadApplies({ GITHUB_EVENT_NAME: "pull_request", GITHUB_WORKFLOW: "Release rehearsal" })).toBe(false);
   });
 
-  test("SC-2850: the merge base is checked out from a real repository, holds main's files and not the branch's, and is removed", () => {
-    const repo = mkdtempSync(join(tmpdir(), "rg-2850-repo-"));
-    const holder = mkdtempSync(join(tmpdir(), "rg-2850-tree-"));
+  test("SC-2850: the reader runs the command in the merge base's tree, takes a short twice, and reads nothing for an item main does not hold", () => {
+    const repo = mkdtempSync(join(tmpdir(), "rg-2850-reader-"));
+    const holder = mkdtempSync(join(tmpdir(), "rg-2850-reader-tree-"));
     try {
       const git = (...a: string[]) => {
         const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf-8" });
@@ -295,21 +294,51 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
         const r = spawnSync("git", a, { cwd: repo, encoding: "utf-8" });
         return { status: r.status, stdout: r.stdout ?? "" };
       };
+      const plan = (extra: object[]) =>
+        JSON.stringify({ stages: [{ items: [{ id: "B1", done: true, verify: "grep -qx met v.txt" }, ...extra] }] });
       git("init", "-q", "-b", "main");
-      writeFileSync(join(repo, "f.txt"), "main\n");
+      writeFileSync(join(repo, "v.txt"), "short\n");
+      writeFileSync(join(repo, "project-state.json"), plan([]));
       git("add", "-A");
-      git("commit", "-q", "-m", "base");
+      git("commit", "-q", "-m", "base: v.txt says short");
       const base = git("rev-parse", "HEAD");
       git("checkout", "-q", "-b", "pr");
-      writeFileSync(join(repo, "f.txt"), "branch\n");
-      git("commit", "-qam", "change");
+      // The head's tree says met. A reader that ran here, and not in the merge base's tree, would read met.
+      writeFileSync(join(repo, "v.txt"), "met\n");
+      git("commit", "-qam", "head: v.txt says met");
+      const counter = join(holder, "takes");
       const dir = join(holder, "tree");
-      expect(checkoutMergeBase(g, base, dir).ok).toBe(true);
-      expect(readFileSync(join(dir, "f.txt"), "utf-8"), "the tree read the branch, not the merge base").toBe("main\n");
-      removeMergeBase(g, dir);
+      const exec = (cmd: string, cwd: string) => {
+        writeFileSync(counter, (existsSync(counter) ? readFileSync(counter, "utf-8") : "") + "x");
+        return spawnSync("bash", ["-c", cmd], { cwd, encoding: "utf-8" });
+      };
+      const reader = mergeBaseItemReader({ git: g, base, dir, exec, describe: (i, r) => `${i.id} exited ${r.status}` });
+      const short = reader.read({ id: "B1", verify: "grep -qx met v.txt" });
+      expect(short.read, "the head's tree was read as the merge base's").toBe("short");
+      expect(readFileSync(counter, "utf-8").length, "a short was taken once").toBe(2);
+      // An item, or a command, that main's plan does not hold is not a reading of main.
+      const added = reader.read({ id: "E9", verify: "grep -qx met v.txt" });
+      expect(added.read, "an item only the head has was read at the merge base").toBe("unread");
+      const changed = reader.read({ id: "B1", verify: "grep -qx met v.txt || true" });
+      expect(changed.read, "a command only the head has was read at the merge base").toBe("unread");
+      reader.cleanup();
       expect(existsSync(dir), "the checkout was left behind").toBe(false);
-      const bad = checkoutMergeBase(g, "0".repeat(40), join(holder, "never"));
-      expect(bad.ok, "a commit that is not there was checked out").toBe(false);
+
+      // A blip on the first take does not read as a short main: the second take decides.
+      const flaky = join(holder, "flaky");
+      const blip = mergeBaseItemReader({
+        git: g,
+        base,
+        dir: join(holder, "tree2"),
+        exec: (_cmd, cwd) => (existsSync(flaky) ? { status: 0 } : (writeFileSync(flaky, "1"), { status: 1 })),
+        describe: () => "",
+      });
+      expect(blip.read({ id: "B1", verify: "grep -qx met v.txt" }).read, "one blip excused the pull request").toBe("met");
+      blip.cleanup();
+
+      const none = mergeBaseItemReader({ git: g, base: "0".repeat(40), dir: join(holder, "never"), exec, describe: () => "" });
+      expect(none.read({ id: "B1", verify: "x" }).read, "a commit that is not there was read").toBe("unread");
+      none.cleanup();
     } finally {
       rmSync(repo, { recursive: true, force: true });
       rmSync(holder, { recursive: true, force: true });

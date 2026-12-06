@@ -42,9 +42,8 @@ import {
   rereadShort,
   liveBoardDecision,
   mergeBaseReadingOf,
+  mergeBaseItemReader,
   splitInherited,
-  checkoutMergeBase,
-  removeMergeBase,
   type MergeBaseReading,
   readLiveBoardDiff,
   type DiffReading,
@@ -314,7 +313,8 @@ function retakeLiveItems(
  * Run every DONE item's verify command and tally the outcomes. The whole of
  * what decides red or green for the live plan, taking `exec` and `wait` so a
  * planted board can drive it (#3246): a live-board item that reads short is
- * held back, re-read, and reported in `failed` only if it is still short.
+ * held back, re-read, and reported in `failed` only if it is still short, and not
+ * even then when the merge base reads the same item short too (`inherited`, ADR-048).
  */
 function verifyDoneItems(
   stageList: readonly Stage[],
@@ -323,7 +323,7 @@ function verifyDoneItems(
   // #3664: the default runs them, so a caller that does not decide
   // never skips. Only the live plan's case passes the diff's decision.
   liveBoard: LiveBoardDecision = { run: true, why: "live-board done items: RUN — no decision was passed" },
-  // ADR-048 (SC-2850): given on a pull request, an item still short after the re-reads is read
+  // ADR-048, the merge-base reading: given on a pull request, an item still short after the re-reads is read
   // once more against the merge base's tree. Absent, a short item fails as it always did.
   mergeBase?: { base: string; read: (item: LiveShort) => MergeBaseReading },
 ) {
@@ -387,7 +387,7 @@ function verifyDoneItems(
     () => wait(LIVE_BOARD_REREAD_WAIT_MS),
     i => unmeasured.push(`${i.id}: ${i.verify} (could not run on a re-read)`),
   );
-  // SC-2850: only what is still short is read at the merge base, and only the merge base's
+  // ADR-048: only what is still short is read at the merge base, and only the merge base's
   // own `short` excuses it. Without a merge base to read, every item fails as before.
   const split = mergeBase
     ? splitInherited(stillShort, mergeBase.read, mergeBase.base)
@@ -412,38 +412,44 @@ const gitInRoot: GitRun = (args) => {
 const diffReading = (): DiffReading => readLiveBoardDiff(gitInRoot);
 
 /**
- * ADR-048 (SC-2850): on a pull request, the reader of one live item against the merge base's
+ * ADR-048: on a pull request, the reader of one live item against the merge base's
  * tree. The tree is checked out once, on the first item that needs it, in this same job; `cleanup`
  * removes it. `undefined` off a pull request, where there is no merge base to read.
  */
 function mergeBaseReader(): { base: string; read: (item: LiveShort) => MergeBaseReading; cleanup: () => void } | undefined {
   if (!mergeBaseReadApplies(process.env)) return undefined;
   const reading = diffReading();
-  const base = reading.read ? reading.base : "";
+  if (!reading.read) {
+    return { base: "", read: () => ({ read: "unread", why: `the diff was not read: ${reading.why}` }), cleanup: () => {} };
+  }
   const parent = mkdtempSync(join(tmpdir(), "rg-2850-base-"));
-  const dir = join(parent, "tree");
-  let tree: { ok: true } | { ok: false; why: string } | undefined;
-  const read = (item: LiveShort): MergeBaseReading => {
-    if (!reading.read) return { read: "unread", why: `the diff was not read: ${reading.why}` };
-    if (!tree) {
-      tree = checkoutMergeBase(gitInRoot, base, dir);
-      // The merge base's tree has no installed packages of its own: the commands run on this one's.
-      if (tree.ok && existsSync(join(ROOT, "node_modules"))) symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
-    }
-    if (!tree.ok) return { read: "unread", why: tree.why };
-    const fresh = mkdtempSync(join(tmpdir(), "rg-2850-reread-"));
-    try {
-      const r = run(item.verify, REREAD_COMMAND_BUDGET_MS, fresh, dir);
-      return mergeBaseReadingOf(r, COMMAND_NOT_FOUND, refusal(item, r));
-    } finally {
-      rmSync(fresh, { recursive: true, force: true });
-    }
+  const reader = mergeBaseItemReader({
+    git: gitInRoot,
+    base: reading.base,
+    dir: join(parent, "tree"),
+    // A board of its own per take: the run's kept board is the head's reading.
+    exec: (cmd, dir) => {
+      const fresh = mkdtempSync(join(tmpdir(), "rg-2850-reread-"));
+      try {
+        return run(cmd, REREAD_COMMAND_BUDGET_MS, fresh, dir);
+      } finally {
+        rmSync(fresh, { recursive: true, force: true });
+      }
+    },
+    describe: (item, r) => refusal({ ...item, what: "" }, r as ReturnType<Exec>),
+    // The merge base's tree has no installed packages of its own: its commands run on this one's.
+    prepare: (dir) => {
+      if (existsSync(join(ROOT, "node_modules"))) symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
+    },
+  });
+  return {
+    base: reading.base,
+    read: (item) => reader.read(item),
+    cleanup: () => {
+      reader.cleanup();
+      rmSync(parent, { recursive: true, force: true });
+    },
   };
-  const cleanup = () => {
-    if (tree?.ok) removeMergeBase(gitInRoot, dir);
-    rmSync(parent, { recursive: true, force: true });
-  };
-  return { base, read, cleanup };
 }
 
 /**
@@ -451,6 +457,9 @@ function mergeBaseReader(): { base: string; read: (item: LiveShort) => MergeBase
  * LIVE_VERIFY_BUDGET_MS), so 60s bounds a HUNG command, not a normal one.
  */
 const REREAD_COMMAND_BUDGET_MS = 60_000;
+/** The merge base's readings (ADR-048): the checkout, then up to 11 items taken twice at about 5s each; 300s bounds that, not a hung command. */
+const MERGE_BASE_READS_MS = 300_000;
+
 /**
  * The live case's ceiling with every re-round spent on a board that stays
  * short: the first pass, then per round a wait and a re-read of the live
@@ -459,7 +468,7 @@ const REREAD_COMMAND_BUDGET_MS = 60_000;
  * REREAD_COMMAND_BUDGET_MS, and this is a ceiling for the realistic case,
  * not a sum over that pathological one.
  */
-const LIVE_PLAN_WORST_CASE_MS = LIVE_VERIFY_BUDGET_MS + LIVE_BOARD_REREADS * (LIVE_BOARD_REREAD_WAIT_MS + 120_000);
+const LIVE_PLAN_WORST_CASE_MS = LIVE_VERIFY_BUDGET_MS + LIVE_BOARD_REREADS * (LIVE_BOARD_REREAD_WAIT_MS + 120_000) + MERGE_BASE_READS_MS;
 
 /**
  * #2612: one board per set of inputs for the whole run. Nine done items

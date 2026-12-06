@@ -317,7 +317,7 @@ export type MergeBaseReading =
   | { read: "met" | "short"; report: string }
   | { read: "unread"; why: string };
 
-/** What a merge-base reading was, for a test that checks the adapter: only a clean exit is met, and only a refusal is short. */
+/** What one take at the merge base was: only a clean exit is met, only a refusal is short, and a kill or a missing tool read nothing about main. */
 export function mergeBaseReadingOf(
   r: { status: number | null; stdout?: string | null; stderr?: string | null },
   commandNotFound: number,
@@ -376,6 +376,70 @@ export function checkoutMergeBase(git: GitRun, base: string, dir: string): { ok:
 /** Remove what {@link checkoutMergeBase} made. */
 export function removeMergeBase(git: GitRun, dir: string): void {
   git(["worktree", "remove", "--force", dir]);
+}
+
+/** Whether the plan at the merge base holds this item, done, with this very command. */
+export function itemAtBase(baseRaw: string | null, id: string, verify: string): boolean {
+  if (baseRaw === null) return false;
+  try {
+    const doc = JSON.parse(baseRaw) as { stages?: { items?: { id?: string; done?: boolean; verify?: string | null }[] }[] };
+    return (doc.stages ?? []).some((st) => (st.items ?? []).some((i) => i.id === id && i.done === true && i.verify === verify));
+  } catch {
+    return false;
+  }
+}
+
+/** Run one command in a directory; the caller gives each take a board of its own. */
+export type MergeBaseExec = (cmd: string, dir: string) => { status: number | null; stdout?: string | null; stderr?: string | null };
+
+/**
+ * The reader of live items against the merge base's tree (ADR-048, SC-2850),
+ * lazy: the tree is checked out on the first item that needs it, and `cleanup`
+ * removes it. The command is the HEAD's, run in main's tree, so a reading is a
+ * verdict about main only when main holds the same item with the same command
+ * (`itemAtBase`): a command, flag or script that only the head has fails at the
+ * base for a reason that is not the board, and is `unread`. A `short` is taken
+ * twice and holds only when both takes are short, so one blip at the base does
+ * not read as a short main. The comparison is per item, not per criterion: an
+ * item short on main and made shorter by the pull request is inherited.
+ */
+export function mergeBaseItemReader(o: {
+  git: GitRun;
+  base: string;
+  dir: string;
+  exec: MergeBaseExec;
+  /** The item's reading as the report shows it. */
+  describe: (item: { id: string; verify: string }, r: ReturnType<MergeBaseExec>) => string;
+  /** Called once the tree exists, e.g. to link installed packages into it. */
+  prepare?: (dir: string) => void;
+}): { read: (item: { id: string; verify: string }) => MergeBaseReading; cleanup: () => void } {
+  let tree: { ok: true } | { ok: false; why: string } | undefined;
+  let baseState: string | null = null;
+  const take = (item: { id: string; verify: string }): MergeBaseReading => {
+    const r = o.exec(item.verify, o.dir);
+    return mergeBaseReadingOf(r, COMMAND_NOT_FOUND, o.describe(item, r));
+  };
+  return {
+    read(item) {
+      if (!tree) {
+        tree = checkoutMergeBase(o.git, o.base, o.dir);
+        if (tree.ok) {
+          o.prepare?.(o.dir);
+          const st = o.git(["show", `${o.base}:${PLAN_FILE}`]);
+          baseState = st.status === 0 ? st.stdout : null;
+        }
+      }
+      if (!tree.ok) return { read: "unread", why: tree.why };
+      if (!itemAtBase(baseState, item.id, item.verify)) {
+        return { read: "unread", why: `${PLAN_FILE} at the merge base does not hold ${item.id} done with this command, so main's tree answers a different question` };
+      }
+      const first = take(item);
+      return first.read === "short" ? take(item) : first;
+    },
+    cleanup() {
+      if (tree?.ok) removeMergeBase(o.git, o.dir);
+    },
+  };
 }
 
 /**
