@@ -1,13 +1,13 @@
 {
   "claims": [
     {
-      "owner": "w/3813-nuc-w39",
+      "owner": "w/3827-nuc-w59",
       "paths": [
-        "scripts/audit-closing-references.ts",
         "lib/issue-decomposition.ts",
+        "scripts/audit-closing-references.ts",
         "test/audit-closing-references.test.ts"
       ],
-      "issue": 3813
+      "issue": 3827
     }
   ]
 }
