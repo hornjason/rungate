@@ -860,6 +860,23 @@ export function bankAfterAppend(
   if (bankText === null) {
     return { ok: false, refusal: "BANK_DRIFT", why: `${specPath} is deferred and the deferral bank could not be read` };
   }
+  if (was.criteria === 0) {
+    // A spec that stated no criterion has no prior count to drift from, so a
+    // missing row is its first one, not drift (#3907). A spec that already
+    // stated criteria and has no row still refuses, in `bankWithPromotion`.
+    let parsed: { deferred?: { path: string; criteria: number }[] } | undefined;
+    try {
+      parsed = JSON.parse(bankText);
+    } catch {
+      // Not JSON: `bankWithPromotion` refuses it with the reason.
+    }
+    if (parsed !== undefined && Array.isArray(parsed.deferred) && !parsed.deferred.some(d => d.path === specPath)) {
+      parsed.deferred.push({ path: specPath, criteria: now.criteria });
+      // The bank is kept in path order, so a new row lands where a reader looks for it.
+      parsed.deferred.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      return { ok: true, text: `${JSON.stringify(parsed, null, 2)}\n` };
+    }
+  }
   return bankWithPromotion(bankText, specPath, was.criteria, now.criteria);
 }
 

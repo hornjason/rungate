@@ -79,6 +79,54 @@ describe("bankAfterAppend: the bank after a criterion is appended", () => {
   });
 });
 
+/** #3907: the first criterion of a new deferred spec, which has no bank row yet. */
+describe("#3907: the first criterion of a deferred spec", () => {
+  const FIRST = "- [ ] SC-9300: the first criterion";
+  const empty = [
+    "---",
+    "doc-type: spec",
+    "testable: true",
+    "board-scope: deferred",
+    "---",
+    "",
+    "# Fixture",
+    "",
+    "## Success Criteria",
+    "",
+    "## Sources",
+    "",
+    "| Source | Note |",
+    "|---|---|",
+    "| a | b |",
+    "",
+  ].join("\n");
+  const bankWithoutRow = `${JSON.stringify({ deferred: [{ path: "specs/OTHER.md", criteria: 3 }] }, null, 2)}\n`;
+
+  test("a spec with no criterion and no bank row gets the row at 1, and the line lands above Sources", () => {
+    const after = placeScLine(empty, FIRST);
+    const lines = after.split("\n");
+    expect(lines.indexOf(FIRST)).toBeGreaterThan(lines.indexOf("## Success Criteria"));
+    expect(lines.indexOf(FIRST), "placed after the Sources heading").toBeLessThan(lines.indexOf("## Sources"));
+    const r = bankAfterAppend(bankWithoutRow, "specs/FIX.md", empty, after);
+    expect(r.ok).toBe(true);
+    expect(JSON.parse((r as { text: string }).text).deferred).toEqual([
+      { path: "specs/FIX.md", criteria: 1 },
+      { path: "specs/OTHER.md", criteria: 3 },
+    ]);
+  });
+
+  test("a spec that already states criteria and has no bank row still refuses BANK_DRIFT", () => {
+    const r = bankAfterAppend(bankWithoutRow, "specs/FIX.md", spec(true, [9001, 9002]), spec(true, [9001, 9002, 9003]));
+    expect(r.ok).toBe(false);
+    expect((r as { refusal: string }).refusal).toBe("BANK_DRIFT");
+  });
+
+  test("a spec with no criterion and an unreadable bank still refuses", () => {
+    expect(bankAfterAppend("not json", "specs/FIX.md", empty, placeScLine(empty, FIRST)).ok).toBe(false);
+    expect(bankAfterAppend(null, "specs/FIX.md", empty, placeScLine(empty, FIRST)).ok).toBe(false);
+  });
+});
+
 /**
  * #2845: a behavioural criterion create-sc places is one more criterion to
  * the bank, wherever in the spec it lands, so `--behavioral` moves the bank

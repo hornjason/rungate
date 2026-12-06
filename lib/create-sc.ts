@@ -733,6 +733,32 @@ export function placeScLine(spec: string, scLine: string): string {
   }
   const last = parseCriteria(text).filter(c => !regions.hidden[c.line - 1]).at(-1);
   if (last === undefined) {
+    // A spec with no criterion yet but a `## Success Criteria` heading (the
+    // one lib/spec-template.ts writes) gets the line at the end of that
+    // section, above the next `## ` heading (#3907). Headings inside a fence
+    // or comment are not headings (`regions.hidden`).
+    // A `# ` heading ends the section too: it is a higher level, so what
+    // follows it is not under Success Criteria.
+    const visibleH2 = (i: number) => !regions.hidden[i] && /^#{1,2} /.test(lines[i]);
+    const heading = lines.findIndex((l, i) => !regions.hidden[i] && /^## Success Criteria\s*$/.test(l));
+    if (heading >= 0) {
+      let at = heading + 1;
+      while (at < lines.length && !visibleH2(at)) at++;
+      while (at - 1 > heading && lines[at - 1].trim() === "") at--;
+      while (at < lines.length && regions.openAfter[at - 1]) at++;
+      const endOf = (i: number) => (raw[i]?.endsWith("\r") ? "\r" : "");
+      const eol = (at >= 2 ? endOf(at - 2) : "") || endOf(at - 1);
+      if (at === raw.length) {
+        // The file ends on this section's last line with no line break: that
+        // line gains its own ending, and the placed line takes the file's
+        // ending convention without adding a trailing break nobody had.
+        raw[at - 1] += eol;
+        raw.splice(at, 0, eol, scLine);
+        return raw.join("\n");
+      }
+      raw.splice(at, 0, ...(lines[at - 1].trim() === "" ? [] : [eol]), scLine + eol);
+      return raw.join("\n");
+    }
     // The ending of the file's last line break, so an appended line matches it.
     const lastBreak = spec.lastIndexOf("\n");
     const eol = lastBreak > 0 && spec[lastBreak - 1] === "\r" ? "\r\n" : "\n";
