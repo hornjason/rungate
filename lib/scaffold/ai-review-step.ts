@@ -6688,8 +6688,8 @@ threads_split_issues() {
   local api_base="\${${AI_REVIEW_LEDGER_API_VAR}:-https://api.github.com}"
   nums=\$(printf '%s' "\${acc}" | jq -r '[.[]? | select(type == "object") | (.replies // [])[]? | select(type == "object") | .body | select(type == "string") | scan("(?i)split to #([0-9]+)")[0]] | unique | .[:10] | .[]' 2>/dev/null) || nums=""
   for n in \${nums}; do
-    if issue=\$(curl -sS -f -H "Authorization: Bearer \${${AI_REVIEW_LEDGER_TOKEN_VAR}}" -H "Accept: application/vnd.github+json" "\${api_base}/repos/\${${AI_REVIEW_LEDGER_REPO_VAR}}/issues/\${n}" 2>/dev/null) \\
-      && next=\$(printf '%s' "\${issue}" | jq -c --argjson acc "\${issues}" --arg n "\${n}" '\$acc + {(\$n): {state: (.state // ""), body: (.body // ""), pullRequest: has("pull_request")}}' 2>/dev/null); then
+    if issue=\$(curl -sS -f --max-time 20 -H "Authorization: Bearer \${${AI_REVIEW_LEDGER_TOKEN_VAR}}" -H "Accept: application/vnd.github+json" "\${api_base}/repos/\${${AI_REVIEW_LEDGER_REPO_VAR}}/issues/\${n}" 2>/dev/null) \\
+      && next=\$(printf '%s' "\${issue}" | jq -c --argjson acc "\${issues}" --arg n "\${n}" '\$acc + {(\$n): {state: (.state // ""), body: (.body // ""), author: (.user.login // ""), pullRequest: has("pull_request")}}' 2>/dev/null); then
       issues="\${next}"
     fi
   done
@@ -6795,7 +6795,8 @@ threads_fetch() {
     fi
     if ! printf '%s' "\${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
       # #3891: the issues a \`split to #N\` reply names, read once the list is complete.
-      threads_acc=\$(threads_split_issues "\${threads_acc}")
+      # In a condition, so \`bash -e\` reads its status: a failed attachment keeps the list as it was.
+      if threads_split=\$(threads_split_issues "\${threads_acc}"); then threads_acc="\${threads_split}"; fi
       # In a condition, because the runner runs this under \`bash -e\`: a bare
       # write that failed (a full disk, an unwritable directory) ended the
       # step non-zero, and the steps after it did not run (#3107 review). A

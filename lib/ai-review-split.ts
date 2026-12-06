@@ -11,8 +11,16 @@
  *    into the thread) holds a reply saying `split to #N`;
  * 2. that reply's `login` is the pipeline account (`board.pipelineAccount`);
  *    anyone else's reply changes nothing, because a reply is free to write;
- * 3. #N is an issue (not a pull request) and is `open`; and
+ * 3. #N is an issue (not a pull request), is `open`, and was opened by the
+ *    pipeline account too (a pull request's author can write an issue, not
+ *    be the account); and
  * 4. #N's body quotes the finding's `file:line`.
+ *
+ * "The finding's own thread" is matched by the full `carryKey` or, when the
+ * reviewer re-raised the defect in different words, by the anchor alone
+ * (`file` + the text of the cited line, `anchorOnlyKey`). The anchor match
+ * has no distinctiveness screen of its own, unlike the suppression gate: its
+ * second pin is condition 4, an issue that quotes THIS finding's file:line.
  *
  * Anything short of all four, and every way of failing to read one (no thread
  * list, no account configured, an issue the carry step could not fetch),
@@ -27,7 +35,7 @@
  * moves, and only while #N is open.
  */
 
-import { carryKey } from "./ai-review-rounds";
+import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-review-findings";
 
@@ -38,7 +46,7 @@ interface SplitThread {
   keys: string[];
   /** Issue numbers named by a pipeline-account reply. */
   named: string[];
-  issues: Record<string, { state?: unknown; body?: unknown; pullRequest?: unknown }>;
+  issues: Record<string, { state?: unknown; body?: unknown; author?: unknown; pullRequest?: unknown }>;
 }
 
 function sameLogin(a: string, b: string): boolean {
@@ -56,7 +64,9 @@ export function quotesFileLine(body: string, file: string, line: number): boolea
   const needle = `${file}:${line}`;
   for (let at = body.indexOf(needle); at !== -1; at = body.indexOf(needle, at + 1)) {
     const next = body.charAt(at + needle.length);
-    if (!/[0-9]/.test(next)) return true;
+    const before = at === 0 ? "" : body.charAt(at - 1);
+    // Neither end may run on: `:12` is not `:123`, `lib/a.ts` is not `xlib/a.ts`.
+    if (!/[0-9]/.test(next) && !/[A-Za-z0-9_.\/-]/.test(before)) return true;
   }
   return false;
 }
@@ -116,17 +126,19 @@ export function splitDemotionFromThreads(
     if (key === null) return { demote: false, reason: "the finding has no key to find its thread by" };
     const threads = splitThreads(text, pipelineAccount);
     if (typeof threads === "string") return { demote: false, reason: threads };
-    const mine = threads.filter(t => t.keys.includes(key));
+    const anchor = anchorOnlyKey(key);
+    const mine = threads.filter(t => t.keys.includes(key) || (anchor !== null && t.keys.some(k => anchorOnlyKey(k) === anchor)));
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key" };
     for (const thread of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
         if (issue === undefined) continue;
         if (issue.state !== "open" || issue.pullRequest === true || typeof issue.body !== "string") continue;
+        if (typeof issue.author !== "string" || !sameLogin(issue.author, pipelineAccount)) continue;
         if (!quotesFileLine(issue.body, f.file, f.line)) continue;
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, and its body quotes ${f.file}:${f.line}`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}`,
         };
       }
     }

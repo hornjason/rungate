@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 
 import { splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
@@ -48,7 +49,7 @@ const noLineText = () => undefined;
 interface ThreadOpts {
   login?: string | null;
   reply?: string;
-  issue?: { state?: string; body?: string; pullRequest?: boolean } | null;
+  issue?: { state?: string; body?: string; author?: string; pullRequest?: boolean } | null;
   issueNumber?: number;
   key?: string | null;
 }
@@ -57,7 +58,7 @@ interface ThreadOpts {
 function threadsText(o: ThreadOpts = {}): string {
   const key = o.key === undefined ? carryKey(finding(), undefined) : o.key;
   const n = o.issueNumber ?? 3876;
-  const issue = o.issue === undefined ? { state: "open", body: `Cut-list pagination, ${FILE}:${LINE}.` } : o.issue;
+  const issue = o.issue === undefined ? { state: "open", author: ACCOUNT, body: `Cut-list pagination, ${FILE}:${LINE}.` } : o.issue;
   return JSON.stringify([
     {
       id: "T1",
@@ -69,7 +70,7 @@ function threadsText(o: ThreadOpts = {}): string {
   ]);
 }
 
-function read(text: string | null, account: string | null = ACCOUNT) {
+function read(text: string | null, account: string | null = ACCOUNT, lineText: (f: never) => string | undefined = noLineText) {
   return readAiReviewFindings(
     payload(),
     undefined,
@@ -77,7 +78,7 @@ function read(text: string | null, account: string | null = ACCOUNT) {
     null,
     undefined,
     null,
-    splitDemotionFromThreads(text, account, noLineText),
+    splitDemotionFromThreads(text, account, lineText),
   );
 }
 
@@ -98,7 +99,7 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
   });
 
   test("the same issue closed: the finding blocks again", () => {
-    const r = read(threadsText({ issue: { state: "closed", body: `${FILE}:${LINE}` } }));
+    const r = read(threadsText({ issue: { state: "closed", author: ACCOUNT, body: `${FILE}:${LINE}` } }));
     expect(r.outcome).toBe("BLOCKED");
     expect(r.blockingReported).toHaveLength(1);
   });
@@ -113,15 +114,33 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
   });
 
   test("an issue that does not quote file:line does not hold the finding", () => {
-    expect(read(threadsText({ issue: { state: "open", body: "something else entirely" } })).outcome).toBe("BLOCKED");
+    expect(read(threadsText({ issue: { state: "open", author: ACCOUNT, body: "something else entirely" } })).outcome).toBe("BLOCKED");
     // `:12` is not `:123`.
-    expect(read(threadsText({ issue: { state: "open", body: `${FILE}:123` } })).outcome).toBe("BLOCKED");
+    expect(read(threadsText({ issue: { state: "open", author: ACCOUNT, body: `${FILE}:123` } })).outcome).toBe("BLOCKED");
   });
 
   test("a pull request, an unfetched issue or an issue with no body does not hold the finding", () => {
-    expect(read(threadsText({ issue: { state: "open", body: `${FILE}:${LINE}`, pullRequest: true } })).outcome).toBe("BLOCKED");
+    expect(read(threadsText({ issue: { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}`, pullRequest: true } })).outcome).toBe("BLOCKED");
     expect(read(threadsText({ issue: null })).outcome).toBe("BLOCKED");
-    expect(read(threadsText({ issue: { state: "open" } })).outcome).toBe("BLOCKED");
+    expect(read(threadsText({ issue: { state: "open", author: ACCOUNT } })).outcome).toBe("BLOCKED");
+  });
+
+  test("an issue opened by anyone but the pipeline account does not hold the finding", () => {
+    expect(read(threadsText({ issue: { state: "open", author: "pr-author", body: `${FILE}:${LINE}` } })).outcome).toBe("BLOCKED");
+    expect(read(threadsText({ issue: { state: "open", body: `${FILE}:${LINE}` } })).outcome).toBe("BLOCKED");
+  });
+
+  test("a finding re-raised in different words is held through its anchor (file + line text)", () => {
+    const text = "const page = list.slice(0, 100);";
+    const lineText = () => text;
+    const posted = carryKey(finding({ summary: "the cut list silently truncates at 100" }), text);
+    // Held: same file, same line text, different wording.
+    expect(read(threadsText({ key: posted }), ACCOUNT, lineText).outcome).toBe("CLEAN");
+    // Not held: the same wording change at a DIFFERENT line text is another place.
+    const other = carryKey(finding({ summary: "the cut list silently truncates at 100" }), "const other = 1;");
+    expect(read(threadsText({ key: other }), ACCOUNT, lineText).outcome).toBe("BLOCKED");
+    // Not held with no readable line text: only the verbatim key can match.
+    expect(read(threadsText({ key: posted }), ACCOUNT, noLineText).outcome).toBe("BLOCKED");
   });
 
   test("a reply that names a different issue than the one fetched does not hold the finding", () => {
@@ -158,11 +177,79 @@ describe("#3891: helpers", () => {
     expect(quotesFileLine("see lib/a.ts:12.", "lib/a.ts", 12)).toBe(true);
     expect(quotesFileLine("lib/a.ts:123 then lib/a.ts:12", "lib/a.ts", 12)).toBe(true);
     expect(quotesFileLine("lib/a.ts:123", "lib/a.ts", 12)).toBe(false);
+    // Nor does a longer path ending in the same name.
+    expect(quotesFileLine("see other/lib/a.ts:12", "lib/a.ts", 12)).toBe(false);
+    expect(quotesFileLine("see `lib/a.ts:12`", "lib/a.ts", 12)).toBe(true);
   });
 
   test("splitTargets reads every `split to #N`", () => {
     expect(splitTargets("Split to #4 and split to #5")).toEqual(["4", "5"]);
     expect(splitTargets(undefined)).toEqual([]);
+  });
+});
+
+describe("#3891: the carry step's bash, run with a fake curl", () => {
+  const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf8");
+  const start = yml.indexOf("          threads_split_issues() {");
+  const end = yml.indexOf("\n          }\n", start);
+  const fn = yml.slice(start, end + "\n          }\n".length);
+
+  function run(responses: Record<string, string | null>, acc: unknown): { code: number | null; out: string } {
+    const dir = mkdtempSync(join(tmpdir(), "split-carry-"));
+    try {
+      const cases = Object.entries(responses)
+        .map(([n, body]) =>
+          body === null
+            ? `  */issues/${n}) exit 22 ;;`
+            : `  */issues/${n}) printf '%s' '${body}' ;;`,
+        )
+        .join("\n");
+      const curl = join(dir, "curl");
+      writeFileSync(curl, `#!/bin/bash\nfor a in "$@"; do last="$a"; done\ncase "$last" in\n${cases}\n  *) exit 22 ;;\nesac\n`);
+      chmodSync(curl, 0o755);
+      const script = join(dir, "run.sh");
+      writeFileSync(script, `set -e\n${fn}\nthreads_split_issues "$1"\n`);
+      const r = Bun.spawnSync(["bash", script, JSON.stringify(acc)], {
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, AI_REVIEW_LEDGER_TOKEN: "t", AI_REVIEW_LEDGER_REPO: "o/r" },
+      });
+      return { code: r.exitCode, out: r.stdout.toString() };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const thread = (body: string) => ({ id: "T", isResolved: false, body: "b", replies: [{ body, bot: false, login: ACCOUNT }] });
+
+  test("the function was found in the generated workflow", () => {
+    expect(fn).toContain("threads_split_issues()");
+    expect(fn.trimEnd().endsWith("}")).toBe(true);
+  });
+
+  test("an issue is attached with state, body, author and pullRequest; a PR is marked", () => {
+    const r = run(
+      {
+        "7": JSON.stringify({ state: "open", body: "lib/a.ts:1", user: { login: ACCOUNT } }),
+        "8": JSON.stringify({ state: "open", body: "x", user: { login: ACCOUNT }, pull_request: {} }),
+      },
+      [thread("split to #7"), thread("split to #8")],
+    );
+    expect(r.code).toBe(0);
+    const out = JSON.parse(r.out);
+    expect(out[0].issues["7"]).toEqual({ state: "open", body: "lib/a.ts:1", author: ACCOUNT, pullRequest: false });
+    expect(out[1].issues["8"].pullRequest).toBe(true);
+  });
+
+  test("a failed fetch leaves the issue out and the list as given, exit 0 under bash -e", () => {
+    const acc = [thread("split to #9")];
+    const r = run({ "9": null }, acc);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toEqual(acc);
+  });
+
+  test("a thread naming no issue gets none attached", () => {
+    const r = run({ "7": JSON.stringify({ state: "open", body: "", user: { login: ACCOUNT } }) }, [thread("split to #7"), thread("nothing")]);
+    const out = JSON.parse(r.out);
+    expect(out[1].issues).toEqual({});
   });
 });
 
@@ -172,6 +259,6 @@ describe("#3891: the carry step in the generated workflow", () => {
   test("keeps each reply's login and fetches the issues a reply names", () => {
     expect(yml).toContain("login:(.author.login // null)");
     expect(yml).toContain("threads_split_issues()");
-    expect(yml).toContain("threads_acc=$(threads_split_issues");
+    expect(yml).toContain('threads_split=$(threads_split_issues "${threads_acc}")');
   });
 });
