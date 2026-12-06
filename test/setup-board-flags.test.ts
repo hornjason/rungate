@@ -11,6 +11,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { missingBoardKeys, readBoardBlock, readLabelNames, SETUP_STEPS, type SetupContext } from "../lib/scaffold/setup-steps";
+import { boardSetupKeys, DEFAULT_HOLD_LABELS } from "../lib/board-init";
 import type { Reading } from "../lib/scaffold/human-steps";
 
 const read = <T>(value: T): Reading<T> => ({ kind: "READ", value });
@@ -35,6 +36,14 @@ describe("SC-2845: the board row reads the keys --board writes", () => {
     expect((s as { command: string }).command).toContain("board.queueLabel");
     expect(missingBoardKeys(undefined)).toEqual(["holdLabels", "engineSpec", "milestonePrefix", "expediteLabel", "queueLabel"]);
     expect(missingBoardKeys({ ...FULL, holdLabels: [] })).toEqual(["holdLabels"]);
+  });
+
+  test("SC-2845: what the row calls missing, the writer fills (an empty holdLabels, a blank key)", () => {
+    const ask = { holdLabels: null, engineSpec: "specs/P.md", milestonePrefix: "Engine" };
+    const stuck = { ...FULL, holdLabels: [], engineSpec: "  " };
+    expect(missingBoardKeys(stuck)).toEqual(["holdLabels", "engineSpec"]);
+    expect(boardSetupKeys(stuck, ask)).toEqual({ holdLabels: [...DEFAULT_HOLD_LABELS], engineSpec: "specs/P.md" });
+    expect(boardSetupKeys(FULL, ask)).toEqual({});
   });
 
   test("SC-2845: a board block that could not be read is UNMEASURED, never MET", () => {

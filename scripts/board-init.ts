@@ -315,7 +315,8 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
   try {
     for (const l of await setupLines()) console.log(`board-init: ${l}`);
   } catch (e) {
-    return refuse(`the board and its config are whole, but a label could not be made (${(e as Error).message})`);
+    console.error(`board-init: UNMEASURED — the board and its config are whole, but a label could not be made (${(e as Error).message}). Run it again to make the labels.`);
+    return REFUSAL_EXIT;
   }
   return 0;
 }

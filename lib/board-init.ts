@@ -42,6 +42,7 @@
 
 import { type PullRequestAuthor, updateBotAuthored } from "./closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "./github";
+import setupLabelData from "../config/board-setup-labels.json";
 
 /** The Status options GitHub gives a new project. */
 export const GITHUB_DEFAULT_STATUS = ["Todo", "In Progress", "Done"] as const;
@@ -442,7 +443,7 @@ export const DEFAULT_HOLD_LABELS: readonly string[] = ["helm-hold", "ready-for-h
 /** `board.queueLabel` when none is set: the label board-intake and helm-file put on queued work. */
 export const DEFAULT_QUEUE_LABEL = "engine";
 /** `board.expediteLabel` when none is set: the label that promotes an issue to the top of Ready. */
-export const DEFAULT_EXPEDITE_LABEL = "work-this-next";
+export const DEFAULT_EXPEDITE_LABEL: string = setupLabelData.expediteLabel;
 
 export interface SetupLabel {
   name: string;
@@ -451,11 +452,7 @@ export interface SetupLabel {
 }
 
 /** The three labels setup always creates (SC-2845); the queue and hold labels are added from config. */
-export const FIXED_SETUP_LABELS: readonly SetupLabel[] = [
-  { name: "work-this-next", color: "FBCA04", description: "Promotes the issue to the top of Ready" },
-  { name: "helm-hold", color: "B60205", description: "Held: the Ready filler will not promote it" },
-  { name: "needs-criterion", color: "D93F0B", description: "Names no criterion: closing-references will refuse its pull request" },
-];
+export const FIXED_SETUP_LABELS: readonly SetupLabel[] = setupLabelData.labels;
 
 const KNOWN_LABELS: Readonly<Record<string, Omit<SetupLabel, "name">>> = {
   "ready-for-human": { color: "D93F0B", description: "Waits on a person" },
@@ -479,11 +476,11 @@ export function boardSetupKeys(
   const out: Record<string, unknown> = {};
   if (ask.holdLabels !== null) {
     if (JSON.stringify(board.holdLabels) !== JSON.stringify(ask.holdLabels)) out.holdLabels = [...ask.holdLabels];
-  } else if (board.holdLabels === undefined || board.holdLabels === null) {
+  } else if (board.holdLabels === undefined || board.holdLabels === null || (Array.isArray(board.holdLabels) && board.holdLabels.length === 0)) {
     out.holdLabels = [...DEFAULT_HOLD_LABELS];
   }
   const fill = (key: string, value: string | null) => {
-    if (value !== null && (board[key] === undefined || board[key] === null || board[key] === "")) out[key] = value;
+    if (value !== null && (board[key] === undefined || board[key] === null || (typeof board[key] === "string" && (board[key] as string).trim() === ""))) out[key] = value;
   };
   fill("expediteLabel", DEFAULT_EXPEDITE_LABEL);
   fill("queueLabel", DEFAULT_QUEUE_LABEL);
