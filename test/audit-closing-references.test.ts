@@ -23,7 +23,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { specCriteriaIn } from "../lib/board-mirror";
 import { closingCriteria } from "../lib/closing-reference-audit";
-import { adrPlacement, hasDecompositionTable, unreadablePlanHeader } from "../lib/issue-decomposition";
+import { adrPlacement, hasDecompositionTable, parseDecompositionPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { PRE_PR_EVIDENCE_PREFIX } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "audit-closing-references.ts");
@@ -1026,6 +1026,22 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(unreadablePlanHeader(doc("| Layer | Files |\n|---|---|\n| a | b |\n")), "unrelated Files table").toBeNull();
     expect(unreadablePlanHeader(doc(bad, "## Options")), "a Criterion table outside the Decomposition section").toBeNull();
     expect(unreadablePlanHeader(doc("None, on purpose.")), "prose").toBeNull();
+  });
+
+  test("#3813 round 12: a fenced example header ahead of the real plan is not the plan, and a plan after an unclosed fence is refused", () => {
+    const good = TABLE;
+    const fenced = "```\n| Criterion | Outcome | Files |\n|---|---|---|\n| SC-9 | example | lib/e.ts |\n```\n\n";
+    // The parser skips the quoted header and reads the real table's rows.
+    const read = parseDecompositionPlan(`# ADR\n\n## Decomposition\n\n${fenced}${good}`);
+    expect(read.rows.length, "the real table's rows are read").toBeGreaterThan(0);
+    expect(read.rows.some(r => r.criterion === "SC-9"), "the fenced example is not a row").toBe(false);
+    // Only a fenced header: nothing to read, UNMEASURED rather than the example as a plan.
+    expect(parseDecompositionPlan(`# ADR\n\n${fenced}`).reading).toBe("UNMEASURED");
+    // An unclosed fence: a plan-shaped table after it reads as code, so it is refused by name.
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
+    expect(unreadablePlanHeader(`# ADR\n\n## Decomposition\n\n\`\`\`\nquote\n${bad}`)).toBe("| Criterion | Slice | Files |");
+    // An unclosed fence with no plan-shaped line after it is not refused.
+    expect(unreadablePlanHeader("# ADR\n\n```\njust code\n")).toBeNull();
   });
 
   test("#3813: the real docs/adr/ tree holds no ADR this check would refuse", () => {

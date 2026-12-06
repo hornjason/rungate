@@ -288,7 +288,11 @@ function tableBody(lines: string[], start: number): { at: number; line: string }
 
 export function parseDecompositionPlan(content: string): DecompositionReading {
   const lines = content.split("\n");
-  const start = lines.findIndex(l => HEADER.test(l));
+  // #3813 round 12: a header inside a fenced block is quoted text, the reading
+  // `unreadablePlanHeader` takes — one fence reader, so the two agree on which
+  // table is the plan. A CR is stripped for the fence read only.
+  const fenceRoles = readFences(lines.map(l => l.replace(/\r$/, ""))).roles;
+  const start = lines.findIndex((l, i) => fenceRoles[i] === "prose" && HEADER.test(l));
   if (start === -1) {
     return {
       reading: "UNMEASURED",
@@ -1376,7 +1380,13 @@ export function unreadablePlanHeader(text: string): string | null {
       .toLowerCase();
   const isSeparator = (l: string | undefined) => l !== undefined && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l);
   // The shared fence reader (#2130): a quoted table is never read.
-  const { roles } = readFences(lines);
+  const { roles, unclosedAt } = readFences(lines);
+  // An unclosed fence runs to the end, so a plan-shaped line after it reads as code and would
+  // pass; refuse it as `findFilesSection` does (#3813 round 12).
+  if (unclosedAt !== null) {
+    const after = lines.slice(unclosedAt + 1).find(l => /^ {0,3}\|?\s*Criteri(on|a)\s*\|/i.test(l));
+    if (after !== undefined) return after.trim();
+  }
   let section: number | null = null; // the level of the Decomposition heading we are inside
   let parserTables = 0; // the tables the parser's own header matched so far
   for (let i = 0; i < lines.length; i++) {
