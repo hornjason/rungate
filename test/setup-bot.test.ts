@@ -57,7 +57,7 @@ function recorder(opts: { boardLogins?: string[]; refuse?: { status?: number; me
 }
 
 /** An access reader that answers from a script, one answer per call. */
-const accessSeq = (...answers: ReturnType<typeof read<string>>[] | ReturnType<typeof unmeasured>[]) => {
+const accessSeq = (...answers: (ReturnType<typeof read<string>> | ReturnType<typeof unmeasured>)[]) => {
   let i = 0;
   const seen: string[] = [];
   const fn = (slug: string, login: string) => (seen.push(`${slug}:${login}`), (answers as any[])[Math.min(i++, answers.length - 1)]);

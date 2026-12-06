@@ -53,6 +53,19 @@ import {
   type RepoWriter,
 } from "./setup-repo-settings";
 import { readTrust, trustState, type TrustReading } from "./setup-trust";
+import {
+  applyBot,
+  BOT_BOARD_UNREAD,
+  botBoardState,
+  botReport,
+  botRepoState,
+  DEFAULT_BOT,
+  liveBotWriter,
+  parseBotFlag,
+  readRepoAccess,
+  type BotSetupReading,
+  type BotWriter,
+} from "./setup-bot";
 
 export type StepState =
   /** `unread` names what the reading did not cover; the closing line carries it, so "nothing owed" never hides it (SC-2848). */
@@ -72,6 +85,8 @@ export interface SetupContext {
   repoSettings: Reading<RepoSettings>;
   /** This machine's Claude Code trust of the folder (step 10, SC-2848). */
   trust: Reading<TrustReading>;
+  /** The pipeline bot's repository and board access (step 4, SC-2843, #3901). */
+  bot: BotSetupReading;
 }
 
 export interface SetupStep {
@@ -373,7 +388,20 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       return fromLines([requireClosingRefLine(c.human, repo.slug)].filter((l): l is string => l !== null), { kind: "MET", detail: "the variable is true" });
     },
   },
-  { n: 4, key: "bot", who: "agent", flag: "--bot <login>", title: "pipeline bot: repository writer and board writer", read: () => pending("SC-2843", "the bot's repository and board access") },
+  {
+    n: 4, key: "bot", who: "agent", flag: "--bot <login>", title: "pipeline bot: repository writer and board writer",
+    read: c => {
+      const repo = repoOf(c.human);
+      if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
+      const r = botRepoState(repo.slug, c.bot.login, c.bot.repo);
+      const b = botBoardState(c.bot.board, c.bot.login);
+      // OWED beats UNMEASURED, and MET needs both halves.
+      if (r.kind === "OWED") return r;
+      if (r.kind === "UNMEASURED") return r;
+      if (b.kind === "UNMEASURED") return b;
+      return { kind: "MET", detail: `${r.detail}; ${b.detail}` };
+    },
+  },
   {
     n: 5, key: "board", who: "agent", flag: "--board new|<id>", title: "project board: created, fields and keys in config, hold labels",
     read: c => {
@@ -452,7 +480,11 @@ export function readSecretNames(slug: string, run: Run): Reading<string[]> {
 }
 
 /** Take every reading the table needs for `root`. Reads only; writes nothing. */
-export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_PROBES): Promise<SetupContext> {
+export async function readSetup(
+  root: string,
+  probes: SetupProbes = LIVE_SETUP_PROBES,
+  bot: { login: string; board?: BotSetupReading["board"] } = { login: DEFAULT_BOT },
+): Promise<SetupContext> {
   const human = await readHumanSteps(root, probes.human);
   const wf = readPublishingWorkflows(root);
   let publishing: SetupContext["publishing"];
@@ -477,6 +509,43 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
     publishing,
     repoSettings: readRepoSettingsFor(human, probes.run),
     trust: probes.trust(root),
+    bot: {
+      login: bot.login,
+      repo: readBotRepoAccess(human, bot.login, probes.run),
+      board: bot.board ?? { kind: "UNMEASURED", why: BOT_BOARD_UNREAD },
+    },
+  };
+}
+
+function readBotRepoAccess(human: HumanStepReadings, login: string, run: Run): Reading<string> {
+  if (human.slug.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` };
+  if (human.slug.value === null) return { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" };
+  return readRepoAccess(human.slug.value, login, run);
+}
+
+/**
+ * Both repository-setting flags and `--bot` (on under `--setup`): the printed lines,
+ * the count of UNMEASURED outcomes (the caller exits non-zero on any), and the
+ * board reading the setup table may show for step 4.
+ */
+export async function applySetupFlags(
+  root: string,
+  args: string[],
+  audit: boolean,
+  writer: RepoWriter = liveRepoWriter(),
+  botWriter: BotWriter = liveBotWriter(),
+): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"] } }> {
+  const repo = await applyRepoSettingFlags(root, args, writer, audit);
+  const flag = parseBotFlag(args, audit);
+  const login = flag.login ?? DEFAULT_BOT;
+  if (flag.problem !== null) return { lines: [...repo.lines, "", `--bot: ${flag.problem}`], unmeasured: repo.unmeasured + 1, bot: { login } };
+  if (flag.login === null) return { ...repo, bot: { login } };
+  const human = await readHumanSteps(root, LIVE_SETUP_PROBES.human);
+  const { outcomes, board } = await applyBot(flag.login, human, (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run), botWriter);
+  return {
+    lines: [...repo.lines, "", ...botReport(outcomes)],
+    unmeasured: repo.unmeasured + outcomes.filter(o => o.status === "UNMEASURED").length,
+    bot: { login, board },
   };
 }
 

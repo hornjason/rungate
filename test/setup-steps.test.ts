@@ -72,6 +72,7 @@ const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   publishing: read({ publishers: [], secrets: read([]), workflowText: "", slug: "o/n" }),
   repoSettings: read({ autoMerge: true, deleteBranchOnMerge: true, updateBranch: true }),
   trust: read({ file: "/home/p/.claude.json", acceptedAt: "/nowhere", configDir: null }),
+  bot: { login: "rungate-bot", repo: read("write"), board: unmeasured("a read-only table cannot") },
   ...over,
 });
 const step = (key: string): SetupStep => SETUP_STEPS.find(s => s.key === key)!;
