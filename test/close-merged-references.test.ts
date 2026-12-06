@@ -20,9 +20,12 @@ import { join } from "path";
 
 import { mergedPullRequestFrom, mergedReferencesToClose } from "../lib/closing-reference-audit";
 import { CLI_COMMANDS } from "../lib/cli-commands";
+import { noGhLogin } from "./helpers/no-gh-login";
 import { closeAll, main, mergedPullRequestNodes, plan, resolveSince } from "../scripts/close-merged-references";
 
 const ROOT = join(import.meta.dir, "..");
+const noGh = noGhLogin();
+afterAll(noGh.cleanup);
 const SCRIPT = join(ROOT, "scripts", "close-merged-references.ts");
 const REPO = "owner/repo";
 const MERGED_AT = "2026-11-18T12:00:00Z";
@@ -210,6 +213,7 @@ describe("#2496: close-merged-references reads merged pull requests and writes o
     // the network would refuse on it rather than pass.
     delete env.GITHUB_TOKEN;
     delete env.GH_TOKEN;
+    env.PATH = noGh.PATH;
     const r = spawnSync("bun", [SCRIPT, ...args], { encoding: "utf8", env, timeout: 30_000 });
     return { code: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
   };
@@ -331,6 +335,7 @@ describe("#2522: --since-last-run reads the range from the workflow's last succe
     const env: Record<string, string | undefined> = { ...process.env };
     delete env.GITHUB_TOKEN;
     delete env.GH_TOKEN;
+    env.PATH = noGh.PATH;
     const run = (args: string[]) => {
       const r = spawnSync("bun", [SCRIPT, ...args], { encoding: "utf8", env, timeout: 30_000 });
       return { code: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
