@@ -338,7 +338,7 @@ export function mergeBaseReadingOf(
  */
 export function sameShort(head: string, base: string): boolean {
   // Line 1 is the exit and command, line 2 the item's own text; a reading is what follows. A silent exit says nothing about the board.
-  const said = head.split("\n").slice(2).some((l) => l.trim() !== "");
+  const said = head.split("\n").slice(2).some((l) => l.trim() !== "" && l.trim() !== "(no output)");
   return head === base && said && !/UNMEASURED/.test(head);
 }
 

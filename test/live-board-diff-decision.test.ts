@@ -265,6 +265,7 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     const cases: [string, string][] = [
       ["a different failure than the head's", "B2 exited 1: cmd\n     what\n     short on criterion X"],
       ["a different exit status", "B2 exited 2: cmd\n     what\n     short on criterion Y"],
+      ["a placeholder-only exit at both ends", "B2 exited 1: cmd\n     what\n     (no output)"],
       ["a silent exit at both ends", "B2 exited 1: cmd\n     what\n     "],
       ["an unmeasured board at both ends", "B2 exited 1: cmd\n     what\n     UNMEASURED"],
     ];
