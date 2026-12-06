@@ -2702,20 +2702,40 @@ export async function auditJasonAsks(
   // later an outcome row (`<key>`) carrying the same `jasonAskBy`: count the
   // intent row, unless it was released or settled, and count an emitted row
   // only when no intent row stands for it.
+  // A filing is counted once, by its base key (the outcome row's key; the
+  // intent row's key minus the intent suffix). It counts when its outcome row
+  // was emitted, or when its intent row still stands (neither released nor
+  // settled without an emission). A settled intent beside an emitted outcome
+  // is the normal Bash path: the outcome row counts it.
   const keys = new Set(rows.map(r => r.key));
-  const counts = new Map<string, number>();
+  const filings = new Map<string, { by: string; counted: boolean }>();
   for (const r of rows) {
     if (typeof r.jasonAskBy !== "string") continue;
+    const isIntent = r.intent === true;
+    const base = isIntent && r.key.endsWith(INTENT_KEY_SUFFIX) ? r.key.slice(0, -INTENT_KEY_SUFFIX.length) : r.key;
     let counted = false;
-    if (r.intent === true) {
+    if (isIntent) {
       counted = !keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`) && !keys.has(`${r.key}${SETTLE_KEY_SUFFIX}`);
     } else if (r.emitted === true) {
-      counted = !keys.has(`${r.key}${INTENT_KEY_SUFFIX}`);
+      counted = true;
     }
-    if (counted) counts.set(r.jasonAskBy, (counts.get(r.jasonAskBy) ?? 0) + 1);
+    const prev = filings.get(base);
+    filings.set(base, { by: r.jasonAskBy, counted: counted || (prev?.counted ?? false) });
+  }
+  // The ask's identity is the comment, not its spelling: owner and repo
+  // case-folded, the comment id as a number, `issues` and `pull` alike.
+  const counts = new Map<string, number>();
+  const spelled = new Map<string, string>();
+  for (const f of filings.values()) {
+    if (!f.counted) continue;
+    const c = jasonAskCitation(`Jason, 2000-01-01: "x"\n${f.by}`);
+    const id = c === null ? f.by : `${c.owner.toLowerCase()}/${c.repo.toLowerCase()}#${c.commentId}`;
+    if (!spelled.has(id)) spelled.set(id, f.by);
+    counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   const out: JasonAskAuditFinding[] = [];
-  for (const [url, n] of counts) {
+  for (const [id, n] of counts) {
+    const url = spelled.get(id) ?? id;
     const cited = jasonAskCitation(`Jason, 2000-01-01: "x"\n${url}`);
     if (cited === null) {
       out.push({ url, problem: "the ledger's citation is not a comment URL" });

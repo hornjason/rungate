@@ -9369,6 +9369,27 @@ describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap"
     const intentRow = { ...row(URL, "c#intent"), emitted: false, intent: true };
     const once = await auditJasonAsks([intentRow, row(URL, "c")], "hornjason", commentBy("hornjason"));
     expect(once, "one filing writes an intent row and an outcome row: counted once").toEqual([]);
+    // The real Bash path: intent row, settle row, outcome row for each filing.
+    const settledFiling = (k: string, u: string) => [
+      { ...row(u, `${k}#intent`), emitted: false, intent: true },
+      { ...row(u, `${k}#intent#settled`), emitted: false, intent: false } as never,
+      row(u, k),
+    ];
+    const settledOnce = await auditJasonAsks(settledFiling("s1", URL), "hornjason", commentBy("hornjason"));
+    expect(settledOnce, "a settled, emitted filing counts once").toEqual([]);
+    const settledTwice = await auditJasonAsks(
+      [...settledFiling("s1", URL), ...settledFiling("s2", URL)],
+      "hornjason",
+      commentBy("hornjason"),
+    );
+    expect(settledTwice.map(x => x.problem).join(), "two settled filings on one ask are flagged").toContain("admitted 2 filings");
+    // One comment, two spellings (issues/pull, owner case): one ask.
+    const respelled = await auditJasonAsks(
+      [row(URL, "r1"), row(URL.replace("/issues/", "/pull/").replace("hornjason", "HornJason"), "r2")],
+      "hornjason",
+      commentBy("hornjason"),
+    );
+    expect(respelled.map(x => x.problem).join(), "a respelled URL is the same ask").toContain("admitted 2 filings");
     const released = { ...row(URL, "d#intent"), emitted: false, intent: true };
     const afterRelease = await auditJasonAsks(
       [released, { ...row(URL, "d#intent#released"), jasonAskBy: null } as never, row(URL, "e")],
