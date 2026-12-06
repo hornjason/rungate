@@ -109,6 +109,8 @@ export interface GitHubClient {
       getBranchProtection: (params: { owner: string; repo: string; branch: string }) => Promise<{ data: any }>;
       /** PATCH the repository's settings — `rungate scaffold --merge-settings` (#3900, ADR-047). */
       update: (params: { owner: string; repo: string; [key: string]: any }) => Promise<{ data: any }>;
+      /** PUT a collaborator — `rungate scaffold --bot` (#3901, ADR-047). An invitation when the login is not yet a member. */
+      addCollaborator: (params: { owner: string; repo: string; username: string; permission?: string }) => Promise<{ data: any }>;
     };
     checks: {
       /**
@@ -1099,6 +1101,50 @@ export async function setRepoVariable(
     if ((err as { status?: number }).status !== 404) throw err;
     await client.rest.actions.createRepoVariable({ owner, repo, name, value });
   }
+}
+
+/**
+ * Make `login` a collaborator on the repository with `push` (write) access —
+ * what `gh api -X PUT repos/<slug>/collaborators/<login>` does. A login that
+ * is not yet a member is invited, not added: the caller reads the access back.
+ * Throws the client's error when GitHub refuses.
+ */
+export async function addRepoCollaborator(
+  client: GitHubClient,
+  repoSlug: string,
+  login: string,
+  permission: string = "push",
+): Promise<void> {
+  const { owner, repo } = parseOwnerRepo(repoSlug);
+  await client.rest.repos.addCollaborator({ owner, repo, username: login, permission });
+}
+
+/**
+ * Make `login` a WRITER on the project board `projectId` (a node id). GitHub
+ * offers no read of a board's collaborators outside this mutation's response,
+ * so the response's list is the read-back: the logins of its user actors and
+ * their count (teams carry no login and are not listed). Throws when the
+ * login is not a GitHub user, before anything is written, or when GitHub
+ * refuses the write.
+ */
+export async function grantBoardWriter(
+  client: GitHubClient,
+  projectId: string,
+  login: string,
+): Promise<{ logins: string[]; total: number }> {
+  const found = await client.graphql("query($login: String!) { user(login: $login) { id } }", { login });
+  const userId = found?.user?.id;
+  if (typeof userId !== "string") throw new Error(`GitHub has no user ${login}`);
+  const r = await client.graphql(
+    "mutation($project: ID!, $user: ID!) { updateProjectV2Collaborators(input: { projectId: $project, collaborators: [{ userId: $user, role: WRITER }] }) { collaborators(first: 100) { totalCount nodes { ... on User { login } ... on Team { slug } } } } }",
+    { project: projectId, user: userId },
+  );
+  const c = r?.updateProjectV2Collaborators?.collaborators;
+  const nodes: { login?: string }[] = Array.isArray(c?.nodes) ? c.nodes : [];
+  return {
+    logins: nodes.flatMap(n => (typeof n?.login === "string" ? [n.login] : [])),
+    total: typeof c?.totalCount === "number" ? c.totalCount : nodes.length,
+  };
 }
 
 /**
