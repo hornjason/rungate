@@ -3,9 +3,7 @@
     {
       "owner": "w/3860-nuc-w53",
       "paths": [
-        "evals/ai-review-control/subjects/symptom-guard/subject.json",
-        "test/review-negative-control.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "evals/ai-review-control/README.md"
       ],
       "issue": 3860
     }
