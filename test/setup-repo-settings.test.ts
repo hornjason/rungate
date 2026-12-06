@@ -136,7 +136,7 @@ describe("SC-2844: --protect: the default branch requires the process checks and
     const out = await applyRepoSettings(settled({ human: prot({ contexts: ["closing-references", "test"], conversationResolution: false }) }), PROTECT, writer);
     expect(calls.map(c => c.op)).toEqual(["get-rule", "put-rule"]);
     expect((calls[1] as { body: Record<string, unknown> }).body).toEqual({
-      required_status_checks: { strict: true, checks: [{ context: "closing-references", app_id: 15368 }, { context: "test", app_id: -1 }] },
+      required_status_checks: { strict: true, contexts: ["closing-references", "test"], checks: [{ context: "closing-references", app_id: 15368 }, { context: "test", app_id: -1 }] },
       enforce_admins: true,
       required_pull_request_reviews: null,
       restrictions: null,
@@ -152,8 +152,15 @@ describe("SC-2844: --protect: the default branch requires the process checks and
     await applyRepoSettings(settled({ human: prot({ statusChecks: "no-required-checks", conversationResolution: true }) }), PROTECT, writer);
     expect(calls.map(c => c.op)).toEqual(["get-rule", "put-rule"]);
     const body = (calls[1] as { body: Record<string, unknown> }).body;
-    expect(body.required_status_checks).toEqual({ strict: false, checks: [{ context: "closing-references" }] });
+    expect(body.required_status_checks).toEqual({ strict: false, contexts: ["closing-references"], checks: [{ context: "closing-references" }] });
     expect(body.required_conversation_resolution).toBe(true);
+  });
+
+  test("a GET with `checks: []` beside legacy `contexts` keeps every required check in the PUT", async () => {
+    const { writer, calls } = recorder(undefined, { required_status_checks: { strict: false, contexts: ["test", "closing-references"], checks: [] }, enforce_admins: { enabled: false } });
+    await applyRepoSettings(settled({ human: prot({ contexts: ["test", "closing-references"], conversationResolution: false }) }), PROTECT, writer);
+    const body = (calls[1] as { body: Record<string, unknown> }).body;
+    expect((body.required_status_checks as { contexts: string[] }).contexts).toEqual(["test", "closing-references"]);
   });
 
   test("a missing check on a rule that already requires others, with resolution on, is one POST of the missing contexts", async () => {

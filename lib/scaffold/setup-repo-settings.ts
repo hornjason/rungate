@@ -177,10 +177,13 @@ function rewriteBody(rule: RuleGet, branch: string, toAdd: string[]): { body: Re
     return { problem: `${branch} has required reviews or push restrictions: a rewrite would have to copy them, so it was not written` };
   }
   const had = rule.required_status_checks;
-  const kept = had ? (had.checks ?? (had.contexts ?? []).map(context => ({ context, app_id: null }))) : [];
+  // GET can answer `checks: []` beside non-empty legacy `contexts`: keep the union, so no required check is dropped.
+  const kept = had ? [...(had.checks ?? [])] : [];
+  for (const context of had?.contexts ?? []) if (!kept.some(c => c.context === context)) kept.push({ context, app_id: null });
   const checks = [...kept.map(c => ({ context: c.context, app_id: c.app_id ?? -1 })), ...toAdd.map(context => ({ context }))];
   const body: Record<string, unknown> = {
-    required_status_checks: checks.length > 0 || had ? { strict: had?.strict ?? false, checks } : null,
+    // `contexts` rides beside `checks`: the PUT schema still lists it as the field a body carries.
+    required_status_checks: checks.length > 0 || had ? { strict: had?.strict ?? false, contexts: checks.map(c => c.context), checks } : null,
     enforce_admins: rule.enforce_admins?.enabled === true,
     required_pull_request_reviews: null,
     restrictions: null,
