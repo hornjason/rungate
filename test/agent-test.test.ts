@@ -310,9 +310,36 @@ describe("#3924: agent-test gives a local run a per-test timeout and CI keeps bu
     const p = spawnRun(dir, join(dir, "run.log"));
     const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
     expect(code).toBe(1);
-    expect(out.find(l => /^agent-test: failed .*plain/.test(l))).not.toMatch(/timed out/);
+    const line = out.find(l => /^agent-test: failed .*plain/.test(l));
+    expect(line, "the failure is listed").toBeDefined();
+    expect(line).not.toMatch(/timed out/);
     expect(out.join("\n")).not.toMatch(/\d+ timed out/);
   }, 30_000);
+
+  test("two failures with one title: only the one that timed out is called a timeout", async () => {
+    const dir = fixture();
+    writeFileSync(
+      join(dir, "a.test.ts"),
+      'import { expect, test } from "bun:test";\ntest("dup", async () => { await Bun.sleep(1500); });\ntest("dup", () => { expect(1).toBe(2); });\n',
+    );
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--timeout", "300"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code).toBe(1);
+    const failed = out.filter(l => /^agent-test: failed .*dup/.test(l));
+    expect(failed).toHaveLength(2);
+    expect(failed.filter(l => /timed out after 300 ms/.test(l))).toHaveLength(1);
+    expect(out.join("\n")).toMatch(/1 timed out of 2 failed/);
+  }, 30_000);
+
+  test("--timeout as the last argument, with no value, is refused rather than defaulted", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--timeout"], { stdout: "pipe", stderr: "pipe" });
+    expect(r.exitCode).toBe(2);
+  });
 
   test("a non-numeric --timeout is refused", () => {
     const dir = fixture();

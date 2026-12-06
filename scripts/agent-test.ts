@@ -48,7 +48,7 @@ const flag = (n: string) => {
 const root = flag("root") ?? process.cwd();
 const base = flag("base");
 const timeoutArg = flag("timeout");
-const timeoutMs = timeoutArg === undefined ? LOCAL_TIMEOUT_MS : /^[1-9]\d*$/.test(timeoutArg) ? Number(timeoutArg) : NaN;
+const timeoutMs = timeoutArg === undefined && !argv.includes("--timeout") ? LOCAL_TIMEOUT_MS : /^[1-9]\d*$/.test(timeoutArg ?? "") ? Number(timeoutArg) : NaN;
 if (!Number.isSafeInteger(timeoutMs)) {
   console.error(`agent-test: --timeout needs a whole number of milliseconds, got "${timeoutArg}"`);
   process.exit(REFUSED);
@@ -120,9 +120,9 @@ console.log(`agent-test: log ${logPath} — per-test timeout ${timeoutMs} ms (CI
 const SUITE_HEADER = /^(\S.*\.[cm]?[jt]sx?):$/; // bun prints `path:` before a file's tests
 const stripTime = (t: string) => t.replace(/ \[[\d.]+m?s\]$/, "");
 const failedTitles: string[] = [];
-const timedOut = new Set<string>(); // failed titles whose only reason was the timeout
+const timedOut = new Set<number>(); // indexes into failedTitles whose failure was the timeout (titles can repeat)
 const TIMED_OUT = /^\s*\^ this test timed out after (\d+) ?ms/; // the line bun prints under the (fail) line
-let lastFail: string | undefined;
+let lastFail: number | undefined;
 let suite: { name: string; pass: number; fail: number } | undefined;
 let totalPass = 0;
 let totalFail = 0;
@@ -147,9 +147,9 @@ function onLine(line: string) {
   } else if (suite && line.startsWith("(pass) ")) suite.pass++;
   else if (suite && line.startsWith("(fail) ")) {
     suite.fail++;
-    lastFail = `${suite.name} > ${stripTime(line.slice(7))}`;
-    failedTitles.push(lastFail);
-  } else if (lastFail && TIMED_OUT.test(line)) {
+    failedTitles.push(`${suite.name} > ${stripTime(line.slice(7))}`);
+    lastFail = failedTitles.length - 1;
+  } else if (lastFail !== undefined && TIMED_OUT.test(line)) {
     timedOut.add(lastFail);
     lastFail = undefined;
   }
@@ -185,7 +185,7 @@ const run = await runSuites();
 console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
 if (run.exitCode !== 0) {
-  for (const t of failedTitles) console.log(`agent-test: failed ${t}${timedOut.has(t) ? ` — timed out after ${timeoutMs} ms` : ""}`);
+  failedTitles.forEach((t, i) => console.log(`agent-test: failed ${t}${timedOut.has(i) ? ` — timed out after ${timeoutMs} ms` : ""}`));
   if (timedOut.size) console.log(`agent-test: ${timedOut.size} timed out of ${failedTitles.length} failed — a timeout is the budget, not an assertion; rerun with --timeout <ms> to see whether it passes`);
   if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
   console.log(`agent-test: full output in ${logPath}`);
