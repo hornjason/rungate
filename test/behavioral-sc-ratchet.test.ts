@@ -93,7 +93,8 @@ const SPECS = join(ROOT, "specs");
 // 46: SC-2849 (#3906) is ticked by test/setup-steps.test.ts, which runs the real `setupReport` and counts exactly one FLEET line ahead of the closing line, with none of the fleet terms in any step's title or reading; dropping the line from `setupReport`, or letting it change the closing line, turns it red (the PR's mutation check).
 // 47: SC-2844 (#3933) is ticked by test/setup-repo-settings.test.ts, which runs `--protect` against a fake client and reads the one plan the setup table's OWED line and the writer share; dropping `required_conversation_resolution`, forcing `flags.protect` on, or a rewrite that drops `enforce_admins` turns it red (the PR's mutation checks).
 // 48: SC-2847 (#3904) is ticked by test/setup-token-reach.test.ts, which tries a supplied token against a stubbed GitHub through repository id and a same-title board write and classifies OWED, UNMEASURED and MET; counting the gh login, leaking the token into any output, or reading MET as met instead of acknowledged turns it red (the PR's mutation battery).
-const BEHAVIORAL_TICKED_RATCHET = 48;
+// 49: SC-2845 (#3902) is ticked by test/board-init.test.ts, which runs `--keys-and-labels` against an in-memory board and label API and reads the written config; dropping the default holdLabels reddens two cases, and a second run that rewrites a key or recreates a label reddens the idempotence case.
+const BEHAVIORAL_TICKED_RATCHET = 49;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];
