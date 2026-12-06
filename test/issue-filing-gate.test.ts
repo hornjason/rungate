@@ -9372,7 +9372,7 @@ describe("FG-325..FG-341: a verified recorded ask waives the cap for one filing"
 
   test("FG-338: two filings citing one ask cannot both win, whichever process re-reads first (#3909)", () => {
     const AT_MS = Date.parse(at);
-    const row = (key: string | null): FilingLedgerRow => ({ ...spent()[0], key, jasonAskBy: URL, intent: false, emitted: false });
+    const row = (key: string | null): FilingLedgerRow => ({ ...spent()[0], key, jasonAskBy: URL, intent: false, emitted: false }) as never as FilingLedgerRow;
     const take = (ledger: FilingLedgerRow[], key: string, by: string | null) =>
       reserveAllowance({ ...row(key), jasonAskBy: by } as never, "fg338", {
         now: AT_MS,
