@@ -6,7 +6,7 @@
   },
   "issueRepo": "hornjason/rungate",
   "board": {
-    "holdLabels": ["board-reading", "helm-hold"],
+    "holdLabels": ["board-reading", "helm-hold", "needs-run"],
     "owner": "hornjason",
     "number": 3,
     "id": "PVT_kwHOAZTQCM4BpMuR",

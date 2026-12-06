@@ -2241,11 +2241,11 @@ describe("#3759: a consumer's board.holdLabels keep a card out of Ready", () => 
 });
 
 describe("#3786: this repository's own config names the helm's hold label", () => {
-  test("board.holdLabels reads board-reading and helm-hold from .claude/rungate/config.json", () => {
+  test("board.holdLabels reads board-reading, helm-hold and needs-run (#3911) from .claude/rungate/config.json", () => {
     const config = JSON.parse(
       readFileSync(join(import.meta.dir, "..", ".claude", "rungate", "config.json"), "utf-8"),
     );
-    expect(holdLabelsIn(config)).toEqual(["board-reading", "helm-hold"]);
+    expect(holdLabelsIn(config)).toEqual(["board-reading", "helm-hold", "needs-run"]);
   });
 });
 

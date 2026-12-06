@@ -94,8 +94,30 @@ export interface Successor {
   criterionText: string;
   /** The criterion's `needs:` kind, which decides what "How we will know" asks for. */
   needs: string | null;
+  /** Labels the issue is created with: `needs-run` for a `needs: run` criterion, else none (#3911). */
+  labels: string[];
   phase: string;
   prefix: string;
+}
+
+/**
+ * The hold label a `needs: run` successor is filed with (#3911). No worker can make the
+ * run, so the card must not enter Ready as startable: a repo that names this label in
+ * `board.holdLabels` keeps it out.
+ */
+export const NEEDS_RUN_LABEL = "needs-run";
+
+/** The labels a successor for a criterion of this `needs:` kind is filed with. */
+export function successorLabels(needs: string | null): string[] {
+  return needs?.trim() === "run" ? [NEEDS_RUN_LABEL] : [];
+}
+
+function holdParagraph(id: string): string {
+  return [
+    `This issue carries \`${NEEDS_RUN_LABEL}\`: ${id} is \`needs: run\`, and no worker can make the run, so a repo that names \`${NEEDS_RUN_LABEL}\` in \`board.holdLabels\` keeps this card out of Ready.`,
+    `Whoever takes the run — the person or session that will run the command and record the reading — removes the label to start it.`,
+    `Adding \`work-this-next\` does not lift \`${NEEDS_RUN_LABEL}\`: board-ready ranks \`work-this-next\` cards, but it checks held labels separately and first, and this issue keeps that order.`,
+  ].join(" ");
 }
 
 export type SuccessorPlan = { file: Successor[]; leave: { id: string; why: string }[] } | { why: string };
@@ -147,6 +169,7 @@ export function successorBody(id: string, source: string, text: string, closed: 
     "",
     howWeWillKnow(id, needs),
     "",
+    ...(successorLabels(needs).length > 0 ? [holdParagraph(id), ""] : []),
     "## Criteria this serves",
     "",
     id,
@@ -213,6 +236,7 @@ export function planSuccessors(
       source: o.source,
       criterionText: criterion.text,
       needs: criterion.needs,
+      labels: successorLabels(criterion.needs),
       phase,
       prefix,
       title: successorTitle(id, criterion.text),

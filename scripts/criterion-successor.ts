@@ -90,7 +90,7 @@ export interface SuccessorGitHub {
   /** Every closed issue in the repository, pull requests excluded: one paginated read (#2546). */
   closedIssues: (repo: string) => Promise<ClosedRecord[]>;
   /** Files the issue and returns its number. */
-  createIssue: (repo: string, issue: { title: string; body: string; milestone: number }) => Promise<number>;
+  createIssue: (repo: string, issue: { title: string; body: string; milestone: number; labels?: readonly string[] }) => Promise<number>;
 }
 
 function gh(args: readonly string[]): string {
@@ -143,7 +143,21 @@ export const LIVE_GITHUB: SuccessorGitHub = {
       .map(l => JSON.parse(l) as ClosedRecord),
   createIssue: async (repo, i) =>
     Number(
-      gh(["api", "-X", "POST", `repos/${repo}/issues`, "-f", `title=${i.title}`, "-f", `body=${i.body}`, "-F", `milestone=${i.milestone}`, "--jq", ".number"]).trim(),
+      gh([
+        "api",
+        "-X",
+        "POST",
+        `repos/${repo}/issues`,
+        "-f",
+        `title=${i.title}`,
+        "-f",
+        `body=${i.body}`,
+        "-F",
+        `milestone=${i.milestone}`,
+        ...(i.labels ?? []).flatMap(l => ["-f", `labels[]=${l}`]),
+        "--jq",
+        ".number",
+      ]).trim(),
     ),
 };
 
@@ -303,7 +317,7 @@ export async function main(
     const filed: number[] = [];
     for (const s of plan.file) {
       try {
-        const n = await api.createIssue(repo, { title: s.title, body: s.body, milestone: s.milestone.number });
+        const n = await api.createIssue(repo, { title: s.title, body: s.body, milestone: s.milestone.number, labels: s.labels });
         filed.push(n);
         console.log(`filed #${n}: ${s.title} (in ${s.milestone.title})`);
       } catch (e) {

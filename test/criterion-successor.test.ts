@@ -19,7 +19,9 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { criterionAnswer } from "../lib/board-mirror";
+import { heldLabelsOf } from "../lib/board-ready-fanout";
 import { CLI_COMMANDS } from "../lib/cli-commands";
+import { holdLabelsIn } from "../lib/config-readers";
 import { noGhLogin } from "./helpers/no-gh-login";
 import { decideCloses, planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
 import { REFUSAL_EXIT, main, type SuccessorGitHub } from "../scripts/criterion-successor";
@@ -964,5 +966,77 @@ describe("#3888: a close that leaves a criterion owed re-carries it, and a run t
     expect(r.code, r.out).toBe(0);
     expect(created).toEqual([]);
     expect(r.out).toContain("TST-2: ticked");
+  });
+});
+
+// #3911: a `needs: run` successor was filed startable, so board-ready promoted it to Ready
+// and each one needed a hand hold or a hand blocked-by edge (rungate #3555 and #3525,
+// fleetglass #22, #27, #29, #68 and #24). No worker can make the run. The successor now
+// carries `needs-run`, a label a repo keeps out of Ready through `board.holdLabels`.
+describe("#3911: a needs: run successor is filed with the needs-run hold label", () => {
+  const withNeeds = (kind: string) =>
+    SPEC.replace("- [ ] TST-1: the first thing a consumer can observe is true", `- [ ] TST-1: the first thing a consumer can observe is true\n      needs: ${kind}`);
+  const plan = (text: string) => {
+    const p = planSuccessors({ number: 5, names: ["TST-1"] }, [{ id: "TST-1", source: "specs/FIX.md" }], path => (path === "specs/FIX.md" ? text : null), MILESTONES);
+    if ("why" in p) throw new Error(p.why);
+    return p.file[0]!;
+  };
+
+  test("needs: run carries needs-run, and the body says what the run needs and that the label comes off", () => {
+    const s = plan(withNeeds("run"));
+    expect(s.labels).toEqual(["needs-run"]);
+    expect(s.body).toContain("`needs-run`");
+    expect(s.body).toContain("removes the label");
+    expect(s.body).toContain("`work-this-next`");
+  });
+
+  test("every other needs kind, and no needs line, carries no label and no hold paragraph", () => {
+    for (const text of [withNeeds("test"), withNeeds("measurement"), withNeeds("review"), SPEC]) {
+      const s = plan(text);
+      expect(s.labels).toEqual([]);
+      expect(s.body).not.toContain("needs-run");
+    }
+  });
+
+  test("the command passes the labels to the create call", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-criterion-successor-3911-"));
+    try {
+      mkdirSync(join(root, "specs"), { recursive: true });
+      writeFileSync(join(root, "specs", "FIX.md"), withNeeds("run"));
+      const created: { title: string; body: string; milestone: number; labels?: readonly string[] }[] = [];
+      const api: SuccessorGitHub = {
+        specOnDefaultBranch: async () => withNeeds("run"),
+        issue: async () => ({ number: 5, state: "CLOSED", title: "the first thing", body: "## Criteria this serves\n\nTST-1", authorAssociation: "OWNER", authorIsBot: false }),
+        openIssues: async () => [],
+        milestones: async () => MILESTONES,
+        closedIssues: async () => [],
+        createIssue: async (_repo, i) => {
+          created.push(i);
+          return 100 + created.length;
+        },
+      };
+      const log = console.log;
+      const err = console.error;
+      console.log = () => {};
+      console.error = () => {};
+      let code: number;
+      try {
+        code = await main(["--issue", "5", "--repo", "o/n", "--write"], root, api, { GITHUB_TOKEN: "t" });
+      } finally {
+        console.log = log;
+        console.error = err;
+      }
+      expect(code).toBe(0);
+      expect(created).toHaveLength(1);
+      expect(created[0]!.labels).toEqual(["needs-run"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("board-ready holds a needs-run card when the config names it, and this repo's config does", () => {
+    expect(heldLabelsOf(["engine", "needs-run"], ["board-reading", "needs-run"])).toEqual(["needs-run"]);
+    expect(heldLabelsOf(["engine"], ["needs-run"])).toEqual([]);
+    expect(holdLabelsIn(JSON.parse(readFileSync(join(import.meta.dir, "..", ".claude", "rungate", "config.json"), "utf8")))).toContain("needs-run");
   });
 });
