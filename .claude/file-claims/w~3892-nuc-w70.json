@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3892-nuc-w70",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "lib/scaffold/owned-files.ts",
+        "test/worktree-census.test.ts"
+      ],
+      "issue": 3892
+    }
+  ]
+}
