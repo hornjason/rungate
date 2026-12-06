@@ -2639,8 +2639,8 @@ export function jasonAskIdentity(url: string): string | null {
  * (`<key>#intent`) and later an outcome row (`<key>`), both carrying the same
  * `jasonAskBy`, so a filing is named by its base key: the outcome row's key, or
  * the intent row's key minus the suffix. It is `counted` when its outcome row
- * was emitted and its intent was not released, or its intent row still stands —
- * neither released nor settled without an emission. A RELEASED reservation never
+ * was emitted and its intent was not released, or its intent row was not released
+ * (standing or settled: a settled one ran, so it stays spent even if no outcome row landed). A RELEASED reservation never
  * reached the tracker, so neither its intent nor the outcome row written ahead of
  * it is consumption of the ask; a SETTLED one stands behind its outcome row, so
  * the ask stays spent. A row with no session key is its own filing under a private base.
@@ -2669,8 +2669,10 @@ export function askFilings(
   // back when an unkeyed intent citing the same ask was released and none of them still stands
   // or was settled. Fail-closed otherwise.
   const unkeyedState = new Map<string, { released: boolean; live: boolean }>();
-  for (const r of rows) {
-    if (r.intent !== true || typeof r.key !== "string" || typeof r.jasonAskBy !== "string" || !r.key.startsWith("unkeyed.")) continue;
+  for (const [i, r] of rows.entries()) {
+    // Only intents AHEAD of the position asking: the asking filing's own live intent is not a
+    // standing reservation that keeps an earlier released one counted.
+    if (i >= before || r.intent !== true || typeof r.key !== "string" || typeof r.jasonAskBy !== "string" || !r.key.startsWith("unkeyed.")) continue;
     const s = unkeyedState.get(r.jasonAskBy) ?? { released: false, live: false };
     if (keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`)) s.released = true;
     else s.live = true;
@@ -2684,7 +2686,7 @@ export function askFilings(
     const unkeyedGivenBack = typeof r.key !== "string" && unkeyedState.get(r.jasonAskBy)?.released === true && !unkeyedState.get(r.jasonAskBy)?.live;
     const counted =
       r.intent === true
-        ? typeof r.key !== "string" || (!keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`) && !keys.has(`${r.key}${SETTLE_KEY_SUFFIX}`))
+        ? typeof r.key !== "string" || !keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`)
         : // The hook appends the outcome row at PreToolUse and releases the INTENT later, when the
           // command provably sent nothing: an outcome row whose intent was released is not consumption.
           r.emitted === true && (typeof r.key !== "string" ? !unkeyedGivenBack : !keys.has(`${r.key}${INTENT_KEY_SUFFIX}${RELEASE_KEY_SUFFIX}`));
@@ -5655,7 +5657,7 @@ export async function filingGate(
       // invisible to a parallel hook. It reserves with the rest, against
       // `capForClause`, so the number the stage re-decides against is the
       // number the pre-read used.
-      if (row.plannedBy != null) continue;
+      if (row.plannedBy != null && row.jasonAskBy == null) continue;
       // The ceiling THIS row is judged against, which is not always the run's:
       // a queued row carries the raised one. **One local, read by the
       // reservation AND by every refusal below it** — round 4 of #1963 found

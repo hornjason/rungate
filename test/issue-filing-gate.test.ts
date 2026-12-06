@@ -9435,6 +9435,21 @@ describe("FG-325..FG-339: a verified recorded ask waives the cap for one filing"
     const plain: FilingLedgerRow[] = [];
     const none = take(plain, "c/0", null);
     expect(none.outcome === "LOST" && none.scope).toBe("run");
+    // An UNKEYED retry: a released unkeyed filing is given back, and the retry's own live intent
+    // is not a standing reservation that keeps it counted (round 3).
+    const prior: FilingLedgerRow[] = [
+      { ...row("unkeyed.1.aaaa"), key: "unkeyed.1.aaaa#intent", intent: true } as never,
+      { ...row(null), emitted: true } as never,
+      { ...row("unkeyed.1.aaaa"), key: "unkeyed.1.aaaa#intent#released", intent: false } as never,
+    ];
+    expect(take(prior, "unkeyed.2.bbbb", URL).outcome, "the retry on a given-back unkeyed ask wins").toBe("WON");
+    // A settled intent whose outcome row never landed is still consumption: it ran.
+    const orphan: FilingLedgerRow[] = [
+      { ...row("k9#intent"), intent: true } as never,
+      { ...row("k9#intent#settled"), intent: false } as never,
+    ];
+    const afterOrphan = take(orphan, "k10", URL);
+    expect(afterOrphan.outcome === "LOST" && afterOrphan.scope, "a settled intent with no outcome row is consumed").toBe("ask");
   });
 
   test("FG-339: an ask's identity is its comment, lowercased: spellings agree, non-comments have none (#3909)", () => {
