@@ -1361,24 +1361,39 @@ export function hasPlanTable(text: string): boolean {
  * not read, or `null` (#3813). A document with such a table skips both
  * merge-audit plan checks and is placed as "no plan", which is how
  * hornjason/fleetglass#2 and #4 merged an ADR whose rows were never placed.
- * A plan-shaped table is one {@link hasDecompositionTable} reads without the
- * parser's `Files` column, or one inside a section whose heading names
- * `Decomposition` whose header opens with `Criterion`. A section of prose, or
- * a table about something else (`| Layer | Files |`), is not a plan. A fenced
- * code block is quoted text, never a table. Every table is read, so a valid
- * one beside an unreadable one does not hide it.
+ * The claim (#3827): any Markdown table under a Decomposition heading, in any
+ * heading style, is read by {@link parseDecompositionPlan} or refused here.
+ * Under that heading every table is refused but the parser's own; anywhere
+ * else a header whose first cell is Criterion and that names Outcome or Files
+ * is a plan and refused. Every line goes through one normaliser (`cellsOf`):
+ * any indent, with or without a leading pipe, bold marks, and with or without
+ * a delimiter row, so a table indented four spaces (the parser reads up to
+ * three) is refused rather than missed. A table about something else outside
+ * the section is not a plan, nor is prose. A fenced code block is quoted text,
+ * never a table. Every table is read, so a valid one beside an unreadable one
+ * does not hide it.
  */
 export function unreadablePlanHeader(text: string): string | null {
   const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
-  const first = (l: string) =>
+  // The one normaliser: a table row's cells, whatever its indent, leading or trailing pipe or
+  // bold marks, lowercased. Every reading below goes through it.
+  const cellsOf = (l: string) =>
     l
       .trim()
       .replace(/^\|/, "")
-      .split("|")[0]!
-      .trim()
-      .replace(/^(\*\*|__)(.*)\1$/, "$2")
-      .toLowerCase();
-  const isSeparator = (l: string | undefined) => l !== undefined && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l);
+      .replace(/\|$/, "")
+      .split("|")
+      .map(c => c.trim().replace(/^(\*\*|__)(.*)\1$/, "$2").trim().toLowerCase());
+  // GFM: a delimiter row of as many cells as the header makes a table. Without one it is prose
+  // to GFM, though still a plan to anyone who wrote it.
+  const delimiterMatches = (head: string, next: string | undefined) =>
+    next !== undefined &&
+    /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(next) &&
+    cellsOf(next).length === cellsOf(head).length;
+  const planShaped = (l: string) => {
+    const c = cellsOf(l);
+    return c.length >= 2 && /^criteri(on|a)$/.test(c[0]!) && (c[1] === "outcome" || c.includes("files"));
+  };
   // The shared fence reader (#2130): a quoted table is never read.
   const { roles, unclosedAt } = readFences(lines);
   // An unclosed fence runs to the end, so a plan-shaped line after it reads as code and would
@@ -1409,16 +1424,20 @@ export function unreadablePlanHeader(text: string): string | null {
       } else if (section !== null && heading.level <= section) section = null;
       continue;
     }
-    // GFM does not need the leading pipe: a row with a `|` over a delimiter row that has one is a table.
-    if (!line.includes("|") || !(lines[i + 1] ?? "").includes("|") || !isSeparator(lines[i + 1])) continue;
+    if (!line.includes("|")) continue;
+    const isTable = delimiterMatches(line, lines[i + 1]);
     // The parser reads the FIRST header it matches only (parseDecompositionPlan), so a
-    // second parser-shaped table is a plan nothing places.
+    // second parser-shaped table is a plan nothing places. It needs no delimiter row to read one.
     if (HEADER.test(line)) {
-      if (parserTables++ > 0) return line.trim();
+      if (parserTables > 0 && isTable) return line.trim();
+      parserTables++;
       continue;
     }
-    if (/^ {0,3}\|?\s*Criterion\s*\|\s*Outcome\s*\|/.test(line)) return line.trim();
-    if (section !== null && /^criteri(on|a)$/.test(first(line))) return line.trim();
+    // Everything else is read by CONTENT, whatever its indent (4+ spaces is a table to the author
+    // and none to the parser) and with or without a delimiter row: a header that names Criterion
+    // and Outcome or Files is a plan, and under a Decomposition heading any table is.
+    if (planShaped(line)) return line.trim();
+    if (section !== null && isTable) return line.trim();
   }
   return null;
 }
