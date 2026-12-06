@@ -29,6 +29,7 @@ import {
   type GitHubClient,
 } from "../github";
 import {
+  planProtection,
   REQUIRE_CLOSING_REF_VARIABLE,
   type HumanStepReadings,
   type Reading,
@@ -100,61 +101,8 @@ export function mergeSettingsState(
   return { kind: "OWED", command: `gh api -X PATCH repos/${slug} ${off.map(k => `-F ${k}=true`).join(" ")}` };
 }
 
-// ── The protection plan ────────────────────────────────────────
-
-export type ProtectionPlan =
-  | { kind: "MET"; detail: string }
-  | { kind: "UNMEASURED"; why: string }
-  | {
-      kind: "WRITE";
-      branch: string;
-      /** `create`: no rule yet; `rewrite`: GET the rule and PUT it back with the additions; `add-checks`: POST the missing contexts. */
-      shape: "create" | "rewrite" | "add-checks";
-      toAdd: string[];
-      /** What the write does, in the words the OWED line and the report both print. */
-      summary: string;
-      /** Set when part of the ask could not be decided: the write still happens, and the outcome is UNMEASURED with this. */
-      unknown?: string;
-    };
-
-/**
- * What `--protect` must do, from readings already taken. GitHub has no endpoint
- * for conversation resolution alone, nor one that adds a check to a rule with
- * none, so those are a whole-rule PUT; a rule that already requires checks takes
- * the missing ones by POST.
- */
-export function planProtection(h: HumanStepReadings): ProtectionPlan {
-  if (h.protection.kind === "UNMEASURED") return { kind: "UNMEASURED", why: h.protection.why };
-  const { branch, contexts, statusChecks, conversationResolution } = h.protection.value;
-  let toAdd = h.processChecks.filter(c => !contexts.includes(c));
-  let unknown: string | undefined;
-  if (h.unreadableWorkflows.length > 0) {
-    unknown = `process workflows could not be read (${h.unreadableWorkflows.join(", ")}), so the checks to require are unknown`;
-    toAdd = [];
-  }
-  const resolutionUnread = conversationResolution === null || conversationResolution === undefined;
-  if (resolutionUnread && statusChecks !== "unprotected") {
-    unknown = [unknown, `whether ${branch} requires conversation resolution could not be read`].filter(Boolean).join("; ");
-  }
-  const needsResolution = statusChecks === "unprotected" || conversationResolution === false;
-  const list = toAdd.length > 0 ? ` and requires ${toAdd.join(", ")}` : "";
-  const nothing = (): ProtectionPlan =>
-    unknown !== undefined
-      ? { kind: "UNMEASURED", why: unknown }
-      : { kind: "MET", detail: `${branch} requires ${h.processChecks.join(", ") || "no process check"} and conversation resolution` };
-
-  if (statusChecks === "unprotected") {
-    if (unknown !== undefined) return { kind: "UNMEASURED", why: unknown }; // no guessed check list for a new rule
-    return { kind: "WRITE", branch, shape: "create", toAdd, summary: `protect ${branch}: require conversation resolution${list}` };
-  }
-  if (statusChecks === "no-required-checks" ? needsResolution || toAdd.length > 0 : needsResolution) {
-    return { kind: "WRITE", branch, shape: "rewrite", toAdd, unknown, summary: `rewrite the rule on ${branch}: require conversation resolution${list}` };
-  }
-  if (toAdd.length > 0) {
-    return { kind: "WRITE", branch, shape: "add-checks", toAdd, unknown, summary: `require ${toAdd.join(", ")} on ${branch}` };
-  }
-  return nothing();
-}
+// The protection plan lives in `human-steps.ts` (`planProtection`, `protectionLines`): the write
+// below, the setup table and the human-steps list all import it, so it cannot be copied.
 
 /** `{ enabled: bool }` objects GET returns, as the plain booleans PUT takes. */
 const TOGGLES = ["required_linear_history", "allow_force_pushes", "allow_deletions", "block_creations", "lock_branch", "allow_fork_syncing"] as const;
