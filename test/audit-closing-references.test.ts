@@ -1051,6 +1051,9 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(unreadablePlanHeader(doc("a | b\n---\n")), "a setext underline is no delimiter row").toBeNull();
     // #3827 finding 1: a quoted non-plan table's delimiter row is read through the same strip.
     expect(unreadablePlanHeader(doc("> | ID | Outcome | Files |\n> |---|---|---|\n> | C-1 | s | lib/x.ts |\n")), "quoted table, quoted delimiter").not.toBeNull();
+    // Backticked and italic header cells are normalised like bold ones, so the plan header is still the plan header.
+    const marked = (m: string) => `| ${m}Criterion${m} | ${m}Outcome${m} | ${m}Files${m} |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n`;
+    for (const m of ["`", "*", "_"]) expect(unreadablePlanHeader(`# A\n\n## Plan\n\n${marked(m)}`), `marks ${m}`).not.toBeNull();
     // The heading readers go through the same strip: a quoted Decomposition heading opens the section.
     const plain = "| ID | Outcome | Files |\n|---|---|---|\n| C-1 | s | lib/x.ts |\n";
     expect(unreadablePlanHeader(`# A\n\n> ## Decomposition\n\n${plain}`), "quoted atx heading").toBe("| ID | Outcome | Files |");

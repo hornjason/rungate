@@ -1384,7 +1384,7 @@ export function unreadablePlanHeader(text: string): string | null {
       .replace(/^\|/, "")
       .replace(/\|$/, "")
       .split("|")
-      .map(c => c.trim().replace(/^(\*\*|__)(.*)\1$/, "$2").trim().toLowerCase());
+      .map(c => c.trim().replace(/^(\*{1,2}|_{1,2}|`)(.*)\1$/, "$2").trim().toLowerCase());
   // GFM: a delimiter row of as many cells as the header makes a table. Without one it is prose
   // to GFM, though still a plan to anyone who wrote it.
   const delimiterMatches = (head: string, next: string | undefined) =>
