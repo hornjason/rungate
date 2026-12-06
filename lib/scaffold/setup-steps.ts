@@ -40,7 +40,17 @@ import {
   type Reading,
   type Run,
 } from "./human-steps";
-import { mergeSettingsState, readRepoSettings, type RepoSettings } from "./setup-repo-settings";
+import {
+  anyRepoSetting,
+  applyRepoSettings,
+  LIVE_GH_WRITE,
+  mergeSettingsState,
+  parseRepoSettingFlags,
+  readRepoSettings,
+  repoSettingsReport,
+  type GhWrite,
+  type RepoSettings,
+} from "./setup-repo-settings";
 
 export type StepState =
   | { kind: "MET"; detail: string }
@@ -473,6 +483,16 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
     publishing,
     repoSettings: readRepoSettingsFor(human, probes.run),
   };
+}
+
+/**
+ * The printed lines of `--protect`, `--merge-settings` and `--require-closing-ref`
+ * (all three under `--setup`) for `args`: empty, and nothing read or written, when none is set.
+ */
+export async function applyRepoSettingFlags(root: string, args: string[], write: GhWrite = LIVE_GH_WRITE): Promise<string[]> {
+  const flags = parseRepoSettingFlags(args);
+  if (!anyRepoSetting(flags)) return [];
+  return ["", "Repository settings:", ...repoSettingsReport(applyRepoSettings(await readSetup(root), flags, write)).map(l => `  ${l}`)];
 }
 
 function readRepoSettingsFor(human: HumanStepReadings, run: Run): Reading<RepoSettings> {

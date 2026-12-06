@@ -82,6 +82,7 @@ describe("SC-2749: every human step still owed is one command", () => {
       enforce_admins: null,
       required_pull_request_reviews: null,
       restrictions: null,
+      required_conversation_resolution: true, // SC-2844: --protect requires it too
     });
     expect(lines[0]).not.toContain("-X POST");
   });
@@ -225,7 +226,7 @@ describe("SC-2749: the readings come from the tree and the probes, and the scaff
 
   test("the probe's protection state reaches the reading, and a probe that does not say is UNMEASURED", async () => {
     const r = await readHumanSteps(ROOT, probes());
-    expect(r.protection).toEqual(read({ branch: "main", contexts: [], statusChecks: "unprotected" }));
+    expect(r.protection).toEqual(read({ branch: "main", contexts: [], statusChecks: "unprotected", conversationResolution: null }));
     const silent = await readHumanSteps(
       ROOT,
       probes({ protection: async slug => ({ ...unreadableFacts(slug, ""), unreadable: null, branch: "main", contexts: [] }) }),

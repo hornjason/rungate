@@ -8,7 +8,8 @@
         "lib/scaffold/setup-steps.ts",
         "scripts/scaffold-project.ts",
         "test/setup-repo-settings.test.ts",
-        "test/setup-steps.test.ts"
+        "test/setup-steps.test.ts",
+        "test/human-steps.test.ts"
       ],
       "issue": 3900
     }
