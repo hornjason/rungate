@@ -90,7 +90,7 @@ import {
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
 import { specFilesIn } from "../lib/board-mirror";
-import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan } from "../lib/issue-decomposition";
+import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
 import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 import { testCommandDecision } from "../lib/test-command";
@@ -344,11 +344,69 @@ async function main(): Promise<void> {
     );
   }
 
+  // #3813: a proposed or accepted ADR carrying a plan-shaped table the parser
+  // does not read (fleetglass#2 and #4: `| Criterion | Slice | Files |`) skips
+  // both plan checks as "no plan", merges, and has its plan never placed. Refused
+  // by name, with the header the parser needs. Any other status is not read.
+  // A cut file list may hide such an ADR, as it may the proposed one above: the checkout's own
+  // ADRs with an unreadable plan that the list did not name are UNMEASURED when the list was cut.
+  const planUnread = (existsSync(adrDir) ? readdirSync(adrDir) : [])
+    .map(name => `docs/adr/${name}`)
+    .filter(p => ADR_PATH.test(p) && p !== ADR_TEMPLATE_PATH && !changedAdrs.has(p))
+    .filter(p => {
+      const text = readFileSync(join(process.cwd(), p), "utf-8");
+      return matchAdrStatus(text, { status: s => s === "proposed" || s === "accepted", unmeasured: () => false }) && unreadablePlanHeader(text) !== null;
+    })
+    .sort();
+  if (planUnread.length > 0 && (typeof filesTotal !== "number" || filesTotal > changedPaths.length)) {
+    refuse(
+      (typeof filesTotal !== "number"
+        ? "the payload carries no filesTotal number, so whether the changed-file list was cut short was never read"
+        : `this pull request changes ${filesTotal} file(s) and only ${changedPaths.length} were fetched`) +
+        `, so whether it changes ${planUnread.map(p => `\`${p}\``).join(", ")}, an ADR whose Decomposition table the parser does not read, ` +
+        `was never read. UNMEASURED, not clean (#3813).`,
+    );
+  }
+  const unreadablePlans = [...changedAdrs]
+    .filter(p => p !== ADR_TEMPLATE_PATH)
+    .sort()
+    .map(p => ({ path: p, text: readFileSync(join(process.cwd(), p), "utf-8") }))
+    .filter(a => matchAdrStatus(a.text, { status: s => s === "proposed" || s === "accepted", unmeasured: () => false }))
+    .map(a => ({ path: a.path, header: unreadablePlanHeader(a.text) }))
+    .filter((a): a is { path: string; header: string } => a.header !== null);
+  if (unreadablePlans.length > 0) {
+    refuse(
+      `PR #${prNumber} changes ` +
+        unreadablePlans.map(a => `\`${a.path}\`, whose Decomposition table \`${a.header}\``).join("; and ") +
+        `: no table the parser reads, so both plan checks would skip it and its plan is never placed. ` +
+        `The header \`plan-issues --decompose\` reads is \`| Criterion | Outcome | Files | Milestone | Blocked by |\` (#3813).`,
+    );
+  }
+
   // #3149: an accepted ADR's plan agrees with the criteria it quotes and with
   // the spec lines they come from. A proposed one is refused above, and a
   // superseded, deprecated or rejected plan is never placed, so neither is
   // read. Refused whatever the switch says, like the refusal above: merged,
   // the plan places rows its own text contradicts.
+  // A cut file list may hide such an ADR, as it may the two above: an accepted
+  // ADR with a plan that the list did not name is UNMEASURED when the list was cut.
+  const agreementUnread = (existsSync(adrDir) ? readdirSync(adrDir) : [])
+    .map(name => `docs/adr/${name}`)
+    .filter(p => ADR_PATH.test(p) && p !== ADR_TEMPLATE_PATH && !changedAdrs.has(p))
+    .filter(p => {
+      const text = readFileSync(join(process.cwd(), p), "utf-8");
+      return hasPlanTable(text) && matchAdrStatus(text, { status: s => s === "accepted", unmeasured: () => false });
+    })
+    .sort();
+  if (agreementUnread.length > 0 && (typeof filesTotal !== "number" || filesTotal > changedPaths.length)) {
+    refuse(
+      (typeof filesTotal !== "number"
+        ? "the payload carries no filesTotal number, so whether the changed-file list was cut short was never read"
+        : `this pull request changes ${filesTotal} file(s) and only ${changedPaths.length} were fetched`) +
+        `, so whether it changes ${agreementUnread.map(p => `\`${p}\``).join(", ")}, an accepted ADR with a plan whose agreement ` +
+        `with its specs (#3149) was never read. UNMEASURED, not clean.`,
+    );
+  }
   const accepted = [...changedAdrs]
     .filter(p => p !== ADR_TEMPLATE_PATH)
     .sort()

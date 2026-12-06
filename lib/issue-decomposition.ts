@@ -288,7 +288,11 @@ function tableBody(lines: string[], start: number): { at: number; line: string }
 
 export function parseDecompositionPlan(content: string): DecompositionReading {
   const lines = content.split("\n");
-  const start = lines.findIndex(l => HEADER.test(l));
+  // #3813 round 12: a header inside a fenced block is quoted text, the reading
+  // `unreadablePlanHeader` takes — one fence reader, so the two agree on which
+  // table is the plan. A CR is stripped for the fence read only.
+  const fenceRoles = readFences(lines.map(l => l.replace(/\r$/, ""))).roles;
+  const start = lines.findIndex((l, i) => fenceRoles[i] === "prose" && HEADER.test(l));
   if (start === -1) {
     return {
       reading: "UNMEASURED",
@@ -1144,7 +1148,15 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
   // refuses nothing, so an old unreadable status cannot hold up a plan
   // another ADR accepts in the same push.
   if (why !== null) return before === after ? { kind: "none", rows: [] } : { kind: "unmeasured", rows: [], why };
-  if (newlyAccepted(before, after)) return { kind: "accepted", rows: parseDecompositionPlan(after).rows };
+  if (newlyAccepted(before, after)) {
+    // #3813: a plan-shaped table the parser does not read would be placed as
+    // "accepted" with fewer rows, or none, and the run would end green. Say so.
+    const unreadable = unreadablePlanHeader(after);
+    if (unreadable !== null) {
+      return { kind: "unmeasured", rows: [], why: `has a Decomposition-shaped plan table the parser does not read (header \`${unreadable}\`)` };
+    }
+    return { kind: "accepted", rows: parseDecompositionPlan(after).rows };
+  }
   // #2992: `after` has no unreadable status here (refused above) unless it is
   // no ADR at all, which places nothing. An unreadable `before` with an
   // accepted `after` was an acceptance, returned above.
@@ -1271,7 +1283,9 @@ export function closedIssueCounts(issue: {
  * by up to three spaces, as the parser's header is (#2955).
  */
 export function hasDecompositionTable(text: string): boolean {
-  return /^ {0,3}\|\s*Criterion\s*\|\s*Outcome\s*\|/m.test(text);
+  // #3813: a `Criterion | <other> | Files` header counts too, so every reader hands it to the
+  // parser, which refuses it by name, instead of reading the ADR as declaring no plan.
+  return /^ {0,3}\|\s*Criterion\s*\|\s*(Outcome\s*\||[^|\n]*\|\s*Files\s*\|)/m.test(text);
 }
 
 /**
@@ -1340,4 +1354,71 @@ export function proposedWithPlan(text: string): boolean {
  */
 export function hasPlanTable(text: string): boolean {
   return text.split("\n").some(l => HEADER.test(l));
+}
+
+/**
+ * The header of a table that is shaped like a plan but that the parser does
+ * not read, or `null` (#3813). A document with such a table skips both
+ * merge-audit plan checks and is placed as "no plan", which is how
+ * hornjason/fleetglass#2 and #4 merged an ADR whose rows were never placed.
+ * A plan-shaped table is one {@link hasDecompositionTable} reads without the
+ * parser's `Files` column, or one inside a section whose heading names
+ * `Decomposition` whose header opens with `Criterion`. A section of prose, or
+ * a table about something else (`| Layer | Files |`), is not a plan. A fenced
+ * code block is quoted text, never a table. Every table is read, so a valid
+ * one beside an unreadable one does not hide it.
+ */
+export function unreadablePlanHeader(text: string): string | null {
+  const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
+  const first = (l: string) =>
+    l
+      .trim()
+      .replace(/^\|/, "")
+      .split("|")[0]!
+      .trim()
+      .replace(/^(\*\*|__)(.*)\1$/, "$2")
+      .toLowerCase();
+  const isSeparator = (l: string | undefined) => l !== undefined && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l);
+  // The shared fence reader (#2130): a quoted table is never read.
+  const { roles, unclosedAt } = readFences(lines);
+  // An unclosed fence runs to the end, so a plan-shaped line after it reads as code and would
+  // pass; refuse it as `findFilesSection` does (#3813 round 12).
+  if (unclosedAt !== null) {
+    const after = lines.slice(unclosedAt + 1).find(l => /^ {0,3}\|?\s*Criteri(on|a)\s*\|/i.test(l));
+    if (after !== undefined) return after.trim();
+  }
+  let section: number | null = null; // the level of the Decomposition heading we are inside
+  let parserTables = 0; // the tables the parser's own header matched so far
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (roles[i] !== "prose") continue;
+    const atx = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    // A setext heading is a prose line over a `===` (level 1) or `---` (level 2) underline;
+    // a bold-only line (`**5. Decomposition**`) is read as a heading below every `#` level.
+    const underline = /^ {0,3}(=+|-+)\s*$/.exec(lines[i + 1] ?? "");
+    const setext = !atx && line.trim() !== "" && !/^ {0,3}\|/.test(line) && underline ? underline : null;
+    const bold = !atx && !setext && !line.includes("|") ? /^ {0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/.exec(line) : null;
+    const heading = atx ? { level: atx[1]!.length, text: atx[2]! } : setext ? { level: setext[1]!.startsWith("=") ? 1 : 2, text: line } : bold ? { level: 7, text: bold[1]! } : null;
+    if (heading) {
+      if (/decomposition/i.test(heading.text)) {
+        // A nested heading that names Decomposition never narrows the section already open.
+        // A bold-only heading has no level of its own: it opens at 2, so a `###` sub-heading
+        // beneath it stays inside the section and only a `#`/`##` heading closes it.
+        const opens = bold ? 2 : heading.level;
+        section = section === null ? opens : Math.min(section, opens);
+      } else if (section !== null && heading.level <= section) section = null;
+      continue;
+    }
+    // GFM does not need the leading pipe: a row with a `|` over a delimiter row that has one is a table.
+    if (!line.includes("|") || !(lines[i + 1] ?? "").includes("|") || !isSeparator(lines[i + 1])) continue;
+    // The parser reads the FIRST header it matches only (parseDecompositionPlan), so a
+    // second parser-shaped table is a plan nothing places.
+    if (HEADER.test(line)) {
+      if (parserTables++ > 0) return line.trim();
+      continue;
+    }
+    if (/^ {0,3}\|?\s*Criterion\s*\|\s*Outcome\s*\|/.test(line)) return line.trim();
+    if (section !== null && /^criteri(on|a)$/.test(first(line))) return line.trim();
+  }
+  return null;
 }
