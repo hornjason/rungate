@@ -1907,6 +1907,7 @@ lib/package-boundaries.ts
 lib/package-dispatch.ts
 lib/release-soak.ts
 lib/scaffold/ai-review-answered-workflow.ts
+lib/scaffold/board-keys.ts
 lib/scaffold/feature-map-step.ts
 lib/scaffold/renovate-config.ts
 lib/session-cleanup-guard.ts

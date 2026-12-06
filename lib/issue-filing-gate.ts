@@ -97,6 +97,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
+import { commandNamesHook } from "./hook-trees";
 import { dirname, join, resolve } from "path";
 
 import { githubSlugFromRemoteUrl, resolveRepoSlug } from "./branch-cleanup";
@@ -1417,8 +1418,48 @@ export function namesARepository(url: string | null): boolean {
  */
 export const INTENT_KEY_SUFFIX = "#intent";
 
+/**
+ * How long an intent that names a `tool_use_id` may go with no Post event
+ * before it counts as one that never ran (#3821).
+ *
+ * A `gh issue create` a sibling PreToolUse hook denied (TopLevelCdGuard, say)
+ * never runs and fires neither PostToolUse nor PostToolUseFailure, so its
+ * intent held a repository slot for the whole 24 h window. PreToolUse hooks run
+ * in parallel, so the reservation cannot wait for their verdicts. What can be
+ * told is that a call which RAN is settled by one of the two Post events
+ * (`settleCommandIntents`), and Bash stops a call at 10 minutes at the longest
+ * (its 600 000 ms default timeout). Thirty minutes covers that plus sibling-hook
+ * latency; with no settle by then the call is taken never to have run.
+ *
+ * **It fails closed in these ways.** Nothing lapses until the ledger holds proof the
+ * settle hook is installed: a settle row WRITTEN BY THE PostToolUse HOOK (a settle, or the heartbeat `recordHeartbeat` writes on
+ * any Bash call), or a `Registration` row `recordRegistrationProof` writes when
+ * the hook is registered on PostToolUse for Bash in a settings scope, **of the intent's own checkout** (`run`;
+ * the ledger is one machine-wide file, so another checkout's proof says nothing about this one), sits inside the window:
+ * the release hook's failure settles prove nothing about the success path, so a
+ * consumer with only VerifyPhaseLock, or with VerifyPhaseLock and
+ * FilingIntentRelease, keeps the 24 h behaviour. An intent naming no `tool_use_id` can only age out with the
+ * day. And the Post hooks settle a call whatever it printed.
+ *
+ * **What it does not cover:** a Post event that is lost (the settle hook crashes
+ * or times out, its append fails, the CLI dies mid-command) lets a call that DID
+ * file lapse after this long — the one fail-open edge, accepted because the
+ * alternative is 24 h of slots held by calls that never ran. The same edge holds
+ * for a call still waiting on a permission prompt, or running under a raised Bash
+ * timeout (`BASH_MAX_TIMEOUT_MS` above 30 min), past this bound. The proof is
+ * also written by any Bash call (`recordHeartbeat`), so a ledger with no such row
+ * inside the window (hook not installed, or silent for a day) keeps the 24 h
+ * hold (fail-closed); a failed call that filed anyway, in a
+ * consumer without FilingIntentRelease, lapses like a lost Post event (fail-open).
+ * Both are accepted.
+ */
+export const ORPHAN_AFTER_MS = 30 * 60 * 1000;
+
 /** The suffix on the row that gives an intent back. See `releaseAllowance`. */
 export const RELEASE_KEY_SUFFIX = "#released";
+
+/** The suffix on the row that settles an intent. See `settleCommandIntents`. */
+export const SETTLE_KEY_SUFFIX = "#settled";
 
 /**
  * Every intent this run has registered inside the window, in ledger order.
@@ -1521,6 +1562,26 @@ function liveIntents(
   // a cancelled reservation from a later one wearing the same name, and
   // this file is append-only, so order is the thing it always has.
   const live: (string | null)[] = [];
+  // #3821: which calls a Post event settled, and whether this ledger has PROVEN
+  // the PostToolUse settle hook installed for the intent's own checkout (a proof
+  // row of the same `run` inside the window). See ORPHAN_AFTER_MS.
+  const settled = new Set<string>();
+  // The proof is per CHECKOUT (`run`): the ledger is one file per machine, and
+  // another checkout's settle hook says nothing about whether this one has it.
+  const provenRuns = new Set<string>();
+  for (const row of rows) {
+    if (row.settles == null) continue;
+    const written = Date.parse(row.at);
+    if (
+      (row.settledOn === "PostToolUse" || row.settledOn === "Registration") &&
+      typeof row.run === "string" &&
+      Number.isFinite(written) &&
+      now - written <= window
+    ) {
+      provenRuns.add(row.run);
+    }
+    if (typeof row.toolUseId === "string") settled.add(row.toolUseId);
+  }
   for (const row of rows) {
     const gave = row.releases ?? null;
     if (gave !== null) {
@@ -1532,6 +1593,16 @@ function liveIntents(
     if (!inScope(row)) continue;
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && now - at > window) continue;
+    if (
+      typeof row.run === "string" &&
+      provenRuns.has(row.run) &&
+      typeof row.toolUseId === "string" &&
+      !settled.has(row.toolUseId) &&
+      Number.isFinite(at) &&
+      now - at > ORPHAN_AFTER_MS
+    ) {
+      continue;
+    }
     live.push(row.key);
   }
   return live;
@@ -1873,6 +1944,221 @@ export function isPlainCommand(command: string | null | undefined): boolean {
 }
 
 /**
+ * The intents a `tool_use_id` reserved that nothing has released yet.
+ *
+ * File order again (see `liveIntents`): a release cancels only an intent that
+ * precedes it, so a second call reusing a key is not freed by the first's.
+ */
+function liveIntentsOfCall(rows: readonly FilingLedgerRow[], toolUseId: string): ReservedIntent[] {
+  const live: ReservedIntent[] = [];
+  for (const row of rows) {
+    if (row.releases != null) {
+      const at = live.map(i => i.key).lastIndexOf(row.releases);
+      if (at !== -1) live.splice(at, 1);
+      continue;
+    }
+    if (row.intent === true && row.toolUseId === toolUseId && typeof row.key === "string") {
+      live.push(row as ReservedIntent);
+    }
+  }
+  return live;
+}
+
+export type CommandSettleReading =
+  | { outcome: "SETTLED"; settled: number }
+  /** No live, unsettled intent carries this id: nothing written. */
+  | { outcome: "NO_INTENT" }
+  | { outcome: "UNMEASURED" };
+
+/**
+ * Record that a Bash call ran, whatever it printed (#3821): the Post event
+ * fired, so its intents are real reservations and stop being candidates for
+ * `ORPHAN_AFTER_MS`. Never releases; `releaseCommandIntents` decides that.
+ */
+export function settleCommandIntents(
+  call: { toolUseId: string | null | undefined; event: "PostToolUse" | "PostToolUseFailure"; at?: string },
+  io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
+): CommandSettleReading {
+  if (!call.toolUseId) return { outcome: "NO_INTENT" };
+  const rows = io.readLedger();
+  if (rows === null) return { outcome: "UNMEASURED" };
+  // By `toolUseId`, the join `liveIntents` reads, so the two cannot disagree.
+  if (rows.some(r => r.settles != null && r.toolUseId === call.toolUseId)) return { outcome: "NO_INTENT" };
+  const todo = liveIntentsOfCall(rows, call.toolUseId);
+  if (todo.length === 0) return { outcome: "NO_INTENT" };
+  let settled = 0;
+  for (const intent of todo) {
+    const wrote = io.append({
+      ...intent,
+      key: `${intent.key}${SETTLE_KEY_SUFFIX}`,
+      // The write time, not the intent's: `liveIntents` windows the proof by it.
+      at: call.at ?? new Date().toISOString(),
+      intent: false,
+      settles: intent.key,
+      settledOn: call.event,
+      emitted: false,
+      disposition: "DROP",
+      withheldBy: COMMAND_BLOCKED,
+    });
+    if (wrote) settled++;
+  }
+  return settled === todo.length ? { outcome: "SETTLED", settled } : { outcome: "UNMEASURED" };
+}
+
+/** How stale the newest PostToolUse proof may get before a Bash call writes a fresh one. */
+export const HEARTBEAT_EVERY_MS = 60 * 60 * 1000;
+
+/**
+ * Write the proof `liveIntents` needs that the PostToolUse settle hook is
+ * installed, on a Bash call that settled nothing (#3821).
+ *
+ * Without it the proof only exists once a successful `gh issue create` has
+ * settled, so the first denied create in a fresh ledger would hold its slot for
+ * 24 h. A heartbeat is a settle row naming no intent (`settles`: the heartbeat
+ * key itself), written only when the newest PostToolUse-written row is older
+ * than `HEARTBEAT_EVERY_MS`: the hook running keeps the proof alive, so it
+ * does not age out of the window under a lapsed intent, at about one ledger
+ * write an hour rather than one per call. It never counts as an intent, a
+ * release or a filing.
+ */
+export function recordHeartbeat(
+  io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
+  run: string | null,
+  now: number = Date.now(),
+): "WRITTEN" | "FRESH" | "UNMEASURED" {
+  // The proof names the checkout it was written in; with none nameable it proves nothing.
+  if (typeof run !== "string") return "UNMEASURED";
+  const rows = io.readLedger();
+  if (rows === null) return "UNMEASURED";
+  for (const row of rows) {
+    if (row.settles == null || row.settledOn !== "PostToolUse" || row.run !== run) continue;
+    const at = Date.parse(row.at);
+    if (Number.isFinite(at) && now - at <= HEARTBEAT_EVERY_MS) return "FRESH";
+  }
+  const at = new Date(now).toISOString();
+  const key = `heartbeat/${at}${SETTLE_KEY_SUFFIX}`;
+  const wrote = io.append({
+    at,
+    run,
+    key,
+    id: "heartbeat",
+    title: "FilingIntentSettle heartbeat",
+    symptomHash: "heartbeat",
+    category: "correctness",
+    severity: null,
+    disposition: "DROP",
+    refusal: null,
+    emitted: false,
+    withheldBy: COMMAND_BLOCKED,
+    jury: null,
+    duplicateOf: [],
+    overridden: false,
+    refiledAfter: null,
+    exemption: null,
+    intent: false,
+    settles: key,
+    settledOn: "PostToolUse",
+  } as FilingLedgerRow);
+  return wrote ? "WRITTEN" : "UNMEASURED";
+}
+
+/**
+ * Write the proof `liveIntents` needs from the hook's REGISTRATION, not from a
+ * Post event, on the PreToolUse path (#3821, edge (a)).
+ *
+ * A ledger whose first Bash call is a `gh issue create` a sibling denies has no
+ * PostToolUse-written row: the settle hook and its heartbeat run only after a
+ * call that ran. When `FilingIntentSettle` is registered in a settings scope
+ * (`hookRegistered`), the hook WILL fire after any call that runs, so its
+ * absence for this intent says the call never ran, and that is the evidence the
+ * lapse needs. Not registered, or not measurable, writes nothing: a create that
+ * ran in a consumer without the hook keeps the 24 h hold. At most one row an
+ * hour, like `recordHeartbeat`, so it stays inside the window under a lapsed
+ * intent.
+ */
+export function recordRegistrationProof(
+  io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
+  hookRegistered: () => boolean,
+  run: string | null,
+  now: number = Date.now(),
+): "WRITTEN" | "FRESH" | "NOT_REGISTERED" | "UNMEASURED" {
+  if (typeof run !== "string") return "UNMEASURED";
+  let registered = false;
+  try {
+    registered = hookRegistered();
+  } catch {
+    return "UNMEASURED";
+  }
+  if (!registered) return "NOT_REGISTERED";
+  const rows = io.readLedger();
+  if (rows === null) return "UNMEASURED";
+  for (const row of rows) {
+    if (row.settles == null || row.settledOn !== "Registration" || row.run !== run) continue;
+    const at = Date.parse(row.at);
+    if (Number.isFinite(at) && now - at <= HEARTBEAT_EVERY_MS) return "FRESH";
+  }
+  const at = new Date(now).toISOString();
+  const key = `registration/${at}${SETTLE_KEY_SUFFIX}`;
+  const wrote = io.append({
+    at,
+    run,
+    key,
+    id: "registration",
+    title: "FilingIntentSettle registered",
+    symptomHash: "registration",
+    category: "correctness",
+    severity: null,
+    disposition: "DROP",
+    refusal: null,
+    emitted: false,
+    withheldBy: COMMAND_BLOCKED,
+    jury: null,
+    duplicateOf: [],
+    overridden: false,
+    refiledAfter: null,
+    exemption: null,
+    intent: false,
+    settles: key,
+    settledOn: "Registration",
+  } as FilingLedgerRow);
+  return wrote ? "WRITTEN" : "UNMEASURED";
+}
+
+/**
+ * Does any settings document register `hook` on PostToolUse with a matcher that
+ * covers Bash? Name alone is not enough: the same command under Stop, or under
+ * a Write matcher, would never fire after a Bash call. A document that does not
+ * parse throws, so the caller reads UNMEASURED rather than "not registered".
+ */
+export function settingsRegisterPostToolUseBash(docs: readonly string[], hook: string): boolean {
+  for (const doc of docs) {
+    const parsed = JSON.parse(doc) as { hooks?: { PostToolUse?: unknown } };
+    const groups = parsed?.hooks?.PostToolUse;
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups as { matcher?: unknown; hooks?: unknown }[]) {
+      const m = typeof g?.matcher === "string" ? g.matcher : "";
+      const coversBash = m === "" || m === "*" || new RegExp(`^(?:${m})$`).test("Bash");
+      if (!coversBash || !Array.isArray(g.hooks)) continue;
+      if ((g.hooks as { command?: unknown }[]).some(h => typeof h?.command === "string" && commandNamesHook(h.command, hook))) return true;
+    }
+  }
+  return false;
+}
+
+/** Is `FilingIntentSettle` registered on PostToolUse for Bash in a settings scope of this project or machine? Throws on an unparseable scope. */
+export function filingIntentSettleRegistered(projectRoot: string, home: string = homedir()): boolean {
+  const docs = [
+    join(projectRoot, ".claude", "settings.json"),
+    join(projectRoot, ".claude", "settings.local.json"),
+    join(home, ".claude", "settings.json"),
+    join(home, ".claude", "settings.local.json"),
+  ]
+    .filter(p => existsSync(p))
+    .map(p => readFileSync(p, "utf-8"));
+  return settingsRegisterPostToolUseBash(docs, "FilingIntentSettle");
+}
+
+/**
  * Give back the intents a Bash command reserved when it ended without filing (#3809).
  *
  * `hooks/VerifyPhaseLock.hook.ts` releases only when its own stage refuses, so
@@ -1902,19 +2188,7 @@ export function releaseCommandIntents(
   if (!call.toolUseId) return { outcome: "NO_INTENT" };
   const rows = io.readLedger();
   if (rows === null) return { outcome: "UNMEASURED" };
-  // File order again (see `liveIntents`): a release cancels only an intent
-  // that precedes it, so a second call reusing a key is not freed by the first's.
-  const live: ReservedIntent[] = [];
-  for (const row of rows) {
-    if (row.releases != null) {
-      const at = live.map(i => i.key).lastIndexOf(row.releases);
-      if (at !== -1) live.splice(at, 1);
-      continue;
-    }
-    if (row.intent === true && row.toolUseId === call.toolUseId && typeof row.key === "string") {
-      live.push(row as ReservedIntent);
-    }
-  }
+  const live = liveIntentsOfCall(rows, call.toolUseId);
   if (live.length === 0) return { outcome: "NO_INTENT" };
   if (typeof call.output === "string" && FILED_ISSUE_URL.test(call.output)) return { outcome: "KEPT_FILED" };
   // A failure is the COMMAND's, not necessarily the create's: in
@@ -2727,6 +3001,14 @@ export interface FilingLedgerRow {
    * Conservative in the direction a cap must be conservative in.
    */
   releases?: string | null;
+  /**
+   * The `key` of an intent whose Bash call a Post event confirmed ran (#3821).
+   * A settle row keeps the intent's count for the whole window; an intent with
+   * a `toolUseId` that never gets one lapses after `ORPHAN_AFTER_MS`.
+   */
+  settles?: string | null;
+  /** Which Post event wrote a settle row. `PostToolUse` proves the success-path hook is installed by its running; `Registration` by its settings entry (`recordRegistrationProof`). */
+  settledOn?: "PostToolUse" | "PostToolUseFailure" | "Registration" | null;
   /**
    * The `tool_use_id` of the Bash call this intent reserved for (#3809).
    *
