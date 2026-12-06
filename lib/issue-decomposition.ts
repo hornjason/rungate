@@ -1149,7 +1149,7 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
     // "accepted" with fewer rows, or none, and the run would end green. Say so.
     const unreadable = unreadablePlanHeader(after);
     if (unreadable !== null) {
-      return { kind: "unmeasured", rows: [], why: `has a plan-shaped table the parser does not read (header \`${unreadable}\`)` };
+      return { kind: "unmeasured", rows: [], why: `has a Decomposition-shaped plan table the parser does not read (header \`${unreadable}\`)` };
     }
     return { kind: "accepted", rows: parseDecompositionPlan(after).rows };
   }
