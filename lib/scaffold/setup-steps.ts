@@ -37,6 +37,8 @@ import {
   humanSteps,
   readHumanSteps,
   renovateAppStep,
+  planProtection,
+  protectionLines,
   requireClosingRefLine,
   secretLine,
   type HumanStepProbes,
@@ -50,7 +52,6 @@ import {
   liveRepoWriter,
   mergeSettingsState,
   parseRepoSettingFlags,
-  planProtection,
   readRepoSettings,
   repoSettingsReport,
   type RepoSettings,
@@ -340,8 +341,9 @@ export function readPublishingWorkflows(root: string): Reading<Pick<PublishingRe
 /** Lines `humanSteps` shares with this table, turned into a state. `whenNone` is the state when no line is owed. */
 function fromLines(lines: string[], whenNone: StepState): StepState {
   const owed = lines.filter(l => l.startsWith("OWED: ")).map(l => l.slice("OWED: ".length));
-  if (owed.length > 0) return { kind: "OWED", command: owed.join("; ") };
   const unread = lines.filter(l => l.startsWith("UNMEASURED: ")).map(l => l.slice("UNMEASURED: ".length));
+  // An OWED line carries the UNMEASURED beside it: a write that is owed AND partly undecided says both (#3936).
+  if (owed.length > 0) return { kind: "OWED", command: unread.length > 0 ? `${owed.join("; ")}   # UNMEASURED: ${unread.join("; ")}` : owed.join("; ") };
   if (unread.length > 0) return { kind: "UNMEASURED", why: unread.join("; ") };
   return whenNone;
 }
@@ -367,7 +369,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       const plan = planProtection(c.human);
       if (plan.kind === "MET") return { kind: "MET", detail: plan.detail };
       if (plan.kind === "UNMEASURED") return { kind: "UNMEASURED", why: plan.why };
-      return { kind: "OWED", command: `bunx rungate scaffold . --protect   # ${plan.summary}` };
+      return fromLines(protectionLines(plan), { kind: "UNMEASURED", why: "unreachable" }); // OWED, with its UNMEASURED beside it
     },
   },
   {

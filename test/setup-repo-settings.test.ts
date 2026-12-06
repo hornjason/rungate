@@ -9,12 +9,11 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import type { HumanStepReadings } from "../lib/scaffold/human-steps";
+import { planProtection, type HumanStepReadings } from "../lib/scaffold/human-steps";
 import {
   applyRepoSettings,
   mergeSettingsState,
   parseRepoSettingFlags,
-  planProtection,
   readRepoSettings,
   repoSettingsReport,
   type RepoSettings,

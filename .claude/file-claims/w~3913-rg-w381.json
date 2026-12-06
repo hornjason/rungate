@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3913-rg-w381",
+      "paths": [
+        "docs/adr/ADR-048-repeat-fixed-at-source.md",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3913
+    }
+  ]
+}
