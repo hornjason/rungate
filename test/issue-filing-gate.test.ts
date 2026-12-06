@@ -9202,7 +9202,7 @@ describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap"
   const at = "2026-12-06T12:00:00.000Z";
   const WORDS = "2. Yes, and make the filing cap adjustable";
   const LINE = `Jason, 2026-12-06: "${WORDS}"`;
-  const URL = "https://github.com/hornjason/agent-workbench/issues/613#issuecomment-7448664804";
+  const URL = "https://github.com/hornjason/rungate/issues/3881#issuecomment-7448664804";
   const ASK_DECLARED = DECLARED.replace("out-of-pr-diff", "jason-ask");
 
   const filing = (declared: string = ASK_DECLARED, cite = `${LINE}\n${URL}`) =>
@@ -9268,7 +9268,7 @@ describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap"
     expect(r.rows[0].emitted).toBe(false);
     expect(r.rows[0].exemption, "the ledger row shows the exemption").toBe("jason-ask");
     expect(reads, "one REST read of the cited comment, once").toMatchObject([
-      { owner: "hornjason", repo: "agent-workbench", commentId: 7448664804 },
+      { owner: "hornjason", repo: "rungate", commentId: 7448664804 },
     ]);
     const under = await run(filing(), commentBy("hornjason"), () => []);
     expect(under.rows[0].refusal, "under the cap a verified ask files normally").toBeNull();
@@ -9342,6 +9342,18 @@ describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap"
     expect(again.rows[0].refusal, "no ledger-based consumed check in this change; the cap still binds").toBe("OVER_CAP");
   });
 
+  test("FG-337: an ask made on another repository of the same owner is JASON_ASK_UNVERIFIED, and an unkeyed row is audited", async () => {
+    const elsewhere = URL.replace("/rungate/", "/some-other-repo/");
+    const other = await run(filing(ASK_DECLARED, `${LINE}\n${elsewhere}`), commentBy("hornjason"));
+    expect(other.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    expect(other.refusal).toContain("not on the repository being filed to");
+    const unkeyed = (k: string | null) => ({ ...spent()[0], key: k, jasonAskBy: URL, emitted: true, intent: false }) as never as Parameters<typeof auditJasonAsks>[0][number];
+    const twice = await auditJasonAsks([unkeyed(null), unkeyed(null)], "hornjason", commentBy("hornjason"));
+    expect(twice.some(x => x.problem.includes("more than one") || x.problem.includes("filings")), "two unkeyed filings citing one ask are a finding").toBe(true);
+    const forged = await auditJasonAsks([unkeyed(null)], "hornjason", commentBy("rungate-bot"));
+    expect(forged, "an unkeyed row is not skipped").not.toEqual([]);
+  });
+
   test("FG-335: the cited date must match the comment's creation, and the URL must be the owner's own repository", async () => {
     const stale = await run(filing(), commentBy("hornjason", undefined, "2026-11-20T10:00:00Z"));
     expect(stale.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
@@ -9410,7 +9422,7 @@ describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap"
       line: LINE,
       url: URL,
       owner: "hornjason",
-      repo: "agent-workbench",
+      repo: "rungate",
       commentId: 7448664804,
     });
     expect(jasonAskCitation(LINE), "a quote with no URL").toBeNull();

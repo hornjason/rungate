@@ -2618,7 +2618,7 @@ const DAY_MS = 86_400_000;
  */
 export async function verifyJasonAsk(
   body: string,
-  filingOwner: string | null,
+  filingSlug: string | null,
   read: (ref: { owner: string; repo: string; commentId: number }) => Promise<JasonAskComment>,
 ): Promise<{ verified: true; url: string } | { verified: false; reason: string }> {
   const cited = jasonAskCitation(body);
@@ -2630,13 +2630,20 @@ export async function verifyJasonAsk(
         "and the URL of the GitHub issue comment that opens with that same line",
     };
   }
-  if (filingOwner === null) {
+  const filingOwner = filingSlug === null ? null : filingSlug.split("/")[0];
+  if (filingSlug === null || filingOwner === null || filingOwner === "") {
     return { verified: false, reason: "the repository being filed to has no resolvable owner, so no comment can be the owner's" };
   }
   if (cited.owner.toLowerCase() !== filingOwner.toLowerCase()) {
     return {
       verified: false,
       reason: `the cited comment ${cited.url} is on ${cited.owner}'s repository, not the repository owner's (${filingOwner})`,
+    };
+  }
+  if (`${cited.owner}/${cited.repo}`.toLowerCase() !== filingSlug.toLowerCase()) {
+    return {
+      verified: false,
+      reason: `the cited comment ${cited.url} is on ${cited.owner}/${cited.repo}, not on the repository being filed to (${filingSlug}): an ask binds to the repository it was made on`,
     };
   }
   let comment: JasonAskComment;
@@ -2709,13 +2716,21 @@ export async function auditJasonAsks(
   // is the normal Bash path: the outcome row counts it.
   const keys = new Set(rows.map(r => r.key));
   const filings = new Map<string, { by: string; counted: boolean }>();
+  let unkeyed = 0;
   for (const r of rows) {
-    if (typeof r.jasonAskBy !== "string" || typeof r.key !== "string") continue;
+    if (typeof r.jasonAskBy !== "string") continue;
     const isIntent = r.intent === true;
-    const base = isIntent && r.key.endsWith(INTENT_KEY_SUFFIX) ? r.key.slice(0, -INTENT_KEY_SUFFIX.length) : r.key;
+    // A row with no session key (CLAUDE_CODE_SESSION_ID unset) is its own filing:
+    // it is audited under a private base, never skipped and never merged.
+    const base =
+      typeof r.key !== "string"
+        ? `\u0000unkeyed#${unkeyed++}`
+        : isIntent && r.key.endsWith(INTENT_KEY_SUFFIX)
+          ? r.key.slice(0, -INTENT_KEY_SUFFIX.length)
+          : r.key;
     let counted = false;
     if (isIntent) {
-      counted = !keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`) && !keys.has(`${r.key}${SETTLE_KEY_SUFFIX}`);
+      counted = typeof r.key !== "string" || (!keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`) && !keys.has(`${r.key}${SETTLE_KEY_SUFFIX}`));
     } else if (r.emitted === true) {
       counted = true;
     }
@@ -5144,15 +5159,15 @@ export async function filingGate(
     let jasonAskBy: string | null = null;
     let read2: FilingAdjudication = read2Class;
     if (read2Class.exemption === "jason-ask") {
-      let filingOwner: string | null = null;
+      let filingSlug: string | null = null;
       try {
-        filingOwner = corpusSlug(root, attempt.repo)?.split("/")[0] ?? null;
+        filingSlug = corpusSlug(root, attempt.repo) ?? null;
       } catch {
         // an unresolvable repository leaves no owner, and so no comment that verifies
       }
       const checked = await verifyJasonAsk(
         filingFinding(attempt, readBody).body ?? attempt.body,
-        filingOwner,
+        filingSlug,
         options.readJasonAskComment ?? (ref => openJasonAskComment(ref, options.connectGitHub)),
       );
       // One ask admitting one filing is NOT enforced here: it is split out of
