@@ -331,6 +331,16 @@ export function mergeBaseReadingOf(
 }
 
 /**
+ * Whether two refusals are the same short: an exit code is not specific to one
+ * cause (an unmeasured board, a crash, a file the diff added and a short board
+ * all exit non-zero), so the head's and the merge base's refusals must read
+ * identically, and neither may say UNMEASURED.
+ */
+export function sameShort(head: string, base: string): boolean {
+  return head === base && !/UNMEASURED/.test(head);
+}
+
+/**
  * Split items still short at the pull request's head into the ones THIS diff
  * made short and the ones main reads short too. An item is inherited only when
  * the merge base reading is `short`; `met` is the pull request's own, and an
@@ -346,7 +356,9 @@ export function splitInherited<T extends { id: string; report: string }>(
   const inherited: { item: T; line: string }[] = [];
   for (const item of still) {
     const m = readBase(item);
-    if (m.read === "short") {
+    if (m.read === "short" && !sameShort(item.report, m.report)) {
+      own.push({ item, note: `(the merge base ${base.slice(0, 8)} read ${item.id} short for a different reason than this head, or did not measure the board, so this diff is not excused)` });
+    } else if (m.read === "short") {
       inherited.push({
         item,
         line:

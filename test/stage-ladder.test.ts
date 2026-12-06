@@ -694,19 +694,19 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
 
   // ADR-048, the merge-base reading: a planted merge base answers for each item, so each way it can
   // answer is observed. The head's item is short in every case (exit 1).
-  const baseReads = (read: MergeBaseReading) => {
+  const baseReads = (read: MergeBaseReading | ((i: LiveShort) => MergeBaseReading)) => {
     const asked: string[] = [];
-    return { asked, mb: { base: "0123456789abcdef", read: (i: LiveShort) => (asked.push(i.id), read) } };
+    return { asked, mb: { base: "0123456789abcdef", read: (i: LiveShort) => (asked.push(i.id), typeof read === "function" ? read(i) : read) } };
   };
   test("merge base: an item short at the head and short at the merge base is inherited — named with both readings, not failed", () => {
-    const { asked, mb } = baseReads({ read: "short", report: "main said: 3 of 30 short" });
+    const { asked, mb } = baseReads((i) => ({ read: "short", report: i.report }));
     const r = verifyDoneItems(planted("B1", "echo head says short; exit 1"), run, noWait, undefined, mb);
     expect(r.failed, "main is short too and the pull request was failed for it").toEqual([]);
     expect(asked).toEqual(["B1"]);
     expect(r.inherited.length).toBe(1);
     expect(r.inherited[0]).toContain("INHERITED: short on main too");
     expect(r.inherited[0], "the head's reading is missing").toContain("head says short");
-    expect(r.inherited[0], "the merge base's reading is missing").toContain("main said: 3 of 30 short");
+    expect(r.inherited[0], "the merge base's reading is missing").toContain("merge base reading:");
     expect(r.inherited[0], "the reading issue is not named").toContain("#3668");
   });
 
@@ -728,7 +728,7 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
 
   test("merge base: only an item still short after the re-reads is read there; no merge base leaves the failure as it was", () => {
     withScratch((scratch) => {
-      const { asked, mb } = baseReads({ read: "short", report: "x" });
+      const { asked, mb } = baseReads((i) => ({ read: "short", report: i.report }));
       // B1 clears on its second take; B2 is never short; B4 stays short.
       const stages: Stage[] = [
         ok({

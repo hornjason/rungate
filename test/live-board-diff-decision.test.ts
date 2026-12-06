@@ -248,17 +248,30 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
 
 
   // ADR-048: a short live item is read again at the merge base; main short too is not the pull request's.
-  const items = [{ id: "B1", report: "head: short" }, { id: "E2", report: "head: short too" }];
+  const items = [{ id: "B1", report: "B1 exited 1: cmd\n     criterion-coverage 93 of 94" }, { id: "E2", report: "head: short too" }];
 
   test("SC-2850: an item short at the merge base too is inherited, and one the merge base reads met stays the pull request's", () => {
-    const { own, inherited } = splitInherited(items, (i) => (i.id === "B1" ? { read: "short", report: "main: short" } : { read: "met", report: "" }), "deadbeefcafe");
+    const { own, inherited } = splitInherited(items, (i) => (i.id === "B1" ? { read: "short", report: "B1 exited 1: cmd\n     criterion-coverage 93 of 94" } : { read: "met", report: "" }), "deadbeefcafe");
     expect(inherited.map((i) => i.item.id)).toEqual(["B1"]);
     expect(own.map((o) => o.item.id)).toEqual(["E2"]);
     expect(inherited[0].line).toContain("INHERITED: short on main too");
-    expect(inherited[0].line, "both readings are printed").toContain("head: short");
-    expect(inherited[0].line).toContain("main: short");
+    expect(inherited[0].line, "both readings are printed").toContain("criterion-coverage 93 of 94");
     expect(inherited[0].line, "the board-live-readings issue is named").toContain(`#${BOARD_LIVE_READINGS_ISSUE}`);
     expect(BOARD_LIVE_READINGS_ISSUE).toBe(3668);
+  });
+
+  test("SC-2850: a merge-base short that is not the head's own short, or is UNMEASURED, is not inherited", () => {
+    const head = [{ id: "B2", report: "B2 exited 1: cmd\n     short on criterion Y" }];
+    const cases: [string, string][] = [
+      ["a different failure than the head's", "B2 exited 1: cmd\n     short on criterion X"],
+      ["a different exit status", "B2 exited 2: cmd\n     short on criterion Y"],
+      ["an unmeasured board at both ends", "B2 exited 1: cmd\n     UNMEASURED"],
+    ];
+    for (const [why, report] of cases) {
+      const { own, inherited } = splitInherited(why.includes("both") ? [{ id: "B2", report }] : head, () => ({ read: "short", report }), "deadbeefcafe");
+      expect(inherited, `${why} was excused as INHERITED`).toEqual([]);
+      expect(own.length).toBe(1);
+    }
   });
 
   test("SC-2850: a merge-base reading that cannot be taken fails the item, as before", () => {
