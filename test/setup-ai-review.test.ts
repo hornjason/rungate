@@ -1,0 +1,226 @@
+/**
+ * Covers SC-2846 (SPEC-TO-BOARD-PIPELINE-SPEC.md), ADR-047 decision 5, #3903:
+ * `rungate scaffold --ai-review vertex|oauth|api-key|none` writes the
+ * `ci.vertex` block (or removes the review job for `none`), offers only the
+ * providers the providers spike measured, prints the credential as one command
+ * and checks it, and prints an unreadable credential as UNMEASURED.
+ * Every case runs the real function against a scratch project with fake
+ * probes; what was written is read back from disk, not from the report.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+
+import {
+  AI_REVIEW_MODES,
+  AI_REVIEW_SETUP_PROVIDERS,
+  AI_REVIEW_WORKFLOW_FILE,
+  aiReviewCredentialState,
+  aiReviewProviderReading,
+  aiReviewVertexBlock,
+  parseAiReviewFlags,
+  vertexCiConfig,
+  type AiReviewSetupReading,
+} from "../lib/scaffold/ai-review-step";
+import type { HumanStepProbes } from "../lib/scaffold/human-steps";
+import {
+  applyAiReviewFlag,
+  evaluateSteps,
+  readSetup,
+  SETUP_STEPS,
+  type SetupContext,
+  type SetupProbes,
+} from "../lib/scaffold/setup-steps";
+
+const ROOT = join(import.meta.dir, "..");
+const read = <T>(value: T) => ({ kind: "READ", value }) as const;
+const unmeasured = (why: string) => ({ kind: "UNMEASURED", why }) as const;
+
+const scratch: string[] = [];
+afterAll(() => scratch.forEach(d => rmSync(d, { recursive: true, force: true })));
+
+const PROVIDER = "projects/123456789/locations/global/workloadIdentityPools/gh/providers/rungate";
+
+/** A scaffolded-looking project: a config, ci.yml and ai-review.yml. */
+function project(ci: Record<string, unknown> = {}): string {
+  const root = mkdtempSync(join(tmpdir(), "setup-ai-review-"));
+  scratch.push(root);
+  mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+  writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "x", ci }, null, 2) + "\n");
+  mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+  writeFileSync(join(root, ".github", "workflows", "ci.yml"), "name: ci\n");
+  writeFileSync(join(root, ".github", "workflows", AI_REVIEW_WORKFLOW_FILE), "name: AI Review\n");
+  return root;
+}
+
+const configOf = (root: string) => JSON.parse(readFileSync(join(root, ".claude", "rungate", "config.json"), "utf-8"));
+
+function probes(secrets: ReturnType<typeof read<string[]>> | ReturnType<typeof unmeasured>): SetupProbes {
+  const human: HumanStepProbes = {
+    slug: () => read("o/n"),
+    boardId: () => read(null),
+    secret: async () => read(false),
+    variable: async () => read(null),
+    protection: async () => ({ branch: "main", contexts: [], unreadable: undefined } as never),
+  };
+  return {
+    human,
+    run: () => ({ status: 1, stdout: "" }),
+    secretNames: async () => secrets,
+    trust: () => unmeasured("not in this test"),
+  };
+}
+
+const VERTEX = ["--ai-review", "vertex", "--vertex-project", "my-gcp-proj", "--vertex-provider", PROVIDER];
+
+describe("SC-2846: --ai-review offers the providers the spike measured", () => {
+  test("the options are the spike's four, and Bedrock, which the spike reports not wired, is refused", () => {
+    expect([...AI_REVIEW_SETUP_PROVIDERS]).toEqual(["vertex", "oauth", "api-key", "none"]);
+    expect(AI_REVIEW_SETUP_PROVIDERS).toBe(AI_REVIEW_MODES);
+    const spike = readFileSync(join(ROOT, "docs/spikes/ai-review-providers.md"), "utf-8");
+    // Each offered provider has its own measured section in the spike…
+    for (const heading of ["### 1. Anthropic API key", "### 2. Claude subscription OAuth token", "### 3. Vertex through Workload Identity Federation", "### 5. No AI review"]) {
+      expect(spike, heading).toContain(heading);
+    }
+    // …and the one provider it did not wire is not an option.
+    expect(spike).toMatch(/### 4\. Bedrock[\s\S]*?\*\*Setup\.\*\* Not available/);
+    const refused = parseAiReviewFlags(["--ai-review", "bedrock"]);
+    expect(refused.mode).toBeNull();
+    expect(refused.refusal).toContain("vertex|oauth|api-key|none");
+  });
+
+  test("a value is not mistaken for the project path, and a vertex flag without vertex is refused", () => {
+    const f = parseAiReviewFlags(["/proj", "--ai-review", "oauth"]);
+    expect(f.mode).toBe("oauth");
+    expect(f.valueAts).toEqual([2]);
+    expect(parseAiReviewFlags(["--ai-review=none"]).mode).toBe("none");
+    expect(parseAiReviewFlags(["--ai-review", "oauth", "--vertex-project", "p"]).refusal).toContain("only go with --ai-review vertex");
+    expect(parseAiReviewFlags(["--ai-review"]).refusal).toContain("needs a value");
+    expect(parseAiReviewFlags(["/proj"])).toMatchObject({ mode: null, refusal: null });
+  });
+});
+
+describe("SC-2846: vertex writes the ci.vertex block the generated job accepts", () => {
+  test("--fix writes the block, and the job's own reader accepts what was written", async () => {
+    const root = project({ keep: 1 });
+    const r = await applyAiReviewFlag(root, VERTEX, { audit: false, probes: probes(read([])) });
+    const ci = configOf(root).ci;
+    expect(ci.keep).toBe(1);
+    expect(ci.vertex).toEqual({ project: "my-gcp-proj", workloadIdentityProvider: PROVIDER });
+    expect(vertexCiConfig(ci).config?.project).toBe("my-gcp-proj");
+    expect(r.lines.join("\n")).toContain("ci.vertex: written");
+    expect(r.unmeasured).toBe(0);
+  });
+
+  test("a second run changes nothing", async () => {
+    const root = project();
+    await applyAiReviewFlag(root, VERTEX, { audit: false, probes: probes(read([])) });
+    const first = readFileSync(join(root, ".claude", "rungate", "config.json"), "utf-8");
+    const r = await applyAiReviewFlag(root, VERTEX, { audit: false, probes: probes(read([])) });
+    expect(readFileSync(join(root, ".claude", "rungate", "config.json"), "utf-8")).toBe(first);
+    expect(r.lines.join("\n")).toContain("ci.vertex: unchanged");
+  });
+
+  test("an audit says what it would write and writes nothing", async () => {
+    const root = project();
+    const r = await applyAiReviewFlag(root, VERTEX, { audit: true, probes: probes(read([])) });
+    expect(configOf(root).ci.vertex).toBeUndefined();
+    expect(r.lines.join("\n")).toContain("would write");
+  });
+
+  test("a block the job would refuse is refused here, nothing is written, and the run counts it", async () => {
+    const root = project();
+    const bad = ["--ai-review", "vertex", "--vertex-project", "NOT A PROJECT", "--vertex-provider", PROVIDER];
+    const r = await applyAiReviewFlag(root, bad, { audit: false, probes: probes(read([])) });
+    expect(configOf(root).ci.vertex).toBeUndefined();
+    expect(r.unmeasured).toBe(1);
+    expect(r.lines.join("\n")).toContain("REFUSED");
+    expect(aiReviewVertexBlock({ project: "my-gcp-proj", provider: null, region: null, model: null })).toHaveProperty("refusal");
+    // The credential is Google's, not a secret: UNMEASURED, and it does not fail the run.
+    const ok = await applyAiReviewFlag(project(), VERTEX, { audit: false, probes: probes(read([])) });
+    expect(ok.lines.join("\n")).toContain("credential: UNMEASURED");
+    expect(ok.unmeasured).toBe(0);
+  });
+});
+
+describe("SC-2846: none removes the AI-review job", () => {
+  test("--fix removes ai-review.yml and an audit keeps it", async () => {
+    const root = project();
+    const file = join(root, ".github", "workflows", AI_REVIEW_WORKFLOW_FILE);
+    await applyAiReviewFlag(root, ["--ai-review", "none"], { audit: true, probes: probes(read([])) });
+    expect(existsSync(file)).toBe(true);
+    const r = await applyAiReviewFlag(root, ["--ai-review", "none"], { audit: false, probes: probes(read([])) });
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(join(root, ".github", "workflows", "ci.yml"))).toBe(true);
+    expect(r.lines.join("\n")).toContain("removed");
+    expect(r.lines.join("\n")).toContain("credential: none needs no credential");
+  });
+});
+
+describe("SC-2846: the credential is one printed command, then checked", () => {
+  test("oauth with the secret absent prints the one gh command and counts nothing unreadable", async () => {
+    const r = await applyAiReviewFlag(project(), ["--ai-review", "oauth"], { audit: false, probes: probes(read(["OTHER"])) });
+    expect(r.lines.join("\n")).toContain("credential: OWED: gh secret set CLAUDE_CODE_OAUTH_TOKEN -R o/n");
+    expect(r.unmeasured).toBe(0);
+  });
+
+  test("api-key with the secret present is MET, by name", async () => {
+    const r = await applyAiReviewFlag(project(), ["--ai-review", "api-key"], { audit: false, probes: probes(read(["ANTHROPIC_API_KEY"])) });
+    expect(r.lines.join("\n")).toContain("credential: secret ANTHROPIC_API_KEY is set");
+  });
+
+  test("a secret list that cannot be read is printed UNMEASURED with its reason, never done or owed, and fails the run", async () => {
+    const r = await applyAiReviewFlag(project(), ["--ai-review", "oauth"], { audit: false, probes: probes(unmeasured("gh secret list exited 1")) });
+    expect(r.lines.join("\n")).toContain("credential: UNMEASURED: the repository's secrets were not read (gh secret list exited 1)");
+    expect(r.unmeasured).toBe(1);
+  });
+
+  test("a valid ci.vertex wins over a secret, and the run says to remove it", async () => {
+    const root = project({ vertex: { project: "my-gcp-proj", workloadIdentityProvider: PROVIDER } });
+    const r = await applyAiReviewFlag(root, ["--ai-review", "oauth"], { audit: false, probes: probes(read(["CLAUDE_CODE_OAUTH_TOKEN"])) });
+    expect(r.lines.join("\n")).toContain("OWED: ci.vertex is set and wins over the secret");
+  });
+});
+
+describe("SC-2846: setup steps 7 and 8 read the provider and its credential", () => {
+  const base = (over: Partial<AiReviewSetupReading>): AiReviewSetupReading => ({
+    unreadable: null,
+    ciPresent: true,
+    reviewJobPresent: true,
+    vertex: { config: null, reason: "none" },
+    vertexDeclared: false,
+    secrets: read([]),
+    slug: "o/n",
+    ...over,
+  });
+
+  test("no provider resolves: step 7 is OWED with the choosing command, step 8 follows it", () => {
+    const r = aiReviewProviderReading(base({}));
+    expect(r.mode).toBeNull();
+    expect(r.state).toMatchObject({ kind: "OWED" });
+    expect((r.state as { command: string }).command).toContain("--ai-review vertex|oauth|api-key|none");
+  });
+
+  test("oauth beats api-key as the job does, and names the one never used", () => {
+    const r = aiReviewProviderReading(base({ secrets: read(["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]) }));
+    expect(r.mode).toBe("oauth");
+    expect(JSON.stringify(r.state)).toContain("ANTHROPIC_API_KEY is also set and is never used");
+  });
+
+  test("an unreadable config or secret list is UNMEASURED, not 'no provider'", () => {
+    expect(aiReviewProviderReading(base({ unreadable: "bad json" })).state).toMatchObject({ kind: "UNMEASURED" });
+    expect(aiReviewProviderReading(base({ secrets: unmeasured("no gh") })).state).toMatchObject({ kind: "UNMEASURED" });
+    expect(aiReviewCredentialState("api-key", unmeasured("no gh"), "o/n")).toMatchObject({ kind: "UNMEASURED" });
+  });
+
+  test("the table rows use the reading, and an absent reading stays UNMEASURED", async () => {
+    const rows = (c: Partial<SetupContext>) => evaluateSteps({ ...(c as SetupContext) }, SETUP_STEPS.filter(s => s.key.startsWith("ai-review")));
+    expect(rows({}).map(r => r.state.kind)).toEqual(["UNMEASURED", "UNMEASURED"]);
+    const root = project();
+    const c = await readSetup(root, probes(read(["CLAUDE_CODE_OAUTH_TOKEN"])), { tryToken: false });
+    const states = evaluateSteps(c, SETUP_STEPS.filter(s => s.key.startsWith("ai-review")));
+    expect(states.map(r => r.state.kind)).toEqual(["MET", "MET"]);
+    expect(JSON.stringify(states[0].state)).toContain("oauth");
+  });
+});

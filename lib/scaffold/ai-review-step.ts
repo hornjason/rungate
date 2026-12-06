@@ -15351,3 +15351,165 @@ export function buildReviewRunStep(
     indented(disarm, indent)
   );
 }
+
+// ── `scaffold --ai-review` (ADR-047 decision 5, SC-2846) ────────────────────
+//
+// Pure functions over plain values, so this module still keeps no relative
+// import: the reads and writes are `lib/scaffold/setup-steps.ts`'s.
+
+/**
+ * The providers `--ai-review` offers: the four the providers spike
+ * (`docs/spikes/ai-review-providers.md`) read and measured. Bedrock is in that
+ * report as "not wired", so it is not an option; a provider the spike did not
+ * measure is never added here before the spike says so.
+ */
+export const AI_REVIEW_SETUP_PROVIDERS: readonly AiReviewAuthMode[] = AI_REVIEW_MODES;
+
+export interface AiReviewFlags {
+  /** The provider the person chose, or `null` when `--ai-review` is absent. */
+  mode: AiReviewAuthMode | null;
+  /** Set when the flags cannot be used; nothing is written then. */
+  refusal: string | null;
+  /** `--vertex-project`, `--vertex-provider`, `--vertex-region`, `--vertex-model`. */
+  vertex: { project: string | null; provider: string | null; region: string | null; model: string | null };
+  /** argv indexes that are a flag's value, so they are not mistaken for the project path. */
+  valueAts: number[];
+}
+
+const AI_REVIEW_VALUE_FLAGS = {
+  "--ai-review": "mode",
+  "--vertex-project": "project",
+  "--vertex-provider": "provider",
+  "--vertex-region": "region",
+  "--vertex-model": "model",
+} as const;
+
+/** `--ai-review <mode>` and the `--vertex-*` values, as `--flag value` or `--flag=value`. */
+export function parseAiReviewFlags(args: string[]): AiReviewFlags {
+  const out: AiReviewFlags = {
+    mode: null,
+    refusal: null,
+    vertex: { project: null, provider: null, region: null, model: null },
+    valueAts: [],
+  };
+  const given: string[] = [];
+  let rawMode: string | null = null;
+  args.forEach((arg, i) => {
+    for (const flag of Object.keys(AI_REVIEW_VALUE_FLAGS) as (keyof typeof AI_REVIEW_VALUE_FLAGS)[]) {
+      let value: string | undefined;
+      if (arg.startsWith(`${flag}=`)) value = arg.slice(flag.length + 1);
+      else if (arg === flag) {
+        const next = args[i + 1];
+        if (next !== undefined && !next.startsWith("--")) {
+          value = next;
+          out.valueAts.push(i + 1);
+        } else value = "";
+      } else continue;
+      given.push(flag);
+      const key = AI_REVIEW_VALUE_FLAGS[flag];
+      if (value === "") out.refusal ??= `${flag} needs a value`;
+      else if (key === "mode") rawMode = value ?? null;
+      else out.vertex[key] = value ?? null;
+    }
+  });
+  if (rawMode !== null) {
+    if ((AI_REVIEW_SETUP_PROVIDERS as readonly string[]).includes(rawMode)) out.mode = rawMode as AiReviewAuthMode;
+    else out.refusal ??= `--ai-review ${rawMode} is not an option; the providers measured are ${AI_REVIEW_SETUP_PROVIDERS.join("|")}`;
+  }
+  const vertexFlags = given.filter(f => f.startsWith("--vertex-"));
+  if (vertexFlags.length > 0 && out.mode !== "vertex") {
+    out.refusal ??= `${vertexFlags.join(", ")} only go with --ai-review vertex`;
+  }
+  return out;
+}
+
+/** The `ci.vertex` block a `--ai-review vertex` run writes, or why it cannot be. */
+export function aiReviewVertexBlock(v: AiReviewFlags["vertex"]): { block: Record<string, string> } | { refusal: string } {
+  if (v.project === null) return { refusal: "--ai-review vertex needs --vertex-project <gcp-project-id>" };
+  if (v.provider === null) return { refusal: "--ai-review vertex needs --vertex-provider projects/<n>/locations/global/workloadIdentityPools/<pool>/providers/<provider>" };
+  const block: Record<string, string> = { project: v.project, workloadIdentityProvider: v.provider };
+  if (v.region !== null) block.region = v.region;
+  if (v.model !== null) block.model = v.model;
+  // The same reader the generated job uses, so a block written here is one it accepts.
+  const decision = vertexCiConfig({ vertex: block });
+  return decision.config === null ? { refusal: decision.reason } : { block };
+}
+
+export type AiReviewSetupState =
+  | { kind: "MET"; detail: string }
+  | { kind: "OWED"; command: string }
+  | { kind: "UNMEASURED"; why: string };
+
+export type AiReviewSecrets = { kind: "READ"; value: string[] } | { kind: "UNMEASURED"; why: string };
+
+/** What setup read of a consumer's AI-review configuration. */
+export interface AiReviewSetupReading {
+  /** Why the config could not be read; everything else is then unread. */
+  unreadable: string | null;
+  /** `.github/workflows/ci.yml` is in the tree: the scaffold's CI is there at all. */
+  ciPresent: boolean;
+  /** `.github/workflows/ai-review.yml` is in the tree. */
+  reviewJobPresent: boolean;
+  /** `ci.vertex` as the generated job reads it. */
+  vertex: VertexCiDecision;
+  /** `ci.vertex` is declared at all, valid or not. */
+  vertexDeclared: boolean;
+  secrets: AiReviewSecrets;
+  slug: string | null;
+}
+
+export const AI_REVIEW_CHOOSE_COMMAND = `rungate scaffold . --ai-review ${AI_REVIEW_SETUP_PROVIDERS.join("|")}`;
+
+/** The provider the job resolves, and step 7's state for it. `mode` is `null` while none is resolved. */
+export function aiReviewProviderReading(r: AiReviewSetupReading): { mode: AiReviewAuthMode | null; state: AiReviewSetupState } {
+  if (r.unreadable !== null) return { mode: null, state: { kind: "UNMEASURED", why: r.unreadable } };
+  if (!r.ciPresent) {
+    return { mode: null, state: { kind: "UNMEASURED", why: "the tree has no .github/workflows/ci.yml, so no scaffolded CI to read an AI-review job from" } };
+  }
+  if (!r.reviewJobPresent) {
+    return { mode: "none", state: { kind: "MET", detail: "none — .github/workflows/ai-review.yml is not in the tree, so no AI-review job runs" } };
+  }
+  if (r.vertex.config) return { mode: "vertex", state: { kind: "MET", detail: `vertex — ci.vertex names project ${r.vertex.config.project}` } };
+  if (r.vertexDeclared) {
+    return { mode: null, state: { kind: "OWED", command: `fix ci.vertex in .claude/rungate/config.json (${r.vertex.reason}), or ${AI_REVIEW_CHOOSE_COMMAND}` } };
+  }
+  if (r.secrets.kind === "UNMEASURED") return { mode: null, state: { kind: "UNMEASURED", why: `the repository's secrets were not read (${r.secrets.why})` } };
+  const names = r.secrets.value;
+  for (const c of AI_REVIEW_AUTH_PRECEDENCE) {
+    if (!names.includes(c.secret)) continue;
+    const shadowed = AI_REVIEW_AUTH_PRECEDENCE.filter(o => o !== c && names.includes(o.secret)).map(o => o.secret);
+    return {
+      mode: c.mode,
+      state: { kind: "MET", detail: `${c.mode} — secret ${c.secret} is set${shadowed.length > 0 ? `; ${shadowed.join(", ")} is also set and is never used` : ""}` },
+    };
+  }
+  return {
+    mode: null,
+    state: { kind: "OWED", command: `${AI_REVIEW_CHOOSE_COMMAND}   # no provider resolves: the job passes its check UNMEASURED, reviewing nothing` },
+  };
+}
+
+/**
+ * Step 8: the credential the provider needs, as ONE printed command, then
+ * checked by name (GitHub never returns a secret's value). `mode` is the
+ * provider chosen or resolved; `null` is no provider yet.
+ */
+export function aiReviewCredentialState(mode: AiReviewAuthMode | null, secrets: AiReviewSecrets, slug: string | null): AiReviewSetupState {
+  if (mode === null) return { kind: "OWED", command: "choose the provider first (step 7), then set the credential it needs" };
+  if (mode === "none") return { kind: "MET", detail: "none needs no credential: no AI-review job runs" };
+  if (mode === "vertex") {
+    return {
+      kind: "UNMEASURED",
+      why: "vertex stores no secret: it needs the Workload Identity grant in Google Cloud, which a repository token cannot read — the first ai-review run is the reading",
+    };
+  }
+  const credential = AI_REVIEW_AUTH_PRECEDENCE.find(c => c.mode === mode);
+  if (!credential) return { kind: "UNMEASURED", why: `${mode} has no credential this module knows` };
+  if (slug === null) return { kind: "UNMEASURED", why: "no GitHub repository to read secrets for" };
+  if (secrets.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `the repository's secrets were not read (${secrets.why})` };
+  if (secrets.value.includes(credential.secret)) {
+    return { kind: "MET", detail: `secret ${credential.secret} is set (its name is read; GitHub never returns the value)` };
+  }
+  const how = mode === "oauth" ? "paste the token `claude setup-token` prints" : "paste an Anthropic Console API key";
+  return { kind: "OWED", command: `gh secret set ${credential.secret} -R ${slug}   # ${how}` };
+}

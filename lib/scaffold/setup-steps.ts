@@ -22,7 +22,7 @@
  *   owed" about a step nobody read (#2485 removed an all-clear for exactly that).
  */
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
 
@@ -40,6 +40,17 @@ import {
   type Reading,
   type Run,
 } from "./human-steps";
+import {
+  aiReviewCredentialState,
+  aiReviewProviderReading,
+  aiReviewVertexBlock,
+  AI_REVIEW_WORKFLOW_FILE,
+  parseAiReviewFlags,
+  vertexCiConfig,
+  type AiReviewSetupReading,
+  type AiReviewSetupState,
+} from "./ai-review-step";
+import { configLocation, tryLoadRungateConfig } from "../config-loader";
 import {
   anyRepoSetting,
   applyRepoSettings,
@@ -75,6 +86,8 @@ export interface SetupContext {
   trust: Reading<TrustReading>;
   /** What the token a person supplied reaches (step 9, SC-2847). Absent: no reading was taken. */
   tokenReach?: TokenReach;
+  /** The AI-review provider configuration and the secrets it resolves from (steps 7 and 8, SC-2846). Absent: no reading was taken. */
+  aiReview?: AiReviewSetupReading;
 }
 
 export interface SetupStep {
@@ -390,8 +403,20 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     },
   },
   { n: 6, key: "labels", who: "agent", flag: "--board", title: "labels work-this-next, helm-hold, needs-criterion", read: () => pending("SC-2845", "the repository's labels") },
-  { n: 7, key: "ai-review", who: "person", flag: "--ai-review vertex|oauth|api-key|none", title: "AI review: on or off, and the provider", read: () => pending("SC-2846", "the AI-review provider") },
-  { n: 8, key: "ai-review-credential", who: "person", flag: "printed command, then checked", title: "AI-review credential", read: () => pending("SC-2846", "the AI-review credential") },
+  {
+    n: 7, key: "ai-review", who: "person", flag: "--ai-review vertex|oauth|api-key|none", title: "AI review: on or off, and the provider",
+    read: c => (c.aiReview ? aiReviewProviderReading(c.aiReview).state : pending("SC-2846", "the AI-review provider")),
+  },
+  {
+    n: 8, key: "ai-review-credential", who: "person", flag: "printed command, then checked", title: "AI-review credential",
+    read: c => {
+      if (!c.aiReview) return pending("SC-2846", "the AI-review credential");
+      const { mode, state } = aiReviewProviderReading(c.aiReview);
+      // A provider that could not be read has no credential to read: say that, never "none needed".
+      if (state.kind === "UNMEASURED") return state;
+      return aiReviewCredentialState(mode, c.aiReview.secrets, c.aiReview.slug);
+    },
+  },
   {
     n: 9, key: "board-token", who: "person", flag: "printed command, then checked by reach", title: `board token ${PROJECT_TOKEN_SECRET} reaches the repository and writes the board`,
     read: c => {
@@ -461,6 +486,119 @@ export function readSecretNames(slug: string, run: Run): Reading<string[]> {
   }
 }
 
+// ── AI review: the provider and its credential (step 7 and 8, SC-2846) ─────
+
+const workflowsIn = (root: string) => join(root, ".github", "workflows");
+
+/** The tree's AI-review configuration, read; a config that cannot be read is `unreadable`, never "no provider". */
+export function readAiReviewSetup(root: string, slug: string | null, secrets: AiReviewSetupReading["secrets"]): AiReviewSetupReading {
+  const base = {
+    ciPresent: existsSync(join(workflowsIn(root), "ci.yml")),
+    reviewJobPresent: existsSync(join(workflowsIn(root), AI_REVIEW_WORKFLOW_FILE)),
+    secrets,
+    slug,
+  };
+  try {
+    const ci = tryLoadRungateConfig(root)?.ci as { vertex?: unknown } | undefined;
+    const vertex = vertexCiConfig(ci);
+    const vertexDeclared = ci !== undefined && ci.vertex !== undefined && ci.vertex !== null;
+    return { ...base, unreadable: null, vertex, vertexDeclared };
+  } catch (e) {
+    return { ...base, unreadable: `the rungate config could not be read (${(e as Error).message})`, vertex: { config: null, reason: "unread" }, vertexDeclared: false };
+  }
+}
+
+const reviewLine = (what: string, s: AiReviewSetupState): string => {
+  switch (s.kind) {
+    case "MET": return `${what}: ${s.detail}`;
+    case "OWED": return `${what}: OWED: ${s.command}`;
+    case "UNMEASURED": return `${what}: UNMEASURED: ${s.why}`;
+  }
+};
+
+/**
+ * `--ai-review vertex|oauth|api-key|none` (ADR-047 decision 5, SC-2846):
+ *
+ * - `vertex` writes the `ci.vertex` block from `--vertex-project` and
+ *   `--vertex-provider` (and optionally `--vertex-region`, `--vertex-model`),
+ *   refusing one the generated job would refuse;
+ * - `oauth` and `api-key` write nothing: the job reads their secret by name, so
+ *   the step is the credential's printed command and its check;
+ * - `none` removes `.github/workflows/ai-review.yml`.
+ *
+ * Writes only under `--fix` (`audit` is false); an audit says what it would do.
+ * `unmeasured` counts refusals and unreadable settings, and the caller exits
+ * non-zero on any. Nothing happens when `--ai-review` is not passed.
+ */
+export async function applyAiReviewFlag(
+  root: string,
+  args: string[],
+  opts: { audit: boolean; probes?: SetupProbes },
+): Promise<{ lines: string[]; unmeasured: number }> {
+  const flags = parseAiReviewFlags(args);
+  if (flags.refusal !== null) return { lines: ["", "AI review:", `  REFUSED: ${flags.refusal}`], unmeasured: 1 };
+  if (flags.mode === null) return { lines: [], unmeasured: 0 };
+  const probes = opts.probes ?? LIVE_SETUP_PROBES;
+  const lines: string[] = ["", "AI review:"];
+  let unmeasured = 0;
+  const say = (l: string) => lines.push(`  ${l}`);
+  const would = opts.audit ? " (audit: not written; re-run with --fix)" : "";
+
+  if (flags.mode === "vertex") {
+    const made = aiReviewVertexBlock(flags.vertex);
+    // `configLocation` names the directory for the directory layout; the file is its config.json.
+    const located = configLocation(root);
+    const where = located !== null && existsSync(located) && statSync(located).isDirectory() ? join(located, "config.json") : located;
+    if ("refusal" in made) {
+      say(`REFUSED: ${made.refusal}`);
+      unmeasured++;
+    } else if (where === null) {
+      say("UNMEASURED: this tree has no rungate config to write ci.vertex into; run `rungate scaffold --fix` first");
+      unmeasured++;
+    } else {
+      try {
+        const config = JSON.parse(readFileSync(where, "utf-8")) as Record<string, unknown>;
+        const ci = (config.ci ?? {}) as Record<string, unknown>;
+        if (JSON.stringify(ci.vertex) === JSON.stringify(made.block)) {
+          say("ci.vertex: unchanged");
+        } else {
+          if (!opts.audit) writeFileSync(where, JSON.stringify({ ...config, ci: { ...ci, vertex: made.block } }, null, 2) + "\n");
+          say(`ci.vertex: ${opts.audit ? "would write" : "written"} ${JSON.stringify(made.block)}${would}`);
+        }
+      } catch (e) {
+        say(`UNMEASURED: ${where} could not be read or written (${(e as Error).message})`);
+        unmeasured++;
+      }
+    }
+  }
+
+  if (flags.mode === "none") {
+    const file = join(workflowsIn(root), AI_REVIEW_WORKFLOW_FILE);
+    if (!existsSync(file)) say(`${AI_REVIEW_WORKFLOW_FILE}: already absent`);
+    else {
+      if (!opts.audit) rmSync(file);
+      say(`${AI_REVIEW_WORKFLOW_FILE}: ${opts.audit ? "would remove" : "removed"}${would}`);
+    }
+    say("note: a later `scaffold --fix` writes the job back and conformity names its absence; drop `ai-review` from the required checks too");
+  }
+
+  if (flags.mode === "oauth" || flags.mode === "api-key") {
+    const ci = (() => { try { return tryLoadRungateConfig(root)?.ci; } catch { return undefined; } })();
+    if (vertexCiConfig(ci).config) say("OWED: ci.vertex is set and wins over the secret; remove it from the rungate config for this provider to be used");
+  }
+
+  const human = await readHumanSteps(root, probes.human);
+  const slug = human.slug.kind === "READ" ? human.slug.value : null;
+  const secrets: AiReviewSetupReading["secrets"] =
+    human.slug.kind === "UNMEASURED" ? { kind: "UNMEASURED", why: human.slug.why }
+    : slug === null ? { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" }
+    : await probes.secretNames(slug);
+  const credential = aiReviewCredentialState(flags.mode, secrets, slug);
+  say(reviewLine("credential", credential));
+  if (credential.kind === "UNMEASURED" && flags.mode !== "vertex") unmeasured++;
+  return { lines, unmeasured };
+}
+
 /**
  * Take every reading the table needs for `root`. Writes nothing to the
  * repository; the one write is step 9's board write that changes nothing,
@@ -469,6 +607,9 @@ export function readSecretNames(slug: string, run: Run): Reading<string[]> {
  */
 export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_PROBES, opts: { tryToken?: boolean } = {}): Promise<SetupContext> {
   const human = await readHumanSteps(root, probes.human);
+  // One `gh secret list` per run, shared by the publishing reading and the AI-review reading.
+  let listing: Promise<Reading<string[]>> | undefined;
+  const listSecrets = (slug: string) => (listing ??= probes.secretNames(slug));
   const tokenSlug = human.slug.kind === "READ" ? human.slug.value : null;
   const tokenReach =
     (opts.tryToken ?? true) && probes.tokenReach && tokenSlug !== null && human.secretPresent.kind === "READ" && human.secretPresent.value
@@ -486,12 +627,20 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
       ? { kind: "READ", value: [] }
       : slug === null
         ? { kind: "UNMEASURED", why: "no GitHub repository to list secrets for" }
-        : await probes.secretNames(slug);
+        : await listSecrets(slug);
     publishing = { kind: "READ", value: { ...wf.value, secrets, slug } };
   }
+  const reviewSlug = human.slug.kind === "READ" ? human.slug.value : null;
+  const reviewSecrets: AiReviewSetupReading["secrets"] =
+    human.slug.kind === "UNMEASURED"
+      ? { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` }
+      : reviewSlug === null
+        ? { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" }
+        : await listSecrets(reviewSlug);
   return {
     root,
     human,
+    aiReview: readAiReviewSetup(root, reviewSlug, reviewSecrets),
     acknowledgements: readAcknowledgements(root),
     logins: { gh: readGhLogins(probes.run), bot: readBotLogin(root), claude: readClaudeLogin(probes.run) },
     publishing,
