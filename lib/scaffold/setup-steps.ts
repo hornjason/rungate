@@ -34,7 +34,6 @@ import {
   RENOVATE_APP_URL,
   readHumanSteps,
   requireClosingRefLine,
-  requiredChecksLines,
   secretLine,
   type HumanStepProbes,
   type HumanStepReadings,
@@ -47,6 +46,7 @@ import {
   liveRepoWriter,
   mergeSettingsState,
   parseRepoSettingFlags,
+  planProtection,
   readRepoSettings,
   repoSettingsReport,
   type RepoSettings,
@@ -368,7 +368,10 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     read: c => {
       const repo = repoOf(c.human);
       if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
-      return fromLines(requiredChecksLines(c.human, repo.slug), pending("SC-2844", "whether the default branch requires conversation resolution"));
+      const plan = planProtection(c.human);
+      if (plan.kind === "MET") return { kind: "MET", detail: plan.detail };
+      if (plan.kind === "UNMEASURED") return { kind: "UNMEASURED", why: plan.why };
+      return { kind: "OWED", command: `bunx rungate scaffold . --protect   # ${plan.summary}` };
     },
   },
   {
@@ -588,10 +591,19 @@ export function evaluateSteps(c: SetupContext, steps: readonly SetupStep[] = SET
 
 export const NOTHING_OWED = "SETUP: nothing owed";
 
+/**
+ * The boundary with the fleet (ADR-047 decision 6, SC-2849): steps 13-14 of
+ * the #622 list belong to the fleet manager. One line says so; it is not a
+ * step, takes no reading and never changes the closing line.
+ */
+export const FLEET_BOUNDARY_LINE =
+  "FLEET: lanes, machines, parity, workers, Ready depth and reference checkouts are the fleet manager's — setup reads none of them";
+
 const label = (s: SetupStep) => (s.n === null ? "+" : String(s.n));
 
 /**
- * One line per step, then one closing line (SC-2842). `SETUP: nothing owed`
+ * One line per step, the one FLEET boundary line (SC-2849), then one closing
+ * line (SC-2842). `SETUP: nothing owed`
  * only when no step is OWED or UNMEASURED; acknowledged steps ride beside it
  * and are never counted. Otherwise the closing line names each owed step with
  * its exact command and each step it could not read.
@@ -620,7 +632,7 @@ export function setupReport(rows: { step: SetupStep; state: StepState }[]): stri
       ...owed.map(r => `step ${label(r.step)} owed — ${(r.state as { command: string }).command}`),
       ...unread.map(r => `step ${label(r.step)} UNMEASURED — ${(r.state as { why: string }).why}`),
     ];
-    return [...lines, `SETUP: not done — ${parts.length > 0 ? parts.join("; ") : "no step was read"}${beside}`];
+    return [...lines, FLEET_BOUNDARY_LINE, `SETUP: not done — ${parts.length > 0 ? parts.join("; ") : "no step was read"}${beside}`];
   }
-  return [...lines, `${NOTHING_OWED}${beside}`];
+  return [...lines, FLEET_BOUNDARY_LINE, `${NOTHING_OWED}${beside}`];
 }

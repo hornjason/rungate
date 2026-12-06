@@ -107,6 +107,10 @@ export interface GitHubClient {
       getBranch: (params: { owner: string; repo: string; branch: string }) => Promise<{ data: any }>;
       /** Branch protection. Requires admin on the repo; 403 for everyone else. */
       getBranchProtection: (params: { owner: string; repo: string; branch: string }) => Promise<{ data: any }>;
+      /** PUT a whole protection rule — `rungate scaffold --protect` (#3933, ADR-047). */
+      updateBranchProtection: (params: { owner: string; repo: string; branch: string; [key: string]: any }) => Promise<{ data: any }>;
+      /** POST contexts onto the checks a protected branch already requires — `--protect` (#3933). */
+      addStatusCheckContexts: (params: { owner: string; repo: string; branch: string; contexts: string[] }) => Promise<{ data: any }>;
       /** PATCH the repository's settings — `rungate scaffold --merge-settings` (#3900, ADR-047). */
       update: (params: { owner: string; repo: string; [key: string]: any }) => Promise<{ data: any }>;
       /** PUT a collaborator — `rungate scaffold --bot` (#3901, ADR-047). An invitation when the login is not yet a member. */
@@ -1080,6 +1084,41 @@ export async function updateRepoSettings(
 ): Promise<void> {
   const { owner, repo } = parseOwnerRepo(repoSlug);
   await client.rest.repos.update({ owner, repo, ...settings });
+}
+
+/**
+ * GET the protection rule on `branch`, as GitHub shapes it (snake_case, with
+ * `{ enabled }` objects for the toggles). Throws when GitHub refuses (#3933).
+ */
+export async function getBranchProtection(client: GitHubClient, repoSlug: string, branch: string): Promise<unknown> {
+  const { owner, repo } = parseOwnerRepo(repoSlug);
+  return (await client.rest.repos.getBranchProtection({ owner, repo, branch })).data;
+}
+
+/**
+ * PUT a whole protection rule on `branch`. GitHub has no endpoint for one
+ * field of a rule — conversation resolution is only a field of this body — so
+ * the caller sends everything the rule keeps. Throws when GitHub refuses.
+ */
+export async function putBranchProtection(
+  client: GitHubClient,
+  repoSlug: string,
+  branch: string,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const { owner, repo } = parseOwnerRepo(repoSlug);
+  await client.rest.repos.updateBranchProtection({ owner, repo, branch, ...body });
+}
+
+/** Add `contexts` to the checks a protected branch already requires. Throws when GitHub refuses. */
+export async function addRequiredStatusChecks(
+  client: GitHubClient,
+  repoSlug: string,
+  branch: string,
+  contexts: string[],
+): Promise<void> {
+  const { owner, repo } = parseOwnerRepo(repoSlug);
+  await client.rest.repos.addStatusCheckContexts({ owner, repo, branch, contexts });
 }
 
 /**

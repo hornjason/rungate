@@ -85,8 +85,11 @@ export interface HumanStepReadings {
   secretPresent: Reading<boolean>;
   /** The variable's value, or null when it is not set. */
   requireClosingRef: Reading<string | null>;
-  /** The default branch, its required status checks, and which protection state it is in. */
-  protection: Reading<{ branch: string; contexts: string[]; statusChecks: NonNullable<ProtectionFacts["statusChecks"]> }>;
+  /**
+   * The default branch, its required status checks, which protection state it is in,
+   * and whether it requires conversation resolution (`null` or absent: not read — #3933).
+   */
+  protection: Reading<{ branch: string; contexts: string[]; statusChecks: NonNullable<ProtectionFacts["statusChecks"]>; conversationResolution?: boolean | null }>;
   /** Job names of the process checks this tree's workflows define. */
   processChecks: string[];
   /** Process workflows present but unreadable, each with why (#2161). */
@@ -204,12 +207,10 @@ export function requiredChecksLines(r: HumanStepReadings, slug: string): string[
             `   # ${branch} is unprotected; this protects it and requires ${missing.join(", ")}, nothing else`,
         );
       } else if (missing.length > 0) {
-        // Protected with no required checks: the POST above 404s here and a
-        // PUT would replace the rule's other settings, so no single call is safe.
+        // Protected with no required checks: the POST above 404s here, so the
+        // rule is read and written back whole — what `--protect` does (#3933).
         out.push(
-          `OWED: require ${missing.join(", ")} on ${branch} — in the repository's Settings → Branches, edit the rule ` +
-            `for ${branch}, turn on "Require status checks to pass" and add ${missing.join(", ")}` +
-            `   # no single API call adds a check here without replacing the rest of the rule`,
+          `OWED: bunx rungate scaffold . --protect   # ${branch} is protected with no required checks; this reads its rule and writes it back requiring ${missing.join(", ")}`,
         );
       }
     }
@@ -476,6 +477,6 @@ export async function readHumanSteps(root: string, probes: HumanStepProbes = LIV
       ? { kind: "UNMEASURED", why: facts.unreadable ?? "the default branch could not be read" }
       : facts.statusChecks === undefined
         ? { kind: "UNMEASURED", why: "the protection probe did not say whether the branch is protected" }
-        : { kind: "READ", value: { branch: facts.branch, contexts: facts.contexts, statusChecks: facts.statusChecks } };
+        : { kind: "READ", value: { branch: facts.branch, contexts: facts.contexts, statusChecks: facts.statusChecks, conversationResolution: facts.conversationResolution } };
   return { slug: origin, boardId, secretPresent, requireClosingRef, protection, processChecks, unreadableWorkflows };
 }
