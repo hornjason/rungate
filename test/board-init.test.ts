@@ -19,10 +19,14 @@ import {
   READ_BACK_WAITS_MS,
   boardInit,
   boardTitle,
+  parseBoardFlags,
   type BoardApi,
+  type LabelApi,
   type ProjectReading,
 } from "../lib/board-init";
-import { writeBoardConfig } from "../lib/config-loader";
+import { loadRungateConfig, writeBoardConfig } from "../lib/config-loader";
+import { queueLabelIn } from "../lib/config-readers";
+import { queueLabelFor } from "../lib/issue-filing-gate";
 import { structuralCut } from "../lib/source-slice";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { REFUSAL_EXIT, liveBoardApi, main as boardInitMain } from "../scripts/board-init";
@@ -845,5 +849,146 @@ describe("SC-2789: board.id and board.fields are written into the config, and no
     expect(CLI_COMMANDS["board-init"]?.script).toBe("scripts/board-init.ts");
     const files = (JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { files: string[] }).files;
     expect(files).toContain("scripts/board-init.ts");
+  });
+});
+
+// ADR-047. What `rungate scaffold --board new|<id> --hold-labels` runs: the board, the config keys and the labels.
+describe("SC-2845: scaffold --board and --hold-labels make the board, the keys and the labels through board-init", () => {
+  const made: string[] = [];
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
+  const tree = () => {
+    const d = mkdtempSync(join(tmpdir(), "board-init-2845-"));
+    made.push(d);
+    mkdirSync(join(d, ".claude", "rungate"), { recursive: true });
+    mkdirSync(join(d, "specs"), { recursive: true });
+    writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w" }, null, 2) + "\n");
+    writeFileSync(join(d, "specs", "PLAN.md"), "---\ndoc-type: spec\nboard:\n  scope: active\n  prefix: Engine\n---\n# Plan\n");
+    return d;
+  };
+  const file = (d: string) => join(d, ".claude", "rungate", "config.json");
+  const boardOf = (d: string) => JSON.parse(readFileSync(file(d), "utf8")).board;
+  /** A repository's labels in memory; `creates` is every label made, in order. */
+  const labelApi = (existing: string[] = []): { api: LabelApi; creates: string[] } => {
+    const have = new Set(existing.map(n => n.toLowerCase()));
+    const creates: string[] = [];
+    return {
+      creates,
+      api: {
+        hasLabel: async (_repo, name) => have.has(name.toLowerCase()),
+        createLabel: async (_repo, label) => {
+          creates.push(label.name);
+          have.add(label.name.toLowerCase());
+        },
+      },
+    };
+  };
+  const run = async (d: string, args: string[], api: BoardApi, labels: LabelApi): Promise<{ code: number; out: string }> => {
+    const out: string[] = [];
+    const real = { log: console.log, error: console.error };
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = console.log;
+    try {
+      const code = await boardInitMain(["--repo", REPO, "--project-root", d, ...args], d, api, async () => {}, labels);
+      return { code, out: out.join("\n") };
+    } finally {
+      console.log = real.log;
+      console.error = real.error;
+    }
+  };
+
+  test("SC-2845: --board new writes the default hold labels and the four keys, and creates every label", async () => {
+    const d = tree();
+    const { api } = memoryBoard();
+    const { api: labels, creates } = labelApi();
+    const r = await run(d, ["--write", "--keys-and-labels"], api, labels);
+    expect(r.code, r.out).toBe(0);
+    const b = boardOf(d);
+    expect(b.holdLabels).toEqual(["helm-hold", "ready-for-human", "needs-info"]);
+    expect(b.engineSpec).toBe("specs/PLAN.md");
+    expect(b.milestonePrefix).toBe("Engine");
+    expect(b.expediteLabel).toBe("work-this-next");
+    expect(b.queueLabel).toBe("engine");
+    expect(typeof b.id).toBe("string");
+    expect([...creates].sort()).toEqual(["engine", "helm-hold", "needs-criterion", "needs-info", "ready-for-human", "work-this-next"]);
+  });
+
+  test("SC-2845: a second run creates nothing and leaves the config byte-identical", async () => {
+    const d = tree();
+    const { api, writes } = memoryBoard();
+    const { api: labels, creates } = labelApi();
+    expect((await run(d, ["--write", "--keys-and-labels"], api, labels)).code).toBe(0);
+    const before = readFileSync(file(d), "utf8");
+    const made1 = creates.length;
+    const w = writes.length;
+    const r = await run(d, ["--write", "--keys-and-labels"], api, labels);
+    expect(r.code, r.out).toBe(0);
+    expect(creates.length).toBe(made1);
+    expect(writes.length).toBe(w);
+    expect(readFileSync(file(d), "utf8")).toBe(before);
+  });
+
+  test("SC-2845: --hold-labels replaces the list, and a key already set is kept", async () => {
+    const d = tree();
+    writeFileSync(file(d), JSON.stringify({ project: "w", board: { queueLabel: "queue", expediteLabel: "now" } }, null, 2) + "\n");
+    const { api } = memoryBoard();
+    const { api: labels, creates } = labelApi();
+    const r = await run(d, ["--write", "--keys-and-labels", "--hold-labels=stop,wait"], api, labels);
+    expect(r.code, r.out).toBe(0);
+    const b = boardOf(d);
+    expect(b.holdLabels).toEqual(["stop", "wait"]);
+    expect(b.queueLabel).toBe("queue");
+    expect(b.expediteLabel).toBe("now");
+    expect(creates).toContain("stop");
+    expect(creates).toContain("queue");
+    expect(creates).not.toContain("engine");
+  });
+
+  test("SC-2845: without --write it names what it would do and changes neither config nor repository", async () => {
+    const d = tree();
+    const before = readFileSync(file(d), "utf8");
+    const { api, writes } = memoryBoard();
+    const { api: labels, creates } = labelApi();
+    const r = await run(d, ["--keys-and-labels"], api, labels);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("would set board.holdLabels");
+    expect(r.out).toContain("would create the label engine");
+    expect(creates).toEqual([]);
+    expect(writes).toEqual([]);
+    expect(readFileSync(file(d), "utf8")).toBe(before);
+  });
+
+  test("SC-2845: queueLabelFor reads the queue label from the committed config this wrote", async () => {
+    const d = tree();
+    const { api } = memoryBoard();
+    expect((await run(d, ["--write", "--keys-and-labels"], api, labelApi().api)).code).toBe(0);
+    expect(queueLabelFor(() => queueLabelIn(loadRungateConfig(d)))).toBe("engine");
+  });
+
+  test("SC-2845: --board <id> naming a project other than board.id is refused, and nothing is written", async () => {
+    const d = tree();
+    writeBoardConfig(d, { id: "PVT_one", fields: {} } as never);
+    const before = readFileSync(file(d), "utf8");
+    const { api: labels, creates } = labelApi();
+    const r = await run(d, ["--write", "--keys-and-labels", "--board", "PVT_two"], memoryBoard().api, labels);
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.out).toContain("will not replace a board that is set");
+    expect(creates).toEqual([]);
+    expect(readFileSync(file(d), "utf8")).toBe(before);
+  });
+
+  test("SC-2845: parseBoardFlags reads --board and --hold-labels, and says which arguments are values", () => {
+    expect(parseBoardFlags(["p", "--board", "new"], { audit: false })).toEqual({ kind: "on", board: "new", holdLabels: null, valueAts: [2] });
+    expect(parseBoardFlags(["p", "--board=PVT_1", "--hold-labels=a, b"], { audit: false })).toEqual({ kind: "on", board: "PVT_1", holdLabels: ["a", "b"], valueAts: [] });
+    expect(parseBoardFlags(["--hold-labels", "a,b", "p"], { audit: false })).toEqual({ kind: "on", board: "new", holdLabels: ["a", "b"], valueAts: [1] });
+    // A bare path after --hold-labels is the project path, not a value.
+    expect(parseBoardFlags(["--hold-labels", "p"], { audit: false })).toEqual({ kind: "on", board: "new", holdLabels: null, valueAts: [] });
+    expect(parseBoardFlags(["p", "--board"], { audit: false }).kind).toBe("refused");
+    expect(parseBoardFlags(["p", "--hold-labels="], { audit: false }).kind).toBe("refused");
+    expect(parseBoardFlags(["p"], { audit: false })).toEqual({ kind: "off" });
+    // --setup alone makes the board in a fix and only reads in an audit (#3900).
+    expect(parseBoardFlags(["p", "--setup"], { audit: false }).kind).toBe("on");
+    expect(parseBoardFlags(["p", "--setup"], { audit: true })).toEqual({ kind: "off" });
   });
 });
