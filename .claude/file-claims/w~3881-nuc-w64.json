@@ -5,7 +5,9 @@
       "paths": [
         "lib/issue-filing-gate.ts",
         "test/issue-filing-gate.test.ts",
-        "hooks/VerifyPhaseLock.hook.ts"
+        "lib/finding-arbiter.ts",
+        "lib/github.ts",
+        "specs/sc-reservations.json"
       ],
       "issue": 3881
     }

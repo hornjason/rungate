@@ -5448,11 +5448,13 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // to admit one good finding is how this leaks back, and it will look
     // reasonable at the time."* A prose instruction is not one that
     // survives the next agent with a good reason; this is.
+    // #3881 added the fourth, `jason-ask`, on Jason's own words (it is not a
+    // per-finding judgement: it is verified against a recorded comment).
     expect(
       Object.keys(COMMENT_EXEMPTIONS).sort(),
-      "adding a fourth clause is how the per-finding judgement comes back — " +
+      "adding a fifth clause is how the per-finding judgement comes back — " +
         "the cap is the gate, and this list is only the record of why",
-    ).toEqual(["evidence-expires", "green-check-lies", "out-of-pr-diff"]);
+    ).toEqual(["evidence-expires", "green-check-lies", "jason-ask", "out-of-pr-diff"]);
   });
 
   test("FG-174: a remote read that FAILED is not a checkout with no origin", async () => {
@@ -5633,8 +5635,9 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // waivable and a member removed cannot go unnoticed. Two directions,
     // because membership and non-membership are different claims.
     const unwaivable = Object.keys(UNWAIVABLE_REFUSALS) as ArbiterRefusal[];
-    expect(unwaivable.sort(), "the three that make no claim about a finding").toEqual([
+    expect(unwaivable.sort(), "the four that make no claim about a finding").toEqual([
       "COMMENT_INSTEAD",
+      "JASON_ASK_UNVERIFIED",
       "OVER_CAP",
       "UNMEASURED_CAP",
     ]);
