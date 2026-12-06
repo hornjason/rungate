@@ -343,7 +343,7 @@ export function githubSlugOf(
 const GITHUB_SSH_HOSTS = new Set(["github.com", "ssh.github.com"]);
 
 /** What `spawnSync` reports, narrowed to what the reads below look at, so a failed read can be tested. */
-export type RunResult = { status: number | null; stdout: string; error?: Error; signal?: NodeJS.Signals | null };
+export type RunResult = { status: number | null; stdout: string; stderr?: string; error?: Error; signal?: NodeJS.Signals | null };
 export type Run = (cmd: string, args: string[], cwd?: string) => RunResult;
 const runLive: Run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: "utf-8", timeout: 5000 });
 
