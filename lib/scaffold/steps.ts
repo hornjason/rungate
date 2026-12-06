@@ -100,6 +100,7 @@ import {
 } from "../test-command-positions";
 import { ciSetupStep } from "../ci-setup-step";
 import { DEFAULT_PROFILE, isRuleIncluded, type ScaffoldProfile } from "./profiles";
+import { activeSpecReading, boardKeyRepairs, monolithSplits } from "./board-keys";
 import { referencedPaths } from "../agents-md-refs";
 import { DOC_CATEGORIES, scanDocsDirectory } from "../doc-routing";
 import { agentTestCommand, inferredTestCommand, testCommandDecision } from "../test-command";
@@ -818,7 +819,7 @@ export function generateConformityTest(root?: string): string {
   const from = root && isHarnessItself(root) ? "../lib/conformity" : "rungate/lib/conformity";
   return `import { resolve } from "path";
 import { afterAll, setDefaultTimeout } from "bun:test";
-import { CONFORMITY_TEST_BUDGET_MS, runScaffoldConformity, runSpecDiscovery, runSpecDrift, runDocHygiene, runFallowCheck, runAgentFileValidation, runDirectoryValidation, runPackageValidation, runTsconfigValidation, runConfigAccessValidation, runPromptConfigAccessValidation, runSuccessDocValidation, runAiReviewValidation, runBranchProtectionValidation, runWorkflowDriftValidation, runInstructionSurfaceValidation, runFeatureManifestValidation, writeFindingsReport } from "${from}";
+import { CONFORMITY_TEST_BUDGET_MS, runScaffoldConformity, runSpecDiscovery, runSpecDrift, runDocHygiene, runFallowCheck, runAgentFileValidation, runDirectoryValidation, runPackageValidation, runTsconfigValidation, runConfigAccessValidation, runPromptConfigAccessValidation, runSuccessDocValidation, runAiReviewValidation, runBranchProtectionValidation, runWorkflowDriftValidation, runBoardKeysValidation, runInstructionSurfaceValidation, runFeatureManifestValidation, writeFindingsReport } from "${from}";
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -839,6 +840,7 @@ runSuccessDocValidation(ROOT);
 runAiReviewValidation(ROOT);
 runBranchProtectionValidation(ROOT);
 runWorkflowDriftValidation(ROOT);
+runBoardKeysValidation(ROOT);
 runInstructionSurfaceValidation(ROOT);
 runFeatureManifestValidation(ROOT);
 
@@ -1192,7 +1194,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
     }
     auditExistingConfig(existing, scannedPages, scannedConsumers, actions, rungateDir, opts.pruneConsumers === true);
     // #2050: the two label keys that fail closed when absent.
-    reconcileLabelKeys(rungateDir, actions);
+    reconcileLabelKeys(rungateDir, actions, root);
   } else if (existsSync(harnessPath)) {
     // Monolith exists — split into directory structure
     const existing = JSON.parse(readFileSync(harnessPath, "utf-8"));
@@ -1202,11 +1204,11 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
     }
 
     // Check if monolith has roles/hooks/compliance to split
-    if (existing.roles || existing.hooks || existing.compliance) {
+    if (monolithSplits(existing)) {
       splitMonolithToDirectory(root, existing, actions);
       // #2050: the split wrote a fresh config.json, which is the directory
       // layout's file and gets the same repair as any other.
-      reconcileLabelKeys(rungateDir, actions);
+      reconcileLabelKeys(rungateDir, actions, root);
     } else {
       // Simple monolith without split-worthy content — audit only
       // No rungateDir on this path (the monolith layout), so pruning has
@@ -1214,6 +1216,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
       auditExistingConfig(existing, scannedPages, scannedConsumers, actions);
       // #2050: the monolith is not rewritten, so each missing key is named.
       actions.push(...labelKeyRepairs(existing, { file: relative(root, harnessPath), rewrites: false }).lines);
+      actions.push(...boardKeyRepairs(existing, activeSpecReading(root), { file: relative(root, harnessPath), rewrites: false }).lines);
     }
   } else {
     // No config exists — create directory structure
@@ -1290,8 +1293,9 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
     const hooks = buildDefaultHooks();
     // #2050: a new project gets the expedite key and is told the override key is unset.
     const labelled = labelKeyRepairs(config);
-    writeDirectoryStructure(root, labelled.config as typeof config, roles, hooks, undefined, actions);
-    actions.push(...labelled.lines);
+    const keyed = boardKeyRepairs(labelled.config, activeSpecReading(root), { file: RUNGATE_CONFIG_RELATIVE_PATH });
+    writeDirectoryStructure(root, keyed.config as typeof config, roles, hooks, undefined, actions);
+    actions.push(...labelled.lines, ...keyed.lines);
     actions.push(
       `CREATED: .claude/rungate/ (${Object.keys(scannedPages).length} pages, ${scannedConsumers.length} consumers, ` +
       `${Object.keys(roles).length} roles, ${hooks.length} hooks)`
@@ -1433,7 +1437,7 @@ export function labelKeyRepairs(
 }
 
 /** Apply {@link labelKeyRepairs} to an existing `config.json`, writing only when a key was added. */
-function reconcileLabelKeys(rungateDir: string, actions: string[]): void {
+function reconcileLabelKeys(rungateDir: string, actions: string[], root: string): void {
   const configPath = join(rungateDir, "config.json");
   let config: Record<string, any>;
   try {
@@ -1445,8 +1449,10 @@ function reconcileLabelKeys(rungateDir: string, actions: string[]): void {
     return;
   }
   const repaired = labelKeyRepairs(config);
-  if (repaired.changed) writeFileSync(configPath, JSON.stringify(repaired.config, null, 2) + "\n");
-  actions.push(...repaired.lines);
+  // #3815: the engine's spec and family, from the one spec that opted in.
+  const keyed = boardKeyRepairs(repaired.config, activeSpecReading(root), { file: RUNGATE_CONFIG_RELATIVE_PATH });
+  if (repaired.changed || keyed.changed) writeFileSync(configPath, JSON.stringify(keyed.config, null, 2) + "\n");
+  actions.push(...repaired.lines, ...keyed.lines);
 }
 
 /**
@@ -6057,6 +6063,67 @@ export function harnessDepPlan(pkg: unknown, targetRange: string): HarnessDepPla
   };
 }
 
+/**
+ * The one rule for `scripts.test` (#3816), shared by every writer here: add `bun test` when it is
+ * `undefined` (as PKG-2 reads it), never replace a present one (an empty string is the consumer's),
+ * and leave a `scripts` that is not an object alone. Mutates `pkg` only on "added".
+ */
+function applyTestScript(pkg: Record<string, any>): "added" | "present" | "unusable" {
+  if (pkg.scripts === undefined) {
+    pkg.scripts = { test: "bun test" };
+    return "added";
+  }
+  if (pkg.scripts === null || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts)) return "unusable";
+  if (pkg.scripts.test !== undefined) return "present";
+  pkg.scripts.test = "bun test";
+  return "added";
+}
+
+/**
+ * #3816, SC-73: the generated suite's PKG-2 needs `scripts.test`. `addPaiHarnessDevDep` writes it
+ * on its add/migrate paths and calls this on its skip path, so a package.json that already pins
+ * rungate still gets it. It adds `bun test` (the default `scanProject` uses) when `scripts.test`
+ * is missing and never overwrites one. A package.json it cannot read as an object, a symbolic
+ * link, or a non-object `scripts` is reported and left untouched. (A malformed file never gets
+ * this far: `addPaiHarnessDevDep` parses it first and throws, as it did before.)
+ */
+export function ensurePackageTestScript(projectPath: string, actions: string[]): void {
+  const pkgPath = join(projectPath, "package.json");
+  if (!existsSync(pkgPath)) return;
+  // A write would follow a link out of the project, as `safeWrite` refuses to.
+  if (lstatSync(pkgPath).isSymbolicLink()) {
+    actions.push("REFUSED: package.json scripts.test (a symbolic link; the scaffold does not write through one, and the target may be outside this project)");
+    return;
+  }
+  let pkg: Record<string, any>;
+  let raw = "";
+  try {
+    raw = readFileSync(pkgPath, "utf-8");
+    pkg = JSON.parse(raw);
+    if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("not a JSON object");
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add "scripts": { "test": "bun test" }`);
+    return;
+  }
+  const outcome = applyTestScript(pkg);
+  if (outcome === "unusable") {
+    actions.push("UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so nothing was written; add a \"test\" script");
+    return;
+  }
+  if (outcome === "present") return;
+  // Keep the file's own indent (none, for a one-line file) and line endings: this path used to leave package.json alone.
+  const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? (raw.includes("\n") ? 2 : 0);
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const body = JSON.stringify(pkg, null, indent) + "\n";
+  try {
+    writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be written (${(e as Error).message}); add "scripts": { "test": "bun test" }`);
+    return;
+  }
+  actions.push("UPDATED: package.json (scripts.test)");
+}
+
 export function addPaiHarnessDevDep(root: string, actions: string[], version?: string): void {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return;
@@ -6076,6 +6143,8 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
   const plan = harnessDepPlan(pkg, harnessDevDepRange(version));
   if (plan.action === "skip") {
     actions.push(`SKIP: rungate devDep (${plan.reason})`);
+    // The pin is right, but `scripts.test` is a separate fact PKG-2 checks (#3816).
+    ensurePackageTestScript(root, actions);
     return;
   }
 
@@ -6094,11 +6163,10 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
   if (!pkg.devDependencies) pkg.devDependencies = {};
   pkg.devDependencies["rungate"] = plan.write;
 
-  if (!pkg.scripts) {
-    pkg.scripts = {};
-  }
-  if (!pkg.scripts.test) {
-    pkg.scripts.test = "bun test";
+  // The same rule as the skip path (#3816): add `scripts.test` when missing, never replace one
+  // (an empty string included), and leave a non-object `scripts` for the consumer.
+  if (applyTestScript(pkg) === "unusable") {
+    actions.push("UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so no test script was added; add a \"test\" script");
   }
 
   writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");

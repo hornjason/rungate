@@ -49,7 +49,8 @@ deployment path currently reaches zero hooks.
 | SpecSCGuard | SpecSCGuard.hook.ts | 123 | SC-370, SC-371 | Acceptable |
 | IssueCloseGuard | IssueCloseGuard.hook.ts | 119 | SC-370, SC-371 | Acceptable |
 | VerifyPhaseLock | VerifyPhaseLock.hook.ts | 84 | SC-370, SC-371 | Good |
-| FilingIntentRelease | FilingIntentRelease.hook.ts | 63 | SC-370, SC-371 | Good — PostToolUseFailure on Bash (#3809); gives back a failed `gh issue create`'s intent by `tool_use_id`, logic in `releaseCommandIntents` |
+| FilingIntentRelease | FilingIntentRelease.hook.ts | 68 | SC-370, SC-371 | Good — PostToolUseFailure on Bash (#3809); gives back a failed `gh issue create`'s intent by `tool_use_id`, logic in `releaseCommandIntents` |
+| FilingIntentSettle | FilingIntentSettle.hook.ts | 52 | SC-370, SC-371 | Good — PostToolUse on Bash (#3821); records that a call ran, by `tool_use_id`, so an intent no Post event settled lapses after `ORPHAN_AFTER_MS` (a sibling-denied create never ran), logic in `settleCommandIntents` |
 | AutoVerifyGate | AutoVerifyGate.hook.ts | 79 | SC-370, SC-371 | Good |
 | PostCompact | PostCompact.hook.ts | 60 | SC-370, SC-371 | Good |
 | MergeGuard | MergeGuard.hook.ts | 58 | SC-370, SC-371 | Good |
@@ -219,6 +220,7 @@ remote-destructive git call. **Reading a hook's header is not classifying it.**
 | TaskCompleted | HARNESS-ONLY | It spawns a CONCURRENT full suite, which is the thing lib/test-suite-lock.ts exists to prevent, so deploying it to a consumer would export the defect that disabled it here. Re-classify if and when it is re-enabled. |
 | VerifyPhaseLock | OPT-IN | Blocks `gh issue create` during the VERIFY phase, so it presumes both a GitHub tracker and an active rungate workflow. Ships in the tarball; register it once the project ships through phases against a tracker. |
 | FilingIntentRelease | OPT-IN | Paired with VerifyPhaseLock, which reserves the filing allowance this gives back when `gh issue create` fails. Ships in the tarball; register it wherever VerifyPhaseLock is registered. |
+| FilingIntentSettle | OPT-IN | Paired with VerifyPhaseLock, whose PreToolUse reservation it settles when the call runs. Ships in the tarball; register it wherever VerifyPhaseLock is registered. |
 | ProjectStateSync | HARNESS-ONLY | It execs `<projectRoot>/scripts/update-project-state.ts`, which `package.json` `files[]` does not publish, so on a consumer `projectStateTarget` returns `declined-no-generator` on every write — zero reading as success, the shape #1047 is about. And #910's #296 blast-radius question is open: it is registered on BOTH Write and Edit at user scope, so it would fire on every agent edit in a consumer's worktree, and PROJECT-STATE.md is DA-owned. Deploying it is blocked on publishing the generator AND closing #910; revisit on either, not on neither. |
 
 ## The workflow-state.json write contract (#1152)
