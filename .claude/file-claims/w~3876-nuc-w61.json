@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3876-nuc-w61",
+      "paths": [
+        "lib/scaffold/closing-references-workflow.ts",
+        "scripts/audit-closing-references.ts",
+        "test/audit-closing-references.test.ts",
+        "test/closing-references-workflow.test.ts",
+        ".github/workflows/closing-references.yml"
+      ],
+      "issue": 3876
+    }
+  ]
+}

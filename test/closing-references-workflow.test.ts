@@ -81,8 +81,17 @@ describe("SC-2743: scaffold emits closing-references.yml as an owned workflow", 
   // hide the ADR) and each file's change type (a deleted ADR is not read).
   test("#2921: the query sends the changed files' total and change types, and the step forwards the total", () => {
     const step = (doc.jobs[CLOSING_REFERENCES_JOB].steps as any[]).find(s => s.env?.QUERY);
-    expect(String(step?.env?.QUERY)).toContain("files(first: 100) { totalCount nodes { path changeType } }");
+    expect(String(step?.env?.QUERY)).toContain("totalCount pageInfo { hasNextPage endCursor } nodes { path changeType } }");
     expect(String(step?.run)).toContain("filesTotal: .files.totalCount");
+  });
+
+  // #3876 (SC-2820): GitHub cuts files at 100 a page. The step follows the
+  // cursor, so an ADR past the first 100 paths is read, not guessed at.
+  test("#3876: the query pages the changed files by cursor, and the step paginates", () => {
+    const step = (doc.jobs[CLOSING_REFERENCES_JOB].steps as any[]).find(s => s.env?.QUERY);
+    expect(String(step?.env?.QUERY)).toContain("$endCursor: String");
+    expect(String(step?.env?.QUERY)).toContain("files(first: 100, after: $endCursor)");
+    expect(String(step?.run)).toContain("--paginate");
   });
 
   // SC-2827: who opened the pull request is the reading the update bot's
@@ -106,13 +115,13 @@ describe("SC-2743: scaffold emits closing-references.yml as an owned workflow", 
  * records its arguments and reads stdin.
  */
 describe("#2045: the step reads one pull request, in a pull request run or a queue run", () => {
-  const run = (env: Record<string, string>, ghFails = false) => {
+  const run = (env: Record<string, string>, ghFails = false, ghPages: string[] = ['{"number":1}']) => {
     const dir = mkdtempSync(join(tmpdir(), "rg-closing-refs-step-"));
     try {
       const log = join(dir, "calls");
       writeFileSync(
         join(dir, "gh"),
-        `#!/bin/sh\nprintf 'gh|%s\\n' "$*" >> "${log}"\n${ghFails ? 'echo "gh: HTTP 502" >&2\nexit 1\n' : 'echo \'{"number":1}\'\n'}`,
+        `#!/bin/sh\nprintf 'gh|%s\\n' "$*" >> "${log}"\n${ghFails ? 'echo "gh: HTTP 502" >&2\nexit 1\n' : `echo '${ghPages.join("\n")}'\n`}`,
         { mode: 0o755 },
       );
       writeFileSync(join(dir, "bunx"), `#!/bin/sh\nprintf 'bunx|%s|stdin=%s\\n' "$*" "$(cat)" >> "${log}"\n`, { mode: 0o755 });
@@ -131,7 +140,21 @@ describe("#2045: the step reads one pull request, in a pull request run or a que
     const r = run({ PR: "42", QUEUE_REF: "" });
     expect(r.status, r.out).toBe(0);
     expect(r.calls[0]).toContain("number=42");
-    expect(r.calls[1]).toBe(`bunx|rungate@9.9.9 ${CLOSING_REFERENCES_COMMAND} --repo o/r|stdin={"number":1}`);
+    expect(r.calls[1]).toBe(`bunx|rungate@9.9.9 ${CLOSING_REFERENCES_COMMAND} --repo o/r|stdin={"number":1,"files":[]}`);
+  });
+
+  // #3876: gh --paginate prints one object per page; the step folds the pages' files into one list.
+  test("#3876: a pull request of two pages of files reaches the CLI as one payload holding every path", () => {
+    const pages = [
+      JSON.stringify({ number: 7, filesTotal: 3, files: [{ path: "a.ts" }, { path: "b.ts" }] }),
+      JSON.stringify({ number: 7, filesTotal: 3, files: [{ path: "docs/adr/ADR-9.md" }] }),
+    ];
+    const r = run({ PR: "7", QUEUE_REF: "" }, false, pages);
+    expect(r.status, r.out).toBe(0);
+    expect(r.calls[0]).toContain("--paginate");
+    const stdin = JSON.parse(String(r.calls[1]).split("|stdin=")[1]);
+    expect(stdin.files.map((f: { path: string }) => f.path)).toEqual(["a.ts", "b.ts", "docs/adr/ADR-9.md"]);
+    expect(stdin.filesTotal).toBe(3);
   });
 
   test("a merge-queue run reads the pull request its queue ref names", () => {

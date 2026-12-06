@@ -1,4 +1,4 @@
-# generated-sha: b31dd2cc35fbf8b3
+# generated-sha: e308fb52e15941fa
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # A closing keyword GitHub cannot see, and a pull request that closes no issue
@@ -49,10 +49,11 @@ jobs:
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
           RUNGATE_REQUIRE_CLOSING_REF: ${{ vars.RUNGATE_REQUIRE_CLOSING_REF }}
           QUERY: >-
-            query($owner: String!, $name: String!, $number: Int!) {
+            query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
             repository(owner: $owner, name: $name) { pullRequest(number: $number) {
             number body author { login __typename }
-            files(first: 100) { totalCount nodes { path changeType } }
+            files(first: 100, after: $endCursor) {
+            totalCount pageInfo { hasNextPage endCursor } nodes { path changeType } }
             closingIssuesReferences(first: 100) { totalCount
             nodes { number title body repository { name owner { login } } } }
             commits(first: 250) { totalCount nodes { commit { oid message } } }
@@ -71,7 +72,11 @@ jobs:
           fi
           # GitHub's answer is the input: the command never computes its own idea of
           # whether an issue is linked. --repo because a bare number is not an identity.
-          gh api graphql -f query="$QUERY" \
+          # --paginate prints one object per page of changed files; jq folds them into
+          # one payload whose files are every page's (#3876). The rest of each page
+          # repeats, and the first page's is kept.
+          gh api graphql --paginate -f query="$QUERY" \
             -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" \
             --jq '.data.repository.pullRequest | {number, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount}' \
+            | jq -cs '.[0] + {files: (map(.files // []) | add)}' \
             | bunx rungate@0.8.58-rc.0 audit-closing-references --repo "$GITHUB_REPOSITORY"

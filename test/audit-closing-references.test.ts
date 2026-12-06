@@ -563,7 +563,8 @@ describe("SC-2737: every pull request closes an issue that names a criterion", (
     const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "closing-references.yml"), "utf-8");
     expect(yml).toMatch(/types:\s*\[[^\]]*\bedited\b[^\]]*\]/);
     // #2921: with the total and each change type, for the SC-2820 refusal.
-    expect(yml).toContain("files(first: 100) { totalCount nodes { path changeType } }");
+    expect(yml).toContain("files(first: 100, after: $endCursor) {");
+    expect(yml).toContain("totalCount pageInfo { hasNextPage endCursor } nodes { path changeType } }");
     expect(yml).toContain("filesTotal: .files.totalCount");
     expect(yml).toMatch(/closingIssuesReferences\(first: \d+\) \{ totalCount\s*nodes \{ number title body /);
     expect(yml).toContain("closingIssuesTotal: .closingIssuesReferences.totalCount");
@@ -1183,6 +1184,28 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
   test("a complete list that does not hold the proposed ADR is not refused", () => {
     const root = checkout({ "ADR-901-a-fixture.md": adr("proposed") });
     const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), filesTotal: 1 }) }, THIS_REPO, ON, root);
+    expect(r.code, r.err).toBe(0);
+  });
+
+  // #3876 (SC-2820): the step pages the files query, so the payload the command
+  // reads holds all 101 paths. An ADR past the first 100 is then read: refused
+  // by name, not passed and not an UNMEASURED guess.
+  test("#3876: a 101-file list whose ADR is the 101st path is read, and refused as proposed", () => {
+    const root = checkout({ "ADR-901-a-fixture.md": adr("proposed") });
+    const hundred = Array.from({ length: 100 }, (_, i) => ({ path: `lib/f${i}.ts`, changeType: "MODIFIED" }));
+    const full = { ...base([...hundred, { path: ADR, changeType: "MODIFIED" }]), filesTotal: 101 };
+    const r = run(SCRIPT, { [RAW]: JSON.stringify(full) }, THIS_REPO, ON, root);
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("still says `status: proposed`");
+    expect(r.err, "refused on the merits, not as a guess about a hidden file").not.toContain("UNMEASURED");
+    const mutant = run(buildMutant(), { [RAW]: JSON.stringify(full) }, THIS_REPO, ON, root);
+    expect(mutant.code).toBe(0);
+  });
+
+  test("#3876: a 101-file list that changes no ADR is not refused beside a proposed one", () => {
+    const root = checkout({ "ADR-901-a-fixture.md": adr("proposed") });
+    const files = Array.from({ length: 101 }, (_, i) => ({ path: `lib/f${i}.ts`, changeType: "MODIFIED" }));
+    const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(files), filesTotal: 101 }) }, THIS_REPO, ON, root);
     expect(r.code, r.err).toBe(0);
   });
 

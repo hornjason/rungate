@@ -45,14 +45,19 @@ export const CLOSING_REFERENCES_COMMAND = "audit-closing-references";
  * decided from, and the list of ADRs the pull request changes (SC-2820), so
  * each file carries its `changeType`: a deleted ADR is not read. `totalCount`
  * travels with the files, the issues and the commits so the command can
- * refuse a list that was cut short. `author` is who opened the pull request,
+ * refuse a list that was cut short. `files` is paged by `$endCursor`, which
+ * `gh api --paginate` fills in (#3876), so no changed ADR is hidden past the
+ * first 100 paths. `files` must stay the ONLY connection carrying `pageInfo`:
+ * `--paginate` follows one cursor, so a second would be followed wrongly.
+ * `author` is who opened the pull request,
  * the one reading a dependency bump's exemption is decided from (SC-2827).
  */
 const QUERY_LINES = [
-  "query($owner: String!, $name: String!, $number: Int!) {",
+  "query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {",
   "repository(owner: $owner, name: $name) { pullRequest(number: $number) {",
   "number body author { login __typename }",
-  "files(first: 100) { totalCount nodes { path changeType } }",
+  "files(first: 100, after: $endCursor) {",
+  "totalCount pageInfo { hasNextPage endCursor } nodes { path changeType } }",
   "closingIssuesReferences(first: 100) { totalCount",
   "nodes { number title body repository { name owner { login } } } }",
   "commits(first: 250) { totalCount nodes { commit { oid message } } }",
@@ -82,9 +87,13 @@ if [ -z "$number" ]; then
 fi
 # GitHub's answer is the input: the command never computes its own idea of
 # whether an issue is linked. --repo because a bare number is not an identity.
-gh api graphql -f query="$QUERY" \\
+# --paginate prints one object per page of changed files; jq folds them into
+# one payload whose files are every page's (#3876). The rest of each page
+# repeats, and the first page's is kept.
+gh api graphql --paginate -f query="$QUERY" \\
   -f owner="\${GITHUB_REPOSITORY%/*}" -f name="\${GITHUB_REPOSITORY#*/}" -F number="$number" \\
   --jq '.data.repository.pullRequest | {number, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount}' \\
+  | jq -cs '.[0] + {files: (map(.files // []) | add)}' \\
   | bunx rungate@${version} ${CLOSING_REFERENCES_COMMAND} --repo "$GITHUB_REPOSITORY"
 `;
 }
