@@ -355,7 +355,8 @@ export const RUN_PROOF_STREAK = 20;
  * that release's merge sets it from `RELEASE_REACHED_CI` (RELEASING.md step
  * 11): the release PR merges after its tag publishes, so its merge time cannot
  * be in the tagged commit. The versions live in the window-start lists
- * (`AWAITING_START`, `RELEASE_REACHED_CI`), never in this comment.
+ * (`AWAITING_START`, `RELEASE_REACHED_CI` in test/pre-pr-evidence-reading.test.ts),
+ * never in this comment.
  */
 export const RUN_PROOF_WINDOW_START: string | null = null;
 
