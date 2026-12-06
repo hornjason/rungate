@@ -2,7 +2,7 @@
 description: How to report a problem you found in rungate itself, from this repository
 paths:
   - "package.json"
-generated-sha: cf6e0266e7c4405e
+generated-sha: 03ab2f0e9814d825
 ---
 
 ## You found something in rungate, not in this project
@@ -66,6 +66,8 @@ without two declarations, so write them first:
   - `evidence-expires`: the evidence will be gone soon, such as logs or a
     measurement taken over a population.
   - `green-check-lies`: it makes a passing check report something false.
+  - `jason-ask`: the repository owner asked for this issue in a comment of
+    their own, which the body quotes and links. Rare; an unverifiable one is refused.
 
 It also refuses a body that names no repository path and no function,
 because those are what it checks for duplicates on. Write at least one
