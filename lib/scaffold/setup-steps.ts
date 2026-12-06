@@ -486,12 +486,14 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
  * `unmeasured` counts the settings GitHub refused or that could not be read: the
  * caller exits non-zero on any, so a CI step that passes a flag sees the refusal.
  */
-export async function applyRepoSettingFlags(root: string, args: string[], write: GhWrite = LIVE_GH_WRITE): Promise<{ lines: string[]; unmeasured: number }> {
+export async function applyRepoSettingFlags(root: string, args: string[], write: GhWrite = LIVE_GH_WRITE, audit = false): Promise<{ lines: string[]; unmeasured: number }> {
   const flags = parseRepoSettingFlags(args);
   if (!anyRepoSetting(flags)) return { lines: [], unmeasured: 0 };
   const outcomes = applyRepoSettings(await readSetup(root), flags, write);
+  // An audit's rehearsal covers files, not a repository setting: say so, so "changed" is not read as rehearsed.
+  const note = audit ? ["", "Note: this run is an audit, but the repository-setting flag asked for the write, so it was applied, not rehearsed."] : [];
   return {
-    lines: ["", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
+    lines: [...note, "", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
     unmeasured: outcomes.filter(o => o.status === "UNMEASURED").length,
   };
 }

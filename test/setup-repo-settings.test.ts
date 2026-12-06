@@ -186,6 +186,9 @@ describe("applyRepoSettingFlags counts what could not be applied, for the exit s
     expect(asked.unmeasured).toBe(1);
     expect(asked.lines.join("\n")).toContain("--merge-settings: UNMEASURED");
     expect(rec.calls).toEqual([]);
+    const audited = await applyRepoSettingFlags(root, [root, "--merge-settings"], rec.write, true);
+    expect(audited.lines.join("\n")).toContain("an audit, but the repository-setting flag asked for the write");
+    expect(asked.lines.join("\n")).not.toContain("an audit");
     const plain = await applyRepoSettingFlags(root, [root], rec.write);
     expect(plain).toEqual({ lines: [], unmeasured: 0 });
   });
