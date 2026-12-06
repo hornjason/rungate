@@ -38,14 +38,15 @@ export const WORK_LOOP_COMMAND_PATH = ".claude/commands/work-loop.md";
 /** Where the two sources ship. `templates/` is in `package.json` `files[]`. */
 export const PROCESS_TEMPLATES_DIR = join(import.meta.dir, "..", "..", "templates", "process");
 
-const TOKEN = 'env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)"';
-
+// #3883: no token on a command line. The scripts read GITHUB_TOKEN, GH_TOKEN, then
+// gh's own login in-process; board-ready takes `BOARD_PROJECT_TOKEN` from the
+// environment, which the owner exports (a ProjectsV2 token the lane account lacks).
 const READY_NOW = {
-  harness: `   - what Ready holds now: \`${TOKEN} bun scripts/work-status.ts\` (START HERE section only)`,
+  harness: "   - what Ready holds now: `bun scripts/work-status.ts` (START HERE section only)",
   consumer:
-    "   - what Ready holds now, and what a top-up would move into it (read-only as written): " +
-    '`env -u GH_TOKEN BOARD_PROJECT_TOKEN="$(env -u GH_TOKEN gh auth token)" bunx rungate board-ready ' +
-    "--repo <owner/name> --project <board id> --actor \"$(env -u GH_TOKEN gh api user -q .login)\" --top-up`",
+    "   - what Ready holds now, and what a top-up would move into it (read-only as written; run as the board owner, " +
+    "`gh auth switch`, with `BOARD_PROJECT_TOKEN` exported in your environment): " +
+    "`bunx rungate board-ready --repo <owner/name> --project <board id> --actor <your login> --top-up`",
 };
 
 /**

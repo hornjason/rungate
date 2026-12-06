@@ -21,7 +21,7 @@
  * ## Run it only to re-freeze
  *
  * ```
- * GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun scripts/freeze-dedupe-corpus.ts
+ * bun scripts/freeze-dedupe-corpus.ts
  * ```
  *
  * It writes `test/fixtures/finding-dedupe-corpus.json` and nothing else. The

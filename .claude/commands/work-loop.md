@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: d99c78ae3d2e7778
+generated-sha: 574d2bd1b33c91be
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -23,7 +23,7 @@ remote.
 
 ## Steps
 
-1. **Pick:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts work-status`.
+1. **Pick:** `bun bin/rungate.ts work-status`.
    Take the top of its Ready lane, or the issue you were given. Read the
    issue: it names the files it will change and how we will know it worked.
 2. **Claim:** `gh issue view <N> --json assignees`; if nobody holds it,
@@ -54,7 +54,7 @@ remote.
    (run bun bin/rungate.ts sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run that test file again, with the same command, and paste that output into the body) or the body says
    `does not complete <ID>`, with the ID straight after
    the words, in lowercase: "does not complete it" and "Does not complete SC-12" are refused. The check matches that phrase exactly.
-7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR>`
+7. **Merge pinned:** `bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
    A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
@@ -77,7 +77,7 @@ remote.
    is open and blocking, push the fix, arm again from step 7, then reply and resolve; if it is
    advisory, reply and resolve it without a push; if none is, a missing approval or another rule holds it, which no push
    fixes: say so and stop). Go on only on `STATE merged`.
-9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR> --after-merge`.
+9. **Check after the merge:** `bun bin/rungate.ts verify-merge-ref --pr <PR> --after-merge`.
    Only when it passes, remove the worktree with `git worktree remove ../<worktree>`.
 
 ## Done means

@@ -53,9 +53,9 @@ describe("SC-2740: /dry-run is a project command that shows a proposal as a real
     const commandLines = text.split("\n").filter(l => /\bbun (bin|scripts)\//.test(l));
     expect(commandLines.length, "no command lines found, so the no-write check measured nothing").toBeGreaterThan(0);
     expect(commandLines.filter(l => l.includes("--write"))).toEqual([]);
-    // Each one reaches GitHub, so each must drop GH_TOKEN as written, not by inference.
-    // …and passes GITHUB_TOKEN, which every one of them requires or reports UNMEASURED.
-    expect(commandLines.filter(l => !l.includes('`env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun '))).toEqual([]);
+    // #3883: each one reaches GitHub and reads its own token (GITHUB_TOKEN, GH_TOKEN, then gh's
+    // login), so none carries a token on its command line or a `$(…)` around `gh auth token`.
+    expect(commandLines.filter(l => /GITHUB_TOKEN=|\$\([^)]*gh auth token/.test(l))).toEqual([]);
   });
 
   test("SC-2740: it carries no executable block, so invoking it runs nothing before it is read", () => {
@@ -221,12 +221,11 @@ describe("SC-2746: rungate scaffold installs the dry-run command and the ADR tem
       // `--actor` is given, so a line without one can only ever print a refusal.
       const ready = command.split("\n").find(l => l.includes("bunx rungate board-ready")) ?? "";
       expect(ready).toContain("--actor ");
-      // Round 3 of #2153: a `$(gh …)` inside the line runs before the outer
-      // `env -u GH_TOKEN` applies, so an exported GH_TOKEN for another account
-      // names a different actor than the token. Every inner `gh` unsets it too.
-      const inner = [...ready.matchAll(/\$\(([^)]*\bgh [^)]*)\)/g)].map(m => m[1]);
-      expect(inner.length, "no `$(gh …)` substitution found, so the check below is over nothing").toBeGreaterThan(1);
-      expect(inner.filter(s => !s.startsWith("env -u GH_TOKEN ")), "an inner gh call sees the ambient GH_TOKEN").toEqual([]);
+      // #3883 (was round 3 of #2153): no `$(gh …)` substitution at all. The classifier refuses one
+      // that hands gh's token to a child, and a placeholder actor cannot name a different account
+      // than the token. The line says which account it needs and how to select it.
+      expect(ready, "a `$(gh …)` substitution is back in the board-ready line").not.toMatch(/\$\([^)]*\bgh /);
+      expect(ready).toContain("gh auth switch");
       const cli = command.split("\n").filter(l => l.includes("bunx rungate"));
       expect(cli.length, "no CLI line was found, so the no-write check measured nothing").toBeGreaterThan(2);
       expect(cli.filter(l => l.includes("--write")), "a dry run passes --write").toEqual([]);

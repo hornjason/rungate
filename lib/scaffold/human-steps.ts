@@ -75,7 +75,7 @@ export function renovateAppStep(origin: Reading<string | null>): string {
 }
 
 /** The command that makes a consumer's board and writes `board.id` (SC-2789). It writes nothing without `--write`. */
-export const BOARD_INIT_COMMAND = 'env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bunx rungate board-init --write';
+export const BOARD_INIT_COMMAND = "bunx rungate board-init --write";
 
 export interface HumanStepReadings {
   /** `owner/name`; null when the origin remote names no GitHub repository; UNMEASURED when it could not be read (#2169). */

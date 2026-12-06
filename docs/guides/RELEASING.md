@@ -102,11 +102,14 @@ Do these in order. Every step below has failed at least once when it was
 skipped or reordered. `X.Y.Z` is the version you are cutting; for a candidate it
 reads `X.Y.Z-rc.N` (the table above says which cut changes which step), and `XYZ`
 in a branch or worktree name is that version without its punctuation, with `rcN`
-added for a candidate. `<T>` stands for
-`env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)"`. It is for
-the `bun` scripts, which read `GITHUB_TOKEN`, a variable a shell does not
-normally set; without it they come back UNMEASURED. Plain `gh` commands use
-gh's own login and need no prefix.
+added for a candidate. The `bun` scripts read their own token, in this order:
+`GITHUB_TOKEN`, `GH_TOKEN`, then the login `gh` holds, read in the script and
+never passed on a command line (#3883). With none of the three they come back
+UNMEASURED and name the missing login: run `gh auth login`. Never put
+`gh auth token` in a command substitution: the permission classifier refuses
+it. Step 2b reads a user-level project board, which the lane account may not
+see; it runs with `GH_TOKEN` unset so it answers as the login `gh` holds, and
+that login must be the owner's (`gh auth switch`).
 
 Run one numbered step at a time. Any step with more than one command runs
 inside `( set -euo pipefail … )`. So a failure stops that step and nothing
@@ -142,7 +145,7 @@ npm view rungate version
 #    2b stays as written (ADR-042 Decision 1): run by hand there is no
 #    GITHUB_EVENT_NAME, so the live-board items still run here. Only
 #    release.yml's own `bun test` (a push of the tag) stops running them.
-(cd ~/Projects/rg-wt-rel-XYZ && <T> bun test test/stage-ladder.test.ts)
+(cd ~/Projects/rg-wt-rel-XYZ && env -u GH_TOKEN bun test test/stage-ladder.test.ts)
 
 # 3. In the worktree: bump, standing line, pins. Steps 3 to 6 each cd into
 #    it, because a cd inside one step's subshell does not carry to the next.
@@ -279,9 +282,9 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 #    "Every release is cut twice": the guard needs the candidate's tag on main).
 MODE=--merge   # candidate; set MODE=--squash for a final
 ( set -euo pipefail
-  SHA=$(<T> bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
+  SHA=$(bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
   gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"
-  <T> bun scripts/verify-merge-ref.ts --pr <N> --after-merge
+  bun scripts/verify-merge-ref.ts --pr <N> --after-merge
   git -C ~/Projects/rungate worktree remove ~/Projects/rg-wt-rel-XYZ )
 
 # 10. Rebase every open PR onto main. See "Moving the pins" below. A
