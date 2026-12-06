@@ -195,7 +195,11 @@ describe("every finding is answered", () => {
 // d85348ca`); 0.8.57 is on npm `latest`, and both workflows that decide the answer read it.
 describe("CRC-B8: every finding is answered", () => {
   const FIRST_RELEASE_WITH_3738 = "0.8.56";
-  const pinsOf = (workflow: string): string[] => {
+  const pinLacksRefusal = (pin: string): boolean => {
+    const cmp = compareVersions(pin, FIRST_RELEASE_WITH_3738) ?? -1;
+    return pin.includes("-") ? cmp <= 0 : cmp < 0;
+  };
+  const pinsOf =(workflow: string): string[] => {
     const text = readFileSync(join(import.meta.dir, "..", ".github", "workflows", workflow), "utf8");
     return [...text.matchAll(/bunx rungate@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)/g)].map(m => m[1]);
   };
@@ -205,13 +209,24 @@ describe("CRC-B8: every finding is answered", () => {
     for (const workflow of ["ai-review.yml", "ai-review-answered.yml"]) readings[workflow] = pinsOf(workflow);
     // Observed running: a workflow that lost its pin reads no pins, and an empty list would pass below.
     for (const pins of Object.values(readings)) expect(pins.length).toBeGreaterThan(0);
-    // A pin below the first release with #3738 (0.8.55, `latest` before 0.8.57) runs code that exits 0
-    // on both residuals; a candidate pin (a prerelease suffix) is not a release on `latest` at all.
+    // A pin below the first release with #3738 runs code that exits 0 on both residuals.
     const below = Object.entries(readings).flatMap(([workflow, pins]) =>
-      pins
-        .filter(pin => pin.includes("-") || (compareVersions(pin, FIRST_RELEASE_WITH_3738) ?? -1) < 0)
-        .map(pin => `${workflow} pins ${pin}`),
+      pins.filter(pinLacksRefusal).map(pin => `${workflow} pins ${pin}`),
     );
     expect(below).toEqual([]);
+  });
+
+  // `compareVersions` reads only x.y.z, so a bare "base >= 0.8.56" would accept 0.8.56-rc.0, which
+  // does not carry #3738 (`git tag --contains d85348ca` starts at v0.8.56-rc.1). A candidate must be
+  // ABOVE 0.8.56; a final may equal it.
+  test("CRC-B8: the pin rule holds its boundary rows", () => {
+    const rows: Array<[string, boolean]> = [
+      ["0.8.55", true],
+      ["0.8.56-rc.0", true],
+      ["0.8.56", false],
+      ["0.8.57", false],
+      ["0.8.58-rc.0", false],
+    ];
+    for (const [pin, lacks] of rows) expect([pin, pinLacksRefusal(pin)]).toEqual([pin, lacks]);
   });
 });
