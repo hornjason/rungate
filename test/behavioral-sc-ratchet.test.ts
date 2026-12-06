@@ -93,8 +93,9 @@ const SPECS = join(ROOT, "specs");
 // 46: SC-2849 (#3906) is ticked by test/setup-steps.test.ts, which runs the real `setupReport` and counts exactly one FLEET line ahead of the closing line, with none of the fleet terms in any step's title or reading; dropping the line from `setupReport`, or letting it change the closing line, turns it red (the PR's mutation check).
 // 47: SC-2844 (#3933) is ticked by test/setup-repo-settings.test.ts, which runs `--protect` against a fake client and reads the one plan the setup table's OWED line and the writer share; dropping `required_conversation_resolution`, forcing `flags.protect` on, or a rewrite that drops `enforce_admins` turns it red (the PR's mutation checks).
 // 48: SC-2847 (#3904) is ticked by test/setup-token-reach.test.ts, which tries a supplied token against a stubbed GitHub through repository id and a same-title board write and classifies OWED, UNMEASURED and MET; counting the gh login, leaking the token into any output, or reading MET as met instead of acknowledged turns it red (the PR's mutation battery).
-// 49: SC-2846 (#3903) is ticked by test/setup-ai-review.test.ts, which runs `--ai-review` against a scratch project and reads the block back through the job's own `vertexCiConfig`; skipping that check, or offering Bedrock, turns it red (mutated both ways).
-const BEHAVIORAL_TICKED_RATCHET = 49;
+// 49: SC-2843 (#3901) is ticked by test/setup-bot.test.ts, which runs the real `scaffold --bot` CLI and feeds the writer fakes that refuse, that omit the login from the board response, and that leave the invitation pending; counting any of those as done turns it red.
+// 50: SC-2846 (#3903) is ticked by test/setup-ai-review.test.ts, which runs `--ai-review` against a scratch project and reads the block back through the job's own `vertexCiConfig`; skipping that check, or offering Bedrock, turns it red (mutated both ways).
+const BEHAVIORAL_TICKED_RATCHET = 50;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];

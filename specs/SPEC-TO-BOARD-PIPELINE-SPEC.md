@@ -730,9 +730,11 @@ Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
       placement: Phase 7
       proved-by: test/setup-steps.test.ts "SC-2842: the table is the one source of the steps"
       fingerprint: a02a88da
-- [ ] SC-2843: `rungate scaffold --bot <login>` makes that login a collaborator on the repository with write access and a writer on the project board, defaulting to `rungate-bot` under `--setup`, and reads both back afterwards; a login it cannot read access for is printed `UNMEASURED`, never done (ADR-047) (behavioral)
+- [x] SC-2843: `rungate scaffold --bot <login>` makes that login a collaborator on the repository with write access and a writer on the project board, defaulting to `rungate-bot` under `--setup`, and reads both back afterwards; a login it cannot read access for is printed `UNMEASURED`, never done (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
+      proved-by: test/setup-bot.test.ts "SC-2843: the flag and its default"
+      fingerprint: 6e1d4d59
 - [x] SC-2844: `rungate scaffold` takes `--protect`, `--merge-settings` and `--require-closing-ref`, each a flag an agent sets with no person (ADR-047): `--protect` makes the default branch require the process checks and conversation resolution, `--merge-settings` turns on auto-merge, delete-branch-on-merge and update-branch, and `--require-closing-ref` sets `RUNGATE_REQUIRE_CLOSING_REF` to `true`; each is on under `--setup`, writes to GitHub only when asked so a plain scaffold changes no repository setting, a second run changes nothing, and a setting it cannot read or write is printed `UNMEASURED` with its reason (behavioral)
       needs: test
       placement: Phase 7

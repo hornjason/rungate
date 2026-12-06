@@ -13,7 +13,8 @@ import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
 import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/human-steps";
-import { acknowledgeCommand, applyAiReviewFlag, applyRepoSettingFlags, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
+import { parseBotFlag } from "../lib/scaffold/setup-bot";
+import { acknowledgeCommand, applyAiReviewFlag, applySetupFlags, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
 import { parseAiReviewFlags, reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
@@ -25,7 +26,7 @@ import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile }
 const args = process.argv.slice(2);
 // ADR-047, SC-2842. `--acknowledge <step>` takes a value, which is not the project path.
 const { setup, acknowledge, valueAt } = parseSetupFlags(args);
-const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && !parseAiReviewFlags(args).valueAts.includes(i)); // SC-2846: `--ai-review` and `--vertex-*` take values too
+const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && i !== parseBotFlag(args, false).valueAt && !parseAiReviewFlags(args).valueAts.includes(i)); // SC-2846: `--ai-review` and `--vertex-*` take values too
 const typeFlag = args.find(arg => arg.startsWith('--type='))?.split('=')[1] ||
                  (args.indexOf('--type') !== -1 ? args[args.indexOf('--type') + 1] : null);
 const fix = args.includes('--fix');
@@ -43,7 +44,7 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--acknowledge renovate]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate]");
   process.exit(1);
 }
 
@@ -177,7 +178,7 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 }
 
 // ADR-047, #3900: the flags write to GitHub with or without --fix (an audit says so); UNMEASURED exits 1. The table below only reads.
-const repoSettingFlags = await applyRepoSettingFlags(projectPath, args, undefined, !fix);
+const repoSettingFlags = await applySetupFlags(projectPath, args, !fix);
 for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(line);
 // #2051, SC-2749: what the scaffold cannot do. Read, never written, and
 // printed after the report so it is the last thing a reader sees. Each line is
@@ -187,7 +188,7 @@ if (setup) {
   // ADR-047, SC-2842: the one table of setup steps replaces the three-step list
   // below, which it subsumes, and ends on one closing line. The table reads only.
   console.log("\nSetup:");
-  for (const line of setupReport(evaluateSteps(await readSetup(projectPath)))) console.log(`  ${line}`);
+  for (const line of setupReport(evaluateSteps(await readSetup(projectPath, LIVE_SETUP_PROBES, {}, repoSettingFlags.bot)))) console.log(`  ${line}`);
 } else {
 console.log("\nHuman steps owed on GitHub:");
 // #3115, SC-2823: the Renovate App first, so the board's row stays the last line.
