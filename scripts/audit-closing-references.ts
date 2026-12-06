@@ -344,9 +344,10 @@ async function main(): Promise<void> {
     );
   }
 
-  // The ADRs this pull request changes, read once for the two plan checks below. A list GitHub cut
-  // short may hide a changed ADR; reading the whole list is #3827's successor (paginate the files
-  // query), not this reader's job.
+  // The ADRs this pull request changes, read once for the two plan checks below. The payload's
+  // `files` is every page of GitHub's list, not its first 100: the workflow query pages it with
+  // `gh api --paginate` (#3876, merged by #3877, in .github/workflows/closing-references.yml), so
+  // no changed ADR is hidden past a cut. This reader takes the payload's list as given.
   const adrSetRead = [...changedAdrs].filter(p => p !== ADR_TEMPLATE_PATH).sort().map(path => ({ path, text: readFileSync(join(process.cwd(), path), "utf-8") }));
   const adrSetWhy = "";
 
