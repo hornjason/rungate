@@ -86,13 +86,7 @@ export interface HumanStepReadings {
   /** The variable's value, or null when it is not set. */
   requireClosingRef: Reading<string | null>;
   /** The default branch, its required status checks, and which protection state it is in. */
-  protection: Reading<{
-    branch: string;
-    contexts: string[];
-    statusChecks: NonNullable<ProtectionFacts["statusChecks"]>;
-    /** `required_conversation_resolution`; null or absent when no reading was taken (SC-2844). */
-    conversationResolution?: boolean | null;
-  }>;
+  protection: Reading<{ branch: string; contexts: string[]; statusChecks: NonNullable<ProtectionFacts["statusChecks"]> }>;
   /** Job names of the process checks this tree's workflows define. */
   processChecks: string[];
   /** Process workflows present but unreadable, each with why (#2161). */
@@ -204,11 +198,10 @@ export function requiredChecksLines(r: HumanStepReadings, slug: string): string[
           enforce_admins: null,
           required_pull_request_reviews: null,
           restrictions: null,
-          required_conversation_resolution: true,
         };
         out.push(
           `OWED: gh api -X PUT repos/${slug}/branches/${branch}/protection --input - <<<'${JSON.stringify(body)}'` +
-            `   # ${branch} is unprotected; this protects it and requires ${missing.join(", ")} and conversation resolution, nothing else`,
+            `   # ${branch} is unprotected; this protects it and requires ${missing.join(", ")}, nothing else`,
         );
       } else if (missing.length > 0) {
         // Protected with no required checks: the POST above 404s here and a
@@ -483,9 +476,6 @@ export async function readHumanSteps(root: string, probes: HumanStepProbes = LIV
       ? { kind: "UNMEASURED", why: facts.unreadable ?? "the default branch could not be read" }
       : facts.statusChecks === undefined
         ? { kind: "UNMEASURED", why: "the protection probe did not say whether the branch is protected" }
-        : {
-            kind: "READ",
-            value: { branch: facts.branch, contexts: facts.contexts, statusChecks: facts.statusChecks, conversationResolution: facts.conversationResolution ?? null },
-          };
+        : { kind: "READ", value: { branch: facts.branch, contexts: facts.contexts, statusChecks: facts.statusChecks } };
   return { slug: origin, boardId, secretPresent, requireClosingRef, protection, processChecks, unreadableWorkflows };
 }

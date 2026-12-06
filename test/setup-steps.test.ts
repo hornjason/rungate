@@ -55,7 +55,7 @@ const allSet: HumanStepReadings = {
   boardId: read("PVT_kwDOtest"),
   secretPresent: read(true),
   requireClosingRef: read("true"),
-  protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks", conversationResolution: true }),
+  protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks" }),
   processChecks: ["closing-references"],
   unreadableWorkflows: [],
 };
@@ -156,20 +156,6 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
     expect(stateOf("require-closing-ref", ctx()).kind).toBe("MET");
   });
 
-  test("SC-2844: step 1 never reads MET while a process workflow could not be read", () => {
-    expect(stateOf("protect", ctx()).kind).toBe("MET");
-    const unread = stateOf("protect", ctx({ human: { ...allSet, unreadableWorkflows: ["closing-references.yml could not be read (EISDIR)"] } }));
-    expect(unread).toMatchObject({ kind: "UNMEASURED" });
-    expect((unread as { why: string }).why).toContain("closing-references.yml");
-  });
-
-  test("SC-2844: a missing process check and conversation resolution off print both commands", () => {
-    const both = stateOf("protect", ctx({ human: { ...allSet, processChecks: ["closing-references"], protection: read({ branch: "main", contexts: [], statusChecks: "required-checks", conversationResolution: false }) } }));
-    expect(both).toMatchObject({ kind: "OWED" });
-    expect((both as { command: string }).command).toContain("--protect");
-    expect((both as { command: string }).command).toContain("closing-references");
-  });
-
   test("with no repository the GitHub-side steps are UNMEASURED with why, never MET", () => {
     const human = { ...allSet, slug: read(null) };
     for (const key of ["protect", "require-closing-ref", "board-token"]) {
@@ -177,21 +163,16 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
     }
   });
 
-  test("SC-2844: step 1 is OWED for an unrequired check or for conversation resolution off, UNMEASURED when it was not read, MET when every check and resolution are on", () => {
-    const prot = (over: object) => ({ ...allSet, protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks" as const, conversationResolution: true, ...over }) });
-    expect(stateOf("protect", ctx({ human: prot({ contexts: [] }) })).kind).toBe("OWED");
-    const off = stateOf("protect", ctx({ human: prot({ conversationResolution: false }) }));
-    expect(off).toMatchObject({ kind: "OWED" });
-    expect((off as { command: string }).command).toContain("scaffold . --protect");
-    expect((off as { command: string }).command).not.toContain("/protection/required_conversation_resolution");
-    expect(stateOf("protect", ctx({ human: prot({ conversationResolution: null }) })).kind).toBe("UNMEASURED");
-    expect(stateOf("protect", ctx()).kind).toBe("MET");
-  });
-
-  test("SC-2844: step 2 is MET with all three merge settings on, OWED with one off, UNMEASURED when unread", () => {
+  test("#3900: step 2 is MET with all three merge settings on, OWED with one off, UNMEASURED when unread", () => {
     expect(stateOf("merge-settings", ctx()).kind).toBe("MET");
     expect(stateOf("merge-settings", ctx({ repoSettings: read({ autoMerge: false, deleteBranchOnMerge: true, updateBranch: true }) })).kind).toBe("OWED");
     expect(stateOf("merge-settings", ctx({ repoSettings: unmeasured("gh exited 1") }))).toEqual({ kind: "UNMEASURED", why: "gh exited 1" });
+  });
+
+  test("an unrequired process check is OWED on step 1; none missing is still UNMEASURED (conversation resolution is not read)", () => {
+    const missing = { ...allSet, protection: read({ branch: "main", contexts: [], statusChecks: "required-checks" as const }) };
+    expect(stateOf("protect", ctx({ human: missing })).kind).toBe("OWED");
+    expect(stateOf("protect", ctx()).kind).toBe("UNMEASURED");
   });
 
   test("no board.id is OWED with the board-init command", () => {

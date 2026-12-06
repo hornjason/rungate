@@ -89,9 +89,8 @@ const SPECS = join(ROOT, "specs");
 // 42: SC-2841 (#3666) is ticked by test/live-board-items.test.ts (ticked by main in #3666, not by this PR: `git diff origin/main` leaves SC-2841 untouched; main left this ladder line out).
 // 43: SC-2840 (#3665) is ticked by test/board-live-readings.test.ts, which runs the real script against a fake `gh` and a mutant lib whose exit constants are 0; the box waited for the workflow's first reading on main, which is issue #3668 reading MET at 2026-12-04T10:17Z (run 47314317453).
 // 44: SC-2842 (#3899) is ticked by test/setup-steps.test.ts, which runs the real `scaffold --setup` table against a stubbed runner and a mutant that counts UNMEASURED or an acknowledged step as done.
-// 46: SC-2844 (#3900) is ticked by test/setup-repo-settings.test.ts, which runs the real writers against a fake `gh` that records its calls; breaking the PUT body (dropping `required_conversation_resolution`) or writing with no flag set turns it red (the PR's mutation check).
 // 45: SC-2848 (#3905) is ticked by test/setup-trust.test.ts, which reads a real Claude Code record file in a scratch home and builds the step's state from it; making any entry count as accepted, or dropping the "no other machine was read" caveat from a MET reading, turns it red (the PR's mutation check).
-const BEHAVIORAL_TICKED_RATCHET = 46;
+const BEHAVIORAL_TICKED_RATCHET = 45;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];

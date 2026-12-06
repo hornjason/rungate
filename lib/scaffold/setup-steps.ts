@@ -68,7 +68,7 @@ export interface SetupContext {
   acknowledgements: Reading<Acknowledgements>;
   logins: LoginReadings;
   publishing: Reading<PublishingReading>;
-  /** auto-merge, delete-branch-on-merge and update-branch (SC-2844). */
+  /** auto-merge, delete-branch-on-merge and update-branch (#3900). */
   repoSettings: Reading<RepoSettings>;
   /** This machine's Claude Code trust of the folder (step 10, SC-2848). */
   trust: Reading<TrustReading>;
@@ -342,21 +342,6 @@ function repoOf(h: HumanStepReadings): { slug: string } | { why: string } {
   return { slug: h.slug.value };
 }
 
-/**
- * Step 1's state once every process check is required: conversation resolution
- * is read, never assumed. Without a protection reading it is UNMEASURED.
- */
-function conversationResolutionState(h: HumanStepReadings, slug: string): StepState {
-  if (h.protection.kind === "UNMEASURED") return { kind: "UNMEASURED", why: h.protection.why };
-  const { branch, conversationResolution } = h.protection.value;
-  if (conversationResolution === null || conversationResolution === undefined) return { kind: "UNMEASURED", why: `whether ${branch} requires conversation resolution could not be read` };
-  if (!conversationResolution) {
-    // GitHub has no endpoint for this one setting: it is a field of the whole-rule PUT, so `--protect` carries the rest of the rule across.
-    return { kind: "OWED", command: `bunx rungate scaffold . --protect   # sets conversation resolution on ${branch} of ${slug}` };
-  }
-  return { kind: "MET", detail: `${branch} requires the process checks and conversation resolution` };
-}
-
 const pending = (sc: string, what: string): StepState => ({
   kind: "UNMEASURED",
   why: `${what} is not read yet — setup has no reading for it until ${sc} lands`,
@@ -368,17 +353,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     read: c => {
       const repo = repoOf(c.human);
       if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
-      const resolution = conversationResolutionState(c.human, repo.slug);
-      let state = fromLines(requiredChecksLines(c.human, repo.slug), resolution);
-      // Both owed: print both commands, so the owner does not learn of the second only after running the first.
-      if (state.kind === "OWED" && resolution.kind === "OWED" && state.command !== resolution.command) {
-        state = { kind: "OWED", command: `${state.command}; ${resolution.command}` };
-      }
-      // A process workflow that could not be read is an unread input: never let it print MET, or "nothing owed" (humanSteps says UNMEASURED for the same tree).
-      if (state.kind === "MET" && c.human.unreadableWorkflows.length > 0) {
-        return { kind: "UNMEASURED", why: c.human.unreadableWorkflows.join("; ") };
-      }
-      return state;
+      return fromLines(requiredChecksLines(c.human, repo.slug), pending("SC-2844", "whether the default branch requires conversation resolution"));
     },
   },
   {
@@ -506,8 +481,8 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
 }
 
 /**
- * The printed lines of `--protect`, `--merge-settings` and `--require-closing-ref`
- * (all three under `--setup`) for `args`: empty, and nothing read or written, when none is set.
+ * The printed lines of `--merge-settings` and `--require-closing-ref` (both
+ * under `--setup`) for `args`: empty, and nothing read or written, when none is set.
  */
 export async function applyRepoSettingFlags(root: string, args: string[], write: GhWrite = LIVE_GH_WRITE): Promise<string[]> {
   const flags = parseRepoSettingFlags(args);

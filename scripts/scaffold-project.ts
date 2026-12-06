@@ -43,7 +43,7 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--acknowledge renovate]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--merge-settings] [--require-closing-ref] [--acknowledge renovate]");
   process.exit(1);
 }
 
@@ -179,10 +179,11 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 // printed after the report so it is the last thing a reader sees. Each line is
 // one command, or UNMEASURED with why — never "done". It ends with the project
 // board's row: board.id, and whether the project token can write it (#2485).
-// ADR-047, SC-2844: --protect, --merge-settings, --require-closing-ref (all three under --setup) write to GitHub only when asked.
+// ADR-047, #3900: --merge-settings and --require-closing-ref (both under --setup) write to GitHub only when asked, with or without --fix.
 for (const line of await applyRepoSettingFlags(projectPath, args)) console.log(line);
 if (setup) {
-  // ADR-047, SC-2842: the one table of setup steps replaces the three-step list below, ending on one closing line. Reads only.
+  // ADR-047, SC-2842: the one table of setup steps replaces the three-step list
+  // below, which it subsumes, and ends on one closing line. Reads only.
   console.log("\nSetup:");
   for (const line of setupReport(evaluateSteps(await readSetup(projectPath)))) console.log(`  ${line}`);
 } else {
