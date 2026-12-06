@@ -94,9 +94,10 @@ export function readTrust(root: string, home: string, env: Record<string, string
 export function trustState(
   trust: Reading<TrustReading>,
   root: string,
+  configDir: string | null = null,
 ): { kind: "MET"; detail: string; unread: string } | { kind: "OWED"; command: string } | { kind: "UNMEASURED"; why: string } {
   if (trust.kind === "UNMEASURED") {
-    return { kind: "UNMEASURED", why: `${trust.why}; on each machine that runs a lane run: ${trustCommand(root)}` };
+    return { kind: "UNMEASURED", why: `${trust.why}; on each machine that runs a lane run: ${trustCommand(root, configDir)}` };
   }
   const command = trustCommand(root, trust.value.configDir);
   if (trust.value.acceptedAt === null) {

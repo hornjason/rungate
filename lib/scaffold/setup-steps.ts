@@ -375,7 +375,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       return pending("SC-2847", `what the stored ${PROJECT_TOKEN_SECRET} reaches (GitHub returns no secret's value, so only a token a person hands setup can be tried)`);
     },
   },
-  { n: 10, key: "trust", who: "person", flag: "printed command per machine, then checked", title: "Claude Code trust for the repository folder, per machine that runs a lane", read: c => trustState(c.trust, c.root) },
+  { n: 10, key: "trust", who: "person", flag: "printed command per machine, then checked", title: "Claude Code trust for the repository folder, per machine that runs a lane", read: c => trustState(c.trust, c.root, process.env.CLAUDE_CONFIG_DIR || null) },
   {
     n: 11, key: "renovate", who: "person", flag: "--acknowledge renovate", title: "Renovate App installed",
     read: c => {

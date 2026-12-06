@@ -124,6 +124,12 @@ describe("SC-2848: the step's state, and what is printed per machine", () => {
     expect((s as { why: string }).why).toContain(trustCommand(root));
   });
 
+  test("an UNMEASURED record under a non-default CLAUDE_CONFIG_DIR prints the command under it", () => {
+    const s = trustState({ kind: "UNMEASURED", why: "record missing" }, root, "/cfg");
+    expect((s as { why: string }).why).toContain(trustCommand(root, "/cfg"));
+    expect((s as { why: string }).why).toContain("CLAUDE_CONFIG_DIR='/cfg' claude");
+  });
+
   test("a path with a single quote is quoted so the printed command runs where it says", () => {
     expect(trustCommand("/work/o'brien")).toContain(`cd '/work/o'\\''brien' && claude`);
   });
