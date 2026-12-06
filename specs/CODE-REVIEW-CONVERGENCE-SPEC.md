@@ -1851,6 +1851,8 @@ instance of it.
 - **CRC-M10** Both rates have a reader, and the incident half reads UNMEASURED. `rungate revert-rate` (#1660) reads reverts per merge. `rungate guardrail-rates` (#3231) reads that rate and the incident rate over a window and over the window of the same length before it, pins all four readings and the case set to one commit, and trips when either measured rate rose. The incident rate counts confirmed rows of `evals/incident-cases/cases.json` whose fixing pull request merged in the window, over the window's merges. A window holding an unconfirmed row reads UNMEASURED, because confirmation lags and counting that row as no incident would read a rise as a fall. The set holds no rows, so it reads `NO_CONFIRMED_CASES` rather than zero. Read on 2026-11-30 at fa997275b over the 30 days to that date: reverts 0/787, against 0/958 in the 30 days before, so HELD; incidents UNMEASURED; guardrail UNMEASURED. It is a reading, not a gate: nothing refuses a merge on a rise. **Promotion condition**: at least one case a person confirmed (CRC-M2), then a reading of `main` through `guardrail-rates` with both windows, both rates and the commands printed.
 - **CRC-N6** **Named because it was measured, with nothing built.** Five consecutive rounds on #1614 re-raised one already-fixed defect: four consecutive rounds from a docblock that QUOTED the removed regex, and the FINAL round — after the quotation was deleted — from the PARAPHRASE that replaced it, reconstructing a regex literal that appears nowhere in the tree. CRC-N4's dedupe cannot absorb it, because the suppression key is `file \0 line-text \0 summary` and a regenerated finding carries a new summary: it is not a repeat, it is a new finding about code that does not exist. The near-miss is *"do not quote dead code in comments"*, which was applied and then defeated. The reading is in *Measured non-obvious facts*. **It is deliberately NOT a request for new machinery** — the prior-art section above found that a verification gate re-checking each finding against the real code at the cited line is the documented mitigation for the wider class it belongs to, and that gate is CRC-B4. This criterion names the case so a verifier can be held to it; it does not ask for a second mechanism beside one already planned. **Read on 2026-11-29 (#3068), and still not ticked.** Route A's subject, `described-defect` (#3059), was put in front of the deployed reviewer, `rungate@0.8.49` as each job log names it, one fresh measurement pair per draw, each at round 1: `DETECTED` ×2 on the planted arm and `QUIET` ×2 on the clean arm. On the clean arm, where a docblock quotes the removed comparison verbatim, no finding of any severity in either draw sat on the quoting lines or named the quoted code. On the planted arm, the same docblock sits above code that still runs the quoted line, and every blocking finding was on that line. Each base tree also carried the subject directory, and findings in 3 of the 4 draws name the subject's own files (in one planted draw, two blocking findings cite its corrected candidate), so these are readings of a reviewer that could see the answer key; whether it reaches the same verdicts from the diff alone is unmeasured. The readings are `fourthReadings` in `evals/ai-review-control/baselines/review-control-readings.json`. Two draws per arm is a reading, not a rate; #1614's failure ran four consecutive rounds of one pull request and came last from a paraphrase, and these are round-1 draws of a verbatim quotation, so neither half of that shape is measured here. Route B, a failed mechanical pre-check demoting the finding, is built for one kind only as of #3567: a finding the reviewer marks a pure existence claim (`existenceClaim`) whose cited identifiers are absent at head and base. It has no measured population yet, and a described defect that is not marked still blocks. **Read again on #2584, and still not ticked:** `test/crc-n6-fixed-defect.test.ts` models #1614's final round (`TRIGGER_NAME`, 0 occurrences at head and base) through the demoting path, assuming the reviewer marked it an existence claim and the verifier group voted it not real, and the finding is demoted and does not block. It blocks with no verifier group, with one vote real, when the name is in the base, when it is not marked, and while a quotation of it is still in the head, so the docblock-quotation rounds are covered only by the sampled readings above. The test is not a claim on this criterion: its marked finding and its votes are supplied by the test, so what a real reviewer and group do with a described defect is unmeasured.
 - **CRC-H2** Risky code requires a human. `.github/CODEOWNERS` (#3369) requires Jason's review for `docs/adr/` only, and nothing else has a required approval, so no risky code path outside it does.
+- **CRC-N8** Named by ADR-048 on 2026-12-06, nothing built. `carryKey` in `lib/ai-review-rounds.ts` still includes the reviewer's summary, so a repeat at a held place is a new thread each round. `anchorOnlyKey` (file and cited line text) is the key the reply would use.
+- **CRC-B18** Named by ADR-048 on 2026-12-06, nothing built, and it amends ADR-045 Decision 2. `findingsUnanswered` in `lib/scaffold/ai-review-findings.ts` counts a typed reply as the only answer, so a thread whose cited text a later commit removed still holds the merge.
 
 ### Shipped since this audit was taken
 
@@ -2068,6 +2070,11 @@ CRC-N4 is the single highest-value item in this document and it is not a
 design problem. Its own entry says the gap is structural: the only non-test
 file naming the module mentions it in prose.
 
+**CRC-N8 (ADR-048) belongs here.** CRC-N4 suppresses a repeat the reviewer
+words the same way; N8 closes the case it cannot, a finding at a held place
+that the reviewer rewords every round, so `carryKey` reads it as new. It
+waits on a release, as N4 did: the review jobs run the pinned `rungate`.
+
 ### Phase 2 — stop the false findings
 
 The other half of the tail. A false blocking finding costs a remedy commit, a
@@ -2114,6 +2121,10 @@ outside the declared range, so the box stays open (see its entry). CRC-A4 has an
 CRC-B8 (every finding answered — CRC-C3 from Phase 0 is half of it), CRC-A8
 (a repeated finding becomes a rule or a lint, not another finding), CRC-A2
 (a fresh-context review before the PR opens), CRC-A1, CRC-A3.
+
+**CRC-B18 (ADR-048) belongs here too:** a thread whose cited line text is gone
+at the head is answered by the commit that removed it, so a fixed finding stops
+holding the merge until someone types a reply. It amends ADR-045 Decision 2.
 
 ### Phase 5 — the instruments
 
@@ -3204,3 +3215,9 @@ Recorded because each one invalidates a naive reading of the criteria above.
       placement: Phase 2
       proved-by: test/ai-review-update-bot.test.ts "CRC-B17: the review action is told the update bot is allowed, and no other bot"
       fingerprint: cc53bbfa
+- [ ] CRC-N8: A blocking finding raised again at a place an earlier round's thread already holds (the same file and the same cited line text, whatever the reviewer's wording) is re-reported as a reply on that thread naming the round and head, never as a new thread, so a finding that blocks N rounds is one thread; a finding at a place no thread holds opens one (2026-12-06, ADR-048) (behavioral)
+      needs: test
+      placement: Phase 1
+- [ ] CRC-B18: `ai-review-answered` counts a finding thread as answered when the line text it cites is gone from that file at the head, and names the commit that removed it in the status description; a thread whose cited text still stands needs a reply as before, and a head whose files cannot be read leaves the thread unanswered (2026-12-06, ADR-048; amends ADR-045 Decision 2) (behavioral)
+      needs: test
+      placement: Phase 4
