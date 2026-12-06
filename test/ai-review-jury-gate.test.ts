@@ -941,6 +941,7 @@ describe("JG-6c: CRC-B4's entry names every kind of blocking finding that is dem
     "`line past the end`",
     "`unrun test claim`",
     "`identifier absent at head and base`",
+    "`unreadable repeat`",
   ];
   const specText = readFileSync(join(import.meta.dir, "..", "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
   const entry = specText.split("\n").find(l => l.startsWith("- **CRC-B4**")) ?? "";
