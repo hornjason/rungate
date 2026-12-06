@@ -220,6 +220,27 @@ export function heldLabelsOf(labels: readonly string[], holdLabels: readonly str
   return holdLabels.filter(l => have.includes(l.toLowerCase()));
 }
 
+/**
+ * How many of Ready's incumbents `incumbentDecisions` demotes for a hold label
+ * (#3884) — the slots a run frees before it chooses promotions. The same
+ * population, by construction: an OPEN issue in the Ready column carrying a
+ * configured hold label. One predicate would be better still; this one is
+ * asserted against `incumbentDecisions` in the tests, row by row.
+ */
+export function heldInReadyCount(
+  incumbents: readonly Incumbent[],
+  readyColumn: string,
+  holdLabels: readonly string[],
+): number {
+  return incumbents.filter(
+    c =>
+      c.boardStatus === readyColumn &&
+      c.typename === "Issue" &&
+      c.state === "OPEN" &&
+      heldLabelsOf(c.labels, holdLabels).length > 0,
+  ).length;
+}
+
 export type IncumbentDecision =
   | { readonly number: number; readonly demote: true; readonly to: string; readonly why: string }
   | { readonly number: number; readonly demote: false; readonly why: string };

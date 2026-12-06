@@ -41,7 +41,7 @@ import {
   actorMayWrite,
   fanoutDecisions,
   refusalSummary,
-  heldLabelsOf,
+  heldInReadyCount,
   incumbentDecisions,
   mergeCandidateSources,
   readBoardCredential,
@@ -1021,16 +1021,15 @@ async function main(): Promise<number> {
     }));
   // #3759: a consumer's hold labels keep an issue out of every later step,
   // the expedite lane included, and the skip is named with its label.
-  const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, readHoldLabels(root));
+  const holdLabelsNow = readHoldLabels(root);
+  const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);
   for (const line of heldByLabelLines(heldByLabel)) console.log(line);
   // #3884: the Ready cards this run demotes for a hold label free their slots
   // before the promotions are chosen, so the next eligible card is promoted in
-  // the SAME run. Every one counted here is an OPEN issue in Ready (the gather
-  // admits nothing else), the population `incumbentDecisions` demotes for it.
-  const holdLabelsNow = readHoldLabels(root);
-  const heldInReady = readyIncumbents.filter(
-    c => c.typename === "Issue" && c.state === "OPEN" && heldLabelsOf(c.labels, holdLabelsNow).length > 0,
-  ).length;
+  // the SAME run. If a demotion is then skipped (no item id, no Backlog
+  // option) the loop below warns and Ready ends over its cap by that many,
+  // until the next run: bounded and loud, not reconciled.
+  const heldInReady = heldInReadyCount(readyIncumbents, READY_COLUMN, holdLabelsNow);
   const occ = readyOccupancy(occupied - heldInReady, dispatchable - heldInReady, cap);
   // The ENGINE milestone family, from this project's own config (#1943):
   // a phase number only orders inside its own family. It SAYS when it could
@@ -1203,7 +1202,9 @@ async function main(): Promise<number> {
 
   // Demotions first, and the ordering is load-bearing: a demotion frees a
   // slot, and a promotion computed against the pre-demotion occupancy is
-  // conservative — it under-promotes rather than exceeding the cap. The
+  // conservative — it under-promotes rather than exceeding the cap. (Hold-label
+  // demotions are the exception: their slots are already netted out of the
+  // occupancy above, #3884.) The
   // reverse order could write a card into a lane this run was about to
   // empty, which is the direction that breaks #1852's bound.
   for (const dec of demoting) {

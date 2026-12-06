@@ -25,6 +25,7 @@ import {
   WRITING_PERMISSIONS,
   fanoutDecisions,
   refusalSummary,
+  heldInReadyCount,
   incumbentDecisions,
   mergeCandidateSources,
   readBoardCredential,
@@ -220,6 +221,24 @@ describe("#1929: a card already in Ready is held to Ready's entry condition", ()
       "occupancy must be read net of the held cards this run demotes, or the next eligible card " +
         "waits a run for a slot that is already free",
     ).toMatch(/readyOccupancy\(occupied - heldInReady, dispatchable - heldInReady, cap\)/);
+    expect(code).toMatch(/const heldInReady = heldInReadyCount\(readyIncumbents, READY_COLUMN, holdLabelsNow\);/);
+  });
+
+  test("#3884: heldInReadyCount counts exactly the cards incumbentDecisions demotes for a hold label", () => {
+    const cards = [
+      inc({ number: 1, labels: ["needs-info"] }),
+      inc({ number: 2, labels: ["NEEDS-INFO", "bug"] }),
+      inc({ number: 3, labels: ["bug"] }),
+      inc({ number: 4, boardStatus: "In progress", labels: ["needs-info"] }),
+      inc({ number: 5, typename: "PullRequest", labels: ["needs-info"] }),
+      inc({ number: 6, state: "CLOSED", labels: ["needs-info"] }),
+      inc({ number: 7, labels: ["needs-info"], blockedByOpen: null }),
+    ];
+    const byDecision = incumbentDecisions(cards, "Ready", HELD)
+      .filter(d => d.demote && d.why.startsWith("carries hold label")).length;
+    expect(heldInReadyCount(cards, "Ready", HELD.holdLabels)).toBe(3);
+    expect(heldInReadyCount(cards, "Ready", HELD.holdLabels)).toBe(byDecision);
+    expect(heldInReadyCount(cards, "Ready", [])).toBe(0);
   });
 
   // The reason text is `whyNotReady`'s, for the same single-decider reason —
