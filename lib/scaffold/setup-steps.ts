@@ -41,6 +41,17 @@ import {
   type Reading,
   type Run,
 } from "./human-steps";
+import {
+  anyRepoSetting,
+  applyRepoSettings,
+  liveRepoWriter,
+  mergeSettingsState,
+  parseRepoSettingFlags,
+  readRepoSettings,
+  repoSettingsReport,
+  type RepoSettings,
+  type RepoWriter,
+} from "./setup-repo-settings";
 import { readTrust, trustState, type TrustReading } from "./setup-trust";
 
 export type StepState =
@@ -57,6 +68,8 @@ export interface SetupContext {
   acknowledgements: Reading<Acknowledgements>;
   logins: LoginReadings;
   publishing: Reading<PublishingReading>;
+  /** auto-merge, delete-branch-on-merge and update-branch (#3900). */
+  repoSettings: Reading<RepoSettings>;
   /** This machine's Claude Code trust of the folder (step 10, SC-2848). */
   trust: Reading<TrustReading>;
 }
@@ -343,7 +356,15 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       return fromLines(requiredChecksLines(c.human, repo.slug), pending("SC-2844", "whether the default branch requires conversation resolution"));
     },
   },
-  { n: 2, key: "merge-settings", who: "agent", flag: "--merge-settings", title: "merge settings: auto-merge, delete branch on merge, update branch", read: () => pending("SC-2844", "the repository's merge settings") },
+  {
+    n: 2, key: "merge-settings", who: "agent", flag: "--merge-settings", title: "merge settings: auto-merge, delete branch on merge, update branch",
+    read: c => {
+      const repo = repoOf(c.human);
+      if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
+      if (c.repoSettings.kind === "UNMEASURED") return { kind: "UNMEASURED", why: c.repoSettings.why };
+      return mergeSettingsState(repo.slug, c.repoSettings.value);
+    },
+  },
   {
     n: 3, key: "require-closing-ref", who: "agent", flag: "--require-closing-ref", title: "RUNGATE_REQUIRE_CLOSING_REF is true",
     read: c => {
@@ -454,8 +475,34 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
     acknowledgements: readAcknowledgements(root),
     logins: { gh: readGhLogins(probes.run), bot: readBotLogin(root), claude: readClaudeLogin(probes.run) },
     publishing,
+    repoSettings: readRepoSettingsFor(human, probes.run),
     trust: probes.trust(root),
   };
+}
+
+/**
+ * The printed lines of `--merge-settings` and `--require-closing-ref` (both
+ * under `--setup`) for `args`: no lines, and nothing read or written, when none is set.
+ * `unmeasured` counts the settings GitHub refused or that could not be read: the
+ * caller exits non-zero on any, so a CI step that passes a flag sees the refusal.
+ */
+export async function applyRepoSettingFlags(root: string, args: string[], writer: RepoWriter = liveRepoWriter(), audit = false): Promise<{ lines: string[]; unmeasured: number }> {
+  // Decided by default (#3900): a bare --setup in an audit (no --fix) is a read, so it writes nothing; --setup with --fix, or a named flag, is the ask.
+  const flags = parseRepoSettingFlags(audit ? args.filter(a => a !== "--setup") : args);
+  if (!anyRepoSetting(flags)) return { lines: [], unmeasured: 0 };
+  const outcomes = await applyRepoSettings(await readSetup(root), flags, writer);
+  // An audit's rehearsal covers files, not a repository setting: say so, so "changed" is not read as rehearsed.
+  const note = audit ? ["", "Note: this run is an audit, but the repository-setting flag asked for the write, so it was applied, not rehearsed."] : [];
+  return {
+    lines: [...note, "", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
+    unmeasured: outcomes.filter(o => o.status === "UNMEASURED").length,
+  };
+}
+
+function readRepoSettingsFor(human: HumanStepReadings, run: Run): Reading<RepoSettings> {
+  if (human.slug.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` };
+  if (human.slug.value === null) return { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" };
+  return readRepoSettings(human.slug.value, run);
 }
 
 /** Each step's state. A step whose reading throws is UNMEASURED with the error, never skipped and never done. */
