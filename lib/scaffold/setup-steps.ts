@@ -27,6 +27,8 @@ import { homedir } from "os";
 import { join } from "path";
 
 import { readPipelineAccount } from "../config-readers";
+import { tryLoadRungateConfig } from "../config-loader";
+import { setupLabelsFor } from "../board-init";
 import {
   BOARD_INIT_COMMAND,
   LIVE_PROBES,
@@ -72,6 +74,10 @@ export interface SetupContext {
   repoSettings: Reading<RepoSettings>;
   /** This machine's Claude Code trust of the folder (step 10, SC-2848). */
   trust: Reading<TrustReading>;
+  /** The config's `board` block as committed; `undefined` when there is none (step 5, SC-2845). */
+  boardBlock: Reading<Record<string, unknown> | undefined>;
+  /** The repository's label names (step 6, SC-2845). */
+  labels: Reading<string[]>;
 }
 
 export interface SetupStep {
@@ -383,10 +389,23 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       const b = c.human.boardId;
       if (b.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `board.id could not be read (${b.why})` };
       if (b.value === null) return { kind: "OWED", command: `${BOARD_INIT_COMMAND}   # board.id is not set` };
-      return pending("SC-2845", `board ${b.value}'s config keys and hold labels`);
+      if (c.boardBlock.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `the board block could not be read (${c.boardBlock.why})` };
+      const missing = missingBoardKeys(c.boardBlock.value);
+      if (missing.length > 0) return { kind: "OWED", command: `${SCAFFOLD_BOARD_COMMAND}   # board.${missing.join(", board.")} not set` };
+      return { kind: "MET", detail: `board ${b.value} has holdLabels, engineSpec, milestonePrefix, expediteLabel and queueLabel set` };
     },
   },
-  { n: 6, key: "labels", who: "agent", flag: "--board", title: "labels work-this-next, helm-hold, needs-criterion", read: () => pending("SC-2845", "the repository's labels") },
+  {
+    n: 6, key: "labels", who: "agent", flag: "--board", title: "labels work-this-next, helm-hold, needs-criterion",
+    read: c => {
+      if (c.boardBlock.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `which labels to expect could not be read (${c.boardBlock.why})` };
+      if (c.labels.kind === "UNMEASURED") return { kind: "UNMEASURED", why: c.labels.why };
+      const have = new Set(c.labels.value.map(n => n.toLowerCase()));
+      const absent = setupLabelsFor(c.boardBlock.value ?? {}).map(l => l.name).filter(n => !have.has(n.toLowerCase()));
+      if (absent.length > 0) return { kind: "OWED", command: `${SCAFFOLD_BOARD_COMMAND}   # ${absent.join(", ")} not on the repository` };
+      return { kind: "MET", detail: "the fixed, hold, expedite and queue labels are on the repository" };
+    },
+  },
   { n: 7, key: "ai-review", who: "person", flag: "--ai-review vertex|oauth|api-key|none", title: "AI review: on or off, and the provider", read: () => pending("SC-2846", "the AI-review provider") },
   { n: 8, key: "ai-review-credential", who: "person", flag: "printed command, then checked", title: "AI-review credential", read: () => pending("SC-2846", "the AI-review credential") },
   {
@@ -454,6 +473,48 @@ export function readSecretNames(slug: string, run: Run): Reading<string[]> {
   }
 }
 
+const LABEL_LIST_LIMIT = 200;
+
+/** `gh label list` as names. A full page may be a truncated one, so it is not a reading. */
+export function readLabelNames(slug: string, run: Run): Reading<string[]> {
+  const r = run("gh", ["label", "list", "-R", slug, "--json", "name", "--limit", String(LABEL_LIST_LIMIT)]);
+  if (r.error) return { kind: "UNMEASURED", why: `gh could not run (${r.error.message})` };
+  if (r.status !== 0) return { kind: "UNMEASURED", why: `gh label list ${r.status === null ? "was stopped" : `exited ${r.status}`}` };
+  try {
+    const names = (JSON.parse(r.stdout) as { name: string }[]).map(l => l.name);
+    if (names.length >= LABEL_LIST_LIMIT) return { kind: "UNMEASURED", why: `${names.length} labels listed, which may be a truncated page` };
+    return { kind: "READ", value: names };
+  } catch {
+    return { kind: "UNMEASURED", why: "gh label list printed no JSON list of names" };
+  }
+}
+
+/** The committed config's `board` block. A corrupt config or a block that is not an object is UNMEASURED, never absent. */
+export function readBoardBlock(root: string): Reading<Record<string, unknown> | undefined> {
+  let config: unknown;
+  try {
+    config = tryLoadRungateConfig(root);
+  } catch (e) {
+    return { kind: "UNMEASURED", why: `the rungate config could not be read (${(e as Error).message})` };
+  }
+  const board = config !== null && typeof config === "object" ? (config as Record<string, unknown>).board : undefined;
+  if (board === undefined || board === null) return { kind: "READ", value: undefined };
+  if (typeof board !== "object" || Array.isArray(board)) return { kind: "UNMEASURED", why: "board in the config is not a block" };
+  return { kind: "READ", value: board as Record<string, unknown> };
+}
+
+/** The board keys step 5 owes beyond `board.id`: those `--board` writes (SC-2845). */
+export function missingBoardKeys(board: Record<string, unknown> | undefined): string[] {
+  const b = board ?? {};
+  const set = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  const out: string[] = [];
+  if (!Array.isArray(b.holdLabels) || b.holdLabels.length === 0) out.push("holdLabels");
+  for (const k of ["engineSpec", "milestonePrefix", "expediteLabel", "queueLabel"]) if (!set(b[k])) out.push(k);
+  return out;
+}
+
+const SCAFFOLD_BOARD_COMMAND = "bunx rungate scaffold . --board new";
+
 /** Take every reading the table needs for `root`. Reads only; writes nothing. */
 export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_PROBES): Promise<SetupContext> {
   const human = await readHumanSteps(root, probes.human);
@@ -480,6 +541,12 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
     publishing,
     repoSettings: readRepoSettingsFor(human, probes.run),
     trust: probes.trust(root),
+    boardBlock: readBoardBlock(root),
+    labels: human.slug.kind === "UNMEASURED"
+      ? { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` }
+      : human.slug.value === null
+        ? { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" }
+        : readLabelNames(human.slug.value, probes.run),
   };
 }
 

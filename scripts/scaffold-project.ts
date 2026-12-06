@@ -16,6 +16,8 @@ import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/hum
 import { acknowledgeCommand, applyRepoSettingFlags, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
 import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
+import { parseBoardFlags } from "../lib/board-init";
+import { main as boardInitMain } from "./board-init";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
 import type { ProjectType } from "../lib/generators/types";
 import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile } from "../lib/scaffold/profiles";
@@ -25,7 +27,10 @@ import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile }
 const args = process.argv.slice(2);
 // ADR-047, SC-2842. `--acknowledge <step>` takes a value, which is not the project path.
 const { setup, acknowledge, valueAt } = parseSetupFlags(args);
-const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt);
+// ADR-047, SC-2845: `--board new|<id>` and `--hold-labels a,b` take values too.
+const boardFlags = parseBoardFlags(args, { audit: !args.includes('--fix') });
+const boardValueAts = boardFlags.kind === "on" ? boardFlags.valueAts : [];
+const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && !boardValueAts.includes(i));
 const typeFlag = args.find(arg => arg.startsWith('--type='))?.split('=')[1] ||
                  (args.indexOf('--type') !== -1 ? args[args.indexOf('--type') + 1] : null);
 const fix = args.includes('--fix');
@@ -43,7 +48,11 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--merge-settings] [--require-closing-ref] [--acknowledge renovate]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--merge-settings] [--require-closing-ref] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]");
+  process.exit(1);
+}
+if (boardFlags.kind === "refused") {
+  console.error(`ERROR: ${boardFlags.why}`);
   process.exit(1);
 }
 
@@ -178,6 +187,16 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 // ADR-047, #3900: the flags write to GitHub with or without --fix (an audit says so); UNMEASURED exits 1. The table below only reads.
 const repoSettingFlags = await applyRepoSettingFlags(projectPath, args, undefined, !fix);
 for (const line of repoSettingFlags.lines) console.log(line);
+// ADR-047, SC-2845: the board, its config keys and the labels, through board-init (the one writer of board.id).
+let boardExit = 0;
+if (boardFlags.kind === "on") {
+  console.log("\nBoard:");
+  boardExit = await boardInitMain([
+    "--project-root", projectPath, "--write", "--keys-and-labels",
+    ...(boardFlags.board !== "new" ? ["--board", boardFlags.board] : []),
+    ...(boardFlags.holdLabels ? [`--hold-labels=${boardFlags.holdLabels.join(",")}`] : []),
+  ]);
+}
 // #2051, SC-2749: what the scaffold cannot do. Read, never written, and
 // printed after the report so it is the last thing a reader sees. Each line is
 // one command, or UNMEASURED with why — never "done". It ends with the project
@@ -196,4 +215,4 @@ if (isStepIncluded("createCiWorkflows", profile)) console.log(`  ${renovateAppSt
 for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
 }
 
-if (refusals > 0 || repoSettingFlags.unmeasured > 0) process.exit(1);
+if (refusals > 0 || repoSettingFlags.unmeasured > 0 || boardExit !== 0) process.exit(1);

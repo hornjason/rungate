@@ -72,6 +72,8 @@ const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   publishing: read({ publishers: [], secrets: read([]), workflowText: "", slug: "o/n" }),
   repoSettings: read({ autoMerge: true, deleteBranchOnMerge: true, updateBranch: true }),
   trust: read({ file: "/home/p/.claude.json", acceptedAt: "/nowhere", configDir: null }),
+  boardBlock: read({ holdLabels: ["helm-hold"], engineSpec: "specs/X.md", milestonePrefix: "Phase", expediteLabel: "work-this-next", queueLabel: "engine" }),
+  labels: read(["work-this-next", "helm-hold", "needs-criterion", "engine"]),
   ...over,
 });
 const step = (key: string): SetupStep => SETUP_STEPS.find(s => s.key === key)!;
@@ -142,7 +144,8 @@ describe("SC-2842: the closing line counts only what was read", () => {
   test("with today's table the line does not say nothing owed: the steps with no reading yet are UNMEASURED, not MET", () => {
     const rows = evaluateSteps(ctx({ acknowledgements: read({ renovate: { by: "p", at: "2026-12-06T00:00:00.000Z" } }) }));
     const pendingKeys = rows.filter(r => r.state.kind === "UNMEASURED").map(r => r.step.key);
-    expect(pendingKeys).toEqual(expect.arrayContaining(["bot", "labels", "ai-review", "ai-review-credential"]));
+    expect(pendingKeys).toEqual(expect.arrayContaining(["bot", "ai-review", "ai-review-credential"]));
+    expect(pendingKeys).not.toContain("labels");
     expect(pendingKeys).not.toContain("trust");
     expect(setupReport(rows).at(-1)).not.toContain(NOTHING_OWED);
   });
