@@ -429,6 +429,19 @@ export function ownedFileFor(label: string): OwnedFile | null {
 }
 
 /**
+ * The literal paths scaffold rewrites whole (#3892): `strategy: "regenerate"`
+ * rows whose path is not a glob. The worktree census reads this so a file a
+ * re-scaffold writes again holds no worktree, without a second hand-kept list.
+ * A glob row is left out on purpose: it names a family of files, and a
+ * consumer's own file can match it.
+ */
+export function regeneratedLiteralPaths(owned: readonly OwnedFile[] = OWNED_FILES): Set<string> {
+  return new Set(
+    owned.filter(o => o.strategy === "regenerate" && !/[*?[{]/.test(o.path)).map(o => o.path),
+  );
+}
+
+/**
  * The markdown table for `.claude/rules/harness-managed.md`, generated.
  *
  * #208 in one function. The old table was hand-written prose, so nothing
