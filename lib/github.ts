@@ -178,7 +178,7 @@ export interface ListPRsOptions {
  * (D-4: single auth point, created once per process).
  */
 export function createGitHubClient(): GitHubClient {
-  const token = resolveGitHubToken() ?? ghAuthToken();
+  const token = resolveGitHubToken();
   if (!token) {
     throw new Error(
       "no GitHub credential found — GITHUB_TOKEN environment variable is not set, GH_TOKEN is not set, " +
@@ -403,6 +403,11 @@ export function resolveGitHubToken(
     // 401s with nothing pointing at the whitespace as the cause.
     if (v && v.trim()) return v.trim();
   }
+  // #3817: with neither variable set, the process's own environment may still
+  // hold a gh login. Only the real environment is asked: an injected `env` is a
+  // fixture (or a second implementation compared against this one) and must
+  // answer from what it holds, never from whoever ran the test.
+  if (env === process.env) return ghAuthToken();
   return undefined;
 }
 

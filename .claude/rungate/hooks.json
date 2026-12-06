@@ -195,6 +195,17 @@
     "description": "Gives back the filing allowance a failed `gh issue create` reserved, by tool_use_id, so a command that filed nothing does not hold a daily slot for 24 h (#3809)"
   },
   {
+    "name": "FilingIntentSettle",
+    "hookFor": "PostToolUse",
+    "command": "bun ${RUNGATE_HOOKS_DIR}/FilingIntentSettle.hook.ts",
+    "enabled": true,
+    "deployToConsumers": false,
+    "notDeployedReason": "OPT-IN, paired with VerifyPhaseLock, whose PreToolUse reservation it settles when the call runs. Ships in the tarball; register it wherever VerifyPhaseLock is registered.",
+    "scope": "user",
+    "matcher": "Bash",
+    "description": "Records that a Bash call ran, by tool_use_id, so a gh issue create a sibling hook denied (it never ran) stops holding a filing slot after ORPHAN_AFTER_MS instead of 24 h (#3821)"
+  },
+  {
     "name": "WorkflowStateGuard",
     "hookFor": "PreToolUse",
     "command": "bun ${RUNGATE_HOOKS_DIR}/WorkflowStateGuard.hook.ts",

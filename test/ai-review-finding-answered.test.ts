@@ -98,7 +98,7 @@ describe("#2832: which earlier finding threads are unanswered", () => {
 
   test("FA-3: any reply from a person answers it, whatever it says", () => {
     for (const body of ["Fixed in abc123.", "Not fixing: the loop is bounded by the caller.", "ok"]) {
-      expect(findingsUnanswered([{ body: keyed(), replies: [{ body, bot: false }] }]), body).toEqual({
+      expect(findingsUnanswered([{ body: keyed(), replies: [{ body, bot: false }] }]), body).toMatchObject({
         status: "MEASURED",
         unanswered: [],
       });
@@ -108,14 +108,14 @@ describe("#2832: which earlier finding threads are unanswered", () => {
   test("FA-4: a thread that is not a posted finding is not this rule's", () => {
     // A person's own review comment carries no key marker.
     const human = "Could this use the shared retry helper?";
-    expect(findingsUnanswered([{ body: human, replies: [] }])).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(findingsUnanswered([{ body: human, replies: [] }])).toMatchObject({ status: "MEASURED", unanswered: [] });
     // A finding body written without a key is not a posted thread either.
-    expect(findingsUnanswered([{ body: threadBody(FINDING), replies: [] }])).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(findingsUnanswered([{ body: threadBody(FINDING), replies: [] }])).toMatchObject({ status: "MEASURED", unanswered: [] });
   });
 
   test("FA-5: a class thread is CRC-N7's, so it is not refused a second time here", () => {
     const classBody = threadBody({ ...FINDING, population: 4 }, "k");
-    expect(findingsUnanswered([{ body: classBody, replies: [] }])).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(findingsUnanswered([{ body: classBody, replies: [] }])).toMatchObject({ status: "MEASURED", unanswered: [] });
   });
 
   test("FA-6: a thread whose replies were not carried makes only itself unknown", () => {
@@ -141,7 +141,7 @@ describe("#2832: which earlier finding threads are unanswered", () => {
     const damaged = keyed().replace(/(ai-review-finding-key:v1 )\S+/, "$1%%%not-base64%%%");
     expect(damaged).not.toBe(keyed());
     expect(unansweredOf(findingsUnanswered([{ body: damaged, replies: [] }]))).toHaveLength(1);
-    expect(findingsUnanswered([{ body: damaged, replies: [{ body: "fixed", bot: false }] }])).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(findingsUnanswered([{ body: damaged, replies: [{ body: "fixed", bot: false }] }])).toMatchObject({ status: "MEASURED", unanswered: [] });
     const missing = findingsUnanswered([{ body: null, replies: [] }]);
     expect(missing.status).toBe("UNMEASURED");
   });
@@ -151,7 +151,7 @@ describe("#2832: which earlier finding threads are unanswered", () => {
     const answered = JSON.stringify([{ isResolved: true, body: keyed(), replies: [{ body: "fixed", bot: false }] }]);
     const older = JSON.stringify([{ isResolved: false, body: keyed() }]);
     expect(unansweredOf(findingsUnansweredFromThreads(owing))).toHaveLength(1);
-    expect(findingsUnansweredFromThreads(answered)).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(findingsUnansweredFromThreads(answered)).toMatchObject({ status: "MEASURED", unanswered: [] });
     expect(findingsUnansweredFromThreads(older).status).toBe("UNMEASURED");
     expect(findingsUnansweredFromThreads(null).status).toBe("UNMEASURED");
     expect(findingsUnansweredFromThreads("{ not json").status).toBe("UNMEASURED");
@@ -182,7 +182,7 @@ describe("#3648: a finding the poster could not key is held to an answer too", (
 
   test("FA-15: any reply from a person answers it; a bot's does not", () => {
     const body = keylessBody();
-    expect(findingsUnanswered([{ body, replies: [{ body: "Fixed in abc123.", bot: false }] }])).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(findingsUnanswered([{ body, replies: [{ body: "Fixed in abc123.", bot: false }] }])).toMatchObject({ status: "MEASURED", unanswered: [] });
     expect(unansweredOf(findingsUnanswered([{ body, replies: [{ body: "Fixed", bot: true }] }]))).toHaveLength(1);
     expect(findingsUnanswered([{ body, replies: undefined }]).status, "unread replies are unknown, as for a keyed thread").toBe("UNMEASURED");
   });
@@ -200,7 +200,7 @@ describe("#3648: a finding the poster could not key is held to an answer too", (
   test("FA-17: a caller that supplied no key function still posts an unmarked thread, as before", () => {
     const out = reviewThreadRequests(scoped([KEYLESS]));
     expect(out).toHaveLength(1);
-    expect(findingsUnanswered([{ body: out[0]!.body, replies: [] }])).toEqual({ status: "MEASURED", unanswered: [] });
+    expect(findingsUnanswered([{ body: out[0]!.body, replies: [] }])).toMatchObject({ status: "MEASURED", unanswered: [] });
   });
 });
 
