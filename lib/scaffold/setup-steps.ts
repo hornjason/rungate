@@ -11,9 +11,11 @@
  *
  * - MET: the step was READ, and it is done.
  * - ACKNOWLEDGED: a person said so and nothing here can read it (the Renovate
- *   App, the stored project token). Never counted as done, printed beside the
- *   closing line as "acknowledged, not read" (decision 4, agent-principles:
- *   never self-attest evidence).
+ *   App, the stored project token). Never counted as done, and never blocks
+ *   the closing line either: SC-2842 says `SETUP: nothing owed` is earned by
+ *   every step that CAN be read, and an attested step is printed beside it as
+ *   "acknowledged, not read" (agent-principles: never self-attest evidence, so
+ *   the attestation is shown as one, never merged into MET).
  * - UNMEASURED: no reading was taken, with why. Never counted as done, and it
  *   keeps `SETUP: nothing owed` from printing. A step whose reading has not
  *   been built yet is this, not MET: the closing line must not say "nothing
