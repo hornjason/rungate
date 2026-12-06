@@ -21,6 +21,8 @@ import {
   REQUIRE_CLOSING_REF_VARIABLE,
   githubSlugOf,
   humanSteps,
+  planProtection,
+  protectionLines,
   processChecksIn,
   wantedChecks,
   readHumanSteps,
@@ -46,7 +48,7 @@ const allSet: HumanStepReadings = {
   boardId: read(BOARD),
   secretPresent: read(true),
   requireClosingRef: read("true"),
-  protection: read({ branch: "main", contexts: ["test", "closing-references"], statusChecks: "required-checks" }),
+  protection: read({ branch: "main", contexts: ["test", "closing-references"], statusChecks: "required-checks", conversationResolution: true }),
   processChecks: ["closing-references"],
   unreadableWorkflows: [],
 };
@@ -57,61 +59,76 @@ describe("SC-2749: every human step still owed is one command", () => {
       ...allSet,
       secretPresent: read(false),
       requireClosingRef: read(null),
-      protection: read({ branch: "main", contexts: ["test"], statusChecks: "required-checks" }),
+      protection: read({ branch: "main", contexts: ["test"], statusChecks: "required-checks", conversationResolution: true }),
     });
     expect(lines).toHaveLength(4);
     expect(lines[0]).toStartWith(`OWED: gh secret set ${PROJECT_TOKEN_SECRET} -R o/n`);
     expect(lines[3]).toStartWith(`${tokenRow} — no ${PROJECT_TOKEN_SECRET} is set`);
     expect(lines[1]).toStartWith(`OWED: gh variable set ${REQUIRE_CLOSING_REF_VARIABLE} -R o/n --body true`);
-    expect(lines[2]).toStartWith(
-      "OWED: gh api -X POST repos/o/n/branches/main/protection/required_status_checks/contexts -f 'contexts[]=closing-references'",
-    );
+    expect(lines[2]).toStartWith("OWED: bunx rungate scaffold . --protect");
+    expect(lines[2]).toContain("require closing-references on main");
   });
 
   // Review of #2154, round 2: the add-a-context call only works on a branch
   // that already requires checks. A fresh repository's branch is unprotected,
   // and the old line 404'd there — for exactly the audience it was written for.
-  test("an unprotected branch gets one PUT that protects it and requires only the missing checks", () => {
+  // #3936: all three branch states print ONE command, `--protect`, with the plan's own
+  // summary — never a raw gh call whose body could differ from what `--protect` writes
+  // (the old unprotected PUT left conversation resolution off).
+  test("an unprotected branch is sent to --protect, never a raw PUT whose body could differ from what --protect writes", () => {
     const lines = humanSteps({ ...allSet, protection: read({ branch: "main", contexts: [], statusChecks: "unprotected" }) });
     expect(lines).toHaveLength(2);
     expect(lines[1]).toStartWith(tokenRow);
-    expect(lines[0]).toStartWith("OWED: gh api -X PUT repos/o/n/branches/main/protection --input - <<<'");
-    const body = JSON.parse(lines[0].match(/<<<'([^']*)'/)![1]);
-    expect(body).toEqual({
-      required_status_checks: { strict: false, contexts: ["closing-references"] },
-      enforce_admins: null,
-      required_pull_request_reviews: null,
-      restrictions: null,
-    });
-    expect(lines[0]).not.toContain("-X POST");
+    expect(lines[0]).toStartWith("OWED: bunx rungate scaffold . --protect");
+    expect(lines[0]).toContain("protect main: require conversation resolution and requires closing-references");
+    expect(lines[0]).not.toMatch(/-X (PUT|POST)/);
   });
 
   test("a protected branch requiring no checks is sent to --protect (a read-then-rewrite), never a raw call that would replace its rule", () => {
-    const lines = humanSteps({ ...allSet, protection: read({ branch: "main", contexts: [], statusChecks: "no-required-checks" }) });
+    const lines = humanSteps({ ...allSet, protection: read({ branch: "main", contexts: [], statusChecks: "no-required-checks", conversationResolution: true }) });
     expect(lines).toHaveLength(2);
     expect(lines[1]).toStartWith(tokenRow);
     expect(lines[0]).toStartWith("OWED: bunx rungate scaffold . --protect");
-    expect(lines[0]).toContain("requiring closing-references");
+    expect(lines[0]).toContain("requires closing-references");
     expect(lines[0], "PUT replaces the existing protection; POST 404s without required checks").not.toMatch(/-X (PUT|POST)/);
+  });
+
+  test("#3936: the line IS the plan's text, and a write that is part undecided carries UNMEASURED beside the OWED", () => {
+    const h: HumanStepReadings = { ...allSet, protection: read({ branch: "main", contexts: [], statusChecks: "no-required-checks" as const, conversationResolution: null }) };
+    const plan = planProtection(h);
+    if (plan.kind !== "WRITE") throw new Error("expected a WRITE plan");
+    expect(protectionLines(plan)).toEqual([
+      `OWED: bunx rungate scaffold . --protect   # ${plan.summary}`,
+      `UNMEASURED: branch protection — ${plan.unknown}`,
+    ]);
+    const lines = humanSteps(h);
+    expect(lines.slice(0, 2)).toEqual(protectionLines(plan));
+  });
+
+  test("#3936: a rule with every check but conversation resolution off is owed, where the old POST line said nothing", () => {
+    const lines = humanSteps({ ...allSet, protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks", conversationResolution: false }) });
+    expect(lines[0]).toStartWith("OWED: bunx rungate scaffold . --protect");
+    expect(lines[0]).toContain("require conversation resolution");
   });
 
   // Review of #2362: with test and ai-review owed too, several missing at once
   // is the normal case, and each of the three branch states must name them all.
   describe("#2362 review: every missing check is owed, not only the first", () => {
     const three = ["closing-references", "test", "ai-review"];
-    test("required-checks: one POST per missing check", () => {
-      const lines = humanSteps({ ...allSet, processChecks: three, protection: read({ branch: "main", contexts: ["other"], statusChecks: "required-checks" }) });
-      for (const c of three) expect(lines.filter(l => l.includes(`-f 'contexts[]=${c}'`))).toHaveLength(1);
+    test("required-checks: the --protect line names all three", () => {
+      const lines = humanSteps({ ...allSet, processChecks: three, protection: read({ branch: "main", contexts: ["other"], statusChecks: "required-checks", conversationResolution: true }) });
+      expect(lines[0]).toStartWith("OWED: bunx rungate scaffold . --protect");
+      expect(lines[0]).toContain(`require ${three.join(", ")} on main`);
     });
-    test("unprotected: the PUT body requires all three", () => {
+    test("unprotected: the --protect line names all three", () => {
       const lines = humanSteps({ ...allSet, processChecks: three, protection: read({ branch: "main", contexts: [], statusChecks: "unprotected" }) });
-      const body = JSON.parse(lines[0].match(/<<<'([^']*)'/)![1]);
-      expect(body.required_status_checks.contexts).toEqual(three);
+      expect(lines[0]).toStartWith("OWED: bunx rungate scaffold . --protect");
+      expect(lines[0]).toContain(`requires ${three.join(", ")}`);
     });
     test("no-required-checks: the --protect line names all three", () => {
-      const lines = humanSteps({ ...allSet, processChecks: three, protection: read({ branch: "main", contexts: [], statusChecks: "no-required-checks" }) });
+      const lines = humanSteps({ ...allSet, processChecks: three, protection: read({ branch: "main", contexts: [], statusChecks: "no-required-checks", conversationResolution: true }) });
       expect(lines[0]).toStartWith("OWED: bunx rungate scaffold . --protect");
-      expect(lines[0]).toContain(`requiring ${three.join(", ")}`);
+      expect(lines[0]).toContain(`requires ${three.join(", ")}`);
     });
   });
 
@@ -139,7 +156,7 @@ describe("SC-2749: every human step still owed is one command", () => {
     });
     expect(lines).toEqual([
       `UNMEASURED: ${PROJECT_TOKEN_SECRET} — HTTP 403: Resource not accessible`,
-      "UNMEASURED: required checks (closing-references) — GET …/protection returned 403",
+      "UNMEASURED: branch protection — GET …/protection returned 403",
       `${tokenRow} — the secret could not be read (HTTP 403: Resource not accessible), so it is not known that there is a token to ask about`,
     ]);
     expect(lines.join("\n")).not.toMatch(/none owed|done/i);
@@ -382,9 +399,9 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
       const owed = humanSteps({
         ...allSet,
         processChecks: ["CodeQL"],
-        protection: read({ branch: "main", contexts: ["test"], statusChecks: "required-checks" }),
+        protection: read({ branch: "main", contexts: ["test"], statusChecks: "required-checks", conversationResolution: true }),
       });
-      expect(owed.join("\n")).toContain("-f 'contexts[]=CodeQL'");
+      expect(owed.join("\n")).toContain("--protect   # require CodeQL on main");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -421,9 +438,9 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
       const owed = humanSteps({
         ...allSet,
         processChecks: checks,
-        protection: read({ branch: "main", contexts: ["test"], statusChecks: "required-checks" }),
+        protection: read({ branch: "main", contexts: ["test"], statusChecks: "required-checks", conversationResolution: true }),
       });
-      expect(owed.join("\n")).toContain("-f 'contexts[]=ai-review-answered'");
+      expect(owed.join("\n")).toContain("require ai-review, ai-review-answered on main");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

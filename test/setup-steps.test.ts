@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 
-import type { HumanStepProbes, HumanStepReadings, Run } from "../lib/scaffold/human-steps";
+import { humanSteps, planProtection, type HumanStepProbes, type HumanStepReadings, type Run } from "../lib/scaffold/human-steps";
 import {
   NOTHING_OWED,
   SETUP_STEPS,
@@ -214,6 +214,32 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
     // not read is not met
     expect(stateOf("protect", ctx({ human: prot({ conversationResolution: null }) })).kind).toBe("UNMEASURED");
     expect(stateOf("protect", ctx({ human: { ...allSet, protection: unmeasured("HTTP 403") } }))).toMatchObject({ kind: "UNMEASURED", why: "HTTP 403" });
+  });
+
+  // SC-2844 (#3936): the setup row and the human-steps list print what `--protect`'s
+  // plan says, and the writer's report reads the same plan (test/setup-repo-settings.test.ts),
+  // so a branch state cannot be described one way and written another.
+  test("#3936: the setup row and the human-steps list both carry the plan's text, for every branch state, with UNMEASURED beside OWED", () => {
+    const prot = (v: Record<string, unknown>) => ({ ...allSet, protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks" as const, conversationResolution: true, ...v }) });
+    const states: [string, HumanStepReadings][] = [
+      ["unprotected", prot({ statusChecks: "unprotected", contexts: [], conversationResolution: false })],
+      ["protected, no checks", prot({ statusChecks: "no-required-checks", contexts: [] })],
+      ["a check missing", prot({ contexts: ["test"] })],
+      ["resolution off", prot({ conversationResolution: false })],
+      ["resolution unread beside a missing check", prot({ contexts: ["test"], conversationResolution: null })],
+    ];
+    for (const [name, h] of states) {
+      const plan = planProtection(h);
+      if (plan.kind !== "WRITE") throw new Error(`${name}: expected a WRITE plan`);
+      const row = stateOf("protect", ctx({ human: h }));
+      expect(row.kind, name).toBe("OWED");
+      expect((row as { command: string }).command, name).toStartWith(`bunx rungate scaffold . --protect   # ${plan.summary}`);
+      expect(humanSteps(h)[0], name).toBe(`OWED: bunx rungate scaffold . --protect   # ${plan.summary}`);
+      if (plan.unknown !== undefined) {
+        expect((row as { command: string }).command, name).toContain(`UNMEASURED: branch protection — ${plan.unknown}`);
+        expect(humanSteps(h)[1], name).toBe(`UNMEASURED: branch protection — ${plan.unknown}`);
+      }
+    }
   });
 
   test("no board.id is OWED with the board-init command", () => {
