@@ -156,6 +156,13 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
     expect(stateOf("require-closing-ref", ctx()).kind).toBe("MET");
   });
 
+  test("SC-2844: step 1 never reads MET while a process workflow could not be read", () => {
+    expect(stateOf("protect", ctx()).kind).toBe("MET");
+    const unread = stateOf("protect", ctx({ human: { ...allSet, unreadableWorkflows: ["closing-references.yml could not be read (EISDIR)"] } }));
+    expect(unread).toMatchObject({ kind: "UNMEASURED" });
+    expect((unread as { why: string }).why).toContain("closing-references.yml");
+  });
+
   test("with no repository the GitHub-side steps are UNMEASURED with why, never MET", () => {
     const human = { ...allSet, slug: read(null) };
     for (const key of ["protect", "require-closing-ref", "board-token"]) {
