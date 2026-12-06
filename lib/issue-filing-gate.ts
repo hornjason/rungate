@@ -1852,7 +1852,9 @@ export function reserveAllowance(
   // with scope `ask`, whichever process ran first.
   if (typeof row.jasonAskBy === "string") {
     const id = jasonAskIdentity(row.jasonAskBy);
-    const mine = after.findIndex(r => r.key === intent.key);
+    // The LAST row with this key, as the repository count below takes it: a duplicate key
+    // placed earlier must not hide a filing between it and this intent.
+    const mine = after.map(r => r.key).lastIndexOf(intent.key);
     // An intent the re-read does not show is placed last, as the repository
     // count below places it: everything on the ledger is then ahead of it.
     const spentBefore =
@@ -2662,17 +2664,30 @@ export function askFilings(
   rows.forEach((r, i) => {
     if (i < before && typeof r.jasonAskBy === "string") inWindow.add(baseOf(r, i));
   });
+  // An unkeyed session's outcome row (null key) cannot be linked to its intent by key, so the
+  // release of that intent never reaches it. Link them by the ask: such an outcome row is given
+  // back when an unkeyed intent citing the same ask was released and none of them still stands
+  // or was settled. Fail-closed otherwise.
+  const unkeyedState = new Map<string, { released: boolean; live: boolean }>();
+  for (const r of rows) {
+    if (r.intent !== true || typeof r.key !== "string" || typeof r.jasonAskBy !== "string" || !r.key.startsWith("unkeyed.")) continue;
+    const s = unkeyedState.get(r.jasonAskBy) ?? { released: false, live: false };
+    if (keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`)) s.released = true;
+    else s.live = true;
+    unkeyedState.set(r.jasonAskBy, s);
+  }
   const filings = new Map<string, { by: string; counted: boolean }>();
   rows.forEach((r, i) => {
     if (typeof r.jasonAskBy !== "string") return;
     const base = baseOf(r, i);
     if (!inWindow.has(base)) return;
+    const unkeyedGivenBack = typeof r.key !== "string" && unkeyedState.get(r.jasonAskBy)?.released === true && !unkeyedState.get(r.jasonAskBy)?.live;
     const counted =
       r.intent === true
         ? typeof r.key !== "string" || (!keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`) && !keys.has(`${r.key}${SETTLE_KEY_SUFFIX}`))
         : // The hook appends the outcome row at PreToolUse and releases the INTENT later, when the
           // command provably sent nothing: an outcome row whose intent was released is not consumption.
-          r.emitted === true && (typeof r.key !== "string" || !keys.has(`${r.key}${INTENT_KEY_SUFFIX}${RELEASE_KEY_SUFFIX}`));
+          r.emitted === true && (typeof r.key !== "string" ? !unkeyedGivenBack : !keys.has(`${r.key}${INTENT_KEY_SUFFIX}${RELEASE_KEY_SUFFIX}`));
     const prev = filings.get(base);
     filings.set(base, { by: r.jasonAskBy, counted: counted || (prev?.counted ?? false) });
   });

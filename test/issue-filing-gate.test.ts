@@ -9378,6 +9378,18 @@ describe("FG-325..FG-339: a verified recorded ask waives the cap for one filing"
     expect(afterSettle.rows[0].refusal, "a settled filing stays consumed").toBe("JASON_ASK_UNVERIFIED");
     const standing = await run(filing(), commentBy("hornjason"), () => [...spent(), gave]);
     expect(standing.rows[0].refusal, "a standing reservation is").toBe("JASON_ASK_UNVERIFIED");
+    // An UNKEYED session: the outcome row has a null key and cannot be linked to its intent by
+    // key, so the release has to reach it through the ask.
+    const uOutcome = { ...outcome, key: null };
+    const uIntent = { ...outcome, key: "unkeyed.77.abcd#intent", emitted: false, intent: true };
+    const uReleased = { ...uIntent, key: "unkeyed.77.abcd#intent#released", intent: false, releases: uIntent.key };
+    const unkeyedReleased = await run(filing(), commentBy("hornjason"), () => [...spent(), uIntent, uOutcome, uReleased]);
+    expect(unkeyedReleased.rows[0].refusal, "an unkeyed outcome row whose intent was released is not consumption").toBeNull();
+    const uSettled = { ...uIntent, key: "unkeyed.77.abcd#intent#settled", intent: false, settles: uIntent.key };
+    const unkeyedSettled = await run(filing(), commentBy("hornjason"), () => [...spent(), uIntent, uOutcome, uSettled]);
+    expect(unkeyedSettled.rows[0].refusal, "an unkeyed settled filing stays consumed").toBe("JASON_ASK_UNVERIFIED");
+    const unkeyedStanding = await run(filing(), commentBy("hornjason"), () => [...spent(), uIntent, uOutcome]);
+    expect(unkeyedStanding.rows[0].refusal, "an unkeyed standing filing stays consumed").toBe("JASON_ASK_UNVERIFIED");
   });
 
   test("FG-338: two filings citing one ask cannot both win, whichever process re-reads first (#3909)", () => {
