@@ -127,6 +127,8 @@ function withTotal(payload: string): string {
         commitsTotal: commits.length,
         // SC-2827: who opened it, a person unless a case says otherwise.
         author: HUMAN,
+        // #3888: an ordinary title; the one case about an ABSENT title uses RAW.
+        title: "fix: a thing",
         // #2921: the changed-file total, honest by the same rule.
         ...(Array.isArray(p.files) ? { filesTotal: p.files.length } : {}),
         ...p,
@@ -539,19 +541,24 @@ describe("SC-2737: every pull request closes an issue that names a criterion", (
     );
   });
 
-  test("#3888: a payload with no title is reported UNMEASURED, and a present one is not", () => {
+  test("#3888: a payload with no title is refused UNMEASURED, and a present one passes", () => {
+    const nodes = [{ ...closes(1962), title: "An issue", body: SERVES }];
     const base = {
       number: 1971,
       body: "Fixes #1962\n",
-      closingIssuesReferences: [{ ...closes(1962), title: "An issue", body: SERVES }],
+      closingIssuesReferences: nodes,
+      closingIssuesTotal: 1,
+      commits: [],
+      commitsTotal: 0,
+      author: HUMAN,
       files: CODE,
+      filesTotal: CODE.length,
     };
-    const without = run(SCRIPT, JSON.stringify(base), THIS_REPO, ON);
-    expect(without.code, without.err).toBe(0);
-    expect(without.out).toContain("Release check UNMEASURED");
-    const withTitle = run(SCRIPT, JSON.stringify({ ...base, title: "fix: a thing" }), THIS_REPO, ON);
+    const without = run(SCRIPT, { [RAW]: JSON.stringify(base) }, THIS_REPO, ON);
+    expect(without.code, without.err).not.toBe(0);
+    expect(without.err).toContain("carries no title string");
+    const withTitle = run(SCRIPT, { [RAW]: JSON.stringify({ ...base, title: "fix: a thing" }) }, THIS_REPO, ON);
     expect(withTitle.code, withTitle.err).toBe(0);
-    expect(withTitle.out).not.toContain("Release check UNMEASURED");
   });
 
   test("the message may only name values the function was given", () => {
@@ -1172,7 +1179,7 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
   // can be refused, so a list cut short at 100 matters only when one of those
   // sits outside it. A large pull request with none is not held up.
   const base = (files: Array<{ path: string; changeType?: string }>) =>
-    ({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0, author: HUMAN });
+    ({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0, author: HUMAN, title: "fix: a thing" });
   const CODE_ONLY = [{ path: "lib/x.ts", changeType: "MODIFIED" }];
 
   test("a list cut short, or with no total, is not refused when no ADR in the checkout is proposed or accepted with a plan", () => {
