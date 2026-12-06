@@ -70,6 +70,8 @@ const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   acknowledgements: read({}),
   logins: goodLogins,
   publishing: read({ publishers: [], secrets: read([]), workflowText: "", slug: "o/n" }),
+  repoSettings: read({ autoMerge: true, deleteBranchOnMerge: true, updateBranch: true }),
+  trust: read({ file: "/home/p/.claude.json", acceptedAt: "/nowhere", configDir: null }),
   ...over,
 });
 const step = (key: string): SetupStep => SETUP_STEPS.find(s => s.key === key)!;
@@ -91,9 +93,9 @@ describe("SC-2842: the table is the one source of the steps", () => {
     expect(SETUP_STEPS.some(s => (s.n ?? 0) > 12)).toBe(false);
   });
 
-  test("the report has exactly one line per step and then one closing line, and the closing line is last", () => {
+  test("the report has exactly one line per step, the fleet boundary line, then one closing line, and the closing line is last", () => {
     const lines = setupReport(evaluateSteps(ctx()));
-    expect(lines.length).toBe(SETUP_STEPS.length + 1);
+    expect(lines.length).toBe(SETUP_STEPS.length + 2);
     expect(lines.slice(0, -1).filter(l => l.startsWith("SETUP:"))).toEqual([]);
     expect(lines[lines.length - 1]!.startsWith("SETUP:")).toBe(true);
   });
@@ -140,8 +142,45 @@ describe("SC-2842: the closing line counts only what was read", () => {
   test("with today's table the line does not say nothing owed: the steps with no reading yet are UNMEASURED, not MET", () => {
     const rows = evaluateSteps(ctx({ acknowledgements: read({ renovate: { by: "p", at: "2026-12-06T00:00:00.000Z" } }) }));
     const pendingKeys = rows.filter(r => r.state.kind === "UNMEASURED").map(r => r.step.key);
-    expect(pendingKeys).toEqual(expect.arrayContaining(["merge-settings", "bot", "labels", "ai-review", "ai-review-credential", "trust"]));
+    expect(pendingKeys).toEqual(expect.arrayContaining(["bot", "labels", "ai-review", "ai-review-credential"]));
+    expect(pendingKeys).not.toContain("trust");
     expect(setupReport(rows).at(-1)).not.toContain(NOTHING_OWED);
+  });
+});
+
+describe("SC-2849: the fleet half is named as the fleet manager's and read by nothing here", () => {
+  const FLEET_TERMS = ["lanes", "machines", "parity", "workers", "Ready depth", "reference checkouts"];
+  const fleetLine = (lines: string[]) => lines.filter(l => l.startsWith("FLEET:"));
+
+  test("the report prints exactly one line naming the fleet half and its owner, ahead of the closing line", () => {
+    for (const rows of [[fakeStep("a", MET)], [fakeStep("a", { kind: "OWED", command: "do x" })], []]) {
+      const lines = setupReport(rows);
+      expect(fleetLine(lines).length).toBe(1);
+      expect(lines.indexOf(fleetLine(lines)[0]!)).toBe(lines.length - 2);
+      expect(fleetLine(lines)[0]).toContain("fleet manager");
+      for (const term of FLEET_TERMS) expect(fleetLine(lines)[0]).toContain(term);
+    }
+  });
+
+  test("the line claims nothing: no MET, OWED or UNMEASURED, and it never moves the closing line", () => {
+    const line = fleetLine(setupReport([fakeStep("a", MET)]))[0]!;
+    expect(line).not.toMatch(/\b(MET|OWED|UNMEASURED|done|owed)\b/);
+    expect(setupReport([fakeStep("a", MET)]).at(-1)).toBe(NOTHING_OWED);
+    expect(setupReport([fakeStep("a", { kind: "OWED", command: "do x" })]).at(-1)).toContain("SETUP: not done");
+  });
+
+  test("no step in the table names the fleet half in its title or its printed line", () => {
+    // The trust row (SC-2848) legitimately says "machine that runs a lane": it prints a per-machine
+    // command and reads this machine only. It is the one row that may name them; every other row may not.
+    const FLEET = /lanes?\b|machines|parity|workers?\b|Ready depth|reference checkout/i;
+    const rowsAll = [evaluateSteps(ctx()), evaluateSteps(ctx({ human: { ...allSet, slug: unmeasured("no remote") } }))];
+    for (const rows of rowsAll) {
+      expect(rows.length).toBe(SETUP_STEPS.length);
+      for (const { step: s } of rows.filter(r => r.step.key !== "trust")) expect(s.title).not.toMatch(FLEET);
+      const printed = setupReport(rows).filter(l => !l.startsWith("FLEET:") && !l.startsWith("SETUP:") && !l.includes("Claude Code trust"));
+      expect(printed.length).toBe(SETUP_STEPS.length - 1);
+      for (const l of printed) expect(l).not.toMatch(FLEET);
+    }
   });
 });
 
@@ -160,10 +199,20 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
     }
   });
 
-  test("an unrequired process check is OWED on step 1; none missing is still UNMEASURED (conversation resolution is not read)", () => {
-    const missing = { ...allSet, protection: read({ branch: "main", contexts: [], statusChecks: "required-checks" as const }) };
-    expect(stateOf("protect", ctx({ human: missing })).kind).toBe("OWED");
-    expect(stateOf("protect", ctx()).kind).toBe("UNMEASURED");
+  test("#3900: step 2 is MET with all three merge settings on, OWED with one off, UNMEASURED when unread", () => {
+    expect(stateOf("merge-settings", ctx()).kind).toBe("MET");
+    expect(stateOf("merge-settings", ctx({ repoSettings: read({ autoMerge: false, deleteBranchOnMerge: true, updateBranch: true }) })).kind).toBe("OWED");
+    expect(stateOf("merge-settings", ctx({ repoSettings: unmeasured("gh exited 1") }))).toEqual({ kind: "UNMEASURED", why: "gh exited 1" });
+  });
+
+  test("#3933: step 1 is OWED with the --protect command when a check or conversation resolution is missing, MET when both are in place, UNMEASURED when unread", () => {
+    const prot = (v: Record<string, unknown>) => ({ ...allSet, protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks" as const, conversationResolution: true, ...v }) });
+    expect(stateOf("protect", ctx({ human: prot({ contexts: [] }) }))).toMatchObject({ kind: "OWED", command: expect.stringContaining("bunx rungate scaffold . --protect") });
+    expect(stateOf("protect", ctx({ human: prot({ conversationResolution: false }) }))).toMatchObject({ kind: "OWED", command: expect.stringContaining("conversation resolution") });
+    expect(stateOf("protect", ctx({ human: prot({}) })).kind).toBe("MET");
+    // not read is not met
+    expect(stateOf("protect", ctx({ human: prot({ conversationResolution: null }) })).kind).toBe("UNMEASURED");
+    expect(stateOf("protect", ctx({ human: { ...allSet, protection: unmeasured("HTTP 403") } }))).toMatchObject({ kind: "UNMEASURED", why: "HTTP 403" });
   });
 
   test("no board.id is OWED with the board-init command", () => {
@@ -366,9 +415,9 @@ describe("SC-2842: readSetup takes every reading and the table turns them into o
     };
     const run: Run = cmd => (cmd === "gh" ? { status: 0, stdout: "  ✓ Logged in to github.com account o-person (x)\n  - Active account: true\n" } : { status: 0, stdout: '{"loggedIn":true}' });
     const lines = setupReport(
-      evaluateSteps(await readSetup(root, { human, run, secretNames: async () => (secretListings++, read(["NPM_TOKEN"])) })),
+      evaluateSteps(await readSetup(root, { human, run, secretNames: async () => (secretListings++, read(["NPM_TOKEN"])), trust: () => unmeasured("no record in this test") })),
     );
-    expect(lines.length).toBe(SETUP_STEPS.length + 1);
+    expect(lines.length).toBe(SETUP_STEPS.length + 2); // a line per step, the fleet boundary line, the closing line
     expect(secretListings).toBe(1);
     expect(lines.join("\n")).toContain("unused publish secret NPM_TOKEN: delete it");
     expect(lines.at(-1)).not.toContain(NOTHING_OWED);

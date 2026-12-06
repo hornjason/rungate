@@ -23,6 +23,7 @@
  */
 import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { homedir } from "os";
 import { join } from "path";
 
 import { readPipelineAccount } from "../config-readers";
@@ -33,16 +34,30 @@ import {
   RENOVATE_APP_URL,
   readHumanSteps,
   requireClosingRefLine,
-  requiredChecksLines,
   secretLine,
   type HumanStepProbes,
   type HumanStepReadings,
   type Reading,
   type Run,
 } from "./human-steps";
+import {
+  anyRepoSetting,
+  applyRepoSettings,
+  liveRepoWriter,
+  mergeSettingsState,
+  parseRepoSettingFlags,
+  planProtection,
+  readRepoSettings,
+  repoSettingsReport,
+  type RepoSettings,
+  type RepoWriter,
+} from "./setup-repo-settings";
+import { tokenReachState, tryToken, TOKEN_ENV, type TokenReach } from "./setup-token-reach";
+import { readTrust, trustState, type TrustReading } from "./setup-trust";
 
 export type StepState =
-  | { kind: "MET"; detail: string }
+  /** `unread` names what the reading did not cover; the closing line carries it, so "nothing owed" never hides it (SC-2848). */
+  | { kind: "MET"; detail: string; unread?: string }
   | { kind: "OWED"; command: string }
   | { kind: "UNMEASURED"; why: string }
   | { kind: "ACKNOWLEDGED"; note: string };
@@ -54,6 +69,12 @@ export interface SetupContext {
   acknowledgements: Reading<Acknowledgements>;
   logins: LoginReadings;
   publishing: Reading<PublishingReading>;
+  /** auto-merge, delete-branch-on-merge and update-branch (#3900). */
+  repoSettings: Reading<RepoSettings>;
+  /** This machine's Claude Code trust of the folder (step 10, SC-2848). */
+  trust: Reading<TrustReading>;
+  /** What the token a person supplied reaches (step 9, SC-2847). Absent: no reading was taken. */
+  tokenReach?: TokenReach;
 }
 
 export interface SetupStep {
@@ -335,10 +356,21 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     read: c => {
       const repo = repoOf(c.human);
       if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
-      return fromLines(requiredChecksLines(c.human, repo.slug), pending("SC-2844", "whether the default branch requires conversation resolution"));
+      const plan = planProtection(c.human);
+      if (plan.kind === "MET") return { kind: "MET", detail: plan.detail };
+      if (plan.kind === "UNMEASURED") return { kind: "UNMEASURED", why: plan.why };
+      return { kind: "OWED", command: `bunx rungate scaffold . --protect   # ${plan.summary}` };
     },
   },
-  { n: 2, key: "merge-settings", who: "agent", flag: "--merge-settings", title: "merge settings: auto-merge, delete branch on merge, update branch", read: () => pending("SC-2844", "the repository's merge settings") },
+  {
+    n: 2, key: "merge-settings", who: "agent", flag: "--merge-settings", title: "merge settings: auto-merge, delete branch on merge, update branch",
+    read: c => {
+      const repo = repoOf(c.human);
+      if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
+      if (c.repoSettings.kind === "UNMEASURED") return { kind: "UNMEASURED", why: c.repoSettings.why };
+      return mergeSettingsState(repo.slug, c.repoSettings.value);
+    },
+  },
   {
     n: 3, key: "require-closing-ref", who: "agent", flag: "--require-closing-ref", title: "RUNGATE_REQUIRE_CLOSING_REF is true",
     read: c => {
@@ -367,10 +399,11 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
       const line = secretLine(c.human, repo.slug);
       if (line !== null) return fromLines([line], { kind: "UNMEASURED", why: "unreachable" });
-      return pending("SC-2847", `what the stored ${PROJECT_TOKEN_SECRET} reaches (GitHub returns no secret's value, so only a token a person hands setup can be tried)`);
+      // The stored secret stays unread; the reach is that of the token a person supplied (SC-2847).
+      return tokenReachState(c.tokenReach, repo.slug);
     },
   },
-  { n: 10, key: "trust", who: "person", flag: "printed command per machine, then checked", title: "Claude Code trust for the repository folder, per machine that runs a lane", read: () => pending("SC-2848", "Claude Code's trust of this folder") },
+  { n: 10, key: "trust", who: "person", flag: "printed command per machine, then checked", title: "Claude Code trust for the repository folder, per machine that runs a lane", read: c => trustState(c.trust, c.root, process.env.CLAUDE_CONFIG_DIR || null) },
   {
     n: 11, key: "renovate", who: "person", flag: "--acknowledge renovate", title: "Renovate App installed",
     read: c => {
@@ -396,6 +429,10 @@ export interface SetupProbes {
   human: HumanStepProbes;
   run: Run;
   secretNames: (slug: string) => Promise<Reading<string[]>>;
+  /** Claude Code's record of accepted folders on this machine. */
+  trust: (root: string) => Reading<TrustReading>;
+  /** Try the token a person supplied (SC-2847). Absent: the reach is not tried. */
+  tokenReach?: (slug: string, boardId: string | null) => Promise<TokenReach>;
 }
 
 const LIVE_RUN: Run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: "utf-8", timeout: 15_000 });
@@ -404,6 +441,8 @@ export const LIVE_SETUP_PROBES: SetupProbes = {
   human: LIVE_PROBES,
   run: LIVE_RUN,
   secretNames: async slug => readSecretNames(slug, LIVE_RUN),
+  trust: root => readTrust(root, homedir(), process.env),
+  tokenReach: (slug, boardId) => tryToken(process.env[TOKEN_ENV], slug, boardId),
 };
 
 const SECRET_LIST_LIMIT = 100;
@@ -422,9 +461,19 @@ export function readSecretNames(slug: string, run: Run): Reading<string[]> {
   }
 }
 
-/** Take every reading the table needs for `root`. Reads only; writes nothing. */
-export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_PROBES): Promise<SetupContext> {
+/**
+ * Take every reading the table needs for `root`. Writes nothing to the
+ * repository; the one write is step 9's board write that changes nothing,
+ * tried only with a token a person supplied, only once the stored secret is
+ * known present, and only when `tryToken` is not turned off.
+ */
+export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_PROBES, opts: { tryToken?: boolean } = {}): Promise<SetupContext> {
   const human = await readHumanSteps(root, probes.human);
+  const tokenSlug = human.slug.kind === "READ" ? human.slug.value : null;
+  const tokenReach =
+    (opts.tryToken ?? true) && probes.tokenReach && tokenSlug !== null && human.secretPresent.kind === "READ" && human.secretPresent.value
+      ? await probes.tokenReach(tokenSlug, human.boardId.kind === "READ" ? human.boardId.value : null)
+      : undefined;
   const wf = readPublishingWorkflows(root);
   let publishing: SetupContext["publishing"];
   if (wf.kind === "UNMEASURED") {
@@ -446,7 +495,35 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
     acknowledgements: readAcknowledgements(root),
     logins: { gh: readGhLogins(probes.run), bot: readBotLogin(root), claude: readClaudeLogin(probes.run) },
     publishing,
+    repoSettings: readRepoSettingsFor(human, probes.run),
+    trust: probes.trust(root),
+    tokenReach,
   };
+}
+
+/**
+ * The printed lines of `--merge-settings` and `--require-closing-ref` (both
+ * under `--setup`) for `args`: no lines, and nothing read or written, when none is set.
+ * `unmeasured` counts the settings GitHub refused or that could not be read: the
+ * caller exits non-zero on any, so a CI step that passes a flag sees the refusal.
+ */
+export async function applyRepoSettingFlags(root: string, args: string[], writer: RepoWriter = liveRepoWriter(), audit = false): Promise<{ lines: string[]; unmeasured: number }> {
+  // Decided by default (#3900): a bare --setup in an audit (no --fix) is a read, so it writes nothing; --setup with --fix, or a named flag, is the ask.
+  const flags = parseRepoSettingFlags(audit ? args.filter(a => a !== "--setup") : args);
+  if (!anyRepoSetting(flags)) return { lines: [], unmeasured: 0 };
+  const outcomes = await applyRepoSettings(await readSetup(root, LIVE_SETUP_PROBES, { tryToken: false }), flags, writer);
+  // An audit's rehearsal covers files, not a repository setting: say so, so "changed" is not read as rehearsed.
+  const note = audit ? ["", "Note: this run is an audit, but the repository-setting flag asked for the write, so it was applied, not rehearsed."] : [];
+  return {
+    lines: [...note, "", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
+    unmeasured: outcomes.filter(o => o.status === "UNMEASURED").length,
+  };
+}
+
+function readRepoSettingsFor(human: HumanStepReadings, run: Run): Reading<RepoSettings> {
+  if (human.slug.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` };
+  if (human.slug.value === null) return { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" };
+  return readRepoSettings(human.slug.value, run);
 }
 
 /** Each step's state. A step whose reading throws is UNMEASURED with the error, never skipped and never done. */
@@ -462,10 +539,19 @@ export function evaluateSteps(c: SetupContext, steps: readonly SetupStep[] = SET
 
 export const NOTHING_OWED = "SETUP: nothing owed";
 
+/**
+ * The boundary with the fleet (ADR-047 decision 6, SC-2849): steps 13-14 of
+ * the #622 list belong to the fleet manager. One line says so; it is not a
+ * step, takes no reading and never changes the closing line.
+ */
+export const FLEET_BOUNDARY_LINE =
+  "FLEET: lanes, machines, parity, workers, Ready depth and reference checkouts are the fleet manager's — setup reads none of them";
+
 const label = (s: SetupStep) => (s.n === null ? "+" : String(s.n));
 
 /**
- * One line per step, then one closing line (SC-2842). `SETUP: nothing owed`
+ * One line per step, the one FLEET boundary line (SC-2849), then one closing
+ * line (SC-2842). `SETUP: nothing owed`
  * only when no step is OWED or UNMEASURED; acknowledged steps ride beside it
  * and are never counted. Otherwise the closing line names each owed step with
  * its exact command and each step it could not read.
@@ -483,13 +569,18 @@ export function setupReport(rows: { step: SetupStep; state: StepState }[]): stri
   const owed = rows.filter(r => r.state.kind === "OWED");
   const unread = rows.filter(r => r.state.kind === "UNMEASURED");
   const attested = rows.filter(r => r.state.kind === "ACKNOWLEDGED");
-  const beside = attested.length > 0 ? ` (acknowledged, not read: ${attested.map(r => r.step.key).join(", ")})` : "";
+  const partial = rows.flatMap(r => (r.state.kind === "MET" && r.state.unread ? [`${r.step.key}: ${r.state.unread}`] : []));
+  const besideParts = [
+    ...(attested.length > 0 ? [`acknowledged, not read: ${attested.map(r => r.step.key).join(", ")}`] : []),
+    ...(partial.length > 0 ? [`not read: ${partial.join("; ")}`] : []),
+  ];
+  const beside = besideParts.length > 0 ? ` (${besideParts.join("; ")})` : "";
   if (rows.length === 0 || owed.length > 0 || unread.length > 0) {
     const parts = [
       ...owed.map(r => `step ${label(r.step)} owed — ${(r.state as { command: string }).command}`),
       ...unread.map(r => `step ${label(r.step)} UNMEASURED — ${(r.state as { why: string }).why}`),
     ];
-    return [...lines, `SETUP: not done — ${parts.length > 0 ? parts.join("; ") : "no step was read"}${beside}`];
+    return [...lines, FLEET_BOUNDARY_LINE, `SETUP: not done — ${parts.length > 0 ? parts.join("; ") : "no step was read"}${beside}`];
   }
-  return [...lines, `${NOTHING_OWED}${beside}`];
+  return [...lines, FLEET_BOUNDARY_LINE, `${NOTHING_OWED}${beside}`];
 }

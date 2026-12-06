@@ -2349,6 +2349,13 @@ describe("#3912: Ready's depth has a floor at the lanes' total workers (board.re
   });
 });
 
+describe("#3915: rungate's committed config sets the floor to its lanes' total workers", () => {
+  test("board.readyFloor in .claude/rungate/config.json is 5 (laptop 2 + nuc01 3)", () => {
+    const cfg = JSON.parse(readFileSync(join(import.meta.dir, "..", ".claude", "rungate", "config.json"), "utf-8"));
+    expect(readyFloorIn(cfg)).toBe(5);
+  });
+});
+
 describe("#3912: every Ready depth caller goes through the floor", () => {
   const read = (rel: string) => readFileSync(join(import.meta.dir, "..", rel), "utf-8");
 

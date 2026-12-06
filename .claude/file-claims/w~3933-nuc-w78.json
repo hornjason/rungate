@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/3933-nuc-w78",
+      "paths": [
+        "lib/github.ts",
+        "lib/scaffold/setup-repo-settings.ts",
+        "lib/scaffold/human-steps.ts",
+        "lib/scaffold/setup-steps.ts",
+        "test/setup-repo-settings.test.ts",
+        "test/setup-steps.test.ts",
+        "test/human-steps.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
+      ],
+      "issue": 3933
+    }
+  ]
+}

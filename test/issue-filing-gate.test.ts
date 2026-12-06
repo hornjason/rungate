@@ -73,6 +73,7 @@ import {
   commentTargetSentence,
   declaredExemption,
   jasonAskCitation,
+  jasonAskIdentity,
   exemptionReason,
   filingFinding,
   intentsInRun,
@@ -9111,6 +9112,45 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
     expect(foreign.refusal ?? "").toContain("repository cap 24");
   });
 
+  test("FG-3934a: a committed board.filingsPerRun of 36 admits the 31st filing while opened >= closed", async () => {
+    // Control is FG-3791b below: the same ledger and reading with no override
+    // is refused at 24, so this row cannot pass by a raised fixed budget.
+    const r = await gate(30, { reading: "MEASURED", opened: 40, closed: 31 }, { ship: DIRECT, board: { filingsPerRun: 36 } });
+    expect(r.rows[0].refusal, "the run cap was raised but the repository budget stayed 24").toBeNull();
+  });
+
+  test("FG-3934d: the 36th filing is admitted under an override of 36", async () => {
+    const admitted = await gate(35, { reading: "MEASURED", opened: 40, closed: 31 }, { ship: DIRECT, board: { filingsPerRun: 36 } });
+    expect(admitted.rows[0].refusal, "ordinal 36 of 36 is within the budget").toBeNull();
+  });
+
+  test("FG-3934b: the 37th filing is refused OVER_CAP naming the raised budget and board.filingsPerRun", async () => {
+    const committed = { ship: DIRECT, board: { filingsPerRun: 36 } };
+    const growth: NetGrowthReading = { reading: "MEASURED", opened: 40, closed: 31 };
+    const r = await gate(36, growth, committed);
+    expect(r.rows[0].refusal).toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("36");
+    expect(r.refusal ?? "").toContain("`board.filingsPerRun`");
+  });
+
+  test("FG-3934c: an override raises only this checkout's repository, never another's budget", async () => {
+    const other = "other/target";
+    const filing = FILING.replace("gh issue create ", `gh issue create --repo ${other} `);
+    const r = await filingGate(filing, {
+      projectRoot: tree({ ship: DIRECT, board: { filingsPerRun: 36 } }),
+      now: at,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => reserved(30, other),
+      appendLedger: () => true,
+      readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
+      readPlan: { list: () => [] as string[], show: () => null },
+      readRemote: () => remote,
+      readGrowth: async () => ({ reading: "MEASURED", opened: 40, closed: 31 }),
+    });
+    expect(r.rows[0].refusal, "an override in this checkout's config admitted a filing into other/target's 31st").toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 24");
+  });
+
   test("FG-3791b: at 30 reserved with opened 40 >= closed 31, it refuses OVER_CAP naming cap 24", async () => {
     const r = await gate(30, { reading: "MEASURED", opened: 40, closed: 31 });
     expect(r.rows[0].refusal).toBe("OVER_CAP");
@@ -9189,14 +9229,15 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
  * FG-325..FG-336: the cap's fourth route — `Cannot be a comment: jason-ask` (#3881).
  *
  * A filing declaring `jason-ask` is verified against the repository
- * owner's recorded words and the comment that holds them; it waives NO cap
- * (the waiver is #3909). Every row
+ * owner's recorded words and the comment that holds them, and a verified one
+ * waives the cap's refusal for ONE filing (#3909): the ask is consumed by the
+ * filing that cites it, decided on the post-append re-read. Every row
  * holds the ALLOWANCE fixed — spent, in this run — and varies what the cited
  * comment says, who wrote it, or whether it could be read. FG-326 is the
  * control: a spent allowance with no `jason-ask` is `OVER_CAP`; FG-325 shows a
- * verified ask is `OVER_CAP` too.
+ * verified ask files past it, FG-334 that the same ask a second time is refused.
  */
-describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap", () => {
+describe("FG-325..FG-339: a verified recorded ask waives the cap for one filing", () => {
   let dir: string;
   const at = "2026-12-06T12:00:00.000Z";
   const WORDS = "2. Yes, and make the filing cap adjustable";
@@ -9258,13 +9299,20 @@ describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap"
     mkdirSync(dir, { recursive: true });
   });
 
-  test("FG-325: at the cap, a verified owner ask is read once and recorded, but the cap still refuses OVER_CAP", async () => {
+  test("FG-325: at the cap, a verified owner ask is read once and admits the filing past it", async () => {
     const reads: unknown[] = [];
     const appended: any[] = [];
     const r = await run(filing(), async ref => (reads.push(ref), commentBy("hornjason")()), spent, appended);
     expect(r.rows, "one clause").toHaveLength(1);
-    expect(r.rows[0].refusal, "the cap is not waived (#3909 carries the waiver)").toBe("OVER_CAP");
-    expect(r.rows[0].emitted).toBe(false);
+    expect(r.refusal, "the spent cap does not refuse a verified ask").toBeNull();
+    expect(r.rows[0].refusal).toBeNull();
+    expect(r.rows[0].emitted).toBe(true);
+    expect(r.rows[0].jasonAskBy, "the row names the ask that admitted it").toBe(URL);
+    expect(r.note, "the note says the cap was waived and on what").toContain("admitted on the repository owner's recorded ask");
+    expect(
+      appended.some(a => a.intent === true && a.jasonAskBy === URL),
+      "it is still reserved and counted: the intent row carries the ask",
+    ).toBe(true);
     expect(r.rows[0].exemption, "the ledger row shows the exemption").toBe("jason-ask");
     expect(reads, "one REST read of the cited comment, once").toMatchObject([
       { owner: "hornjason", repo: "rungate", commentId: 7448664804 },
@@ -9335,10 +9383,123 @@ describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap"
     }
   });
 
-  test("FG-334: the gate does not itself refuse a reused ask — that is split out (successor issue)", async () => {
-    const used = [...spent(), { ...spent()[0], key: "k2", jasonAskBy: URL, emitted: true, intent: false }];
-    const again = await run(filing(), commentBy("hornjason"), () => used);
-    expect(again.rows[0].refusal, "no ledger-based consumed check in this change; the cap still binds").toBe("OVER_CAP");
+  test("FG-334: an ask a counted filing already cites admits no second one, however the URL is spelled", async () => {
+    const prior = { ...spent()[0], key: "k2", jasonAskBy: URL, emitted: true, intent: false };
+    const used = () => [...spent(), prior];
+    const again = await run(filing(), commentBy("hornjason"), used);
+    expect(again.rows[0].refusal, "the ask is spent: its own refusal, not the cap's").toBe("JASON_ASK_UNVERIFIED");
+    expect(again.rows[0].emitted).toBe(false);
+    expect(again.refusal).toContain("one ask admits one filing");
+    // The same comment, spelled `pull` with the owner in other case: the same ask.
+    const respelled = URL.replace("/issues/", "/pull/").replace("hornjason", "HornJason");
+    const other = await run(filing(ASK_DECLARED, `${LINE}\n${respelled}`), commentBy("hornjason"), used);
+    expect(other.rows[0].refusal, "another spelling of one URL is not another ask").toBe("JASON_ASK_UNVERIFIED");
+    // CONTROL: a different comment is a different ask and files past the spent cap.
+    const fresh = URL.replace("7448664804", "7448664805");
+    const next = await run(filing(ASK_DECLARED, `${LINE}\n${fresh}`), commentBy("hornjason"), used);
+    expect(next.rows[0].refusal).toBeNull();
+    expect(next.rows[0].emitted).toBe(true);
+    // CONTROL: a reservation that was given back consumed nothing.
+    const gave = { ...spent()[0], key: "k3#intent", jasonAskBy: URL, emitted: false, intent: true };
+    const released = { ...gave, key: "k3#intent#released", intent: false, releases: "k3#intent" };
+    const afterRelease = await run(filing(), commentBy("hornjason"), () => [...spent(), gave, released]);
+    expect(afterRelease.rows[0].refusal, "a released reservation is not consumption").toBeNull();
+    // The shape the hook really writes: VerifyPhaseLock appends the outcome row (emitted, keyed
+    // `k4`) at PreToolUse, and FilingIntentRelease gives the intent back later when the command
+    // provably sent nothing. The outcome row must not keep the ask spent.
+    const outcome = { ...spent()[0], key: "k4", jasonAskBy: URL, emitted: true, intent: false };
+    const intent4 = { ...outcome, key: "k4#intent", emitted: false, intent: true };
+    const released4 = { ...intent4, key: "k4#intent#released", intent: false, releases: "k4#intent" };
+    const afterHookRelease = await run(filing(), commentBy("hornjason"), () => [...spent(), intent4, outcome, released4]);
+    expect(afterHookRelease.rows[0].refusal, "an outcome row whose intent was released is not consumption").toBeNull();
+    const settled4 = { ...intent4, key: "k4#intent#settled", intent: false, settles: "k4#intent" };
+    const afterSettle = await run(filing(), commentBy("hornjason"), () => [...spent(), intent4, outcome, settled4]);
+    expect(afterSettle.rows[0].refusal, "a settled filing stays consumed").toBe("JASON_ASK_UNVERIFIED");
+    const standing = await run(filing(), commentBy("hornjason"), () => [...spent(), gave]);
+    expect(standing.rows[0].refusal, "a standing reservation is").toBe("JASON_ASK_UNVERIFIED");
+    // An UNKEYED session: the outcome row has a null key and cannot be linked to its intent by
+    // key, so the release has to reach it through the ask.
+    const uOutcome = { ...outcome, key: null };
+    const uIntent = { ...outcome, key: "unkeyed.77.abcd#intent", emitted: false, intent: true };
+    const uReleased = { ...uIntent, key: "unkeyed.77.abcd#intent#released", intent: false, releases: uIntent.key };
+    const unkeyedReleased = await run(filing(), commentBy("hornjason"), () => [...spent(), uIntent, uOutcome, uReleased]);
+    expect(unkeyedReleased.rows[0].refusal, "an unkeyed outcome row whose intent was released is not consumption").toBeNull();
+    const uSettled = { ...uIntent, key: "unkeyed.77.abcd#intent#settled", intent: false, settles: uIntent.key };
+    const unkeyedSettled = await run(filing(), commentBy("hornjason"), () => [...spent(), uIntent, uOutcome, uSettled]);
+    expect(unkeyedSettled.rows[0].refusal, "an unkeyed settled filing stays consumed").toBe("JASON_ASK_UNVERIFIED");
+    const unkeyedStanding = await run(filing(), commentBy("hornjason"), () => [...spent(), uIntent, uOutcome]);
+    expect(unkeyedStanding.rows[0].refusal, "an unkeyed standing filing stays consumed").toBe("JASON_ASK_UNVERIFIED");
+  });
+
+  test("FG-338: two filings citing one ask cannot both win, whichever process re-reads first (#3909)", () => {
+    const AT_MS = Date.parse(at);
+    const row = (key: string | null): FilingLedgerRow => ({ ...spent()[0], key, jasonAskBy: URL, intent: false, emitted: false }) as never as FilingLedgerRow;
+    const take = (ledger: FilingLedgerRow[], key: string, by: string | null) =>
+      reserveAllowance({ ...row(key), jasonAskBy: by } as never, "fg338", {
+        now: AT_MS,
+        append: r => (ledger.push(r), true),
+        readLedger: () => ledger,
+        cap: 0,
+        repoCap: 0,
+        budgetKey: "hornjason/rungate",
+      });
+    // Sequential: the cap is zero and the first still wins, the second does not.
+    const seq: FilingLedgerRow[] = [];
+    const first = take(seq, "a/0", URL);
+    const second = take(seq, "b/0", URL);
+    expect(first.outcome, "a verified ask is not refused by a spent cap").toBe("WON");
+    expect(second.outcome === "LOST" && second.scope, "the second filing on one ask loses").toBe("ask");
+    // Interleaved: both append before either re-reads. The order is the ledger's.
+    const both: FilingLedgerRow[] = [];
+    both.push({ ...row("a/0"), key: `a/0${INTENT_KEY_SUFFIX}`, intent: true, origin: "hornjason/rungate" } as never);
+    const late = take(both, "b/0", URL);
+    expect(late.outcome === "LOST" && late.scope, "the one behind another's standing intent loses").toBe("ask");
+    const early = reserveAllowance(row("a/0") as never, "fg338", {
+      now: AT_MS,
+      append: () => true,
+      readLedger: () => [
+        { ...row("a/0"), key: `a/0${INTENT_KEY_SUFFIX}`, intent: true } as never,
+        { ...row("b/0"), key: `b/0${INTENT_KEY_SUFFIX}`, intent: true } as never,
+      ],
+      cap: 0,
+      repoCap: 0,
+      budgetKey: "hornjason/rungate",
+    });
+    expect(early.outcome, "the earlier intent does not see the later one as spent").toBe("WON");
+    // CONTROL: another ask is another allowance.
+    const apart: FilingLedgerRow[] = [];
+    take(apart, "a/0", URL);
+    expect(take(apart, "b/0", URL.replace("7448664804", "7448664805")).outcome).toBe("WON");
+    // CONTROL: no ask, and a spent cap, is the cap's refusal (the waiver is the ask's alone).
+    const plain: FilingLedgerRow[] = [];
+    const none = take(plain, "c/0", null);
+    expect(none.outcome === "LOST" && none.scope).toBe("run");
+    // An UNKEYED retry: a released unkeyed filing is given back, and the retry's own live intent
+    // is not a standing reservation that keeps it counted (round 3).
+    const prior: FilingLedgerRow[] = [
+      { ...row("unkeyed.1.aaaa"), key: "unkeyed.1.aaaa#intent", intent: true } as never,
+      { ...row(null), emitted: true } as never,
+      { ...row("unkeyed.1.aaaa"), key: "unkeyed.1.aaaa#intent#released", intent: false } as never,
+    ];
+    expect(take(prior, "unkeyed.2.bbbb", URL).outcome, "the retry on a given-back unkeyed ask wins").toBe("WON");
+    // A settled intent whose outcome row never landed is still consumption: it ran.
+    const orphan: FilingLedgerRow[] = [
+      { ...row("k9#intent"), intent: true } as never,
+      { ...row("k9#intent#settled"), intent: false } as never,
+    ];
+    const afterOrphan = take(orphan, "k10", URL);
+    expect(afterOrphan.outcome === "LOST" && afterOrphan.scope, "a settled intent with no outcome row is consumed").toBe("ask");
+  });
+
+  test("FG-339: an ask's identity is its comment, lowercased: spellings agree, non-comments have none (#3909)", () => {
+    const id = "hornjason/rungate#7448664804";
+    expect(jasonAskIdentity(URL)).toBe(id);
+    expect(jasonAskIdentity(URL.replace("/issues/", "/pull/"))).toBe(id);
+    expect(jasonAskIdentity(URL.replace("hornjason/rungate", "HornJason/RunGate"))).toBe(id);
+    expect(jasonAskIdentity(URL.replace("7448664804", "07448664804"))).toBe(id);
+    expect(jasonAskIdentity(URL.replace("7448664804", "7448664805")), "another comment is another ask").not.toBe(id);
+    expect(jasonAskIdentity("https://github.com/hornjason/rungate/issues/3881")).toBeNull();
+    expect(jasonAskIdentity("not a url")).toBeNull();
   });
 
   test("FG-336: an ask made on another repository of the same owner is JASON_ASK_UNVERIFIED", async () => {

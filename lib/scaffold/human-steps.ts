@@ -85,8 +85,11 @@ export interface HumanStepReadings {
   secretPresent: Reading<boolean>;
   /** The variable's value, or null when it is not set. */
   requireClosingRef: Reading<string | null>;
-  /** The default branch, its required status checks, and which protection state it is in. */
-  protection: Reading<{ branch: string; contexts: string[]; statusChecks: NonNullable<ProtectionFacts["statusChecks"]> }>;
+  /**
+   * The default branch, its required status checks, which protection state it is in,
+   * and whether it requires conversation resolution (`null` or absent: not read — #3933).
+   */
+  protection: Reading<{ branch: string; contexts: string[]; statusChecks: NonNullable<ProtectionFacts["statusChecks"]>; conversationResolution?: boolean | null }>;
   /** Job names of the process checks this tree's workflows define. */
   processChecks: string[];
   /** Process workflows present but unreadable, each with why (#2161). */
@@ -124,7 +127,8 @@ function boardRow(boardId: Reading<string | null>, secretPresent: Reading<boolea
   return (
     `${head} — GitHub never returns a secret's value, so scaffold cannot try it. With the token in hand: ` +
     `GH_TOKEN=<the token> gh api graphql -f query='query($id: ID!) { node(id: $id) { ... on ProjectV2 { viewerCanUpdate } } }' -f id=${id}` +
-    `   # true means it can write the board; a board an organisation owns needs a token with that organisation's project scope`
+    `   # true means it can write the board; a board an organisation owns needs a token with that organisation's project scope. ` +
+    `Or run \`bunx rungate scaffold . --setup\` with ${PROJECT_TOKEN_SECRET} set in its environment: setup tries that token (SC-2847)`
   );
 }
 
@@ -160,9 +164,14 @@ export function humanSteps(r: HumanStepReadings): string[] {
 export function secretLine(r: HumanStepReadings, slug: string): string | null {
   if (r.secretPresent.kind === "UNMEASURED") return `UNMEASURED: ${PROJECT_TOKEN_SECRET} — ${r.secretPresent.why}`;
   if (!r.secretPresent.value) {
-    return `OWED: gh secret set ${PROJECT_TOKEN_SECRET} -R ${slug}   # a token that can write the project board; every board step refuses without it`;
+    return `OWED: ${projectTokenCommand(slug)}   # a token that can write the project board; every board step refuses without it`;
   }
   return null;
+}
+
+/** The command that stores (or replaces) the project token. Shared with setup's reach reading (SC-2847), so the two print one command. */
+export function projectTokenCommand(slug: string): string {
+  return `gh secret set ${PROJECT_TOKEN_SECRET} -R ${slug}`;
 }
 
 /** The `RUNGATE_REQUIRE_CLOSING_REF` variable's line, or `null` when it is `true`. */
@@ -204,12 +213,10 @@ export function requiredChecksLines(r: HumanStepReadings, slug: string): string[
             `   # ${branch} is unprotected; this protects it and requires ${missing.join(", ")}, nothing else`,
         );
       } else if (missing.length > 0) {
-        // Protected with no required checks: the POST above 404s here and a
-        // PUT would replace the rule's other settings, so no single call is safe.
+        // Protected with no required checks: the POST above 404s here, so the
+        // rule is read and written back whole — what `--protect` does (#3933).
         out.push(
-          `OWED: require ${missing.join(", ")} on ${branch} — in the repository's Settings → Branches, edit the rule ` +
-            `for ${branch}, turn on "Require status checks to pass" and add ${missing.join(", ")}` +
-            `   # no single API call adds a check here without replacing the rest of the rule`,
+          `OWED: bunx rungate scaffold . --protect   # ${branch} is protected with no required checks; this reads its rule and writes it back requiring ${missing.join(", ")}`,
         );
       }
     }
@@ -343,7 +350,7 @@ export function githubSlugOf(
 const GITHUB_SSH_HOSTS = new Set(["github.com", "ssh.github.com"]);
 
 /** What `spawnSync` reports, narrowed to what the reads below look at, so a failed read can be tested. */
-export type RunResult = { status: number | null; stdout: string; error?: Error; signal?: NodeJS.Signals | null };
+export type RunResult = { status: number | null; stdout: string; stderr?: string; error?: Error; signal?: NodeJS.Signals | null };
 export type Run = (cmd: string, args: string[], cwd?: string) => RunResult;
 const runLive: Run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: "utf-8", timeout: 5000 });
 
@@ -476,6 +483,6 @@ export async function readHumanSteps(root: string, probes: HumanStepProbes = LIV
       ? { kind: "UNMEASURED", why: facts.unreadable ?? "the default branch could not be read" }
       : facts.statusChecks === undefined
         ? { kind: "UNMEASURED", why: "the protection probe did not say whether the branch is protected" }
-        : { kind: "READ", value: { branch: facts.branch, contexts: facts.contexts, statusChecks: facts.statusChecks } };
+        : { kind: "READ", value: { branch: facts.branch, contexts: facts.contexts, statusChecks: facts.statusChecks, conversationResolution: facts.conversationResolution } };
   return { slug: origin, boardId, secretPresent, requireClosingRef, protection, processChecks, unreadableWorkflows };
 }

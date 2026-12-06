@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/3904-nuc-w77",
+      "paths": [
+        "lib/scaffold/setup-steps.ts"
+      ],
+      "issue": 3904
+    }
+  ]
+}
