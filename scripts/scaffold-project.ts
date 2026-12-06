@@ -12,12 +12,11 @@ import { basename } from "path";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
-import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/human-steps";
-import { acknowledgeCommand, applyRepoSettingFlags, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
+import { acknowledgeCommand, applyRepoSettingFlags, LIVE_SETUP_PROBES, parseSetupFlags, printOwedSteps } from "../lib/scaffold/setup-steps";
 import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { parseBoardFlags } from "../lib/board-init";
-import { main as boardInitMain } from "./board-init";
+import { scaffoldBoardStep } from "./board-init";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
 import type { ProjectType } from "../lib/generators/types";
 import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile } from "../lib/scaffold/profiles";
@@ -188,31 +187,8 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 const repoSettingFlags = await applyRepoSettingFlags(projectPath, args, undefined, !fix);
 for (const line of repoSettingFlags.lines) console.log(line);
 // ADR-047, SC-2845: the board, its config keys and the labels, through board-init (the one writer of board.id).
-let boardExit = 0;
-if (boardFlags.kind === "on") {
-  console.log("\nBoard:");
-  boardExit = await boardInitMain([
-    "--project-root", projectPath, "--write", "--keys-and-labels",
-    ...(boardFlags.board !== "new" ? ["--board", boardFlags.board] : []),
-    ...(boardFlags.holdLabels ? [`--hold-labels=${boardFlags.holdLabels.join(",")}`] : []),
-  ]);
-}
-// #2051, SC-2749: what the scaffold cannot do. Read, never written, and
-// printed after the report so it is the last thing a reader sees. Each line is
-// one command, or UNMEASURED with why — never "done". It ends with the project
-// board's row: board.id, and whether the project token can write it (#2485).
-if (setup) {
-  // ADR-047, SC-2842: the one table of setup steps replaces the three-step list
-  // below, which it subsumes, and ends on one closing line. The table reads only.
-  console.log("\nSetup:");
-  for (const line of setupReport(evaluateSteps(await readSetup(projectPath)))) console.log(`  ${line}`);
-} else {
-console.log("\nHuman steps owed on GitHub:");
-// #3115, SC-2823: the Renovate App first, so the board's row stays the last line.
-const humanReadings = await readHumanSteps(projectPath);
-// Only where this run wrote the config: `minimal` skips createCiWorkflows, which writes it.
-if (isStepIncluded("createCiWorkflows", profile)) console.log(`  ${renovateAppStep(humanReadings.slug)}`);
-for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
-}
+const boardExit = boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags) : 0;
+// #2051, SC-2749: what the scaffold cannot do, printed last. `minimal` skips createCiWorkflows, which writes the config the Renovate step reads.
+await printOwedSteps(projectPath, setup, isStepIncluded("createCiWorkflows", profile));
 
 if (refusals > 0 || repoSettingFlags.unmeasured > 0 || boardExit !== 0) process.exit(1);

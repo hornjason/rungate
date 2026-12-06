@@ -34,7 +34,9 @@ import {
   LIVE_PROBES,
   PROJECT_TOKEN_SECRET,
   RENOVATE_APP_URL,
+  humanSteps,
   readHumanSteps,
+  renovateAppStep,
   requireClosingRefLine,
   secretLine,
   type HumanStepProbes,
@@ -514,6 +516,25 @@ export function missingBoardKeys(board: Record<string, unknown> | undefined): st
 }
 
 const SCAFFOLD_BOARD_COMMAND = "bunx rungate scaffold . --board new";
+
+/**
+ * What scaffold prints last: what it cannot do. Read, never written, so it is the
+ * last thing a reader sees (#2051, SC-2749). `setup` prints the one table of setup
+ * steps (ADR-047, SC-2842); without it the older list of human steps, the Renovate
+ * App first (#3115, SC-2823) and only where this run wrote the config (`renovate`).
+ * Moved out of scripts/scaffold-project.ts to keep it under SC-363's 200 lines.
+ */
+export async function printOwedSteps(root: string, setup: boolean, renovate: boolean): Promise<void> {
+  if (setup) {
+    console.log("\nSetup:");
+    for (const line of setupReport(evaluateSteps(await readSetup(root)))) console.log(`  ${line}`);
+    return;
+  }
+  console.log("\nHuman steps owed on GitHub:");
+  const readings = await readHumanSteps(root);
+  if (renovate) console.log(`  ${renovateAppStep(readings.slug)}`);
+  for (const line of humanSteps(readings)) console.log(`  ${line}`);
+}
 
 /** Take every reading the table needs for `root`. Reads only; writes nothing. */
 export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_PROBES): Promise<SetupContext> {

@@ -31,7 +31,7 @@ import { resolve } from "path";
 
 import {
   boardInit, boardSetupKeys, describeLeftOff, ensureLabels, parseBoardFlags, setupLabelsFor,
-  type BoardApi, type LabelApi, type ProjectReading,
+  type BoardApi, type BoardFlags, type LabelApi, type ProjectReading,
 } from "../lib/board-init";
 import { readBoardProjectId } from "../lib/config-readers";
 import { resolveConfig, writeBoardConfig } from "../lib/config-loader";
@@ -318,6 +318,20 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
     return refuse(`the board and its config are whole, but a label could not be made (${(e as Error).message})`);
   }
   return 0;
+}
+
+/**
+ * What `rungate scaffold --board new|<id> [--hold-labels a,b]` runs (ADR-047, SC-2845): the board,
+ * its config keys and the labels, through this command, the one writer of board.id. Prints under a
+ * "Board:" heading; the exit code is board-init's, so a refusal fails the scaffold run.
+ */
+export async function scaffoldBoardStep(projectPath: string, flags: Extract<BoardFlags, { kind: "on" }>): Promise<number> {
+  console.log("\nBoard:");
+  return main([
+    "--project-root", projectPath, "--write", "--keys-and-labels",
+    ...(flags.board !== "new" ? ["--board", flags.board] : []),
+    ...(flags.holdLabels ? [`--hold-labels=${flags.holdLabels.join(",")}`] : []),
+  ]);
 }
 
 if (import.meta.main) process.exit(await main(process.argv.slice(2)));

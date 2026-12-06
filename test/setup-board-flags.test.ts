@@ -79,6 +79,7 @@ describe("SC-2845: the labels row reads the repository's labels", () => {
 
 describe("SC-2845: scaffold-project hands --board and --hold-labels to board-init", () => {
   const source = readFileSync(join(import.meta.dir, "..", "scripts", "scaffold-project.ts"), "utf8");
+  const boardScript = readFileSync(join(import.meta.dir, "..", "scripts", "board-init.ts"), "utf8");
 
   test("SC-2845: --board with no value is refused before anything is written", () => {
     const d = mkdtempSync(join(tmpdir(), "setup-board-flags-"));
@@ -92,7 +93,8 @@ describe("SC-2845: scaffold-project hands --board and --hold-labels to board-ini
   });
 
   test("SC-2845: the script runs board-init with --write and --keys-and-labels, and its exit code fails the run", () => {
-    expect(source).toContain('"--project-root", projectPath, "--write", "--keys-and-labels"');
+    expect(source).toContain("await scaffoldBoardStep(projectPath, boardFlags)");
+    expect(boardScript).toContain('"--project-root", projectPath, "--write", "--keys-and-labels"');
     expect(source).toContain("boardExit !== 0");
     expect(source).toContain("[--board new|<project-id>] [--hold-labels[=a,b]]");
     // The flags' values are not the project path.
