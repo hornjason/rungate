@@ -23,6 +23,7 @@
  */
 import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { homedir } from "os";
 import { join } from "path";
 
 import { readPipelineAccount } from "../config-readers";
@@ -40,6 +41,7 @@ import {
   type Reading,
   type Run,
 } from "./human-steps";
+import { readTrust, trustState, type TrustReading } from "./setup-trust";
 
 export type StepState =
   | { kind: "MET"; detail: string }
@@ -54,6 +56,8 @@ export interface SetupContext {
   acknowledgements: Reading<Acknowledgements>;
   logins: LoginReadings;
   publishing: Reading<PublishingReading>;
+  /** This machine's Claude Code trust of the folder (step 10, SC-2848). */
+  trust: Reading<TrustReading>;
 }
 
 export interface SetupStep {
@@ -370,7 +374,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       return pending("SC-2847", `what the stored ${PROJECT_TOKEN_SECRET} reaches (GitHub returns no secret's value, so only a token a person hands setup can be tried)`);
     },
   },
-  { n: 10, key: "trust", who: "person", flag: "printed command per machine, then checked", title: "Claude Code trust for the repository folder, per machine that runs a lane", read: () => pending("SC-2848", "Claude Code's trust of this folder") },
+  { n: 10, key: "trust", who: "person", flag: "printed command per machine, then checked", title: "Claude Code trust for the repository folder, per machine that runs a lane", read: c => trustState(c.trust, c.root) },
   {
     n: 11, key: "renovate", who: "person", flag: "--acknowledge renovate", title: "Renovate App installed",
     read: c => {
@@ -396,6 +400,8 @@ export interface SetupProbes {
   human: HumanStepProbes;
   run: Run;
   secretNames: (slug: string) => Promise<Reading<string[]>>;
+  /** Claude Code's record of accepted folders on this machine. */
+  trust: (root: string) => Reading<TrustReading>;
 }
 
 const LIVE_RUN: Run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: "utf-8", timeout: 15_000 });
@@ -404,6 +410,7 @@ export const LIVE_SETUP_PROBES: SetupProbes = {
   human: LIVE_PROBES,
   run: LIVE_RUN,
   secretNames: async slug => readSecretNames(slug, LIVE_RUN),
+  trust: root => readTrust(root, homedir(), process.env),
 };
 
 const SECRET_LIST_LIMIT = 100;
@@ -446,6 +453,7 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
     acknowledgements: readAcknowledgements(root),
     logins: { gh: readGhLogins(probes.run), bot: readBotLogin(root), claude: readClaudeLogin(probes.run) },
     publishing,
+    trust: probes.trust(root),
   };
 }
 
