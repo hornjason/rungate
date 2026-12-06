@@ -1,9 +1,10 @@
 /**
- * Part of #3900 (ADR-047): `rungate scaffold` takes `--merge-settings` and
+ * Covers SC-2844 (SPEC-TO-BOARD-PIPELINE-SPEC.md), ADR-047; #3900 and #3933:
+ * `rungate scaffold` takes `--protect`, `--merge-settings` and
  * `--require-closing-ref`, each on under `--setup`. Each writes to GitHub only
  * when asked, a second run changes nothing, and a setting it cannot read or
- * write is UNMEASURED with its reason. `--protect` is the successor issue's.
- * Every case here hands the writer a fake `gh` and counts the calls it makes:
+ * write is UNMEASURED with its reason.
+ * Every case here hands the writer a fake that counts the calls it makes:
  * a write that is not recorded did not happen, and a plain scaffold records none.
  */
 import { describe, expect, test } from "bun:test";
@@ -13,18 +14,19 @@ import {
   applyRepoSettings,
   mergeSettingsState,
   parseRepoSettingFlags,
+  planProtection,
   readRepoSettings,
   repoSettingsReport,
   type RepoSettings,
   type RepoWriter,
 } from "../lib/scaffold/setup-repo-settings";
-import { setRepoVariable, updateRepoSettings, type GitHubClient } from "../lib/github";
+import { getBranchProtection, addRequiredStatusChecks, putBranchProtection, setRepoVariable, updateRepoSettings, type GitHubClient } from "../lib/github";
 
 const read = <T>(value: T) => ({ kind: "READ", value }) as const;
 const unmeasured = (why: string) => ({ kind: "UNMEASURED", why }) as const;
 
-const ALL = { mergeSettings: true, requireClosingRef: true };
-const NONE = { mergeSettings: false, requireClosingRef: false };
+const ALL = { protect: true, mergeSettings: true, requireClosingRef: true };
+const NONE = { protect: false, mergeSettings: false, requireClosingRef: false };
 const ON: RepoSettings = { autoMerge: true, deleteBranchOnMerge: true, updateBranch: true };
 
 const human = (over: Partial<HumanStepReadings> = {}): HumanStepReadings => ({
@@ -32,16 +34,24 @@ const human = (over: Partial<HumanStepReadings> = {}): HumanStepReadings => ({
   boardId: read(null),
   secretPresent: read(true),
   requireClosingRef: read("true"),
-  protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks" }),
+  protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks", conversationResolution: true }),
   processChecks: ["closing-references"],
   unreadableWorkflows: [],
   ...over,
 });
 
-type Call = { op: "patch"; slug: string; settings: Record<string, boolean> } | { op: "variable"; slug: string; name: string; value: string };
+type Call =
+  | { op: "patch"; slug: string; settings: Record<string, boolean> }
+  | { op: "variable"; slug: string; name: string; value: string }
+  | { op: "get-rule"; slug: string; branch: string }
+  | { op: "put-rule"; slug: string; branch: string; body: Record<string, unknown> }
+  | { op: "add-checks"; slug: string; branch: string; contexts: string[] };
+
+/** What GET returns for a protected branch, as GitHub shapes it. */
+type Rule = Record<string, unknown>;
 
 /** A fake writer that records every call and, with `refuse`, rejects like Octokit's RequestError. */
-function recorder(refuse?: { status: number; message: string }): { writer: RepoWriter; calls: Call[] } {
+function recorder(refuse?: { status: number; message: string }, rule: Rule = {}): { writer: RepoWriter; calls: Call[] } {
   const calls: Call[] = [];
   const settle = async () => {
     if (refuse) throw Object.assign(new Error(refuse.message), { status: refuse.status });
@@ -51,6 +61,9 @@ function recorder(refuse?: { status: number; message: string }): { writer: RepoW
     writer: {
       patchRepo: async (slug, settings) => (calls.push({ op: "patch", slug, settings }), settle()),
       setVariable: async (slug, name, value) => (calls.push({ op: "variable", slug, name, value }), settle()),
+      getProtection: async (slug, branch) => (calls.push({ op: "get-rule", slug, branch }), rule),
+      putProtection: async (slug, branch, body) => (calls.push({ op: "put-rule", slug, branch, body }), settle()),
+      addRequiredChecks: async (slug, branch, contexts) => (calls.push({ op: "add-checks", slug, branch, contexts }), settle()),
     },
   };
 }
@@ -60,9 +73,10 @@ const settled = (over: { human?: HumanStepReadings; repoSettings?: ReturnType<ty
   repoSettings: over.repoSettings ?? read(ON),
 });
 
-describe("the two flags, each on under --setup", () => {
+describe("SC-2844: the three flags, each on under --setup", () => {
   test("each flag turns on its own setting and no other", () => {
     expect(parseRepoSettingFlags(["."])).toEqual(NONE);
+    expect(parseRepoSettingFlags([".", "--protect"])).toEqual({ ...NONE, protect: true });
     expect(parseRepoSettingFlags([".", "--merge-settings"])).toEqual({ ...NONE, mergeSettings: true });
     expect(parseRepoSettingFlags([".", "--require-closing-ref"])).toEqual({ ...NONE, requireClosingRef: true });
   });
@@ -72,7 +86,7 @@ describe("the two flags, each on under --setup", () => {
   });
 });
 
-describe("a plain scaffold changes no repository setting", () => {
+describe("SC-2844: a plain scaffold changes no repository setting", () => {
   test("with no flag set, nothing is written even when every setting is wrong", async () => {
     const { writer, calls } = recorder();
     const wrong = settled({
@@ -84,7 +98,146 @@ describe("a plain scaffold changes no repository setting", () => {
   });
 });
 
-describe("--merge-settings", () => {
+const PROTECT = { ...NONE, protect: true };
+const prot = (value: Record<string, unknown>) =>
+  human({ protection: read({ branch: "main", contexts: [], statusChecks: "required-checks", conversationResolution: true, ...value }) as never });
+
+describe("SC-2844: --protect: the default branch requires the process checks and conversation resolution", () => {
+  test("an unprotected branch gets a new rule: the missing checks, conversation resolution, nothing else", async () => {
+    const { writer, calls } = recorder();
+    const out = await applyRepoSettings(settled({ human: prot({ statusChecks: "unprotected", conversationResolution: false }) }), PROTECT, writer);
+    expect(calls).toEqual([
+      {
+        op: "put-rule",
+        slug: "o/n",
+        branch: "main",
+        body: {
+          required_status_checks: { strict: false, contexts: ["closing-references"] },
+          enforce_admins: null,
+          required_pull_request_reviews: null,
+          restrictions: null,
+          required_conversation_resolution: true,
+        },
+      },
+    ]);
+    expect(out[0]).toMatchObject({ key: "protect", status: "changed" });
+  });
+
+  test("a rule with the checks but no conversation resolution is read, then written back with it and everything it had", async () => {
+    const rule: Rule = {
+      required_status_checks: { strict: true, checks: [{ context: "closing-references", app_id: 15368 }, { context: "test", app_id: null }] },
+      enforce_admins: { enabled: true },
+      required_pull_request_reviews: null,
+      restrictions: null,
+      required_linear_history: { enabled: true },
+      allow_force_pushes: { enabled: false },
+    };
+    const { writer, calls } = recorder(undefined, rule);
+    const out = await applyRepoSettings(settled({ human: prot({ contexts: ["closing-references", "test"], conversationResolution: false }) }), PROTECT, writer);
+    expect(calls.map(c => c.op)).toEqual(["get-rule", "put-rule"]);
+    expect((calls[1] as { body: Record<string, unknown> }).body).toEqual({
+      required_status_checks: { strict: true, contexts: ["closing-references", "test"], checks: [{ context: "closing-references", app_id: 15368 }, { context: "test", app_id: -1 }] },
+      enforce_admins: true,
+      required_pull_request_reviews: null,
+      restrictions: null,
+      required_conversation_resolution: true,
+      required_linear_history: true,
+      allow_force_pushes: false,
+    });
+    expect(out[0]).toMatchObject({ key: "protect", status: "changed" });
+  });
+
+  test("a protected rule with no required checks takes the missing check in the same whole-rule PUT", async () => {
+    const { writer, calls } = recorder(undefined, { required_status_checks: null, enforce_admins: { enabled: false } });
+    await applyRepoSettings(settled({ human: prot({ statusChecks: "no-required-checks", conversationResolution: true }) }), PROTECT, writer);
+    expect(calls.map(c => c.op)).toEqual(["get-rule", "put-rule"]);
+    const body = (calls[1] as { body: Record<string, unknown> }).body;
+    expect(body.required_status_checks).toEqual({ strict: false, contexts: ["closing-references"], checks: [{ context: "closing-references" }] });
+    expect(body.required_conversation_resolution).toBe(true);
+  });
+
+  test("a GET with `checks: []` beside legacy `contexts` keeps every required check in the PUT", async () => {
+    const { writer, calls } = recorder(undefined, { required_status_checks: { strict: false, contexts: ["test", "closing-references"], checks: [] }, enforce_admins: { enabled: false } });
+    await applyRepoSettings(settled({ human: prot({ contexts: ["test", "closing-references"], conversationResolution: false }) }), PROTECT, writer);
+    const body = (calls[1] as { body: Record<string, unknown> }).body;
+    expect((body.required_status_checks as { contexts: string[] }).contexts).toEqual(["test", "closing-references"]);
+  });
+
+  test("a missing check on a rule that already requires others, with resolution on, is one POST of the missing contexts", async () => {
+    const { writer, calls } = recorder();
+    await applyRepoSettings(settled({ human: prot({ contexts: ["test"], conversationResolution: true }) }), PROTECT, writer);
+    expect(calls).toEqual([{ op: "add-checks", slug: "o/n", branch: "main", contexts: ["closing-references"] }]);
+  });
+
+  test("a second run changes nothing: checks required and resolution on writes and reads nothing", async () => {
+    const { writer, calls } = recorder();
+    const out = await applyRepoSettings(settled({ human: prot({ contexts: ["closing-references"] }) }), PROTECT, writer);
+    expect(calls).toEqual([]);
+    expect(out[0]).toMatchObject({ key: "protect", status: "unchanged" });
+  });
+
+  test("a rule with required reviews or push restrictions is not rewritten: UNMEASURED with why, no PUT", async () => {
+    for (const extra of [{ required_pull_request_reviews: { required_approving_review_count: 1 } }, { restrictions: { users: [] } }]) {
+      const { writer, calls } = recorder(undefined, { required_status_checks: { strict: false, checks: [] }, ...extra });
+      const out = await applyRepoSettings(settled({ human: prot({ conversationResolution: false, contexts: ["closing-references"] }) }), PROTECT, writer);
+      expect(calls.map(c => c.op)).toEqual(["get-rule"]);
+      expect(out[0]).toMatchObject({ key: "protect", status: "UNMEASURED" });
+      expect(out[0]!.detail).toContain("required reviews or push restrictions");
+    }
+  });
+
+  test("a refused PUT is UNMEASURED with GitHub's status and words, never changed", async () => {
+    const { writer } = recorder({ status: 403, message: "Upgrade to GitHub Pro" });
+    const out = await applyRepoSettings(settled({ human: prot({ statusChecks: "unprotected", conversationResolution: false }) }), PROTECT, writer);
+    expect(out[0]).toMatchObject({ key: "protect", status: "UNMEASURED" });
+    expect(out[0]!.detail).toContain("HTTP 403");
+    expect(out[0]!.detail).toContain("Upgrade to GitHub Pro");
+  });
+
+  test("an unreadable protection or workflow is UNMEASURED and nothing is written", async () => {
+    const a = recorder();
+    const unread = await applyRepoSettings(settled({ human: human({ protection: unmeasured("HTTP 403: no admin") }) }), PROTECT, a.writer);
+    expect(a.calls).toEqual([]);
+    expect(unread[0]!.detail).toContain("HTTP 403: no admin");
+
+    const b = recorder();
+    const noWorkflow = await applyRepoSettings(
+      settled({ human: human({ protection: read({ branch: "main", contexts: [], statusChecks: "unprotected", conversationResolution: false }) as never, unreadableWorkflows: ["ci.yml (bad yaml)"] }) }),
+      PROTECT,
+      b.writer,
+    );
+    expect(b.calls).toEqual([]);
+    expect(noWorkflow[0]).toMatchObject({ status: "UNMEASURED" });
+    expect(noWorkflow[0]!.detail).toContain("ci.yml");
+  });
+
+  test("whether conversation resolution is on could not be read: UNMEASURED, no write for it", async () => {
+    const { writer, calls } = recorder();
+    const out = await applyRepoSettings(settled({ human: prot({ contexts: ["closing-references"], conversationResolution: null }) }), PROTECT, writer);
+    expect(calls).toEqual([]);
+    expect(out[0]).toMatchObject({ key: "protect", status: "UNMEASURED" });
+    expect(out[0]!.detail).toContain("conversation resolution");
+  });
+
+  test("the setup table and the writer read one plan: what the OWED line says it does is what the writer does", async () => {
+    const cases: [string, ReturnType<typeof human>][] = [
+      ["unprotected", prot({ statusChecks: "unprotected", conversationResolution: false })],
+      ["no resolution", prot({ contexts: ["closing-references"], conversationResolution: false })],
+      ["missing check", prot({ contexts: ["test"] })],
+    ];
+    for (const [name, h] of cases) {
+      const plan = planProtection(h);
+      expect(plan.kind, name).toBe("WRITE");
+      const { writer, calls } = recorder(undefined, { required_status_checks: { strict: false, checks: [] } });
+      const out = await applyRepoSettings(settled({ human: h }), PROTECT, writer);
+      expect(calls.length, name).toBeGreaterThan(0);
+      expect(out[0]!.detail, name).toContain((plan as { summary: string }).summary);
+    }
+    expect(planProtection(prot({ contexts: ["closing-references"] })).kind).toBe("MET");
+  });
+});
+
+describe("SC-2844: --merge-settings", () => {
   test("only the settings that are off are turned on", async () => {
     const { writer, calls } = recorder();
     const out = await applyRepoSettings(
@@ -139,7 +292,7 @@ describe("--merge-settings", () => {
   });
 });
 
-describe("--require-closing-ref", () => {
+describe("SC-2844: --require-closing-ref", () => {
   test("a variable that is not exactly true is set to true", async () => {
     for (const value of [null, "false", "TRUE", "1"]) {
       const { writer, calls } = recorder();
@@ -178,10 +331,42 @@ describe("no repository means no write and every asked setting UNMEASURED", () =
     const out = await applyRepoSettings(settled({ human: human({ slug: read(null) }) }), ALL, writer);
     expect(calls).toEqual([]);
     expect(out.map(o => [o.key, o.status])).toEqual([
+      ["protect", "UNMEASURED"],
       ["merge-settings", "UNMEASURED"],
       ["require-closing-ref", "UNMEASURED"],
     ]);
     expect(out[0]!.detail).toContain("no GitHub repository");
+  });
+});
+
+describe("the protection writes go through lib/github.ts's Octokit client (SC-893)", () => {
+  function client() {
+    const calls: [string, Record<string, unknown>][] = [];
+    const rec = (name: string, data: unknown = {}) => async (p: Record<string, unknown>) => (calls.push([name, p]), { data });
+    return {
+      calls,
+      client: {
+        rest: {
+          repos: {
+            getBranchProtection: rec("getBranchProtection", { enforce_admins: { enabled: true } }),
+            updateBranchProtection: rec("updateBranchProtection"),
+            addStatusCheckContexts: rec("addStatusCheckContexts"),
+          },
+        },
+      } as unknown as GitHubClient,
+    };
+  }
+
+  test("each call names owner, repo and branch", async () => {
+    const { client: c, calls } = client();
+    expect(await getBranchProtection(c, "o/n", "main")).toEqual({ enforce_admins: { enabled: true } });
+    await putBranchProtection(c, "o/n", "main", { enforce_admins: true });
+    await addRequiredStatusChecks(c, "o/n", "main", ["test"]);
+    expect(calls).toEqual([
+      ["getBranchProtection", { owner: "o", repo: "n", branch: "main" }],
+      ["updateBranchProtection", { owner: "o", repo: "n", branch: "main", enforce_admins: true }],
+      ["addStatusCheckContexts", { owner: "o", repo: "n", branch: "main", contexts: ["test"] }],
+    ]);
   });
 });
 
@@ -232,8 +417,8 @@ describe("the live writes go through lib/github.ts's Octokit client (SC-893)", (
 
   test("a failure with no HTTP status is 'could not write', not 'GitHub refused'", async () => {
     const writer: RepoWriter = {
+      ...recorder().writer,
       patchRepo: async () => { throw new Error("no GitHub credential found"); },
-      setVariable: async () => {},
     };
     const out = await applyRepoSettings(settled({ repoSettings: read({ ...ON, autoMerge: false }) }), { ...NONE, mergeSettings: true }, writer);
     expect(out[0]).toMatchObject({ status: "UNMEASURED" });
@@ -291,7 +476,7 @@ describe("applyRepoSettingFlags counts what could not be applied, for the exit s
     expect(asked.lines.join("\n")).not.toContain("an audit");
     // a bare --setup audit is a read: no line, no write; with --fix (audit false) it is the ask
     expect(await applyRepoSettingFlags(root, [root, "--setup"], rec.writer, true)).toEqual({ lines: [], unmeasured: 0 });
-    expect((await applyRepoSettingFlags(root, [root, "--setup"], rec.writer, false)).unmeasured).toBe(2);
+    expect((await applyRepoSettingFlags(root, [root, "--setup"], rec.writer, false)).unmeasured).toBe(3);
     const plain = await applyRepoSettingFlags(root, [root], rec.writer);
     expect(plain).toEqual({ lines: [], unmeasured: 0 });
   });
