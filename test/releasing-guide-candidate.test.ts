@@ -91,6 +91,32 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     expect(step3).toContain("git grep -l 'X.Y.Z-rc.N'");
   });
 
+  test("steps 5 and 6 each post one line on the step-0 release issue, under the lane's own login (#3894)", () => {
+    const step5 = GUIDE.slice(GUIDE.indexOf("# 5. Tag the SHA"), GUIDE.indexOf("# 6. Wait for the run"));
+    const step6 = GUIDE.slice(GUIDE.indexOf("# 6. Wait for the run"), GUIDE.indexOf("# 7. Published half"));
+    // step 5: after the tag is pushed, one line naming the tag, the sha and the run
+    expect(step5.indexOf("git push origin vX.Y.Z")).toBeGreaterThan(-1);
+    const afterPush = step5.slice(step5.indexOf("git push origin vX.Y.Z"));
+    expect(afterPush).toContain("gh issue comment <step-0 issue> -R hornjason/rungate");
+    expect(afterPush).toContain("Tagged vX.Y.Z at $SHA; release run");
+    expect(afterPush).toContain("gh run list --workflow release.yml --branch vX.Y.Z");
+    // step 6: release-wait's reading is posted whatever it reads, not only on PUBLISHED
+    expect(step6).toContain("gh issue comment <step-0 issue> -R hornjason/rungate");
+    expect(step6).toContain("scripts/release-wait.ts --version X.Y.Z");
+    // only PUBLISHED prints on stdout; the four refusals print on stderr, so both are captured
+    expect(step6).toMatch(/release-wait\.ts --version X\.Y\.Z 2>&1\) \|\| RC=\$\?/);
+    expect(step6.indexOf("gh issue comment")).toBeGreaterThan(step6.indexOf("release-wait.ts --version X.Y.Z 2>&1"));
+    // a comment that fails must not decide the step's exit code: the reading does
+    expect(step6).toContain('exit "$RC"');
+    expect(step6.indexOf('exit "$RC"')).toBeGreaterThan(step6.indexOf("gh issue comment"));
+    // a comment that fails after the tag is pushed must not read as a failed tag
+    expect(afterPush).toMatch(/gh issue comment[\s\S]*\|\| echo "WARN/);
+    // never a token prefix on a comment (#3883)
+    for (const step of [step5, step6]) {
+      expect(step).not.toMatch(/(GH_TOKEN|GITHUB_TOKEN)=\S*\s+gh issue comment/);
+    }
+  });
+
   test("the candidate's PR merges with a merge commit, because the guard needs its tag on main", () => {
     const s = section(TWO_CUTS);
     expect(s).toContain(" --merge --match-head-commit");
