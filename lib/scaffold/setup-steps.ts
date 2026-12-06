@@ -471,6 +471,14 @@ export function evaluateSteps(c: SetupContext, steps: readonly SetupStep[] = SET
 
 export const NOTHING_OWED = "SETUP: nothing owed";
 
+/**
+ * The boundary with the fleet (ADR-047 decision 6, SC-2849): steps 13-14 of
+ * the #622 list belong to the fleet manager. One line says so; it is not a
+ * step, takes no reading and never changes the closing line.
+ */
+export const FLEET_BOUNDARY_LINE =
+  "FLEET: lanes, machines, parity, workers, Ready depth and reference checkouts are the fleet manager's — setup reads none of them";
+
 const label = (s: SetupStep) => (s.n === null ? "+" : String(s.n));
 
 /**
@@ -503,7 +511,7 @@ export function setupReport(rows: { step: SetupStep; state: StepState }[]): stri
       ...owed.map(r => `step ${label(r.step)} owed — ${(r.state as { command: string }).command}`),
       ...unread.map(r => `step ${label(r.step)} UNMEASURED — ${(r.state as { why: string }).why}`),
     ];
-    return [...lines, `SETUP: not done — ${parts.length > 0 ? parts.join("; ") : "no step was read"}${beside}`];
+    return [...lines, FLEET_BOUNDARY_LINE, `SETUP: not done — ${parts.length > 0 ? parts.join("; ") : "no step was read"}${beside}`];
   }
-  return [...lines, `${NOTHING_OWED}${beside}`];
+  return [...lines, FLEET_BOUNDARY_LINE, `${NOTHING_OWED}${beside}`];
 }

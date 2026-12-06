@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3906-rg-w388",
+      "paths": [
+        "lib/scaffold/setup-steps.ts",
+        "test/setup-steps.test.ts"
+      ],
+      "issue": 3906
+    }
+  ]
+}
