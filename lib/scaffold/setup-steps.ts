@@ -560,6 +560,8 @@ export async function applyAiReviewFlag(
     } else {
       try {
         const config = JSON.parse(readFileSync(where, "utf-8")) as Record<string, unknown>;
+        const plain = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
+        if (config.ci !== undefined && !plain(config.ci)) throw new Error("ci is not an object; fix it by hand, it is not rewritten");
         const ci = (config.ci ?? {}) as Record<string, unknown>;
         // A region or model already in the block stays unless a flag replaces it; key order is not a difference.
         const kept = ci.vertex !== null && typeof ci.vertex === "object" ? ci.vertex as Record<string, unknown> : {};
@@ -597,8 +599,11 @@ export async function applyAiReviewFlag(
   }
 
   if (flags.mode === "oauth" || flags.mode === "api-key") {
-    const ci = (() => { try { return tryLoadRungateConfig(root)?.ci; } catch { return undefined; } })();
-    if (vertexCiConfig(ci).config) say("OWED: ci.vertex is set and wins over the secret; remove it from the rungate config for this provider to be used");
+    const ci = tryLoadRungateConfig(root)?.ci;
+    if (ci !== undefined && (ci === null || typeof ci !== "object" || Array.isArray(ci))) {
+      say("UNMEASURED: ci in the rungate config is not an object, so whether ci.vertex wins over the secret cannot be read; fix it by hand");
+      unmeasured++;
+    } else if (vertexCiConfig(ci).config) say("OWED: ci.vertex is set and wins over the secret; remove it from the rungate config for this provider to be used");
     if (!existsSync(jobFile)) say(`OWED: ${AI_REVIEW_WORKFLOW_FILE} is not in the tree, so no job reads this credential; \`rungate scaffold --fix\` writes it`);
   }
 

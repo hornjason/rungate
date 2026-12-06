@@ -205,6 +205,27 @@ describe("SC-2846: none on a tree with no job file, and a null ci.vertex", () =>
   });
 });
 
+describe("SC-2846: a ci that is not an object is refused, never overwritten or crashed on", () => {
+  const cfg = (root: string) => join(root, ".claude", "rungate", "config.json");
+  test("vertex leaves a string ci untouched and counts it unmeasured", async () => {
+    const root = project();
+    writeFileSync(cfg(root), JSON.stringify({ project: "x", ci: "deep" }) + "\n");
+    const before = readFileSync(cfg(root), "utf-8");
+    const r = await applyAiReviewFlag(root, VERTEX, { audit: false, probes: probes(read([])) });
+    expect(readFileSync(cfg(root), "utf-8")).toBe(before);
+    expect(r.unmeasured).toBeGreaterThan(0);
+    expect(r.lines.join("\n")).toContain("ci is not an object");
+  });
+
+  test("oauth with ci: null reports UNMEASURED instead of throwing", async () => {
+    const root = project();
+    writeFileSync(cfg(root), JSON.stringify({ project: "x", ci: null }) + "\n");
+    const r = await applyAiReviewFlag(root, ["--ai-review", "oauth"], { audit: true, probes: probes(read([])) });
+    expect(r.unmeasured).toBeGreaterThan(0);
+    expect(r.lines.join("\n")).toContain("not an object");
+  });
+});
+
 describe("SC-2846: a credential the job would not use is said, not reported met", () => {
   const API = ["--ai-review", "api-key"];
   test("an API key beside an OAuth token is shadowed: the job resolves oauth first", async () => {
