@@ -709,3 +709,27 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       placement: Phase 7
       proved-by: test/live-board-items.test.ts "SC-2841: the classification is data, pinned to the IDs the ADR names"
       fingerprint: f2f6bdad
+- [ ] SC-2842: `rungate scaffold --setup` runs every consumer-setup step as one table of steps (ADR-047) and ends on exactly one line: `SETUP: nothing owed` only when every step was read and none is owed, otherwise each owed step named with its exact command; a step it could not read is printed `UNMEASURED` with its reason and is never counted as done, and a step a person attested to is listed as acknowledged, not read (behavioral)
+      needs: test
+      placement: Phase 7
+- [ ] SC-2843: `rungate scaffold --bot <login>` makes that login a collaborator on the repository with write access and a writer on the project board, defaulting to `rungate-bot` under `--setup`, and reads both back afterwards; a login it cannot read access for is printed `UNMEASURED`, never done (ADR-047) (behavioral)
+      needs: test
+      placement: Phase 7
+- [ ] SC-2844: `rungate scaffold` takes `--protect`, `--merge-settings` and `--require-closing-ref`, each a flag an agent sets with no person (ADR-047): `--protect` makes the default branch require the process checks and conversation resolution, `--merge-settings` turns on auto-merge, delete-branch-on-merge and update-branch, and `--require-closing-ref` sets `RUNGATE_REQUIRE_CLOSING_REF` to `true`; each is on under `--setup`, writes to GitHub only when asked so a plain scaffold changes no repository setting, a second run changes nothing, and a setting it cannot read or write is printed `UNMEASURED` with its reason (behavioral)
+      needs: test
+      placement: Phase 7
+- [ ] SC-2845: `rungate scaffold --board new|<id>` and `--hold-labels` make or adopt the project board through `board-init`, write `board.holdLabels` (default `helm-hold, ready-for-human, needs-info`) and `board.engineSpec`, `board.milestonePrefix` and `board.expediteLabel` into the config, and create the labels `work-this-next`, `helm-hold` and `needs-criterion` on the repository, each on under `--setup` and a second run changing nothing (ADR-047) (behavioral)
+      needs: test
+      placement: Phase 7
+- [ ] SC-2846: `rungate scaffold --ai-review vertex|key|none` asks which AI-review provider the consumer uses, writes the `ci.vertex` block or the API-key secret reference that choice needs, or removes the AI-review job for `none`, and the options it offers are the providers the providers spike reported, so no provider appears there that the spike did not measure; the credential is a person step printed as one command and then checked, and an unreadable credential is printed `UNMEASURED` (ADR-047) (behavioral)
+      needs: test
+      placement: Phase 7
+- [ ] SC-2847: Setup checks the board token `RUNGATE_PROJECT_TOKEN` by what it can reach, not by its name: it reads `repository{id}` for the consumer's own repository and makes a board write that changes nothing, and a token that cannot see the repository or cannot write the board is printed OWED with the command that replaces it, one that could not be tried is printed `UNMEASURED` with its reason (ADR-047) (behavioral)
+      needs: test
+      placement: Phase 7
+- [ ] SC-2848: Setup prints, for each machine that runs a lane, the one command that gives Claude Code trust for the repository folder, and reads trust on the machine it runs on from Claude Code's own record of accepted folders; a machine it cannot read is printed `UNMEASURED` with its reason, and trust on any other machine is never reported as done (ADR-047) (behavioral)
+      needs: test
+      placement: Phase 7
+- [ ] SC-2849: Setup names the fleet half of the consumer list (lanes, machines, parity, workers, Ready depth and reference checkouts) as owned by the fleet manager, prints one line saying so, and reads none of it, so that no rungate setup line claims a fleet step done or owed (ADR-047) (behavioral)
+      needs: test
+      placement: Phase 7
