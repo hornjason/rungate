@@ -97,13 +97,13 @@ export interface BotWriter {
   grantBoardWriter(projectId: string, login: string): Promise<{ logins: string[]; total: number }>;
 }
 
-/** The live writer. The client is built on first write, so a run that writes nothing needs no credential. */
-export function liveBotWriter(): BotWriter {
-  let client: GitHubClient | undefined;
-  const get = () => (client ??= createGitHubClient());
+/** The live writer. A client is built on first use of each kind, so a run that writes nothing needs no credential; the board write takes the board-purpose token (RUNGATE_BOARD_TOKEN), the repository write the repository one. */
+export function liveBotWriter(make: (purpose: "repo" | "board") => GitHubClient = createGitHubClient): BotWriter {
+  const clients: { repo?: GitHubClient; board?: GitHubClient } = {};
+  const get = (purpose: "repo" | "board") => (clients[purpose] ??= make(purpose));
   return {
-    addCollaborator: (slug, login) => addRepoCollaborator(get(), slug, login),
-    grantBoardWriter: (projectId, login) => grantBoardWriter(get(), projectId, login),
+    addCollaborator: (slug, login) => addRepoCollaborator(get("repo"), slug, login),
+    grantBoardWriter: (projectId, login) => grantBoardWriter(get("board"), projectId, login),
   };
 }
 

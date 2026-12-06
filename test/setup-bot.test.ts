@@ -16,6 +16,7 @@ import {
   DEFAULT_BOT,
   botBoardState,
   botRepoState,
+  liveBotWriter,
   parseBotFlag,
   readRepoAccess,
   type BotWriter,
@@ -345,4 +346,21 @@ describe("SC-2843: the CLI", () => {
     expect(bad.stdout).toContain("--bot: --bot \"bad_login\" is not a GitHub login");
     expect(bad.status).toBe(1);
   }, 120_000);
+});
+
+describe("SC-2843: the live writer asks for the token that fits each write", () => {
+  test("the collaborator PUT takes the repository-purpose client and the board mutation the board-purpose one", async () => {
+    const asked: string[] = [];
+    const client = {
+      rest: { repos: { addCollaborator: async () => ({ data: {} }) } },
+      graphql: async (q: string) =>
+        q.includes("updateProjectV2Collaborators")
+          ? { updateProjectV2Collaborators: { collaborators: { totalCount: 1, nodes: [{ login: "b" }] } } }
+          : { user: { id: "U1" } },
+    } as unknown as GitHubClient;
+    const w = liveBotWriter(purpose => (asked.push(purpose), client));
+    await w.addCollaborator("o/n", "b");
+    await w.grantBoardWriter("PVT_1", "b");
+    expect(asked).toEqual(["repo", "board"]);
+  });
 });

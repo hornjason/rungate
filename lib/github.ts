@@ -190,8 +190,8 @@ export interface ListPRsOptions {
  * Client is created once per call — callers should cache the instance
  * (D-4: single auth point, created once per process).
  */
-export function createGitHubClient(): GitHubClient {
-  const token = resolveGitHubToken();
+export function createGitHubClient(purpose: "repo" | "board" = "repo"): GitHubClient {
+  const token = resolveGitHubToken(process.env, purpose);
   if (!token) {
     throw new Error(
       "no GitHub credential found — GITHUB_TOKEN environment variable is not set, GH_TOKEN is not set, " +
