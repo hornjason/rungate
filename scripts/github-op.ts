@@ -70,6 +70,7 @@ import {
   filingBatch,
   REPO_FILINGS_PER_DAY,
   budgetKeyFor,
+  repoFilingsCap,
   releaseUnlessWon,
   NON_CHECKOUT_RUN,
   committedFilingCap,
@@ -142,7 +143,11 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
   // same read the `gh issue create` gate makes. This door used to read the
   // working tree, so an agent refused by the gate could edit its own
   // `ship.mode` and file through here instead (review of PR #2094).
-  const { cap, unreadable, unreadableSource, committedUnmeasured } = committedFilingCap(readCommittedConfig(gitCommittedFiles(projectRoot)));
+  const { cap, unreadable, unreadableSource, committedUnmeasured, repoBudget } = committedFilingCap(readCommittedConfig(gitCommittedFiles(projectRoot)));
+  // #3934: a committed `board.filingsPerRun` above the repository's fixed
+  // budget raises it, for THIS checkout's repository alone, as in the gate.
+  // This door takes no trailing-day reading, so the floor is the whole raise.
+  const repoCap = origin === reading.repo ? repoFilingsCap(null, repoBudget).cap : REPO_FILINGS_PER_DAY;
   // No `origin/main` to read is not a corrupt config: there is nothing to
   // parse and nothing that could raise the cap, so the run takes the STRICT
   // cap and says so, as the gate does — a refusal here would block every
@@ -196,6 +201,7 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
     // The repository the issue lands in, so the repository-wide budget counts
     // this filing: `--repo` is the target, as for the CLI door (#3286, #3449).
     budgetKey: origin,
+    repoCap,
   });
 
   // Every non-WON reading gives back what it took, in one place, before any
@@ -213,7 +219,7 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
       // that source moves.
       (outcome.scope === "repository"
         ? `${origin} has already had ${outcome.already} issue(s) reserved by every checkout in the last ` +
-          `${RUN_WINDOW_MS / 3_600_000}h, and the repository budget is ${REPO_FILINGS_PER_DAY}, shared across checkouts. ` +
+          `${RUN_WINDOW_MS / 3_600_000}h, and the repository budget is ${repoCap}, shared across checkouts. ` +
           `A fresh worktree is no reason to retry. Tool-path filings are metered too as of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and the overflow is a comment.`
         : `this run has already filed ${outcome.already} issue(s) in the last ` +
           `${RUN_WINDOW_MS / 3_600_000}h, and the cap is ${cap}. Tool-path filings are metered too as ` +

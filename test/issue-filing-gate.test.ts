@@ -9112,6 +9112,45 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
     expect(foreign.refusal ?? "").toContain("repository cap 24");
   });
 
+  test("FG-3934a: a committed board.filingsPerRun of 36 admits the 31st filing while opened >= closed", async () => {
+    // Control is FG-3791b below: the same ledger and reading with no override
+    // is refused at 24, so this row cannot pass by a raised fixed budget.
+    const r = await gate(30, { reading: "MEASURED", opened: 40, closed: 31 }, { ship: DIRECT, board: { filingsPerRun: 36 } });
+    expect(r.rows[0].refusal, "the run cap was raised but the repository budget stayed 24").toBeNull();
+  });
+
+  test("FG-3934d: the 36th filing is admitted under an override of 36", async () => {
+    const admitted = await gate(35, { reading: "MEASURED", opened: 40, closed: 31 }, { ship: DIRECT, board: { filingsPerRun: 36 } });
+    expect(admitted.rows[0].refusal, "ordinal 36 of 36 is within the budget").toBeNull();
+  });
+
+  test("FG-3934b: the 37th filing is refused OVER_CAP naming the raised budget and board.filingsPerRun", async () => {
+    const committed = { ship: DIRECT, board: { filingsPerRun: 36 } };
+    const growth: NetGrowthReading = { reading: "MEASURED", opened: 40, closed: 31 };
+    const r = await gate(36, growth, committed);
+    expect(r.rows[0].refusal).toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("36");
+    expect(r.refusal ?? "").toContain("`board.filingsPerRun`");
+  });
+
+  test("FG-3934c: an override raises only this checkout's repository, never another's budget", async () => {
+    const other = "other/target";
+    const filing = FILING.replace("gh issue create ", `gh issue create --repo ${other} `);
+    const r = await filingGate(filing, {
+      projectRoot: tree({ ship: DIRECT, board: { filingsPerRun: 36 } }),
+      now: at,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => reserved(30, other),
+      appendLedger: () => true,
+      readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
+      readPlan: { list: () => [] as string[], show: () => null },
+      readRemote: () => remote,
+      readGrowth: async () => ({ reading: "MEASURED", opened: 40, closed: 31 }),
+    });
+    expect(r.rows[0].refusal, "an override in this checkout's config admitted a filing into other/target's 31st").toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 24");
+  });
+
   test("FG-3791b: at 30 reserved with opened 40 >= closed 31, it refuses OVER_CAP naming cap 24", async () => {
     const r = await gate(30, { reading: "MEASURED", opened: 40, closed: 31 });
     expect(r.rows[0].refusal).toBe("OVER_CAP");
