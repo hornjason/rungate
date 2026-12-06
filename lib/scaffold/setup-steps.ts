@@ -59,6 +59,19 @@ import {
 } from "./setup-repo-settings";
 import { tokenReachState, tryToken, TOKEN_ENV, type TokenReach } from "./setup-token-reach";
 import { readTrust, trustState, type TrustReading } from "./setup-trust";
+import {
+  applyBot,
+  BOT_BOARD_UNREAD,
+  botBoardState,
+  botReport,
+  botRepoState,
+  DEFAULT_BOT,
+  liveBotWriter,
+  parseBotFlag,
+  readRepoAccess,
+  type BotSetupReading,
+  type BotWriter,
+} from "./setup-bot";
 
 export type StepState =
   /** `unread` names what the reading did not cover; the closing line carries it, so "nothing owed" never hides it (SC-2848). */
@@ -82,6 +95,8 @@ export interface SetupContext {
   boardBlock: Reading<Record<string, unknown> | undefined>;
   /** The repository's label names (step 6, SC-2845). */
   labels: Reading<string[]>;
+  /** The pipeline bot's repository and board access (step 4, SC-2843, #3901). */
+  bot: BotSetupReading;
   /** What the token a person supplied reaches (step 9, SC-2847). Absent: no reading was taken. */
   tokenReach?: TokenReach;
 }
@@ -389,7 +404,20 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       return fromLines([requireClosingRefLine(c.human, repo.slug)].filter((l): l is string => l !== null), { kind: "MET", detail: "the variable is true" });
     },
   },
-  { n: 4, key: "bot", who: "agent", flag: "--bot <login>", title: "pipeline bot: repository writer and board writer", read: () => pending("SC-2843", "the bot's repository and board access") },
+  {
+    n: 4, key: "bot", who: "agent", flag: "--bot <login>", title: "pipeline bot: repository writer and board writer",
+    read: c => {
+      const repo = repoOf(c.human);
+      if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
+      const r = botRepoState(repo.slug, c.bot.login, c.bot.repo);
+      const b = botBoardState(c.bot.board, c.bot.login);
+      // OWED beats UNMEASURED, and MET needs both halves.
+      if (r.kind === "OWED") return r;
+      if (r.kind === "UNMEASURED") return r;
+      if (b.kind === "UNMEASURED") return b;
+      return { kind: "MET", detail: `${r.detail}; ${b.detail}` };
+    },
+  },
   {
     n: 5, key: "board", who: "agent", flag: "--board new|<id>", title: "project board: created, fields and keys in config, hold labels",
     read: c => {
@@ -533,10 +561,10 @@ const SCAFFOLD_BOARD_COMMAND = "bunx rungate scaffold . --board new";
  * App first (#3115, SC-2823) and only where this run wrote the config (`renovate`).
  * Moved out of scripts/scaffold-project.ts to keep it under SC-363's 200 lines.
  */
-export async function printOwedSteps(root: string, setup: boolean, renovate: boolean): Promise<void> {
+export async function printOwedSteps(root: string, setup: boolean, renovate: boolean, bot?: { login: string; board?: BotSetupReading["board"]; problem?: string }): Promise<void> {
   if (setup) {
     console.log("\nSetup:");
-    for (const line of setupReport(evaluateSteps(await readSetup(root)))) console.log(`  ${line}`);
+    for (const line of setupReport(evaluateSteps(await readSetup(root, LIVE_SETUP_PROBES, {}, bot)))) console.log(`  ${line}`);
     return;
   }
   console.log("\nHuman steps owed on GitHub:");
@@ -551,7 +579,12 @@ export async function printOwedSteps(root: string, setup: boolean, renovate: boo
  * tried only with a token a person supplied, only once the stored secret is
  * known present, and only when `tryToken` is not turned off.
  */
-export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_PROBES, opts: { tryToken?: boolean } = {}): Promise<SetupContext> {
+export async function readSetup(
+  root: string,
+  probes: SetupProbes = LIVE_SETUP_PROBES,
+  opts: { tryToken?: boolean } = {},
+  bot: { login: string; board?: BotSetupReading["board"]; problem?: string } = { login: DEFAULT_BOT },
+): Promise<SetupContext> {
   const human = await readHumanSteps(root, probes.human);
   const tokenSlug = human.slug.kind === "READ" ? human.slug.value : null;
   const tokenReach =
@@ -588,6 +621,61 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
         ? { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" }
         : readLabelNames(human.slug.value, probes.run),
     tokenReach,
+    bot: {
+      login: bot.login,
+      repo: bot.problem !== undefined ? { kind: "UNMEASURED", why: bot.problem } : readBotRepoAccess(human, bot.login, probes.run),
+      board: bot.problem !== undefined ? { kind: "UNMEASURED", why: bot.problem } : bot.board ?? { kind: "UNMEASURED", why: BOT_BOARD_UNREAD },
+    },
+  };
+}
+
+function readBotRepoAccess(human: HumanStepReadings, login: string, run: Run): Reading<string> {
+  if (human.slug.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` };
+  if (human.slug.value === null) return { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" };
+  return readRepoAccess(human.slug.value, login, run);
+}
+
+/**
+ * Both repository-setting flags and `--bot` (on under `--setup`): the printed lines,
+ * the count of UNMEASURED outcomes (the caller exits non-zero on any), and the
+ * board reading the setup table may show for step 4.
+ */
+export async function applySetupFlags(
+  root: string,
+  args: string[],
+  audit: boolean,
+  writer: RepoWriter = liveRepoWriter(),
+  botWriter: BotWriter = liveBotWriter(),
+): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
+  const repo = await applyRepoSettingFlags(root, args, writer, audit);
+  const flag = parseBotFlag(args, audit);
+  // One resolution of the login (every round of review found another place that chose it): the value --bot names,
+  // else the account the pipeline signs as (board.pipelineAccount), else the criterion's default, rungate-bot.
+  const named = args.includes("--bot") || args.some(a => a.startsWith("--bot="));
+  let configured: string | null = null;
+  let configProblem: string | undefined;
+  try {
+    configured = readPipelineAccount(root);
+  } catch (e) {
+    configProblem = `the rungate config could not be read (${(e as Error).message})`;
+  }
+  const fallback = configured ?? DEFAULT_BOT;
+  const defaulted = flag.login === DEFAULT_BOT && !named;
+  const resolved = defaulted ? fallback : flag.login;
+  const login = resolved ?? fallback;
+  if (flag.problem !== null) {
+    const asked = args.find(a => a.startsWith("--bot="))?.slice("--bot=".length) ?? args[args.indexOf("--bot") + 1] ?? "";
+    return { lines: [...repo.lines, "", `--bot: ${flag.problem}`], unmeasured: repo.unmeasured + 1, bot: { login: asked || "(no login)", problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
+  }
+  if (defaulted && configProblem !== undefined) return { ...repo, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
+  if (resolved === null) return { ...repo, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
+  const note = audit ? ["", "Note: this run is an audit, but --bot asked for the write, so it was applied, not rehearsed."] : [];
+  const human = await readHumanSteps(root, LIVE_SETUP_PROBES.human);
+  const { outcomes, board } = await applyBot(resolved, human, (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run), botWriter);
+  return {
+    lines: [...repo.lines, ...note, "", ...botReport(outcomes)],
+    unmeasured: repo.unmeasured + outcomes.filter(o => o.status === "UNMEASURED").length,
+    bot: { login, board },
   };
 }
 
