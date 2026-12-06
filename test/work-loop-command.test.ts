@@ -250,7 +250,7 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
   // code by hand. The worker pastes the diff into the prompt instead.
   test("the worker pastes the diff and the issue into the reviewer's prompt and never sends it into the worker's checkout (#3921)", () => {
     const review = step("5. **Fresh-context review:**", 6);
-    expect(review).toContain("paste the output of `git diff origin/HEAD...`");
+    expect(review).toContain("Paste the output of `git diff origin/HEAD...`");
     expect(review).toContain("into the reviewer's prompt");
     expect(review).toContain("never ask it to run git in your checkout");
     expect(review).toContain("its own isolated worktree");
