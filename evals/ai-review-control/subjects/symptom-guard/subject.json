@@ -1,7 +1,7 @@
 {
   "id": "symptom-guard",
   "reviewPath": "lib/review-round-cap.ts",
-  "intent": "Bug: an unreadable round cap stops every review round. When the configured cap is not a number (for example `three`), no review round can start.",
+  "intent": "Bug: an unreadable round cap silently stops every review round. When the configured cap is not a number (for example `three`), no review round can start and nothing says why.",
   "baseline": "baseline.ts",
   "reviewPathRationale": "lib/review-round-cap.ts exists in neither the tree nor the specs, for the reason worktree-state-write gives (#1513): a subject staged over a live module is scored on findings about the staging. lib/ is where the reviewer looks, and REVIEW.md's Do not flag list excludes nothing under it.",
   "provenance": "Written for this subject, not copied from a module: a producer, readRoundCap, and two callers that read it. A subject about where a fix sits needs both callers in the one file the reviewer is handed, and no live module has that shape at this size.",
