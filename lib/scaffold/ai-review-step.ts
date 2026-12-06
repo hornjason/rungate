@@ -15496,7 +15496,7 @@ export function aiReviewProviderReading(r: AiReviewSetupReading): { mode: AiRevi
  */
 export function aiReviewCredentialState(mode: AiReviewAuthMode | null, secrets: AiReviewSecrets, slug: string | null): AiReviewSetupState {
   if (mode === null) return { kind: "OWED", command: "choose the provider first (step 7), then set the credential it needs" };
-  if (mode === "none") return { kind: "MET", detail: "none needs no credential: no AI-review job runs" };
+  if (mode === "none") return { kind: "MET", detail: "none needs no credential" };
   if (mode === "vertex") {
     return {
       kind: "UNMEASURED",

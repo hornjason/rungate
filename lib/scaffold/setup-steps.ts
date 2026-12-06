@@ -534,10 +534,10 @@ export async function applyAiReviewFlag(
   root: string,
   args: string[],
   opts: { audit: boolean; probes?: SetupProbes },
-): Promise<{ lines: string[]; unmeasured: number }> {
+): Promise<{ lines: string[]; unmeasured: number; after: () => void }> {
   const flags = parseAiReviewFlags(args);
-  if (flags.refusal !== null) return { lines: ["", "AI review:", `  REFUSED: ${flags.refusal}`], unmeasured: 1 };
-  if (flags.mode === null) return { lines: [], unmeasured: 0 };
+  if (flags.refusal !== null) return { lines: ["", "AI review:", `  REFUSED: ${flags.refusal}`], unmeasured: 1, after: () => {} };
+  if (flags.mode === null) return { lines: [], unmeasured: 0, after: () => {} };
   const probes = opts.probes ?? LIVE_SETUP_PROBES;
   const lines: string[] = ["", "AI review:"];
   let unmeasured = 0;
@@ -553,17 +553,26 @@ export async function applyAiReviewFlag(
       say(`REFUSED: ${made.refusal}`);
       unmeasured++;
     } else if (where === null) {
-      say("UNMEASURED: this tree has no rungate config to write ci.vertex into; run `rungate scaffold --fix` first");
+      say("UNMEASURED: this tree has no rungate config to write ci.vertex into; run `rungate scaffold --fix` without --ai-review first, then this command again");
       unmeasured++;
     } else {
       try {
         const config = JSON.parse(readFileSync(where, "utf-8")) as Record<string, unknown>;
         const ci = (config.ci ?? {}) as Record<string, unknown>;
-        if (JSON.stringify(ci.vertex) === JSON.stringify(made.block)) {
+        // A region or model already in the block stays unless a flag replaces it; key order is not a difference.
+        const kept = ci.vertex !== null && typeof ci.vertex === "object" ? ci.vertex as Record<string, unknown> : {};
+        const block: Record<string, unknown> = { ...made.block };
+        for (const k of ["region", "model"]) if (block[k] === undefined && typeof kept[k] === "string") block[k] = kept[k];
+        const canon = (o: unknown) => JSON.stringify(o, Object.keys(o as object).sort());
+        const refused = vertexCiConfig({ vertex: block });
+        if (refused.config === null) {
+          say(`REFUSED: ${refused.reason}`);
+          unmeasured++;
+        } else if (ci.vertex !== undefined && canon(ci.vertex) === canon(block)) {
           say("ci.vertex: unchanged");
         } else {
-          if (!opts.audit) writeFileSync(where, JSON.stringify({ ...config, ci: { ...ci, vertex: made.block } }, null, 2) + "\n");
-          say(`ci.vertex: ${opts.audit ? "would write" : "written"} ${JSON.stringify(made.block)}${would}`);
+          if (!opts.audit) writeFileSync(where, JSON.stringify({ ...config, ci: { ...ci, vertex: block } }, null, 2) + "\n");
+          say(`ci.vertex: ${opts.audit ? "would write" : "written"} ${JSON.stringify(block)}${would}`);
         }
       } catch (e) {
         say(`UNMEASURED: ${where} could not be read or written (${(e as Error).message})`);
@@ -572,12 +581,14 @@ export async function applyAiReviewFlag(
     }
   }
 
+  const jobFile = join(workflowsIn(root), AI_REVIEW_WORKFLOW_FILE);
+  // The write steps `--fix` runs after this write ai-review.yml back unconditionally, so the caller runs `after` once they are done.
+  let after = () => {};
   if (flags.mode === "none") {
-    const file = join(workflowsIn(root), AI_REVIEW_WORKFLOW_FILE);
-    if (!existsSync(file)) say(`${AI_REVIEW_WORKFLOW_FILE}: already absent`);
+    if (!existsSync(jobFile)) say(`${AI_REVIEW_WORKFLOW_FILE}: already absent`);
     else {
-      if (!opts.audit) rmSync(file);
-      say(`${AI_REVIEW_WORKFLOW_FILE}: ${opts.audit ? "would remove" : "removed"}${would}`);
+      if (!opts.audit) { rmSync(jobFile); after = () => rmSync(jobFile, { force: true }); }
+      say(`${AI_REVIEW_WORKFLOW_FILE}: ${opts.audit ? "would remove" : "removed, and again after this run's write steps"}${would}`);
     }
     say("note: a later `scaffold --fix` writes the job back and conformity names its absence; drop `ai-review` from the required checks too");
   }
@@ -585,6 +596,7 @@ export async function applyAiReviewFlag(
   if (flags.mode === "oauth" || flags.mode === "api-key") {
     const ci = (() => { try { return tryLoadRungateConfig(root)?.ci; } catch { return undefined; } })();
     if (vertexCiConfig(ci).config) say("OWED: ci.vertex is set and wins over the secret; remove it from the rungate config for this provider to be used");
+    if (!existsSync(jobFile)) say(`OWED: ${AI_REVIEW_WORKFLOW_FILE} is not in the tree, so no job reads this credential; \`rungate scaffold --fix\` writes it`);
   }
 
   const human = await readHumanSteps(root, probes.human);
@@ -596,7 +608,11 @@ export async function applyAiReviewFlag(
   const credential = aiReviewCredentialState(flags.mode, secrets, slug);
   say(reviewLine("credential", credential));
   if (credential.kind === "UNMEASURED" && flags.mode !== "vertex") unmeasured++;
-  return { lines, unmeasured };
+  // The job resolves oauth before api-key, so a key set beside an oauth token is never used.
+  if (flags.mode === "api-key" && secrets.kind === "READ" && secrets.value.includes("CLAUDE_CODE_OAUTH_TOKEN")) {
+    say("OWED: CLAUDE_CODE_OAUTH_TOKEN is also set and the job uses it before the API key; delete that secret for this provider to be used");
+  }
+  return { lines, unmeasured, after };
 }
 
 /**

@@ -96,11 +96,11 @@ console.log("---");
 // a stack trace. Checked here, on the real project, before either branch: an
 // audit runs the steps against a clone it deletes before this catch prints,
 // so the refusal raised inside the clone would name a path that is gone.
-let aiReview: { lines: string[]; unmeasured: number } = { lines: [], unmeasured: 0 }; try {
+let aiReview: Awaited<ReturnType<typeof applyAiReviewFlag>> = { lines: [], unmeasured: 0, after: () => {} }; try {
 assertScaffoldConfigReadable(projectPath);
 aiReview = await applyAiReviewFlag(projectPath, args, { audit: !fix }); // SC-2846: before the write steps, so --fix regenerates ai-review.yml from the ci.vertex this run wrote
 if (fix) {
-  runScaffoldWriteSteps(projectPath, projectType, actions, { force, commit, profile, autoFix, pruneConsumers });
+  runScaffoldWriteSteps(projectPath, projectType, actions, { force, commit, profile, autoFix, pruneConsumers }); aiReview.after();
 } else {
   // Audit does not PREDICT what --fix would do; it does it, against a clone,
   // and reports what the real steps said (#398). The previous audit branch was

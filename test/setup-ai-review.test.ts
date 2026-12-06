@@ -77,7 +77,7 @@ const VERTEX = ["--ai-review", "vertex", "--vertex-project", "my-gcp-proj", "--v
 describe("SC-2846: --ai-review offers the providers the spike measured", () => {
   test("the options are the spike's four, and Bedrock, which the spike reports not wired, is refused", () => {
     expect([...AI_REVIEW_SETUP_PROVIDERS]).toEqual(["vertex", "oauth", "api-key", "none"]);
-    expect(AI_REVIEW_SETUP_PROVIDERS).toBe(AI_REVIEW_MODES);
+    expect([...AI_REVIEW_MODES]).toEqual(["vertex", "oauth", "api-key", "none"]);
     const spike = readFileSync(join(ROOT, "docs/spikes/ai-review-providers.md"), "utf-8");
     // Each offered provider has its own measured section in the spike…
     for (const heading of ["### 1. Anthropic API key", "### 2. Claude subscription OAuth token", "### 3. Vertex through Workload Identity Federation", "### 5. No AI review"]) {
@@ -122,6 +122,17 @@ describe("SC-2846: vertex writes the ci.vertex block the generated job accepts",
     expect(r.lines.join("\n")).toContain("ci.vertex: unchanged");
   });
 
+  test("a region and model already in the block survive a rerun without those flags, and key order is not a change", async () => {
+    const root = project({ vertex: { workloadIdentityProvider: PROVIDER, project: "my-gcp-proj", region: "europe-west4", model: "claude-opus-4-5" } });
+    const before = readFileSync(join(root, ".claude", "rungate", "config.json"), "utf-8");
+    const r = await applyAiReviewFlag(root, VERTEX, { audit: false, probes: probes(read([])) });
+    expect(readFileSync(join(root, ".claude", "rungate", "config.json"), "utf-8")).toBe(before);
+    expect(r.lines.join("\n")).toContain("ci.vertex: unchanged");
+    const other = project({ vertex: { project: "old-proj", workloadIdentityProvider: PROVIDER, region: "europe-west4" } });
+    await applyAiReviewFlag(other, VERTEX, { audit: false, probes: probes(read([])) });
+    expect(configOf(other).ci.vertex).toEqual({ project: "my-gcp-proj", workloadIdentityProvider: PROVIDER, region: "europe-west4" });
+  });
+
   test("an audit says what it would write and writes nothing", async () => {
     const root = project();
     const r = await applyAiReviewFlag(root, VERTEX, { audit: true, probes: probes(read([])) });
@@ -155,6 +166,40 @@ describe("SC-2846: none removes the AI-review job", () => {
     expect(existsSync(join(root, ".github", "workflows", "ci.yml"))).toBe(true);
     expect(r.lines.join("\n")).toContain("removed");
     expect(r.lines.join("\n")).toContain("credential: none needs no credential");
+    expect(r.lines.join("\n")).not.toContain("no AI-review job runs");
+  });
+
+  test("the write steps --fix runs next put the job back, so `after` removes it again", async () => {
+    const root = project();
+    const file = join(root, ".github", "workflows", AI_REVIEW_WORKFLOW_FILE);
+    const r = await applyAiReviewFlag(root, ["--ai-review", "none"], { audit: false, probes: probes(read([])) });
+    writeFileSync(file, "name: AI Review\n"); // what runScaffoldWriteSteps does
+    r.after();
+    expect(existsSync(file)).toBe(false);
+    const kept = project();
+    const keptFile = join(kept, ".github", "workflows", AI_REVIEW_WORKFLOW_FILE);
+    const audit = await applyAiReviewFlag(kept, ["--ai-review", "none"], { audit: true, probes: probes(read([])) });
+    audit.after();
+    expect(existsSync(keptFile)).toBe(true);
+  });
+});
+
+describe("SC-2846: a credential the job would not use is said, not reported met", () => {
+  const API = ["--ai-review", "api-key"];
+  test("an API key beside an OAuth token is shadowed: the job resolves oauth first", async () => {
+    const r = await applyAiReviewFlag(project(), API, { audit: true, probes: probes(read(["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"])) });
+    expect(r.lines.join("\n")).toContain("CLAUDE_CODE_OAUTH_TOKEN is also set");
+    const alone = await applyAiReviewFlag(project(), API, { audit: true, probes: probes(read(["ANTHROPIC_API_KEY"])) });
+    expect(alone.lines.join("\n")).not.toContain("also set");
+  });
+
+  test("oauth or api-key with no ai-review.yml in the tree says no job reads the credential", async () => {
+    const root = project();
+    rmSync(join(root, ".github", "workflows", AI_REVIEW_WORKFLOW_FILE));
+    const r = await applyAiReviewFlag(root, ["--ai-review", "oauth"], { audit: true, probes: probes(read(["CLAUDE_CODE_OAUTH_TOKEN"])) });
+    expect(r.lines.join("\n")).toContain("no job reads this credential");
+    const present = await applyAiReviewFlag(project(), ["--ai-review", "oauth"], { audit: true, probes: probes(read(["CLAUDE_CODE_OAUTH_TOKEN"])) });
+    expect(present.lines.join("\n")).not.toContain("no job reads");
   });
 });
 
