@@ -3,9 +3,7 @@
     {
       "owner": "w/3904-nuc-w77",
       "paths": [
-        "lib/scaffold/human-steps.ts",
-        "lib/scaffold/setup-token-reach.ts",
-        "test/setup-token-reach.test.ts"
+        "lib/scaffold/setup-steps.ts"
       ],
       "issue": 3904
     }
