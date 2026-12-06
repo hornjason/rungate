@@ -238,7 +238,9 @@ export function scanDocsDirectory(
     topFiles = readdirSync(docsDir).filter(f => f.endsWith(".md"));
     subDirs = readdirSync(docsDir, { withFileTypes: true })
       .filter(d => d.isDirectory() && !categoryDirs.includes(`docs/${d.name}`))
-      .map(d => d.name);
+      .map(d => d.name)
+      .sort(); // readdir order is filesystem-dependent; rows must not be (#3870)
+    topFiles.sort();
   } catch {
     skipped.push("docs/");
     return [];
