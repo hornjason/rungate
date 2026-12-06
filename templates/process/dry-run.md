@@ -57,7 +57,7 @@ none, say so and stop.
    `GITHUB_TOKEN`, then `GH_TOKEN`, then the login `gh` holds, and reports UNMEASURED
    naming the missing login without one: run `gh auth login`. The spec and
    milestone prefix are `board.engineSpec` and `board.milestonePrefix` in the rungate config.
-   - issues and order links: `{{CLI}} plan-issues --decompose <doc> --repo <owner/name>`
+   - issues and order links: `{{CLI}} plan-issues --decompose <doc> --repo <owner/name> --dry-run`
    - milestones, if the document adds or moves a phase: `{{CLI}} plan-spec <spec> --repo <owner/name> --prefix <prefix>`
    - phase-order links: `{{CLI}} plan-deps --repo <owner/name> --milestone-prefix <prefix>`
 {{READY_NOW}}

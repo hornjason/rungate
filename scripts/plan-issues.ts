@@ -199,7 +199,7 @@ const LIVE_GITHUB: PlanIssuesGitHub = {
   },
 };
 
-const USAGE = `rungate plan-issues (--repair | --decompose) <plan.md> --repo <owner/name> [--write] [--json]
+const USAGE = `rungate plan-issues (--repair | --decompose) <plan.md> --repo <owner/name> [--dry-run | --write] [--json]
 
   --repair     an approved repair plan. A table of
                | Issue | Phase | Repair | Criteria | Confidence | Why |
@@ -220,10 +220,13 @@ const USAGE = `rungate plan-issues (--repair | --decompose) <plan.md> --repo <ow
                the plan is read, and a plan whose earlier text cannot be
                read rewrites nothing and says so.
   --repo       owner/name. Defaults to $GITHUB_REPOSITORY.
+  --dry-run    the preview, spelled out: prints what the bare form prints and
+               mutates nothing. Refused with --write. A permission rule can
+               allow exactly "plan-issues … --dry-run" and never --write.
   --write      apply it. Without this nothing is mutated.
   --json       the whole reading.
 
-rungate plan-issues --place --repo <owner/name> [--issue <N>] [--write] [--json] [--project-root <dir>]
+rungate plan-issues --place --repo <owner/name> [--issue <N>] [--dry-run | --write] [--json] [--project-root <dir>]
 
   Move each open issue into the phase milestone its criteria hold, read from
   every spec that opts in with board: { scope: active, prefix } (SC-2779).
@@ -1065,7 +1068,7 @@ async function decompose(
   if (!write) {
     // Only the Files pass can fail in a dry run: it reads bodies.
     for (const f of failed) console.error(`  FAILED: ${f}`);
-    console.log(`\nNothing written. Re-run with --write to apply.`);
+    console.log(`\nNothing written (--dry-run, or no --write). Re-run with --write, without --dry-run, to apply.`);
     return failed.length > 0 ? REFUSAL_EXIT : 0;
   }
   console.log(
@@ -1256,7 +1259,7 @@ async function place(gh4: PlaceGitHub, root: string, repo: string, write: boolea
     return REFUSAL_EXIT;
   }
   if (!write) {
-    console.log(`\nNothing written. Re-run with --write to apply.`);
+    console.log(`\nNothing written (--dry-run, or no --write). Re-run with --write, without --dry-run, to apply.`);
     return 0;
   }
   console.log(`\nWRITING`);
@@ -1285,6 +1288,7 @@ export async function main(
         decompose: { type: "string" },
         repo: { type: "string" },
         write: { type: "boolean", default: false },
+        "dry-run": { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         "project-root": { type: "string" },
         "accepted-since": { type: "string" },
@@ -1303,6 +1307,13 @@ export async function main(
     return REFUSAL_EXIT;
   }
   const { values } = parsed;
+  // #3908: --dry-run spells the preview out, so a permission rule can allow
+  // exactly `plan-issues … --dry-run`. Refused before any mode runs: the
+  // contradiction is the whole reason the flag exists.
+  if (values["dry-run"] && values.write) {
+    console.error(`plan-issues: --dry-run and --write cannot be combined — --dry-run mutates nothing and --write applies the plan; pass one\n\n${USAGE}`);
+    return REFUSAL_EXIT;
+  }
   if (values.families) {
     // A listing, not a plan: alone, so nothing it prints is mistaken for a write.
     if (values.place || values.repair || values.decompose || values["accepted-since"] !== undefined || values["accepted-since-last-run"] !== undefined || values["milestone-prefix"] !== undefined || values.spec !== undefined || values.write || values.json) {
@@ -1326,7 +1337,7 @@ export async function main(
   if (values.place) {
     // A third plan, read from the specs rather than from a file: one at a time.
     if (values.repair || values.decompose || values["accepted-since"] !== undefined || values["accepted-since-last-run"] !== undefined || values["milestone-prefix"] !== undefined || values.spec !== undefined) {
-      console.error(`plan-issues: --place reads every opted-in spec itself — pass it with --repo, --write, --json and --project-root only\n\n${USAGE}`);
+      console.error(`plan-issues: --place reads every opted-in spec itself — pass it with --repo, --dry-run, --write, --json and --project-root only\n\n${USAGE}`);
       return REFUSAL_EXIT;
     }
     const placeRepo = values.repo ?? process.env.GITHUB_REPOSITORY;
@@ -1595,7 +1606,7 @@ export async function main(
   }
 
   if (!values.write) {
-    console.log(`\nNothing written. Re-run with --write to apply.`);
+    console.log(`\nNothing written (--dry-run, or no --write). Re-run with --write, without --dry-run, to apply.`);
     return 0;
   }
   console.log(`\nWRITING`);
