@@ -722,9 +722,11 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       placement: Phase 7
       proved-by: test/setup-repo-settings.test.ts "SC-2844: the three flags, each on under --setup"
       fingerprint: f4d717c8
-- [ ] SC-2845: `rungate scaffold --board new|<id>` and `--hold-labels` make or adopt the project board through `board-init`, write `board.holdLabels` (default `helm-hold, ready-for-human, needs-info`) and `board.engineSpec`, `board.milestonePrefix` and `board.expediteLabel` into the config, and create the labels `work-this-next`, `helm-hold` and `needs-criterion` on the repository, each on under `--setup` and a second run changing nothing (ADR-047) (behavioral)
+- [x] SC-2845: `rungate scaffold --board new|<id>` and `--hold-labels` make or adopt the project board through `board-init`, write `board.holdLabels` (default `helm-hold, ready-for-human, needs-info`) and `board.engineSpec`, `board.milestonePrefix` and `board.expediteLabel` into the config, and create the labels `work-this-next`, `helm-hold` and `needs-criterion` on the repository, each on under `--setup` and a second run changing nothing (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
+      proved-by: test/board-init.test.ts "SC-2845: scaffold --board and --hold-labels make the board, the keys and the labels through board-init"
+      fingerprint: a528d7bc
 - [ ] SC-2846: `rungate scaffold --ai-review vertex|oauth|api-key|none` asks which AI-review provider the consumer uses, writes the `ci.vertex` block or the API-key secret reference that choice needs, or removes the AI-review job for `none`, and the options it offers are the providers the providers spike reported, so no provider appears there that the spike did not measure; the credential is a person step printed as one command and then checked, and an unreadable credential is printed `UNMEASURED` (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
