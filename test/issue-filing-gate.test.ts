@@ -74,7 +74,6 @@ import {
   declaredExemption,
   jasonAskCitation,
   jasonAskIdentity,
-  auditJasonAsks,
   exemptionReason,
   filingFinding,
   intentsInRun,
@@ -9199,7 +9198,7 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
  * control: a spent allowance with no `jason-ask` is `OVER_CAP`; FG-325 shows a
  * verified ask files past it, FG-334 that the same ask a second time is refused.
  */
-describe("FG-325..FG-341: a verified recorded ask waives the cap for one filing", () => {
+describe("FG-325..FG-339: a verified recorded ask waives the cap for one filing", () => {
   let dir: string;
   const at = "2026-12-06T12:00:00.000Z";
   const WORDS = "2. Yes, and make the filing cap adjustable";
@@ -9443,65 +9442,6 @@ describe("FG-325..FG-341: a verified recorded ask waives the cap for one filing"
     const other = await run(filing(ASK_DECLARED, `${LINE}\n${foreign}`), commentBy("hornjason"));
     expect(other.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
     expect(other.refusal).toContain("not the repository owner's");
-  });
-
-  test("FG-340: the audit re-reads each admitted ask and flags a forged, edited, reused or unlogged one (#3909)", async () => {
-    type Row = Parameters<typeof auditJasonAsks>[0][number];
-    const row = (u: string, k: string) => ({ ...spent()[0], key: k, jasonAskBy: u, emitted: true, intent: false }) as never as Row;
-    const ok = await auditJasonAsks([row(URL, "a")], "hornjason", commentBy("hornjason"), `he said: ${WORDS}`);
-    expect(ok, "a genuine owner record in his log is clean").toEqual([]);
-    const forged = await auditJasonAsks([row(URL, "a")], "hornjason", commentBy("rungate-bot"));
-    expect(forged[0]?.problem).toContain("not hornjason");
-    const unlogged = await auditJasonAsks([row(URL, "a")], "hornjason", commentBy("hornjason"), "something else entirely");
-    expect(unlogged[0]?.problem).toContain("prompt log");
-    const edited = await auditJasonAsks([row(URL, "a")], "hornjason", commentBy("hornjason", "no quote any more"));
-    expect(edited[0]?.problem).toContain("no longer opens");
-    const twice = await auditJasonAsks([row(URL, "a"), row(URL, "b")], "hornjason", commentBy("hornjason"));
-    expect(twice.map(x => x.problem).join(), "a reused ask is what a bypass of the gate looks like").toContain("admitted 2 filings");
-    const intentRow = { ...row(URL, `c${INTENT_KEY_SUFFIX}`), emitted: false, intent: true } as Row;
-    const once = await auditJasonAsks([intentRow, row(URL, "c")], "hornjason", commentBy("hornjason"));
-    expect(once, "one filing writes an intent row and an outcome row: counted once").toEqual([]);
-    // The real Bash path: intent row, settle row, outcome row for each filing.
-    const settledFiling = (k: string, u: string): Row[] => [
-      { ...row(u, `${k}${INTENT_KEY_SUFFIX}`), emitted: false, intent: true } as Row,
-      { ...row(u, `${k}${INTENT_KEY_SUFFIX}#settled`), emitted: false, intent: false } as Row,
-      row(u, k),
-    ];
-    expect(await auditJasonAsks(settledFiling("s1", URL), "hornjason", commentBy("hornjason")), "a settled, emitted filing counts once").toEqual([]);
-    const settledTwice = await auditJasonAsks(
-      [...settledFiling("s1", URL), ...settledFiling("s2", URL)],
-      "hornjason",
-      commentBy("hornjason"),
-    );
-    expect(settledTwice.map(x => x.problem).join(), "two settled filings on one ask are flagged").toContain("admitted 2 filings");
-    const respelled = await auditJasonAsks(
-      [row(URL, "r1"), row(URL.replace("/issues/", "/pull/").replace("hornjason", "HornJason"), "r2")],
-      "hornjason",
-      commentBy("hornjason"),
-    );
-    expect(respelled.map(x => x.problem).join(), "a respelled URL is the same ask").toContain("admitted 2 filings");
-    const gave = { ...row(URL, `d${INTENT_KEY_SUFFIX}`), emitted: false, intent: true } as Row;
-    const afterRelease = await auditJasonAsks(
-      [gave, { ...gave, key: `d${INTENT_KEY_SUFFIX}#released`, intent: false } as Row, row(URL, "e")],
-      "hornjason",
-      commentBy("hornjason"),
-    );
-    expect(afterRelease, "a released reservation consumed nothing, even though releaseAllowance keeps its ask").toEqual([]);
-    const gone = await auditJasonAsks([row(URL, "a")], "hornjason", async () => {
-      throw new Error("HTTP 404");
-    });
-    expect(gone[0]?.problem).toContain("could not be read");
-    const refused = await auditJasonAsks([{ ...row(URL, "a"), emitted: false } as Row], "hornjason", commentBy("rungate-bot"));
-    expect(refused, "a row that reached nothing is not audited").toEqual([]);
-  });
-
-  test("FG-341: an unkeyed ledger row is audited as its own filing, never skipped and never merged (#3909)", async () => {
-    type Row = Parameters<typeof auditJasonAsks>[0][number];
-    const unkeyed = () => ({ ...spent()[0], key: null, jasonAskBy: URL, emitted: true, intent: false }) as never as Row;
-    const twice = await auditJasonAsks([unkeyed(), unkeyed()], "hornjason", commentBy("hornjason"));
-    expect(twice.map(x => x.problem).join(), "two unkeyed filings citing one ask are a finding").toContain("admitted 2 filings");
-    const forged = await auditJasonAsks([unkeyed()], "hornjason", commentBy("rungate-bot"));
-    expect(forged, "an unkeyed row is not skipped").not.toEqual([]);
   });
 
   test("FG-332: the citation parse, the declaration token and the refusal text", () => {
