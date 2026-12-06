@@ -224,6 +224,20 @@ describe("#1929: a card already in Ready is held to Ready's entry condition", ()
     expect(code).toMatch(/const heldInReady = heldInReadyCount\(readyIncumbents, READY_COLUMN, holdLabelsNow\);/);
   });
 
+  test("#3884: a Ready card of another repository never takes the --repo issue's labels that share its number", () => {
+    const code = readFileSync(join(ROOT, "scripts/board-ready.ts"), "utf-8")
+      .split("\n")
+      .filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l))
+      .join("\n");
+    expect(code, "the board query must select the card's repository").toMatch(
+      /on Issue\{number state repository\{nameWithOwner\}/);
+    expect(code).toMatch(/foreignReady\.add\(n\.content\.number\)/);
+    expect(
+      code,
+      "a foreign card's labels must be [] rather than labelsOf's entry for the same bare number",
+    ).toMatch(/labels: foreignReady\.has\(num\) \? \[\] : \(labelsOf\.get\(num\) \?\? \[\]\)/);
+  });
+
   test("#3884: heldInReadyCount counts exactly the cards incumbentDecisions demotes for a hold label", () => {
     const cards = [
       inc({ number: 1, labels: ["needs-info"] }),
