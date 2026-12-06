@@ -132,7 +132,7 @@ async function main(): Promise<void> {
   const raw = (await readPayload()).trim();
   if (!raw) refuse("the payload is empty, so no reading was taken. This is UNMEASURED, not a clean pull request.");
 
-  let pr: { number?: number; body?: string; files?: unknown; closingIssuesReferences?: unknown };
+  let pr: { number?: number; title?: string; body?: string; files?: unknown; closingIssuesReferences?: unknown };
   try {
     pr = JSON.parse(raw);
   } catch (e) {
@@ -527,6 +527,7 @@ async function main(): Promise<void> {
     linked.length,
     repoNameWithOwner,
     rerun,
+    typeof pr.title === "string" ? pr.title : null,
   );
   if (failure !== null) {
     const message = closingRequirementMessage(failure, prNumber);

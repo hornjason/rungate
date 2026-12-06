@@ -347,6 +347,7 @@ export function excusesCriterion(prBody: string, id: string): boolean {
  */
 export type ClosingRequirementFailure =
   | { kind: "NO_ISSUE"; rawReferenceCount: number; repoNameWithOwner: string; rerun: string }
+  | { kind: "RELEASE_CLOSES_CARRIER"; carriers: { issue: number; ids: string[] }[]; /** `#77 (SC-12)`, one per carrier: what the message names. */ named: string }
   | { kind: "NO_CRITERION"; issues: number[]; rerun: string; nearMisses: string }
   | {
       kind: "UNTICKED";
@@ -359,6 +360,30 @@ export type ClosingRequirementFailure =
       /** The exact words that excuse each criterion instead. */
       excuses: string;
     };
+
+/**
+ * A release pull request's title (RELEASING.md step 8): `chore(release): X.Y.Z — …`.
+ * The audit reads the title only for this question, and only when the payload carries one.
+ */
+export const RELEASE_TITLE = /^chore\(release\)[:(!]/;
+
+/**
+ * #3888: a release closes the release issue filed for it (RELEASING.md step 0), never an
+ * issue that carries a criterion. #3750 and #3768 were criterion-label carriers and also
+ * a release's issue, so each release's merge closed a criterion's only open issue and
+ * board-conformance read "names no open issue" until the helm reopened it by hand.
+ */
+export function releaseCarriers(
+  prTitle: string | null,
+  linkedIssues: ReadonlyMap<number, ClosedIssue>,
+  criteria: ClosingCriteria,
+): { issue: number; ids: string[] }[] {
+  if (prTitle === null || !RELEASE_TITLE.test(prTitle.trim())) return [];
+  return [...linkedIssues]
+    .sort(([a], [b]) => a - b)
+    .map(([issue, body]) => ({ issue, ids: criterionAnswer(body, criteria.ids).names }))
+    .filter(c => c.ids.length > 0);
+}
 
 /**
  * Third, after an issue is closed and has answered the criterion question
@@ -377,11 +402,14 @@ export function closingRequirement(
   rawReferenceCount: number,
   repoNameWithOwner: string,
   rerun: string,
+  prTitle: string | null = null,
 ): ClosingRequirementFailure | null {
   if (owesNoClosingReference(changedPaths, author)) return null;
   if (linkedIssues.size === 0) {
     return { kind: "NO_ISSUE", rawReferenceCount, repoNameWithOwner, rerun };
   }
+  const carriers = releaseCarriers(prTitle, linkedIssues, criteria);
+  if (carriers.length > 0) return { kind: "RELEASE_CLOSES_CARRIER", carriers, named: carriers.map(c => `#${c.issue} (${c.ids.join(", ")})`).join(", ") };
   const ordered = [...linkedIssues].sort(([a], [b]) => a - b);
   const issues = ordered
     .filter(([, issue]) => !criterionAnswer(issue, criteria.ids).answered)
@@ -431,6 +459,16 @@ export function closingRequirementMessage(f: ClosingRequirementFailure, prNumber
       `whose changed files are all session-record files owes none, and a dependency bump the ` +
       `update bot opened that changes only dependency manifests and files the scaffold owns. ` +
       `Editing the body re-runs this check by itself.`
+    );
+  }
+  if (f.kind === "RELEASE_CLOSES_CARRIER") {
+    return (
+      `PR #${prNumber} is a release and closes issue(s) that carry a criterion: ${f.named}. Merging ` +
+      `would close the criterion's only open issue, and board-conformance would read it as naming no ` +
+      `open issue until somebody reopens the carrier by hand (#3888).\n\n` +
+      `A release closes the issue filed for it (RELEASING.md step 0), whose body says ` +
+      `"${NAMES_NONE}: a release." Change the closing keyword in the body to ` +
+      `"Refs" for the carrier and say "Fixes #<release issue>". Editing the body re-runs this check by itself.`
     );
   }
   if (f.kind === "UNTICKED") {

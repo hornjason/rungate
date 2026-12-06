@@ -569,8 +569,8 @@ describe("SC-2737: every pull request closes an issue that names a criterion", (
     expect(yml).toMatch(/closingIssuesReferences\(first: \d+\) \{ totalCount\s*nodes \{ number title body /);
     expect(yml).toContain("closingIssuesTotal: .closingIssuesReferences.totalCount");
     // SC-2827: who opened it, forwarded as GitHub's node.
-    expect(yml).toContain("number body author { login __typename }");
-    expect(yml).toContain("{number, body, author, files:");
+    expect(yml).toContain("number title body author { login __typename }");
+    expect(yml).toContain("{number, title, body, author, files:");
     expect(yml).toContain("RUNGATE_REQUIRE_CLOSING_REF: ${{ vars.RUNGATE_REQUIRE_CLOSING_REF }}");
     // #2045: generated, so it calls the published CLI rather than a script
     // path a consumer does not have.

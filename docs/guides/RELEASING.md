@@ -122,6 +122,11 @@ the wrapper when you copy a step.
 #    --repo. The body needs the sections the filing gate asks for and the line
 #    "This serves no criterion: a release." #2195 is a worked example.
 #    File one per cut: a candidate's PR and the final's PR each close one.
+#    Never close an issue that carries a criterion (#3750, #3768 did): the
+#    carrier is the criterion's only open issue, and closing it leaves
+#    board-conformance F2 reading "names no open issue" until somebody reopens
+#    it. closing-references refuses a `chore(release)` PR that closes one
+#    (#3888); criterion-successor re-carries it when a close slips past.
 
 # 1. What the registry serves now = PUBLISHED below
 npm view rungate version

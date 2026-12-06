@@ -55,7 +55,7 @@ export const CLOSING_REFERENCES_COMMAND = "audit-closing-references";
 const QUERY_LINES = [
   "query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {",
   "repository(owner: $owner, name: $name) { pullRequest(number: $number) {",
-  "number body author { login __typename }",
+  "number title body author { login __typename }",
   "files(first: 100, after: $endCursor) {",
   "totalCount pageInfo { hasNextPage endCursor } nodes { path changeType } }",
   "closingIssuesReferences(first: 100) { totalCount",
@@ -92,7 +92,7 @@ fi
 # repeats, and the first page's is kept.
 gh api graphql --paginate -f query="$QUERY" \\
   -f owner="\${GITHUB_REPOSITORY%/*}" -f name="\${GITHUB_REPOSITORY#*/}" -F number="$number" \\
-  --jq '.data.repository.pullRequest | {number, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount}' \\
+  --jq '.data.repository.pullRequest | {number, title, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount}' \\
   | jq -cs '.[0] + {files: (map(.files // []) | add)}' \\
   | bunx rungate@${version} ${CLOSING_REFERENCES_COMMAND} --repo "$GITHUB_REPOSITORY"
 `;
