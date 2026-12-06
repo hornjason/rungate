@@ -731,9 +731,11 @@ acceptance test, so it is also the honest answer to *when is the engine done*
 - [ ] SC-2847: Setup checks the board token `RUNGATE_PROJECT_TOKEN` by what it can reach, not by its name: GitHub never returns a secret's value, so setup tries the token the person supplies to it, never the owner's gh login, and the stored secret itself stays unread, so its step is listed acknowledged, not read, beside the closing line; with no token supplied the reach is printed `UNMEASURED`, never done; given one, it reads `repository{id}` for the consumer's own repository and makes a board write that changes nothing, and a token that cannot see the repository or cannot write the board is printed OWED with the command that replaces it, one that could not be tried is printed `UNMEASURED` with its reason (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
-- [ ] SC-2848: Setup prints, for each machine that runs a lane, the one command that gives Claude Code trust for the repository folder, and reads trust on the machine it runs on from Claude Code's own record of accepted folders; a machine it cannot read is printed `UNMEASURED` with its reason, and trust on any other machine is never reported as done (ADR-047) (behavioral)
+- [x] SC-2848: Setup prints, for each machine that runs a lane, the one command that gives Claude Code trust for the repository folder, and reads trust on the machine it runs on from Claude Code's own record of accepted folders; a machine it cannot read is printed `UNMEASURED` with its reason, and trust on any other machine is never reported as done (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
+      proved-by: test/setup-trust.test.ts "SC-2848: this machine's trust is read from Claude Code's record of accepted folders"
+      fingerprint: a0d1ebb3
 - [ ] SC-2849: Setup names the fleet half of the consumer list (lanes, machines, parity, workers, Ready depth and reference checkouts) as owned by the fleet manager, prints one line saying so, and reads none of it, so that no rungate setup line claims a fleet step done or owed (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
