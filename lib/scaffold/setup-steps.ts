@@ -482,12 +482,18 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
 
 /**
  * The printed lines of `--merge-settings` and `--require-closing-ref` (both
- * under `--setup`) for `args`: empty, and nothing read or written, when none is set.
+ * under `--setup`) for `args`: no lines, and nothing read or written, when none is set.
+ * `unmeasured` counts the settings GitHub refused or that could not be read: the
+ * caller exits non-zero on any, so a CI step that passes a flag sees the refusal.
  */
-export async function applyRepoSettingFlags(root: string, args: string[], write: GhWrite = LIVE_GH_WRITE): Promise<string[]> {
+export async function applyRepoSettingFlags(root: string, args: string[], write: GhWrite = LIVE_GH_WRITE): Promise<{ lines: string[]; unmeasured: number }> {
   const flags = parseRepoSettingFlags(args);
-  if (!anyRepoSetting(flags)) return [];
-  return ["", "Repository settings:", ...repoSettingsReport(applyRepoSettings(await readSetup(root), flags, write)).map(l => `  ${l}`)];
+  if (!anyRepoSetting(flags)) return { lines: [], unmeasured: 0 };
+  const outcomes = applyRepoSettings(await readSetup(root), flags, write);
+  return {
+    lines: ["", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
+    unmeasured: outcomes.filter(o => o.status === "UNMEASURED").length,
+  };
 }
 
 function readRepoSettingsFor(human: HumanStepReadings, run: Run): Reading<RepoSettings> {

@@ -180,7 +180,8 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 // one command, or UNMEASURED with why — never "done". It ends with the project
 // board's row: board.id, and whether the project token can write it (#2485).
 // ADR-047, #3900: --merge-settings and --require-closing-ref (both under --setup) write to GitHub only when asked, with or without --fix.
-for (const line of await applyRepoSettingFlags(projectPath, args)) console.log(line);
+const repoSettingFlags = await applyRepoSettingFlags(projectPath, args);
+for (const line of repoSettingFlags.lines) console.log(line);
 if (setup) {
   // ADR-047, SC-2842: the one table of setup steps replaces the three-step list
   // below, which it subsumes, and ends on one closing line. Reads only.
@@ -195,4 +196,5 @@ if (isStepIncluded("createCiWorkflows", profile)) console.log(`  ${renovateAppSt
 for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
 }
 
-if (refusals > 0) process.exit(1);
+// A flag whose write GitHub refused is a refusal too: exit non-zero, never 0 beside an UNMEASURED line.
+if (refusals > 0 || repoSettingFlags.unmeasured > 0) process.exit(1);

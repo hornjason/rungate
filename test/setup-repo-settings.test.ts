@@ -173,3 +173,20 @@ describe("the report", () => {
     ]);
   });
 });
+
+describe("applyRepoSettingFlags counts what could not be applied, for the exit status (#3900)", () => {
+  test("a flag on a tree with no GitHub repository reports unmeasured: 1, and no flag reports 0 and no lines", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { applyRepoSettingFlags } = await import("../lib/scaffold/setup-steps");
+    const root = mkdtempSync(join(tmpdir(), "repo-flags-"));
+    const rec = recorder();
+    const asked = await applyRepoSettingFlags(root, [root, "--merge-settings"], rec.write);
+    expect(asked.unmeasured).toBe(1);
+    expect(asked.lines.join("\n")).toContain("--merge-settings: UNMEASURED");
+    expect(rec.calls).toEqual([]);
+    const plain = await applyRepoSettingFlags(root, [root], rec.write);
+    expect(plain).toEqual({ lines: [], unmeasured: 0 });
+  });
+});
