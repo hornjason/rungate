@@ -2710,7 +2710,7 @@ export async function auditJasonAsks(
   const keys = new Set(rows.map(r => r.key));
   const filings = new Map<string, { by: string; counted: boolean }>();
   for (const r of rows) {
-    if (typeof r.jasonAskBy !== "string") continue;
+    if (typeof r.jasonAskBy !== "string" || typeof r.key !== "string") continue;
     const isIntent = r.intent === true;
     const base = isIntent && r.key.endsWith(INTENT_KEY_SUFFIX) ? r.key.slice(0, -INTENT_KEY_SUFFIX.length) : r.key;
     let counted = false;
