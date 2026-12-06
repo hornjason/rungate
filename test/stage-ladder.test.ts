@@ -21,14 +21,14 @@
  * suite went red naming it, green again on restore.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 import { BOARD_SNAPSHOT_DIR_ENV } from "../scripts/board-conformance";
 import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { generateProjectState } from "../lib/scaffold/steps";
-import { decideLiveBoard, isLiveBoardItem } from "../lib/live-board-items";
+import { decideLiveBoard, isLiveBoardItem, mergeBaseReadApplies } from "../lib/live-board-items";
 import {
   COMMAND_NOT_FOUND,
   ITEM_SCOPES,
@@ -41,6 +41,11 @@ import {
   readsLiveBoard,
   rereadShort,
   liveBoardDecision,
+  mergeBaseReadingOf,
+  splitInherited,
+  checkoutMergeBase,
+  removeMergeBase,
+  type MergeBaseReading,
   readLiveBoardDiff,
   type DiffReading,
   type GitRun,
@@ -244,16 +249,16 @@ const COMPLETE_STAGES = 8;
  * no `pipefail` at all; on macOS it is bash in POSIX mode, which does. The
  * same string would have been fail-closed here and fail-open in CI.
  */
-const run = (cmd: string, timeoutMs?: number, boardDir: string = BOARD_KEPT_FOR_THIS_RUN) =>
+const run = (cmd: string, timeoutMs?: number, boardDir: string = BOARD_KEPT_FOR_THIS_RUN, cwd: string = ROOT) =>
   spawnSync("bash", ["-o", "pipefail", "-c", cmd], {
-    cwd: ROOT,
+    cwd,
     encoding: "utf-8",
     timeout: timeoutMs,
     env: { ...process.env, [BOARD_SNAPSHOT_DIR_ENV]: boardDir },
   });
 
 /** What running a verify command gave back. */
-type Exec = (cmd: string, timeoutMs?: number, boardDir?: string) => Pick<ReturnType<typeof run>, "status" | "stdout" | "stderr">;
+type Exec = (cmd: string, timeoutMs?: number, boardDir?: string, cwd?: string) => Pick<ReturnType<typeof run>, "status" | "stdout" | "stderr">;
 
 /** A DONE item's refusal, as the report shows it. */
 const refusal = (item: { id: string; verify: string; what: string }, r: ReturnType<Exec>): string =>
@@ -318,6 +323,9 @@ function verifyDoneItems(
   // #3664: the default runs them, so a caller that does not decide
   // never skips. Only the live plan's case passes the diff's decision.
   liveBoard: LiveBoardDecision = { run: true, why: "live-board done items: RUN — no decision was passed" },
+  // ADR-048 (SC-2850): given on a pull request, an item still short after the re-reads is read
+  // once more against the merge base's tree. Absent, a short item fails as it always did.
+  mergeBase?: { base: string; read: (item: LiveShort) => MergeBaseReading },
 ) {
   const checked: string[] = [];
   const failed: string[] = [];
@@ -326,6 +334,7 @@ function verifyDoneItems(
   const unmeasured: string[] = [];
   const skippedLive: string[] = [];
   const liveShort: LiveShort[] = [];
+  const inherited: string[] = [];
 
   for (const stage of stageList) {
     for (const item of stage.items) {
@@ -372,18 +381,26 @@ function verifyDoneItems(
 
   // A board that stays short through every re-read is reported with the last
   // take's output, and how long it was given.
-  for (const still of retakeLiveItems(
+  const stillShort = retakeLiveItems(
     liveShort,
     exec,
     () => wait(LIVE_BOARD_REREAD_WAIT_MS),
     i => unmeasured.push(`${i.id}: ${i.verify} (could not run on a re-read)`),
-  )) {
+  );
+  // SC-2850: only what is still short is read at the merge base, and only the merge base's
+  // own `short` excuses it. Without a merge base to read, every item fails as before.
+  const split = mergeBase
+    ? splitInherited(stillShort, mergeBase.read, mergeBase.base)
+    : { own: stillShort.map((item) => ({ item, note: "" })), inherited: [] };
+  for (const { item: still, note } of split.own) {
     failed.push(
       `${still.report}\n     (still short after ${LIVE_BOARD_REREADS} re-reads, ${LIVE_BOARD_REREAD_WAIT_MS / 1000}s apart, ` +
-        `each on a board produced afresh; the output above says whether the last take read a short board, was refused, or was killed — #3246)`,
+        `each on a board produced afresh; the output above says whether the last take read a short board, was refused, or was killed — #3246)` +
+        (note ? `\n     ${note}` : ""),
     );
   }
-  return { checked, failed, deferred, credentialed, unmeasured, skippedLive };
+  for (const { line } of split.inherited) inherited.push(line);
+  return { checked, failed, deferred, credentialed, unmeasured, skippedLive, inherited };
 }
 
 /** The pull request's diff, read the way ADR-042 Decision 4 names: `git diff --name-only origin/main...HEAD`. */
@@ -393,6 +410,41 @@ const gitInRoot: GitRun = (args) => {
   return { status: r.status, stdout: r.stdout ?? "" };
 };
 const diffReading = (): DiffReading => readLiveBoardDiff(gitInRoot);
+
+/**
+ * ADR-048 (SC-2850): on a pull request, the reader of one live item against the merge base's
+ * tree. The tree is checked out once, on the first item that needs it, in this same job; `cleanup`
+ * removes it. `undefined` off a pull request, where there is no merge base to read.
+ */
+function mergeBaseReader(): { base: string; read: (item: LiveShort) => MergeBaseReading; cleanup: () => void } | undefined {
+  if (!mergeBaseReadApplies(process.env)) return undefined;
+  const reading = diffReading();
+  const base = reading.read ? reading.base : "";
+  const parent = mkdtempSync(join(tmpdir(), "rg-2850-base-"));
+  const dir = join(parent, "tree");
+  let tree: { ok: true } | { ok: false; why: string } | undefined;
+  const read = (item: LiveShort): MergeBaseReading => {
+    if (!reading.read) return { read: "unread", why: `the diff was not read: ${reading.why}` };
+    if (!tree) {
+      tree = checkoutMergeBase(gitInRoot, base, dir);
+      // The merge base's tree has no installed packages of its own: the commands run on this one's.
+      if (tree.ok && existsSync(join(ROOT, "node_modules"))) symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
+    }
+    if (!tree.ok) return { read: "unread", why: tree.why };
+    const fresh = mkdtempSync(join(tmpdir(), "rg-2850-reread-"));
+    try {
+      const r = run(item.verify, REREAD_COMMAND_BUDGET_MS, fresh, dir);
+      return mergeBaseReadingOf(r, COMMAND_NOT_FOUND, refusal(item, r));
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
+  };
+  const cleanup = () => {
+    if (tree?.ok) removeMergeBase(gitInRoot, dir);
+    rmSync(parent, { recursive: true, force: true });
+  };
+  return { base, read, cleanup };
+}
 
 /**
  * One re-read's command budget. A live read took about 5s in 2026-11 (see
@@ -631,6 +683,66 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     });
   });
 
+  // ADR-048, the merge-base reading: a planted merge base answers for each item, so each way it can
+  // answer is observed. The head's item is short in every case (exit 1).
+  const baseReads = (read: MergeBaseReading) => {
+    const asked: string[] = [];
+    return { asked, mb: { base: "0123456789abcdef", read: (i: LiveShort) => (asked.push(i.id), read) } };
+  };
+  test("merge base: an item short at the head and short at the merge base is inherited — named with both readings, not failed", () => {
+    const { asked, mb } = baseReads({ read: "short", report: "main said: 3 of 30 short" });
+    const r = verifyDoneItems(planted("B1", "echo head says short; exit 1"), run, noWait, undefined, mb);
+    expect(r.failed, "main is short too and the pull request was failed for it").toEqual([]);
+    expect(asked).toEqual(["B1"]);
+    expect(r.inherited.length).toBe(1);
+    expect(r.inherited[0]).toContain("INHERITED: short on main too");
+    expect(r.inherited[0], "the head's reading is missing").toContain("head says short");
+    expect(r.inherited[0], "the merge base's reading is missing").toContain("main said: 3 of 30 short");
+    expect(r.inherited[0], "the reading issue is not named").toContain("#3668");
+  });
+
+  test("merge base: an item the merge base reads met is the pull request's own, and fails with that said", () => {
+    const { mb } = baseReads({ read: "met", report: "" });
+    const r = verifyDoneItems(planted("B2", "exit 1"), run, noWait, undefined, mb);
+    expect(r.inherited).toEqual([]);
+    expect(r.failed.length, "a short this diff caused was excused").toBe(1);
+    expect(r.failed[0]).toContain("reads B2 met");
+  });
+
+  test("merge base: a merge base that cannot be read fails the item as before, and says why", () => {
+    const { mb } = baseReads({ read: "unread", why: "worktree add exited 128" });
+    const r = verifyDoneItems(planted("B3", "exit 1"), run, noWait, undefined, mb);
+    expect(r.inherited).toEqual([]);
+    expect(r.failed.length, "an unreadable merge base excused the item").toBe(1);
+    expect(r.failed[0]).toContain("worktree add exited 128");
+  });
+
+  test("merge base: only an item still short after the re-reads is read there; no merge base leaves the failure as it was", () => {
+    withScratch((scratch) => {
+      const { asked, mb } = baseReads({ read: "short", report: "x" });
+      // B1 clears on its second take; B2 is never short; B4 stays short.
+      const stages: Stage[] = [
+        ok({
+          items: [
+            { id: "B1", what: "lag that clears", done: true, verify: `echo x >> ${scratch}/n; [ "$(wc -l < ${scratch}/n)" -ge 2 ]` },
+            { id: "B2", what: "met", done: true, verify: "true" },
+            { id: "B4", what: "stays short", done: true, verify: "exit 1" },
+          ],
+        }),
+      ];
+      verifyDoneItems(stages, run, noWait, undefined, mb);
+      expect(asked, "the merge base was read for an item that was not short").toEqual(["B4"]);
+      expect(verifyDoneItems(planted("B4", "exit 1"), run, noWait).failed.length, "without a merge base the item must fail").toBe(1);
+    });
+  });
+
+  test("merge base: mergeBaseReadingOf calls only a clean exit met, a refusal short, and a kill or a missing tool unread", () => {
+    expect(mergeBaseReadingOf({ status: 0 }, COMMAND_NOT_FOUND, "r").read).toBe("met");
+    expect(mergeBaseReadingOf({ status: 1 }, COMMAND_NOT_FOUND, "r").read).toBe("short");
+    expect(mergeBaseReadingOf({ status: null }, COMMAND_NOT_FOUND, "r").read, "a kill read as short main").toBe("unread");
+    expect(mergeBaseReadingOf({ status: COMMAND_NOT_FOUND }, COMMAND_NOT_FOUND, "r").read).toBe("unread");
+  });
+
   // ADR-042 Decision 1: each side of the split can fail. A planted plan holds one item the
   // set names (B1, a script that leaves a marker) and one it does not (A9).
   test("split: with the skip on, the named live item is not executed and every other done item still is; with it off, both run", () => {
@@ -767,12 +879,15 @@ describe("the live plan", () => {
     // output says which, and why.
     const liveBoard = decideLiveBoard(process.env, () => liveBoardDecision(diffReading()));
     console.log(liveBoard.why);
-    const { checked, failed, deferred, credentialed, unmeasured, skippedLive } = verifyDoneItems(
-      stages,
-      run,
-      ms => Bun.sleepSync(ms),
-      liveBoard,
-    );
+    const mergeBase = mergeBaseReader();
+    let verdict: ReturnType<typeof verifyDoneItems>;
+    try {
+      verdict = verifyDoneItems(stages, run, ms => Bun.sleepSync(ms), liveBoard, mergeBase);
+    } finally {
+      mergeBase?.cleanup();
+    }
+    const { checked, failed, deferred, credentialed, unmeasured, skippedLive, inherited } = verdict;
+    for (const line of inherited) console.log(line);
     expect(skippedLive.length > 0, "the output said the live-board items ran, and some did not").toBe(!liveBoard.run);
 
     // A run that checked nothing is not a run that passed.

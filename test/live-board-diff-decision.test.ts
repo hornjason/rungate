@@ -4,15 +4,21 @@
  * ticked from a run of seconds: `test/stage-ladder.test.ts` runs the live plan
  * and takes longer than `sync-sc-status` allows a file.
  *
- * Covers SC-2839 (SPEC-TO-BOARD-PIPELINE-SPEC.md).
+ * Covers SC-2839, SC-2850 (SPEC-TO-BOARD-PIPELINE-SPEC.md).
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, relative } from "path";
 import { spawnSync } from "child_process";
+import { mergeBaseReadApplies } from "../lib/live-board-items.ts";
 import {
+  BOARD_LIVE_READINGS_ISSUE,
   BOARD_PIPELINE_FILES,
+  checkoutMergeBase,
+  mergeBaseReadingOf,
+  removeMergeBase,
+  splitInherited,
   BOARD_PIPELINE_PREFIXES,
   liveBoardDecision,
   liveVerifyChanged,
@@ -241,4 +247,72 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     expect(BOARD_PIPELINE_PREFIXES.length).toBeGreaterThan(0);
   }, 60_000);
 
+
+  // ADR-048: a short live item is read again at the merge base; main short too is not the pull request's.
+  const items = [{ id: "B1", report: "head: short" }, { id: "E2", report: "head: short too" }];
+
+  test("SC-2850: an item short at the merge base too is inherited, and one the merge base reads met stays the pull request's", () => {
+    const { own, inherited } = splitInherited(items, (i) => (i.id === "B1" ? { read: "short", report: "main: short" } : { read: "met", report: "" }), "deadbeefcafe");
+    expect(inherited.map((i) => i.item.id)).toEqual(["B1"]);
+    expect(own.map((o) => o.item.id)).toEqual(["E2"]);
+    expect(inherited[0].line).toContain("INHERITED: short on main too");
+    expect(inherited[0].line, "both readings are printed").toContain("head: short");
+    expect(inherited[0].line).toContain("main: short");
+    expect(inherited[0].line, "the board-live-readings issue is named").toContain(`#${BOARD_LIVE_READINGS_ISSUE}`);
+    expect(BOARD_LIVE_READINGS_ISSUE).toBe(3668);
+  });
+
+  test("SC-2850: a merge-base reading that cannot be taken fails the item, as before", () => {
+    const { own, inherited } = splitInherited(items, () => ({ read: "unread", why: "no tree" }), "deadbeefcafe");
+    expect(inherited).toEqual([]);
+    expect(own.length).toBe(2);
+    expect(own[0].note).toContain("no tree");
+    // A kill and a missing tool are not a short main either.
+    expect(mergeBaseReadingOf({ status: null }, 127, "r").read).toBe("unread");
+    expect(mergeBaseReadingOf({ status: 127 }, 127, "r").read).toBe("unread");
+    expect(mergeBaseReadingOf({ status: 2 }, 127, "r").read).toBe("short");
+    expect(mergeBaseReadingOf({ status: 0 }, 127, "r").read).toBe("met");
+  });
+
+  test("SC-2850: only a pull_request run reads the merge base", () => {
+    expect(mergeBaseReadApplies({ GITHUB_EVENT_NAME: "pull_request" })).toBe(true);
+    for (const e of ["push", "merge_group", "workflow_dispatch", "schedule", ""]) {
+      expect(mergeBaseReadApplies({ GITHUB_EVENT_NAME: e }), `${e || "no event"} read a merge base`).toBe(false);
+    }
+    expect(mergeBaseReadApplies({ GITHUB_EVENT_NAME: "pull_request", GITHUB_WORKFLOW: "Release rehearsal" })).toBe(false);
+  });
+
+  test("SC-2850: the merge base is checked out from a real repository, holds main's files and not the branch's, and is removed", () => {
+    const repo = mkdtempSync(join(tmpdir(), "rg-2850-repo-"));
+    const holder = mkdtempSync(join(tmpdir(), "rg-2850-tree-"));
+    try {
+      const git = (...a: string[]) => {
+        const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf-8" });
+        expect(r.status, `git ${a.join(" ")}: ${r.stderr}`).toBe(0);
+        return r.stdout.trim();
+      };
+      const g: GitRun = (a) => {
+        const r = spawnSync("git", a, { cwd: repo, encoding: "utf-8" });
+        return { status: r.status, stdout: r.stdout ?? "" };
+      };
+      git("init", "-q", "-b", "main");
+      writeFileSync(join(repo, "f.txt"), "main\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "base");
+      const base = git("rev-parse", "HEAD");
+      git("checkout", "-q", "-b", "pr");
+      writeFileSync(join(repo, "f.txt"), "branch\n");
+      git("commit", "-qam", "change");
+      const dir = join(holder, "tree");
+      expect(checkoutMergeBase(g, base, dir).ok).toBe(true);
+      expect(readFileSync(join(dir, "f.txt"), "utf-8"), "the tree read the branch, not the merge base").toBe("main\n");
+      removeMergeBase(g, dir);
+      expect(existsSync(dir), "the checkout was left behind").toBe(false);
+      const bad = checkoutMergeBase(g, "0".repeat(40), join(holder, "never"));
+      expect(bad.ok, "a commit that is not there was checked out").toBe(false);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(holder, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

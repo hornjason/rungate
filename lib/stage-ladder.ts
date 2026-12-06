@@ -304,6 +304,80 @@ export function rereadShort<T>(
   return pending;
 }
 
+/** The issue the live-board readings are recorded on (`board-live-readings.yml`); an INHERITED line names it. */
+export const BOARD_LIVE_READINGS_ISSUE = 3668;
+
+/**
+ * One live-board item read again against the merge base's tree (ADR-048,
+ * SC-2850). `met` and `short` are verdicts about main; `unread` is not one: the
+ * tree could not be made, the command was killed or the tool was missing, and
+ * nothing about main was learned.
+ */
+export type MergeBaseReading =
+  | { read: "met" | "short"; report: string }
+  | { read: "unread"; why: string };
+
+/** What a merge-base reading was, for a test that checks the adapter: only a clean exit is met, and only a refusal is short. */
+export function mergeBaseReadingOf(
+  r: { status: number | null; stdout?: string | null; stderr?: string | null },
+  commandNotFound: number,
+  report: string,
+): MergeBaseReading {
+  if (r.status === 0) return { read: "met", report };
+  if (r.status === null || r.status === commandNotFound) {
+    return { read: "unread", why: r.status === null ? "the command was killed before it answered" : `the tool is not here (exit ${commandNotFound})` };
+  }
+  return { read: "short", report };
+}
+
+/**
+ * Split items still short at the pull request's head into the ones THIS diff
+ * made short and the ones main reads short too. An item is inherited only when
+ * the merge base reading is `short`; `met` is the pull request's own, and an
+ * `unread` merge base fails the item as it did before this reading existed —
+ * a gate that cannot tell does not excuse. `own` carries why, for the failure.
+ */
+export function splitInherited<T extends { id: string; report: string }>(
+  still: readonly T[],
+  readBase: (item: T) => MergeBaseReading,
+  base: string,
+): { own: { item: T; note: string }[]; inherited: { item: T; line: string }[] } {
+  const own: { item: T; note: string }[] = [];
+  const inherited: { item: T; line: string }[] = [];
+  for (const item of still) {
+    const m = readBase(item);
+    if (m.read === "short") {
+      inherited.push({
+        item,
+        line:
+          `INHERITED: short on main too — ${item.id} reads short at this head and at the merge base ${base.slice(0, 8)}; ` +
+          `the pull request did not cause it (the live readings are recorded on #${BOARD_LIVE_READINGS_ISSUE}, board-live-readings).\n` +
+          `     head reading:\n     ${item.report.split("\n").join("\n     ")}\n` +
+          `     merge base reading:\n     ${m.report.split("\n").join("\n     ")}`,
+      });
+    } else if (m.read === "unread") {
+      own.push({ item, note: `(the merge base ${base.slice(0, 8)} could not be read: ${m.why}; the item fails as it would without that reading)` });
+    } else {
+      own.push({ item, note: `(the merge base ${base.slice(0, 8)} reads ${item.id} met, so this diff made it short)` });
+    }
+  }
+  return { own, inherited };
+}
+
+/**
+ * Check out `base` as a detached worktree at `dir`, to run an item's command
+ * against main's tree in the same job. Refuses, with why, rather than throw.
+ */
+export function checkoutMergeBase(git: GitRun, base: string, dir: string): { ok: true } | { ok: false; why: string } {
+  const r = git(["worktree", "add", "--detach", dir, base]);
+  return r.status === 0 ? { ok: true } : { ok: false, why: `git worktree add ${base.slice(0, 8)} exited ${r.status}` };
+}
+
+/** Remove what {@link checkoutMergeBase} made. */
+export function removeMergeBase(git: GitRun, dir: string): void {
+  git(["worktree", "remove", "--force", dir]);
+}
+
 /**
  * Where a `verify` can be run — see {@link StageItem.scope} for each.
  *
