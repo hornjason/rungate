@@ -18,6 +18,8 @@ import type { HumanStepProbes, HumanStepReadings, Run } from "../lib/scaffold/hu
 import {
   NOTHING_OWED,
   SETUP_STEPS,
+  acknowledgeCommand,
+  parseSetupFlags,
   evaluateSteps,
   loginsState,
   publishingState,
@@ -189,6 +191,27 @@ describe("SC-2842: the Renovate App is recorded once as acknowledged by the pers
 
   test("an unreadable record is UNMEASURED, not 'not recorded'", () => {
     expect(stateOf("renovate", ctx({ acknowledgements: unmeasured("bad json") })).kind).toBe("UNMEASURED");
+  });
+
+  test("--acknowledge parsing: value form, = form, missing value, absent, and the value is not the project path", () => {
+    expect(parseSetupFlags(["p", "--acknowledge", "renovate"])).toEqual({ setup: false, acknowledge: "renovate", valueAt: 2 });
+    expect(parseSetupFlags(["p", "--acknowledge=renovate"])).toEqual({ setup: false, acknowledge: "renovate", valueAt: -1 });
+    expect(parseSetupFlags(["p", "--acknowledge"]).acknowledge).toBeNull();
+    expect(parseSetupFlags(["p", "--acknowledge", "--setup"]).acknowledge).toBeNull();
+    expect(parseSetupFlags(["p", "--setup"])).toEqual({ setup: true, acknowledge: undefined, valueAt: -1 });
+  });
+
+  test("acknowledgeCommand: records under the active login; refuses a step nobody attests to and a missing login, writing nothing", () => {
+    const root = tmp();
+    const loggedIn: Run = () => ({ status: 0, stdout: "  ✓ Logged in to github.com account o-person (x)\n  - Active account: true\n" });
+    const none: Run = () => ({ status: 1, stdout: "" });
+    expect(acknowledgeCommand(root, "protect", loggedIn)).toMatchObject({ ok: false });
+    expect(acknowledgeCommand(root, null, loggedIn)).toMatchObject({ ok: false });
+    expect(acknowledgeCommand(root, "renovate", none)).toMatchObject({ ok: false });
+    expect(readAcknowledgements(root)).toEqual({ kind: "READ", value: {} });
+    expect(acknowledgeCommand(root, "renovate", loggedIn)).toMatchObject({ ok: true, message: expect.stringContaining("Recorded") });
+    const rec = readAcknowledgements(root);
+    expect(rec.kind === "READ" && rec.value.renovate?.by).toBe("o-person");
   });
 
   test("recording writes once; a second call by someone else changes nothing", () => {
