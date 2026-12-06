@@ -25,7 +25,7 @@ import { resolve } from "path";
 import { boardInit, describeLeftOff, type BoardApi, type ProjectReading } from "../lib/board-init";
 import { readBoardProjectId } from "../lib/config-readers";
 import { resolveConfig, writeBoardConfig } from "../lib/config-loader";
-import { createGitHubClient, ghAuthToken, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
+import { createGitHubClient, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
 import { resolveRepo } from "./status-view";
 
@@ -225,7 +225,7 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
 
   let board = api;
   if (!board) {
-    if (!(resolveGitHubToken() ?? ghAuthToken())) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN to a token with the project scope, or run `gh auth login`");
+    if (!resolveGitHubToken()) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN to a token with the project scope, or run `gh auth login`");
     board = liveBoardApi(createGitHubClient());
   }
 

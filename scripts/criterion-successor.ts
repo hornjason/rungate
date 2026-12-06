@@ -52,7 +52,7 @@ import { join, resolve } from "path";
 import { boardProjectFor, liveBoardMembership, putOnBoard, reportMembership, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
 import { confirmOnDefaultBranch, decideCloses, planSuccessors, sweepSuccessors, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
-import { ghAuthToken, parseOwnerRepo, resolveGitHubToken } from "../lib/github";
+import { parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import { readLiveIssues } from "../lib/live-issues";
 import { placementCoverage } from "../lib/spec-placement";
 import { declaredWorkUnaccounted, type BoardSnapshot } from "./board-conformance";
@@ -189,7 +189,7 @@ export async function main(
   } catch (e) {
     return refuse(`no repository to read (${(e as Error).message})`);
   }
-  if (!(resolveGitHubToken(env) ?? ghAuthToken())) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN, or run `gh auth login`");
+  if (!resolveGitHubToken(env)) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN, or run `gh auth login`");
 
   // The specs first: a tree whose criteria cannot be read has nothing to ask GitHub about.
   const criteria = specCriteriaIn(projectRoot);
