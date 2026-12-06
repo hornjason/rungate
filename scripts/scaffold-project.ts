@@ -13,6 +13,7 @@ import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
 import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/human-steps";
+import { ATTESTABLE_STEPS, evaluateSteps, LIVE_SETUP_PROBES, readGhLogins, readSetup, recordAcknowledgement, setupReport } from "../lib/scaffold/setup-steps";
 import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
@@ -22,7 +23,12 @@ import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile }
 // ── CLI argument parsing ───────────────────────────────────────
 
 const args = process.argv.slice(2);
-const projectPath = args.find(arg => !arg.startsWith('--'));
+// ADR-047, SC-2842. `--acknowledge <step>` takes a value, which is not the project path.
+const acknowledgeAt = args.indexOf('--acknowledge');
+const acknowledgeStep = args.find(arg => arg.startsWith('--acknowledge='))?.split('=')[1] ??
+                        (acknowledgeAt !== -1 ? args[acknowledgeAt + 1] : undefined);
+const setup = args.includes('--setup');
+const projectPath = args.find((arg, i) => !arg.startsWith('--') && !(acknowledgeAt !== -1 && i === acknowledgeAt + 1));
 const typeFlag = args.find(arg => arg.startsWith('--type='))?.split('=')[1] ||
                  (args.indexOf('--type') !== -1 ? args[args.indexOf('--type') + 1] : null);
 const fix = args.includes('--fix');
@@ -40,8 +46,30 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--acknowledge renovate]");
   process.exit(1);
+}
+
+if (acknowledgeStep !== undefined || acknowledgeAt !== -1) {
+  // Recorded and done: an acknowledgement is its own act, not part of a scaffold run.
+  try {
+    if (acknowledgeStep === undefined || acknowledgeStep.startsWith('--')) throw new Error(`--acknowledge needs a step: ${ATTESTABLE_STEPS.join(", ")}`);
+    if (!(ATTESTABLE_STEPS as readonly string[]).includes(acknowledgeStep)) {
+      throw new Error(`${acknowledgeStep} is not a step a person attests to (${ATTESTABLE_STEPS.join(", ")}); every other step is read`);
+    }
+    if (!existsSync(projectPath)) throw new Error(`Path does not exist: ${projectPath}`);
+    const who = readGhLogins(LIVE_SETUP_PROBES.run);
+    // Who attests is the active gh login: with none readable there is no one to name, and a record that names no one is not one.
+    if (who.kind === "UNMEASURED" || who.value.active === null) {
+      throw new Error(`cannot record who acknowledged ${acknowledgeStep}: no active gh login was read${who.kind === "UNMEASURED" ? ` (${who.why})` : ""}`);
+    }
+    const r = recordAcknowledgement(projectPath, acknowledgeStep, who.value.active, () => new Date());
+    console.log(`${r.status === "recorded" ? "Recorded" : "Already recorded"}: ${acknowledgeStep} acknowledged in ${r.path} (acknowledged, not read — commit it).`);
+    process.exit(0);
+  } catch (err) {
+    console.error(`ERROR: ${(err as Error).message}`);
+    process.exit(1);
+  }
 }
 
 if (!existsSync(projectPath)) {
@@ -169,11 +197,18 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 // printed after the report so it is the last thing a reader sees. Each line is
 // one command, or UNMEASURED with why — never "done". It ends with the project
 // board's row: board.id, and whether the project token can write it (#2485).
+if (setup) {
+  // ADR-047, SC-2842: the one table of setup steps replaces the three-step list
+  // below, which it subsumes, and ends on one closing line. Reads only.
+  console.log("\nSetup:");
+  for (const line of setupReport(evaluateSteps(await readSetup(projectPath)))) console.log(`  ${line}`);
+} else {
 console.log("\nHuman steps owed on GitHub:");
 // #3115, SC-2823: the Renovate App first, so the board's row stays the last line.
 const humanReadings = await readHumanSteps(projectPath);
 // Only where this run wrote the config: `minimal` skips createCiWorkflows, which writes it.
 if (isStepIncluded("createCiWorkflows", profile)) console.log(`  ${renovateAppStep(humanReadings.slug)}`);
 for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
+}
 
 if (refusals > 0) process.exit(1);
