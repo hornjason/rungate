@@ -5,7 +5,8 @@
       "paths": [
         "lib/issue-filing-gate.ts",
         "test/filing-cap-override.test.ts",
-        "docs/adr/ADR-016-the-filing-cap-meters-net-growth.md"
+        "docs/adr/ADR-016-the-filing-cap-meters-net-growth.md",
+        "test/issue-filing-gate.test.ts"
       ],
       "issue": 3934
     }
