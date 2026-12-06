@@ -1396,8 +1396,9 @@ export interface HeldByLabel {
  * the consumer lists them. With none configured every candidate is kept, which
  * is the behaviour before the key existed. Order is preserved.
  *
- * Applied to the candidates only: a card already in Ready that gains a hold
- * label stays where it is, because the filler never moves cards out.
+ * Applied to the candidates only. A card already in Ready that carries a hold
+ * label is demoted by `incumbentDecisions` (lib/board-ready-fanout.ts, #3884),
+ * which reads the same labels the same way.
  */
 export function withoutHeldLabels<T extends Rankable>(
   candidates: readonly T[],

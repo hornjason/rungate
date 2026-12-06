@@ -102,11 +102,14 @@ Do these in order. Every step below has failed at least once when it was
 skipped or reordered. `X.Y.Z` is the version you are cutting; for a candidate it
 reads `X.Y.Z-rc.N` (the table above says which cut changes which step), and `XYZ`
 in a branch or worktree name is that version without its punctuation, with `rcN`
-added for a candidate. `<T>` stands for
-`env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)"`. It is for
-the `bun` scripts, which read `GITHUB_TOKEN`, a variable a shell does not
-normally set; without it they come back UNMEASURED. Plain `gh` commands use
-gh's own login and need no prefix.
+added for a candidate. The `bun` scripts read their own token, in this order:
+`GITHUB_TOKEN`, `GH_TOKEN`, then the login `gh` holds, read in the script and
+never passed on a command line (#3883). With none of the three they come back
+UNMEASURED and name the missing login: run `gh auth login`. Never put
+`gh auth token` in a command substitution: the permission classifier refuses
+it. Step 2b reads a user-level project board, which the lane account may not
+see; it runs with `GH_TOKEN` unset so it answers as the login `gh` holds, and
+that login must be the owner's (`gh auth switch`).
 
 Run one numbered step at a time. Any step with more than one command runs
 inside `( set -euo pipefail … )`. So a failure stops that step and nothing
@@ -119,6 +122,14 @@ the wrapper when you copy a step.
 #    --repo. The body needs the sections the filing gate asks for and the line
 #    "This serves no criterion: a release." #2195 is a worked example.
 #    File one per cut: a candidate's PR and the final's PR each close one.
+#    Never close an issue that carries a criterion (#3750, #3768 did): the
+#    carrier is the criterion's only open issue, and closing it leaves
+#    board-conformance F2 reading "names no open issue" until somebody reopens
+#    it. From the rungate release that carries #3888, and once the workflow's
+#    pin is on it (0.8.58 never reads the title), closing-references refuses
+#    a `chore(release)` PR that closes one, when RUNGATE_REQUIRE_CLOSING_REF is
+#    "true" (an annotation otherwise); until then, check by hand.
+#    criterion-successor re-carries it when a close slips past.
 
 # 1. What the registry serves now = PUBLISHED below
 npm view rungate version
@@ -142,7 +153,7 @@ npm view rungate version
 #    2b stays as written (ADR-042 Decision 1): run by hand there is no
 #    GITHUB_EVENT_NAME, so the live-board items still run here. Only
 #    release.yml's own `bun test` (a push of the tag) stops running them.
-(cd ~/Projects/rg-wt-rel-XYZ && <T> bun test test/stage-ladder.test.ts)
+(cd ~/Projects/rg-wt-rel-XYZ && env -u GH_TOKEN bun test test/stage-ladder.test.ts)
 
 # 3. In the worktree: bump, standing line, pins. Steps 3 to 6 each cd into
 #    it, because a cd inside one step's subshell does not carry to the next.
@@ -247,8 +258,22 @@ npm view rungate version
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
   git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
   git push origin vX.Y.Z
-  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)" )   # consumed: the next release must run 4b
-#    release.yml runs the full suite and a typecheck, then publishes
+  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # consumed: the next release must run 4b
+  URL=""
+  for _ in $(seq 1 12); do        # the tag's run takes a moment to exist, as 4b's does: find it by head sha
+    URL=$(gh run list --workflow release.yml --branch vX.Y.Z \
+          --limit 5 --json url,headSha \
+          --jq "map(select(.headSha == \"$SHA\")) | .[0].url // empty") || URL=""
+    [ -n "$URL" ] && break
+    sleep 10
+  done
+  gh issue comment <step-0 issue> -R hornjason/rungate \
+    --body "Tagged vX.Y.Z at $SHA; release run ${URL:-not yet visible: step 6 looks again}" \
+    || echo "WARN: the tag is pushed but the comment was not posted: post it by hand, and do not re-run step 5" )
+#    release.yml runs the full suite and a typecheck, then publishes. The comment
+#    is the release issue's only word between 4b's run URL and the PR, so a watch
+#    reading the issue sees the release going and not an hour of silence (#3894).
+#    Plain `gh issue comment`, as the lane's own login: no token prefix (#3883).
 
 # 6. Wait for the run, then the registry. It takes several minutes and prints
 #    one reading. Only SPENT means X.Y.Z is used up: read the run's log, fix,
@@ -256,7 +281,18 @@ npm view rungate version
 #    NO_RUN, NO_OUTCOME and NOT_SERVED spend nothing: look, then re-run it.
 #    PUBLISHED is the only reading that goes on to step 7. The script and its
 #    tests: scripts/release-wait.ts, test/release-wait.test.ts.
-(cd ~/Projects/rg-wt-rel-XYZ && bun scripts/release-wait.ts --version X.Y.Z)
+#    The reading is posted on the step-0 issue whatever it is, a refusal too:
+#    only PUBLISHED prints on stdout, the other four print on stderr, so both
+#    are captured, and the exit code is kept for the step to end on (#3894).
+( set -euo pipefail
+  cd ~/Projects/rg-wt-rel-XYZ
+  RC=0
+  OUT=$(bun scripts/release-wait.ts --version X.Y.Z 2>&1) || RC=$?
+  echo "$OUT"
+  gh issue comment <step-0 issue> -R hornjason/rungate \
+    --body "release-wait vX.Y.Z: $(echo "$OUT" | grep -m1 -E '^(PUBLISHED|SPENT|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)' || echo 'no reading printed')" \
+    || echo "WARN: the reading is not posted on the issue: post it by hand"
+  exit "$RC" )   # the reading's own exit code, never the comment's
 
 # 7. Published half: set SUCCESS.md's line to published `rungate@X.Y.Z`,
 #    then commit and push. For a candidate that is `rungate@X.Y.Z-rc.N`, which
@@ -279,9 +315,9 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 #    "Every release is cut twice": the guard needs the candidate's tag on main).
 MODE=--merge   # candidate; set MODE=--squash for a final
 ( set -euo pipefail
-  SHA=$(<T> bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
+  SHA=$(bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
   gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"
-  <T> bun scripts/verify-merge-ref.ts --pr <N> --after-merge
+  bun scripts/verify-merge-ref.ts --pr <N> --after-merge
   git -C ~/Projects/rungate worktree remove ~/Projects/rg-wt-rel-XYZ )
 
 # 10. Rebase every open PR onto main. See "Moving the pins" below. A

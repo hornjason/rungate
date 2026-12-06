@@ -2250,7 +2250,9 @@ describe("#3786: this repository's own config names the helm's hold label", () =
 describe("#3759: the writer applies the hold filter before every later step", () => {
   const script = readFileSync(join(import.meta.dir, "..", "scripts", "board-ready.ts"), "utf-8");
   test("eligible is what withoutHeldLabels kept, read from this project's config", () => {
-    expect(script).toContain("const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, readHoldLabels(root));");
+    // #3884: read once into `holdLabelsNow`, which the incumbent demotion shares.
+    expect(script).toContain("const holdLabelsNow = readHoldLabels(root);");
+    expect(script).toContain("const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);");
     expect(script).toContain("heldByLabelLines(heldByLabel)");
   });
 });

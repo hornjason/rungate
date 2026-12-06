@@ -46,6 +46,7 @@ import {
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 
+import { OWNED_FILES, regeneratedLiteralPaths } from "../lib/scaffold/owned-files";
 import {
   REFUSE_EXIT,
   ageReading,
@@ -490,11 +491,13 @@ describe("an ignored .rungate/ beside node_modules/ does not hold a finished wor
  * ------------------------------------------------------------------ */
 
 describe("an ignored-file hold is named, and rebuilt or empty ignored paths do not hold (#3761)", () => {
-  function worktreeWith(ignore: string, rebuiltIgnored?: string[]) {
+  function worktreeWith(ignore: string, rebuiltIgnored?: string[], trackedClaude = false) {
     const root = scratchDir("ignored-3761");
     git(root, "init", "-q", "-b", "main");
     writeFileSync(join(root, ".gitignore"), ignore);
     writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
+    // As in a consumer: a tracked file in .claude/ keeps git listing the ignored file by name.
+    if (trackedClaude) { mkdirSync(join(root, ".claude"), { recursive: true }); writeFileSync(join(root, ".claude", "settings.json"), "{}\n"); }
     // A tracked file in dashboard/ keeps git from collapsing it to one `dashboard/` entry, as in DDB.
     mkdirSync(join(root, "dashboard"), { recursive: true });
     writeFileSync(join(root, "dashboard", "package.json"), "{}\n");
@@ -620,6 +623,66 @@ describe("an ignored-file hold is named, and rebuilt or empty ignored paths do n
     writeFileSync(join(wt, ".claude", "rungate", "config.json"), "{not json");
     const reading = cleanReading(wt);
     expect(reading.measured).toBe(false);
+  });
+
+  // #3892: a file `rungate scaffold` regenerates whole holds no worktree.
+  test("#3892: an ignored .claude/scaffold-profile.json alone reads clean", () => {
+    const wt = worktreeWith(".claude/scaffold-profile.json\n", undefined, true);
+    mkdirSync(join(wt, ".claude"), { recursive: true });
+    writeFileSync(join(wt, ".claude", "scaffold-profile.json"), "{}\n");
+    expect(holdsIgnoredWork(wt)).toEqual([]);
+    expect(valueOf(wt)).toEqual({ clean: true, entries: 0 });
+  });
+
+  test("#3892: beside a .env.local it still holds, naming .env.local only", () => {
+    const wt = worktreeWith(".claude/scaffold-profile.json\n.env.local\n", undefined, true);
+    mkdirSync(join(wt, ".claude"), { recursive: true });
+    writeFileSync(join(wt, ".claude", "scaffold-profile.json"), "{}\n");
+    writeFileSync(join(wt, ".env.local"), "SECRET=1\n");
+    expect(holdsIgnoredWork(wt)).toEqual([".env.local"]);
+  });
+
+  test("#3892: an ignored file matching a GLOB entry (.claude/rules/*.md) still holds", () => {
+    const wt = worktreeWith(".claude/rules/\n");
+    mkdirSync(join(wt, ".claude", "rules"), { recursive: true });
+    writeFileSync(join(wt, ".claude", "rules", "notes.md"), "mine\n");
+    expect(holdsIgnoredWork(wt).length).toBeGreaterThan(0);
+  });
+
+  test("#3892: an ignored file under a non-regenerate strategy still holds", () => {
+    const wt = worktreeWith("AGENTS.md\n");
+    writeFileSync(join(wt, "AGENTS.md"), "mine\n");
+    expect(holdsIgnoredWork(wt)).toEqual(["AGENTS.md"]);
+  });
+
+  test("#3892: the pass set is read from OWNED_FILES: literal regenerate rows only", () => {
+    const passes = regeneratedLiteralPaths();
+    expect(passes.has(".claude/scaffold-profile.json")).toBe(true);
+    for (const p of passes) {
+      expect(p).not.toMatch(/[*?[{]/);
+      expect(OWNED_FILES.find(o => o.path === p)?.strategy).toBe("regenerate");
+    }
+    for (const o of OWNED_FILES) {
+      expect(passes.has(o.path)).toBe(o.strategy === "regenerate" && !/[*?[{]/.test(o.path));
+    }
+  });
+
+  test("#3892: a regenerate entry added to the registry passes with no census edit", () => {
+    const wt = worktreeWith("newly-generated.json\n");
+    writeFileSync(join(wt, "newly-generated.json"), "{}\n");
+    expect(holdsIgnoredWork(wt)).toEqual(["newly-generated.json"]);
+    const added = regeneratedLiteralPaths([
+      ...OWNED_FILES,
+      { path: "newly-generated.json", strategy: "regenerate", customize: "x", avoid: "x" },
+    ]);
+    expect(holdsIgnoredWork(wt, undefined, added)).toEqual([]);
+  });
+
+  test("#3892: a consumer whose config names nothing still gets the pass", () => {
+    const wt = worktreeWith(".claude/scaffold-profile.json\n", [], true);
+    mkdirSync(join(wt, ".claude"), { recursive: true });
+    writeFileSync(join(wt, ".claude", "scaffold-profile.json"), "{}\n");
+    expect(holdsIgnoredWork(wt)).toEqual([]);
   });
 });
 

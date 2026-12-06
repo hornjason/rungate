@@ -25,6 +25,7 @@ import {
   WRITING_PERMISSIONS,
   fanoutDecisions,
   refusalSummary,
+  heldInReadyCount,
   incumbentDecisions,
   mergeCandidateSources,
   readBoardCredential,
@@ -95,6 +96,7 @@ const inc = (over: Partial<Incumbent> = {}): Incumbent => ({
 const SCOPE = {
   active: activeMilestone([{ milestone: "Zqengine Phase 3" }], "Zqengine"),
   expediteLabel: "zq-expedite-fixture",
+  holdLabels: [] as string[],
 };
 
 describe("#1929: a card already in Ready is held to Ready's entry condition", () => {
@@ -149,6 +151,110 @@ describe("#1929: a card already in Ready is held to Ready's entry condition", ()
     expect(backwards.lane, "laneFor must have a case for this event kind").not.toBeNull();
     expect(d.demote).toBe(true);
     if (d.demote) expect(d.to).toBe(backwards.lane!);
+  });
+
+  // ── #3884: a Ready card carrying a `board.holdLabels` label leaves Ready ──
+  //
+  // `withoutHeldLabels` keeps a held issue from being PROMOTED; this is the
+  // half that removes one already in Ready. asaCommandCenter #625 and #1015
+  // sat there ~36 h and the lane read STARVED.
+  const HELD = { ...SCOPE, holdLabels: ["needs-info"] };
+
+  test("#3884: a Ready card carrying a hold label is demoted, and the reason names the label", () => {
+    const [d] = incumbentDecisions([inc({ number: 625, labels: ["needs-info"] })], "Ready", HELD);
+    expect(d.demote).toBe(true);
+    if (d.demote) {
+      expect(d.why).toBe("carries hold label needs-info");
+      expect(d.to).toBe(laneFor({ kind: "issue_blocked_in_ready" }).lane!);
+    }
+  });
+
+  test("#3884: the label match is case-insensitive, as withoutHeldLabels is", () => {
+    const [d] = incumbentDecisions([inc({ labels: ["Needs-Info"] })], "Ready", HELD);
+    expect(d.demote).toBe(true);
+  });
+
+  test("#3884: the SAME card without the label stays, and with no hold labels configured nothing moves", () => {
+    const [clean] = incumbentDecisions([inc({ labels: ["bug"] })], "Ready", HELD);
+    expect(clean.demote).toBe(false);
+    const [unconfigured] = incumbentDecisions([inc({ labels: ["needs-info"] })], "Ready", SCOPE);
+    expect(unconfigured.demote).toBe(false);
+  });
+
+  test("#3884: a held card is demoted even when it is also expedited, and when it has no blockers reading", () => {
+    // The expedite label exempts a card from the FOCUS, never from a hold.
+    const [expedited] = incumbentDecisions(
+      [inc({ labels: ["needs-info", "zq-expedite-fixture"] })], "Ready", HELD);
+    expect(expedited.demote).toBe(true);
+    // A hold is on the labels alone: an unreadable blocker count does not keep it.
+    const [unmeasured] = incumbentDecisions(
+      [inc({ labels: ["needs-info"], blockedByOpen: null })], "Ready", HELD);
+    expect(unmeasured.demote).toBe(true);
+  });
+
+  test("#3884: a held card outside Ready, or a pull request, is not touched", () => {
+    const out = incumbentDecisions(
+      [
+        inc({ number: 1, boardStatus: "In progress", labels: ["needs-info"] }),
+        inc({ number: 2, typename: "PullRequest", labels: ["needs-info"] }),
+        inc({ number: 3, state: "CLOSED", labels: ["needs-info"] }),
+      ],
+      "Ready",
+      HELD,
+    );
+    expect(out.filter(d => d.demote)).toEqual([]);
+  });
+
+  test("#3884: main() passes the configured hold labels to incumbentDecisions and frees their slots before promoting", () => {
+    const code = readFileSync(join(ROOT, "scripts/board-ready.ts"), "utf-8")
+      .split("\n")
+      .filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l))
+      .join("\n");
+    expect(code, "holdLabelsNow must be read from readHoldLabels(root)").toMatch(
+      /const holdLabelsNow = readHoldLabels\(root\);/);
+    expect(
+      code,
+      "the incumbent call must carry the consumer's hold labels, or a held card stays in Ready",
+    ).toMatch(/incumbentDecisions\(readyIncumbents, READY_COLUMN, \{[^}]*holdLabels: holdLabelsNow[^}]*\}\)/);
+    expect(
+      code,
+      "occupancy must be read net of the held cards this run demotes, or the next eligible card " +
+        "waits a run for a slot that is already free",
+    ).toMatch(/readyOccupancy\(occupied - heldInReady, dispatchable - heldInReady, cap\)/);
+    expect(code).toMatch(/const heldInReady = heldInReadyCount\(readyIncumbents, READY_COLUMN, holdLabelsNow\);/);
+  });
+
+  test("#3884: a Ready card of another repository never takes the --repo issue's labels that share its number", () => {
+    const code = readFileSync(join(ROOT, "scripts/board-ready.ts"), "utf-8")
+      .split("\n")
+      .filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l))
+      .join("\n");
+    expect(code, "the board query must select the card's repository").toMatch(
+      /on Issue\{number state repository\{nameWithOwner\}/);
+    expect(code).toMatch(/foreignReady\.add\(n\.content\.number\)/);
+    expect(
+      code,
+      "a foreign card's labels must be [] rather than labelsOf's entry for the same bare number",
+    ).toMatch(/labels: foreignReady\.has\(num\) \? \[\] : \(labelsOf\.get\(num\) \?\? \[\]\)/);
+    expect(code, "a foreign Ready card's unread labels must be reported UNMEASURED, not read as clean").toMatch(
+      /foreignReady\.size > 0 && readHoldLabels\(root\)\.length > 0/);
+  });
+
+  test("#3884: heldInReadyCount counts exactly the cards incumbentDecisions demotes for a hold label", () => {
+    const cards = [
+      inc({ number: 1, labels: ["needs-info"] }),
+      inc({ number: 2, labels: ["NEEDS-INFO", "bug"] }),
+      inc({ number: 3, labels: ["bug"] }),
+      inc({ number: 4, boardStatus: "In progress", labels: ["needs-info"] }),
+      inc({ number: 5, typename: "PullRequest", labels: ["needs-info"] }),
+      inc({ number: 6, state: "CLOSED", labels: ["needs-info"] }),
+      inc({ number: 7, labels: ["needs-info"], blockedByOpen: null }),
+    ];
+    const byDecision = incumbentDecisions(cards, "Ready", HELD)
+      .filter(d => d.demote && d.why.startsWith("carries hold label")).length;
+    expect(heldInReadyCount(cards, "Ready", HELD.holdLabels)).toBe(3);
+    expect(heldInReadyCount(cards, "Ready", HELD.holdLabels)).toBe(byDecision);
+    expect(heldInReadyCount(cards, "Ready", [])).toBe(0);
   });
 
   // The reason text is `whyNotReady`'s, for the same single-decider reason —
@@ -2850,6 +2956,7 @@ describe("#2430: Ready's incumbents are held to a placed phase", () => {
   const scope = (title: string | null) => ({
     active: activeMilestone(title === null ? [] : [{ milestone: title }], "Zqengine"),
     expediteLabel: "zq-expedite-fixture",
+    holdLabels: [] as string[],
   });
 
   test("#2430: an unblocked card in a payload milestone stays while engine work is open", () => {

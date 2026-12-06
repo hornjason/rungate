@@ -351,8 +351,12 @@ export const RUN_PROOF_STREAK = 20;
  * (ADR-046, "CI does not annotate yet"), so no proof can be recorded. The
  * release that moves the pin sets this to the merge time of the pull request
  * that did — a stated fact about CI, never a number chosen from a reading.
- * Null again while 0.8.57 awaits its merge (the release PR merges after the tag publishes, so its merge time
- * cannot be in the tagged commit); the first pull request after it sets the start from `RELEASE_REACHED_CI`.
+ * Null from a release that moves the pin until the first pull request after
+ * that release's merge sets it from `RELEASE_REACHED_CI` (RELEASING.md step
+ * 11): the release PR merges after its tag publishes, so its merge time cannot
+ * be in the tagged commit. The versions live in the window-start lists
+ * (`AWAITING_START`, `RELEASE_REACHED_CI` in test/pre-pr-evidence-reading.test.ts),
+ * never in this comment.
  */
 export const RUN_PROOF_WINDOW_START: string | null = null;
 

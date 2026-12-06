@@ -882,3 +882,87 @@ describe("#3557: a needs: run criterion's successor asks for the run proof, neve
     }
   });
 });
+
+// #3888: rungate #3768, CRC-B8's only open issue, closed with CRC-B8 unticked and
+// criterion-successor printed nothing and filed nothing. Two defects: a run that
+// filed nothing never said why, and the closed issue could count as its own carrier.
+describe("#3888: a close that leaves a criterion owed re-carries it, and a run that files nothing says why", () => {
+  const made: string[] = [];
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
+  const tree = () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-criterion-successor-3888-"));
+    made.push(root);
+    mkdirSync(join(root, "specs"), { recursive: true });
+    writeFileSync(join(root, "specs", "FIX.md"), SPEC);
+    return root;
+  };
+  const MARKER_BODY = "Filed by `rungate criterion-successor` when #4 closed. TST-1 is still unticked.\n\n## Criteria this serves\n\nTST-1\n";
+  const gh = (over: { closed: { number: number; title: string; body: string }; open?: { number: number; title: string; body: string | null }[]; closedList?: never }) => {
+    const created: { title: string; body: string; milestone: number }[] = [];
+    const api: SuccessorGitHub = {
+      specOnDefaultBranch: async () => SPEC,
+      issue: async () => ({ ...over.closed, state: "CLOSED", stateReason: "completed", closedAt: "2026-12-05T22:14:19Z", authorAssociation: "NONE", authorIsBot: true }),
+      openIssues: async () => over.open ?? [],
+      milestones: async () => MILESTONES,
+      closedIssues: async () => [],
+      createIssue: async (_repo, i) => {
+        created.push(i);
+        return 100 + created.length;
+      },
+    };
+    return { api, created };
+  };
+  const run = async (api: SuccessorGitHub) => {
+    const out: string[] = [];
+    const log = console.log;
+    const err = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      const code = await main(["--issue", "5", "--repo", "o/n", "--write"], tree(), api, { GITHUB_TOKEN: "t" });
+      return { code, out: out.join("\n") };
+    } finally {
+      console.log = log;
+      console.error = err;
+    }
+  };
+
+  test("a carrier that was itself a successor is succeeded like any other issue", async () => {
+    const { api, created } = gh({ closed: { number: 5, title: "TST-1: the first thing", body: MARKER_BODY } });
+    const r = await run(api);
+    expect(r.code, r.out).toBe(0);
+    expect(created).toHaveLength(1);
+    expect(created[0]!.milestone).toBe(11);
+    expect(r.out).toContain("filed #101");
+  });
+
+  test("the closed issue still listed as open (the listing lags the close event) is not its own carrier", async () => {
+    const closed = { number: 5, title: "TST-1: the first thing", body: MARKER_BODY };
+    const { api, created } = gh({ closed, open: [{ number: 5, title: closed.title, body: closed.body }] });
+    const r = await run(api);
+    expect(r.code, r.out).toBe(0);
+    expect(created, "the closed issue counted as the open issue that still names the criterion").toHaveLength(1);
+    expect(r.out).toContain("filed #101");
+  });
+
+  test("another open issue that names the criterion is the reason nothing was filed, by number", async () => {
+    const { api, created } = gh({
+      closed: { number: 5, title: "TST-1: the first thing", body: MARKER_BODY },
+      open: [{ number: 9, title: "work on the first thing", body: "## Criteria this serves\n\nTST-1" }],
+    });
+    const r = await run(api);
+    expect(r.code, r.out).toBe(0);
+    expect(created).toEqual([]);
+    expect(r.out).toContain("TST-1: #9 still names it");
+  });
+
+  test("a ticked criterion is the reason nothing was filed", async () => {
+    const { api, created } = gh({ closed: { number: 5, title: "TST-2: the second thing", body: "## Criteria this serves\n\nTST-2" } });
+    const r = await run(api);
+    expect(r.code, r.out).toBe(0);
+    expect(created).toEqual([]);
+    expect(r.out).toContain("TST-2: ticked");
+  });
+});

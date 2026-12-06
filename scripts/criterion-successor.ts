@@ -51,7 +51,7 @@ import { join, resolve } from "path";
 
 import { boardProjectFor, liveBoardMembership, putOnBoard, reportMembership, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
-import { confirmOnDefaultBranch, decideCloses, planSuccessors, sweepSuccessors, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
+import { confirmOnDefaultBranch, decideCloses, planSuccessors, sweepSuccessors, unfiledReasons, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
 import { parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import { readLiveIssues } from "../lib/live-issues";
 import { placementCoverage } from "../lib/spec-placement";
@@ -209,12 +209,17 @@ export async function main(
       return null;
     }
   };
-  const owedNow = async () => {
-    const open = await api.openIssues(repo);
+  // The open issues' citations of the last read, kept so a run that files nothing can name who still carries a criterion (#3888).
+  let openNamers = new Map<string, number[]>();
+  // `except` is the issue whose close this run answers: the listing can still show it open, and it must not count as its own carrier (#3888).
+  const owedNow = async (except?: number) => {
+    const open = (await api.openIssues(repo)).filter(i => i.number !== except);
     const repoIssues = open.map(i => {
       const { names: n, servesNone } = criterionAnswer({ title: i.title, body: i.body }, ids);
       return { number: i.number, names: n, servesNone };
     });
+    openNamers = new Map<string, number[]>();
+    for (const i of repoIssues) for (const id of i.names) openNamers.set(id, [...(openNamers.get(id) ?? []), i.number]);
     return declaredWorkUnaccounted({ declaredWork: declared.declaredWork, repoIssues } as BoardSnapshot)
       .filter(w => w.kind === "criterion")
       .map(w => ({ id: w.id, source: w.source }));
@@ -236,6 +241,7 @@ export async function main(
       );
     };
     let plan: SuccessorPlan;
+    let eventNames: string[] = [];
     if (sweep) {
       const owed = await owedNow();
       // The closed issues are read in full before anything is planned, in one
@@ -252,11 +258,12 @@ export async function main(
         console.log(`criterion-successor: #${closed.number} names no criterion a trusted author cited, so it left none owed. Nothing to file.`);
         return 0;
       }
+      eventNames = names;
       const listed = await api.closedIssues(repo);
       const self = { number: closed.number, closedAt: closed.closedAt ?? "9999", stateReason: closed.stateReason ?? null, title: closed.title, body: closed.body, authorIsBot: closed.authorIsBot, authorAssociation: closed.authorAssociation };
       const { lastNamer, deferred } = decide([...listed.filter(i => i.number !== closed.number), self], names);
       // Only what the event's issue names is in play; the rest is the sweep's.
-      const owed = (await owedNow()).filter(o => names.includes(o.id));
+      const owed = (await owedNow(closed.number)).filter(o => names.includes(o.id));
       plan = sweepSuccessors(owed, lastNamer, specText, await api.milestones(repo), deferred, closed.number);
     }
     if ("why" in plan) return refuse(plan.why);
@@ -279,6 +286,13 @@ export async function main(
     if ("why" in confirmed) return refuse(confirmed.why);
     plan = confirmed;
 
+    // A close event owes a reading for every criterion its issue names (#3888): one that is ticked,
+    // or that another open issue still names, is not in the plan at all, and said nothing.
+    if (!sweep) {
+      const tickedIds = new Set(criteria.specs.flatMap(sp => sp.ids).filter(id => !criteria.specs.some(sp => sp.unticked.includes(id))));
+      const accounted = new Set([...plan.file.map(f => f.id), ...plan.leave.map(l => l.id)]);
+      plan = { file: plan.file, leave: [...plan.leave, ...unfiledReasons(eventNames, accounted, tickedIds, openNamers)] };
+    }
     for (const l of plan.leave) console.log(`leave ${l.id}: ${l.why}`);
     if (!write) {
       for (const s of plan.file) console.log(`would file: ${s.title} (in ${s.milestone.title})`);

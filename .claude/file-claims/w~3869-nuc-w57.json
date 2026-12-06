@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3869-nuc-w57",
+      "paths": [
+        "docs/adr/ADR-047-consumer-setup.md",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3869
+    }
+  ]
+}

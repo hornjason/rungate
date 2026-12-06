@@ -41,6 +41,7 @@ import {
   actorMayWrite,
   fanoutDecisions,
   refusalSummary,
+  heldInReadyCount,
   incumbentDecisions,
   mergeCandidateSources,
   readBoardCredential,
@@ -116,7 +117,7 @@ const BOARD_PAGE_QUERY = `query($p:ID!,$c:String){node(id:$p){... on ProjectV2{i
          id
          fieldValues(first:50){pageInfo{hasNextPage} nodes{
            ... on ProjectV2ItemFieldSingleSelectValue{name field{... on ProjectV2FieldCommon{name}}}}}
-         content{__typename ... on Issue{number state milestone{title} assignees{totalCount} issueDependenciesSummary{blockedBy}}}}}}}}`;
+         content{__typename ... on Issue{number state repository{nameWithOwner} milestone{title} assignees{totalCount} issueDependenciesSummary{blockedBy}}}}}}}}`;
 
 function arg(name: string): string | null {
   const i = process.argv.indexOf(`--${name}`);
@@ -565,6 +566,10 @@ async function main(): Promise<number> {
   // never `?? 0` — a token that cannot see `issueDependenciesSummary` has
   // not read zero blockers, it has not read.
   const readyIncumbents: (Incumbent & { readonly itemId: string | null; readonly assignees: number | null })[] = [];
+  // Cards of another repository on the same board: `labelsOf` is keyed by bare
+  // issue number from the --repo issues only, so such a card must not take the
+  // labels of the --repo issue that shares its number (#3884, ai-review round 1).
+  const foreignReady = new Set<number>();
   for (;;) {
     for (const n of page.nodes) {
       // **Occupancy counts every card in Ready, issue or not.** The lane's
@@ -615,6 +620,10 @@ async function main(): Promise<number> {
       // deciding where it lands. It is about to leave the lane anyway, and
       // the next qualifying event re-checks it if it does not.
       if (holds && n.content?.number !== undefined) {
+        const cardRepo = n.content.repository?.nameWithOwner;
+        if (typeof cardRepo === "string" && cardRepo.toLowerCase() !== (repo as string).toLowerCase()) {
+          foreignReady.add(n.content.number);
+        }
         readyIncumbents.push({
           number: n.content.number,
           typename: n.content.__typename,
@@ -869,7 +878,16 @@ async function main(): Promise<number> {
   // expedite label keeps its slot (SC-2741). A closed incumbent has none here,
   // and `incumbentDecisions` never reaches the scope for a closed card.
   for (let k = 0; k < readyIncumbents.length; k++) {
-    readyIncumbents[k] = { ...readyIncumbents[k]!, labels: labelsOf.get(readyIncumbents[k]!.number) ?? [] };
+    const num = readyIncumbents[k]!.number;
+    readyIncumbents[k] = { ...readyIncumbents[k]!, labels: foreignReady.has(num) ? [] : (labelsOf.get(num) ?? []) };
+  }
+  // A foreign card's labels were not read, which is not the same as "no hold
+  // label": say so, so the lane's output never reads a skipped hold as clean.
+  if (foreignReady.size > 0 && readHoldLabels(root).length > 0) {
+    console.log(
+      `::warning::UNMEASURED — ${[...foreignReady].map(n => `#${n}`).join(", ")} in Ready belong to another ` +
+        `repository on this board, so their labels were not read and a hold label on them was not applied.`,
+    );
   }
   for (const c of candidates) {
     // Shaped as the GraphQL response so the mapping below reads one way,
@@ -1020,9 +1038,16 @@ async function main(): Promise<number> {
     }));
   // #3759: a consumer's hold labels keep an issue out of every later step,
   // the expedite lane included, and the skip is named with its label.
-  const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, readHoldLabels(root));
+  const holdLabelsNow = readHoldLabels(root);
+  const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);
   for (const line of heldByLabelLines(heldByLabel)) console.log(line);
-  const occ = readyOccupancy(occupied, dispatchable, cap);
+  // #3884: the Ready cards this run demotes for a hold label free their slots
+  // before the promotions are chosen, so the next eligible card is promoted in
+  // the SAME run. If a demotion is then skipped (no item id, no Backlog
+  // option) the loop below warns and Ready ends over its cap by that many,
+  // until the next run: bounded and loud, not reconciled.
+  const heldInReady = heldInReadyCount(readyIncumbents, READY_COLUMN, holdLabelsNow);
+  const occ = readyOccupancy(occupied - heldInReady, dispatchable - heldInReady, cap);
   // The ENGINE milestone family, from this project's own config (#1943):
   // a phase number only orders inside its own family. It SAYS when it could
   // not read one, because a `null` prefix is the pre-#1943 ordering and a run
@@ -1133,6 +1158,7 @@ async function main(): Promise<number> {
   const demoting = incumbentDecisions(readyIncumbents, READY_COLUMN, {
     active,
     expediteLabel: readExpediteLabel(root),
+    holdLabels: holdLabelsNow,
   }).filter(d => d.demote);
   for (const d of demoting) {
     console.log(`  #${d.number} is in ${READY_COLUMN} and ${d.why} -> ${d.to}`);
@@ -1193,7 +1219,9 @@ async function main(): Promise<number> {
 
   // Demotions first, and the ordering is load-bearing: a demotion frees a
   // slot, and a promotion computed against the pre-demotion occupancy is
-  // conservative — it under-promotes rather than exceeding the cap. The
+  // conservative — it under-promotes rather than exceeding the cap. (Hold-label
+  // demotions are the exception: their slots are already netted out of the
+  // occupancy above, #3884.) The
   // reverse order could write a card into a lane this run was about to
   // empty, which is the direction that breaks #1852's bound.
   for (const dec of demoting) {

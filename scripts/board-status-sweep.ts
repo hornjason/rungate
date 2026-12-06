@@ -1676,7 +1676,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (token === undefined) {
     console.error(
       "UNMEASURED: no GitHub credential. Nothing was read, so this is not a board that agrees — " +
-        "it is a board nobody looked at. Set GITHUB_TOKEN or GH_TOKEN and re-run.",
+        "it is a board nobody looked at. Set GITHUB_TOKEN or GH_TOKEN, or run `gh auth login`, and re-run.",
     );
     return DRIFT_EXIT;
   }

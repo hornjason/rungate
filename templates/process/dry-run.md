@@ -53,13 +53,13 @@ none, say so and stop.
      `git -C "<checkout>" rev-parse --short HEAD`, so every run names the tree it read.
 1. Read the document. Find its decomposition table
    (`| Criterion | Outcome | Files | Milestone | Blocked by |`).
-2. Run the real dry runs from the primary checkout, read-only, with
-   `env -u GH_TOKEN` wrapping each call that reaches GitHub. Each tool reads
-   `GITHUB_TOKEN` and reports UNMEASURED without it, so pass it as shown. The spec and
+2. Run the real dry runs from the primary checkout, read-only. Each tool reads
+   `GITHUB_TOKEN`, then `GH_TOKEN`, then the login `gh` holds, and reports UNMEASURED
+   naming the missing login without one: run `gh auth login`. The spec and
    milestone prefix are `board.engineSpec` and `board.milestonePrefix` in the rungate config.
-   - issues and order links: `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} plan-issues --decompose <doc> --repo <owner/name>`
-   - milestones, if the document adds or moves a phase: `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} plan-spec <spec> --repo <owner/name> --prefix <prefix>`
-   - phase-order links: `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} plan-deps --repo <owner/name> --milestone-prefix <prefix>`
+   - issues and order links: `{{CLI}} plan-issues --decompose <doc> --repo <owner/name>`
+   - milestones, if the document adds or moves a phase: `{{CLI}} plan-spec <spec> --repo <owner/name> --prefix <prefix>`
+   - phase-order links: `{{CLI}} plan-deps --repo <owner/name> --milestone-prefix <prefix>`
 {{READY_NOW}}
 
    If the table is not yet in parser shape, copy it into a `mktemp -d`

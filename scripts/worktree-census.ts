@@ -81,6 +81,7 @@ import { lstatSync, readdirSync, realpathSync, writeFileSync } from "fs";
 import { join } from "path";
 import { landedOnMain } from "../lib/worktree-landed";
 import { configuredRebuiltIgnored } from "../lib/config-loader";
+import { regeneratedLiteralPaths } from "../lib/scaffold/owned-files";
 import { gitIsolatedArgs, gitIsolatedEnv } from "../lib/git-isolation";
 
 /**
@@ -418,6 +419,7 @@ function holdsNoFiles(abs: string): boolean {
 export function holdsIgnoredWork(
   dir: string,
   rebuiltIgnored: () => string[] = () => configuredRebuiltIgnored(dir),
+  regenerated: ReadonlySet<string> = regeneratedLiteralPaths(),
 ): string[] {
   let out: string;
   try {
@@ -432,6 +434,9 @@ export function holdsIgnoredWork(
   const listed = out.split("\n").map(l => l.trim()).filter(l => l !== "");
   const candidates = listed.filter(l => {
     if (l === ".rungate/") return false;
+    // A literal file the registry says scaffold regenerates whole (#3892): ignored, so no
+    // other checkout shares it, and the next scaffold run writes it again.
+    if (regenerated.has(l)) return false;
     if (l.replace(/\/$/, "").split("/").pop() === "node_modules") {
       // A directory or a symlink an install rebuilds; a regular FILE of that name is somebody's notes.
       return isRegularFile(join(dir, l));

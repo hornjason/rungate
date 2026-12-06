@@ -254,7 +254,11 @@ describe("behavioral-cache: lookup table structure", () => {
     // behavioural claims, each proved from the issue the ADR's Decomposition
     // names, and the ceiling stays what is left. Decided by default; reply on
     // #3434 to reverse (drop the tag instead, as #2898 did).
-    expect(untestable).toBeLessThanOrEqual(28);
+    // 28 → 36 with ADR-047 (#3869): SC-2842..SC-2849 are the consumer-setup
+    // decomposition's behavioural claims, each proved by the row it names, and
+    // the ceiling stays what is left. Decided by default; reply on #3869 to
+    // reverse (drop the tag instead, as #2898 did).
+    expect(untestable).toBeLessThanOrEqual(36);
   });
 });
 
