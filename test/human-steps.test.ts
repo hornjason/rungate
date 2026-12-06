@@ -107,9 +107,10 @@ describe("SC-2749: every human step still owed is one command", () => {
       const body = JSON.parse(lines[0].match(/<<<'([^']*)'/)![1]);
       expect(body.required_status_checks.contexts).toEqual(three);
     });
-    test("no-required-checks: the Settings line names all three", () => {
+    test("no-required-checks: the --protect line names all three", () => {
       const lines = humanSteps({ ...allSet, processChecks: three, protection: read({ branch: "main", contexts: [], statusChecks: "no-required-checks" }) });
-      expect(lines[0]).toStartWith(`OWED: require ${three.join(", ")} on main`);
+      expect(lines[0]).toStartWith("OWED: bunx rungate scaffold . --protect");
+      expect(lines[0]).toContain(`requiring ${three.join(", ")}`);
     });
   });
 
@@ -225,7 +226,7 @@ describe("SC-2749: the readings come from the tree and the probes, and the scaff
 
   test("the probe's protection state reaches the reading, and a probe that does not say is UNMEASURED", async () => {
     const r = await readHumanSteps(ROOT, probes());
-    expect(r.protection).toEqual(read({ branch: "main", contexts: [], statusChecks: "unprotected" }));
+    expect(r.protection).toEqual(read({ branch: "main", contexts: [], statusChecks: "unprotected", conversationResolution: null }));
     const silent = await readHumanSteps(
       ROOT,
       probes({ protection: async slug => ({ ...unreadableFacts(slug, ""), unreadable: null, branch: "main", contexts: [] }) }),
