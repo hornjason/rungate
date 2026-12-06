@@ -1698,8 +1698,11 @@ export function unresolvedTargetReason(repo: string | null, opaque: boolean): st
   );
 }
 
-/** Which count a refusal came from: this checkout's, or the repository's (#3286). */
-export type CapScope = "run" | "repository";
+/**
+ * Which count a refusal came from: this checkout's, the repository's (#3286),
+ * or the one ask a `jason-ask` filing cites, already spent (#3909).
+ */
+export type CapScope = "run" | "repository" | "ask";
 
 /**
  * An intent `reserveAllowance` appended. Its key is never null: an unkeyed
@@ -1838,6 +1841,31 @@ export function reserveAllowance(
   if (!io.append(intent)) return { outcome: "UNRESERVED" };
   const after = io.readLedger();
   if (after === null) return { outcome: "UNCOUNTABLE", intent };
+  // **A filing a verified `jason-ask` admitted is counted and is not refused
+  // by either ceiling** (#3909, #3881), and the ask it cites admits ONE filing.
+  // The decision is read off the row, once: `jasonAskBy` was set by
+  // `verifyJasonAsk` and nothing else, so a caller has no second flag to get
+  // wrong. The consumed check is made HERE, on the re-read that includes this
+  // intent, for the reason the cap is: two filings citing one ask that both
+  // read the ledger first would both see it unspent. The intents are in one
+  // total order, so the first to be appended wins and the later one is `LOST`
+  // with scope `ask`, whichever process ran first.
+  if (typeof row.jasonAskBy === "string") {
+    const id = jasonAskIdentity(row.jasonAskBy);
+    // The LAST row with this key, as the repository count below takes it: a duplicate key
+    // placed earlier must not hide a filing between it and this intent.
+    const mine = after.map(r => r.key).lastIndexOf(intent.key);
+    // An intent the re-read does not show is placed last, as the repository
+    // count below places it: everything on the ledger is then ahead of it.
+    const spentBefore =
+      id === null
+        ? 1
+        : [...askFilings(after, mine === -1 ? after.length : mine).entries()].filter(
+            ([base, f]) => f.counted && jasonAskIdentity(f.by) === id && base !== intent.key.slice(0, -INTENT_KEY_SUFFIX.length),
+          ).length;
+    if (spentBefore > 0) return { outcome: "LOST", already: spentBefore, intent, scope: "ask" };
+    return { outcome: "WON", intent };
+  }
   const ordinal = intentOrdinal(after, intent.key, run, io.now, io.window);
   if (ordinal > io.cap) return { outcome: "LOST", already: ordinal - 1, intent, scope: "run" };
   // The repository's budget, from the SAME re-read, so a filing in flight in
@@ -2589,6 +2617,83 @@ export function jasonAskCitation(body: string): JasonAskCitation | null {
   const link = /https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)\/(?:issues|pull)\/\d+#issuecomment-(\d+)/.exec(body);
   if (quoted === null || link === null) return null;
   return { line: quoted[1], url: link[0], owner: link[1], repo: link[2], commentId: Number(link[3]) };
+}
+
+/**
+ * The identity of the comment an ask is recorded in: `owner/repo#commentId`,
+ * lowercased (#3909). **The ask is the comment, not its spelling**: the owner's
+ * case, `issues` against `pull` in the path, and a leading-zero id are the same
+ * comment, so a second spelling of one URL cannot be a second ask. `null` when
+ * `url` is not a comment URL. `jasonAskCitation` is the one parse; this reads
+ * the URL through it.
+ */
+export function jasonAskIdentity(url: string): string | null {
+  const c = jasonAskCitation(`Jason, 2000-01-01: "x"\n${url}`);
+  return c === null ? null : `${c.owner.toLowerCase()}/${c.repo.toLowerCase()}#${c.commentId}`;
+}
+
+/**
+ * The filings in a ledger that carry a `jason-ask`, one entry per filing (#3909).
+ *
+ * **A filing is counted once.** The Bash path writes an intent row
+ * (`<key>#intent`) and later an outcome row (`<key>`), both carrying the same
+ * `jasonAskBy`, so a filing is named by its base key: the outcome row's key, or
+ * the intent row's key minus the suffix. It is `counted` when its outcome row
+ * was emitted and its intent was not released, or its intent row was not released
+ * (standing or settled: a settled one ran, so it stays spent even if no outcome row landed). A RELEASED reservation never
+ * reached the tracker, so neither its intent nor the outcome row written ahead of
+ * it is consumption of the ask; a SETTLED one stands behind its outcome row, so
+ * the ask stays spent. A row with no session key is its own filing under a private base.
+ *
+ * `before` limits WHICH filings are looked at to those with a row ahead of that
+ * ledger position, so a reservation can ask what came before it; every row is
+ * still read for the release, settle and outcome that decide whether they count.
+ */
+export function askFilings(
+  rows: readonly FilingLedgerRow[],
+  before: number = rows.length,
+): Map<string, { by: string; counted: boolean }> {
+  const keys = new Set(rows.map(r => r.key));
+  const baseOf = (r: FilingLedgerRow, i: number): string =>
+    typeof r.key !== "string"
+      ? `\u0000unkeyed#${i}`
+      : r.intent === true && r.key.endsWith(INTENT_KEY_SUFFIX)
+        ? r.key.slice(0, -INTENT_KEY_SUFFIX.length)
+        : r.key;
+  const inWindow = new Set<string>();
+  rows.forEach((r, i) => {
+    if (i < before && typeof r.jasonAskBy === "string") inWindow.add(baseOf(r, i));
+  });
+  // An unkeyed session's outcome row (null key) cannot be linked to its intent by key, so the
+  // release of that intent never reaches it. Link them by the ask: such an outcome row is given
+  // back when an unkeyed intent citing the same ask was released and none of them still stands
+  // or was settled. Fail-closed otherwise.
+  const unkeyedState = new Map<string, { released: boolean; live: boolean }>();
+  for (const [i, r] of rows.entries()) {
+    // Only intents AHEAD of the position asking: the asking filing's own live intent is not a
+    // standing reservation that keeps an earlier released one counted.
+    if (i >= before || r.intent !== true || typeof r.key !== "string" || typeof r.jasonAskBy !== "string" || !r.key.startsWith("unkeyed.")) continue;
+    const s = unkeyedState.get(r.jasonAskBy) ?? { released: false, live: false };
+    if (keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`)) s.released = true;
+    else s.live = true;
+    unkeyedState.set(r.jasonAskBy, s);
+  }
+  const filings = new Map<string, { by: string; counted: boolean }>();
+  rows.forEach((r, i) => {
+    if (typeof r.jasonAskBy !== "string") return;
+    const base = baseOf(r, i);
+    if (!inWindow.has(base)) return;
+    const unkeyedGivenBack = typeof r.key !== "string" && unkeyedState.get(r.jasonAskBy)?.released === true && !unkeyedState.get(r.jasonAskBy)?.live;
+    const counted =
+      r.intent === true
+        ? typeof r.key !== "string" || !keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`)
+        : // The hook appends the outcome row at PreToolUse and releases the INTENT later, when the
+          // command provably sent nothing: an outcome row whose intent was released is not consumption.
+          r.emitted === true && (typeof r.key !== "string" ? !unkeyedGivenBack : !keys.has(`${r.key}${INTENT_KEY_SUFFIX}${RELEASE_KEY_SUFFIX}`));
+    const prev = filings.get(base);
+    filings.set(base, { by: r.jasonAskBy, counted: counted || (prev?.counted ?? false) });
+  });
+  return filings;
 }
 
 /** The facts of a cited comment the check reads: who wrote it, what it says, when. */
@@ -5054,9 +5159,10 @@ export async function filingGate(
     // REST. A declaration that cannot be verified is refused on its own
     // reason (`JASON_ASK_UNVERIFIED`) whether or not the cap is hit — it is a
     // false claim about who asked, and falling back to the cap would report on
-    // the count, which was never the question. Verified, it is
-    // recorded on the row (`jasonAskBy`) and waives nothing: the cap still
-    // applies until #3909 ships the waiver with its reuse refusal.
+    // the count, which was never the question. Verified, it waives the cap's
+    // REFUSAL below and nothing else (#3909): the clause is still counted,
+    // reserved and written to the ledger, so the 24-hour count stays honest,
+    // and the reservation stage admits ONE filing per ask.
     let jasonAskBy: string | null = null;
     let read2: FilingAdjudication = read2Class;
     if (read2Class.exemption === "jason-ask") {
@@ -5071,10 +5177,9 @@ export async function filingGate(
         filingSlug,
         options.readJasonAskComment ?? (ref => openJasonAskComment(ref, options.connectGitHub)),
       );
-      // One ask admitting one filing is NOT enforced here: it is split out of
-      // #3881 (Decisions ruling, #3881 issuecomment-7457879004), and the audit
-      // that re-reads admitted asks is split out too (ruling 7460151625): until
-      // those land, a reused ask is flagged by nothing.
+      // One ask admitting one filing is NOT decided here: this read cannot see
+      // a filing in flight in another process. `reserveAllowance` decides it,
+      // on the re-read that includes the filing's own intent (#3909).
       if (checked.verified) {
         jasonAskBy = checked.url;
       } else {
@@ -5233,9 +5338,16 @@ export async function filingGate(
     // the clause through, and a clause that reaches the tracker must be counted
     // against SOME repository, so the reservation stage refuses it too (#3449).
     const unresolvedBlocks = unresolvedTarget && !planned.planned;
-    // A verified `jason-ask` waives NOTHING here: the cap waiver and its reuse
-    // refusal ship together in #3909 (Decisions ruling, #3881 issuecomment-7458249003).
-    const capped = uncountable || unresolvedBlocks || ((runOver || repoOver) && !planned.planned);
+    // A verified `jason-ask` waives the SPENT arm only, like a plan: an
+    // unreadable ledger or an unnamed repository still refuses, because the
+    // filing has to be countable for its waiver to be recorded (#3881, #3909).
+    const capped = uncountable || unresolvedBlocks || ((runOver || repoOver) && !planned.planned && jasonAskBy === null);
+    if (jasonAskBy !== null && wouldEmit && (runOver || repoOver) && !planned.planned) {
+      notes.push(
+        `[FindingArbiter] "${attempt.title}" is over the filing cap and was admitted on the repository owner's recorded ask ${jasonAskBy}. ` +
+          "It is counted and written to the ledger with exemption jason-ask; only the cap's refusal was waived, and that ask admits no other filing.",
+      );
+    }
     const verdict: FilingAdjudication =
       wouldEmit && capped
         ? {
@@ -5545,7 +5657,7 @@ export async function filingGate(
       // invisible to a parallel hook. It reserves with the rest, against
       // `capForClause`, so the number the stage re-decides against is the
       // number the pre-read used.
-      if (row.plannedBy != null) continue;
+      if (row.plannedBy != null && row.jasonAskBy == null) continue;
       // The ceiling THIS row is judged against, which is not always the run's:
       // a queued row carries the raised one. **One local, read by the
       // reservation AND by every refusal below it** — round 4 of #1963 found
@@ -5571,13 +5683,20 @@ export async function filingGate(
       // one function every door uses (#3449). The WON ones above wait for the
       // end of the stage, because a later clause's refusal releases them.
       releaseUnlessWon(reading, append);
-      const refusal = reading.outcome === "LOST" ? "OVER_CAP" : "UNMEASURED_CAP";
+      // A spent ASK is `JASON_ASK_UNVERIFIED`, not the cap: the filing's claim
+      // is that the owner asked for THIS issue, and the ask it cites already
+      // admitted another (#3909).
+      const askSpent = reading.outcome === "LOST" && reading.scope === "ask";
+      const refusal = askSpent ? "JASON_ASK_UNVERIFIED" : reading.outcome === "LOST" ? "OVER_CAP" : "UNMEASURED_CAP";
       const target = await targetFor(attempts[index].repo);
       // Every refusal names `rowCap` — the number the stage above actually
       // decided against. A refusal naming the wrong number sends its reader
       // to the wrong fact.
       const reason =
-        reading.outcome === "LOST"
+        reading.outcome === "LOST" && reading.scope === "ask"
+          ? `the recorded ask ${row.jasonAskBy} has already admitted ${reading.already} filing(s): one ask admits one filing. ` +
+            "Ask again in a new comment, or file this as a comment on the issue it belongs to."
+          : reading.outcome === "LOST"
           ? reading.scope === "repository"
             ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository")
             : overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
