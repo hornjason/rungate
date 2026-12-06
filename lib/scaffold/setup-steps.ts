@@ -368,7 +368,12 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     read: c => {
       const repo = repoOf(c.human);
       if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
-      const state = fromLines(requiredChecksLines(c.human, repo.slug), conversationResolutionState(c.human, repo.slug));
+      const resolution = conversationResolutionState(c.human, repo.slug);
+      let state = fromLines(requiredChecksLines(c.human, repo.slug), resolution);
+      // Both owed: print both commands, so the owner does not learn of the second only after running the first.
+      if (state.kind === "OWED" && resolution.kind === "OWED" && state.command !== resolution.command) {
+        state = { kind: "OWED", command: `${state.command}; ${resolution.command}` };
+      }
       // A process workflow that could not be read is an unread input: never let it print MET, or "nothing owed" (humanSteps says UNMEASURED for the same tree).
       if (state.kind === "MET" && c.human.unreadableWorkflows.length > 0) {
         return { kind: "UNMEASURED", why: c.human.unreadableWorkflows.join("; ") };

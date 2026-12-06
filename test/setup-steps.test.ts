@@ -163,6 +163,13 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
     expect((unread as { why: string }).why).toContain("closing-references.yml");
   });
 
+  test("SC-2844: a missing process check and conversation resolution off print both commands", () => {
+    const both = stateOf("protect", ctx({ human: { ...allSet, processChecks: ["closing-references"], protection: read({ branch: "main", contexts: [], statusChecks: "required-checks", conversationResolution: false }) } }));
+    expect(both).toMatchObject({ kind: "OWED" });
+    expect((both as { command: string }).command).toContain("--protect");
+    expect((both as { command: string }).command).toContain("closing-references");
+  });
+
   test("with no repository the GitHub-side steps are UNMEASURED with why, never MET", () => {
     const human = { ...allSet, slug: read(null) };
     for (const key of ["protect", "require-closing-ref", "board-token"]) {
