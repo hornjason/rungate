@@ -130,17 +130,22 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(read(threadsText({ issue: { state: "open", body: `${FILE}:${LINE}` } })).outcome).toBe("BLOCKED");
   });
 
-  test("a finding re-raised in different words is held through its anchor (file + line text)", () => {
+  test("a different finding at the same file and line text is NOT held by an earlier finding's split", () => {
     const text = "const page = list.slice(0, 100);";
     const lineText = () => text;
     const posted = carryKey(finding({ summary: "the cut list silently truncates at 100" }), text);
-    // Held: same file, same line text, different wording.
-    expect(read(threadsText({ key: posted }), ACCOUNT, lineText).outcome).toBe("CLEAN");
-    // Not held: the same wording change at a DIFFERENT line text is another place.
-    const other = carryKey(finding({ summary: "the cut list silently truncates at 100" }), "const other = 1;");
-    expect(read(threadsText({ key: other }), ACCOUNT, lineText).outcome).toBe("BLOCKED");
-    // Not held with no readable line text: only the verbatim key can match.
-    expect(read(threadsText({ key: posted }), ACCOUNT, noLineText).outcome).toBe("BLOCKED");
+    // Same anchor, different wording: it may be another defect, so it keeps blocking.
+    expect(read(threadsText({ key: posted }), ACCOUNT, lineText).outcome).toBe("BLOCKED");
+    // The verbatim key is what holds.
+    const own = carryKey(finding(), text);
+    expect(read(threadsText({ key: own }), ACCOUNT, lineText).outcome).toBe("CLEAN");
+  });
+
+  test("a thread shared by two findings holds neither: the reply cannot be shown to name one", () => {
+    const other = finding({ summary: "a second defect on the same line" });
+    const parsed = JSON.parse(threadsText());
+    parsed[0].body = threadBody(finding(), carryKey(finding(), undefined)) + "\n" + threadBody(other, carryKey(other, undefined));
+    expect(read(JSON.stringify(parsed)).outcome).toBe("BLOCKED");
   });
 
   test("a reply that names a different issue than the one fetched does not hold the finding", () => {

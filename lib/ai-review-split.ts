@@ -16,11 +16,10 @@
  *    be the account); and
  * 4. #N's body quotes the finding's `file:line`.
  *
- * "The finding's own thread" is matched by the full `carryKey` or, when the
- * reviewer re-raised the defect in different words, by the anchor alone
- * (`file` + the text of the cited line, `anchorOnlyKey`). The anchor match
- * has no distinctiveness screen of its own, unlike the suppression gate: its
- * second pin is condition 4, an issue that quotes THIS finding's file:line.
+ * "The finding's own thread" is the thread whose only key is this finding's
+ * full `carryKey`. A reworded re-raise, or a finding sharing a thread with
+ * another at one file:line, is not matched and keeps blocking: a split reply
+ * cannot be shown to be about it.
  *
  * Anything short of all four, and every way of failing to read one (no thread
  * list, no account configured, an issue the carry step could not fetch),
@@ -30,12 +29,12 @@
  * ## What it does not change
  *
  * CRC-N4 reads "a blocking finding is re-reported until it is fixed". The
- * finding stays in the report, is posted again on every round, and reads as
+ * finding stays in the report, is posted again on every round that raises it in different words (a verbatim repeat is suppressed upstream and shown as a repeat line), and reads as
  * blocking the round after #N closes. Only whether it blocks the verdict
  * moves, and only while #N is open.
  */
 
-import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
+import { carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-review-findings";
 
@@ -126,9 +125,11 @@ export function splitDemotionFromThreads(
     if (key === null) return { demote: false, reason: "the finding has no key to find its thread by" };
     const threads = splitThreads(text, pipelineAccount);
     if (typeof threads === "string") return { demote: false, reason: threads };
-    const anchor = anchorOnlyKey(key);
-    const mine = threads.filter(t => t.keys.includes(key) || (anchor !== null && t.keys.some(k => anchorOnlyKey(k) === anchor)));
-    if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key" };
+    // The full key, and only on a thread that holds this finding alone: a thread
+    // shared by two findings at one file:line cannot say which one the reply
+    // split, so both keep blocking.
+    const mine = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
+    if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
     for (const thread of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
