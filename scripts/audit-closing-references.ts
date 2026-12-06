@@ -518,6 +518,16 @@ async function main(): Promise<void> {
 
   const runId = process.env.GITHUB_RUN_ID;
   const rerun = `gh run rerun ${runId ? runId : "<run-id>"} --repo ${repoNameWithOwner}`;
+  // #3888. An absent title would read as "not a release" and skip
+  // RELEASE_CLOSES_CARRIER with nothing said. Refusing would turn every
+  // consumer's older generated workflow red, so it is reported UNMEASURED.
+  if (typeof pr.title !== "string") {
+    console.log(
+      "::warning title=Release check UNMEASURED::the payload carries no title string, so whether this " +
+        "is a release pull request was never read and the release-closes-carrier refusal did not run. " +
+        "Add `title` to the query (re-scaffold the workflow). UNMEASURED, not clean.",
+    );
+  }
   const failure = closingRequirement(
     changedPaths,
     author,

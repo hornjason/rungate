@@ -539,6 +539,21 @@ describe("SC-2737: every pull request closes an issue that names a criterion", (
     );
   });
 
+  test("#3888: a payload with no title is reported UNMEASURED, and a present one is not", () => {
+    const base = {
+      number: 1971,
+      body: "Fixes #1962\n",
+      closingIssuesReferences: [{ ...closes(1962), title: "An issue", body: SERVES }],
+      files: CODE,
+    };
+    const without = run(SCRIPT, JSON.stringify(base), THIS_REPO, ON);
+    expect(without.code, without.err).toBe(0);
+    expect(without.out).toContain("Release check UNMEASURED");
+    const withTitle = run(SCRIPT, JSON.stringify({ ...base, title: "fix: a thing" }), THIS_REPO, ON);
+    expect(withTitle.code, withTitle.err).toBe(0);
+    expect(withTitle.out).not.toContain("Release check UNMEASURED");
+  });
+
   test("the message may only name values the function was given", () => {
     // THE CLASS, not the instance. Rounds 1 and 3 of #1978 were the same
     // defect in two different clauses, repaired one at a time. The message
