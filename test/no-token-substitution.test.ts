@@ -38,6 +38,7 @@ const SCANNED = [
   "docs/guides/RELEASING.md",
   "lib/scaffold/human-steps.ts",
   "lib/scaffold/process-files.ts",
+  "scripts/freeze-dedupe-corpus.ts",
 ];
 
 describe("#3883: no command substitution around `gh auth token`", () => {
