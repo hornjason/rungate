@@ -187,7 +187,7 @@ if (setup) {
   // ADR-047, SC-2842: the one table of setup steps replaces the three-step list
   // below, which it subsumes, and ends on one closing line. The table reads only.
   console.log("\nSetup:");
-  for (const line of setupReport(evaluateSteps(await readSetup(projectPath, LIVE_SETUP_PROBES, repoSettingFlags.bot)))) console.log(`  ${line}`);
+  for (const line of setupReport(evaluateSteps(await readSetup(projectPath, LIVE_SETUP_PROBES, {}, repoSettingFlags.bot)))) console.log(`  ${line}`);
 } else {
 console.log("\nHuman steps owed on GitHub:");
 // #3115, SC-2823: the Renovate App first, so the board's row stays the last line.

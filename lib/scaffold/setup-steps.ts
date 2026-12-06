@@ -52,6 +52,7 @@ import {
   type RepoSettings,
   type RepoWriter,
 } from "./setup-repo-settings";
+import { tokenReachState, tryToken, TOKEN_ENV, type TokenReach } from "./setup-token-reach";
 import { readTrust, trustState, type TrustReading } from "./setup-trust";
 import {
   applyBot,
@@ -87,6 +88,8 @@ export interface SetupContext {
   trust: Reading<TrustReading>;
   /** The pipeline bot's repository and board access (step 4, SC-2843, #3901). */
   bot: BotSetupReading;
+  /** What the token a person supplied reaches (step 9, SC-2847). Absent: no reading was taken. */
+  tokenReach?: TokenReach;
 }
 
 export interface SetupStep {
@@ -424,7 +427,8 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
       const line = secretLine(c.human, repo.slug);
       if (line !== null) return fromLines([line], { kind: "UNMEASURED", why: "unreachable" });
-      return pending("SC-2847", `what the stored ${PROJECT_TOKEN_SECRET} reaches (GitHub returns no secret's value, so only a token a person hands setup can be tried)`);
+      // The stored secret stays unread; the reach is that of the token a person supplied (SC-2847).
+      return tokenReachState(c.tokenReach, repo.slug);
     },
   },
   { n: 10, key: "trust", who: "person", flag: "printed command per machine, then checked", title: "Claude Code trust for the repository folder, per machine that runs a lane", read: c => trustState(c.trust, c.root, process.env.CLAUDE_CONFIG_DIR || null) },
@@ -455,6 +459,8 @@ export interface SetupProbes {
   secretNames: (slug: string) => Promise<Reading<string[]>>;
   /** Claude Code's record of accepted folders on this machine. */
   trust: (root: string) => Reading<TrustReading>;
+  /** Try the token a person supplied (SC-2847). Absent: the reach is not tried. */
+  tokenReach?: (slug: string, boardId: string | null) => Promise<TokenReach>;
 }
 
 const LIVE_RUN: Run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: "utf-8", timeout: 15_000 });
@@ -464,6 +470,7 @@ export const LIVE_SETUP_PROBES: SetupProbes = {
   run: LIVE_RUN,
   secretNames: async slug => readSecretNames(slug, LIVE_RUN),
   trust: root => readTrust(root, homedir(), process.env),
+  tokenReach: (slug, boardId) => tryToken(process.env[TOKEN_ENV], slug, boardId),
 };
 
 const SECRET_LIST_LIMIT = 100;
@@ -482,13 +489,24 @@ export function readSecretNames(slug: string, run: Run): Reading<string[]> {
   }
 }
 
-/** Take every reading the table needs for `root`. Reads only; writes nothing. */
+/**
+ * Take every reading the table needs for `root`. Writes nothing to the
+ * repository; the one write is step 9's board write that changes nothing,
+ * tried only with a token a person supplied, only once the stored secret is
+ * known present, and only when `tryToken` is not turned off.
+ */
 export async function readSetup(
   root: string,
   probes: SetupProbes = LIVE_SETUP_PROBES,
+  opts: { tryToken?: boolean } = {},
   bot: { login: string; board?: BotSetupReading["board"] } = { login: DEFAULT_BOT },
 ): Promise<SetupContext> {
   const human = await readHumanSteps(root, probes.human);
+  const tokenSlug = human.slug.kind === "READ" ? human.slug.value : null;
+  const tokenReach =
+    (opts.tryToken ?? true) && probes.tokenReach && tokenSlug !== null && human.secretPresent.kind === "READ" && human.secretPresent.value
+      ? await probes.tokenReach(tokenSlug, human.boardId.kind === "READ" ? human.boardId.value : null)
+      : undefined;
   const wf = readPublishingWorkflows(root);
   let publishing: SetupContext["publishing"];
   if (wf.kind === "UNMEASURED") {
@@ -512,6 +530,7 @@ export async function readSetup(
     publishing,
     repoSettings: readRepoSettingsFor(human, probes.run),
     trust: probes.trust(root),
+    tokenReach,
     bot: {
       login: bot.login,
       repo: readBotRepoAccess(human, bot.login, probes.run),
@@ -563,7 +582,7 @@ export async function applyRepoSettingFlags(root: string, args: string[], writer
   // Decided by default (#3900): a bare --setup in an audit (no --fix) is a read, so it writes nothing; --setup with --fix, or a named flag, is the ask.
   const flags = parseRepoSettingFlags(audit ? args.filter(a => a !== "--setup") : args);
   if (!anyRepoSetting(flags)) return { lines: [], unmeasured: 0 };
-  const outcomes = await applyRepoSettings(await readSetup(root), flags, writer);
+  const outcomes = await applyRepoSettings(await readSetup(root, LIVE_SETUP_PROBES, { tryToken: false }), flags, writer);
   // An audit's rehearsal covers files, not a repository setting: say so, so "changed" is not read as rehearsed.
   const note = audit ? ["", "Note: this run is an audit, but the repository-setting flag asked for the write, so it was applied, not rehearsed."] : [];
   return {
