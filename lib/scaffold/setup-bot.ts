@@ -11,8 +11,9 @@
  *   afterwards, which is UNMEASURED, not changed.
  * - board: GitHub exposes no read of a board's collaborators outside the
  *   `updateProjectV2Collaborators` response, so that response's list is the
- *   read-back. The write is the same every time, so a second run changes
- *   nothing. Nothing is written to a board while the repository half is short
+ *   read-back. The write asks for WRITER every time, so a second run repeats
+ *   it; GitHub offers no read of the current role, so a login already ADMIN on
+ *   the board is asked down to WRITER (a known limit, named in the PR). Nothing is written to a board while the repository half is short
  *   of write access: a board writer the repository cannot reach is not a
  *   working bot.
  *
@@ -65,6 +66,7 @@ export function parseBotFlag(args: string[], audit: boolean): BotFlag {
 // ── Reading ────────────────────────────────────────────────────
 
 const WRITE_ROLES = ["write", "maintain", "admin"];
+const KNOWN_ROLES = ["admin", "maintain", "write", "triage", "read", "none"];
 export const hasWriteAccess = (role: string): boolean => WRITE_ROLES.includes(role);
 
 /** The login's role on the repository: `write`, `maintain`, `admin`, `triage`, `read` or `none`. */
@@ -78,7 +80,9 @@ export function readRepoAccess(slug: string, login: string, run: Run): Reading<s
   }
   try {
     const d = JSON.parse(r.stdout) as { permission?: unknown; role_name?: unknown };
-    const role = typeof d.role_name === "string" ? d.role_name : d.permission;
+    // An org custom role's `role_name` is its own name; GitHub's `permission` is then the legacy level it maps to.
+    const named = typeof d.role_name === "string" && KNOWN_ROLES.includes(d.role_name) ? d.role_name : undefined;
+    const role = named ?? d.permission;
     if (typeof role !== "string") return { kind: "UNMEASURED", why: `gh api ${path} did not say a permission` };
     return { kind: "READ", value: role };
   } catch {

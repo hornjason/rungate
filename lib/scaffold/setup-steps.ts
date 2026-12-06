@@ -540,10 +540,11 @@ export async function applySetupFlags(
   const login = flag.login ?? DEFAULT_BOT;
   if (flag.problem !== null) return { lines: [...repo.lines, "", `--bot: ${flag.problem}`], unmeasured: repo.unmeasured + 1, bot: { login } };
   if (flag.login === null) return { ...repo, bot: { login } };
+  const note = audit ? ["", "Note: this run is an audit, but --bot asked for the write, so it was applied, not rehearsed."] : [];
   const human = await readHumanSteps(root, LIVE_SETUP_PROBES.human);
   const { outcomes, board } = await applyBot(flag.login, human, (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run), botWriter);
   return {
-    lines: [...repo.lines, "", ...botReport(outcomes)],
+    lines: [...repo.lines, ...note, "", ...botReport(outcomes)],
     unmeasured: repo.unmeasured + outcomes.filter(o => o.status === "UNMEASURED").length,
     bot: { login, board },
   };

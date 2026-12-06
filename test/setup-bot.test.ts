@@ -104,6 +104,12 @@ describe("SC-2843: reading the repository access", () => {
     expect(at("none")).toEqual(read("none"));
   });
 
+  test("an org custom role reads as the legacy level it maps to, so a write-level custom role is not re-invited", () => {
+    const at = (p: string, r: string) => readRepoAccess("o/n", "b", () => ({ status: 0, stdout: payload(p, r) }));
+    expect(at("write", "release-bot")).toEqual(read("write"));
+    expect(at("read", "release-bot")).toEqual(read("read"));
+  });
+
   test("a payload with no permission, a failed call, or no gh is UNMEASURED with why, never a reading of none", () => {
     expect(readRepoAccess("o/n", "b", () => ({ status: 0, stdout: "{}" })).kind).toBe("UNMEASURED");
     expect(readRepoAccess("o/n", "b", () => ({ status: 0, stdout: "not json" })).kind).toBe("UNMEASURED");
@@ -320,12 +326,23 @@ describe("SC-2843: the CLI", () => {
     const { spawnSync } = await import("node:child_process");
     const root = mkdtempSync(join(tmpdir(), "setup-bot-cli-"));
     const script = new URL("../scripts/scaffold-project.ts", import.meta.url).pathname;
-    // The login follows the flag; the project path precedes it, so the value is not taken for the path.
+    // The flag comes before the path: the login's value must not be taken for the project path.
     const r = spawnSync("bun", [script, "--bot", "ci-bot", root], { encoding: "utf-8", timeout: 60_000 });
     expect(r.stdout).toContain("--bot: repository — UNMEASURED");
     expect(r.stdout).toContain("--bot: board — UNMEASURED");
     expect(r.status).toBe(1);
     const plain = spawnSync("bun", [script, root], { encoding: "utf-8", timeout: 60_000 });
     expect(plain.stdout).not.toContain("--bot:");
-  });
+    // A bare --setup in an audit (no --fix) is a read: it must not reach the bot writer. Passing `fix` for `!fix` would print --bot lines here.
+    const audit = spawnSync("bun", [script, "--setup", root], { encoding: "utf-8", timeout: 60_000 });
+    expect(audit.stdout).toContain("Setup:");
+    expect(audit.stdout).not.toContain("--bot:");
+    // --setup with --fix is the ask: the default bot is tried, and with no repository both halves say UNMEASURED.
+    const fixed = spawnSync("bun", [script, "--setup", "--fix", root], { encoding: "utf-8", timeout: 60_000 });
+    expect(fixed.stdout).toContain("--bot: repository — UNMEASURED");
+    // A malformed login is refused, named, and exits 1; it is never taken for the project path.
+    const bad = spawnSync("bun", [script, "--bot", "bad_login", root], { encoding: "utf-8", timeout: 60_000 });
+    expect(bad.stdout).toContain("--bot: --bot \"bad_login\" is not a GitHub login");
+    expect(bad.status).toBe(1);
+  }, 120_000);
 });
