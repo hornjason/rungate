@@ -99,6 +99,7 @@ describe("it runs the board and planning commands a consumer workflow calls, on 
       payload,
       JSON.stringify({
         number: 7,
+        title: "fix: a thing",
         body: "a change with no closing reference",
         files: [{ path: "src/a.ts" }],
         closingIssuesReferences: [],
