@@ -1187,6 +1187,23 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(r.code, r.err).toBe(0);
   });
 
+  // #3827: a hidden file may be any ADR a later check reads. An accepted ADR with no plan table
+  // is read by none of them, but one whose plan the parser cannot read is refused, so a cut list
+  // beside an accepted ADR is UNMEASURED, and a complete one is not.
+  test("#3827: a list cut short, or with no total, is UNMEASURED beside an accepted ADR a later check reads", () => {
+    const root = checkout({ "ADR-901-a-fixture.md": adr("accepted") });
+    for (const extra of [{}, { filesTotal: 101 }]) {
+      const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
+      expect(r.code, JSON.stringify(extra)).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("UNMEASURED");
+      expect(r.err).toContain(ADR);
+      const mutant = run(buildMutant(), { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
+      expect(mutant.code).toBe(0);
+    }
+    const complete = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), filesTotal: 1 }) }, THIS_REPO, ON, root);
+    expect(complete.code, complete.err).toBe(0);
+  });
+
   // #3876 (SC-2820): the step pages the files query, so the payload the command
   // reads holds all 101 paths. An ADR past the first 100 is then read: refused
   // by name, not passed and not an UNMEASURED guess.

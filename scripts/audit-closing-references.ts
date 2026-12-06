@@ -324,14 +324,24 @@ async function main(): Promise<void> {
   // or whose total was never sent, may be one this pull request changes:
   // UNMEASURED, as for issues and commits.
   const filesTotal = (pr as { filesTotal?: unknown }).filesTotal;
-  const unread = candidates.filter(p => !changedAdrs.has(p));
+  // A hidden file may be ANY ADR a later check reads, not only a candidate: an accepted ADR whose
+  // plan table the parser cannot read is refused below (#3813, #3827) just as a proposed one is.
+  // So every proposed or accepted ADR, and every one whose status no reader knows, outside a cut
+  // list is one this pull request may change unread.
+  const unread = (existsSync(adrDir) ? readdirSync(adrDir) : [])
+    .map(name => `docs/adr/${name}`)
+    .filter(p => ADR_PATH.test(p) && p !== ADR_TEMPLATE_PATH && !changedAdrs.has(p))
+    .filter(p => {
+      const text = readFileSync(join(process.cwd(), p), "utf-8");
+      return adrStatusRefusal(text) !== null || matchAdrStatus(text, { status: s => s === "proposed" || s === "accepted", unmeasured: () => false });
+    })
+    .sort();
   if (proposed.length === 0 && unread.length > 0 && (typeof filesTotal !== "number" || filesTotal > changedPaths.length)) {
     refuse(
       (typeof filesTotal !== "number"
         ? "the payload carries no filesTotal number, so whether the changed-file list was cut short was never read"
         : `this pull request changes ${filesTotal} file(s) and only ${changedPaths.length} were fetched`) +
-        `, so whether it changes ${unread.map(p => `\`${p}\``).join(", ")}, an ADR that carries a plan and still says ` +
-        `\`status: proposed\` or whose status no reader knows, was never read. UNMEASURED, not clean.`,
+        `, so whether it changes ${unread.map(p => `\`${p}\``).join(", ")}, an ADR whose status is \`proposed\` or \`accepted\`, or one no reader knows, was never read. UNMEASURED, not clean.`,
     );
   }
   if (proposed.length > 0) {
