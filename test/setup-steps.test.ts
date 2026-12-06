@@ -70,7 +70,7 @@ const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   acknowledgements: read({}),
   logins: goodLogins,
   publishing: read({ publishers: [], secrets: read([]), workflowText: "", slug: "o/n" }),
-  trust: read({ file: "/home/p/.claude.json", acceptedAt: "/nowhere" }),
+  trust: read({ file: "/home/p/.claude.json", acceptedAt: "/nowhere", configDir: null }),
   ...over,
 });
 const step = (key: string): SetupStep => SETUP_STEPS.find(s => s.key === key)!;

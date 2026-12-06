@@ -20,11 +20,14 @@ export interface TrustReading {
   file: string;
   /** The folder whose record says accepted (the repository folder or a parent of it), or null. */
   acceptedAt: string | null;
+  /** `CLAUDE_CONFIG_DIR` when it moved the record; the printed command must run under it, or it writes trust to a file setup does not read. */
+  configDir: string | null;
 }
 
 /** The one command that gives Claude Code trust for `root` on the machine it is run on. */
-export function trustCommand(root: string): string {
-  return `cd ${shellQuote(resolve(root))} && claude   # answer yes to "trust this folder", then exit`;
+export function trustCommand(root: string, configDir: string | null = null): string {
+  const env = configDir ? `CLAUDE_CONFIG_DIR=${shellQuote(configDir)} ` : "";
+  return `cd ${shellQuote(resolve(root))} && ${env}claude   # answer yes to "trust this folder", then exit`;
 }
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -60,6 +63,7 @@ function folderAndParents(root: string): string[] {
  */
 export function readTrust(root: string, home: string, env: Record<string, string | undefined>): Reading<TrustReading> {
   const file = claudeRecordPath(home, env);
+  const configDir = env.CLAUDE_CONFIG_DIR || null;
   if (!existsSync(file)) {
     return { kind: "UNMEASURED", why: `Claude Code's record of accepted folders, ${file}, does not exist (Claude Code has not run on this machine, or keeps it elsewhere)` };
   }
@@ -73,33 +77,34 @@ export function readTrust(root: string, home: string, env: Record<string, string
     return { kind: "UNMEASURED", why: `Claude Code's record ${file} is not a JSON object` };
   }
   const projects = (parsed as { projects?: unknown }).projects;
-  if (projects === undefined) return { kind: "READ", value: { file, acceptedAt: null } };
+  if (projects === undefined) return { kind: "READ", value: { file, acceptedAt: null, configDir } };
   if (typeof projects !== "object" || projects === null || Array.isArray(projects)) {
     return { kind: "UNMEASURED", why: `Claude Code's record ${file} has a "projects" that is not an object` };
   }
   for (const folder of folderAndParents(root)) {
     const entry = (projects as Record<string, unknown>)[folder];
     if (typeof entry === "object" && entry !== null && (entry as { hasTrustDialogAccepted?: unknown }).hasTrustDialogAccepted === true) {
-      return { kind: "READ", value: { file, acceptedAt: folder } };
+      return { kind: "READ", value: { file, acceptedAt: folder, configDir } };
     }
   }
-  return { kind: "READ", value: { file, acceptedAt: null } };
+  return { kind: "READ", value: { file, acceptedAt: null, configDir } };
 }
 
 /** The step's state: this machine's reading, and the command for every other machine, never read. */
 export function trustState(
   trust: Reading<TrustReading>,
   root: string,
-): { kind: "MET"; detail: string } | { kind: "OWED"; command: string } | { kind: "UNMEASURED"; why: string } {
-  const command = trustCommand(root);
+): { kind: "MET"; detail: string; unread: string } | { kind: "OWED"; command: string } | { kind: "UNMEASURED"; why: string } {
   if (trust.kind === "UNMEASURED") {
-    return { kind: "UNMEASURED", why: `${trust.why}; on each machine that runs a lane run: ${command}` };
+    return { kind: "UNMEASURED", why: `${trust.why}; on each machine that runs a lane run: ${trustCommand(root)}` };
   }
+  const command = trustCommand(root, trust.value.configDir);
   if (trust.value.acceptedAt === null) {
     return { kind: "OWED", command: `${command}   # on this machine, and on each other machine that runs a lane` };
   }
   return {
     kind: "MET",
     detail: `this machine trusts ${trust.value.acceptedAt} (read from ${trust.value.file}); no other machine was read, so on each other machine that runs a lane run: ${command}`,
+    unread: "Claude Code trust on every other machine that runs a lane",
   };
 }

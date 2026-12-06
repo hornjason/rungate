@@ -8,11 +8,11 @@
  * machine is never reported as done.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { SETUP_STEPS, evaluateSteps, setupReport, type SetupContext } from "../lib/scaffold/setup-steps";
+import { SETUP_STEPS, evaluateSteps, setupReport, type SetupContext, type SetupStep } from "../lib/scaffold/setup-steps";
 import { claudeRecordPath, readTrust, trustCommand, trustState } from "../lib/scaffold/setup-trust";
 
 const scratch: string[] = [];
@@ -39,13 +39,13 @@ describe("SC-2848: this machine's trust is read from Claude Code's record of acc
     const { home, repo } = machine({});
     writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true } } }));
     const r = readTrust(repo, home, {});
-    expect(r).toEqual({ kind: "READ", value: { file: join(home, ".claude.json"), acceptedAt: repo } });
+    expect(r).toEqual({ kind: "READ", value: { file: join(home, ".claude.json"), acceptedAt: repo, configDir: null } });
   });
 
   test("a folder recorded with the dialog NOT accepted is read as not trusted", () => {
     const { home, repo } = machine({});
     writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: false } } }));
-    expect(readTrust(repo, home, {})).toEqual({ kind: "READ", value: { file: join(home, ".claude.json"), acceptedAt: null } });
+    expect(readTrust(repo, home, {})).toEqual({ kind: "READ", value: { file: join(home, ".claude.json"), acceptedAt: null, configDir: null } });
   });
 
   test("only the literal true counts: the string \"true\" and 1 are not acceptance", () => {
@@ -102,14 +102,14 @@ describe("SC-2848: the step's state, and what is printed per machine", () => {
   const file = "/home/p/.claude.json";
 
   test("not trusted here: OWED with the one command, which runs in the repository folder and starts claude", () => {
-    const s = trustState({ kind: "READ", value: { file, acceptedAt: null } }, root);
+    const s = trustState({ kind: "READ", value: { file, acceptedAt: null, configDir: null } }, root);
     expect(s.kind).toBe("OWED");
     expect(trustCommand(root)).toBe(`cd '/work/my repo' && claude   # answer yes to "trust this folder", then exit`);
     expect((s as { command: string }).command).toContain(trustCommand(root));
   });
 
   test("trusted here: MET for this machine only, and the command is still printed for every other machine, unread", () => {
-    const s = trustState({ kind: "READ", value: { file, acceptedAt: root } }, root);
+    const s = trustState({ kind: "READ", value: { file, acceptedAt: root, configDir: null } }, root);
     expect(s.kind).toBe("MET");
     const detail = (s as { detail: string }).detail;
     expect(detail).toContain(`this machine trusts ${root}`);
@@ -131,16 +131,55 @@ describe("SC-2848: the step's state, and what is printed per machine", () => {
   test("the table's trust row (step 10) reads through this module, and the report prints its line", () => {
     const row = SETUP_STEPS.find(s => s.key === "trust")!;
     expect(row.n).toBe(10);
-    const base = { root, trust: { kind: "READ", value: { file, acceptedAt: null } } } as unknown as SetupContext;
+    const base = { root, trust: { kind: "READ", value: { file, acceptedAt: null, configDir: null } } } as unknown as SetupContext;
     const lines = setupReport(evaluateSteps(base, [row]));
     expect(lines[0]).toContain("[10]");
     expect(lines[0]).toContain("OWED");
     expect(lines[0]).toContain(trustCommand(root));
     expect(lines.at(-1)).toContain("SETUP: not done");
 
-    const met = { ...base, trust: { kind: "READ", value: { file, acceptedAt: root } } } as unknown as SetupContext;
+    const met = { ...base, trust: { kind: "READ", value: { file, acceptedAt: root, configDir: null } } } as unknown as SetupContext;
     const metLines = setupReport(evaluateSteps(met, [row]));
     expect(metLines[0]).toContain("MET");
     expect(metLines[0]).toContain("no other machine was read");
+  });
+
+  test("with this machine trusted and every other step MET, the closing line still says other machines were not read", () => {
+    const row = SETUP_STEPS.find(s => s.key === "trust")!;
+    const met = { root, trust: { kind: "READ", value: { file, acceptedAt: root, configDir: null } } } as unknown as SetupContext;
+    const others: SetupStep[] = [{ n: null, key: "other", who: "agent", flag: "--x", title: "other", read: () => ({ kind: "MET", detail: "ok" }) }];
+    const last = setupReport(evaluateSteps(met, [...others, row])).at(-1)!;
+    expect(last).toContain("SETUP: nothing owed");
+    expect(last).toContain("not read: trust: Claude Code trust on every other machine that runs a lane");
+    // and a step that is MET with nothing unread leaves the closing line bare
+    expect(setupReport(evaluateSteps(met, others)).at(-1)).toBe("SETUP: nothing owed");
+  });
+});
+
+describe("SC-2848: paths and the record's location", () => {
+  test("a repository reached through a symlink is trusted when Claude Code recorded the real path, and the reverse", () => {
+    const { home, repo } = machine({});
+    const link = join(home, "link");
+    symlinkSync(repo, link);
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true } } }));
+    expect((readTrust(link, home, {}) as { value: { acceptedAt: string | null } }).value.acceptedAt).toBe(repo);
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: { [link]: { hasTrustDialogAccepted: true } } }));
+    expect((readTrust(link, home, {}) as { value: { acceptedAt: string | null } }).value.acceptedAt).toBe(link);
+  });
+
+  test("when CLAUDE_CONFIG_DIR moved the record, the printed command runs claude under it", () => {
+    const { home, repo } = machine({});
+    const cfg = tmp();
+    writeFileSync(join(cfg, ".claude.json"), JSON.stringify({ projects: {} }));
+    const s = trustState(readTrust(repo, home, { CLAUDE_CONFIG_DIR: cfg }), repo);
+    expect(s.kind).toBe("OWED");
+    expect((s as { command: string }).command).toContain(`&& CLAUDE_CONFIG_DIR='${cfg}' claude`);
+    const plain = trustState(readTrust(repo, home, {}), repo);
+    expect((plain as { why?: string; command?: string }).command ?? "").not.toContain("CLAUDE_CONFIG_DIR");
+  });
+
+  test("a record with no projects key is read as nothing accepted (OWED), a choice pinned here on purpose", () => {
+    const { home, repo } = machine(undefined, JSON.stringify({ numStartups: 1 }));
+    expect(trustState(readTrust(repo, home, {}), repo).kind).toBe("OWED");
   });
 });
