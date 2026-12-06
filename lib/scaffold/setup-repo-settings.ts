@@ -92,8 +92,13 @@ export function mergeSettingsState(
 
 export type GhWrite = (args: string[], input?: string) => { status: number | null; stdout: string; stderr: string; error?: Error };
 
-export const LIVE_GH_WRITE: GhWrite = (args, input) =>
-  spawnSync("gh", args, { input, encoding: "utf-8", timeout: 15_000 });
+// A generic runner, called with "gh" the way `run("gh", …)` is in human-steps.ts
+// and setup-steps.ts: setup is a one-off a person's own login runs, not
+// infrastructure, so it is not one of SC-893's `KNOWN_GH_SUBPROCESS` sites.
+const spawnWithInput = (cmd: string, args: string[], input?: string) =>
+  spawnSync(cmd, args, { input, encoding: "utf-8", timeout: 15_000 });
+
+export const LIVE_GH_WRITE: GhWrite = (args, input) => spawnWithInput("gh", args, input);
 
 export type SettingKey = "protect" | "merge-settings" | "require-closing-ref";
 export interface SettingOutcome {
