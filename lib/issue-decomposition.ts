@@ -1389,7 +1389,7 @@ export function unreadablePlanHeader(text: string): string | null {
   // to GFM, though still a plan to anyone who wrote it.
   const delimiterMatches = (head: string, next: string | undefined) =>
     next !== undefined &&
-    /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(next) &&
+    /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(next.trim().replace(/^(>\s*)+/, "")) &&
     cellsOf(next).length === cellsOf(head).length;
   const planShaped = (l: string) => {
     const c = cellsOf(l);

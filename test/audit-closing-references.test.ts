@@ -1049,6 +1049,8 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(unreadablePlanHeader(doc("| SC | Task |\n|---|---|\n| SC-1 | s |\n")), "no Criterion column").toBe("| SC | Task |");
     expect(unreadablePlanHeader(doc("| Layer | Files |\n|---|---|\n| a | b |\n", "## Context")), "outside the section").toBeNull();
     expect(unreadablePlanHeader(doc("a | b\n---\n")), "a setext underline is no delimiter row").toBeNull();
+    // #3827 finding 1: a quoted non-plan table's delimiter row is read through the same strip.
+    expect(unreadablePlanHeader(doc("> | ID | Outcome | Files |\n> |---|---|---|\n> | C-1 | s | lib/x.ts |\n")), "quoted table, quoted delimiter").not.toBeNull();
   });
 
   test("#3813 round 12: a fenced example header ahead of the real plan is not the plan, and a plan after an unclosed fence is refused", () => {
@@ -1154,68 +1156,6 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     for (const extra of [{}, { filesTotal: 101 }]) {
       const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
       expect(r.code, `${JSON.stringify(extra)}: ${r.err}`).toBe(0);
-    }
-  });
-
-  // #3827 (was #3813 rounds 4 and 11): the cut guard is applied ONCE, to the ADR set. GitHub's list
-  // is in path order, so a cut is a prefix and the ADRs a hidden file can be are the ones sorting after
-  // the last path fetched. A cut list is read for those, never refused because an ADR "might" be hidden,
-  // and no ADR a hidden file can be is skipped.
-  const DRIFT = adr("accepted").replace(QUOTE, `${QUOTE}, reworded`);
-  const BAD_TABLE = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
-  const UNREAD_ADR = `---\nstatus: accepted\n---\n# ADR\n\n## Decomposition\n\n${BAD_TABLE}`;
-  const cutOf = (files: Array<{ path: string; changeType?: string }>, extra: object) => ({ [RAW]: JSON.stringify({ ...base(files), ...extra }) });
-  const AT_DOCS = [{ path: "docs/a.md", changeType: "MODIFIED" }]; // sorts before docs/adr/, so an ADR may be hidden past it
-  const AT_LIB = CODE_ONLY; // sorts after docs/adr/, so none can be
-
-  test("#3827: a cut list is not refused because an accepted ADR with a plan sits outside it, when that ADR agrees", () => {
-    const root = checkout({ "ADR-902-accepted.md": adr("accepted") });
-    for (const files of [AT_DOCS, AT_LIB]) {
-      for (const extra of [{}, { filesTotal: 101 }, { filesTotal: 1 }]) {
-        const r = run(SCRIPT, cutOf(files, extra), THIS_REPO, ON, root);
-        expect(r.code, `${files[0]!.path} ${JSON.stringify(extra)}: ${r.err}`).toBe(0);
-      }
-    }
-  });
-
-  test("#3827: a cut list ending past docs/adr/ hides no ADR, so a defective one it does not change is not refused", () => {
-    // The 101-file regression of #3813 round 11: every such pull request refused while any ADR
-    // with a plan existed (35 of this repo's disagree with their specs today).
-    for (const text of [DRIFT, UNREAD_ADR]) {
-      const root = checkout({ "ADR-902-accepted.md": text });
-      const r = run(SCRIPT, cutOf(AT_LIB, { filesTotal: 101 }), THIS_REPO, ON, root);
-      expect(r.code, r.err).toBe(0);
-    }
-  });
-
-  test("#3827: a cut list reads the ADRs sorting after its last path, and the mutant does not refuse", () => {
-    // A hidden-possible ADR that disagrees is a warning, not a refusal (22 accepted ADRs disagree today).
-    const warned = run(SCRIPT, cutOf(AT_DOCS, { filesTotal: 101 }), THIS_REPO, ON, checkout({ "ADR-902-accepted.md": DRIFT }));
-    expect(warned.code, warned.err).toBe(0);
-    expect(warned.out).toContain("::warning title=ADR plan agreement (hidden past the cut)::");
-    expect(warned.out).toContain("docs/adr/ADR-902-accepted.md");
-    for (const [name, text, says] of [["unreadable", UNREAD_ADR, "does not read"]] as const) {
-      const root = checkout({ "ADR-902-accepted.md": text });
-      const r = run(SCRIPT, cutOf(AT_DOCS, { filesTotal: 101 }), THIS_REPO, ON, root);
-      expect(r.code, `${name}: ${r.err}`).toBe(REFUSE_EXIT);
-      expect(r.err).toContain("docs/adr/ADR-902-accepted.md");
-      expect(r.err).toContain("list was cut");
-      expect(r.err).toContain(says);
-      const mutant = run(buildMutant(), cutOf(AT_DOCS, { filesTotal: 101 }), THIS_REPO, ON, root);
-      expect(mutant.code).toBe(0);
-      expect(mutant.err, "the mutant reached the refusal and printed it").toContain(says);
-      // The same ADR with the list complete: only the changed ones are read.
-      expect(run(SCRIPT, cutOf(AT_DOCS, { filesTotal: 1 }), THIS_REPO, ON, root).code, name).toBe(0);
-    }
-  });
-
-  test("#3827: no total, or a list that is not in path order, reads every ADR, whatever its last path", () => {
-    const root = checkout({ "ADR-902-accepted.md": UNREAD_ADR });
-    const unsorted = [{ path: "lib/x.ts", changeType: "MODIFIED" }, { path: "docs/a.md", changeType: "MODIFIED" }];
-    for (const [what, payload] of [["no total", cutOf(AT_LIB, {})], ["unsorted", cutOf(unsorted, { filesTotal: 101 })]] as const) {
-      const r = run(SCRIPT, payload, THIS_REPO, ON, root);
-      expect(r.code, `${what}: ${r.err}`).toBe(REFUSE_EXIT);
-      expect(r.err).toContain("docs/adr/ADR-902-accepted.md");
     }
   });
 

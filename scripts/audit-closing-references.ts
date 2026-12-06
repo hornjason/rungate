@@ -344,34 +344,11 @@ async function main(): Promise<void> {
     );
   }
 
-  // The ADR set the two plan checks below read, decided ONCE (#3827). GitHub's list is cut at
-  // 100 and says nothing of the rest, so a hidden file may be an ADR the checks must read. The
-  // list is in path order (git's, byte for byte), so a cut is a PREFIX: every hidden path sorts
-  // after the last one fetched, and the ADRs a hidden file can be are those in the checkout
-  // sorting after it. A 101-file pull request whose last fetched path is `test/...` can hide
-  // none, so it is read exactly as an uncut one: refusing it because an ADR "might" be hidden
-  // refused every such pull request (ai-review run 47593643059, #3813 round 11), and reading
-  // every ADR refuses it for a disagreement in 35 ADRs it does not touch. A list that is not
-  // in path order, or has no total, falls back to every ADR in the checkout: the assumption
-  // failed, so nothing is skipped past the cut.
-  const listCut = typeof filesTotal !== "number" || filesTotal > changedPaths.length;
-  const allAdrs = (existsSync(adrDir) ? readdirSync(adrDir) : []).map(name => `docs/adr/${name}`).filter(p => ADR_PATH.test(p) && p !== ADR_TEMPLATE_PATH);
-  const byBytes = (x: string, y: string) => Buffer.compare(Buffer.from(x), Buffer.from(y));
-  const inPathOrder = changedPaths.every((p, i) => i === 0 || byBytes(changedPaths[i - 1]!, p) < 0);
-  const lastFetched = changedPaths[changedPaths.length - 1];
-  const hiddenWhy =
-    typeof filesTotal !== "number"
-      ? "the payload carries no filesTotal number"
-      : !inPathOrder || lastFetched === undefined
-        ? "the fetched list is not in path order, so the cut cannot be placed"
-        : null;
-  const hiddenPossible = allAdrs.filter(p => hiddenWhy !== null || byBytes(p, lastFetched!) > 0);
-  const adrSet: string[] = [...new Set([...changedAdrs, ...(listCut ? hiddenPossible : [])])].filter(p => p !== ADR_TEMPLATE_PATH).sort();
-  const adrSetWhy =
-    listCut && adrSet.some(p => !changedAdrs.has(p))
-      ? `this pull request's changed-file list was cut (${hiddenWhy ?? `${filesTotal} changed, ${changedPaths.length} fetched, the last at \`${lastFetched}\``}), so the ADRs a hidden file may be were read too: `
-      : "";
-  const adrSetRead = adrSet.map(path => ({ path, text: readFileSync(join(process.cwd(), path), "utf-8") }));
+  // The ADRs this pull request changes, read once for the two plan checks below. A list GitHub cut
+  // short may hide a changed ADR; reading the whole list is #3827's successor (paginate the files
+  // query), not this reader's job.
+  const adrSetRead = [...changedAdrs].filter(p => p !== ADR_TEMPLATE_PATH).sort().map(path => ({ path, text: readFileSync(join(process.cwd(), path), "utf-8") }));
+  const adrSetWhy = "";
 
   // #3813, #3827: a proposed or accepted ADR carrying a table under a Decomposition heading,
   // or a plan-shaped one anywhere, that the parser does not read (fleetglass#2 and #4:
@@ -396,12 +373,6 @@ async function main(): Promise<void> {
   // superseded, deprecated or rejected plan is never placed, so neither is
   // read. Refused whatever the switch says, like the refusal above: merged,
   // the plan places rows its own text contradicts.
-  //
-  // An ADR the cut list only MIGHT be hiding is read but not refused over (#3827): 22 of this
-  // repository's accepted ADRs disagree with their specs today, so refusing on one the pull
-  // request may not touch refuses every cut pull request that ends before docs/adr/. It is
-  // a warning naming the file. The gap that leaves, a changed ADR hidden past the cut whose
-  // plan disagrees, is closed by fetching the whole list (a Follow-up), not by this reader.
   const accepted = adrSetRead
     .filter(a => hasPlanTable(a.text) && matchAdrStatus(a.text, { status: s => s === "accepted", unmeasured: () => false }));
   if (accepted.length > 0) {
@@ -414,21 +385,12 @@ async function main(): Promise<void> {
       );
     }
     const specs = listed.paths.map(p => ({ path: p, text: readFileSync(join(process.cwd(), p), "utf-8") }));
-    const disagreeAll = accepted
+    const disagree = accepted
       .map(a => ({ path: a.path, violations: adrPlanAgreementViolations(a.text, specs) }))
       .filter(a => a.violations.length > 0);
-    const disagree = disagreeAll.filter(a => changedAdrs.has(a.path));
-    const maybeHidden = disagreeAll.filter(a => !changedAdrs.has(a.path));
-    if (maybeHidden.length > 0 && disagree.length === 0) {
-      const message =
-        `PR #${prNumber}: ${adrSetWhy}${maybeHidden.map(a => `\`${a.path}\``).join(", ")}, an accepted ADR whose plan does not agree ` +
-        `with itself or the specs (#3149), may be changed by a file the list did not return. UNMEASURED for this pull request, not refused: ` +
-        `it is read from the checkout, whether or not this pull request touches it.`;
-      console.log(`::warning title=ADR plan agreement (hidden past the cut)::${message.replace(/\n/g, "%0A")}`);
-    }
     if (disagree.length > 0) {
       refuse(
-        `PR #${prNumber}: ${adrSetWhy}an accepted ADR whose plan does not agree with itself or with the specs. ` +
+        `PR #${prNumber} changes an accepted ADR whose plan does not agree with itself or with the specs. ` +
           disagree.map(a => `\`${a.path}\`: ${a.violations.join("; ")}.`).join(" ") +
           ` Correct the ADR so its Criteria quotes, its Decomposition table and the spec lines agree (#3149).`,
       );
