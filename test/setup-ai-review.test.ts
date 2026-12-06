@@ -184,6 +184,27 @@ describe("SC-2846: none removes the AI-review job", () => {
   });
 });
 
+describe("SC-2846: none on a tree with no job file, and a null ci.vertex", () => {
+  test("none on a tree with no ai-review.yml still registers `after`, which removes the file the write steps create", async () => {
+    const root = project();
+    const file = join(root, ".github", "workflows", AI_REVIEW_WORKFLOW_FILE);
+    rmSync(file);
+    const r = await applyAiReviewFlag(root, ["--ai-review", "none"], { audit: false, probes: probes(read([])) });
+    writeFileSync(file, "name: AI Review\n"); // what runScaffoldWriteSteps does
+    r.after();
+    expect(existsSync(file)).toBe(false);
+    expect(r.lines.join("\n")).not.toContain("already absent");
+  });
+
+  test("an authored `vertex: null` is absent, so --ai-review vertex writes the block instead of throwing", async () => {
+    const root = project({ vertex: null });
+    const r = await applyAiReviewFlag(root, VERTEX, { audit: false, probes: probes(read([])) });
+    expect(r.unmeasured).toBe(0);
+    expect(r.lines.join("\n")).not.toContain("could not be read or written");
+    expect(configOf(root).ci.vertex).toEqual({ project: "my-gcp-proj", workloadIdentityProvider: PROVIDER });
+  });
+});
+
 describe("SC-2846: a credential the job would not use is said, not reported met", () => {
   const API = ["--ai-review", "api-key"];
   test("an API key beside an OAuth token is shadowed: the job resolves oauth first", async () => {

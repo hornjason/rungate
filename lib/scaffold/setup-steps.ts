@@ -570,7 +570,7 @@ export async function applyAiReviewFlag(
         if (refused.config === null) {
           say(`REFUSED: ${refused.reason}`);
           unmeasured++;
-        } else if (ci.vertex !== undefined && canon(ci.vertex) === canon(block)) {
+        } else if (ci.vertex !== undefined && ci.vertex !== null && canon(ci.vertex) === canon(block)) {
           say("ci.vertex: unchanged");
         } else {
           if (!opts.audit) writeFileSync(where, JSON.stringify({ ...config, ci: { ...ci, vertex: block } }, null, 2) + "\n");
@@ -587,9 +587,10 @@ export async function applyAiReviewFlag(
   // The write steps `--fix` runs after this write ai-review.yml back unconditionally, so the caller runs `after` once they are done.
   let after = () => {};
   if (flags.mode === "none") {
-    if (!existsSync(jobFile)) say(`${AI_REVIEW_WORKFLOW_FILE}: already absent`);
+    // Registered whether or not the file exists now: the write steps create it on a tree that has none.
+    if (!opts.audit) { rmSync(jobFile, { force: true }); after = () => rmSync(jobFile, { force: true }); }
+    if (!existsSync(jobFile) && opts.audit) say(`${AI_REVIEW_WORKFLOW_FILE}: already absent`);
     else {
-      if (!opts.audit) { rmSync(jobFile); after = () => rmSync(jobFile, { force: true }); }
       say(`${AI_REVIEW_WORKFLOW_FILE}: ${opts.audit ? "would remove" : "removed, and again after this run's write steps"}${would}`);
     }
     say("note: a later `scaffold --fix` writes the job back and conformity names its absence; drop `ai-review` from the required checks too");
