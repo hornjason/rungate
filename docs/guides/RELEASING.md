@@ -258,8 +258,21 @@ npm view rungate version
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
   git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
   git push origin vX.Y.Z
-  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)" )   # consumed: the next release must run 4b
-#    release.yml runs the full suite and a typecheck, then publishes
+  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # consumed: the next release must run 4b
+  URL=""
+  for _ in $(seq 1 12); do        # the tag's run takes a moment to exist, as 4b's does: find it by head sha
+    URL=$(gh run list --workflow release.yml --branch vX.Y.Z \
+          --limit 5 --json url,headSha \
+          --jq "map(select(.headSha == \"$SHA\")) | .[0].url // empty") || URL=""
+    [ -n "$URL" ] && break
+    sleep 10
+  done
+  gh issue comment <step-0 issue> -R hornjason/rungate \
+    --body "Tagged vX.Y.Z at $SHA; release run ${URL:-not yet visible: step 6 looks again}" )
+#    release.yml runs the full suite and a typecheck, then publishes. The comment
+#    is the release issue's only word between 4b's run URL and the PR, so a watch
+#    reading the issue sees the release going and not an hour of silence (#3894).
+#    Plain `gh issue comment`, as the lane's own login: no token prefix (#3883).
 
 # 6. Wait for the run, then the registry. It takes several minutes and prints
 #    one reading. Only SPENT means X.Y.Z is used up: read the run's log, fix,
@@ -267,7 +280,17 @@ npm view rungate version
 #    NO_RUN, NO_OUTCOME and NOT_SERVED spend nothing: look, then re-run it.
 #    PUBLISHED is the only reading that goes on to step 7. The script and its
 #    tests: scripts/release-wait.ts, test/release-wait.test.ts.
-(cd ~/Projects/rg-wt-rel-XYZ && bun scripts/release-wait.ts --version X.Y.Z)
+#    The reading is posted on the step-0 issue whatever it is, a refusal too:
+#    only PUBLISHED prints on stdout, the other four print on stderr, so both
+#    are captured, and the exit code is kept for the step to end on (#3894).
+( set -euo pipefail
+  cd ~/Projects/rg-wt-rel-XYZ
+  RC=0
+  OUT=$(bun scripts/release-wait.ts --version X.Y.Z 2>&1) || RC=$?
+  echo "$OUT"
+  gh issue comment <step-0 issue> -R hornjason/rungate \
+    --body "release-wait vX.Y.Z: $(echo "$OUT" | tail -n 1)"
+  exit "$RC" )
 
 # 7. Published half: set SUCCESS.md's line to published `rungate@X.Y.Z`,
 #    then commit and push. For a candidate that is `rungate@X.Y.Z-rc.N`, which
