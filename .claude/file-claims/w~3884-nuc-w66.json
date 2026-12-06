@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3884-nuc-w66",
+      "paths": [
+        "scripts/board-mirror.ts",
+        "test/board-ready-fanout.test.ts"
+      ],
+      "issue": 3884
+    }
+  ]
+}

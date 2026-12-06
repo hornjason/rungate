@@ -201,6 +201,23 @@ export interface Incumbent {
 export interface ReadyScope {
   readonly active: ActiveMilestone;
   readonly expediteLabel: string | null;
+  /**
+   * `board.holdLabels` (#3759, #3884): a Ready card carrying any of these is
+   * demoted. REQUIRED, with no default, like the scope itself — a caller that
+   * could omit it would leave held cards in Ready, the defect #3884 closes.
+   * `[]` exempts nobody and changes nothing.
+   */
+  readonly holdLabels: readonly string[];
+}
+
+/**
+ * The configured hold labels `labels` carries, in config order. GitHub label
+ * names are case-insensitive, so the match is too — the same reading
+ * `withoutHeldLabels` (lib/board-ready-rule.ts) applies to candidates.
+ */
+export function heldLabelsOf(labels: readonly string[], holdLabels: readonly string[]): string[] {
+  const have = labels.map(l => l.toLowerCase());
+  return holdLabels.filter(l => have.includes(l.toLowerCase()));
 }
 
 export type IncumbentDecision =
@@ -255,6 +272,26 @@ export function incumbentDecisions(
     }
     if (c.state !== "OPEN") {
       return { number: c.number, demote: false, why: `the issue is ${c.state}` };
+    }
+    // #3884: a hold label is read off the labels alone, before the blocker
+    // reading, so an unreadable blocker count does not keep a held card in
+    // Ready and the expedite label does not exempt it. The destination is
+    // `laneFor`'s, as for every other backwards move.
+    const held = heldLabelsOf(c.labels, scope.holdLabels);
+    if (held.length > 0) {
+      if (backwards.lane === null) {
+        return {
+          number: c.number,
+          demote: false,
+          why: `UNMEASURED — laneFor gave no destination: ${backwards.why}`,
+        };
+      }
+      return {
+        number: c.number,
+        demote: true,
+        to: backwards.lane,
+        why: `carries hold label ${held.join(" and ")}`,
+      };
     }
     if (c.blockedByOpen === null) {
       return {

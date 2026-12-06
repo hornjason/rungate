@@ -41,6 +41,7 @@ import {
   actorMayWrite,
   fanoutDecisions,
   refusalSummary,
+  heldLabelsOf,
   incumbentDecisions,
   mergeCandidateSources,
   readBoardCredential,
@@ -1022,7 +1023,15 @@ async function main(): Promise<number> {
   // the expedite lane included, and the skip is named with its label.
   const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, readHoldLabels(root));
   for (const line of heldByLabelLines(heldByLabel)) console.log(line);
-  const occ = readyOccupancy(occupied, dispatchable, cap);
+  // #3884: the Ready cards this run demotes for a hold label free their slots
+  // before the promotions are chosen, so the next eligible card is promoted in
+  // the SAME run. Every one counted here is an OPEN issue in Ready (the gather
+  // admits nothing else), the population `incumbentDecisions` demotes for it.
+  const holdLabelsNow = readHoldLabels(root);
+  const heldInReady = readyIncumbents.filter(
+    c => c.typename === "Issue" && c.state === "OPEN" && heldLabelsOf(c.labels, holdLabelsNow).length > 0,
+  ).length;
+  const occ = readyOccupancy(occupied - heldInReady, dispatchable - heldInReady, cap);
   // The ENGINE milestone family, from this project's own config (#1943):
   // a phase number only orders inside its own family. It SAYS when it could
   // not read one, because a `null` prefix is the pre-#1943 ordering and a run
@@ -1133,6 +1142,7 @@ async function main(): Promise<number> {
   const demoting = incumbentDecisions(readyIncumbents, READY_COLUMN, {
     active,
     expediteLabel: readExpediteLabel(root),
+    holdLabels: holdLabelsNow,
   }).filter(d => d.demote);
   for (const d of demoting) {
     console.log(`  #${d.number} is in ${READY_COLUMN} and ${d.why} -> ${d.to}`);

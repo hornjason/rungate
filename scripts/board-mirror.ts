@@ -324,7 +324,9 @@ export function scopeDemotions<
       labels: i.labels,
     })),
     READY,
-    { active, expediteLabel },
+    // #3884: hold labels are demoted by the Ready filler (scripts/board-ready.ts);
+    // this caller reads none, so it applies none and its behaviour is unchanged.
+    { active, expediteLabel, holdLabels: [] },
   );
   const out: Array<{ item: T; to: string }> = [];
   for (const d of decisions) {
