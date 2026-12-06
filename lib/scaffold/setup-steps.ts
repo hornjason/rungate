@@ -499,7 +499,7 @@ export async function readSetup(
   root: string,
   probes: SetupProbes = LIVE_SETUP_PROBES,
   opts: { tryToken?: boolean } = {},
-  bot: { login: string; board?: BotSetupReading["board"] } = { login: DEFAULT_BOT },
+  bot: { login: string; board?: BotSetupReading["board"]; problem?: string } = { login: DEFAULT_BOT },
 ): Promise<SetupContext> {
   const human = await readHumanSteps(root, probes.human);
   const tokenSlug = human.slug.kind === "READ" ? human.slug.value : null;
@@ -533,8 +533,8 @@ export async function readSetup(
     tokenReach,
     bot: {
       login: bot.login,
-      repo: readBotRepoAccess(human, bot.login, probes.run),
-      board: bot.board ?? { kind: "UNMEASURED", why: BOT_BOARD_UNREAD },
+      repo: bot.problem !== undefined ? { kind: "UNMEASURED", why: bot.problem } : readBotRepoAccess(human, bot.login, probes.run),
+      board: bot.problem !== undefined ? { kind: "UNMEASURED", why: bot.problem } : bot.board ?? { kind: "UNMEASURED", why: BOT_BOARD_UNREAD },
     },
   };
 }
@@ -556,11 +556,11 @@ export async function applySetupFlags(
   audit: boolean,
   writer: RepoWriter = liveRepoWriter(),
   botWriter: BotWriter = liveBotWriter(),
-): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"] } }> {
+): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
   const repo = await applyRepoSettingFlags(root, args, writer, audit);
   const flag = parseBotFlag(args, audit);
   const login = flag.login ?? DEFAULT_BOT;
-  if (flag.problem !== null) return { lines: [...repo.lines, "", `--bot: ${flag.problem}`], unmeasured: repo.unmeasured + 1, bot: { login } };
+  if (flag.problem !== null) return { lines: [...repo.lines, "", `--bot: ${flag.problem}`], unmeasured: repo.unmeasured + 1, bot: { login, problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
   if (flag.login === null) return { ...repo, bot: { login } };
   const note = audit ? ["", "Note: this run is an audit, but --bot asked for the write, so it was applied, not rehearsed."] : [];
   const human = await readHumanSteps(root, LIVE_SETUP_PROBES.human);

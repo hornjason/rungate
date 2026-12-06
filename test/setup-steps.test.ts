@@ -402,6 +402,26 @@ describe("#3899 ask: the publishing row — OIDC or token, and an unused publish
 });
 
 describe("SC-2842: readSetup takes every reading and the table turns them into one report", () => {
+  test("SC-2843: a refused --bot value is never read as the default bot: step 4 is UNMEASURED though the default has write", async () => {
+    const root = tmp();
+    const human: HumanStepProbes = {
+      slug: () => read("o/n"),
+      boardId: () => read(null),
+      secret: async () => read(false),
+      variable: async () => read(null),
+      protection: async () => ({ branch: "main", contexts: [], unreadable: undefined } as never),
+    };
+    const run: Run = (cmd, args) =>
+      cmd === "gh" && args.some(a => a.includes("/permission")) ? { status: 0, stdout: '{"permission":"write","role_name":"write"}' } : { status: 0, stdout: "" };
+    const probes = { human, run, secretNames: async () => read(["X"]), trust: () => unmeasured("no record in this test") };
+    const step4 = async (bot?: Parameters<typeof readSetup>[3]) =>
+      evaluateSteps(await readSetup(root, probes, {}, bot)).find(s => s.step.key === "bot")!.state;
+    const refused = await step4({ login: "rungate-bot", board: read("WRITER") as never, problem: "the --bot value was refused" });
+    expect(refused.kind).toBe("UNMEASURED");
+    // Without the problem the same probes read the repository half as write: the refusal alone is what changed.
+    expect((await step4({ login: "rungate-bot", board: read("WRITER") as never })).kind).toBe("MET");
+  });
+
   test("end to end with fake probes: one line per step, every GitHub read asked once, nothing written", async () => {
     const root = tmp();
     mkdirSync(join(root, ".github", "workflows"), { recursive: true });
