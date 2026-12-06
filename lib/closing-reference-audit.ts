@@ -365,7 +365,7 @@ export type ClosingRequirementFailure =
  * A release pull request's title (RELEASING.md step 8): `chore(release): X.Y.Z — …`.
  * The audit reads the title only for this question, and only when the payload carries one.
  */
-export const RELEASE_TITLE = /^chore\(release\)[:(!]/;
+export const RELEASE_TITLE = /^chore\(release\)[:(!]/i;
 
 /**
  * #3888: a release closes the release issue filed for it (RELEASING.md step 0), never an
@@ -381,7 +381,7 @@ export function releaseCarriers(
   if (prTitle === null || !RELEASE_TITLE.test(prTitle.trim())) return [];
   return [...linkedIssues]
     .sort(([a], [b]) => a - b)
-    .map(([issue, body]) => ({ issue, ids: criterionAnswer(body, criteria.ids).names }))
+    .map(([issue, body]) => ({ issue, ids: criterionAnswer(body, criteria.ids).names.filter(id => criteria.unticked.includes(id)) }))
     .filter(c => c.ids.length > 0);
 }
 
@@ -463,8 +463,8 @@ export function closingRequirementMessage(f: ClosingRequirementFailure, prNumber
   }
   if (f.kind === "RELEASE_CLOSES_CARRIER") {
     return (
-      `PR #${prNumber} is a release and closes issue(s) that carry a criterion: ${f.named}. Merging ` +
-      `would close the criterion's only open issue, and board-conformance would read it as naming no ` +
+      `PR #${prNumber} is a release and closes issue(s) that carry an unticked criterion: ${f.named}. Merging ` +
+      `may close the criterion's only open issue, and board-conformance would then read it as naming no ` +
       `open issue until somebody reopens the carrier by hand (#3888).\n\n` +
       `A release closes the issue filed for it (RELEASING.md step 0), whose body says ` +
       `"${NAMES_NONE}: a release." Change the closing keyword in the body to ` +
