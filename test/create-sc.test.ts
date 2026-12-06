@@ -500,8 +500,18 @@ describe("#2845: create-sc places a criterion after the last one, and --behavior
   });
 
   test("#3907: a Success Criteria heading inside a fence or a comment is not the heading", () => {
-    const hidden = ["# S", "", "```md", "## Success Criteria", "```", "", "<!--", "## Success Criteria", "-->", ""].join("\n");
+    const hidden = ["# S", "", "```md", "## Success Criteria", "```", "", "<!--", "## Success Criteria", "-->", "", "## Later", "", "text", ""].join("\n");
     expect(placeScLine(hidden, NEW)).toBe(hidden.trimEnd() + "\n" + NEW + "\n");
+  });
+
+  test("#3907: a `# ` heading after an empty Success Criteria section ends it", () => {
+    const lines = placeScLine(["# S", "", "## Success Criteria", "", "# Appendix", "", "text", ""].join("\n"), NEW).split("\n");
+    expect(lines.indexOf(NEW)).toBeLessThan(lines.indexOf("# Appendix"));
+  });
+
+  test("#3907: a CRLF spec ending without a line break gets no bare LF and no new trailing break", () => {
+    const out = placeScLine("# S\r\n\r\n## Success Criteria\r\n\r\nProse", NEW);
+    expect(out).toBe(`# S\r\n\r\n## Success Criteria\r\n\r\nProse\r\n\r\n${NEW}`);
   });
 
   test("#3907: a spec with no criterion and no Success Criteria heading still appends at the end", () => {

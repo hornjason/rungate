@@ -172,7 +172,8 @@ try {
       process.exit(1);
     }
 
-    // Straight after the spec's last criterion, or at the end when it has none (#2845).
+    // Straight after the spec's last criterion, else at the end of its `## Success Criteria`
+    // section, else at the end of the file (#2845, #3907).
     const newContent = placeScLine(content, scLine);
     // A deferred spec's criteria count is banked, and SC-2734 refuses a bank
     // that disagrees with it. Decided BEFORE the spec is written, so a refusal

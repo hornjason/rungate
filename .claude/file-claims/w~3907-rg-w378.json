@@ -6,7 +6,8 @@
         "lib/finding-promotion.ts",
         "lib/create-sc.ts",
         "test/create-sc-deferral-bank.test.ts",
-        "test/create-sc.test.ts"
+        "test/create-sc.test.ts",
+        "scripts/create-sc.ts"
       ],
       "issue": 3907
     }
