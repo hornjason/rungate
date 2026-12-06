@@ -16,8 +16,12 @@
  * `--protect` (the whole-rule branch-protection PUT) is not here: it is the
  * successor issue's, split out of this change at its third review round.
  */
-import { spawnSync } from "child_process";
-
+import {
+  createGitHubClient,
+  setRepoVariable,
+  updateRepoSettings,
+  type GitHubClient,
+} from "../github";
 import {
   REQUIRE_CLOSING_REF_VARIABLE,
   type HumanStepReadings,
@@ -90,12 +94,25 @@ export function mergeSettingsState(
 
 // ── Writing ────────────────────────────────────────────────────
 
-export type GhWrite = (args: string[], input?: string) => { status: number | null; stdout: string; stderr: string; error?: Error };
+/**
+ * The two writes, through the repository's GitHub client (`lib/github.ts`,
+ * Octokit — SC-893: no `gh` subprocess in lib/). Each rejects when GitHub
+ * refuses or no credential exists; `perform` turns that into UNMEASURED.
+ */
+export interface RepoWriter {
+  patchRepo(slug: string, settings: Record<string, boolean>): Promise<void>;
+  setVariable(slug: string, name: string, value: string): Promise<void>;
+}
 
-const spawnWithInput = (cmd: string, args: string[], input?: string) =>
-  spawnSync(cmd, args, { input, encoding: "utf-8", timeout: 15_000 });
-
-export const LIVE_GH_WRITE: GhWrite = (args, input) => spawnWithInput("gh", args, input);
+/** The live writer. The client is built on first write, so a run that writes nothing needs no credential. */
+export function liveRepoWriter(): RepoWriter {
+  let client: GitHubClient | undefined;
+  const get = () => (client ??= createGitHubClient());
+  return {
+    patchRepo: (slug, settings) => updateRepoSettings(get(), slug, settings),
+    setVariable: (slug, name, value) => setRepoVariable(get(), slug, name, value),
+  };
+}
 
 export type SettingKey = "merge-settings" | "require-closing-ref";
 export interface SettingOutcome {
@@ -106,19 +123,19 @@ export interface SettingOutcome {
 
 interface Action {
   what: string;
-  args: string[];
-  input?: string;
+  run: () => Promise<void>;
 }
 
 /** Run `actions` in order, stopping at the first refusal. */
-function perform(actions: Action[], write: GhWrite): { done: string[]; refused: string | null } {
+async function perform(actions: Action[]): Promise<{ done: string[]; refused: string | null }> {
   const done: string[] = [];
   for (const a of actions) {
-    const r = write(a.args, a.input);
-    if (r.error) return { done, refused: `${a.what}: gh could not run (${r.error.message})` };
-    if (r.status !== 0) {
-      const said = (r.stderr || r.stdout || "").trim().split("\n")[0] ?? "";
-      return { done, refused: `${a.what}: gh exited ${r.status === null ? "without a status" : r.status}${said ? ` — ${said}` : ""}` };
+    try {
+      await a.run();
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      const said = String((err as Error)?.message ?? err).trim().split("\n")[0] ?? "";
+      return { done, refused: `${a.what}: GitHub refused${status ? ` (HTTP ${status})` : ""}${said ? ` — ${said}` : ""}` };
     }
     done.push(a.what);
   }
@@ -139,11 +156,11 @@ function outcome(key: SettingKey, done: string[], problems: string[], alreadyMet
  * outcome per asked setting, in a fixed order, and nothing for a setting not
  * asked: with no flag set it writes nothing at all.
  */
-export function applyRepoSettings(
+export async function applyRepoSettings(
   readings: { human: HumanStepReadings; repoSettings: Reading<RepoSettings> },
   flags: RepoSettingFlags,
-  write: GhWrite,
-): SettingOutcome[] {
+  writer: RepoWriter,
+): Promise<SettingOutcome[]> {
   const out: SettingOutcome[] = [];
   const { human, repoSettings } = readings;
   const slug = human.slug.kind === "READ" ? human.slug.value : null;
@@ -160,9 +177,8 @@ export function applyRepoSettings(
     } else {
       const body = mergeSettingsBody(repoSettings.value);
       const off = Object.keys(body);
-      const { done, refused } = perform(
-        off.length === 0 ? [] : [{ what: `turned on ${off.join(", ")}`, args: ["api", "-X", "PATCH", `repos/${slug}`, "--input", "-"], input: JSON.stringify(body) }],
-        write,
+      const { done, refused } = await perform(
+        off.length === 0 ? [] : [{ what: `turned on ${off.join(", ")}`, run: () => writer.patchRepo(slug, body) }],
       );
       out.push(outcome("merge-settings", done, refused === null ? [] : [refused], "auto-merge, delete branch on merge and update branch are already on"));
     }
@@ -174,11 +190,10 @@ export function applyRepoSettings(
     } else if (human.requireClosingRef.kind === "UNMEASURED") {
       out.push({ key: "require-closing-ref", status: "UNMEASURED", detail: human.requireClosingRef.why });
     } else {
-      const { done, refused } = perform(
+      const { done, refused } = await perform(
         human.requireClosingRef.value === "true"
           ? []
-          : [{ what: `set ${REQUIRE_CLOSING_REF_VARIABLE} to true`, args: ["variable", "set", REQUIRE_CLOSING_REF_VARIABLE, "-R", slug, "--body", "true"] }],
-        write,
+          : [{ what: `set ${REQUIRE_CLOSING_REF_VARIABLE} to true`, run: () => writer.setVariable(slug, REQUIRE_CLOSING_REF_VARIABLE, "true") }],
       );
       out.push(outcome("require-closing-ref", done, refused === null ? [] : [refused], `${REQUIRE_CLOSING_REF_VARIABLE} is already true`));
     }
