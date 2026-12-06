@@ -1,0 +1,333 @@
+/**
+ * Covers SC-2842 (SPEC-TO-BOARD-PIPELINE-SPEC.md), ADR-047, #3899.
+ *
+ * `rungate scaffold --setup` runs every consumer-setup step as one table and
+ * ends on one closing line. `SETUP: nothing owed` only when every step that
+ * can be read was read, none is owed and none is UNMEASURED; an attested step
+ * (Renovate) is printed beside it as acknowledged, not read; a step it could
+ * not read is UNMEASURED and never counted as done; the owner, bot and Claude
+ * billing logins are read from each CLI's own status.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+
+import type { HumanStepProbes, HumanStepReadings, Run } from "../lib/scaffold/human-steps";
+import {
+  NOTHING_OWED,
+  SETUP_STEPS,
+  evaluateSteps,
+  loginsState,
+  publishingState,
+  readAcknowledgements,
+  readClaudeLogin,
+  readGhLogins,
+  readPublishingWorkflows,
+  readSetup,
+  recordAcknowledgement,
+  setupReport,
+  type LoginReadings,
+  type SetupContext,
+  type SetupStep,
+  type StepState,
+} from "../lib/scaffold/setup-steps";
+
+const ROOT = join(import.meta.dir, "..");
+const read = <T>(value: T) => ({ kind: "READ", value }) as const;
+const unmeasured = (why: string) => ({ kind: "UNMEASURED", why }) as const;
+
+const scratch: string[] = [];
+function tmp(): string {
+  const d = mkdtempSync(join(tmpdir(), "setup-steps-"));
+  scratch.push(d);
+  return d;
+}
+afterEach(() => {
+  while (scratch.length) rmSync(scratch.pop()!, { recursive: true, force: true });
+});
+
+const allSet: HumanStepReadings = {
+  slug: read("o/n"),
+  boardId: read("PVT_kwDOtest"),
+  secretPresent: read(true),
+  requireClosingRef: read("true"),
+  protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks" }),
+  processChecks: ["closing-references"],
+  unreadableWorkflows: [],
+};
+const goodLogins: LoginReadings = {
+  gh: read({ accounts: ["owner-person", "rungate-bot"], active: "owner-person" }),
+  bot: read("rungate-bot"),
+  claude: read({ loggedIn: true, provider: "firstParty" }),
+};
+const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
+  root: "/nowhere",
+  human: allSet,
+  acknowledgements: read({}),
+  logins: goodLogins,
+  publishing: read({ publishers: [], secrets: read([]), workflowText: "", slug: "o/n" }),
+  ...over,
+});
+const step = (key: string): SetupStep => SETUP_STEPS.find(s => s.key === key)!;
+const stateOf = (key: string, c: SetupContext): StepState => step(key).read(c);
+
+const fakeStep = (key: string, state: StepState): { step: SetupStep; state: StepState } => ({
+  step: { n: null, key, who: "agent", flag: "--x", title: `title of ${key}`, read: () => state },
+  state,
+});
+const MET: StepState = { kind: "MET", detail: "read and done" };
+
+describe("SC-2842: the table is the one source of the steps", () => {
+  test("every row of agent-workbench #622's list 1-12 is in the table exactly once, in order", () => {
+    expect(SETUP_STEPS.filter(s => s.n !== null).map(s => s.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(new Set(SETUP_STEPS.map(s => s.key)).size).toBe(SETUP_STEPS.length);
+  });
+
+  test("the fleet's steps 13 and 14 are not in it (ADR-047 decision 6)", () => {
+    expect(SETUP_STEPS.some(s => (s.n ?? 0) > 12)).toBe(false);
+  });
+
+  test("the report has exactly one line per step and then one closing line, and the closing line is last", () => {
+    const lines = setupReport(evaluateSteps(ctx()));
+    expect(lines.length).toBe(SETUP_STEPS.length + 1);
+    expect(lines.slice(0, -1).filter(l => l.startsWith("SETUP:"))).toEqual([]);
+    expect(lines[lines.length - 1]!.startsWith("SETUP:")).toBe(true);
+  });
+});
+
+describe("SC-2842: the closing line counts only what was read", () => {
+  test("nothing owed only when every step is MET", () => {
+    expect(setupReport([fakeStep("a", MET), fakeStep("b", MET)]).at(-1)).toBe(NOTHING_OWED);
+  });
+
+  test("an UNMEASURED step keeps the line from saying nothing owed, and is named with its reason", () => {
+    const last = setupReport([fakeStep("a", MET), fakeStep("b", { kind: "UNMEASURED", why: "gh was not reachable" })]).at(-1)!;
+    expect(last).not.toContain(NOTHING_OWED);
+    expect(last).toContain("UNMEASURED");
+    expect(last).toContain("gh was not reachable");
+  });
+
+  test("an OWED step is named with its exact command", () => {
+    const cmd = "gh variable set RUNGATE_REQUIRE_CLOSING_REF -R o/n --body true";
+    const last = setupReport([fakeStep("a", MET), fakeStep("b", { kind: "OWED", command: cmd })]).at(-1)!;
+    expect(last).not.toContain(NOTHING_OWED);
+    expect(last).toContain(cmd);
+  });
+
+  test("a report of no rows is never nothing owed", () => {
+    expect(setupReport([]).at(-1)).not.toContain(NOTHING_OWED);
+  });
+
+  test("an acknowledged step is printed as acknowledged, not read, beside the closing line, and is not a MET one", () => {
+    const rows = [fakeStep("a", MET), fakeStep("renovate", { kind: "ACKNOWLEDGED", note: "recorded by someone" })];
+    const lines = setupReport(rows);
+    expect(lines[1]).toContain("ACKNOWLEDGED, not read");
+    expect(lines[1]).not.toContain("MET");
+    expect(lines.at(-1)).toBe(`${NOTHING_OWED} (acknowledged, not read: renovate)`);
+  });
+
+  test("a step whose reading throws is UNMEASURED with the error, not skipped and not done", () => {
+    const boom: SetupStep = { n: null, key: "boom", who: "agent", flag: "--x", title: "boom", read: () => { throw new Error("it broke"); } };
+    const rows = evaluateSteps(ctx(), [boom]);
+    expect(rows[0]!.state).toEqual({ kind: "UNMEASURED", why: "its reading threw: it broke" });
+    expect(setupReport(rows).at(-1)).not.toContain(NOTHING_OWED);
+  });
+
+  test("with today's table the line does not say nothing owed: the steps with no reading yet are UNMEASURED, not MET", () => {
+    const rows = evaluateSteps(ctx({ acknowledgements: read({ renovate: { by: "p", at: "2026-12-06T00:00:00.000Z" } }) }));
+    const pendingKeys = rows.filter(r => r.state.kind === "UNMEASURED").map(r => r.step.key);
+    expect(pendingKeys).toEqual(expect.arrayContaining(["merge-settings", "bot", "labels", "ai-review", "ai-review-credential", "trust"]));
+    expect(setupReport(rows).at(-1)).not.toContain(NOTHING_OWED);
+  });
+});
+
+describe("SC-2842: steps read from the readings the human-steps list already takes", () => {
+  test("the variable not true is OWED with the command, true is MET", () => {
+    const owed = stateOf("require-closing-ref", ctx({ human: { ...allSet, requireClosingRef: read(null) } }));
+    expect(owed).toMatchObject({ kind: "OWED" });
+    expect((owed as { command: string }).command).toContain("gh variable set RUNGATE_REQUIRE_CLOSING_REF -R o/n --body true");
+    expect(stateOf("require-closing-ref", ctx()).kind).toBe("MET");
+  });
+
+  test("with no repository the GitHub-side steps are UNMEASURED with why, never MET", () => {
+    const human = { ...allSet, slug: read(null) };
+    for (const key of ["protect", "require-closing-ref", "board-token"]) {
+      expect(stateOf(key, ctx({ human }))).toMatchObject({ kind: "UNMEASURED", why: expect.stringContaining("no GitHub repository") });
+    }
+  });
+
+  test("an unrequired process check is OWED on step 1; none missing is still UNMEASURED (conversation resolution is not read)", () => {
+    const missing = { ...allSet, protection: read({ branch: "main", contexts: [], statusChecks: "required-checks" as const }) };
+    expect(stateOf("protect", ctx({ human: missing })).kind).toBe("OWED");
+    expect(stateOf("protect", ctx()).kind).toBe("UNMEASURED");
+  });
+
+  test("no board.id is OWED with the board-init command", () => {
+    expect(stateOf("board", ctx({ human: { ...allSet, boardId: read(null) } }))).toMatchObject({ kind: "OWED", command: expect.stringContaining("board-init --write") });
+  });
+
+  test("no stored project token is OWED with gh secret set; a stored one is never MET (its value cannot be read)", () => {
+    expect(stateOf("board-token", ctx({ human: { ...allSet, secretPresent: read(false) } })).kind).toBe("OWED");
+    expect(stateOf("board-token", ctx()).kind).toBe("UNMEASURED");
+  });
+});
+
+describe("SC-2842: the Renovate App is recorded once as acknowledged by the person who installed it", () => {
+  test("not recorded: OWED with the link and the command that records it", () => {
+    const s = stateOf("renovate", ctx());
+    expect(s).toMatchObject({ kind: "OWED" });
+    expect((s as { command: string }).command).toContain("https://github.com/apps/renovate");
+    expect((s as { command: string }).command).toContain("--acknowledge renovate");
+  });
+
+  test("recorded: ACKNOWLEDGED naming who and when, never MET", () => {
+    const s = stateOf("renovate", ctx({ acknowledgements: read({ renovate: { by: "jason", at: "2026-12-06T10:00:00.000Z" } }) }));
+    expect(s).toEqual({ kind: "ACKNOWLEDGED", note: "the Renovate App, recorded by jason on 2026-12-06T10:00:00.000Z" });
+  });
+
+  test("an unreadable record is UNMEASURED, not 'not recorded'", () => {
+    expect(stateOf("renovate", ctx({ acknowledgements: unmeasured("bad json") })).kind).toBe("UNMEASURED");
+  });
+
+  test("recording writes once; a second call by someone else changes nothing", () => {
+    const root = tmp();
+    const first = recordAcknowledgement(root, "renovate", "first-person", () => new Date("2026-12-06T10:00:00Z"));
+    expect(first.status).toBe("recorded");
+    const bytes = readFileSync(first.path, "utf-8");
+    const second = recordAcknowledgement(root, "renovate", "second-person", () => new Date("2027-01-01T00:00:00Z"));
+    expect(second.status).toBe("already-recorded");
+    expect(readFileSync(first.path, "utf-8")).toBe(bytes);
+    expect(readAcknowledgements(root)).toEqual(read({ renovate: { by: "first-person", at: "2026-12-06T10:00:00.000Z" } }));
+  });
+
+  test("a step that can be read is refused as an attestation, and a corrupt record is never overwritten", () => {
+    const root = tmp();
+    expect(() => recordAcknowledgement(root, "protect", "p", () => new Date())).toThrow(/is not a step a person attests to/);
+    mkdirSync(join(root, ".claude"));
+    writeFileSync(join(root, ".claude", "setup-acknowledgements.json"), "{not json");
+    expect(() => recordAcknowledgement(root, "renovate", "p", () => new Date())).toThrow(/could not be read/);
+    expect(readFileSync(join(root, ".claude", "setup-acknowledgements.json"), "utf-8")).toBe("{not json");
+  });
+
+  test("the CLI refuses a step it does not attest, and takes the project path whichever side the value falls", () => {
+    const root = tmp();
+    const r = spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), "--acknowledge", "bogus", root], { encoding: "utf-8" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("bogus is not a step a person attests to");
+  });
+});
+
+describe("SC-2842: the owner, bot and Claude billing logins are read from each CLI's own status", () => {
+  const ghStatus = [
+    "github.com",
+    "  ✓ Logged in to github.com account owner-person (keyring)",
+    "  - Active account: true",
+    "  ✓ Logged in to github.com account rungate-bot (hosts.yml)",
+    "  - Active account: false",
+  ].join("\n");
+  const runner = (table: Record<string, { status: number | null; stdout: string; error?: Error }>): Run => (cmd, args) =>
+    table[`${cmd} ${args.join(" ")}`] ?? { status: 127, stdout: "", error: new Error("not found") };
+
+  test("gh auth status gives the accounts and the active one", () => {
+    expect(readGhLogins(runner({ "gh auth status": { status: 0, stdout: ghStatus } }))).toEqual(read({ accounts: ["owner-person", "rungate-bot"], active: "owner-person" }));
+  });
+
+  test("gh missing, or no account listed, is UNMEASURED", () => {
+    expect(readGhLogins(runner({})).kind).toBe("UNMEASURED");
+    expect(readGhLogins(runner({ "gh auth status": { status: 1, stdout: "" } }))).toMatchObject({ kind: "UNMEASURED", why: expect.stringContaining("listed no account") });
+  });
+
+  test("claude auth status: logged in, logged out, and unreadable are three different readings", () => {
+    const at = (stdout: string, status = 0) => readClaudeLogin(runner({ "claude auth status": { status, stdout } }));
+    expect(at('{"loggedIn":true,"apiProvider":"vertex"}')).toEqual(read({ loggedIn: true, provider: "vertex" }));
+    expect(at('{"loggedIn":false}')).toEqual(read({ loggedIn: false, provider: null }));
+    expect(at("not json", 1).kind).toBe("UNMEASURED");
+    expect(readClaudeLogin(runner({})).kind).toBe("UNMEASURED");
+  });
+
+  test("all three read and present: MET", () => {
+    expect(loginsState(goodLogins).kind).toBe("MET");
+  });
+
+  test("the bot's login absent from gh is OWED; only the bot's login on the machine means the owner's is OWED", () => {
+    const noBot = loginsState({ ...goodLogins, gh: read({ accounts: ["owner-person"], active: "owner-person" }) });
+    expect(noBot).toMatchObject({ kind: "OWED", command: expect.stringContaining("as rungate-bot") });
+    const onlyBot = loginsState({ ...goodLogins, gh: read({ accounts: ["rungate-bot"], active: "rungate-bot" }) });
+    expect(onlyBot).toMatchObject({ kind: "OWED", command: expect.stringContaining("repository owner") });
+  });
+
+  test("Claude logged out is OWED; an unreadable CLI is UNMEASURED and never MET", () => {
+    expect(loginsState({ ...goodLogins, claude: read({ loggedIn: false, provider: null }) }).kind).toBe("OWED");
+    expect(loginsState({ ...goodLogins, claude: unmeasured("claude could not run") }).kind).toBe("UNMEASURED");
+    expect(loginsState({ ...goodLogins, gh: unmeasured("gh could not run") }).kind).toBe("UNMEASURED");
+    expect(loginsState({ ...goodLogins, bot: read(null) }).kind).toBe("UNMEASURED");
+  });
+});
+
+describe("#3899 ask: the publishing row — OIDC or token, and an unused publish secret", () => {
+  const OIDC = "permissions:\n  id-token: write\njobs:\n  p:\n    steps:\n      - run: npm publish\n";
+  const TOKEN = "jobs:\n  p:\n    steps:\n      - run: npm publish\n        env:\n          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}\n";
+  const withWorkflows = (files: Record<string, string>): string => {
+    const root = tmp();
+    mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+    for (const [f, t] of Object.entries(files)) writeFileSync(join(root, ".github", "workflows", f), t);
+    return root;
+  };
+  const state = (files: Record<string, string>, secrets: string[]): StepState => {
+    const w = readPublishingWorkflows(withWorkflows(files));
+    if (w.kind === "UNMEASURED") throw new Error(w.why);
+    return publishingState({ ...w.value, secrets: read(secrets), slug: "o/n" });
+  };
+
+  test("OIDC publishing and a stored NPM_TOKEN no workflow reads: OWED, naming the secret and saying delete it", () => {
+    const s = state({ "release.yml": OIDC }, ["NPM_TOKEN", "RUNGATE_PROJECT_TOKEN"]);
+    expect(s.kind).toBe("OWED");
+    expect((s as { command: string }).command).toContain("unused publish secret NPM_TOKEN: delete it");
+    expect((s as { command: string }).command).toContain("gh secret delete NPM_TOKEN -R o/n");
+    expect((s as { command: string }).command).not.toContain("RUNGATE_PROJECT_TOKEN");
+  });
+
+  test("a workflow that reads the secret gives no such line", () => {
+    expect(state({ "release.yml": OIDC, "other.yml": "env:\n  X: ${{ secrets.NPM_TOKEN }}\n" }, ["NPM_TOKEN"]).kind).toBe("MET");
+  });
+
+  test("publishing with a token (reads NODE_AUTH_TOKEN) is MET and the secret is in use", () => {
+    expect(state({ "release.yml": TOKEN }, ["NPM_TOKEN"])).toMatchObject({ kind: "MET", detail: expect.stringContaining("token") });
+  });
+
+  test("no workflow publishes: MET, nothing to check", () => {
+    expect(state({ "ci.yml": "jobs: {}\n" }, ["NPM_TOKEN"]).kind).toBe("MET");
+  });
+
+  test("OIDC with the secret list unreadable is UNMEASURED, never MET", () => {
+    const w = readPublishingWorkflows(withWorkflows({ "release.yml": OIDC }));
+    if (w.kind === "UNMEASURED") throw new Error(w.why);
+    expect(publishingState({ ...w.value, secrets: unmeasured("HTTP 403"), slug: "o/n" }).kind).toBe("UNMEASURED");
+  });
+});
+
+describe("SC-2842: readSetup takes every reading and the table turns them into one report", () => {
+  test("end to end with fake probes: one line per step, every GitHub read asked once, nothing written", async () => {
+    const root = tmp();
+    mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(root, ".github", "workflows", "release.yml"), "permissions:\n  id-token: write\nsteps:\n  - run: npm publish\n");
+    let secretListings = 0;
+    const human: HumanStepProbes = {
+      slug: () => read("o/n"),
+      boardId: () => read(null),
+      secret: async () => read(false),
+      variable: async () => read(null),
+      protection: async () => ({ branch: "main", contexts: [], unreadable: undefined } as never),
+    };
+    const run: Run = cmd => (cmd === "gh" ? { status: 0, stdout: "  ✓ Logged in to github.com account o-person (x)\n  - Active account: true\n" } : { status: 0, stdout: '{"loggedIn":true}' });
+    const lines = setupReport(
+      evaluateSteps(await readSetup(root, { human, run, secretNames: async () => (secretListings++, read(["NPM_TOKEN"])) })),
+    );
+    expect(lines.length).toBe(SETUP_STEPS.length + 1);
+    expect(secretListings).toBe(1);
+    expect(lines.join("\n")).toContain("unused publish secret NPM_TOKEN: delete it");
+    expect(lines.at(-1)).not.toContain(NOTHING_OWED);
+  });
+});

@@ -146,23 +146,37 @@ export function humanSteps(r: HumanStepReadings): string[] {
   }
   const slug = r.slug.value;
   const out: string[] = [];
-  if (r.secretPresent.kind === "UNMEASURED") out.push(`UNMEASURED: ${PROJECT_TOKEN_SECRET} — ${r.secretPresent.why}`);
-  else if (!r.secretPresent.value) {
-    out.push(
-      `OWED: gh secret set ${PROJECT_TOKEN_SECRET} -R ${slug}   # a token that can write the project board; every board step refuses without it`,
-    );
-  }
-
-  if (r.requireClosingRef.kind === "UNMEASURED") {
-    out.push(`UNMEASURED: ${REQUIRE_CLOSING_REF_VARIABLE} — ${r.requireClosingRef.why}`);
-  } else if (r.requireClosingRef.value !== "true") {
-    out.push(
-      `OWED: gh variable set ${REQUIRE_CLOSING_REF_VARIABLE} -R ${slug} --body true   # closing-references refuses instead of warning`,
-    );
-  }
-
+  const secret = secretLine(r, slug);
+  if (secret !== null) out.push(secret);
+  const closingRef = requireClosingRefLine(r, slug);
+  if (closingRef !== null) out.push(closingRef);
   out.push(...unreadWorkflows);
+  out.push(...requiredChecksLines(r, slug));
+  out.push(boardRow(r.boardId, r.secretPresent));
+  return out;
+}
 
+/** The project token secret's line, or `null` when it is stored. Shared with `setup-steps.ts`, so the two cannot disagree. */
+export function secretLine(r: HumanStepReadings, slug: string): string | null {
+  if (r.secretPresent.kind === "UNMEASURED") return `UNMEASURED: ${PROJECT_TOKEN_SECRET} — ${r.secretPresent.why}`;
+  if (!r.secretPresent.value) {
+    return `OWED: gh secret set ${PROJECT_TOKEN_SECRET} -R ${slug}   # a token that can write the project board; every board step refuses without it`;
+  }
+  return null;
+}
+
+/** The `RUNGATE_REQUIRE_CLOSING_REF` variable's line, or `null` when it is `true`. */
+export function requireClosingRefLine(r: HumanStepReadings, slug: string): string | null {
+  if (r.requireClosingRef.kind === "UNMEASURED") return `UNMEASURED: ${REQUIRE_CLOSING_REF_VARIABLE} — ${r.requireClosingRef.why}`;
+  if (r.requireClosingRef.value !== "true") {
+    return `OWED: gh variable set ${REQUIRE_CLOSING_REF_VARIABLE} -R ${slug} --body true   # closing-references refuses instead of warning`;
+  }
+  return null;
+}
+
+/** One line per process check the default branch does not require, or one UNMEASURED line. Empty when every check is required. */
+export function requiredChecksLines(r: HumanStepReadings, slug: string): string[] {
+  const out: string[] = [];
   if (r.processChecks.length > 0) {
     if (r.protection.kind === "UNMEASURED") {
       out.push(`UNMEASURED: required checks (${r.processChecks.join(", ")}) — ${r.protection.why}`);
@@ -200,8 +214,6 @@ export function humanSteps(r: HumanStepReadings): string[] {
       }
     }
   }
-
-  out.push(boardRow(r.boardId, r.secretPresent));
   return out;
 }
 
