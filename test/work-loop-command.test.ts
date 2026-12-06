@@ -255,6 +255,10 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
     expect(review).toContain("never ask it to run git in your checkout");
     expect(review).toContain("its own isolated worktree");
     expect(review).toContain("never by changing into yours");
+    expect(review).toContain("and the issue body");
+    expect(review).toContain("push the branch, then `git fetch` it there");
+    // the opening no longer tells the reviewer to run the command itself
+    expect(review).not.toContain("review `git diff origin/HEAD...`");
   });
 
   test("the pull request body carries both: the command with its verbatim output, and the review's findings", () => {
