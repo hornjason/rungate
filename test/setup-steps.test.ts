@@ -22,6 +22,7 @@ import {
   parseSetupFlags,
   evaluateSteps,
   loginsState,
+  applySetupFlags,
   publishingState,
   readAcknowledgements,
   readClaudeLogin,
@@ -72,6 +73,7 @@ const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   publishing: read({ publishers: [], secrets: read([]), workflowText: "", slug: "o/n" }),
   repoSettings: read({ autoMerge: true, deleteBranchOnMerge: true, updateBranch: true }),
   trust: read({ file: "/home/p/.claude.json", acceptedAt: "/nowhere", configDir: null }),
+  bot: { login: "rungate-bot", repo: read("write"), board: unmeasured("a read-only table cannot") },
   ...over,
 });
 const step = (key: string): SetupStep => SETUP_STEPS.find(s => s.key === key)!;
@@ -427,6 +429,45 @@ describe("#3899 ask: the publishing row — OIDC or token, and an unused publish
 });
 
 describe("SC-2842: readSetup takes every reading and the table turns them into one report", () => {
+  test("SC-2843: the default bot is the account the pipeline signs as (board.pipelineAccount); --bot overrides it; rungate-bot only when none is configured", async () => {
+    const noop = { addCollaborator: async () => {}, grantBoardWriter: async () => ({ logins: [], total: 0 }) };
+    const withConfig = (account: string | null) => {
+      const root = tmp();
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate.json"), JSON.stringify({ board: account === null ? {} : { pipelineAccount: account } }));
+      return root;
+    };
+    const login = async (root: string, args: string[], audit = false) => (await applySetupFlags(root, args, audit, undefined, noop)).bot.login;
+    expect(await login(withConfig("acme-bot"), ["--setup"])).toBe("acme-bot");
+    expect(await login(withConfig("acme-bot"), ["--setup", "--bot", "other-bot"])).toBe("other-bot");
+    expect(await login(withConfig("acme-bot"), ["--setup"], true)).toBe("acme-bot"); // the read-only table names it too
+    expect(await login(withConfig(null), ["--setup"])).toBe("rungate-bot");
+    // A refused value names what was asked, never a default.
+    const bad = await applySetupFlags(withConfig("acme-bot"), ["--setup", "--bot", "bad login"], false, undefined, noop);
+    expect(bad.bot.login).toBe("bad login");
+    expect(bad.bot.problem).toContain("refused");
+  }, 60_000);
+
+  test("SC-2843: a refused --bot value is never read as the default bot: step 4 is UNMEASURED though the default has write", async () => {
+    const root = tmp();
+    const human: HumanStepProbes = {
+      slug: () => read("o/n"),
+      boardId: () => read(null),
+      secret: async () => read(false),
+      variable: async () => read(null),
+      protection: async () => ({ branch: "main", contexts: [], unreadable: undefined } as never),
+    };
+    const run: Run = (cmd, args) =>
+      cmd === "gh" && args.some(a => a.includes("/permission")) ? { status: 0, stdout: '{"permission":"write","role_name":"write"}' } : { status: 0, stdout: "" };
+    const probes = { human, run, secretNames: async () => read(["X"]), trust: () => unmeasured("no record in this test") };
+    const step4 = async (bot?: Parameters<typeof readSetup>[3]) =>
+      evaluateSteps(await readSetup(root, probes, {}, bot)).find(s => s.step.key === "bot")!.state;
+    const refused = await step4({ login: "rungate-bot", board: read("WRITER") as never, problem: "the --bot value was refused" });
+    expect(refused.kind).toBe("UNMEASURED");
+    // Without the problem the same probes read the repository half as write: the refusal alone is what changed.
+    expect((await step4({ login: "rungate-bot", board: read("WRITER") as never })).kind).toBe("MET");
+  });
+
   test("end to end with fake probes: one line per step, every GitHub read asked once, nothing written", async () => {
     const root = tmp();
     mkdirSync(join(root, ".github", "workflows"), { recursive: true });
