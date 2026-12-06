@@ -503,3 +503,15 @@ describe("UD: what the rest of the job does with the answer", () => {
     expect(steps.filter(s => s?.if !== undefined)).toEqual([]);
   });
 });
+
+describe("UD-10 (#3887): the persist step records the base the round was built on", () => {
+  test("the committed persist step is handed the built-on base and writes it onto the entry", () => {
+    const doc = Bun.YAML.parse(readFileSync(WORKFLOW, "utf8")) as any;
+    const steps: any[] = doc?.jobs?.[AI_REVIEW_JOB]?.steps ?? [];
+    const persist = steps.find(s => s?.id === "ai-review-persist");
+    expect(persist, "no persist step in the committed workflow").toBeDefined();
+    expect(String(persist.env?.AI_REVIEW_BUILT_ON ?? "")).toContain("steps.ai-review-restore-untrusted.outputs.built_on");
+    expect(String(persist.run)).toContain('--arg base "${AI_REVIEW_BUILT_ON:-}"');
+    expect(String(persist.run)).toContain("base:(if $base == \"\" then null else $base end)");
+  });
+});

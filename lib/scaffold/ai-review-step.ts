@@ -4502,11 +4502,11 @@ if [ "@{blocking}" = yes ]; then
       (if type == "array" then . else .rounds end)
       | ([ .[] | select(type == "object" and (.round | type) == "number" and (.round | floor) == $at) ] | last // {}) as $r
       | (($r.@BASEFIELD@ // "") | if type == "string" then . else "" end),
-        ([ ($r.findings // []) | if type == "array" then .[] else empty end
+        ([ ($r.@FINDINGSKEY@ // []) | if type == "array" then .[] else empty end
            | select(type == "object" and ((.severity // "") as $s | ($sev | index($s)) != null))
            | .file | strings ] | unique | .[])' 2>/dev/null) || moved_reading=""
-  last_base=$(printf '%s\n' "@{moved_reading}" | sed -n 1p)
-  blocked_files=$(printf '%s\n' "@{moved_reading}" | sed '1d')
+  last_base=$(printf '%s\n' "@{moved_reading}" | sed -n 1p) || last_base=""
+  blocked_files=$(printf '%s\n' "@{moved_reading}" | sed '1d') || blocked_files=""
   case "@{last_base}" in
     ""|*[!0-9a-f]*) ;;
     *)
@@ -4565,6 +4565,7 @@ finish ""
     .replaceAll("@UNCHANGEDFIELD@", AI_REVIEW_LEDGER_UNCHANGED_FIELD)
     .replaceAll("@DIGESTFIELD@", AI_REVIEW_LEDGER_DIGEST_FIELD)
     .replaceAll("@BASEFIELD@", AI_REVIEW_LEDGER_BASE_FIELD)
+    .replaceAll("@FINDINGSKEY@", AI_REVIEW_FINDINGS_KEY)
     .replaceAll("@SEVERITIES@", JSON.stringify(AI_REVIEW_BLOCKING_SEVERITIES))
     .replaceAll("@EVENTACTION@", AI_REVIEW_EVENT_ACTION_VAR)
     .replaceAll("@EVENT@", AI_REVIEW_EVENT_VAR)

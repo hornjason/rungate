@@ -2616,9 +2616,10 @@ export const AI_REVIEW_UNREADABLE_PATH_PREFIXES: readonly string[] = [".github/w
 
 /** The finding's normalised path when the reviewer cannot read it, else `null`. */
 export function unreadableReviewerPath(finding: Record<string, unknown>): string | null {
-  const named = normaliseRepoPath(finding[AI_REVIEW_FINDING_FIELDS.file]);
-  if (named === null) return null;
-  return AI_REVIEW_UNREADABLE_PATH_PREFIXES.some(p => named.startsWith(p)) ? named : null;
+  const spelt = repoPathSpelling(finding[AI_REVIEW_FINDING_FIELDS.file]);
+  if (spelt === null) return null;
+  // Compared lowercased, printed as the reviewer spelt it.
+  return AI_REVIEW_UNREADABLE_PATH_PREFIXES.some(p => spelt.toLowerCase().startsWith(p)) ? spelt : null;
 }
 
 /** The changed-file set `findingPathScope` compares against, or `null` when the scope was not measured (readPayload builds the same set). */
@@ -3116,10 +3117,14 @@ function readPayload(
   // measurement that made this the design.
   const offered: unknown[] = [];
   const offeredAt: number[] = [];
+  /** #3887: the findings the exemption protected (the blocking ones), read once here and nowhere else. */
+  const protectedFindings = new Set<unknown>();
   list.forEach((item, i) => {
     if (!findingMustAlwaysBeReported(item)) {
       offered.push(item);
       offeredAt.push(i);
+    } else {
+      protectedFindings.add(item);
     }
   });
   /** Per-index reason, or null to report. Positional, never keyed. */
@@ -3174,7 +3179,7 @@ function readPayload(
         item !== null &&
         typeof item === "object" &&
         !Array.isArray(item) &&
-        findingMustAlwaysBeReported(item) &&
+        protectedFindings.has(item) &&
         unreadableReviewerPath(item as Record<string, unknown>) !== null,
     );
     if (candidates.length > 0) {
