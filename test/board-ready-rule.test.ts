@@ -63,6 +63,7 @@ import {
   undispatchableRemedy,
   needsCriterionLine,
   needsCriterionRefusal,
+  rankableFromRestIssue,
   withoutHeldLabels,
   heldByLabelLines,
   workNextReading,
@@ -2270,5 +2271,30 @@ describe("#3759 review: label case, the expedite lane and the second promotion p
   test("board-mirror --ready drops held promotions on its own path", () => {
     const mirror = readFileSync(join(import.meta.dir, "..", "scripts", "board-mirror.ts"), "utf-8");
     expect(mirror).toContain("c.to !== READY || withoutHeldLabels([c.item], holdLabels).held.length === 0");
+  });
+});
+
+/** #3847: the refusal names a near-miss declaration; the ranking never reads it. */
+describe("#3847: a needs-criterion refusal names a near-miss declaration", () => {
+  const carrier = (number: number, nearMiss: string | null): Rankable => ({
+    ...item(number, null, [WORK_NEXT_LABEL, NEEDS_CRITERION_LABEL]),
+    nearMiss,
+  });
+
+  test("a refused carrier with a near miss gets the added line", () => {
+    const r = workNextReading([carrier(5, "Serves no criterion"), item(1, 0)], 4, "COMPLETE", WORK_NEXT_LABEL);
+    expect(r.status).toBe("REFUSED");
+    expect(r.why).toContain('#5: Found "Serves no criterion" — the declaration is lowercase: "serves no criterion"');
+  });
+
+  test("with no near miss the text carries no such line", () => {
+    const r = workNextReading([carrier(5, null), item(1, 0)], 4, "COMPLETE", WORK_NEXT_LABEL);
+    expect(r.why).not.toContain("Found ");
+  });
+
+  test("rankableFromRestIssue reads the near miss from the title and body", () => {
+    expect(rankableFromRestIssue({ number: 1, title: "x", body: "Serves no criterion: y", labels: [] }).nearMiss)
+      .toBe("Serves no criterion");
+    expect(rankableFromRestIssue({ number: 1, title: "x", body: "serves no criterion", labels: [] }).nearMiss).toBeNull();
   });
 });

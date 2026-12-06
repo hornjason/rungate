@@ -627,6 +627,16 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Set the answered status from finding threads",
     usage: "rungate ai-review-answered --repo <owner/name> --pr <n> --sha <head> --trigger <reply|review>",
   },
+  // #3848: what the `ai-review-answered` status points a shepherd at. Run by a
+  // person or a worker against a pull request, never from a workflow, so it
+  // needs no `projectRootFlag`: every argument is a flag.
+  "ai-review-reply": {
+    script: "scripts/ai-review-reply.ts",
+    summary: "List the finding threads that owe a reply, or post one reply to one",
+    usage:
+      "rungate ai-review-reply --repo <owner/name> --pr <n> (--list | --thread <id> " +
+      "--word <Fixed|Wrong|Intentional|Unimportant> --reason <text> [--population <N>,<M> --search <text>])",
+  },
   "record-ai-review-unmeasured": {
     script: "scripts/record-ai-review-unmeasured.ts",
     summary: "Record which kind of unmeasured each AI-review round was",

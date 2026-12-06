@@ -189,7 +189,7 @@ export async function main(
   } catch (e) {
     return refuse(`no repository to read (${(e as Error).message})`);
   }
-  if (!resolveGitHubToken(env)) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN");
+  if (!resolveGitHubToken(env)) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN, or run `gh auth login`");
 
   // The specs first: a tree whose criteria cannot be read has nothing to ask GitHub about.
   const criteria = specCriteriaIn(projectRoot);

@@ -225,7 +225,7 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
 
   let board = api;
   if (!board) {
-    if (!resolveGitHubToken()) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN to a token with the project scope");
+    if (!resolveGitHubToken()) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN to a token with the project scope, or run `gh auth login`");
     board = liveBoardApi(createGitHubClient());
   }
 

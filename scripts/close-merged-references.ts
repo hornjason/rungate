@@ -319,7 +319,7 @@ export async function main(
   }
   // Before the runs are read: with no credential they cannot be, and that is
   // not the same reading as a workflow that has never succeeded.
-  if (!resolveGitHubToken()) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN");
+  if (!resolveGitHubToken()) return refuse("no GitHub credential; set GITHUB_TOKEN or GH_TOKEN, or run `gh auth login`");
 
   const start = await resolveSince(
     sinceLastRun !== null

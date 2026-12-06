@@ -52,10 +52,11 @@
  * write `hand-edits` counts (#2719 review).
  *
  * An issue whose milestone cannot be read is refused. The read goes through
- * `lib/github.ts` with GITHUB_TOKEN or GH_TOKEN, never a `gh` subprocess
- * (SC-893), so a session that has only gh's stored login cannot read it and
- * every board edit in a payload tree is refused until one is set; the refusal
- * says so. The repository is the issue URL's, then the command's own
+ * `lib/github.ts` with GITHUB_TOKEN, GH_TOKEN or (#3817) the token
+ * `gh auth token` prints, whose one `gh` subprocess is the listed SC-893
+ * exception; a session with none of the three cannot read it and every board
+ * edit in a payload tree is refused until one exists; the refusal says so.
+ * The repository is the issue URL's, then the command's own
  * `-R`/`--repo`, then a `GH_REPO=` in its env prefix, then `GH_REPO`, then
  * the session's `origin`.
  *
@@ -307,8 +308,8 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
       } catch (e) {
         return (
           `Cannot check this edit of #${issue} — its milestone could not be read (${String((e as Error)?.message ?? e)}). ` +
-          `The read goes through the GitHub API with GITHUB_TOKEN or GH_TOKEN, not gh's stored login, so set one ` +
-          `in the environment the hook runs in. ${why}`
+          `The read goes through the GitHub API with GITHUB_TOKEN, GH_TOKEN, or else \`gh auth token\`, so set one ` +
+          `of the first two in the environment the hook runs in, or log gh in. ${why}`
         );
       }
       if (family.test(title)) {

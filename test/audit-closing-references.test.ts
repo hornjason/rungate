@@ -18,11 +18,12 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { specCriteriaIn } from "../lib/board-mirror";
 import { closingCriteria } from "../lib/closing-reference-audit";
+import { adrPlacement, hasDecompositionTable, parseDecompositionPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { PRE_PR_EVIDENCE_PREFIX } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "audit-closing-references.ts");
@@ -562,7 +563,8 @@ describe("SC-2737: every pull request closes an issue that names a criterion", (
     const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "closing-references.yml"), "utf-8");
     expect(yml).toMatch(/types:\s*\[[^\]]*\bedited\b[^\]]*\]/);
     // #2921: with the total and each change type, for the SC-2820 refusal.
-    expect(yml).toContain("files(first: 100) { totalCount nodes { path changeType } }");
+    expect(yml).toContain("files(first: 100, after: $endCursor) {");
+    expect(yml).toContain("totalCount pageInfo { hasNextPage endCursor } nodes { path changeType } }");
     expect(yml).toContain("filesTotal: .files.totalCount");
     expect(yml).toMatch(/closingIssuesReferences\(first: \d+\) \{ totalCount\s*nodes \{ number title body /);
     expect(yml).toContain("closingIssuesTotal: .closingIssuesReferences.totalCount");
@@ -923,10 +925,164 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     expect(r.err).toContain(ADR);
   });
 
-  test("a table whose header the parser does not read as a plan is not refused", () => {
-    const root = checkout({ "ADR-901-a-fixture.md": adr("proposed").replace(TABLE, "| Criterion | Outcome | Notes |\n|---|---|---|\n| x | y | z |\n") });
-    const r = run(SCRIPT, payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
-    expect(r.code, r.err).toBe(0);
+  // #3813: this case used to expect `0` ("a table `--decompose` would not read
+  // is not a plan it could fail to place"). That reading let hornjason/fleetglass
+  // #2 and #4 merge an ADR whose plan was never placed; a plan-shaped table the
+  // parser does not read is now refused at pull-request time, by name.
+  const UNREADABLE = [
+    ["Criterion | Outcome | Notes", "| Criterion | Outcome | Notes |\n|---|---|---|\n| x | y | z |\n"],
+    ["Criterion | Slice | Files (fleetglass#2)", "| Criterion | Slice | Files |\n|---|---|---|\n| SC-2737 | a slice | lib/x.ts |\n"],
+  ] as const;
+  const NEEDED = "| Criterion | Outcome | Files | Milestone | Blocked by |";
+
+  test("#3813: a Decomposition table in a header the parser does not read is refused, proposed or accepted, and names the header it needs", () => {
+    for (const [label, bad] of UNREADABLE) {
+      for (const status of ["proposed", "accepted"]) {
+        const root = checkout({ "ADR-901-a-fixture.md": adr(status).replace(TABLE, bad) });
+        const real = run(SCRIPT, payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
+        expect(real.code, `${label} ${status}: ${real.err}${real.out}`).toBe(REFUSE_EXIT);
+        expect(real.err).toContain(ADR);
+        expect(real.err).toContain(NEEDED);
+        const mutant = run(buildMutant(), payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
+        expect(mutant.code, `${label} ${status}: the mutant should not refuse`).toBe(0);
+        expect(mutant.err, "the mutant reached the refusal and printed it").toContain("no table the parser reads");
+      }
+    }
+  });
+
+  test("#3813: the same ADR in the parser's shape, a Decomposition section of prose, another status, or an unchanged file are not refused", () => {
+    const bad = UNREADABLE[1][1];
+    const cases: Array<[string, string, string]> = [
+      ["parser's shape, accepted", adr("accepted"), ADR],
+      ["prose section, accepted", adr("accepted", false), ADR],
+      ["prose section, proposed", adr("proposed", false), ADR],
+      ["unreadable table, superseded", adr("superseded").replace(TABLE, bad), ADR],
+      ["unreadable table, file not changed", adr("accepted").replace(TABLE, bad), "lib/x.ts"],
+    ];
+    for (const [label, text, path] of cases) {
+      const root = checkout({ "ADR-901-a-fixture.md": text });
+      const r = run(SCRIPT, payload([{ path, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
+      expect(r.code, `${label}: ${r.err}`).toBe(0);
+    }
+  });
+
+  test("#3813 round 3: hasDecompositionTable counts a `Criterion | <other> | Files` header, so readers hand it to the parser", () => {
+    expect(hasDecompositionTable("| Criterion | Slice | Files |\n|---|---|---|\n")).toBe(true);
+    expect(hasDecompositionTable("| Criterion | Outcome | Notes |\n|---|---|---|\n")).toBe(true);
+    expect(hasDecompositionTable("| Layer | Files |\n|---|---|\n")).toBe(false);
+    expect(hasDecompositionTable("| Criterion | Slice | Notes |\n|---|---|---|\n")).toBe(false);
+  });
+
+  test("#3813 round 2: a one-hyphen delimiter row and a second parser-shaped table are both refused", () => {
+    const doc = (body: string) => `# ADR\n\n## Decomposition\n\n${body}`;
+    expect(unreadablePlanHeader(doc("| Criterion | Slice | Files |\n|-|-|-|\n| SC-1 | s | lib/x.ts |\n")), "one hyphen").toBe("| Criterion | Slice | Files |");
+    expect(unreadablePlanHeader(doc(`${TABLE}\n${TABLE}`)), "second parser-shaped table").not.toBeNull();
+    expect(unreadablePlanHeader(doc(TABLE)), "one parser-shaped table").toBeNull();
+  });
+
+  test("#3813 round 5: a bold or setext Decomposition heading opens the section, and a nested one does not narrow it", () => {
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
+    const want = "| Criterion | Slice | Files |";
+    expect(unreadablePlanHeader(`# ADR\n\n**5. Decomposition**\n\n${bad}`), "bold").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\nDecomposition\n---------\n\n${bad}`), "setext level 2").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\nDecomposition\n===\n\n${bad}`), "setext level 1").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\n## 5. Decomposition\n\n### Decomposition rules\n\nprose\n\n### Plan\n\n${bad}`), "nested heading").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\n**Options**\n\n${bad}`), "bold, other section: a Criterion/Files header is a plan under any heading (#3827)").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\n**Decomposition**\n\n## Options\n\n${bad}`), "a Criterion/Files header is refused even after the section closed (#3827)").toBe(want);
+    // The section really closed: a table that is no plan is not refused after a later heading.
+    expect(unreadablePlanHeader(`# ADR\n\n**Decomposition**\n\n## Options\n\n| Layer | Notes |\n|---|---|\n| a | b |\n`), "section closed by a later heading").toBeNull();
+    expect(unreadablePlanHeader(`# ADR\n\n**Decomposition**\n\n### Plan\n\n${bad}`), "bold heading, ATX sub-heading beneath it").toBe(want);
+    expect(unreadablePlanHeader(`# ADR\n\n**5. Decomposition**\n\n### Plan\n\n${bad}`), "numbered bold heading, sub-heading").toBe(want);
+    expect(unreadablePlanHeader("# ADR\n\n## Decomposition\n\n**Criterion** | Slice | **Files**\n--- | --- | ---\nSC-1 | s | lib/x.ts\n"), "bold first and last cell is a table row, not a heading").toBe("**Criterion** | Slice | **Files**");
+  });
+
+  test("#3813 round 6: a plan table with no leading pipe is read as a table", () => {
+    const doc = (t: string, h = "## Decomposition") => `# ADR\n\n${h}\n\n${t}`;
+    const bare = "Criterion | Slice | Files\n--- | --- | ---\nSC-1 | s | lib/x.ts\n";
+    expect(unreadablePlanHeader(doc(bare)), "no leading pipe").toBe("Criterion | Slice | Files");
+    expect(unreadablePlanHeader(doc("Criterion | Outcome | Notes\n--- | --- | ---\n", "## Options")), "Criterion|Outcome, any heading").not.toBeNull();
+    expect(unreadablePlanHeader(doc(bare, "## Options")), "other section: a Criterion/Files header is a plan under any heading (#3827)").toBe("Criterion | Slice | Files");
+    expect(unreadablePlanHeader(doc("Criterion | Slice\nprose without a delimiter row\n")), "no delimiter row").toBeNull();
+  });
+
+  test("#3813: adrPlacement reports a newly accepted ADR with an unreadable plan table as unmeasured, not placed", () => {
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
+    const adr = (status: string) => `---\nstatus: ${status}\n---\n# ADR\n\n## Decomposition\n\n${bad}`;
+    const got = adrPlacement(adr("proposed"), adr("accepted"));
+    expect(got.kind).toBe("unmeasured");
+    expect(got.why).toContain("| Criterion | Slice | Files |");
+    expect(got.rows).toEqual([]);
+  });
+
+  test("#3813: unreadablePlanHeader reads every table, not fenced text, and only plan-shaped ones", () => {
+    const good = TABLE;
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
+    const doc = (body: string, heading = "## Decomposition") => `# ADR\n\n${heading}\n\n${body}`;
+    // Refused: a valid table beside an unreadable one, `###`, a numbered heading, CRLF.
+    expect(unreadablePlanHeader(doc(`${good}\n${bad}`)), "valid plus unreadable").toBe("| Criterion | Slice | Files |");
+    expect(unreadablePlanHeader(doc(bad, "### Decomposition")), "###").not.toBeNull();
+    expect(unreadablePlanHeader(doc(bad, "## 5. Decomposition of the work")), "numbered heading").not.toBeNull();
+    expect(unreadablePlanHeader(doc(bad).replace(/\n/g, "\r\n")), "CRLF").not.toBeNull();
+    // Not refused: the parser's own shape, a fenced quote, prose. A table about something else under
+    // the Decomposition heading IS refused (#3827: any table there is read or refused).
+    expect(unreadablePlanHeader(doc(good)), "parser's shape").toBeNull();
+    expect(unreadablePlanHeader(doc("```\n| Criterion | Outcome | Notes |\n|---|---|---|\n```\n")), "fenced").toBeNull();
+    expect(unreadablePlanHeader(doc("| Layer | Files |\n|---|---|\n| a | b |\n")), "unrelated table under Decomposition").toBe("| Layer | Files |");
+    expect(unreadablePlanHeader(doc("| Layer | Files |\n|---|---|\n| a | b |\n", "## Options")), "unrelated Files table, other section").toBeNull();
+    expect(unreadablePlanHeader(doc(bad, "## Options")), "a Criterion/Files table outside the Decomposition section (#3827)").toBe("| Criterion | Slice | Files |");
+    expect(unreadablePlanHeader(doc("None, on purpose.")), "prose").toBeNull();
+  });
+
+  test("#3827: a table indented 4+ spaces, a plan header with no delimiter row, and any table under a Decomposition heading are read or refused", () => {
+    const doc = (body: string, heading = "## Decomposition") => `# ADR\n\n${heading}\n\n${body}`;
+    const row = "| SC-1 | s | lib/x.ts |\n";
+    // 4+ spaces: the author sees a table, the parser's header (0-3 spaces) does not.
+    const indented = `    | Criterion | Outcome | Files |\n    |---|---|---|\n    ${row}`;
+    expect(unreadablePlanHeader(doc(indented)), "indent 4, Decomposition").toBe("| Criterion | Outcome | Files |");
+    expect(unreadablePlanHeader(doc(indented, "## Options")), "indent 4, other heading").toBe("| Criterion | Outcome | Files |");
+    expect(unreadablePlanHeader(doc(`\t| Criterion | Outcome | Files |\n\t|---|---|---|\n\t${row}`)), "tab indent").not.toBeNull();
+    // No delimiter row: not a GFM table, still a plan to its author; the parser does not read a
+    // header that is not its own.
+    expect(unreadablePlanHeader(doc(`| Criterion | Slice | Files |\n${row}`)), "no delimiter, other header").toBe("| Criterion | Slice | Files |");
+    expect(unreadablePlanHeader(doc(`| Criterion | Slice | Files |\n${row}`, "## Options")), "no delimiter, other heading").toBe("| Criterion | Slice | Files |");
+    expect(unreadablePlanHeader(doc(TABLE.replace(/\n\|[-| ]+\|\n/, "\n"))), "the parser's header with no delimiter is the parser's").toBeNull();
+    // Any table under the heading, whatever its columns.
+    expect(unreadablePlanHeader(doc("| SC | Task |\n|---|---|\n| SC-1 | s |\n")), "no Criterion column").toBe("| SC | Task |");
+    expect(unreadablePlanHeader(doc("| Layer | Files |\n|---|---|\n| a | b |\n", "## Context")), "outside the section").toBeNull();
+    expect(unreadablePlanHeader(doc("a | b\n---\n")), "a setext underline is no delimiter row").toBeNull();
+    // #3827 finding 1: a quoted non-plan table's delimiter row is read through the same strip.
+    expect(unreadablePlanHeader(doc("> | ID | Outcome | Files |\n> |---|---|---|\n> | C-1 | s | lib/x.ts |\n")), "quoted table, quoted delimiter").not.toBeNull();
+    // Backticked and italic header cells are normalised like bold ones, so the plan header is still the plan header.
+    const marked = (m: string) => `| ${m}Criterion${m} | ${m}Outcome${m} | ${m}Files${m} |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n`;
+    for (const m of ["`", "*", "_"]) expect(unreadablePlanHeader(`# A\n\n## Plan\n\n${marked(m)}`), `marks ${m}`).not.toBeNull();
+    // The heading readers go through the same strip: a quoted Decomposition heading opens the section.
+    const plain = "| ID | Outcome | Files |\n|---|---|---|\n| C-1 | s | lib/x.ts |\n";
+    expect(unreadablePlanHeader(`# A\n\n> ## Decomposition\n\n${plain}`), "quoted atx heading").toBe("| ID | Outcome | Files |");
+    expect(unreadablePlanHeader(`# A\n\n> Decomposition\n> ---\n\n${plain}`), "quoted setext heading").toBe("| ID | Outcome | Files |");
+    expect(unreadablePlanHeader(`# A\n\n> **Decomposition**\n\n${plain}`), "quoted bold heading").toBe("| ID | Outcome | Files |");
+  });
+
+  test("#3813 round 12: a fenced example header ahead of the real plan is not the plan, and a plan after an unclosed fence is refused", () => {
+    const good = TABLE;
+    const fenced = "```\n| Criterion | Outcome | Files |\n|---|---|---|\n| SC-9 | example | lib/e.ts |\n```\n\n";
+    // The parser skips the quoted header and reads the real table's rows.
+    const read = parseDecompositionPlan(`# ADR\n\n## Decomposition\n\n${fenced}${good}`);
+    expect(read.rows.length, "the real table's rows are read").toBeGreaterThan(0);
+    expect(read.rows.some(r => r.criterion === "SC-9"), "the fenced example is not a row").toBe(false);
+    // Only a fenced header: nothing to read, UNMEASURED rather than the example as a plan.
+    expect(parseDecompositionPlan(`# ADR\n\n${fenced}`).reading).toBe("UNMEASURED");
+    // An unclosed fence: a plan-shaped table after it reads as code, so it is refused by name.
+    const bad = "| Criterion | Slice | Files |\n|---|---|---|\n| SC-1 | s | lib/x.ts |\n";
+    expect(unreadablePlanHeader(`# ADR\n\n## Decomposition\n\n\`\`\`\nquote\n${bad}`)).toBe("| Criterion | Slice | Files |");
+    // An unclosed fence with no plan-shaped line after it is not refused.
+    expect(unreadablePlanHeader("# ADR\n\n```\njust code\n")).toBeNull();
+  });
+
+  test("#3813: the real docs/adr/ tree holds no ADR this check would refuse", () => {
+    const dir = join(import.meta.dir, "..", "docs", "adr");
+    for (const name of readdirSync(dir).filter(n => /^ADR-.*\.md$/.test(n))) {
+      expect(unreadablePlanHeader(readFileSync(join(dir, name), "utf-8")), name).toBeNull();
+    }
   });
 
   test("it is refused with the switch off too, and when the status is quoted or capitalised", () => {
@@ -1004,8 +1160,8 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     ({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0, author: HUMAN });
   const CODE_ONLY = [{ path: "lib/x.ts", changeType: "MODIFIED" }];
 
-  test("a list cut short, or with no total, is not refused when no ADR in the checkout is proposed with a plan", () => {
-    const root = checkout({ "ADR-902-accepted.md": adr("accepted") });
+  test("a list cut short, or with no total, is not refused when no ADR in the checkout is proposed or accepted with a plan", () => {
+    const root = checkout({ "ADR-902-superseded.md": adr("superseded") });
     for (const extra of [{}, { filesTotal: 101 }]) {
       const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
       expect(r.code, `${JSON.stringify(extra)}: ${r.err}`).toBe(0);
@@ -1028,6 +1184,45 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
   test("a complete list that does not hold the proposed ADR is not refused", () => {
     const root = checkout({ "ADR-901-a-fixture.md": adr("proposed") });
     const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), filesTotal: 1 }) }, THIS_REPO, ON, root);
+    expect(r.code, r.err).toBe(0);
+  });
+
+  // #3827: a hidden file may be any ADR a later check reads. An accepted ADR with no plan table
+  // is read by none of them, but one whose plan the parser cannot read is refused, so a cut list
+  // beside an accepted ADR is UNMEASURED, and a complete one is not.
+  test("#3827: a list cut short, or with no total, is UNMEASURED beside an accepted ADR a later check reads", () => {
+    const root = checkout({ "ADR-901-a-fixture.md": adr("accepted") });
+    for (const extra of [{}, { filesTotal: 101 }]) {
+      const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
+      expect(r.code, JSON.stringify(extra)).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("UNMEASURED");
+      expect(r.err).toContain(ADR);
+      const mutant = run(buildMutant(), { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
+      expect(mutant.code).toBe(0);
+    }
+    const complete = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), filesTotal: 1 }) }, THIS_REPO, ON, root);
+    expect(complete.code, complete.err).toBe(0);
+  });
+
+  // #3876 (SC-2820): the step pages the files query, so the payload the command
+  // reads holds all 101 paths. An ADR past the first 100 is then read: refused
+  // by name, not passed and not an UNMEASURED guess.
+  test("#3876: a 101-file list whose ADR is the 101st path is read, and refused as proposed", () => {
+    const root = checkout({ "ADR-901-a-fixture.md": adr("proposed") });
+    const hundred = Array.from({ length: 100 }, (_, i) => ({ path: `lib/f${i}.ts`, changeType: "MODIFIED" }));
+    const full = { ...base([...hundred, { path: ADR, changeType: "MODIFIED" }]), filesTotal: 101 };
+    const r = run(SCRIPT, { [RAW]: JSON.stringify(full) }, THIS_REPO, ON, root);
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("still says `status: proposed`");
+    expect(r.err, "refused on the merits, not as a guess about a hidden file").not.toContain("UNMEASURED");
+    const mutant = run(buildMutant(), { [RAW]: JSON.stringify(full) }, THIS_REPO, ON, root);
+    expect(mutant.code).toBe(0);
+  });
+
+  test("#3876: a 101-file list that changes no ADR is not refused beside a proposed one", () => {
+    const root = checkout({ "ADR-901-a-fixture.md": adr("proposed") });
+    const files = Array.from({ length: 101 }, (_, i) => ({ path: `lib/f${i}.ts`, changeType: "MODIFIED" }));
+    const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(files), filesTotal: 101 }) }, THIS_REPO, ON, root);
     expect(r.code, r.err).toBe(0);
   });
 

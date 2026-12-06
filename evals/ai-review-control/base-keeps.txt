@@ -1907,10 +1907,12 @@ lib/package-boundaries.ts
 lib/package-dispatch.ts
 lib/release-soak.ts
 lib/scaffold/ai-review-answered-workflow.ts
+lib/scaffold/board-keys.ts
 lib/scaffold/feature-map-step.ts
 lib/scaffold/renovate-config.ts
 lib/session-cleanup-guard.ts
 lib/text-path-scan.ts
+test/helpers/no-gh-login.ts
 [described-defect]
 [intent-gap]
 specs/CODE-REVIEW-CONVERGENCE-SPEC.md

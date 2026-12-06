@@ -90,7 +90,7 @@ import {
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
 import { specFilesIn } from "../lib/board-mirror";
-import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan } from "../lib/issue-decomposition";
+import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
 import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 import { testCommandDecision } from "../lib/test-command";
@@ -324,14 +324,24 @@ async function main(): Promise<void> {
   // or whose total was never sent, may be one this pull request changes:
   // UNMEASURED, as for issues and commits.
   const filesTotal = (pr as { filesTotal?: unknown }).filesTotal;
-  const unread = candidates.filter(p => !changedAdrs.has(p));
+  // A hidden file may be ANY ADR a later check reads, not only a candidate: an accepted ADR whose
+  // plan table the parser cannot read is refused below (#3813, #3827) just as a proposed one is.
+  // So every proposed or accepted ADR, and every one whose status no reader knows, outside a cut
+  // list is one this pull request may change unread.
+  const unread = (existsSync(adrDir) ? readdirSync(adrDir) : [])
+    .map(name => `docs/adr/${name}`)
+    .filter(p => ADR_PATH.test(p) && p !== ADR_TEMPLATE_PATH && !changedAdrs.has(p))
+    .filter(p => {
+      const text = readFileSync(join(process.cwd(), p), "utf-8");
+      return adrStatusRefusal(text) !== null || matchAdrStatus(text, { status: s => s === "proposed" || s === "accepted", unmeasured: () => false });
+    })
+    .sort();
   if (proposed.length === 0 && unread.length > 0 && (typeof filesTotal !== "number" || filesTotal > changedPaths.length)) {
     refuse(
       (typeof filesTotal !== "number"
         ? "the payload carries no filesTotal number, so whether the changed-file list was cut short was never read"
         : `this pull request changes ${filesTotal} file(s) and only ${changedPaths.length} were fetched`) +
-        `, so whether it changes ${unread.map(p => `\`${p}\``).join(", ")}, an ADR that carries a plan and still says ` +
-        `\`status: proposed\` or whose status no reader knows, was never read. UNMEASURED, not clean.`,
+        `, so whether it changes ${unread.map(p => `\`${p}\``).join(", ")}, an ADR whose status is \`proposed\` or \`accepted\`, or one no reader knows, was never read. UNMEASURED, not clean.`,
     );
   }
   if (proposed.length > 0) {
@@ -344,21 +354,43 @@ async function main(): Promise<void> {
     );
   }
 
+  // The ADRs this pull request changes, read once for the two plan checks below. The payload's
+  // `files` is every page of GitHub's list, not its first 100: the workflow query pages it with
+  // `gh api --paginate` (#3876, merged by #3877, in .github/workflows/closing-references.yml), so
+  // no changed ADR is hidden past a cut. This reader takes the payload's list as given.
+  const adrSetRead = [...changedAdrs].filter(p => p !== ADR_TEMPLATE_PATH).sort().map(path => ({ path, text: readFileSync(join(process.cwd(), path), "utf-8") }));
+  const adrSetWhy = "";
+
+  // #3813, #3827: a proposed or accepted ADR carrying a table under a Decomposition heading,
+  // or a plan-shaped one anywhere, that the parser does not read (fleetglass#2 and #4:
+  // `| Criterion | Slice | Files |`) skips both plan checks as "no plan", merges, and has its
+  // plan never placed. Refused by name, with the header the parser needs. Any other status is
+  // not read.
+  const unreadablePlans = adrSetRead
+    .filter(a => matchAdrStatus(a.text, { status: s => s === "proposed" || s === "accepted", unmeasured: () => false }))
+    .map(a => ({ path: a.path, header: unreadablePlanHeader(a.text) }))
+    .filter((a): a is { path: string; header: string } => a.header !== null);
+  if (unreadablePlans.length > 0) {
+    refuse(
+      `PR #${prNumber}: ${adrSetWhy}` +
+        unreadablePlans.map(a => `\`${a.path}\` has a table the parser does not read, \`${a.header}\``).join("; and ") +
+        `: no table the parser reads, so both plan checks would skip it and its plan is never placed. ` +
+        `The header \`plan-issues --decompose\` reads is \`| Criterion | Outcome | Files | Milestone | Blocked by |\` (#3813).`,
+    );
+  }
+
   // #3149: an accepted ADR's plan agrees with the criteria it quotes and with
   // the spec lines they come from. A proposed one is refused above, and a
   // superseded, deprecated or rejected plan is never placed, so neither is
   // read. Refused whatever the switch says, like the refusal above: merged,
   // the plan places rows its own text contradicts.
-  const accepted = [...changedAdrs]
-    .filter(p => p !== ADR_TEMPLATE_PATH)
-    .sort()
-    .map(p => ({ path: p, text: readFileSync(join(process.cwd(), p), "utf-8") }))
+  const accepted = adrSetRead
     .filter(a => hasPlanTable(a.text) && matchAdrStatus(a.text, { status: s => s === "accepted", unmeasured: () => false }));
   if (accepted.length > 0) {
     const listed = specFilesIn(process.cwd());
     if (listed.reading === "UNMEASURED") {
       refuse(
-        `PR #${prNumber} changes ${accepted.map(a => `\`${a.path}\``).join(", ")}, an accepted ADR with a plan, and ` +
+        `PR #${prNumber}: ${adrSetWhy}${accepted.map(a => `\`${a.path}\``).join(", ")}, an accepted ADR with a plan, and ` +
           `the specs its criteria live in could not be listed (${listed.reasons.join("; ")}), so whether its ` +
           `plan agrees with them was never read. UNMEASURED, not clean.`,
       );

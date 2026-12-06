@@ -20,6 +20,7 @@ import { join } from "path";
 
 import { criterionAnswer } from "../lib/board-mirror";
 import { CLI_COMMANDS } from "../lib/cli-commands";
+import { noGhLogin } from "./helpers/no-gh-login";
 import { decideCloses, planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
 import { REFUSAL_EXIT, main, type SuccessorGitHub } from "../scripts/criterion-successor";
 import { main as planIssuesMain, type DecomposeGitHub } from "../scripts/plan-issues";
@@ -293,11 +294,16 @@ describe("#2490: rungate criterion-successor, end to end over a real spec", () =
     }
     const out: string[] = [];
     const err = console.error;
+    const noGh = noGhLogin(); // #3825: "no credential" now includes gh's stored login
+    const path = process.env.PATH;
+    process.env.PATH = noGh.PATH;
     console.error = (...a: unknown[]) => void out.push(a.join(" "));
     try {
       expect(await main(["--issue", "5", "--repo", "o/n"], root, gh().api, {})).toBe(REFUSAL_EXIT);
     } finally {
       console.error = err;
+      process.env.PATH = path;
+      noGh.cleanup();
     }
     expect(out.join("\n")).toMatch(/credential/);
   });
