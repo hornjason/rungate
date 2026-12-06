@@ -912,7 +912,7 @@ export type ArbiterRefusal =
    * The filing declared `Cannot be a comment: jason-ask` and the recorded ask
    * it cites could not be verified (#3881): no `Jason, <date>: "<words>"`
    * line and comment URL, a comment that could not be read, one written by
-   * somebody other than the repository owner or the pipeline account, or one
+   * somebody other than the repository owner, or one
    * that does not open with that same line.
    *
    * **Its own refusal, never a fall back to `OVER_CAP`.** A declaration that

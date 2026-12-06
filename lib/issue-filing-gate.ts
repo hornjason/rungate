@@ -2706,11 +2706,21 @@ export async function auditJasonAsks(
   read: (ref: { owner: string; repo: string; commentId: number }) => Promise<JasonAskComment>,
   promptLog: string | null = null,
 ): Promise<JasonAskAuditFinding[]> {
+  // One filing is counted once. It writes an intent row (`<key>#intent`) and
+  // later an outcome row (`<key>`) carrying the same `jasonAskBy`: count the
+  // intent row, unless it was released or settled, and count an emitted row
+  // only when no intent row stands for it.
+  const keys = new Set(rows.map(r => r.key));
   const counts = new Map<string, number>();
   for (const r of rows) {
-    if (typeof r.jasonAskBy === "string" && (r.emitted === true || r.intent === true)) {
-      counts.set(r.jasonAskBy, (counts.get(r.jasonAskBy) ?? 0) + 1);
+    if (typeof r.jasonAskBy !== "string") continue;
+    let counted = false;
+    if (r.intent === true) {
+      counted = !keys.has(`${r.key}${RELEASE_KEY_SUFFIX}`) && !keys.has(`${r.key}${SETTLE_KEY_SUFFIX}`);
+    } else if (r.emitted === true) {
+      counted = !keys.has(`${r.key}${INTENT_KEY_SUFFIX}`);
     }
+    if (counted) counts.set(r.jasonAskBy, (counts.get(r.jasonAskBy) ?? 0) + 1);
   }
   const out: JasonAskAuditFinding[] = [];
   for (const [url, n] of counts) {
@@ -5012,7 +5022,6 @@ export async function filingGate(
   const reading = runIdFor(root, options.readRemote);
   const run = reading.run ?? NON_CHECKOUT_RUN;
   const nowMs = Date.parse(at);
-  const jasonAskUsed = new Set<string>();
   const uncountable = priorRows === null || reading.run === null;
   let spent = uncountable ? 0 : intentsInRun(priorRows ?? [], run, nowMs);
   // The repository-wide count (#3286): every checkout's live intents against
@@ -5134,17 +5143,13 @@ export async function filingGate(
         filingOwner,
         options.readJasonAskComment ?? (ref => openJasonAskComment(ref, options.connectGitHub)),
       );
-      const consumed =
-        checked.verified &&
-        (jasonAskUsed.has(checked.url) ||
-          (priorRows ?? []).some(p => p.jasonAskBy === checked.url && (p.emitted === true || p.intent === true)));
-      if (checked.verified && !consumed) {
+      // One ask admitting one filing is NOT enforced here: it is split out of
+      // #3881 (Decisions ruling, #3881 issuecomment-7457879004). `auditJasonAsks`
+      // flags a reused ask after the fact.
+      if (checked.verified) {
         jasonAskBy = checked.url;
-        jasonAskUsed.add(checked.url);
       } else {
-        const reason = checked.verified
-          ? `the recorded ask ${checked.url} already admitted a filing: one ask admits one filing, so ask again for this one`
-          : checked.reason;
+        const reason = checked.reason;
         // Replaces a refusal the clause already carried (NO_CLAIM, DUPLICATE)
         // too: those are waivable by the override label, and an unverified
         // `jason-ask` must reach no label that could carry it to the tracker.

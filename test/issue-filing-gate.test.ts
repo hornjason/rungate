@@ -9338,14 +9338,10 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
     }
   });
 
-  test("FG-334: one recorded ask admits one filing — the ledger's consumed URL and a second clause both refuse", async () => {
+  test("FG-334: the gate does not itself refuse a reused ask — that is split out (successor issue); the audit flags it", async () => {
     const used = [...spent(), { ...spent()[0], key: "k2", jasonAskBy: URL, emitted: true, intent: false }];
     const again = await run(filing(), commentBy("hornjason"), () => used);
-    expect(again.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
-    expect(again.refusal).toContain("already admitted a filing");
-    const refusedRow = [...spent(), { ...spent()[0], key: "k3", jasonAskBy: URL, emitted: false, intent: false }];
-    const ok = await run(filing(), commentBy("hornjason"), () => refusedRow);
-    expect(ok.rows[0].refusal, "a row that never reached the tracker consumed nothing").toBeNull();
+    expect(again.rows[0].refusal, "no ledger-based consumed check in this change").toBeNull();
   });
 
   test("FG-335: the cited date must match the comment's creation, and the URL must be the owner's own repository", async () => {
@@ -9372,6 +9368,16 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
     expect(edited[0]?.problem).toContain("no longer opens");
     const twice = await auditJasonAsks([row(URL, "a"), row(URL, "b")], "hornjason", commentBy("hornjason"));
     expect(twice.map(x => x.problem).join()).toContain("admitted 2 filings");
+    const intentRow = { ...row(URL, "c#intent"), emitted: false, intent: true };
+    const once = await auditJasonAsks([intentRow, row(URL, "c")], "hornjason", commentBy("hornjason"));
+    expect(once, "one filing writes an intent row and an outcome row: counted once").toEqual([]);
+    const released = { ...row(URL, "d#intent"), emitted: false, intent: true };
+    const afterRelease = await auditJasonAsks(
+      [released, { ...row(URL, "d#intent#released"), jasonAskBy: null } as never, row(URL, "e")],
+      "hornjason",
+      commentBy("hornjason"),
+    );
+    expect(afterRelease, "a released reservation consumed nothing").toEqual([]);
     const gone = await auditJasonAsks([row(URL, "a")], "hornjason", async () => {
       throw new Error("HTTP 404");
     });
