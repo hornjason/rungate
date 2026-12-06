@@ -73,7 +73,7 @@ import {
   commentTargetSentence,
   declaredExemption,
   jasonAskCitation,
-  PIPELINE_ACCOUNT_LOGIN,
+  auditJasonAsks,
   exemptionReason,
   filingFinding,
   intentsInRun,
@@ -9187,7 +9187,7 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
 });
 
 /**
- * FG-325..FG-332: the cap's fourth route — `Cannot be a comment: jason-ask` (#3881).
+ * FG-325..FG-336: the cap's fourth route — `Cannot be a comment: jason-ask` (#3881).
  *
  * A filing past the cap is admitted when its body quotes the repository
  * owner's recorded words and cites the comment that holds them. Every row
@@ -9232,7 +9232,9 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
     },
   ];
 
-  const commentBy = (login: string, body: string = `${LINE} (recorded by the helm)\nmore`) => async () => ({ login, body });
+  const commentBy =
+    (login: string, body: string = `${LINE} (recorded by the helm)\nmore`, createdAt = "2026-12-06T10:00:00Z") =>
+    async () => ({ login, body, createdAt });
 
   const run = (
     cmd: string,
@@ -9306,9 +9308,10 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
     expect(r.refusal).toContain("could not be read");
   });
 
-  test("FG-330: the pipeline account's comment counts, and a declaration with no citation is refused", async () => {
-    const piped = await run(filing(), commentBy(PIPELINE_ACCOUNT_LOGIN));
-    expect(piped.rows[0].refusal).toBeNull();
+  test("FG-330: the pipeline account's comment does NOT count (owner-only), and a declaration with no citation is refused", async () => {
+    const piped = await run(filing(), commentBy("rungate-bot"));
+    expect(piped.rows[0].refusal, "every agent posts as rungate-bot").toBe("JASON_ASK_UNVERIFIED");
+    expect(piped.refusal).toContain("only the owner's own comment");
     let reads = 0;
     const bare = await run(filing(ASK_DECLARED, ""), async () => (reads++, commentBy("hornjason")()));
     expect(bare.rows[0].refusal, "no quoted line and URL, nothing to verify").toBe("JASON_ASK_UNVERIFIED");
@@ -9333,6 +9336,48 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
       expect(bad.rows[0].emitted).toBe(false);
       expect(bad.refusal).not.toBeNull();
     }
+  });
+
+  test("FG-334: one recorded ask admits one filing — the ledger's consumed URL and a second clause both refuse", async () => {
+    const used = [...spent(), { ...spent()[0], key: "k2", jasonAskBy: URL, emitted: true, intent: false }];
+    const again = await run(filing(), commentBy("hornjason"), () => used);
+    expect(again.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    expect(again.refusal).toContain("already admitted a filing");
+    const refusedRow = [...spent(), { ...spent()[0], key: "k3", jasonAskBy: URL, emitted: false, intent: false }];
+    const ok = await run(filing(), commentBy("hornjason"), () => refusedRow);
+    expect(ok.rows[0].refusal, "a row that never reached the tracker consumed nothing").toBeNull();
+  });
+
+  test("FG-335: the cited date must match the comment's creation, and the URL must be the owner's own repository", async () => {
+    const stale = await run(filing(), commentBy("hornjason", undefined, "2026-11-20T10:00:00Z"));
+    expect(stale.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    expect(stale.refusal).toContain("not created on the quoted date");
+    const noDate = await run(filing(), async () => ({ login: "hornjason", body: `${LINE}\nx` }));
+    expect(noDate.rows[0].refusal, "an unreadable creation time is unverified").toBe("JASON_ASK_UNVERIFIED");
+    const foreign = URL.replace("hornjason", "stranger");
+    const other = await run(filing(ASK_DECLARED, `${LINE}\n${foreign}`), commentBy("hornjason"));
+    expect(other.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    expect(other.refusal).toContain("not the repository owner's");
+  });
+
+  test("FG-336: the audit re-reads each admitted ask and flags a forged, edited, reused or unlogged one", async () => {
+    const row = (u: string, k: string) => ({ ...spent()[0], key: k, jasonAskBy: u, emitted: true, intent: false }) as never as Parameters<typeof auditJasonAsks>[0][number] & { emitted: boolean };
+    const ok = await auditJasonAsks([row(URL, "a")], "hornjason", commentBy("hornjason"), `he said: ${WORDS}`);
+    expect(ok, "a genuine owner record in his log is clean").toEqual([]);
+    const forged = await auditJasonAsks([row(URL, "a")], "hornjason", commentBy("rungate-bot"));
+    expect(forged[0]?.problem).toContain("not hornjason");
+    const unlogged = await auditJasonAsks([row(URL, "a")], "hornjason", commentBy("hornjason"), "something else entirely");
+    expect(unlogged[0]?.problem).toContain("prompt log");
+    const edited = await auditJasonAsks([row(URL, "a")], "hornjason", commentBy("hornjason", "no quote any more"));
+    expect(edited[0]?.problem).toContain("no longer opens");
+    const twice = await auditJasonAsks([row(URL, "a"), row(URL, "b")], "hornjason", commentBy("hornjason"));
+    expect(twice.map(x => x.problem).join()).toContain("admitted 2 filings");
+    const gone = await auditJasonAsks([row(URL, "a")], "hornjason", async () => {
+      throw new Error("HTTP 404");
+    });
+    expect(gone[0]?.problem).toContain("could not be read");
+    const refused = await auditJasonAsks([{ ...row(URL, "a"), emitted: false }], "hornjason", commentBy("rungate-bot"));
+    expect(refused, "a row that reached nothing is not audited").toEqual([]);
   });
 
   test("FG-332: the citation parse, the declaration token and the refusal text", () => {

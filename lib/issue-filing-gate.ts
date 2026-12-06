@@ -2572,14 +2572,6 @@ export function declaredExemption(text: string): CommentExemption | null {
   return null;
 }
 
-/**
- * The pipeline account whose comment may carry the repository owner's recorded
- * words (#3881): the fleet writes what Jason said onto the tracker as this
- * login, and the issue that asked for `jason-ask` names it as one of the two
- * authors a cited comment may have.
- */
-export const PIPELINE_ACCOUNT_LOGIN = "rungate-bot";
-
 /** The recorded ask a `jason-ask` filing cites, read out of its body (#3881). */
 export interface JasonAskCitation {
   /** `Jason, <YYYY-MM-DD>: "<words>"` — the line the comment must open with. */
@@ -2607,23 +2599,30 @@ export function jasonAskCitation(body: string): JasonAskCitation | null {
   return { line: quoted[1], url: link[0], owner: link[1], repo: link[2], commentId: Number(link[3]) };
 }
 
-/** The two facts of a cited comment the check reads: who wrote it, and what it says. */
+/** The facts of a cited comment the check reads: who wrote it, what it says, when. */
 export interface JasonAskComment {
   login: string;
   body: string;
+  /** ISO `created_at` of the comment; absent or unparseable is unverified. */
+  createdAt?: string;
 }
 
+const DAY_MS = 86_400_000;
+
 /**
- * Is the cited comment the repository owner's (or the pipeline account's)
- * record of the quoted ask? (#3881)
+ * Is the cited comment the repository owner's record of the quoted ask? (#3881)
+ *
+ * **Owner-only (Jason, 2026-12-06, PR #3882).** The pipeline account,
+ * `rungate-bot`, is the login every fleet agent posts as, so trusting it lets
+ * the agents the cap constrains write their own waiver. Only a comment whose
+ * author is the owner of the repository the filing goes to counts, and the
+ * owner in the URL has to be that same owner. A filer with no resolvable owner
+ * verifies nothing.
  *
  * **Every way to be unsure is a refusal, spelled out.** An unreadable comment,
- * an author who is neither `filingOwner` nor `PIPELINE_ACCOUNT_LOGIN`, or a
- * first line that is not the cited one is `verified: false` with a reason, and
- * the caller refuses `JASON_ASK_UNVERIFIED` — never the cap's refusal, which
- * would answer a question nobody asked. The author is compared with the owner
- * of the repository the filing goes to, never the owner in the URL: a stranger
- * owns their own repository and can write anything in it.
+ * another author, a first line that is not the cited one, or a comment created
+ * more than a day from the cited date is `verified: false` with a reason, and
+ * the caller refuses `JASON_ASK_UNVERIFIED` — never the cap's refusal.
  */
 export async function verifyJasonAsk(
   body: string,
@@ -2639,6 +2638,15 @@ export async function verifyJasonAsk(
         "and the URL of the GitHub issue comment that opens with that same line",
     };
   }
+  if (filingOwner === null) {
+    return { verified: false, reason: "the repository being filed to has no resolvable owner, so no comment can be the owner's" };
+  }
+  if (cited.owner.toLowerCase() !== filingOwner.toLowerCase()) {
+    return {
+      verified: false,
+      reason: `the cited comment ${cited.url} is on ${cited.owner}'s repository, not the repository owner's (${filingOwner})`,
+    };
+  }
   let comment: JasonAskComment;
   try {
     comment = await read(cited);
@@ -2649,13 +2657,12 @@ export async function verifyJasonAsk(
     };
   }
   const author = String(comment.login ?? "").toLowerCase();
-  const allowed = [filingOwner, PIPELINE_ACCOUNT_LOGIN].filter((l): l is string => l !== null).map(l => l.toLowerCase());
-  if (author === "" || !allowed.includes(author)) {
+  if (author !== filingOwner.toLowerCase()) {
     return {
       verified: false,
       reason:
         `the cited comment ${cited.url} was written by ${author === "" ? "an unnamed account" : author}, ` +
-        `not by the repository owner${filingOwner === null ? "" : ` (${filingOwner})`} or ${PIPELINE_ACCOUNT_LOGIN}`,
+        `not by the repository owner (${filingOwner}): only the owner's own comment records the ask`,
     };
   }
   const first = String(comment.body ?? "").trimStart().split("\n", 1)[0];
@@ -2665,7 +2672,76 @@ export async function verifyJasonAsk(
       reason: `the cited comment ${cited.url} does not begin with the quoted line ${cited.line}`,
     };
   }
+  const written = Date.parse(String(comment.createdAt ?? ""));
+  const claimed = Date.parse(`${cited.line.slice("Jason, ".length, "Jason, ".length + 10)}T00:00:00Z`);
+  if (Number.isNaN(written) || Number.isNaN(claimed) || Math.abs(written - (claimed + DAY_MS / 2)) > DAY_MS) {
+    return {
+      verified: false,
+      reason: `the cited comment ${cited.url} was not created on the quoted date (created ${comment.createdAt ?? "at an unknown time"})`,
+    };
+  }
   return { verified: true, url: cited.url };
+}
+
+/** One `jason-ask` the ledger admitted that the audit could not stand behind. */
+export interface JasonAskAuditFinding {
+  url: string;
+  problem: string;
+}
+
+/**
+ * The audit Jason's ruling asked for (#3881): every `jason-ask` the ledger
+ * admitted is read again, so a forged or since-edited record turns a row red.
+ *
+ * A row counts when it carries `jasonAskBy` and reached the tracker or was
+ * reserved (`emitted` or `intent`). Each distinct URL is read once. It is
+ * a finding when the comment cannot be read, is not by `owner`, does not open
+ * with `Jason, <date>: "<words>"`, or — when `promptLog` is given — its quoted
+ * words appear nowhere in Jason's own prompt log. A URL admitting more than one
+ * filing is a finding too: one ask admits one filing.
+ */
+export async function auditJasonAsks(
+  rows: readonly FilingLedgerRow[],
+  owner: string,
+  read: (ref: { owner: string; repo: string; commentId: number }) => Promise<JasonAskComment>,
+  promptLog: string | null = null,
+): Promise<JasonAskAuditFinding[]> {
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    if (typeof r.jasonAskBy === "string" && (r.emitted === true || r.intent === true)) {
+      counts.set(r.jasonAskBy, (counts.get(r.jasonAskBy) ?? 0) + 1);
+    }
+  }
+  const out: JasonAskAuditFinding[] = [];
+  for (const [url, n] of counts) {
+    const cited = jasonAskCitation(`Jason, 2000-01-01: "x"\n${url}`);
+    if (cited === null) {
+      out.push({ url, problem: "the ledger's citation is not a comment URL" });
+      continue;
+    }
+    if (n > 1) out.push({ url, problem: `one ask admitted ${n} filings` });
+    let comment: JasonAskComment;
+    try {
+      comment = await read(cited);
+    } catch (e) {
+      out.push({ url, problem: `the comment could not be read (${e instanceof Error ? e.message : String(e)})` });
+      continue;
+    }
+    if (String(comment.login ?? "").toLowerCase() !== owner.toLowerCase()) {
+      out.push({ url, problem: `the comment is by ${comment.login || "an unnamed account"}, not ${owner}` });
+      continue;
+    }
+    const first = String(comment.body ?? "").trimStart().split("\n", 1)[0];
+    const quoted = /^Jason, \d{4}-\d{2}-\d{2}: "([^"\n]+)"/.exec(first);
+    if (quoted === null) {
+      out.push({ url, problem: "the comment no longer opens with a `Jason, <date>: \"<words>\"` line" });
+      continue;
+    }
+    if (promptLog !== null && !promptLog.includes(quoted[1])) {
+      out.push({ url, problem: "the quoted words appear nowhere in Jason's prompt log" });
+    }
+  }
+  return out;
 }
 
 /** The live reader of a cited comment: one REST read, under the tracker's ceiling. */
@@ -2677,7 +2753,11 @@ export async function openJasonAskComment(
     connect().rest.issues.getComment({ owner: ref.owner, repo: ref.repo, comment_id: ref.commentId }),
     OPEN_ISSUE_TIMEOUT_MS,
   );
-  return { login: String(res.data?.user?.login ?? ""), body: String(res.data?.body ?? "") };
+  return {
+    login: String(res.data?.user?.login ?? ""),
+    body: String(res.data?.body ?? ""),
+    createdAt: String(res.data?.created_at ?? ""),
+  };
 }
 
 /**
@@ -4932,6 +5012,7 @@ export async function filingGate(
   const reading = runIdFor(root, options.readRemote);
   const run = reading.run ?? NON_CHECKOUT_RUN;
   const nowMs = Date.parse(at);
+  const jasonAskUsed = new Set<string>();
   const uncountable = priorRows === null || reading.run === null;
   let spent = uncountable ? 0 : intentsInRun(priorRows ?? [], run, nowMs);
   // The repository-wide count (#3286): every checkout's live intents against
@@ -5046,19 +5127,28 @@ export async function filingGate(
       try {
         filingOwner = corpusSlug(root, attempt.repo)?.split("/")[0] ?? null;
       } catch {
-        // an unresolvable repository leaves only the pipeline account as an author
+        // an unresolvable repository leaves no owner, and so no comment that verifies
       }
       const checked = await verifyJasonAsk(
         filingFinding(attempt, readBody).body ?? attempt.body,
         filingOwner,
         options.readJasonAskComment ?? (ref => openJasonAskComment(ref, options.connectGitHub)),
       );
-      if (checked.verified) jasonAskBy = checked.url;
-      else {
+      const consumed =
+        checked.verified &&
+        (jasonAskUsed.has(checked.url) ||
+          (priorRows ?? []).some(p => p.jasonAskBy === checked.url && (p.emitted === true || p.intent === true)));
+      if (checked.verified && !consumed) {
+        jasonAskBy = checked.url;
+        jasonAskUsed.add(checked.url);
+      } else {
+        const reason = checked.verified
+          ? `the recorded ask ${checked.url} already admitted a filing: one ask admits one filing, so ask again for this one`
+          : checked.reason;
         // Replaces a refusal the clause already carried (NO_CLAIM, DUPLICATE)
         // too: those are waivable by the override label, and an unverified
         // `jason-ask` must reach no label that could carry it to the tracker.
-        read2 = { ...read2Class, outcome: "REFUSE", refusal: "JASON_ASK_UNVERIFIED", reason: checked.reason };
+        read2 = { ...read2Class, outcome: "REFUSE", refusal: "JASON_ASK_UNVERIFIED", reason };
       }
     }
     const labelled = overrideLabel !== null && attempt.labels.includes(overrideLabel);
@@ -5213,7 +5303,7 @@ export async function filingGate(
     // unreadable ledger or an unnamed repository still refuses, because the
     // filing has to be countable for its waiver to be recorded (#3881).
     const capped = uncountable || unresolvedBlocks || ((runOver || repoOver) && !planned.planned && jasonAskBy === null);
-    if (jasonAskBy !== null && (runOver || repoOver) && !planned.planned) {
+    if (jasonAskBy !== null && wouldEmit && (runOver || repoOver) && !planned.planned) {
       notes.push(
         `[FindingArbiter] "${attempt.title}" is over the filing cap and was admitted on the repository owner's recorded ask ${jasonAskBy}. ` +
           "It is counted and written to the ledger with exemption jason-ask; only the cap's refusal was waived.",
@@ -5270,7 +5360,7 @@ export async function filingGate(
       refiledAfter: prior?.at ?? null,
       exemption: verdict.exemption,
       plannedBy: planned.planned ? `${planned.plan}:${planned.line}` : null,
-      jasonAskBy,
+      jasonAskBy: wouldEmit ? jasonAskBy : null,
       queuedBy,
       netGrowth: growth.basis,
       run,
