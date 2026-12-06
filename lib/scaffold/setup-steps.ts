@@ -482,7 +482,8 @@ export const FLEET_BOUNDARY_LINE =
 const label = (s: SetupStep) => (s.n === null ? "+" : String(s.n));
 
 /**
- * One line per step, then one closing line (SC-2842). `SETUP: nothing owed`
+ * One line per step, the one FLEET boundary line (SC-2849), then one closing
+ * line (SC-2842). `SETUP: nothing owed`
  * only when no step is OWED or UNMEASURED; acknowledged steps ride beside it
  * and are never counted. Otherwise the closing line names each owed step with
  * its exact command and each step it could not read.

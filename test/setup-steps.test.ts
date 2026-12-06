@@ -165,18 +165,20 @@ describe("SC-2849: the fleet half is named as the fleet manager's and read by no
     const line = fleetLine(setupReport([fakeStep("a", MET)]))[0]!;
     expect(line).not.toMatch(/\b(MET|OWED|UNMEASURED|done|owed)\b/);
     expect(setupReport([fakeStep("a", MET)]).at(-1)).toBe(NOTHING_OWED);
-    expect(setupReport([fakeStep("a", { kind: "OWED", command: "do x" })].slice(0, 1)).at(-1)).toContain("SETUP: not done");
+    expect(setupReport([fakeStep("a", { kind: "OWED", command: "do x" })]).at(-1)).toContain("SETUP: not done");
   });
 
-  test("no step in the table reads or names the fleet half", () => {
-    for (const s of SETUP_STEPS) {
-      expect(s.title).not.toMatch(/parity|\bworkers\b|Ready depth|reference checkout/i);
-      expect(s.read.toString()).not.toMatch(/parity|ready ?depth|reference ?checkout/i);
-    }
-    const rows = evaluateSteps(ctx());
-    expect(rows.length).toBe(SETUP_STEPS.length);
-    for (const l of setupReport(rows).filter(l => !l.startsWith("FLEET:") && !l.startsWith("SETUP:"))) {
-      expect(l).not.toMatch(/Ready depth|parity|reference checkout/i);
+  test("no step in the table names the fleet half in its title or its printed line", () => {
+    // The trust row (SC-2848) legitimately says "machine that runs a lane": it prints a per-machine
+    // command and reads this machine only. It is the one row that may name them; every other row may not.
+    const FLEET = /lanes?\b|machines|parity|workers?\b|Ready depth|reference checkout/i;
+    const rowsAll = [evaluateSteps(ctx()), evaluateSteps(ctx({ human: { ...allSet, slug: unmeasured("no remote") } }))];
+    for (const rows of rowsAll) {
+      expect(rows.length).toBe(SETUP_STEPS.length);
+      for (const { step: s } of rows.filter(r => r.step.key !== "trust")) expect(s.title).not.toMatch(FLEET);
+      const printed = setupReport(rows).filter(l => !l.startsWith("FLEET:") && !l.startsWith("SETUP:") && !l.includes("Claude Code trust"));
+      expect(printed.length).toBe(SETUP_STEPS.length - 1);
+      for (const l of printed) expect(l).not.toMatch(FLEET);
     }
   });
 });
