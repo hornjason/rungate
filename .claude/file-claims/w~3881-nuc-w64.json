@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3881-nuc-w64",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "test/issue-filing-gate.test.ts",
+        "hooks/VerifyPhaseLock.hook.ts"
+      ],
+      "issue": 3881
+    }
+  ]
+}

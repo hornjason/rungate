@@ -249,6 +249,9 @@ export const UNWAIVABLE_REFUSALS: Partial<Record<ArbiterRefusal, string>> = {
   UNMEASURED_CAP:
     "It answers a claim about a finding, and this refusal makes none — the run's " +
     "allowance could not be counted, which no argument about the finding changes.",
+  JASON_ASK_UNVERIFIED:
+    "It answers a claim about a finding, and this refusal makes none — the filing " +
+    "declared that the repository owner asked for it, and the recorded ask could not be verified.",
   COMMENT_INSTEAD:
     "It answers a claim about a finding, and this refusal makes none — it reports " +
     "that no declaration was given. Write one of the three, or post the comment.",
@@ -1806,6 +1809,13 @@ export function reserveAllowance(
      * `REPO_FILINGS_PER_DAY`, the fail-closed side, never the raised one.
      */
     repoCap?: number;
+    /**
+     * The intent is appended and counted, and neither ceiling can refuse it
+     * (#3881): a filing a verified `jason-ask` admitted. The append and the
+     * read-back still happen, so an unwritable or unreadable ledger still
+     * refuses and the count stays honest. Absent means the cap applies.
+     */
+    waiveCap?: boolean;
   },
 ): AllowanceReading {
   // Nothing is appended for a filing whose repository cannot be named: there
@@ -1836,6 +1846,7 @@ export function reserveAllowance(
   const after = io.readLedger();
   if (after === null) return { outcome: "UNCOUNTABLE", intent };
   const ordinal = intentOrdinal(after, intent.key, run, io.now, io.window);
+  if (io.waiveCap === true) return { outcome: "WON", intent };
   if (ordinal > io.cap) return { outcome: "LOST", already: ordinal - 1, intent, scope: "run" };
   // The repository's budget, from the SAME re-read, so a filing in flight in
   // another checkout is as visible here as one in this one (#3286).
@@ -2386,6 +2397,12 @@ export const COMMENT_EXEMPTIONS = {
   "out-of-pr-diff": "the subject is outside any open PR's diff",
   "evidence-expires": "the evidence expires — logs, or a measurement population",
   "green-check-lies": "it makes a green check lie",
+  // The fourth (#3881), and the only one whose claim the gate CHECKS: a
+  // declaration naming it is verified against a comment on the tracker
+  // (`jasonAskCitation`, `verifyJasonAsk`) before it waives anything. It is
+  // not listed in the refusal that offers the other three
+  // (`exemptionReason`): the refusal must not advertise it to every filer.
+  "jason-ask": "the repository owner asked for this issue, in words recorded on the tracker",
 } as const;
 
 /** One of the three declarations above. There is no fourth and no `other`. */
@@ -2553,6 +2570,114 @@ export function declaredExemption(text: string): CommentExemption | null {
     if (token in COMMENT_EXEMPTIONS) return token as CommentExemption;
   }
   return null;
+}
+
+/**
+ * The pipeline account whose comment may carry the repository owner's recorded
+ * words (#3881): the fleet writes what Jason said onto the tracker as this
+ * login, and the issue that asked for `jason-ask` names it as one of the two
+ * authors a cited comment may have.
+ */
+export const PIPELINE_ACCOUNT_LOGIN = "rungate-bot";
+
+/** The recorded ask a `jason-ask` filing cites, read out of its body (#3881). */
+export interface JasonAskCitation {
+  /** `Jason, <YYYY-MM-DD>: "<words>"` — the line the comment must open with. */
+  line: string;
+  /** The `https://github.com/<owner>/<repo>/issues/<N>#issuecomment-<id>` URL, as written. */
+  url: string;
+  owner: string;
+  repo: string;
+  commentId: number;
+}
+
+/**
+ * The recorded ask a body cites, or `null` when it names no complete one.
+ *
+ * Two things together: a line `Jason, <YYYY-MM-DD>: "<words>"` (text may
+ * follow the closing quote on that line) and the URL of a GitHub comment. The
+ * first of each wins. Neither is believed here — `verifyJasonAsk` reads the
+ * comment — so this is the parse and nothing more. The `words` hold no double
+ * quote, so the line's end is unambiguous and the comparison is exact.
+ */
+export function jasonAskCitation(body: string): JasonAskCitation | null {
+  const quoted = /^[ \t]*(Jason, (\d{4}-\d{2}-\d{2}): "[^"\n]+")/m.exec(body);
+  const link = /https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)\/(?:issues|pull)\/\d+#issuecomment-(\d+)/.exec(body);
+  if (quoted === null || link === null) return null;
+  return { line: quoted[1], url: link[0], owner: link[1], repo: link[2], commentId: Number(link[3]) };
+}
+
+/** The two facts of a cited comment the check reads: who wrote it, and what it says. */
+export interface JasonAskComment {
+  login: string;
+  body: string;
+}
+
+/**
+ * Is the cited comment the repository owner's (or the pipeline account's)
+ * record of the quoted ask? (#3881)
+ *
+ * **Every way to be unsure is a refusal, spelled out.** An unreadable comment,
+ * an author who is neither `filingOwner` nor `PIPELINE_ACCOUNT_LOGIN`, or a
+ * first line that is not the cited one is `verified: false` with a reason, and
+ * the caller refuses `JASON_ASK_UNVERIFIED` — never the cap's refusal, which
+ * would answer a question nobody asked. The author is compared with the owner
+ * of the repository the filing goes to, never the owner in the URL: a stranger
+ * owns their own repository and can write anything in it.
+ */
+export async function verifyJasonAsk(
+  body: string,
+  filingOwner: string | null,
+  read: (ref: { owner: string; repo: string; commentId: number }) => Promise<JasonAskComment>,
+): Promise<{ verified: true; url: string } | { verified: false; reason: string }> {
+  const cited = jasonAskCitation(body);
+  if (cited === null) {
+    return {
+      verified: false,
+      reason:
+        'the filing declares jason-ask but names no recorded ask: it needs a line `Jason, <YYYY-MM-DD>: "<words>"` ' +
+        "and the URL of the GitHub issue comment that opens with that same line",
+    };
+  }
+  let comment: JasonAskComment;
+  try {
+    comment = await read(cited);
+  } catch (e) {
+    return {
+      verified: false,
+      reason: `the cited comment ${cited.url} could not be read (${e instanceof Error ? e.message : String(e)}), so the ask was not checked`,
+    };
+  }
+  const author = String(comment.login ?? "").toLowerCase();
+  const allowed = [filingOwner, PIPELINE_ACCOUNT_LOGIN].filter((l): l is string => l !== null).map(l => l.toLowerCase());
+  if (author === "" || !allowed.includes(author)) {
+    return {
+      verified: false,
+      reason:
+        `the cited comment ${cited.url} was written by ${author === "" ? "an unnamed account" : author}, ` +
+        `not by the repository owner${filingOwner === null ? "" : ` (${filingOwner})`} or ${PIPELINE_ACCOUNT_LOGIN}`,
+    };
+  }
+  const first = String(comment.body ?? "").trimStart().split("\n", 1)[0];
+  if (!first.startsWith(cited.line)) {
+    return {
+      verified: false,
+      reason: `the cited comment ${cited.url} does not begin with the quoted line ${cited.line}`,
+    };
+  }
+  return { verified: true, url: cited.url };
+}
+
+/** The live reader of a cited comment: one REST read, under the tracker's ceiling. */
+export async function openJasonAskComment(
+  ref: { owner: string; repo: string; commentId: number },
+  connect: () => GitHubClient = createGitHubClient,
+): Promise<JasonAskComment> {
+  const res = await withTimeout(
+    connect().rest.issues.getComment({ owner: ref.owner, repo: ref.repo, comment_id: ref.commentId }),
+    OPEN_ISSUE_TIMEOUT_MS,
+  );
+  return { login: String(res.data?.user?.login ?? ""), body: String(res.data?.body ?? "") };
 }
 
 /**
@@ -2798,6 +2923,16 @@ export interface FilingLedgerRow {
    * indistinguishable from the cap not having been applied.
    */
   plannedBy?: string | null;
+  /**
+   * The URL of the recorded ask by the repository owner that waived this
+   * filing's cap (#3881), or `null` for a filing that waived nothing.
+   *
+   * **A waiver of the REFUSAL, never of the COUNT.** Unlike `plannedBy`, a
+   * clause carrying this is still reserved and still counted: the 24-hour
+   * count stays honest, and the reservation stage reads this value off the
+   * row rather than verifying the comment a second time.
+   */
+  jasonAskBy?: string | null;
   /**
    * The configured work-queue label that raised this filing's ceiling, or
    * `null` for one the queue does not claim (#1961).
@@ -3797,7 +3932,9 @@ export function exemptionReason(target: CommentTarget): string {
     "  If filing genuinely IS the exception, say which of these three is true of it, on its",
     `  own line in the title or body, as \`${EXEMPTION_PREFIX} <one-token-from-below>\`:`,
     "",
-    ...Object.entries(COMMENT_EXEMPTIONS).map(([token, meaning]) => `      ${token} — ${meaning}`),
+    ...Object.entries(COMMENT_EXEMPTIONS)
+      .filter(([token]) => token !== "jason-ask")
+      .map(([token, meaning]) => `      ${token} — ${meaning}`),
     "",
     "  The list is closed. A reason that is not one of those three is a reason to comment.",
   ].join("\n");
@@ -4554,6 +4691,13 @@ export async function filingGate(
      */
     readPlan?: PlanSource;
     /**
+     * The cited comment of a `jason-ask` filing (#3881). Injectable for the
+     * reason `readExisting` is — the live one, `openJasonAskComment`, makes
+     * one REST read through `connectGitHub`. Only called for a clause that
+     * declares `jason-ask`, so no other filing pays a read.
+     */
+    readJasonAskComment?: (ref: { owner: string; repo: string; commentId: number }) => Promise<JasonAskComment>;
+    /**
      * The committed config the cap is read from (#1964, SC-2753). Same rule
      * as `readPlan`: injectable so a test can hand it a fixture, and the
      * default — `origin/main`, never the working tree — is the only one that
@@ -4869,7 +5013,7 @@ export async function filingGate(
     // for reporting DUPLICATE ahead of NO_CLAIM.
     const sameClass =
       read1.outcome === "REFUSE" ? [] : duplicateCollisions(finding, siblings);
-    const read2: FilingAdjudication =
+    const read2Class: FilingAdjudication =
       sameClass.length === 0
         ? read1
         : {
@@ -4887,6 +5031,33 @@ export async function filingGate(
               "One issue per finding class per run, never per instance: fold this instance into " +
               "that filing and say *every instance* in it, rather than filing the second one.",
           };
+    // **The cap's fourth route: the repository owner asked for this issue**
+    // (#3881). Read only for a clause that DECLARES `jason-ask`, once, over
+    // REST. A declaration that cannot be verified is refused on its own
+    // reason (`JASON_ASK_UNVERIFIED`) whether or not the cap is hit — it is a
+    // false claim about who asked, and falling back to the cap would report on
+    // the count, which was never the question. Verified, it waives the cap's
+    // REFUSAL below and nothing else: the clause is still counted, reserved
+    // and written to the ledger, so the 24-hour count stays honest.
+    let jasonAskBy: string | null = null;
+    let read2: FilingAdjudication = read2Class;
+    if (read2Class.exemption === "jason-ask") {
+      let filingOwner: string | null = null;
+      try {
+        filingOwner = corpusSlug(root, attempt.repo)?.split("/")[0] ?? null;
+      } catch {
+        // an unresolvable repository leaves only the pipeline account as an author
+      }
+      const checked = await verifyJasonAsk(
+        filingFinding(attempt, readBody).body ?? attempt.body,
+        filingOwner,
+        options.readJasonAskComment ?? (ref => openJasonAskComment(ref, options.connectGitHub)),
+      );
+      if (checked.verified) jasonAskBy = checked.url;
+      else if (read2Class.outcome !== "REFUSE") {
+        read2 = { ...read2Class, outcome: "REFUSE", refusal: "JASON_ASK_UNVERIFIED", reason: checked.reason };
+      }
+    }
     const labelled = overrideLabel !== null && attempt.labels.includes(overrideLabel);
     const prior = priorRows === null ? null : priorRefusalFor(attempt.title, priorRows);
     // **An override waives A REFUSAL, and the refusal need not be this
@@ -5035,7 +5206,16 @@ export async function filingGate(
     // the clause through, and a clause that reaches the tracker must be counted
     // against SOME repository, so the reservation stage refuses it too (#3449).
     const unresolvedBlocks = unresolvedTarget && !planned.planned;
-    const capped = uncountable || unresolvedBlocks || ((runOver || repoOver) && !planned.planned);
+    // A verified `jason-ask` waives the SPENT arm only, like a plan: an
+    // unreadable ledger or an unnamed repository still refuses, because the
+    // filing has to be countable for its waiver to be recorded (#3881).
+    const capped = uncountable || unresolvedBlocks || ((runOver || repoOver) && !planned.planned && jasonAskBy === null);
+    if (jasonAskBy !== null && (runOver || repoOver) && !planned.planned) {
+      notes.push(
+        `[FindingArbiter] "${attempt.title}" is over the filing cap and was admitted on the repository owner's recorded ask ${jasonAskBy}. ` +
+          "It is counted and written to the ledger with exemption jason-ask; only the cap's refusal was waived.",
+      );
+    }
     const verdict: FilingAdjudication =
       wouldEmit && capped
         ? {
@@ -5087,6 +5267,7 @@ export async function filingGate(
       refiledAfter: prior?.at ?? null,
       exemption: verdict.exemption,
       plannedBy: planned.planned ? `${planned.plan}:${planned.line}` : null,
+      jasonAskBy,
       queuedBy,
       netGrowth: growth.basis,
       run,
@@ -5361,6 +5542,9 @@ export async function filingGate(
         cap: rowCap,
         repoCap: repoCapFor(budgetKeyOf(attempts[index])).cap,
         budgetKey: budgetKeyOf(attempts[index]),
+        // Read off the row, never verified again: `jasonAskBy` was decided
+        // once, above, from the cited comment (#3881).
+        waiveCap: row.jasonAskBy != null,
       });
       if (reading.outcome === "WON") {
         reserved.push(reading.intent);
