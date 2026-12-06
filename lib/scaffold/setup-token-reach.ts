@@ -99,7 +99,11 @@ function classify(r: GraphQLResponse, what: string): Answer {
   const errors = Array.isArray(body?.errors) ? (body.errors as GqlError[]) : [];
   const data = body?.data !== null && typeof body?.data === "object" ? (body.data as Record<string, unknown>) : null;
   const refused = errors.find(e => (e.type !== undefined && REFUSAL_TYPES.has(e.type)) || (e.message !== undefined && POLICY_WORDS.test(e.message)));
-  if (refused) return { owed: `${what}: ${refused.type}${refused.message ? ` — ${refused.message}` : ""}` };
+  if (refused) {
+    // NOT_FOUND is also what a wrong slug or board.id answers for a token that is fine.
+    const other = refused.type === "NOT_FOUND" ? " (or the slug or board.id is wrong: check the origin remote's slug and board.id before replacing the token)" : "";
+    return { owed: `${what}: ${refused.type}${refused.message ? ` — ${refused.message}` : ""}${other}` };
+  }
   if (errors.length > 0) return { unmeasured: `${what}: ${errors.map(e => e.message ?? e.type ?? "an error").join("; ")}` };
   if (data === null) return { unmeasured: `${what}: GitHub's answer had no data` };
   return { data };

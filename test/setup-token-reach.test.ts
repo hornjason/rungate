@@ -119,6 +119,7 @@ describe("SC-2847: a token GitHub refuses is OWED with the command that replaces
     const { transport, calls } = fake([gqlError("NOT_FOUND", "Could not resolve to a Repository")]);
     const r = await tryToken(TOKEN, SLUG, BOARD, transport);
     expect(owedWith(r)).toContain("NOT_FOUND");
+    expect(owedWith(r)).toContain("check the origin remote's slug");
     expect(calls.length).toBe(1);
   });
 
