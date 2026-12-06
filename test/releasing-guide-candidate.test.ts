@@ -195,6 +195,16 @@ describe("RELEASING.md: a release moving the closing-references pin edits the wi
     expect(readFileSync(join(ROOT, "lib/closing-reference-audit.ts"), "utf-8")).toContain("export function owesNoClosingReference");
   });
 
+  test("the comment above RUN_PROOF_WINDOW_START names no release version, so a release edits nothing there (#3896)", () => {
+    const src = readFileSync(join(ROOT, "lib/pre-pr-evidence-reading.ts"), "utf-8");
+    const decl = src.indexOf("export const RUN_PROOF_WINDOW_START");
+    expect(decl).toBeGreaterThan(-1);
+    const open = src.lastIndexOf("/**", decl);
+    const comment = src.slice(open, decl);
+    expect(comment).toContain("RELEASE_REACHED_CI");
+    expect(comment).not.toMatch(/\d+\.\d+\.\d+/);
+  });
+
   test("step 4b's watch polls at 60 s, not gh's 3 s default (13,935 REST requests in one day, 2026-12-05)", () => {
     const step4b = GUIDE.slice(GUIDE.indexOf("# 4b"), GUIDE.indexOf("# 5."));
     expect(step4b).toContain('gh run watch "$RUN" --exit-status --interval 60');
