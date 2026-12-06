@@ -251,9 +251,11 @@ export function readPublishingWorkflows(root: string): Reading<Pick<PublishingRe
     } catch (e) {
       return { kind: "UNMEASURED", why: `.github/workflows/${f} could not be read (${(e as Error).message})` };
     }
-    workflowText += `\n${text}`;
-    if (/\bnpm publish\b/.test(text)) {
-      publishers.push({ file: f, oidc: /id-token:\s*write/.test(text) && !/NODE_AUTH_TOKEN/.test(text) });
+    // A comment that says "no NODE_AUTH_TOKEN is read here" is not a read of it.
+    const code = text.split("\n").filter(l => !/^\s*#/.test(l)).join("\n");
+    workflowText += `\n${code}`;
+    if (/\bnpm publish\b/.test(code)) {
+      publishers.push({ file: f, oidc: /id-token:\s*write/.test(code) && !/NODE_AUTH_TOKEN/.test(code) });
     }
   }
   return { kind: "READ", value: { publishers, workflowText } };

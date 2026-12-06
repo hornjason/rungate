@@ -297,6 +297,13 @@ describe("#3899 ask: the publishing row — OIDC or token, and an unused publish
     expect(state({ "release.yml": TOKEN }, ["NPM_TOKEN"])).toMatchObject({ kind: "MET", detail: expect.stringContaining("token") });
   });
 
+  test("a comment naming NODE_AUTH_TOKEN or secrets.NPM_TOKEN is not a read of it (release.yml's own header says both)", () => {
+    const commented = `# no NODE_AUTH_TOKEN, and no \${{ secrets.NPM_TOKEN }} is read by this file.\n${OIDC}`;
+    const s = state({ "release.yml": commented }, ["NPM_TOKEN"]);
+    expect(s.kind).toBe("OWED");
+    expect((s as { command: string }).command).toContain("unused publish secret NPM_TOKEN: delete it");
+  });
+
   test("no workflow publishes: MET, nothing to check", () => {
     expect(state({ "ci.yml": "jobs: {}\n" }, ["NPM_TOKEN"]).kind).toBe("MET");
   });
