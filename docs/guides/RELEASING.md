@@ -268,7 +268,8 @@ npm view rungate version
     sleep 10
   done
   gh issue comment <step-0 issue> -R hornjason/rungate \
-    --body "Tagged vX.Y.Z at $SHA; release run ${URL:-not yet visible: step 6 looks again}" )
+    --body "Tagged vX.Y.Z at $SHA; release run ${URL:-not yet visible: step 6 looks again}" \
+    || echo "WARN: the tag is pushed but the comment was not posted: post it by hand, and do not re-run step 5" )
 #    release.yml runs the full suite and a typecheck, then publishes. The comment
 #    is the release issue's only word between 4b's run URL and the PR, so a watch
 #    reading the issue sees the release going and not an hour of silence (#3894).
@@ -289,8 +290,9 @@ npm view rungate version
   OUT=$(bun scripts/release-wait.ts --version X.Y.Z 2>&1) || RC=$?
   echo "$OUT"
   gh issue comment <step-0 issue> -R hornjason/rungate \
-    --body "release-wait vX.Y.Z: $(echo "$OUT" | tail -n 1)"
-  exit "$RC" )
+    --body "release-wait vX.Y.Z: $(echo "$OUT" | grep -m1 -E '^(PUBLISHED|SPENT|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)' || echo 'no reading printed')" \
+    || echo "WARN: the reading is not posted on the issue: post it by hand"
+  exit "$RC" )   # the reading's own exit code, never the comment's
 
 # 7. Published half: set SUCCESS.md's line to published `rungate@X.Y.Z`,
 #    then commit and push. For a candidate that is `rungate@X.Y.Z-rc.N`, which

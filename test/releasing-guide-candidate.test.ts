@@ -103,7 +103,14 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     // step 6: release-wait's reading is posted whatever it reads, not only on PUBLISHED
     expect(step6).toContain("gh issue comment <step-0 issue> -R hornjason/rungate");
     expect(step6).toContain("scripts/release-wait.ts --version X.Y.Z");
-    expect(step6).toMatch(/release-wait\.ts --version X\.Y\.Z[^\n]*\|\| /);
+    // only PUBLISHED prints on stdout; the four refusals print on stderr, so both are captured
+    expect(step6).toMatch(/release-wait\.ts --version X\.Y\.Z 2>&1\) \|\| RC=\$\?/);
+    expect(step6.indexOf("gh issue comment")).toBeGreaterThan(step6.indexOf("release-wait.ts --version X.Y.Z 2>&1"));
+    // a comment that fails must not decide the step's exit code: the reading does
+    expect(step6).toContain('exit "$RC"');
+    expect(step6.indexOf('exit "$RC"')).toBeGreaterThan(step6.indexOf("gh issue comment"));
+    // a comment that fails after the tag is pushed must not read as a failed tag
+    expect(afterPush).toMatch(/gh issue comment[\s\S]*\|\| echo "WARN/);
     // never a token prefix on a comment (#3883)
     for (const step of [step5, step6]) {
       expect(step).not.toMatch(/(GH_TOKEN|GITHUB_TOKEN)=\S*\s+gh issue comment/);
