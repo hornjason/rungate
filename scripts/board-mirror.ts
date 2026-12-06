@@ -311,7 +311,12 @@ export function scopeDemotions<
     milestone: string | null;
     labels: readonly string[];
   },
->(items: readonly T[], active: ActiveMilestone, expediteLabel: string | null): Array<{ item: T; to: string }> {
+>(
+  items: readonly T[],
+  active: ActiveMilestone,
+  expediteLabel: string | null,
+  holdLabels: readonly string[] = [],
+): Array<{ item: T; to: string }> {
   const byNumber = new Map(items.map(i => [i.number, i]));
   const decisions = incumbentDecisions(
     items.map(i => ({
@@ -324,7 +329,9 @@ export function scopeDemotions<
       labels: i.labels,
     })),
     READY,
-    { active, expediteLabel },
+    // #3884: a Ready card carrying a `board.holdLabels` label is demoted here as in
+    // scripts/board-ready.ts; a caller passing none applies none.
+    { active, expediteLabel, holdLabels },
   );
   const out: Array<{ item: T; to: string }> = [];
   for (const d of decisions) {
@@ -1003,7 +1010,7 @@ export async function main(argv: string[]): Promise<number> {
   // off the card itself, so a missing `--repo` or a failed repository read
   // must not keep an unplaced card in Ready.
   if (values.ready) {
-    for (const d of scopeDemotions(writable, active, expediteLabel)) {
+    for (const d of scopeDemotions(writable, active, expediteLabel, holdLabels)) {
       if (!changing.has(d.item.number)) readyChanges.push(d);
     }
   }

@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3884-nuc-w66",
+      "paths": [
+        "lib/board-ready-fanout.ts",
+        "lib/board-ready-rule.ts",
+        "scripts/board-ready.ts",
+        "scripts/board-mirror.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/board-ready-rule.test.ts"
+      ],
+      "issue": 3884
+    }
+  ]
+}

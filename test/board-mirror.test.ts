@@ -1,5 +1,14 @@
 /**
  * What the board is allowed to say (#1647).
+
+  test("#3884: a Ready card carrying a hold label is demoted with the hold labels passed, kept without them", () => {
+    const held = card(8, "Zqengine Phase 6", READY, ["Needs-Info"]);
+    const clean = card(9, "Zqengine Phase 6", READY, ["bug"]);
+    expect(scopeDemotions([held, clean], FOCUS6, null, ["needs-info"]).map(d => [d.item.number, d.to])).toEqual([
+      [8, BACKLOG],
+    ]);
+    expect(scopeDemotions([held, clean], FOCUS6, null)).toEqual([]);
+  });
  *
  * ## What was broken to prove these can fail
  *
@@ -1219,6 +1228,15 @@ describe("#2007 / #2430: board-mirror demotes a Ready incumbent no phase places"
 
   test("#2430: an unblocked, unclaimed Ready card in a later phase keeps its slot", () => {
     expect(scopeDemotions([card(1, "Zqengine Phase 7")], FOCUS6, "work-this-next")).toEqual([]);
+  });
+
+  test("#3884: a Ready card carrying a hold label is demoted with the hold labels passed, kept without them", () => {
+    const held = card(8, "Zqengine Phase 6", READY, ["Needs-Info"]);
+    const clean = card(9, "Zqengine Phase 6", READY, ["bug"]);
+    expect(scopeDemotions([held, clean], FOCUS6, null, ["needs-info"]).map(d => [d.item.number, d.to])).toEqual([
+      [8, BACKLOG],
+    ]);
+    expect(scopeDemotions([held, clean], FOCUS6, null)).toEqual([]);
   });
 
   test("ADR-035 row 1a: an unblocked, unclaimed Ready card that is unplaced AND carries needs-criterion is demoted to Backlog", () => {
