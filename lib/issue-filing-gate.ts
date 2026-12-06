@@ -2567,7 +2567,7 @@ export function noCriterionReason(): string {
 export function declaredExemption(text: string): CommentExemption | null {
   for (const m of text.matchAll(/cannot\s+be\s+a\s+comment\s*:\s*`?([a-z][a-z-]*)/gi)) {
     const token = m[1].toLowerCase();
-    if (token in COMMENT_EXEMPTIONS) return token as CommentExemption;
+    if (Object.hasOwn(COMMENT_EXEMPTIONS, token)) return token as CommentExemption;
   }
   return null;
 }

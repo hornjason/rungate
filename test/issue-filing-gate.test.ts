@@ -3465,7 +3465,7 @@ describe("FG-137..FG-139, FG-153, FG-156, FG-158, FG-169, FG-177: a mutant turns
   /** `M1` — the declaration is read and never acted on. */
   const M1 = "declared === null";
   /** `M2` — the closed list stops being closed. */
-  const M2 = "if (token in COMMENT_EXEMPTIONS) return token as CommentExemption;";
+  const M2 = "if (Object.hasOwn(COMMENT_EXEMPTIONS, token)) return token as CommentExemption;";
   /**
    * `M3` — the cap never binds, however much the run has filed.
    *
@@ -9397,6 +9397,7 @@ describe("FG-325..FG-332: a verified recorded ask is the cap's fourth route", ()
     expect(jasonAskCitation(LINE), "a quote with no URL").toBeNull();
     expect(jasonAskCitation(URL), "a URL with no quote").toBeNull();
     expect(declaredExemption(`${EXEMPTION_PREFIX} jason-ask`)).toBe("jason-ask");
+    expect(declaredExemption(`${EXEMPTION_PREFIX} constructor`), "an inherited Object key is no declaration").toBeNull();
     const text = exemptionReason({ reading: "NO_PR", branch: "b" } as never);
     expect(text, "the refusal does not advertise the fourth route to every filer").not.toContain("jason-ask");
   });
