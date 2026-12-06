@@ -149,7 +149,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // 41: SC-2839 (#3664) is ticked by test/live-board-diff-decision.test.ts, which has no reading in this census yet.
 // 43: SC-2840 (#3665) is ticked by test/board-live-readings.test.ts, which has no reading in this census yet.
 // 42: SC-2841 (#3666) is ticked by test/live-board-items.test.ts, which has no reading in this census yet.
-const UNMEASURED_RATCHET = 43;
+// 44: SC-2842 (#3899) is ticked by test/setup-steps.test.ts, which has no reading in this census yet.
+const UNMEASURED_RATCHET = 44;
 
 const SPECS = join(import.meta.dir, "..", "specs");
 
