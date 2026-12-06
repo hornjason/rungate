@@ -93,9 +93,9 @@ describe("SC-2842: the table is the one source of the steps", () => {
     expect(SETUP_STEPS.some(s => (s.n ?? 0) > 12)).toBe(false);
   });
 
-  test("the report has exactly one line per step and then one closing line, and the closing line is last", () => {
+  test("the report has exactly one line per step, the fleet boundary line, then one closing line, and the closing line is last", () => {
     const lines = setupReport(evaluateSteps(ctx()));
-    expect(lines.length).toBe(SETUP_STEPS.length + 1);
+    expect(lines.length).toBe(SETUP_STEPS.length + 2);
     expect(lines.slice(0, -1).filter(l => l.startsWith("SETUP:"))).toEqual([]);
     expect(lines[lines.length - 1]!.startsWith("SETUP:")).toBe(true);
   });
@@ -145,6 +145,42 @@ describe("SC-2842: the closing line counts only what was read", () => {
     expect(pendingKeys).toEqual(expect.arrayContaining(["bot", "labels", "ai-review", "ai-review-credential"]));
     expect(pendingKeys).not.toContain("trust");
     expect(setupReport(rows).at(-1)).not.toContain(NOTHING_OWED);
+  });
+});
+
+describe("SC-2849: the fleet half is named as the fleet manager's and read by nothing here", () => {
+  const FLEET_TERMS = ["lanes", "machines", "parity", "workers", "Ready depth", "reference checkouts"];
+  const fleetLine = (lines: string[]) => lines.filter(l => l.startsWith("FLEET:"));
+
+  test("the report prints exactly one line naming the fleet half and its owner, ahead of the closing line", () => {
+    for (const rows of [[fakeStep("a", MET)], [fakeStep("a", { kind: "OWED", command: "do x" })], []]) {
+      const lines = setupReport(rows);
+      expect(fleetLine(lines).length).toBe(1);
+      expect(lines.indexOf(fleetLine(lines)[0]!)).toBe(lines.length - 2);
+      expect(fleetLine(lines)[0]).toContain("fleet manager");
+      for (const term of FLEET_TERMS) expect(fleetLine(lines)[0]).toContain(term);
+    }
+  });
+
+  test("the line claims nothing: no MET, OWED or UNMEASURED, and it never moves the closing line", () => {
+    const line = fleetLine(setupReport([fakeStep("a", MET)]))[0]!;
+    expect(line).not.toMatch(/\b(MET|OWED|UNMEASURED|done|owed)\b/);
+    expect(setupReport([fakeStep("a", MET)]).at(-1)).toBe(NOTHING_OWED);
+    expect(setupReport([fakeStep("a", { kind: "OWED", command: "do x" })]).at(-1)).toContain("SETUP: not done");
+  });
+
+  test("no step in the table names the fleet half in its title or its printed line", () => {
+    // The trust row (SC-2848) legitimately says "machine that runs a lane": it prints a per-machine
+    // command and reads this machine only. It is the one row that may name them; every other row may not.
+    const FLEET = /lanes?\b|machines|parity|workers?\b|Ready depth|reference checkout/i;
+    const rowsAll = [evaluateSteps(ctx()), evaluateSteps(ctx({ human: { ...allSet, slug: unmeasured("no remote") } }))];
+    for (const rows of rowsAll) {
+      expect(rows.length).toBe(SETUP_STEPS.length);
+      for (const { step: s } of rows.filter(r => r.step.key !== "trust")) expect(s.title).not.toMatch(FLEET);
+      const printed = setupReport(rows).filter(l => !l.startsWith("FLEET:") && !l.startsWith("SETUP:") && !l.includes("Claude Code trust"));
+      expect(printed.length).toBe(SETUP_STEPS.length - 1);
+      for (const l of printed) expect(l).not.toMatch(FLEET);
+    }
   });
 });
 
@@ -377,7 +413,7 @@ describe("SC-2842: readSetup takes every reading and the table turns them into o
     const lines = setupReport(
       evaluateSteps(await readSetup(root, { human, run, secretNames: async () => (secretListings++, read(["NPM_TOKEN"])), trust: () => unmeasured("no record in this test") })),
     );
-    expect(lines.length).toBe(SETUP_STEPS.length + 1);
+    expect(lines.length).toBe(SETUP_STEPS.length + 2); // a line per step, the fleet boundary line, the closing line
     expect(secretListings).toBe(1);
     expect(lines.join("\n")).toContain("unused publish secret NPM_TOKEN: delete it");
     expect(lines.at(-1)).not.toContain(NOTHING_OWED);
