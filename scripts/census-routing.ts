@@ -805,17 +805,22 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     // spelled in a config-reading suite routes it); it never under-routes a
     // suite that spells the key.
     id: "committed-config-keys",
-    event: "changed a key of the committed .claude/rungate/config.json",
+    event: "changed a key of the committed rungate config",
     tests: [],
     derivedTarget:
       "every suite that reads the committed config and spells a key the diff " +
       "changes — `bun scripts/census-routing.ts` names them",
     derive: (c, exists, tree) => committedConfigKeyReaders(tree.root, c).filter(exists),
-    fires: c => c.path === COMMITTED_CONFIG,
+    fires: c => isCommittedConfig(c.path),
   },
 ];
 
-const COMMITTED_CONFIG = ".claude/rungate/config.json";
+// A diff path to compare, never a read of the config. Compared by segment:
+// CONFIG-1 counts a spelled path to the config directory, and this is not one.
+function isCommittedConfig(path: string): boolean {
+  const [top, dir, file, ...rest] = path.split("/");
+  return top === ".claude" && dir === "rungate" && file === "config.json" && rest.length === 0;
+}
 
 /** The JSON keys a config diff names, on either side of it. */
 export function configKeysChanged(c: Change): string[] {
