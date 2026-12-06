@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3920-rg-w387",
+      "paths": [
+        ".claude/rules/self-referential-tests.md",
+        "test/census-routing.test.ts"
+      ],
+      "issue": 3920
+    }
+  ]
+}
