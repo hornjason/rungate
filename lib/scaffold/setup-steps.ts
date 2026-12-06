@@ -40,6 +40,7 @@ import {
   type Reading,
   type Run,
 } from "./human-steps";
+import { mergeSettingsState, readRepoSettings, type RepoSettings } from "./setup-repo-settings";
 
 export type StepState =
   | { kind: "MET"; detail: string }
@@ -54,6 +55,8 @@ export interface SetupContext {
   acknowledgements: Reading<Acknowledgements>;
   logins: LoginReadings;
   publishing: Reading<PublishingReading>;
+  /** auto-merge, delete-branch-on-merge and update-branch (SC-2844). */
+  repoSettings: Reading<RepoSettings>;
 }
 
 export interface SetupStep {
@@ -324,6 +327,20 @@ function repoOf(h: HumanStepReadings): { slug: string } | { why: string } {
   return { slug: h.slug.value };
 }
 
+/**
+ * Step 1's state once every process check is required: conversation resolution
+ * is read, never assumed. Without a protection reading it is UNMEASURED.
+ */
+function conversationResolutionState(h: HumanStepReadings, slug: string): StepState {
+  if (h.protection.kind === "UNMEASURED") return { kind: "UNMEASURED", why: h.protection.why };
+  const { branch, conversationResolution } = h.protection.value;
+  if (conversationResolution === null || conversationResolution === undefined) return { kind: "UNMEASURED", why: `whether ${branch} requires conversation resolution could not be read` };
+  if (!conversationResolution) {
+    return { kind: "OWED", command: `gh api -X POST repos/${slug}/branches/${branch}/protection/required_conversation_resolution` };
+  }
+  return { kind: "MET", detail: `${branch} requires the process checks and conversation resolution` };
+}
+
 const pending = (sc: string, what: string): StepState => ({
   kind: "UNMEASURED",
   why: `${what} is not read yet — setup has no reading for it until ${sc} lands`,
@@ -335,10 +352,18 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     read: c => {
       const repo = repoOf(c.human);
       if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
-      return fromLines(requiredChecksLines(c.human, repo.slug), pending("SC-2844", "whether the default branch requires conversation resolution"));
+      return fromLines(requiredChecksLines(c.human, repo.slug), conversationResolutionState(c.human, repo.slug));
     },
   },
-  { n: 2, key: "merge-settings", who: "agent", flag: "--merge-settings", title: "merge settings: auto-merge, delete branch on merge, update branch", read: () => pending("SC-2844", "the repository's merge settings") },
+  {
+    n: 2, key: "merge-settings", who: "agent", flag: "--merge-settings", title: "merge settings: auto-merge, delete branch on merge, update branch",
+    read: c => {
+      const repo = repoOf(c.human);
+      if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
+      if (c.repoSettings.kind === "UNMEASURED") return { kind: "UNMEASURED", why: c.repoSettings.why };
+      return mergeSettingsState(repo.slug, c.repoSettings.value);
+    },
+  },
   {
     n: 3, key: "require-closing-ref", who: "agent", flag: "--require-closing-ref", title: "RUNGATE_REQUIRE_CLOSING_REF is true",
     read: c => {
@@ -446,7 +471,14 @@ export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_P
     acknowledgements: readAcknowledgements(root),
     logins: { gh: readGhLogins(probes.run), bot: readBotLogin(root), claude: readClaudeLogin(probes.run) },
     publishing,
+    repoSettings: readRepoSettingsFor(human, probes.run),
   };
+}
+
+function readRepoSettingsFor(human: HumanStepReadings, run: Run): Reading<RepoSettings> {
+  if (human.slug.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` };
+  if (human.slug.value === null) return { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" };
+  return readRepoSettings(human.slug.value, run);
 }
 
 /** Each step's state. A step whose reading throws is UNMEASURED with the error, never skipped and never done. */

@@ -131,7 +131,7 @@ describe("SC-2844: --protect", () => {
     expect(calls.map(c => c.args.find(a => a.startsWith("repos/")))).toEqual(["repos/o/n/branches/main/protection/required_conversation_resolution"]);
     expect(out[0]).toMatchObject({ key: "protect", status: "UNMEASURED" });
     expect(out[0]!.detail).toContain("closing-references");
-    expect(out[0]!.detail).toContain("replace");
+    expect(out[0]!.detail).toContain("replacing");
   });
 
   test("a protection that could not be read is UNMEASURED with its reason and nothing is written", () => {
@@ -201,8 +201,7 @@ describe("SC-2844: --merge-settings", () => {
   test("the table's state is MET when all three are on and OWED with the command when one is off", () => {
     expect(mergeSettingsState("o/n", ON).kind).toBe("MET");
     const owed = mergeSettingsState("o/n", { ...ON, updateBranch: false });
-    expect(owed).toMatchObject({ kind: "OWED", command: expect.stringContaining("gh api -X PATCH repos/o/n") });
-    expect((owed as { command: string }).command).toContain("allow_update_branch=true");
+    expect(owed).toEqual({ kind: "OWED", command: "gh api -X PATCH repos/o/n -F allow_update_branch=true" });
   });
 });
 

@@ -14,6 +14,7 @@ import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
 import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/human-steps";
 import { acknowledgeCommand, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
+import { anyRepoSetting, applyRepoSettings, LIVE_GH_WRITE, parseRepoSettingFlags, repoSettingsReport } from "../lib/scaffold/setup-repo-settings";
 import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
@@ -43,7 +44,7 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--acknowledge renovate]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--acknowledge renovate]");
   process.exit(1);
 }
 
@@ -179,9 +180,19 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 // printed after the report so it is the last thing a reader sees. Each line is
 // one command, or UNMEASURED with why — never "done". It ends with the project
 // board's row: board.id, and whether the project token can write it (#2485).
+// ADR-047, SC-2844: each of --protect, --merge-settings and --require-closing-ref
+// writes to GitHub only when asked (`--setup` asks for all three), so a plain
+// scaffold reaches none of this. The settings are decided from a reading, and
+// the setup table below is read again afterwards, so it shows the result.
+const repoSettingFlags = parseRepoSettingFlags(args);
+if (anyRepoSetting(repoSettingFlags)) {
+  console.log("\nRepository settings:");
+  for (const line of repoSettingsReport(applyRepoSettings(await readSetup(projectPath), repoSettingFlags, LIVE_GH_WRITE))) console.log(`  ${line}`);
+}
 if (setup) {
   // ADR-047, SC-2842: the one table of setup steps replaces the three-step list
-  // below, which it subsumes, and ends on one closing line. Reads only.
+  // below, which it subsumes, and ends on one closing line. Reads only; the
+  // writes are the flags above.
   console.log("\nSetup:");
   for (const line of setupReport(evaluateSteps(await readSetup(projectPath)))) console.log(`  ${line}`);
 } else {
