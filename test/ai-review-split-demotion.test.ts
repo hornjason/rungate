@@ -209,7 +209,7 @@ describe("#3891: the carry step's bash, run with a fake curl", () => {
       chmodSync(curl, 0o755);
       const script = join(dir, "run.sh");
       writeFileSync(script, `set -e\n${fn}\nthreads_split_issues "$1"\n`);
-      const r = Bun.spawnSync(["bash", script, JSON.stringify(acc)], {
+      const r = Bun.spawnSync(["bash", "-e", script, JSON.stringify(acc)], {
         env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, AI_REVIEW_LEDGER_TOKEN: "t", AI_REVIEW_LEDGER_REPO: "o/r" },
       });
       return { code: r.exitCode, out: r.stdout.toString() };
