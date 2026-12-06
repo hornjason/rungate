@@ -2068,6 +2068,11 @@ CRC-N4 is the single highest-value item in this document and it is not a
 design problem. Its own entry says the gap is structural: the only non-test
 file naming the module mentions it in prose.
 
+**CRC-N8 (ADR-048) belongs here.** CRC-N4 suppresses a repeat the reviewer
+words the same way; N8 closes the case it cannot, a finding at a held place
+that the reviewer rewords every round, so `carryKey` reads it as new. It
+waits on a release, as N4 did: the review jobs run the pinned `rungate`.
+
 ### Phase 2 — stop the false findings
 
 The other half of the tail. A false blocking finding costs a remedy commit, a
@@ -2114,6 +2119,10 @@ outside the declared range, so the box stays open (see its entry). CRC-A4 has an
 CRC-B8 (every finding answered — CRC-C3 from Phase 0 is half of it), CRC-A8
 (a repeated finding becomes a rule or a lint, not another finding), CRC-A2
 (a fresh-context review before the PR opens), CRC-A1, CRC-A3.
+
+**CRC-B18 (ADR-048) belongs here too:** a thread whose cited line text is gone
+at the head is answered by the commit that removed it, so a fixed finding stops
+holding the merge until someone types a reply. It amends ADR-045 Decision 2.
 
 ### Phase 5 — the instruments
 
@@ -3204,3 +3213,9 @@ Recorded because each one invalidates a naive reading of the criteria above.
       placement: Phase 2
       proved-by: test/ai-review-update-bot.test.ts "CRC-B17: the review action is told the update bot is allowed, and no other bot"
       fingerprint: cc53bbfa
+- [ ] CRC-N8: A blocking finding raised again at a place an earlier round's thread already holds (the same file and the same cited line text, whatever the reviewer's wording) is re-reported as a reply on that thread naming the round and head, never as a new thread, so a finding that blocks N rounds is one thread; a finding at a place no thread holds opens one (ADR-048) (behavioral)
+      needs: test
+      placement: Phase 1
+- [ ] CRC-B18: `ai-review-answered` counts a finding thread as answered when the line text it cites is gone from that file at the head, and names the commit that removed it in the status description; a thread whose cited text still stands needs a reply as before, and a head whose files cannot be read leaves the thread unanswered (ADR-048; amends ADR-045 Decision 2) (behavioral)
+      needs: test
+      placement: Phase 4

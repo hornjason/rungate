@@ -131,6 +131,12 @@
       "from": 2842,
       "to": 2849,
       "note": "ADR-047 consumer-setup criteria (#3869); above SC-2841, the highest id reserved 2026-12-06"
+    },
+    {
+      "owner": "w/3913-rg-w381",
+      "from": 2850,
+      "to": 2854,
+      "note": "ADR-048 criteria (#3913), SC-2850..2854; above SC-2849, the highest id reserved 2026-12-06"
     }
   ]
 }

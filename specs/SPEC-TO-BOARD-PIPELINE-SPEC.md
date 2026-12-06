@@ -533,11 +533,27 @@ on, so it is a phase of its own and the test sits after it (ADR-019).
 
 ### Phase 10 — the payload ships
 
-Strictly last, and the only phase whose subject is not this document. Every
-phase above can be green on an engine nobody but its author can run; this one
-cannot, because it is measured on a spec the engine did not write. It is the
-acceptance test, so it is also the honest answer to *when is the engine done*
-— and that answer is deliberately not "every box above is ticked".
+The last of the phases that build the engine, and the only one whose subject
+is not this document. Every phase above can be green on an engine nobody but
+its author can run; this one cannot, because it is measured on a spec the
+engine did not write. It is the acceptance test, so it is also the honest
+answer to *when is the engine done* — and that answer is deliberately not
+"every box above is ticked". Phase 11 follows it, but builds no part of the
+engine: it repairs repeats measured after the engine ran (ADR-048), and the
+acceptance test does not wait on it.
+
+### Phase 11 — a repeat is fixed once, at its source
+
+Each failure class the fleet keeps hitting is fixed once, in the code that
+produces it, so no lane has to fix it by hand again. The five classes and
+their measured sizes are in ADR-048: a pull request's `test` red on a reading
+its diff did not cause (SC-2850, SC-2851), a near-miss "serves no criterion"
+(SC-2852), and Ready placed by hand (SC-2853, SC-2854). Two more classes, a
+finding re-posted every round and a thread that holds the merge after its code
+was fixed, are review behaviour and are CRC-N8 and CRC-B18 in
+`specs/CODE-REVIEW-CONVERGENCE-SPEC.md`. It serves Claim 7 (no person or
+agent placed it) first. It carries a due date, so Ready ranks it ahead of
+Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
 
 ### Exit conditions
 
@@ -735,3 +751,18 @@ acceptance test, so it is also the honest answer to *when is the engine done*
 - [ ] SC-2849: Setup names the fleet half of the consumer list (lanes, machines, parity, workers, Ready depth and reference checkouts) as owned by the fleet manager, prints one line saying so, and reads none of it, so that no rungate setup line claims a fleet step done or owed (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
+- [ ] SC-2850: When a live-board done item reads short in a pull request's required `test`, the run reads the same item again against the merge base's tree in the same job, and the pull request fails only when the merge base reads met; an item short at both is printed `INHERITED: short on main too` with both readings and the board-live-readings issue named, and does not fail the case; a merge-base reading that cannot be taken fails the case as today (ADR-048) (behavioral)
+      needs: test
+      placement: Phase 11
+- [ ] SC-2851: Every case in the required `test` whose verdict reads a source outside the tree (the GitHub API, the npm registry) is named in one declared list; a pull request's or push's required `test` runs a declared case only under SC-2850's merge-base rule, and otherwise it runs in `release.yml` or as a reading on main; the SC-823 registry cases are on the list; and a non-required CI job runs the suite with network access refused and goes red naming every case whose verdict changes that the list does not name (ADR-048) (behavioral)
+      needs: test
+      placement: Phase 11
+- [ ] SC-2852: An issue declares it serves no criterion when a line of its title or body opens with `serves no criterion` in any letter case followed by a colon; the words in any other position or spelling still answer nothing and are named by `nearMissDeclaration`, and the label, `criteria-named` and `closing-references` read that one decider (ADR-048; amends SC-2609's exact-literal rule) (behavioral)
+      needs: test
+      placement: Phase 11
+- [ ] SC-2853: A criterion successor whose criterion is `needs: run` is filed with the `needs-run` label, and rungate's config and scaffold's default `board.holdLabels` both name `needs-run`, so it never enters Ready as startable; a successor of any other `needs` kind carries no label (#3911, ADR-048) (behavioral)
+      needs: test
+      placement: Phase 11
+- [ ] SC-2854: Ready's depth is the larger of `readyCap`'s throughput cap and `board.readyFloor` when that key is set; with the key unset, depth is today's and board-ready prints one `UNSET board.readyFloor` line, as the other unset board keys print (#3912, ADR-048) (behavioral)
+      needs: test
+      placement: Phase 11
