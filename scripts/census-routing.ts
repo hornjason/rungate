@@ -792,7 +792,72 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     // substring row would route seven suites for it.
     fires: c => DA_OWNED_STATE.includes(c.path),
   },
+  {
+    // #3920. A suite that asserts a key of the committed config exactly is a
+    // census the table above did not name: a diff to `board.holdLabels` fired
+    // no row, and `test/board-ready-rule.test.ts` was found by the pre-PR
+    // review, not by the router (rg-w380, #3911).
+    //
+    // DERIVED, by the scan the issue allows: the keys the diff changes
+    // against the suites that read the committed config and spell the key. A
+    // declared list would be wrong the day a suite starts reading a key.
+    // `committedConfigKeyReaders` over-routes on purpose (a short key name
+    // spelled in a config-reading suite routes it); it never under-routes a
+    // suite that spells the key.
+    id: "committed-config-keys",
+    event: "changed a key of the committed .claude/rungate/config.json",
+    tests: [],
+    derivedTarget:
+      "every suite that reads the committed config and spells a key the diff " +
+      "changes — `bun scripts/census-routing.ts` names them",
+    derive: (c, exists, tree) => committedConfigKeyReaders(tree.root, c).filter(exists),
+    fires: c => c.path === COMMITTED_CONFIG,
+  },
 ];
+
+const COMMITTED_CONFIG = ".claude/rungate/config.json";
+
+/** The JSON keys a config diff names, on either side of it. */
+export function configKeysChanged(c: Change): string[] {
+  const keys = new Set<string>();
+  for (const line of [...c.added, ...c.removed]) {
+    for (const m of line.matchAll(/"([^"\\]+)"\s*:/g)) keys.add(m[1]!);
+  }
+  return [...keys].sort();
+}
+
+/** Test files under `<root>/test`, sorted, fixtures excluded. */
+function testFilesUnder(root: string, dir = "test"): string[] {
+  const out: string[] = [];
+  let entries;
+  try {
+    entries = readdirSync(join(root, dir), { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    const rel = `${dir}/${e.name}`;
+    if (e.isDirectory()) {
+      if (e.name !== "fixtures" && e.name !== "node_modules") out.push(...testFilesUnder(root, rel));
+    } else if (e.name.endsWith(".test.ts")) out.push(rel);
+  }
+  return out.sort();
+}
+
+/**
+ * The suites that read the committed config and spell a key `c` changes.
+ * "Reads the committed config" is the file name `config.json` beside
+ * `rungate` in the suite's text; "spells the key" is the key as a whole word.
+ */
+export function committedConfigKeyReaders(root: string, c: Change): string[] {
+  const keys = configKeysChanged(c);
+  if (keys.length === 0) return [];
+  const keyRes = keys.map(k => new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`));
+  return testFilesUnder(root).filter(t => {
+    const text = readFileSync(join(root, t), "utf-8");
+    return /config\.json/.test(text) && /rungate/.test(text) && keyRes.some(re => re.test(text));
+  });
+}
 
 export interface CensusRouting {
   /**

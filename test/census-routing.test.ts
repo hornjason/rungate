@@ -278,6 +278,38 @@ describe("#990: the rule file's block is the router's table", () => {
     return ["| what you did | what to run |", "|---|---|", ...rows].join("\n");
   }
 
+  // #3920. A test that asserts a committed config key exactly is a census the
+  // router did not name: a `board.holdLabels` diff reached no row, and only
+  // the pre-PR review found `test/board-ready-rule.test.ts` (rg-w380, #3911).
+  // The row is DERIVED: the keys the diff changes, against the tests that read
+  // the committed config and spell the key.
+  test("a diff to board.holdLabels in the committed config routes to the suite that asserts it", () => {
+    const { tests } = censusTestsFor([
+      change({
+        path: ".claude/rungate/config.json",
+        added: ['    "holdLabels": ["board-reading", "helm-hold", "needs-run", "x"],'],
+        removed: ['    "holdLabels": ["board-reading", "helm-hold", "needs-run"],'],
+      }),
+    ]);
+    expect(tests).toContain("test/board-ready-rule.test.ts");
+  });
+
+  test("a config key no test spells routes nothing from the config row, and another file's diff does not fire it", () => {
+    const none = censusTestsFor([
+      change({
+        path: ".claude/rungate/config.json",
+        // Built, never spelled: this file reads the committed config, so a
+        // literal key here would make it the suite that spells the key.
+        added: [`    "${["zzNo", "Test", "Spells", "ThisKey"].join("")}": 1,`],
+      }),
+    ]);
+    expect(none.fired.map(f => f.trigger.id)).not.toContain("committed-config-keys");
+    const other = censusTestsFor([
+      change({ path: "lib/thing.ts", added: ['    "holdLabels": [],'] }),
+    ]);
+    expect(other.fired.map(f => f.trigger.id)).not.toContain("committed-config-keys");
+  });
+
   test("the table in the rule file is byte-identical to the rendered one", () => {
     const doc = readFileSync(RULE, "utf-8");
     expect(

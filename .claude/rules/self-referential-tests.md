@@ -140,6 +140,7 @@ events (#990).
 | changed a generated workflow, or the scaffold source that emits one | every suite that calls a workflow emitter or reads the committed `.github/workflows` — `bun scripts/census-routing.ts` names them |
 | touched config/ | `test/check-registry.test.ts` `test/matcher-registry-parity.test.ts` |
 | wrote the DA-owned session state (project-state.json, PROJECT-STATE.md, SUCCESS.md) | `test/closing-keywords.test.ts` `test/project-state-currency.test.ts` `test/project-state-shape.test.ts` `test/update-project-state.test.ts` `test/success-doc.test.ts` `test/distribution-standing.test.ts` `test/rule-lifecycle-spec.test.ts` `test/check-state-claims.test.ts` |
+| changed a key of the committed .claude/rungate/config.json | every suite that reads the committed config and spells a key the diff changes — `bun scripts/census-routing.ts` names them |
 
 Rendered from `CENSUS_TRIGGERS` (`scripts/census-routing.ts`), whose test
 compares the two both ways. It enforces nothing (#1004; the reference file,
