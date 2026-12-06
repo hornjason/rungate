@@ -1912,6 +1912,7 @@ lib/scaffold/feature-map-step.ts
 lib/scaffold/renovate-config.ts
 lib/session-cleanup-guard.ts
 lib/text-path-scan.ts
+test/helpers/no-gh-login.ts
 [described-defect]
 [intent-gap]
 specs/CODE-REVIEW-CONVERGENCE-SPEC.md
