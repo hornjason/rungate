@@ -322,3 +322,29 @@ export function confirmOnDefaultBranch(plan: { file: Successor[]; leave: { id: s
   if (refusals.length > 0) return { why: refusals.join("; ") };
   return { file, leave };
 }
+
+/**
+ * Why a run that was asked about a criterion neither filed nor left it (#3888).
+ * A close event owes an answer for every criterion the closed issue names:
+ * `planSuccessors` only sees the owed ones, so one that is ticked, or that an
+ * open issue still names, produced no line at all and the run read as broken
+ * (rungate #3768, 2026-12-05). `ticked` holds the ids every spec states and
+ * none leaves unticked; `openNamers` maps an id to the open issues naming it.
+ * An id with none of these reasons is one no opted-in spec places in a phase.
+ */
+export function unfiledReasons(
+  names: readonly string[],
+  accountedFor: ReadonlySet<string>,
+  ticked: ReadonlySet<string>,
+  openNamers: ReadonlyMap<string, readonly number[]>,
+): { id: string; why: string }[] {
+  const out: { id: string; why: string }[] = [];
+  for (const id of new Set(names)) {
+    if (accountedFor.has(id)) continue;
+    const namers = openNamers.get(id) ?? [];
+    if (ticked.has(id)) out.push({ id, why: "ticked" });
+    else if (namers.length > 0) out.push({ id, why: `${namers.map(n => `#${n}`).join(", ")} still names it` });
+    else out.push({ id, why: "owed by no one, yet no successor was planned: no opted-in spec places it in a phase, or it is not stated in any spec" });
+  }
+  return out;
+}

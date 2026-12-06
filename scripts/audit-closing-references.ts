@@ -46,7 +46,10 @@
  *     files are all dependency manifests or files the scaffold owns (SC-2827,
  *     ADR-031 decision 3). The bot is read off GitHub's `author` node.
  *  5. **A closed issue naming a criterion this tree leaves unticked**, unless
- *     the description says `does not complete <id>` (#2005).
+ *     the description says `does not complete <id>` (#2005). A `chore(release)`
+ *     pull request closing such an issue is refused whatever its body says
+ *     (RELEASE_CLOSES_CARRIER, #3888): `does not complete` does not excuse it.
+ *     The PR title decides that, so a payload with no `title` is UNMEASURED.
  *
  * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
  * just before refusals 4 and 5 are decided: a body that does not show the
@@ -132,7 +135,7 @@ async function main(): Promise<void> {
   const raw = (await readPayload()).trim();
   if (!raw) refuse("the payload is empty, so no reading was taken. This is UNMEASURED, not a clean pull request.");
 
-  let pr: { number?: number; body?: string; files?: unknown; closingIssuesReferences?: unknown };
+  let pr: { number?: number; title?: string; body?: string; files?: unknown; closingIssuesReferences?: unknown };
   try {
     pr = JSON.parse(raw);
   } catch (e) {
@@ -518,6 +521,15 @@ async function main(): Promise<void> {
 
   const runId = process.env.GITHUB_RUN_ID;
   const rerun = `gh run rerun ${runId ? runId : "<run-id>"} --repo ${repoNameWithOwner}`;
+  // #3888. An absent title would read as "not a release" and skip
+  // RELEASE_CLOSES_CARRIER with nothing said: absent is NOT READ, and NOT READ
+  // is not a pass, as for every other field above.
+  if (typeof pr.title !== "string") {
+    refuse(
+      "the payload carries no title string, so whether this is a release pull request was never read. " +
+        "Add `title` to the query (re-scaffold the workflow). UNMEASURED, not clean.",
+    );
+  }
   const failure = closingRequirement(
     changedPaths,
     author,
@@ -527,6 +539,7 @@ async function main(): Promise<void> {
     linked.length,
     repoNameWithOwner,
     rerun,
+    pr.title as string,
   );
   if (failure !== null) {
     const message = closingRequirementMessage(failure, prNumber);

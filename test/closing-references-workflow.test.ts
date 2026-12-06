@@ -99,8 +99,8 @@ describe("SC-2743: scaffold emits closing-references.yml as an owned workflow", 
   // the step forwards it as it came.
   test("SC-2827: the query asks who opened the pull request, and the step forwards it", () => {
     const step = (doc.jobs[CLOSING_REFERENCES_JOB].steps as any[]).find(s => s.env?.QUERY);
-    expect(String(step?.env?.QUERY)).toContain("number body author { login __typename }");
-    expect(String(step?.run)).toContain("{number, body, author, files:");
+    expect(String(step?.env?.QUERY)).toContain("number title body author { login __typename }");
+    expect(String(step?.run)).toContain("{number, title, body, author, files:");
   });
 
   test("this repository's copy is the generated one, untouched", () => {

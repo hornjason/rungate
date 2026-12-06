@@ -290,3 +290,37 @@ describe("#3847: nearMissDeclaration matches the phrase, not a longer word or a 
     expect(nearMissDeclaration("Serves  No   Criterion")).toBe("Serves  No   Criterion");
   });
 });
+
+// #3888: a release's `Fixes` named #3750 and #3768, each a criterion's only open issue.
+describe("#3888: a release pull request never closes an issue that carries a criterion", () => {
+  const criteria = { ids: ["CRC-B8"], unticked: ["CRC-B8"] };
+  const carrier = { title: "CRC-B8: Every finding is answered", body: "## Criteria this serves\n\nCRC-B8" };
+  const releaseIssue = { title: "Release 0.8.58", body: "This serves no criterion: a release." };
+  const check = (title: string | null, issues: [number, { title: string; body: string }][], body = "") =>
+    closingRequirement(["package.json", ".github/workflows/closing-references.yml"], null, new Map(issues), criteria, body, issues.length, "o/r", "rerun-it", title);
+
+  test("a release PR whose Fixes is a criterion carrier is refused, naming the carrier and its criterion", () => {
+    const f = check("chore(release): 0.8.58 — x", [[3768, carrier]], "Fixes #3768. This PR does not complete CRC-B8.");
+    expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
+    const msg = closingRequirementMessage(f!, 3879);
+    expect(msg).toContain("#3768 (CRC-B8)");
+  });
+
+  test("the same body on a PR that is not a release is judged by the ordinary rule", () => {
+    expect(check("Fix a thing", [[3768, carrier]], "Fixes #3768. This PR does not complete CRC-B8.")).toBeNull();
+    expect(check(null, [[3768, carrier]], "Fixes #3768. This PR does not complete CRC-B8.")).toBeNull();
+  });
+
+  test("a release PR closing an issue that names an already-ticked criterion is not refused", () => {
+    const ticked = closingRequirement(["package.json"], null, new Map([[3768, carrier]]), { ids: ["CRC-B8"], unticked: [] }, "", 1, "o/r", "r", "chore(release): 0.8.58");
+    expect(ticked).toBeNull();
+  });
+
+  test("a release PR closing only its own release issue passes", () => {
+    expect(check("chore(release): 0.8.58 — x", [[3878, releaseIssue]])).toBeNull();
+  });
+
+  test("a carrier among the release issues refuses the whole PR", () => {
+    expect(check("chore(release): 0.8.58", [[3768, carrier], [3878, releaseIssue]])?.kind).toBe("RELEASE_CLOSES_CARRIER");
+  });
+});
