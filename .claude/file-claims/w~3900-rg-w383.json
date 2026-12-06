@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3900-rg-w383",
+      "paths": [
+        "lib/scaffold/setup-repo-settings.ts",
+        "lib/scaffold/human-steps.ts",
+        "lib/scaffold/setup-steps.ts",
+        "scripts/scaffold-project.ts",
+        "test/setup-repo-settings.test.ts",
+        "test/setup-steps.test.ts"
+      ],
+      "issue": 3900
+    }
+  ]
+}
