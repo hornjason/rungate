@@ -92,7 +92,7 @@ describe("SC-2842: the table is the one source of the steps", () => {
     expect(SETUP_STEPS.some(s => (s.n ?? 0) > 12)).toBe(false);
   });
 
-  test("the report has exactly one line per step, the fleet boundary line (SC-2849), then one closing line, and the closing line is last", () => {
+  test("the report has exactly one line per step, the fleet boundary line, then one closing line, and the closing line is last", () => {
     const lines = setupReport(evaluateSteps(ctx()));
     expect(lines.length).toBe(SETUP_STEPS.length + 2);
     expect(lines.slice(0, -1).filter(l => l.startsWith("SETUP:"))).toEqual([]);

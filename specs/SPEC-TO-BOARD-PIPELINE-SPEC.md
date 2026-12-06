@@ -734,6 +734,8 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       placement: Phase 7
       proved-by: test/setup-trust.test.ts "SC-2848: this machine's trust is read from Claude Code's record of accepted folders"
       fingerprint: a0d1ebb3
-- [ ] SC-2849: Setup names the fleet half of the consumer list (lanes, machines, parity, workers, Ready depth and reference checkouts) as owned by the fleet manager, prints one line saying so, and reads none of it, so that no rungate setup line claims a fleet step done or owed (ADR-047) (behavioral)
+- [x] SC-2849: Setup names the fleet half of the consumer list (lanes, machines, parity, workers, Ready depth and reference checkouts) as owned by the fleet manager, prints one line saying so, and reads none of it, so that no rungate setup line claims a fleet step done or owed (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
+      proved-by: test/setup-steps.test.ts "SC-2849: the fleet half is named as the fleet manager's and read by nothing here"
+      fingerprint: cd7d8555

@@ -90,7 +90,8 @@ const SPECS = join(ROOT, "specs");
 // 43: SC-2840 (#3665) is ticked by test/board-live-readings.test.ts, which runs the real script against a fake `gh` and a mutant lib whose exit constants are 0; the box waited for the workflow's first reading on main, which is issue #3668 reading MET at 2026-12-04T10:17Z (run 47314317453).
 // 44: SC-2842 (#3899) is ticked by test/setup-steps.test.ts, which runs the real `scaffold --setup` table against a stubbed runner and a mutant that counts UNMEASURED or an acknowledged step as done.
 // 45: SC-2848 (#3905) is ticked by test/setup-trust.test.ts, which reads a real Claude Code record file in a scratch home and builds the step's state from it; making any entry count as accepted, or dropping the "no other machine was read" caveat from a MET reading, turns it red (the PR's mutation check).
-const BEHAVIORAL_TICKED_RATCHET = 45;
+// 46: SC-2849 (#3906) is ticked by test/setup-steps.test.ts, which runs the real `setupReport` and counts exactly one FLEET line ahead of the closing line, with none of the fleet terms in any step's title or reading; dropping the line from `setupReport`, or letting it change the closing line, turns it red (the PR's mutation check).
+const BEHAVIORAL_TICKED_RATCHET = 46;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];
