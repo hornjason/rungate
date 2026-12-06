@@ -120,6 +120,42 @@ export function recordAcknowledgement(
   return { status: "recorded", path };
 }
 
+/**
+ * `--setup` and `--acknowledge <step>` out of argv. `acknowledge` is undefined when the flag is
+ * absent, null when it has no value; `valueAt` is the value's index, which is not the project path.
+ */
+export function parseSetupFlags(args: string[]): { setup: boolean; acknowledge: string | null | undefined; valueAt: number } {
+  const at = args.indexOf("--acknowledge");
+  const eq = args.find(a => a.startsWith("--acknowledge="));
+  const value = eq !== undefined ? eq.slice("--acknowledge=".length) : at !== -1 ? args[at + 1] : undefined;
+  const present = eq !== undefined || at !== -1;
+  return {
+    setup: args.includes("--setup"),
+    acknowledge: !present ? undefined : value === undefined || value === "" || value.startsWith("--") ? null : value,
+    valueAt: eq === undefined && at !== -1 ? at + 1 : -1,
+  };
+}
+
+/** Record one acknowledgement under the active gh login. Never throws: the message says what happened. */
+export function acknowledgeCommand(projectPath: string, step: string | null, run: Run): { ok: boolean; message: string } {
+  try {
+    if (step === null) throw new Error(`--acknowledge needs a step: ${ATTESTABLE_STEPS.join(", ")}`);
+    if (!(ATTESTABLE_STEPS as readonly string[]).includes(step)) {
+      throw new Error(`${step} is not a step a person attests to (${ATTESTABLE_STEPS.join(", ")}); every other step is read`);
+    }
+    if (!existsSync(projectPath)) throw new Error(`Path does not exist: ${projectPath}`);
+    const who = readGhLogins(run);
+    // Who attests is the active gh login: with none readable there is no one to name, and a record that names no one is not one.
+    if (who.kind === "UNMEASURED" || who.value.active === null) {
+      throw new Error(`cannot record who acknowledged ${step}: no active gh login was read${who.kind === "UNMEASURED" ? ` (${who.why})` : ""}`);
+    }
+    const r = recordAcknowledgement(projectPath, step, who.value.active, () => new Date());
+    return { ok: true, message: `${r.status === "recorded" ? "Recorded" : "Already recorded"}: ${step} acknowledged in ${r.path} (acknowledged, not read — commit it).` };
+  } catch (err) {
+    return { ok: false, message: `ERROR: ${(err as Error).message}` };
+  }
+}
+
 // ── Logins (step 12) ───────────────────────────────────────────
 
 export interface LoginReadings {

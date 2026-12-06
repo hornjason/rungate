@@ -13,7 +13,7 @@ import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
 import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/human-steps";
-import { ATTESTABLE_STEPS, evaluateSteps, LIVE_SETUP_PROBES, readGhLogins, readSetup, recordAcknowledgement, setupReport } from "../lib/scaffold/setup-steps";
+import { acknowledgeCommand, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
 import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
@@ -24,11 +24,8 @@ import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile }
 
 const args = process.argv.slice(2);
 // ADR-047, SC-2842. `--acknowledge <step>` takes a value, which is not the project path.
-const acknowledgeAt = args.indexOf('--acknowledge');
-const acknowledgeStep = args.find(arg => arg.startsWith('--acknowledge='))?.split('=')[1] ??
-                        (acknowledgeAt !== -1 ? args[acknowledgeAt + 1] : undefined);
-const setup = args.includes('--setup');
-const projectPath = args.find((arg, i) => !arg.startsWith('--') && !(acknowledgeAt !== -1 && i === acknowledgeAt + 1));
+const { setup, acknowledge, valueAt } = parseSetupFlags(args);
+const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt);
 const typeFlag = args.find(arg => arg.startsWith('--type='))?.split('=')[1] ||
                  (args.indexOf('--type') !== -1 ? args[args.indexOf('--type') + 1] : null);
 const fix = args.includes('--fix');
@@ -50,26 +47,11 @@ if (!projectPath) {
   process.exit(1);
 }
 
-if (acknowledgeStep !== undefined || acknowledgeAt !== -1) {
+if (acknowledge !== undefined) {
   // Recorded and done: an acknowledgement is its own act, not part of a scaffold run.
-  try {
-    if (acknowledgeStep === undefined || acknowledgeStep.startsWith('--')) throw new Error(`--acknowledge needs a step: ${ATTESTABLE_STEPS.join(", ")}`);
-    if (!(ATTESTABLE_STEPS as readonly string[]).includes(acknowledgeStep)) {
-      throw new Error(`${acknowledgeStep} is not a step a person attests to (${ATTESTABLE_STEPS.join(", ")}); every other step is read`);
-    }
-    if (!existsSync(projectPath)) throw new Error(`Path does not exist: ${projectPath}`);
-    const who = readGhLogins(LIVE_SETUP_PROBES.run);
-    // Who attests is the active gh login: with none readable there is no one to name, and a record that names no one is not one.
-    if (who.kind === "UNMEASURED" || who.value.active === null) {
-      throw new Error(`cannot record who acknowledged ${acknowledgeStep}: no active gh login was read${who.kind === "UNMEASURED" ? ` (${who.why})` : ""}`);
-    }
-    const r = recordAcknowledgement(projectPath, acknowledgeStep, who.value.active, () => new Date());
-    console.log(`${r.status === "recorded" ? "Recorded" : "Already recorded"}: ${acknowledgeStep} acknowledged in ${r.path} (acknowledged, not read — commit it).`);
-    process.exit(0);
-  } catch (err) {
-    console.error(`ERROR: ${(err as Error).message}`);
-    process.exit(1);
-  }
+  const r = acknowledgeCommand(projectPath, acknowledge, LIVE_SETUP_PROBES.run);
+  (r.ok ? console.log : console.error)(r.message);
+  process.exit(r.ok ? 0 : 1);
 }
 
 if (!existsSync(projectPath)) {

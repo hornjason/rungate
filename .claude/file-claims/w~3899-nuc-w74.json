@@ -3,10 +3,7 @@
     {
       "owner": "w/3899-nuc-w74",
       "paths": [
-        "lib/scaffold/setup-steps.ts",
-        "lib/scaffold/human-steps.ts",
-        "scripts/scaffold-project.ts",
-        "test/setup-steps.test.ts"
+        "CODE-MAP.md"
       ],
       "issue": 3899
     }
