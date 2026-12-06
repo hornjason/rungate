@@ -768,9 +768,9 @@ Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
 - [ ] SC-2852: An issue declares it serves no criterion when its title or body contains the words `serves no criterion`, in any letter case; the words with any other spelling still answer nothing and are named by `nearMissDeclaration`, and the label, `criteria-named` and `closing-references` read that one decider (ADR-048; amends SC-2609's exact-literal rule) (behavioral)
       needs: test
       placement: Phase 11
-- [ ] SC-2853: A criterion successor whose criterion is `needs: run` is filed with the `needs-run` label, and rungate's config and scaffold's default `board.holdLabels` both name `needs-run`, so it never enters Ready as startable; a successor of any other `needs` kind carries no label (#3911, ADR-048) (behavioral)
+- [ ] SC-2853: A criterion successor whose criterion is `needs: run` is filed with the `needs-run` label, and rungate's config and scaffold's default `board.holdLabels` both name `needs-run` (this amends SC-2845's default to `helm-hold, ready-for-human, needs-info, needs-run`), so it never enters Ready as startable; a successor of any other `needs` kind carries no label (#3911, ADR-048) (behavioral)
       needs: test
       placement: Phase 11
-- [ ] SC-2854: Ready's depth is the larger of `readyCap`'s throughput cap and `board.readyFloor` when that key is set; with the key unset, depth is today's and board-ready prints one `UNSET board.readyFloor` line, as the other unset board keys print (#3912, ADR-048) (behavioral)
+- [ ] SC-2854: Ready's depth is the larger of `readyCap`'s throughput cap and `board.readyFloor` when that key is set; with the key unset, depth is today's and board-ready prints one `UNSET: board.readyFloor` line, as the other unset board keys print (#3912, ADR-048) (behavioral)
       needs: test
       placement: Phase 11
