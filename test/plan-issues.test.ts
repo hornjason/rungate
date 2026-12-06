@@ -1327,7 +1327,7 @@ describe("#3908: plan-issues --dry-run is the explicit read-only preview", () =>
 
   test("every 'Nothing written' line and the usage text name --dry-run", () => {
     const src = readFileSync(join(import.meta.dir, "..", "scripts", "plan-issues.ts"), "utf8");
-    const lines = src.split("\n").filter(l => l.includes("Nothing written ("));
+    const lines = src.split("\n").filter(l => l.includes("Nothing written"));
     expect(lines.length, "the preview lines moved; this census read none").toBe(3);
     for (const l of lines) expect(l).toContain("--dry-run");
     expect(src.match(/const USAGE = `[\s\S]*?`;/)![0]).toContain("[--dry-run | --write]");
