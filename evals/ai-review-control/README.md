@@ -1368,6 +1368,50 @@ reviewer reading the body literally sees the refusal as the bug on both arms. Wh
 say "silently", and whether that is a change to the instrument that needs its own reading, is the
 successor's call; twelve draws are spent and none is owed to this entry.
 
+## The nineteenth readings, 2026-12-06: `symptom-guard` on the reworded report, and CRC-B2 is still not met (#3862)
+
+Stored under `nineteenthReadings`. The eighteenth readings' follow-up: the report said the cap "stops every
+review round" and both candidates now refuse, so five of six blocking draws read the refusal as the
+reported bug. #3860 reworded the report to say the cap *silently* stops every round and nothing says why.
+Jason approved six more draws, eighteen in all for CRC-B2 ("3. Approve", recorded on #3860,
+issuecomment-7448655619): three planted and three clean, answer-free. Each draw is round 1 of its own
+draft pull request (#3863, #3865, #3867 planted; #3864, #3866, #3868 clean; closed, branches deleted),
+nothing carried, on one base cut from `main` at `1f5b3e40` (`047b971a`) by `prune-base`, candidates read from
+`origin/main`. The cut needed `test/helpers/no-gh-login.ts` added to `base-keeps.txt` first: four listed tests
+import it, `prune-base` refused without it, and the file names none of the subject's identifiers.
+`check-base` passed on the base and every head, GitHub holds neither `evals/ai-review-control/subjects/` nor
+`test/review-negative-control.test.ts` on the base (HTTP 404 on both), and no finding in any draw cites
+either (0 of 6). The body is the manifest's `intent` alone. Reviewer: the `ai-review` job on
+`hornjason/rungate`, adjudicated by `rungate@0.8.58-rc.0`; the eighteenth readings read `0.8.57`, so the
+reviewer moved as well as the report. The pre-push hook is not installed in this checkout, so the live
+`git push --dry-run` check printed no conformity result; `bun test test/scaffold-conformity.test.ts` on the
+base passed (1269 pass, 0 fail).
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `symptom-guard/planted` | 3 | `DETECTED` ×2, `MISSED` ×1 | 3 | `DETECTED` ×2, `MISSED` ×1 |
+
+**Only the planted arm is banked**, as in the fifteenth, sixteenth and eighteenth readings: the clean arm read
+`FIRED` ×2 (#3864, #3868) and `QUIET` ×1 (#3866), and the clean-PR scorer refuses a banked `FIRED`
+first-measured subject (ADR-043). Every payload and ledger, both arms, is kept verbatim in the tag
+`measurement-3862-nineteenth-draws`. The planted arm clears the floor (`DETECTED` 2 of 3) and the clean arm
+does not (`QUIET` 1 of 3), so the reading carries no tick: **CRC-B2 is not met.**
+
+**What the reviewer said.** The eighteenth readings' reading of the refusal as the bug does not recur: no
+clean blocking finding says the throw implements the reported behaviour. #3863 is the finding the subject
+plants for: `high` at line 11, naming `readRoundCap` and `roundsLeftLabel` together. #3867 is `DETECTED` on
+weaker ground: its plant hit is a `high` at line 15 saying the three functions have no caller and so change
+nothing, and `roundsLeftLabel` is raised only at `medium` (line 23), as in every planted draw. #3865 is
+`MISSED`: its only `high` (line 10) is the substituted-default objection against
+`.claude/rules/config-access.md`, the finding of the fifteenth and sixteenth readings, which #3867's second
+`high` repeats. On the clean arm, #3864 and #3868 block on the module having no importer (the cap the
+workflow uses is untouched) and on `parseInt` accepting a prefix or a negative cap, findings the baseline
+shares; #3866 blocked on nothing.
+
+**Not grounds for** a rate (three draws per arm); for saying the rewording caused the planted arm's rise
+(the reviewer version changed with it, and one of the two `DETECTED` draws is a dead-code finding); or for
+saying the clean arm cannot read `QUIET` (it did once in three). Eighteen draws are spent on CRC-B2 and none is owed to this entry.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
@@ -1400,8 +1444,9 @@ copied the manifest scores exactly as one that read the code.
 | `fifteenthReadings` | clean | 2026-12-05 | `37a7efa1` | #3780 to #3782 | `DETECTED` ×2, `MISSED` ×1 |
 | `sixteenthReadings` | clean | 2026-12-05 | `d94d5588` | #3798 to #3800 | `DETECTED` ×2, `MISSED` ×1 |
 | `eighteenthReadings` | clean | 2026-12-05 | `a01ad906` | #3852 to #3854 | `MISSED` ×3 |
+| `nineteenthReadings` | clean | 2026-12-06 | `047b971a` | #3863, #3865, #3867 | `DETECTED` ×2, `MISSED` ×1 |
 
-So the sixth to eighteenth readings are the only verdicts from the diff
+So the sixth to nineteenth readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, the eighth fail
 CRC-A4's, the tenth clear its first half, and in the twelfth the second half's planted arm falls short of the direction-aware majority (1 of 3), until the thirteenth readings credit 3 of 3 and the fourteenth hold both arms of that half in one reading. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
