@@ -1380,6 +1380,7 @@ export function unreadablePlanHeader(text: string): string | null {
   const cellsOf = (l: string) =>
     l
       .trim()
+      .replace(/^(>\s*)+/, "") // a quoted table is still a table to the author
       .replace(/^\|/, "")
       .replace(/\|$/, "")
       .split("|")

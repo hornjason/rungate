@@ -396,6 +396,12 @@ async function main(): Promise<void> {
   // superseded, deprecated or rejected plan is never placed, so neither is
   // read. Refused whatever the switch says, like the refusal above: merged,
   // the plan places rows its own text contradicts.
+  //
+  // An ADR the cut list only MIGHT be hiding is read but not refused over (#3827): 22 of this
+  // repository's accepted ADRs disagree with their specs today, so refusing on one the pull
+  // request may not touch refuses every cut pull request that ends before docs/adr/. It is
+  // a warning naming the file. The gap that leaves, a changed ADR hidden past the cut whose
+  // plan disagrees, is closed by fetching the whole list (a Follow-up), not by this reader.
   const accepted = adrSetRead
     .filter(a => hasPlanTable(a.text) && matchAdrStatus(a.text, { status: s => s === "accepted", unmeasured: () => false }));
   if (accepted.length > 0) {
@@ -408,9 +414,18 @@ async function main(): Promise<void> {
       );
     }
     const specs = listed.paths.map(p => ({ path: p, text: readFileSync(join(process.cwd(), p), "utf-8") }));
-    const disagree = accepted
+    const disagreeAll = accepted
       .map(a => ({ path: a.path, violations: adrPlanAgreementViolations(a.text, specs) }))
       .filter(a => a.violations.length > 0);
+    const disagree = disagreeAll.filter(a => changedAdrs.has(a.path));
+    const maybeHidden = disagreeAll.filter(a => !changedAdrs.has(a.path));
+    if (maybeHidden.length > 0 && disagree.length === 0) {
+      const message =
+        `PR #${prNumber}: ${adrSetWhy}${maybeHidden.map(a => `\`${a.path}\``).join(", ")}, an accepted ADR whose plan does not agree ` +
+        `with itself or the specs (#3149), may be changed by a file the list did not return. UNMEASURED for this pull request, not refused: ` +
+        `it is read from the checkout, whether or not this pull request touches it.`;
+      console.log(`::warning title=ADR plan agreement (hidden past the cut)::${message.replace(/\n/g, "%0A")}`);
+    }
     if (disagree.length > 0) {
       refuse(
         `PR #${prNumber}: ${adrSetWhy}an accepted ADR whose plan does not agree with itself or with the specs. ` +

@@ -1189,7 +1189,12 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
   });
 
   test("#3827: a cut list reads the ADRs sorting after its last path, and the mutant does not refuse", () => {
-    for (const [name, text, says] of [["disagrees", DRIFT, "does not agree"], ["unreadable", UNREAD_ADR, "does not read"]] as const) {
+    // A hidden-possible ADR that disagrees is a warning, not a refusal (22 accepted ADRs disagree today).
+    const warned = run(SCRIPT, cutOf(AT_DOCS, { filesTotal: 101 }), THIS_REPO, ON, checkout({ "ADR-902-accepted.md": DRIFT }));
+    expect(warned.code, warned.err).toBe(0);
+    expect(warned.out).toContain("::warning title=ADR plan agreement (hidden past the cut)::");
+    expect(warned.out).toContain("docs/adr/ADR-902-accepted.md");
+    for (const [name, text, says] of [["unreadable", UNREAD_ADR, "does not read"]] as const) {
       const root = checkout({ "ADR-902-accepted.md": text });
       const r = run(SCRIPT, cutOf(AT_DOCS, { filesTotal: 101 }), THIS_REPO, ON, root);
       expect(r.code, `${name}: ${r.err}`).toBe(REFUSE_EXIT);
@@ -1205,7 +1210,7 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
   });
 
   test("#3827: no total, or a list that is not in path order, reads every ADR, whatever its last path", () => {
-    const root = checkout({ "ADR-902-accepted.md": DRIFT });
+    const root = checkout({ "ADR-902-accepted.md": UNREAD_ADR });
     const unsorted = [{ path: "lib/x.ts", changeType: "MODIFIED" }, { path: "docs/a.md", changeType: "MODIFIED" }];
     for (const [what, payload] of [["no total", cutOf(AT_LIB, {})], ["unsorted", cutOf(unsorted, { filesTotal: 101 })]] as const) {
       const r = run(SCRIPT, payload, THIS_REPO, ON, root);
