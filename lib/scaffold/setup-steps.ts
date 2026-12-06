@@ -519,7 +519,7 @@ export function missingBoardKeys(board: Record<string, unknown> | undefined): st
   const b = board ?? {};
   const set = (v: unknown) => typeof v === "string" && v.trim() !== "";
   const out: string[] = [];
-  if (!Array.isArray(b.holdLabels) || b.holdLabels.length === 0) out.push("holdLabels");
+  if (!Array.isArray(b.holdLabels) || b.holdLabels.length === 0 || !b.holdLabels.every(set)) out.push("holdLabels");
   for (const k of ["engineSpec", "milestonePrefix", "expediteLabel", "queueLabel"]) if (!set(b[k])) out.push(k);
   return out;
 }

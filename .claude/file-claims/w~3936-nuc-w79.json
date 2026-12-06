@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/3936-nuc-w79",
+      "paths": [
+        "lib/scaffold/human-steps.ts",
+        "lib/scaffold/setup-repo-settings.ts",
+        "lib/scaffold/setup-steps.ts",
+        "scripts/scaffold-project.ts",
+        "test/human-steps.test.ts",
+        "test/setup-repo-settings.test.ts",
+        "test/setup-steps.test.ts"
+      ],
+      "issue": 3936
+    }
+  ]
+}

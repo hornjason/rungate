@@ -476,7 +476,8 @@ export function boardSetupKeys(
   const out: Record<string, unknown> = {};
   if (ask.holdLabels !== null) {
     if (JSON.stringify(board.holdLabels) !== JSON.stringify(ask.holdLabels)) out.holdLabels = [...ask.holdLabels];
-  } else if (board.holdLabels === undefined || board.holdLabels === null || (Array.isArray(board.holdLabels) && board.holdLabels.length === 0)) {
+  } else if (!Array.isArray(board.holdLabels) || board.holdLabels.length === 0 || !board.holdLabels.every(l => typeof l === "string" && l.trim() !== "")) {
+    // Anything but a list of names reads as unset, the same reading step 5 takes (missingBoardKeys).
     out.holdLabels = [...DEFAULT_HOLD_LABELS];
   }
   const fill = (key: string, value: string | null) => {

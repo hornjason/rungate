@@ -31,9 +31,9 @@ import { resolve } from "path";
 
 import {
   boardInit, boardSetupKeys, describeLeftOff, ensureLabels, parseBoardFlags, setupLabelsFor,
-  type BoardApi, type BoardFlags, type LabelApi, type ProjectReading,
+  type BoardApi, type LabelApi, type ProjectReading,
 } from "../lib/board-init";
-import { readBoardProjectId } from "../lib/config-readers";
+import { readBoardIdReading } from "../lib/config-readers";
 import { resolveConfig, writeBoardConfig } from "../lib/config-loader";
 import { createGitHubClient, createLabel, hasLabel, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
 import { expectedBoardKeys } from "../lib/scaffold/board-keys";
@@ -247,7 +247,10 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
   const asked = parseBoardFlags(argv, { audit: false });
   if (asked.kind === "refused") return refuse(asked.why);
   const holdLabels = asked.kind === "on" ? asked.holdLabels : null;
-  const configured = readBoardProjectId(projectRoot);
+  const idReading = readBoardIdReading(projectRoot);
+  // A bad `board.id` (blank, non-string) is refused here; a `board` that is no block keeps the refusal below.
+  if (idReading.status === "unreadable" && idReading.why.startsWith("board.id")) return refuse(`board.id cannot be read (${idReading.why}); board-init will not make a second board over it`);
+  const configured = idReading.status === "present" ? idReading.id : null;
   let boardId = configured;
   if (asked.kind === "on" && asked.board !== "new") {
     if (configured !== null && configured !== asked.board) return refuse(`board.id is ${configured} and --board names ${asked.board}; board-init will not replace a board that is set`);
@@ -319,20 +322,6 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
     return REFUSAL_EXIT;
   }
   return 0;
-}
-
-/**
- * What `rungate scaffold --board new|<id> [--hold-labels a,b]` runs (ADR-047, SC-2845): the board,
- * its config keys and the labels, through this command, the one writer of board.id. Prints under a
- * "Board:" heading; the exit code is board-init's, so a refusal fails the scaffold run.
- */
-export async function scaffoldBoardStep(projectPath: string, flags: Extract<BoardFlags, { kind: "on" }>): Promise<number> {
-  console.log("\nBoard:");
-  return main([
-    "--project-root", projectPath, "--write", "--keys-and-labels",
-    ...(flags.board !== "new" ? ["--board", flags.board] : []),
-    ...(flags.holdLabels ? [`--hold-labels=${flags.holdLabels.join(",")}`] : []),
-  ]);
 }
 
 if (import.meta.main) process.exit(await main(process.argv.slice(2)));

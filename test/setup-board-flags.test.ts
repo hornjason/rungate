@@ -12,6 +12,7 @@ import { join } from "path";
 
 import { missingBoardKeys, readBoardBlock, readLabelNames, SETUP_STEPS, type SetupContext } from "../lib/scaffold/setup-steps";
 import { boardSetupKeys, DEFAULT_HOLD_LABELS } from "../lib/board-init";
+import { boardInitArgs } from "../lib/scaffold/board-step";
 import type { Reading } from "../lib/scaffold/human-steps";
 
 const read = <T>(value: T): Reading<T> => ({ kind: "READ", value });
@@ -44,6 +45,12 @@ describe("SC-2845: the board row reads the keys --board writes", () => {
     expect(missingBoardKeys(stuck)).toEqual(["holdLabels", "engineSpec"]);
     expect(boardSetupKeys(stuck, ask)).toEqual({ holdLabels: [...DEFAULT_HOLD_LABELS], engineSpec: "specs/P.md" });
     expect(boardSetupKeys(FULL, ask)).toEqual({});
+    // A holdLabels that is no list of names (a string, a blank entry) reads missing and is replaced, so step 5 cannot stay OWED under a writer that writes nothing.
+    for (const bad of ["helm-hold", ["  "], ["ok", 3]]) {
+      const b = { ...FULL, holdLabels: bad };
+      expect(missingBoardKeys(b)).toEqual(["holdLabels"]);
+      expect(boardSetupKeys(b, ask)).toEqual({ holdLabels: [...DEFAULT_HOLD_LABELS] });
+    }
   });
 
   test("SC-2845: a board block that could not be read is UNMEASURED, never MET", () => {
@@ -88,7 +95,7 @@ describe("SC-2845: the labels row reads the repository's labels", () => {
 
 describe("SC-2845: scaffold-project hands --board and --hold-labels to board-init", () => {
   const source = readFileSync(join(import.meta.dir, "..", "scripts", "scaffold-project.ts"), "utf8");
-  const boardScript = readFileSync(join(import.meta.dir, "..", "scripts", "board-init.ts"), "utf8");
+  const boardStepSource = readFileSync(join(import.meta.dir, "..", "lib", "scaffold", "board-step.ts"), "utf8");
 
   test("SC-2845: --board with no value is refused before anything is written", () => {
     const d = mkdtempSync(join(tmpdir(), "setup-board-flags-"));
@@ -102,8 +109,11 @@ describe("SC-2845: scaffold-project hands --board and --hold-labels to board-ini
   });
 
   test("SC-2845: the script runs board-init with --write and --keys-and-labels, and its exit code fails the run", () => {
-    expect(source).toContain("await scaffoldBoardStep(projectPath, boardFlags)");
-    expect(boardScript).toContain('"--project-root", projectPath, "--write", "--keys-and-labels"');
+    expect(source).toContain("await scaffoldBoardStep(projectPath, boardFlags, !fix)");
+    expect(source).not.toContain('from "./board-init"'); // SC-2837: core runs it in its own process
+    expect(boardStepSource).toContain('"--project-root", projectPath, "--write", "--keys-and-labels"');
+    expect(boardInitArgs("/p", { kind: "on", board: "new", holdLabels: null } as never)).toEqual(["--project-root", "/p", "--write", "--keys-and-labels"]);
+    expect(boardInitArgs("/p", { kind: "on", board: "PVT_1", holdLabels: ["a", "b"] } as never)).toEqual(["--project-root", "/p", "--write", "--keys-and-labels", "--board", "PVT_1", "--hold-labels=a,b"]);
     expect(source).toContain("boardExit !== 0");
     expect(source).toContain("[--board new|<project-id>] [--hold-labels[=a,b]]");
     // The flags' values are not the project path.

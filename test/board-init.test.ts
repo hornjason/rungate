@@ -845,6 +845,25 @@ describe("SC-2789: board.id and board.fields are written into the config, and no
     expect(read(d)).toEqual({ project: "w", board: "hand-edited" });
   });
 
+  test("SC-2845: a board.id that is not a string is refused, never overwritten by a second board", async () => {
+    const d = project({ project: "w", board: { id: 42 } });
+    const { api } = memoryBoard();
+    const errs: string[] = [];
+    const real = { log: console.log, error: console.error };
+    console.log = () => {};
+    console.error = (...a: unknown[]) => void errs.push(a.join(" "));
+    let code: number | undefined;
+    try {
+      code = await boardInitMain(["--repo", REPO, "--project-root", d, "--write"], d, api);
+    } finally {
+      console.log = real.log;
+      console.error = real.error;
+    }
+    expect(code).toBe(REFUSAL_EXIT);
+    expect(errs.join("\n")).toContain("board.id cannot be read");
+    expect(read(d)).toEqual({ project: "w", board: { id: 42 } });
+  });
+
   test("SC-2789: it is a rungate command, and the script it runs ships", () => {
     expect(CLI_COMMANDS["board-init"]?.script).toBe("scripts/board-init.ts");
     const files = (JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { files: string[] }).files;

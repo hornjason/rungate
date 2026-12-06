@@ -16,7 +16,7 @@ import { acknowledgeCommand, applyRepoSettingFlags, LIVE_SETUP_PROBES, parseSetu
 import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { parseBoardFlags } from "../lib/board-init";
-import { scaffoldBoardStep } from "./board-init";
+import { scaffoldBoardStep } from "../lib/scaffold/board-step";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
 import type { ProjectType } from "../lib/generators/types";
 import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile } from "../lib/scaffold/profiles";
@@ -187,7 +187,7 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 const repoSettingFlags = await applyRepoSettingFlags(projectPath, args, undefined, !fix);
 for (const line of repoSettingFlags.lines) console.log(line);
 // ADR-047, SC-2845: the board, its config keys and the labels, through board-init (the one writer of board.id).
-const boardExit = boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags) : 0;
+const boardExit = boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags, !fix) : 0;
 // #2051, SC-2749: what the scaffold cannot do, printed last. `minimal` skips createCiWorkflows, which writes the config the Renovate step reads.
 await printOwedSteps(projectPath, setup, isStepIncluded("createCiWorkflows", profile));
 
