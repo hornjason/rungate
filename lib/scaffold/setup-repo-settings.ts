@@ -56,7 +56,10 @@ export interface RepoSettings {
 export function readRepoSettings(slug: string, run: Run): Reading<RepoSettings> {
   const r = run("gh", ["api", `repos/${slug}`]);
   if (r.error) return { kind: "UNMEASURED", why: `gh could not run (${r.error.message})` };
-  if (r.status !== 0) return { kind: "UNMEASURED", why: `gh api repos/${slug} ${r.status === null ? "was stopped" : `exited ${r.status}`}` };
+  if (r.status !== 0) {
+    const said = (r.stderr ?? "").trim().split("\n")[0] ?? "";
+    return { kind: "UNMEASURED", why: `gh api repos/${slug} ${r.status === null ? "was stopped" : `exited ${r.status}`}${said ? ` — ${said}` : ""}` };
+  }
   try {
     const d = JSON.parse(r.stdout) as Record<string, unknown>;
     const a = d.allow_auto_merge, b = d.delete_branch_on_merge, c = d.allow_update_branch;
@@ -137,6 +140,61 @@ function outcome(key: SettingKey, done: string[], problems: string[], alreadyMet
   return done.length > 0 ? { key, status: "changed", detail: did } : { key, status: "unchanged", detail: alreadyMet };
 }
 
+/** `{ enabled: bool }` objects GET returns, as the plain booleans PUT takes. */
+const TOGGLES = ["required_linear_history", "allow_force_pushes", "allow_deletions", "block_creations", "lock_branch", "allow_fork_syncing"] as const;
+
+interface ProtectionGet {
+  required_status_checks?: { strict?: boolean; contexts?: string[]; checks?: { context: string; app_id?: number | null }[] } | null;
+  enforce_admins?: { enabled?: boolean } | null;
+  required_pull_request_reviews?: unknown;
+  restrictions?: unknown;
+  [toggle: string]: unknown;
+}
+
+/**
+ * Read the rule on `branch` and build the PUT that keeps it and adds `toAdd` and
+ * conversation resolution. A rule with required reviews or push restrictions is
+ * not rewritten: their GET and PUT shapes differ, and a lossy copy would
+ * loosen a rule instead of tightening it.
+ */
+function rewriteProtection(base: string, branch: string, toAdd: string[], write: GhWrite): { action: Action } | { problem: string } {
+  const got = write(["api", base]);
+  if (got.error || got.status !== 0) {
+    const said = (got.error?.message ?? got.stderr ?? "").trim().split("\n")[0] ?? "";
+    return { problem: `the rule on ${branch} could not be read to rewrite it (gh exited ${got.status === null ? "without a status" : got.status}${said ? ` — ${said}` : ""})` };
+  }
+  let rule: ProtectionGet;
+  try {
+    rule = JSON.parse(got.stdout) as ProtectionGet;
+  } catch {
+    return { problem: `the rule on ${branch} was read but is not JSON, so it was not rewritten` };
+  }
+  if (rule.required_pull_request_reviews || rule.restrictions) {
+    return { problem: `${branch} has required reviews or push restrictions: conversation resolution and the missing checks are a whole-rule PUT that would have to copy them, so it was not written` };
+  }
+  const had = rule.required_status_checks;
+  const kept = had ? (had.checks ?? (had.contexts ?? []).map(context => ({ context, app_id: null }))) : [];
+  const checks = [...kept.map(c => ({ context: c.context, app_id: c.app_id ?? -1 })), ...toAdd.map(context => ({ context }))];
+  const body: Record<string, unknown> = {
+    required_status_checks: checks.length > 0 || had ? { strict: had?.strict ?? false, checks } : null,
+    enforce_admins: rule.enforce_admins?.enabled === true,
+    required_pull_request_reviews: null,
+    restrictions: null,
+    required_conversation_resolution: true,
+  };
+  for (const t of TOGGLES) {
+    const v = rule[t] as { enabled?: boolean } | undefined;
+    if (v && typeof v.enabled === "boolean") body[t] = v.enabled;
+  }
+  return {
+    action: {
+      what: `rewrote the rule on ${branch} with conversation resolution${toAdd.length > 0 ? ` and ${toAdd.join(", ")} required` : ""}`,
+      args: ["api", "-X", "PUT", base, "--input", "-"],
+      input: JSON.stringify(body),
+    },
+  };
+}
+
 function protectOutcome(h: HumanStepReadings, slug: string, write: GhWrite): SettingOutcome {
   if (h.protection.kind === "UNMEASURED") return { key: "protect", status: "UNMEASURED", detail: h.protection.why };
   const { branch, contexts, statusChecks, conversationResolution } = h.protection.value;
@@ -144,15 +202,21 @@ function protectOutcome(h: HumanStepReadings, slug: string, write: GhWrite): Set
   const base = `repos/${slug}/branches/${branch}/protection`;
   const problems: string[] = [];
   const actions: Action[] = [];
-  if (h.unreadableWorkflows.length > 0) problems.push(`process workflows could not be read (${h.unreadableWorkflows.join(", ")}), so the checks to require are unknown`);
+  // With a workflow unreadable the checks to require are unknown: add none, and say so.
+  let toAdd = missing;
+  if (h.unreadableWorkflows.length > 0) {
+    problems.push(`process workflows could not be read (${h.unreadableWorkflows.join(", ")}), so the checks to require are unknown`);
+    toAdd = [];
+    if (statusChecks === "unprotected") return outcome("protect", [], problems, "");
+  }
 
   if (statusChecks === "unprotected") {
     // PUT replaces the whole rule, which is safe only because there is no rule yet.
     actions.push({
-      what: `protected ${branch}: required ${missing.length > 0 ? missing.join(", ") : "no check"} and conversation resolution`,
+      what: `protected ${branch}: required ${toAdd.length > 0 ? toAdd.join(", ") : "no check"} and conversation resolution`,
       args: ["api", "-X", "PUT", base, "--input", "-"],
       input: JSON.stringify({
-        required_status_checks: { strict: false, contexts: missing },
+        required_status_checks: { strict: false, contexts: toAdd },
         enforce_admins: null,
         required_pull_request_reviews: null,
         restrictions: null,
@@ -160,22 +224,20 @@ function protectOutcome(h: HumanStepReadings, slug: string, write: GhWrite): Set
       }),
     });
   } else {
-    if (missing.length > 0 && statusChecks === "required-checks") {
+    const resolutionUnread = conversationResolution === null || conversationResolution === undefined;
+    if (resolutionUnread) problems.push(`whether ${branch} requires conversation resolution could not be read`);
+    // GitHub has no endpoint for conversation resolution alone, nor one that adds a check to a rule with none: both
+    // are fields of the whole-rule PUT, so the rule is read and written back with the additions.
+    const needsPut = conversationResolution === false || (toAdd.length > 0 && statusChecks === "no-required-checks");
+    if (needsPut) {
+      const put = rewriteProtection(base, branch, toAdd, write);
+      if ("problem" in put) problems.push(put.problem);
+      else actions.push(put.action);
+    } else if (toAdd.length > 0) {
       actions.push({
-        what: `required ${missing.join(", ")} on ${branch}`,
+        what: `required ${toAdd.join(", ")} on ${branch}`,
         args: ["api", "-X", "POST", `${base}/required_status_checks/contexts`, "--input", "-"],
-        input: JSON.stringify({ contexts: missing }),
-      });
-    } else if (missing.length > 0) {
-      // Protected with no required checks: the POST 404s and a PUT would replace the rule's other settings.
-      problems.push(`${missing.join(", ")} not required on ${branch}: no single API call adds a check there without replacing the rest of the rule`);
-    }
-    if (conversationResolution === null || conversationResolution === undefined) {
-      problems.push(`whether ${branch} requires conversation resolution could not be read`);
-    } else if (!conversationResolution) {
-      actions.push({
-        what: `required conversation resolution on ${branch}`,
-        args: ["api", "-X", "POST", `${base}/required_conversation_resolution`],
+        input: JSON.stringify({ contexts: toAdd }),
       });
     }
   }

@@ -44,10 +44,27 @@ const human = (over: Partial<HumanStepReadings> = {}): HumanStepReadings => ({
 });
 
 /** A fake gh that records every write and answers with `status`. */
-function recorder(status = 0, stderr = ""): { write: GhWrite; calls: { args: string[]; input?: string }[] } {
+function recorder(status = 0, stderr = "", ruleJson = "{}"): { write: GhWrite; calls: { args: string[]; input?: string }[]; writes: () => { args: string[]; input?: string }[] } {
   const calls: { args: string[]; input?: string }[] = [];
-  return { calls, write: (args, input) => (calls.push({ args, input }), { status, stdout: "", stderr }) };
+  return {
+    calls,
+    // A call with no `-X` is the read of the rule; every other call is a write.
+    writes: () => calls.filter(c => c.args.includes("-X")),
+    write: (args, input) => (calls.push({ args, input }), { status, stdout: args.includes("-X") ? "" : ruleJson, stderr }),
+  };
 }
+
+/** What GET .../protection answers for a rule rungate's own repository has: no required reviews, no restrictions. */
+const RULE = JSON.stringify({
+  required_status_checks: { strict: true, contexts: ["test"], checks: [{ context: "test", app_id: 15368 }] },
+  enforce_admins: { enabled: true },
+  required_pull_request_reviews: undefined,
+  restrictions: undefined,
+  required_linear_history: { enabled: false },
+  allow_force_pushes: { enabled: false },
+  allow_deletions: { enabled: false },
+  required_conversation_resolution: { enabled: false },
+});
 const settled = (over: { human?: HumanStepReadings; repoSettings?: ReturnType<typeof read<RepoSettings>> | ReturnType<typeof unmeasured> } = {}) => ({
   human: over.human ?? human(),
   repoSettings: over.repoSettings ?? read(ON),
@@ -98,20 +115,72 @@ describe("SC-2844: --protect", () => {
     expect(out).toEqual([expect.objectContaining({ key: "protect", status: "changed" })]);
   });
 
-  test("a protected branch missing a check and conversation resolution gets exactly those two additions", () => {
-    const { write, calls } = recorder();
+  test("a protected branch missing a check and conversation resolution is rewritten once, keeping what the rule already had", () => {
+    // GitHub has no endpoint for conversation resolution alone: it is a field of the whole-rule PUT.
+    const { write, calls, writes } = recorder(0, "", RULE);
     const out = applyRepoSettings(
       settled({ human: human({ protection: protection({ contexts: ["test"], conversationResolution: false }) }) }),
       { ...NONE, protect: true },
       write,
     );
-    const urls = calls.map(c => c.args.find(a => a.startsWith("repos/")));
-    expect(urls).toEqual([
-      "repos/o/n/branches/main/protection/required_status_checks/contexts",
-      "repos/o/n/branches/main/protection/required_conversation_resolution",
-    ]);
-    expect(JSON.parse(calls[0]!.input!)).toEqual({ contexts: ["closing-references"] });
+    expect(calls[0]!.args).toEqual(["api", "repos/o/n/branches/main/protection"]); // the read comes first
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]!.args).toEqual(["api", "-X", "PUT", "repos/o/n/branches/main/protection", "--input", "-"]);
+    expect(JSON.parse(writes()[0]!.input!)).toEqual({
+      required_status_checks: { strict: true, checks: [{ context: "test", app_id: 15368 }, { context: "closing-references" }] },
+      enforce_admins: true,
+      required_pull_request_reviews: null,
+      restrictions: null,
+      required_conversation_resolution: true,
+      required_linear_history: false,
+      allow_force_pushes: false,
+      allow_deletions: false,
+    });
     expect(out[0]).toMatchObject({ key: "protect", status: "changed" });
+  });
+
+  test("a rule that only lacks a check, with conversation resolution already on, is POSTed the check and nothing is rewritten", () => {
+    const { write, writes } = recorder();
+    applyRepoSettings(settled({ human: human({ protection: protection({ contexts: ["test"], conversationResolution: true }) }) }), { ...NONE, protect: true }, write);
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]!.args).toEqual(["api", "-X", "POST", "repos/o/n/branches/main/protection/required_status_checks/contexts", "--input", "-"]);
+    expect(JSON.parse(writes()[0]!.input!)).toEqual({ contexts: ["closing-references"] });
+  });
+
+  test("no single-setting conversation-resolution endpoint is ever called: GitHub has none", () => {
+    const { write, calls } = recorder(0, "", RULE);
+    applyRepoSettings(settled({ human: human({ protection: protection({ conversationResolution: false }) }) }), { ...NONE, protect: true }, write);
+    expect(calls.some(c => c.args.some(a => a.endsWith("/required_conversation_resolution")))).toBe(false);
+  });
+
+  test("a rule with required reviews or push restrictions is not rewritten, and the part not written is UNMEASURED with why", () => {
+    for (const extra of [{ required_pull_request_reviews: { required_approving_review_count: 1 } }, { restrictions: { users: [], teams: [], apps: [] } }]) {
+      const { write, writes } = recorder(0, "", JSON.stringify({ ...JSON.parse(RULE), ...extra }));
+      const out = applyRepoSettings(settled({ human: human({ protection: protection({ conversationResolution: false }) }) }), { ...NONE, protect: true }, write);
+      expect(writes()).toEqual([]);
+      expect(out[0]).toMatchObject({ key: "protect", status: "UNMEASURED" });
+      expect(out[0]!.detail).toContain("required reviews or push restrictions");
+    }
+  });
+
+  test("a rule that cannot be read is not rewritten, and the reason carries gh's stderr", () => {
+    const { write, writes } = recorder(1, "HTTP 403: Must have admin rights");
+    const out = applyRepoSettings(settled({ human: human({ protection: protection({ conversationResolution: false }) }) }), { ...NONE, protect: true }, write);
+    expect(writes()).toEqual([]);
+    expect(out[0]).toMatchObject({ key: "protect", status: "UNMEASURED" });
+    expect(out[0]!.detail).toContain("HTTP 403: Must have admin rights");
+  });
+
+  test("a workflow that could not be read means no check is guessed: an unprotected branch is not protected at all", () => {
+    const { write, writes } = recorder();
+    const out = applyRepoSettings(
+      settled({ human: human({ unreadableWorkflows: ["ci.yml"], protection: protection({ statusChecks: "unprotected", contexts: [], conversationResolution: false }) }) }),
+      { ...NONE, protect: true },
+      write,
+    );
+    expect(writes()).toEqual([]);
+    expect(out[0]).toMatchObject({ key: "protect", status: "UNMEASURED" });
+    expect(out[0]!.detail).toContain("ci.yml");
   });
 
   test("a second run changes nothing: the branch already requires every check and conversation resolution", () => {
@@ -121,17 +190,17 @@ describe("SC-2844: --protect", () => {
     expect(out).toEqual([expect.objectContaining({ key: "protect", status: "unchanged" })]);
   });
 
-  test("a protected branch with no required checks is not rewritten: the check is UNMEASURED with why, conversation resolution is still set", () => {
-    const { write, calls } = recorder();
+  test("a protected branch with no required checks takes them in the same rewrite, as a rule that had none", () => {
+    const rule = JSON.stringify({ ...JSON.parse(RULE), required_status_checks: null });
+    const { write, writes } = recorder(0, "", rule);
     const out = applyRepoSettings(
       settled({ human: human({ protection: protection({ statusChecks: "no-required-checks", contexts: [], conversationResolution: false }) }) }),
       { ...NONE, protect: true },
       write,
     );
-    expect(calls.map(c => c.args.find(a => a.startsWith("repos/")))).toEqual(["repos/o/n/branches/main/protection/required_conversation_resolution"]);
-    expect(out[0]).toMatchObject({ key: "protect", status: "UNMEASURED" });
-    expect(out[0]!.detail).toContain("closing-references");
-    expect(out[0]!.detail).toContain("replacing");
+    expect(writes()).toHaveLength(1);
+    expect(JSON.parse(writes()[0]!.input!).required_status_checks).toEqual({ strict: false, checks: [{ context: "closing-references" }] });
+    expect(out[0]).toMatchObject({ key: "protect", status: "changed" });
   });
 
   test("a protection that could not be read is UNMEASURED with its reason and nothing is written", () => {

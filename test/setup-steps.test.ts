@@ -166,7 +166,8 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
     expect(stateOf("protect", ctx({ human: prot({ contexts: [] }) })).kind).toBe("OWED");
     const off = stateOf("protect", ctx({ human: prot({ conversationResolution: false }) }));
     expect(off).toMatchObject({ kind: "OWED" });
-    expect((off as { command: string }).command).toContain("required_conversation_resolution");
+    expect((off as { command: string }).command).toContain("scaffold . --protect");
+    expect((off as { command: string }).command).not.toContain("/protection/required_conversation_resolution");
     expect(stateOf("protect", ctx({ human: prot({ conversationResolution: null }) })).kind).toBe("UNMEASURED");
     expect(stateOf("protect", ctx()).kind).toBe("MET");
   });

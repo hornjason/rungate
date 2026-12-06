@@ -346,7 +346,8 @@ function conversationResolutionState(h: HumanStepReadings, slug: string): StepSt
   const { branch, conversationResolution } = h.protection.value;
   if (conversationResolution === null || conversationResolution === undefined) return { kind: "UNMEASURED", why: `whether ${branch} requires conversation resolution could not be read` };
   if (!conversationResolution) {
-    return { kind: "OWED", command: `gh api -X POST repos/${slug}/branches/${branch}/protection/required_conversation_resolution` };
+    // GitHub has no endpoint for this one setting: it is a field of the whole-rule PUT, so `--protect` carries the rest of the rule across.
+    return { kind: "OWED", command: `bunx rungate scaffold . --protect   # sets conversation resolution on ${branch} of ${slug}` };
   }
   return { kind: "MET", detail: `${branch} requires the process checks and conversation resolution` };
 }
