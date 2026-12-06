@@ -1004,12 +1004,29 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     ({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0, author: HUMAN });
   const CODE_ONLY = [{ path: "lib/x.ts", changeType: "MODIFIED" }];
 
-  test("a list cut short, or with no total, is not refused when no ADR in the checkout is proposed with a plan", () => {
-    const root = checkout({ "ADR-902-accepted.md": adr("accepted") });
+  test("a list cut short, or with no total, is not refused when no ADR in the checkout is proposed or accepted with a plan", () => {
+    const root = checkout({ "ADR-902-superseded.md": adr("superseded") });
     for (const extra of [{}, { filesTotal: 101 }]) {
       const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
       expect(r.code, `${JSON.stringify(extra)}: ${r.err}`).toBe(0);
     }
+  });
+
+  // #3813 round 11: the #3149 agreement reader walks the cut list, so an accepted
+  // ADR with a plan outside a cut list was never agreement-checked.
+  test("#3813 round 11: a cut list is UNMEASURED when an accepted ADR with a plan is outside it, and the mutant does not refuse", () => {
+    const root = checkout({ "ADR-902-accepted.md": adr("accepted") });
+    for (const extra of [{}, { filesTotal: 101 }]) {
+      const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
+      expect(r.code, `${JSON.stringify(extra)}: ${r.err}`).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("docs/adr/ADR-902-accepted.md");
+      expect(r.err).toContain("agreement");
+      const mutant = run(buildMutant(), { [RAW]: JSON.stringify({ ...base(CODE_ONLY), ...extra }) }, THIS_REPO, ON, root);
+      expect(mutant.code).toBe(0);
+      expect(mutant.err, "the mutant reached the refusal and printed it").toContain("whose agreement");
+    }
+    const whole = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), filesTotal: 1 }) }, THIS_REPO, ON, root);
+    expect(whole.code, whole.err).toBe(0);
   });
 
   test("a list cut short, or with no total, is UNMEASURED when a proposed ADR with a plan is outside it", () => {
@@ -1025,7 +1042,6 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     }
   });
 
-  test("a complete list that does not hold the proposed ADR is not refused", () => {
     const root = checkout({ "ADR-901-a-fixture.md": adr("proposed") });
     const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), filesTotal: 1 }) }, THIS_REPO, ON, root);
     expect(r.code, r.err).toBe(0);
