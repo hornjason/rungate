@@ -49,12 +49,14 @@ import {
   type Dependent,
   type Incumbent,
 } from "../lib/board-ready-fanout";
-import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels } from "../lib/config-readers";
+import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import {
   heldByLabelLines,
   heldReason,
   holdsReadySlot,
   readyCap,
+  readyDepth,
+  readyFloorUnsetLine,
   readyOccupancy,
   activeMilestone,
   scopedCandidates,
@@ -1020,7 +1022,12 @@ async function main(): Promise<number> {
     name,
   );
   const throughput = closedReadings?.throughput ?? null;
-  const cap = throughput === null ? null : readyCap(throughput);
+  // #3912: Ready's depth is never below the lanes' total workers
+  // (`board.readyFloor`). An unreadable throughput stays unreadable.
+  const readyFloor = readReadyFloor(root);
+  const unsetFloorLine = readyFloorUnsetLine(readyFloor);
+  if (unsetFloorLine !== null) console.log(`  ${unsetFloorLine}`);
+  const cap = readyDepth(throughput === null ? null : readyCap(throughput), readyFloor);
   const milestoneOfNumber = new Map(dependents.map(d => [d.number, d.milestone]));
   // Labels travel with the phase because ordering now reads both (#1853).
   // A decision whose issue is not in `dependents` cannot be ranked by label

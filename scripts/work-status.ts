@@ -85,12 +85,13 @@ import {
   placementCensus,
   placementOf,
   readyCap,
+  readyDepth,
   rankableFromRestIssue,
   needsCriterionLine,
   workNextReading,
   type Throughput,
 } from "../lib/board-ready-rule";
-import { enginePrefixReading, readBoardProjectId, readExpediteLabel } from "../lib/config-readers";
+import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readReadyFloor } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
 import {
@@ -911,7 +912,7 @@ const throughput: Throughput | null = closedReadings?.throughput ?? null;
 // slice handed to this invocation (#1971 round 2).
 const workNext = workNextReading(
   candidateRankables,
-  throughput === null ? null : readyCap(throughput),
+  readyDepth(throughput === null ? null : readyCap(throughput), readReadyFloor(ROOT)),
   "COMPLETE",
   readExpediteLabel(ROOT),
 );
@@ -1140,6 +1141,7 @@ const laneReadings = laneHealth({
   ).length,
   cancelledClosed,
   throughput,
+  readyFloor: readReadyFloor(ROOT),
   complete: boardReadInFull(board),
   // #2965: the Ready row reads it, so a board offering no pickable work while
   // issues sit off it prints UNMEASURED, and the gate below refuses on that

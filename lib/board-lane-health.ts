@@ -29,7 +29,7 @@
  * names the issue cards no open pull request accounts for (SC-2759).
  */
 
-import { READY_TOLERANCE_DAYS, readyCap, readyTarget, type Throughput } from "./board-ready-rule";
+import { READY_TOLERANCE_DAYS, readyCap, readyDepth, readyTarget, type Throughput } from "./board-ready-rule";
 
 /**
  * Is anybody actually working this issue? #1941.
@@ -253,6 +253,12 @@ export interface LaneCensus {
    */
   readonly throughput: Throughput | null;
   /**
+   * `board.readyFloor` (#3912): Ready's depth is never below it, so the row's
+   * target is judged against the same depth the writer fills to. Absent or
+   * `null` is no floor.
+   */
+  readonly readyFloor?: number | null;
+  /**
    * False when the board could not be paged in full.
    *
    * A partial page and an empty lane produce the same count, and that
@@ -376,14 +382,19 @@ function target(lane: string, c: LaneCensus): { against: number | null; label: s
     // what it SHOULD hold is the smaller of "everything eligible" and "the
     // depth the queue is allowed". Comparing against the eligible set alone
     // made a correctly-sized lane read SHORT forever.
-    const cap = c.throughput === null ? null : readyCap(c.throughput);
+    const byThroughput = c.throughput === null ? null : readyCap(c.throughput);
+    const cap = readyDepth(byThroughput, c.readyFloor ?? null);
+    // The floor is a setting, not a measurement: say which one set the depth.
+    const raisedByFloor = cap !== null && byThroughput !== null && cap > byThroughput;
     return {
       against: readyTarget(c.pickable, cap),
       label:
         cap === null
           ? "throughput, which Ready's depth is derived from,"
           : `allowed in the queue — ${c.pickable} unblocked and unclaimed on this board, capped at a ` +
-            `depth of ${cap} derived from ${READY_TOLERANCE_DAYS} day(s) of live throughput`,
+            (raisedByFloor
+              ? `depth of ${cap}, the board.readyFloor setting (throughput alone gives ${byThroughput})`
+              : `depth of ${cap} derived from ${READY_TOLERANCE_DAYS} day(s) of live throughput`),
     };
   }
   if (lane === "In progress") {

@@ -89,6 +89,19 @@ describe("a lane count is only a reading against what should be in it", () => {
     expect(by(slow, "Ready").against, "20/14 is 1.4 a day; half a day is 0, floored up to 1").toBe(1);
   });
 
+  // #3912: the row is judged against the depth the writer fills to, the floor included.
+  test("#3912: board.readyFloor raises the Ready row's depth above a slow throughput's 1", () => {
+    const base = { counts: new Map([["Ready", 4]]), throughput: { delivered: 20, days: 14 } };
+    expect(by(census({ ...base, readyFloor: 4 }), "Ready").against).toBe(4);
+    expect(by(census(base), "Ready").against).toBe(1);
+  });
+
+  test("#3912: the row says when the floor, not throughput, set the depth", () => {
+    const base = { counts: new Map([["Ready", 4]]), throughput: { delivered: 20, days: 14 } };
+    expect(by(census({ ...base, readyFloor: 4 }), "Ready").why).toContain("board.readyFloor");
+    expect(by(census(base), "Ready").why).not.toContain("board.readyFloor");
+  });
+
   // Found on the FIRST live run of the capped reading, not in review: the
   // board held 5 in Ready against a derived depth of 4 — filled under the
   // uncapped rule — and the row read OK. Before the cap, `count > against`
