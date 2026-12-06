@@ -22,6 +22,7 @@ import {
   parseSetupFlags,
   evaluateSteps,
   loginsState,
+  applySetupFlags,
   publishingState,
   readAcknowledgements,
   readClaudeLogin,
@@ -428,6 +429,25 @@ describe("#3899 ask: the publishing row — OIDC or token, and an unused publish
 });
 
 describe("SC-2842: readSetup takes every reading and the table turns them into one report", () => {
+  test("SC-2843: the default bot is the account the pipeline signs as (board.pipelineAccount); --bot overrides it; rungate-bot only when none is configured", async () => {
+    const noop = { addCollaborator: async () => {}, grantBoardWriter: async () => ({ logins: [], total: 0 }) };
+    const withConfig = (account: string | null) => {
+      const root = tmp();
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate.json"), JSON.stringify({ board: account === null ? {} : { pipelineAccount: account } }));
+      return root;
+    };
+    const login = async (root: string, args: string[], audit = false) => (await applySetupFlags(root, args, audit, undefined, noop)).bot.login;
+    expect(await login(withConfig("acme-bot"), ["--setup"])).toBe("acme-bot");
+    expect(await login(withConfig("acme-bot"), ["--setup", "--bot", "other-bot"])).toBe("other-bot");
+    expect(await login(withConfig("acme-bot"), ["--setup"], true)).toBe("acme-bot"); // the read-only table names it too
+    expect(await login(withConfig(null), ["--setup"])).toBe("rungate-bot");
+    // A refused value names what was asked, never a default.
+    const bad = await applySetupFlags(withConfig("acme-bot"), ["--setup", "--bot", "bad login"], false, undefined, noop);
+    expect(bad.bot.login).toBe("bad login");
+    expect(bad.bot.problem).toContain("refused");
+  }, 60_000);
+
   test("SC-2843: a refused --bot value is never read as the default bot: step 4 is UNMEASURED though the default has write", async () => {
     const root = tmp();
     const human: HumanStepProbes = {

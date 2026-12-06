@@ -561,12 +561,29 @@ export async function applySetupFlags(
 ): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
   const repo = await applyRepoSettingFlags(root, args, writer, audit);
   const flag = parseBotFlag(args, audit);
-  const login = flag.login ?? DEFAULT_BOT;
-  if (flag.problem !== null) return { lines: [...repo.lines, "", `--bot: ${flag.problem}`], unmeasured: repo.unmeasured + 1, bot: { login, problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
-  if (flag.login === null) return { ...repo, bot: { login } };
+  // One resolution of the login (every round of review found another place that chose it): the value --bot names,
+  // else the account the pipeline signs as (board.pipelineAccount), else the criterion's default, rungate-bot.
+  const named = args.includes("--bot") || args.some(a => a.startsWith("--bot="));
+  let configured: string | null = null;
+  let configProblem: string | undefined;
+  try {
+    configured = readPipelineAccount(root);
+  } catch (e) {
+    configProblem = `the rungate config could not be read (${(e as Error).message})`;
+  }
+  const fallback = configured ?? DEFAULT_BOT;
+  const defaulted = flag.login === DEFAULT_BOT && !named;
+  const resolved = defaulted ? fallback : flag.login;
+  const login = resolved ?? fallback;
+  if (flag.problem !== null) {
+    const asked = args.find(a => a.startsWith("--bot="))?.slice("--bot=".length) ?? args[args.indexOf("--bot") + 1] ?? "";
+    return { lines: [...repo.lines, "", `--bot: ${flag.problem}`], unmeasured: repo.unmeasured + 1, bot: { login: asked || "(no login)", problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
+  }
+  if (defaulted && configProblem !== undefined) return { ...repo, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
+  if (resolved === null) return { ...repo, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
   const note = audit ? ["", "Note: this run is an audit, but --bot asked for the write, so it was applied, not rehearsed."] : [];
   const human = await readHumanSteps(root, LIVE_SETUP_PROBES.human);
-  const { outcomes, board } = await applyBot(flag.login, human, (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run), botWriter);
+  const { outcomes, board } = await applyBot(resolved, human, (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run), botWriter);
   return {
     lines: [...repo.lines, ...note, "", ...botReport(outcomes)],
     unmeasured: repo.unmeasured + outcomes.filter(o => o.status === "UNMEASURED").length,
