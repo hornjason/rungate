@@ -40,7 +40,7 @@ import { parseArgs } from "util";
 import { createGitHubClient, listIssueCommentRows } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
 import { attachFileComments, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
-import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel } from "../lib/config-readers";
+import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel, readReadyFloor } from "../lib/config-readers";
 import {
   ghWithoutGhToken,
   inMilestoneFamily,
@@ -52,6 +52,7 @@ import {
   activeMilestone,
   heldReason,
   readyCap,
+  readyDepth,
   readyOccupancy,
   scopedCandidates,
   selectReady,
@@ -1036,7 +1037,11 @@ export async function main(argv: string[]): Promise<number> {
     values.ready && repo
       ? await measureClosedIssues((q, v) => client.graphql(q, v), repo.owner, repo.name)
       : null;
-  const cap = closedReadings === null ? null : readyCap(closedReadings.throughput);
+  // #3912: the same depth `board-ready` writes: throughput, raised to `board.readyFloor`.
+  const cap = readyDepth(
+    closedReadings === null ? null : readyCap(closedReadings.throughput),
+    values.ready ? readReadyFloor(root) : null,
+  );
   // SC-2786 (#3283): the file claims, read before anything is written. A
   // failed read refuses the run — `null` would fill without the check.
   // Skipped when nothing is up for promotion: `selectReady` has nothing to seat,

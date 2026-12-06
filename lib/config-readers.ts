@@ -428,6 +428,30 @@ export function holdLabelsIn(config: unknown): string[] {
   return raw.map(l => (l as string).trim());
 }
 
+/**
+ * `board.readyFloor` (#3912): the lanes' total workers, the least depth
+ * Ready may have. `null` when unset. A value that is not a positive integer
+ * throws, naming the key: reading `"4"` as unset would starve the lane in
+ * silence.
+ */
+export function readReadyFloor(projectRoot: string): number | null {
+  return readyFloorIn(tryLoadRungateConfig(projectRoot));
+}
+
+export function readyFloorIn(config: unknown): number | null {
+  const board = (config as Record<string, unknown> | null | undefined)?.board;
+  if (board === undefined) return null;
+  if (board === null || typeof board !== "object" || Array.isArray(board)) {
+    throw new Error(`the rungate config's \`board\` is ${JSON.stringify(board)}, not an object, so \`board.readyFloor\` cannot be read`);
+  }
+  const raw = (board as Record<string, unknown>).readyFloor;
+  if (raw === undefined) return null;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1) {
+    throw new Error(`the rungate config's \`board.readyFloor\` is ${JSON.stringify(raw)}: it must be a positive integer`);
+  }
+  return raw;
+}
+
 /** One `board.<key>` label: absent, blank and non-string are all `null`. */
 function readBoardLabel(projectRoot: string, key: string): string | null {
   return boardLabelIn(tryLoadRungateConfig(projectRoot), key);

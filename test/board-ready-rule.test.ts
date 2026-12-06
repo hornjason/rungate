@@ -53,6 +53,8 @@ import {
   placementCensus,
   placementOf,
   readyCap,
+  readyDepth,
+  readyFloorUnsetLine,
   readyOccupancy,
   readyOrderFor,
   readyTarget,
@@ -81,7 +83,7 @@ import { laneFor, type LaneEvent } from "../lib/board-flow";
 // #1905's BOUND rests on this gate refusing some actors who can assign, so
 // the list is imported and asserted rather than paraphrased.
 import { WRITING_PERMISSIONS } from "../lib/board-ready-fanout";
-import { holdLabelsIn, readExpediteLabel, readFilingOverrideLabel } from "../lib/config-readers";
+import { holdLabelsIn, readyFloorIn, readExpediteLabel, readFilingOverrideLabel } from "../lib/config-readers";
 
 /**
  * The expedite label, as the cases below spell it.
@@ -2298,5 +2300,51 @@ describe("#3847: a needs-criterion refusal names a near-miss declaration", () =>
     expect(rankableFromRestIssue({ number: 1, title: "x", body: "Serves no criterion: y", labels: [] }).nearMiss)
       .toBe("Serves no criterion");
     expect(rankableFromRestIssue({ number: 1, title: "x", body: "serves no criterion", labels: [] }).nearMiss).toBeNull();
+  });
+});
+
+describe("#3912: Ready's depth has a floor at the lanes' total workers (board.readyFloor)", () => {
+  // Throughput of 1 card in 10 days gives readyCap 1: the fleetglass reading.
+  const slow = { delivered: 1, days: 10 };
+  // 12 cards in 1 day gives floor(12 * 0.5) = 6.
+  const fast = { delivered: 12, days: 1 };
+
+  test("throughput depth 1 with floor 4 gives depth 4", () => {
+    expect(readyCap(slow)).toBe(1);
+    expect(readyDepth(readyCap(slow), 4)).toBe(4);
+  });
+
+  test("throughput depth 6 with floor 4 gives 6: the derivation stays above the floor", () => {
+    expect(readyCap(fast)).toBe(6);
+    expect(readyDepth(readyCap(fast), 4)).toBe(6);
+  });
+
+  test("no floor gives today's number, and an unreadable throughput stays unreadable", () => {
+    expect(readyDepth(readyCap(slow), null)).toBe(1);
+    expect(readyDepth(null, 4)).toBeNull();
+  });
+
+  test("the config reader: absent is null, a corrupt value throws naming the key", () => {
+    expect(readyFloorIn(null)).toBeNull();
+    expect(readyFloorIn({ board: {} })).toBeNull();
+    expect(readyFloorIn({ board: { readyFloor: 4 } })).toBe(4);
+    expect(() => readyFloorIn({ board: { readyFloor: "4" } })).toThrow(/board\.readyFloor/);
+    expect(() => readyFloorIn({ board: { readyFloor: 0 } })).toThrow(/board\.readyFloor/);
+    expect(() => readyFloorIn({ board: { readyFloor: 2.5 } })).toThrow(/board\.readyFloor/);
+    expect(() => readyFloorIn({ board: "x" })).toThrow(/`board`/);
+  });
+
+  test("the unset line names the key, and a set floor prints nothing", () => {
+    expect(readyFloorUnsetLine(null)).toMatch(/UNSET: board\.readyFloor/);
+    expect(readyFloorUnsetLine(4)).toBeNull();
+  });
+
+  test("with floor 4 and 7 eligible Backlog cards, Ready fills to 4", () => {
+    const depth = readyDepth(readyCap(slow), 4);
+    const occ = readyOccupancy(0, 0, depth);
+    expect(occ.free).toBe(4);
+    const cards = [1, 2, 3, 4, 5, 6, 7].map(n => item(n, 1));
+    const sel = selectReady(cards, occ, null, new Set());
+    expect(sel.promote).toHaveLength(4);
   });
 });

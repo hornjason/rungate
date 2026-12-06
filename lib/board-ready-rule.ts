@@ -94,6 +94,28 @@ export function readyCap(t: Throughput): number | null {
 }
 
 /**
+ * Ready's depth: the throughput cap, raised to `board.readyFloor` when the
+ * repository sets one (#3912). The floor is the lanes' total workers: a
+ * throughput-only depth of 1 starves a 4-worker lane while startable cards
+ * wait in Backlog. Above the floor the derivation is untouched. A `null` cap
+ * (throughput unreadable) stays `null`, never the floor: a floor is not a
+ * measurement. No floor is today's depth.
+ */
+export function readyDepth(cap: number | null, floor: number | null): number | null {
+  if (cap === null) return null;
+  return floor === null ? cap : Math.max(cap, floor);
+}
+
+/** The line naming an unset `board.readyFloor`, or `null` when one is set. */
+export function readyFloorUnsetLine(floor: number | null): string | null {
+  if (floor !== null) return null;
+  return (
+    "UNSET: board.readyFloor — Ready's depth is throughput alone, so a lane running more workers than that " +
+    'depth starves while startable cards wait in Backlog. To set a floor, add "readyFloor": <the lanes\' total workers> under "board" in .claude/rungate/config.json'
+  );
+}
+
+/**
  * What Ready SHOULD hold: the cap, or the eligible count when there is less
  * work than cap.
  *
