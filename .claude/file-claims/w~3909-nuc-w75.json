@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3909-nuc-w75",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "test/issue-filing-gate.test.ts",
+        "scripts/jason-ask-audit.ts",
+        "test/jason-ask-audit.test.ts",
+        "lib/cli-commands.ts"
+      ],
+      "issue": 3909
+    }
+  ]
+}
