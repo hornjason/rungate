@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3907-rg-w378",
+      "paths": [
+        "lib/finding-promotion.ts",
+        "lib/create-sc.ts",
+        "test/create-sc-deferral-bank.test.ts",
+        "test/create-sc.test.ts"
+      ],
+      "issue": 3907
+    }
+  ]
+}
