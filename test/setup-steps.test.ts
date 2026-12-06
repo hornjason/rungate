@@ -205,10 +205,14 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
     expect(stateOf("merge-settings", ctx({ repoSettings: unmeasured("gh exited 1") }))).toEqual({ kind: "UNMEASURED", why: "gh exited 1" });
   });
 
-  test("an unrequired process check is OWED on step 1; none missing is still UNMEASURED (conversation resolution is not read)", () => {
-    const missing = { ...allSet, protection: read({ branch: "main", contexts: [], statusChecks: "required-checks" as const }) };
-    expect(stateOf("protect", ctx({ human: missing })).kind).toBe("OWED");
-    expect(stateOf("protect", ctx()).kind).toBe("UNMEASURED");
+  test("#3933: step 1 is OWED with the --protect command when a check or conversation resolution is missing, MET when both are in place, UNMEASURED when unread", () => {
+    const prot = (v: Record<string, unknown>) => ({ ...allSet, protection: read({ branch: "main", contexts: ["closing-references"], statusChecks: "required-checks" as const, conversationResolution: true, ...v }) });
+    expect(stateOf("protect", ctx({ human: prot({ contexts: [] }) }))).toMatchObject({ kind: "OWED", command: expect.stringContaining("bunx rungate scaffold . --protect") });
+    expect(stateOf("protect", ctx({ human: prot({ conversationResolution: false }) }))).toMatchObject({ kind: "OWED", command: expect.stringContaining("conversation resolution") });
+    expect(stateOf("protect", ctx({ human: prot({}) })).kind).toBe("MET");
+    // not read is not met
+    expect(stateOf("protect", ctx({ human: prot({ conversationResolution: null }) })).kind).toBe("UNMEASURED");
+    expect(stateOf("protect", ctx({ human: { ...allSet, protection: unmeasured("HTTP 403") } }))).toMatchObject({ kind: "UNMEASURED", why: "HTTP 403" });
   });
 
   test("no board.id is OWED with the board-init command", () => {
