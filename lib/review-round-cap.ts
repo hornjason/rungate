@@ -14,6 +14,7 @@ export function readRoundCap(raw: string | undefined): number {
 /** Whether another review round may start after `used` rounds. */
 export function mayStartRound(raw: string | undefined, used: number): boolean {
   const cap = readRoundCap(raw);
+  if (Number.isNaN(cap)) throw new Error(`round cap "${raw}" is not a number`);
   return used < cap;
 }
 
