@@ -135,7 +135,8 @@ async function perform(actions: Action[]): Promise<{ done: string[]; refused: st
     } catch (err) {
       const status = (err as { status?: number }).status;
       const said = String((err as Error)?.message ?? err).trim().split("\n")[0] ?? "";
-      return { done, refused: `${a.what}: GitHub refused${status ? ` (HTTP ${status})` : ""}${said ? ` — ${said}` : ""}` };
+      // Only an HTTP status means GitHub answered; no status is a missing credential or a network failure.
+      return { done, refused: `${a.what}: ${status ? `GitHub refused (HTTP ${status})` : "could not write"}${said ? ` — ${said}` : ""}` };
     }
     done.push(a.what);
   }

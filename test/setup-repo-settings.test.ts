@@ -230,7 +230,30 @@ describe("the live writes go through lib/github.ts's Octokit client (SC-893)", (
     expect(calls.map(c => c[0])).toEqual(["updateRepoVariable"]);
   });
 
-  test("the writer module spawns no gh subprocess for a write", async () => {
+  test("a failure with no HTTP status is 'could not write', not 'GitHub refused'", async () => {
+    const writer: RepoWriter = {
+      patchRepo: async () => { throw new Error("no GitHub credential found"); },
+      setVariable: async () => {},
+    };
+    const out = await applyRepoSettings(settled({ repoSettings: read({ ...ON, autoMerge: false }) }), { ...NONE, mergeSettings: true }, writer);
+    expect(out[0]).toMatchObject({ status: "UNMEASURED" });
+    expect(out[0]!.detail).toContain("could not write");
+    expect(out[0]!.detail).not.toContain("GitHub refused");
+  });
+
+  test("the CLI exits 1 and prints the UNMEASURED line when a flag's setting cannot be applied", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { spawnSync } = await import("node:child_process");
+    const root = mkdtempSync(join(tmpdir(), "repo-flags-cli-"));
+    const script = new URL("../scripts/scaffold-project.ts", import.meta.url).pathname;
+    const r = spawnSync("bun", [script, root, "--merge-settings"], { encoding: "utf-8", timeout: 60_000 });
+    expect(r.stdout).toContain("--merge-settings: UNMEASURED");
+    expect(r.status).toBe(1);
+  });
+
+  test("the writer module spawns no gh subprocess of its own", async () => {
     const src = await Bun.file(new URL("../lib/scaffold/setup-repo-settings.ts", import.meta.url)).text();
     expect(src).not.toMatch(/spawnSync|spawn\(|execSync|child_process/);
   });
