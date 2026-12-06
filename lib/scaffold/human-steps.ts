@@ -127,7 +127,8 @@ function boardRow(boardId: Reading<string | null>, secretPresent: Reading<boolea
   return (
     `${head} — GitHub never returns a secret's value, so scaffold cannot try it. With the token in hand: ` +
     `GH_TOKEN=<the token> gh api graphql -f query='query($id: ID!) { node(id: $id) { ... on ProjectV2 { viewerCanUpdate } } }' -f id=${id}` +
-    `   # true means it can write the board; a board an organisation owns needs a token with that organisation's project scope`
+    `   # true means it can write the board; a board an organisation owns needs a token with that organisation's project scope. ` +
+    `Or run \`bunx rungate scaffold . --setup\` with ${PROJECT_TOKEN_SECRET} set in its environment: setup tries that token (SC-2847)`
   );
 }
 
@@ -163,9 +164,14 @@ export function humanSteps(r: HumanStepReadings): string[] {
 export function secretLine(r: HumanStepReadings, slug: string): string | null {
   if (r.secretPresent.kind === "UNMEASURED") return `UNMEASURED: ${PROJECT_TOKEN_SECRET} — ${r.secretPresent.why}`;
   if (!r.secretPresent.value) {
-    return `OWED: gh secret set ${PROJECT_TOKEN_SECRET} -R ${slug}   # a token that can write the project board; every board step refuses without it`;
+    return `OWED: ${projectTokenCommand(slug)}   # a token that can write the project board; every board step refuses without it`;
   }
   return null;
+}
+
+/** The command that stores (or replaces) the project token. Shared with setup's reach reading (SC-2847), so the two print one command. */
+export function projectTokenCommand(slug: string): string {
+  return `gh secret set ${PROJECT_TOKEN_SECRET} -R ${slug}`;
 }
 
 /** The `RUNGATE_REQUIRE_CLOSING_REF` variable's line, or `null` when it is `true`. */
