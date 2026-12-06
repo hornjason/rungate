@@ -1042,6 +1042,7 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     }
   });
 
+  test("a complete list that does not hold the proposed ADR is not refused", () => {
     const root = checkout({ "ADR-901-a-fixture.md": adr("proposed") });
     const r = run(SCRIPT, { [RAW]: JSON.stringify({ ...base(CODE_ONLY), filesTotal: 1 }) }, THIS_REPO, ON, root);
     expect(r.code, r.err).toBe(0);
