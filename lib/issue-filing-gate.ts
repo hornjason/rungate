@@ -2689,7 +2689,8 @@ export interface JasonAskAuditFinding {
 }
 
 /**
- * The audit Jason's ruling asked for (#3881): every `jason-ask` the ledger
+ * The audit Jason's ruling asked for (#3881). **No production code calls it yet**
+ * (a readout row is the Follow-up in PR #3882); tests are its only caller. Every `jason-ask` the ledger
  * admitted is read again, so a forged or since-edited record turns a row red.
  *
  * A row counts when it carries `jasonAskBy` and reached the tracker or was
@@ -5172,7 +5173,9 @@ export async function filingGate(
       );
       // One ask admitting one filing is NOT enforced here: it is split out of
       // #3881 (Decisions ruling, #3881 issuecomment-7457879004). `auditJasonAsks`
-      // flags a reused ask after the fact.
+      // can flag a reused ask after the fact, but nothing runs it yet: wiring it as a
+      // readout row against Jason's prompt log is a Follow-up (PR #3882), so until
+      // then a reused ask is flagged by nothing.
       if (checked.verified) {
         jasonAskBy = checked.url;
       } else {
