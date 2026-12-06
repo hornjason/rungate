@@ -47,6 +47,7 @@ import {
   parseDecompositionPlan,
   planDecomposition,
   proposedWithPlan,
+  hasPlanTable,
 } from "../lib/issue-decomposition";
 import { readSuiteRun } from "../lib/suite-run-reading";
 
@@ -1775,6 +1776,16 @@ describe("#2339: a plan links rows to existing issues, both directions", () => {
 describe("#2921: an ADR is refused for merge only while it says proposed and carries a plan", () => {
   const TABLE = "| Criterion | Outcome | Files | Milestone | Blocked by |\n|---|---|---|---|---|\n";
   const doc = (frontmatter: string, body: string) => `---\n${frontmatter}\n---\n\n# ADR\n\n${body}`;
+
+  test("#3827: a plan header shown inside a fenced block is quoted text, not a plan", () => {
+    const fenced = "Example shape:\n\n```md\n" + TABLE + "```\n";
+    expect(hasPlanTable(doc("status: proposed", fenced))).toBe(false);
+    expect(proposedWithPlan(doc("status: proposed", fenced))).toBe(false);
+    // the same header outside a fence still counts, so the fence is what changed the answer
+    expect(hasPlanTable(doc("status: proposed", TABLE))).toBe(true);
+    // a real table beside a fenced example is still a plan
+    expect(proposedWithPlan(doc("status: proposed", fenced + "\n" + TABLE))).toBe(true);
+  });
 
   test("proposed with a Decomposition table, in any YAML spelling of the status", () => {
     for (const status of ["proposed", '"proposed"', "'Proposed'", "PROPOSED"]) {

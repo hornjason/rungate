@@ -1353,7 +1353,11 @@ export function proposedWithPlan(text: string): boolean {
  * The merge audit's two ADR checks ask this one question (SC-2820, #3149).
  */
 export function hasPlanTable(text: string): boolean {
-  return text.split("\n").some(l => HEADER.test(l));
+  // A header inside a fenced block is quoted text: the same fence reading as the parser's, so
+  // an ADR that only shows an example plan is not "proposed with a plan" (#3827).
+  const lines = text.split("\n");
+  const { roles } = readFences(lines.map(l => l.replace(/\r$/, "")));
+  return lines.some((l, i) => roles[i] === "prose" && HEADER.test(l));
 }
 
 /**
