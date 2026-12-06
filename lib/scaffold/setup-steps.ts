@@ -1,0 +1,495 @@
+/**
+ * `rungate scaffold --setup`: every consumer-setup step as one table, and one
+ * closing line — ADR-047, SC-2842.
+ *
+ * {@link SETUP_STEPS} is the only place a setup step is declared (ADR-047
+ * decision 7). The report, the closing line and the test that every step of
+ * agent-workbench #622's list 1-12 appears are all derived from it: a step added
+ * in prose and not in the table is the failure this exists to end.
+ *
+ * Three things a reader must not confuse:
+ *
+ * - MET: the step was READ, and it is done.
+ * - ACKNOWLEDGED: a person said so and nothing here can read it (the Renovate
+ *   App, the stored project token). Never counted as done, and never blocks
+ *   the closing line either: SC-2842 says `SETUP: nothing owed` is earned by
+ *   every step that CAN be read, and an attested step is printed beside it as
+ *   "acknowledged, not read" (agent-principles: never self-attest evidence, so
+ *   the attestation is shown as one, never merged into MET).
+ * - UNMEASURED: no reading was taken, with why. Never counted as done, and it
+ *   keeps `SETUP: nothing owed` from printing. A step whose reading has not
+ *   been built yet is this, not MET: the closing line must not say "nothing
+ *   owed" about a step nobody read (#2485 removed an all-clear for exactly that).
+ */
+import { spawnSync } from "child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { join } from "path";
+
+import { readPipelineAccount } from "../config-readers";
+import {
+  BOARD_INIT_COMMAND,
+  LIVE_PROBES,
+  PROJECT_TOKEN_SECRET,
+  RENOVATE_APP_URL,
+  readHumanSteps,
+  requireClosingRefLine,
+  requiredChecksLines,
+  secretLine,
+  type HumanStepProbes,
+  type HumanStepReadings,
+  type Reading,
+  type Run,
+} from "./human-steps";
+
+export type StepState =
+  | { kind: "MET"; detail: string }
+  | { kind: "OWED"; command: string }
+  | { kind: "UNMEASURED"; why: string }
+  | { kind: "ACKNOWLEDGED"; note: string };
+
+/** Everything a step's reading may look at; each field is read once per run. */
+export interface SetupContext {
+  root: string;
+  human: HumanStepReadings;
+  acknowledgements: Reading<Acknowledgements>;
+  logins: LoginReadings;
+  publishing: Reading<PublishingReading>;
+}
+
+export interface SetupStep {
+  /** #622's row number; `null` for a row added to the table after it. */
+  n: number | null;
+  /** Stable name; also the key of an acknowledgement. */
+  key: string;
+  who: "agent" | "person";
+  /** The flag an agent sets, or the option a person answers, as ADR-047 names it. */
+  flag: string;
+  title: string;
+  read: (c: SetupContext) => StepState;
+}
+
+// ── Acknowledgements ───────────────────────────────────────────
+
+/** A person's record that a step nothing can read was done. `.claude/setup-acknowledgements.json`, committed. */
+export type Acknowledgements = Record<string, { by: string; at: string }>;
+
+export const ACKNOWLEDGEMENTS_FILE = ".claude/setup-acknowledgements.json";
+/** The steps a person may attest to. Anything else is refused, so a step that CAN be read is never attested. */
+export const ATTESTABLE_STEPS = ["renovate"] as const;
+
+export function readAcknowledgements(root: string): Reading<Acknowledgements> {
+  const path = join(root, ".claude", "setup-acknowledgements.json");
+  if (!existsSync(path)) return { kind: "READ", value: {} };
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return { kind: "UNMEASURED", why: `${ACKNOWLEDGEMENTS_FILE} is not an object` };
+    }
+    const out: Acknowledgements = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const rec = v as { by?: unknown; at?: unknown };
+      if (typeof rec?.by !== "string" || typeof rec?.at !== "string") {
+        return { kind: "UNMEASURED", why: `${ACKNOWLEDGEMENTS_FILE}: the record for ${k} has no by and at` };
+      }
+      out[k] = { by: rec.by, at: rec.at };
+    }
+    return { kind: "READ", value: out };
+  } catch (e) {
+    return { kind: "UNMEASURED", why: `${ACKNOWLEDGEMENTS_FILE} could not be read (${(e as Error).message})` };
+  }
+}
+
+/**
+ * Record, once, that `by` attests to `key`. A second call changes nothing: the
+ * first person's record stands. Refuses a step that is not attestable and a
+ * file it cannot read, so it never overwrites what it could not see.
+ */
+export function recordAcknowledgement(
+  root: string,
+  key: string,
+  by: string,
+  now: () => Date,
+): { status: "recorded" | "already-recorded"; path: string } {
+  if (!(ATTESTABLE_STEPS as readonly string[]).includes(key)) {
+    throw new Error(`${key} is not a step a person attests to (${ATTESTABLE_STEPS.join(", ")}); every other step is read`);
+  }
+  const existing = readAcknowledgements(root);
+  if (existing.kind === "UNMEASURED") throw new Error(existing.why);
+  const path = join(root, ".claude", "setup-acknowledgements.json");
+  if (existing.value[key]) return { status: "already-recorded", path };
+  mkdirSync(join(root, ".claude"), { recursive: true });
+  writeFileSync(path, JSON.stringify({ ...existing.value, [key]: { by, at: now().toISOString() } }, null, 2) + "\n");
+  return { status: "recorded", path };
+}
+
+/**
+ * `--setup` and `--acknowledge <step>` out of argv. `acknowledge` is undefined when the flag is
+ * absent, null when it has no value; `valueAt` is the value's index, which is not the project path.
+ */
+export function parseSetupFlags(args: string[]): { setup: boolean; acknowledge: string | null | undefined; valueAt: number } {
+  const at = args.indexOf("--acknowledge");
+  const eq = args.find(a => a.startsWith("--acknowledge="));
+  const value = eq !== undefined ? eq.slice("--acknowledge=".length) : at !== -1 ? args[at + 1] : undefined;
+  const present = eq !== undefined || at !== -1;
+  return {
+    setup: args.includes("--setup"),
+    acknowledge: !present ? undefined : value === undefined || value === "" || value.startsWith("--") ? null : value,
+    valueAt: eq === undefined && at !== -1 ? at + 1 : -1,
+  };
+}
+
+/** Record one acknowledgement under the active gh login. Never throws: the message says what happened. */
+export function acknowledgeCommand(projectPath: string, step: string | null, run: Run): { ok: boolean; message: string } {
+  try {
+    if (step === null) throw new Error(`--acknowledge needs a step: ${ATTESTABLE_STEPS.join(", ")}`);
+    if (!(ATTESTABLE_STEPS as readonly string[]).includes(step)) {
+      throw new Error(`${step} is not a step a person attests to (${ATTESTABLE_STEPS.join(", ")}); every other step is read`);
+    }
+    if (!existsSync(projectPath)) throw new Error(`Path does not exist: ${projectPath}`);
+    const who = readGhLogins(run);
+    // Who attests is the active gh login: with none readable there is no one to name, and a record that names no one is not one.
+    if (who.kind === "UNMEASURED" || who.value.active === null) {
+      throw new Error(`cannot record who acknowledged ${step}: no active gh login was read${who.kind === "UNMEASURED" ? ` (${who.why})` : ""}`);
+    }
+    const r = recordAcknowledgement(projectPath, step, who.value.active, () => new Date());
+    return { ok: true, message: `${r.status === "recorded" ? "Recorded" : "Already recorded"}: ${step} acknowledged in ${r.path} (acknowledged, not read — commit it).` };
+  } catch (err) {
+    return { ok: false, message: `ERROR: ${(err as Error).message}` };
+  }
+}
+
+// ── Logins (step 12) ───────────────────────────────────────────
+
+export interface LoginReadings {
+  /** gh accounts logged in on this machine, from `gh auth status`. */
+  gh: Reading<{ accounts: string[]; active: string | null }>;
+  /** `board.pipelineAccount`, the login the bot signs as; null when none is configured. */
+  bot: Reading<string | null>;
+  /** `claude auth status`. */
+  claude: Reading<{ loggedIn: boolean; provider: string | null }>;
+}
+
+/** The accounts `gh auth status` lists, and which is active. No accounts and a non-zero exit is a reading not taken. */
+export function readGhLogins(run: Run): LoginReadings["gh"] {
+  const r = run("gh", ["auth", "status"]);
+  if (r.error) return { kind: "UNMEASURED", why: `gh could not run (${r.error.message})` };
+  const accounts: string[] = [];
+  let active: string | null = null;
+  let last: string | null = null;
+  for (const line of r.stdout.split("\n")) {
+    const account = line.match(/Logged in to \S+ account (\S+)/)?.[1];
+    if (account) {
+      last = account;
+      if (!accounts.includes(account)) accounts.push(account);
+    } else if (/Active account:\s*true/.test(line) && last !== null) {
+      active = last;
+    }
+  }
+  if (accounts.length === 0) {
+    const how = r.status === null ? "was stopped" : `exited ${r.status}`;
+    return { kind: "UNMEASURED", why: `gh auth status ${how} and listed no account` };
+  }
+  return { kind: "READ", value: { accounts, active } };
+}
+
+export function readClaudeLogin(run: Run): LoginReadings["claude"] {
+  const r = run("claude", ["auth", "status"]);
+  if (r.error) return { kind: "UNMEASURED", why: `claude could not run (${r.error.message})` };
+  try {
+    const parsed = JSON.parse(r.stdout) as { loggedIn?: unknown; apiProvider?: unknown };
+    if (typeof parsed.loggedIn !== "boolean") return { kind: "UNMEASURED", why: "claude auth status printed no loggedIn" };
+    return { kind: "READ", value: { loggedIn: parsed.loggedIn, provider: typeof parsed.apiProvider === "string" ? parsed.apiProvider : null } };
+  } catch {
+    const how = r.status === null ? "was stopped" : `exited ${r.status}`;
+    return { kind: "UNMEASURED", why: `claude auth status ${how} and printed no JSON` };
+  }
+}
+
+export function readBotLogin(root: string): LoginReadings["bot"] {
+  try {
+    return { kind: "READ", value: readPipelineAccount(root) };
+  } catch (e) {
+    return { kind: "UNMEASURED", why: `the rungate config could not be read (${(e as Error).message})` };
+  }
+}
+
+/** Step 12: the owner's gh login, the bot's, and the Claude billing login, each from its own CLI. */
+export function loginsState(l: LoginReadings): StepState {
+  const owed: string[] = [];
+  const unread: string[] = [];
+  const met: string[] = [];
+  if (l.gh.kind === "UNMEASURED") {
+    unread.push(`owner and bot gh logins: ${l.gh.why}`);
+  } else {
+    const { accounts } = l.gh.value;
+    if (l.bot.kind === "UNMEASURED") unread.push(`bot login: ${l.bot.why}`);
+    else if (l.bot.value === null) unread.push("bot login: board.pipelineAccount is not set, so no login is known to be the bot's");
+    else if (!accounts.includes(l.bot.value)) owed.push(`gh auth login   # as ${l.bot.value}, the bot (board.pipelineAccount); gh lists ${accounts.join(", ")}`);
+    else met.push(`bot ${l.bot.value}`);
+    const bot = l.bot.kind === "READ" ? l.bot.value : null;
+    const owners = accounts.filter(a => a !== bot);
+    if (owners.length === 0) owed.push("gh auth login   # as the repository owner: the only gh login on this machine is the bot's");
+    else met.push(`owner ${owners.join("/")}`);
+  }
+  if (l.claude.kind === "UNMEASURED") unread.push(`Claude billing login: ${l.claude.why}`);
+  else if (!l.claude.value.loggedIn) owed.push("claude auth login   # no Claude login on this machine");
+  else met.push(`Claude ${l.claude.value.provider ?? "login"}`);
+  if (owed.length > 0) return { kind: "OWED", command: owed.join("; ") };
+  if (unread.length > 0) return { kind: "UNMEASURED", why: unread.join("; ") };
+  return { kind: "MET", detail: `logins read from each CLI's status on this machine: ${met.join(", ")}` };
+}
+
+// ── Publishing (the row added at #3899's request) ──────────────
+
+export interface PublishingReading {
+  /** Workflows that run `npm publish`. */
+  publishers: { file: string; oidc: boolean }[];
+  /** Repository secret names, or why they could not be listed. */
+  secrets: Reading<string[]>;
+  /** The text of every workflow, to find a secret none of them reads. */
+  workflowText: string;
+  slug: string | null;
+}
+
+/** A secret named like the token a publish step used to need. */
+const PUBLISH_SECRET_NAME = /npm.*token|token.*npm/i;
+
+export function publishingState(p: PublishingReading): StepState {
+  if (p.publishers.length === 0) return { kind: "MET", detail: "no workflow runs npm publish, so there is no publishing credential to check" };
+  const token = p.publishers.filter(w => !w.oidc);
+  if (token.length > 0) {
+    return { kind: "MET", detail: `publishes with a token (${token.map(w => w.file).join(", ")} reads NODE_AUTH_TOKEN or lacks id-token: write)` };
+  }
+  if (p.secrets.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `publishes by OIDC, but the repository secrets could not be listed (${p.secrets.why})` };
+  // `secrets: inherit` and `toJSON(secrets)` hand every secret on: no name search can say none is read.
+  if (/secrets:\s*inherit\b|toJSON\(\s*secrets\s*\)/i.test(p.workflowText)) {
+    return { kind: "UNMEASURED", why: "a workflow passes every secret on (secrets: inherit or toJSON(secrets)), so which secret no workflow reads cannot be told" };
+  }
+  // GitHub matches a secret's name without regard to case, and `secrets['NAME']` reads it as `secrets.NAME` does.
+  const reads = (n: string) => new RegExp(`secrets(?:\\.${n}\\b|\\[\\s*['"]${n}['"]\\s*\\])`, "i").test(p.workflowText);
+  const unused = p.secrets.value.filter(n => PUBLISH_SECRET_NAME.test(n) && !reads(n));
+  if (unused.length === 0) return { kind: "MET", detail: "publishes by OIDC (id-token: write, no NODE_AUTH_TOKEN) and no unused publish secret is stored" };
+  const slug = p.slug === null ? "" : ` -R ${p.slug}`;
+  return {
+    kind: "OWED",
+    command: unused.map(n => `unused publish secret ${n}: delete it — gh secret delete ${n}${slug}   # no workflow reads it and publishing is by OIDC`).join("; "),
+  };
+}
+
+/** Read the workflows under `root` that run `npm publish`, and whether each is OIDC (no NODE_AUTH_TOKEN, `id-token: write`). */
+export function readPublishingWorkflows(root: string): Reading<Pick<PublishingReading, "publishers" | "workflowText">> {
+  const dir = join(root, ".github", "workflows");
+  let files: string[];
+  try {
+    files = readdirSync(dir).filter(f => /\.ya?ml$/.test(f)).sort();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return { kind: "READ", value: { publishers: [], workflowText: "" } };
+    return { kind: "UNMEASURED", why: `.github/workflows could not be listed (${(e as Error).message})` };
+  }
+  const publishers: { file: string; oidc: boolean }[] = [];
+  let workflowText = "";
+  for (const f of files) {
+    let text: string;
+    try {
+      text = readFileSync(join(dir, f), "utf-8");
+    } catch (e) {
+      return { kind: "UNMEASURED", why: `.github/workflows/${f} could not be read (${(e as Error).message})` };
+    }
+    // A comment that says "no NODE_AUTH_TOKEN is read here" is not a read of it: a whole-line
+    // comment goes, and a trailing one goes when no quote comes before its `#`.
+    const code = text.split("\n").filter(l => !/^\s*#/.test(l)).map(l => l.replace(/^([^"'#]*?)\s+#.*$/, "$1")).join("\n");
+    workflowText += `\n${code}`;
+    if (/\bnpm publish\b/.test(code)) {
+      publishers.push({ file: f, oidc: /id-token:\s*write/.test(code) && !/NODE_AUTH_TOKEN/.test(code) });
+    }
+  }
+  return { kind: "READ", value: { publishers, workflowText } };
+}
+
+// ── The table ──────────────────────────────────────────────────
+
+/** Lines `humanSteps` shares with this table, turned into a state. `whenNone` is the state when no line is owed. */
+function fromLines(lines: string[], whenNone: StepState): StepState {
+  const owed = lines.filter(l => l.startsWith("OWED: ")).map(l => l.slice("OWED: ".length));
+  if (owed.length > 0) return { kind: "OWED", command: owed.join("; ") };
+  const unread = lines.filter(l => l.startsWith("UNMEASURED: ")).map(l => l.slice("UNMEASURED: ".length));
+  if (unread.length > 0) return { kind: "UNMEASURED", why: unread.join("; ") };
+  return whenNone;
+}
+
+/** The slug the GitHub-side readings were taken for, or why none was. */
+function repoOf(h: HumanStepReadings): { slug: string } | { why: string } {
+  if (h.slug.kind === "UNMEASURED") return { why: `the origin remote could not be read (${h.slug.why})` };
+  if (h.slug.value === null) return { why: "the origin remote names no GitHub repository" };
+  return { slug: h.slug.value };
+}
+
+const pending = (sc: string, what: string): StepState => ({
+  kind: "UNMEASURED",
+  why: `${what} is not read yet — setup has no reading for it until ${sc} lands`,
+});
+
+export const SETUP_STEPS: readonly SetupStep[] = [
+  {
+    n: 1, key: "protect", who: "agent", flag: "--protect", title: "branch protection: required checks, conversation resolution",
+    read: c => {
+      const repo = repoOf(c.human);
+      if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
+      return fromLines(requiredChecksLines(c.human, repo.slug), pending("SC-2844", "whether the default branch requires conversation resolution"));
+    },
+  },
+  { n: 2, key: "merge-settings", who: "agent", flag: "--merge-settings", title: "merge settings: auto-merge, delete branch on merge, update branch", read: () => pending("SC-2844", "the repository's merge settings") },
+  {
+    n: 3, key: "require-closing-ref", who: "agent", flag: "--require-closing-ref", title: "RUNGATE_REQUIRE_CLOSING_REF is true",
+    read: c => {
+      const repo = repoOf(c.human);
+      if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
+      return fromLines([requireClosingRefLine(c.human, repo.slug)].filter((l): l is string => l !== null), { kind: "MET", detail: "the variable is true" });
+    },
+  },
+  { n: 4, key: "bot", who: "agent", flag: "--bot <login>", title: "pipeline bot: repository writer and board writer", read: () => pending("SC-2843", "the bot's repository and board access") },
+  {
+    n: 5, key: "board", who: "agent", flag: "--board new|<id>", title: "project board: created, fields and keys in config, hold labels",
+    read: c => {
+      const b = c.human.boardId;
+      if (b.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `board.id could not be read (${b.why})` };
+      if (b.value === null) return { kind: "OWED", command: `${BOARD_INIT_COMMAND}   # board.id is not set` };
+      return pending("SC-2845", `board ${b.value}'s config keys and hold labels`);
+    },
+  },
+  { n: 6, key: "labels", who: "agent", flag: "--board", title: "labels work-this-next, helm-hold, needs-criterion", read: () => pending("SC-2845", "the repository's labels") },
+  { n: 7, key: "ai-review", who: "person", flag: "--ai-review vertex|oauth|api-key|none", title: "AI review: on or off, and the provider", read: () => pending("SC-2846", "the AI-review provider") },
+  { n: 8, key: "ai-review-credential", who: "person", flag: "printed command, then checked", title: "AI-review credential", read: () => pending("SC-2846", "the AI-review credential") },
+  {
+    n: 9, key: "board-token", who: "person", flag: "printed command, then checked by reach", title: `board token ${PROJECT_TOKEN_SECRET} reaches the repository and writes the board`,
+    read: c => {
+      const repo = repoOf(c.human);
+      if ("why" in repo) return { kind: "UNMEASURED", why: repo.why };
+      const line = secretLine(c.human, repo.slug);
+      if (line !== null) return fromLines([line], { kind: "UNMEASURED", why: "unreachable" });
+      return pending("SC-2847", `what the stored ${PROJECT_TOKEN_SECRET} reaches (GitHub returns no secret's value, so only a token a person hands setup can be tried)`);
+    },
+  },
+  { n: 10, key: "trust", who: "person", flag: "printed command per machine, then checked", title: "Claude Code trust for the repository folder, per machine that runs a lane", read: () => pending("SC-2848", "Claude Code's trust of this folder") },
+  {
+    n: 11, key: "renovate", who: "person", flag: "--acknowledge renovate", title: "Renovate App installed",
+    read: c => {
+      if (c.acknowledgements.kind === "UNMEASURED") return { kind: "UNMEASURED", why: c.acknowledgements.why };
+      const a = c.acknowledgements.value.renovate;
+      if (a) return { kind: "ACKNOWLEDGED", note: `the Renovate App, recorded by ${a.by} on ${a.at}` };
+      return {
+        kind: "OWED",
+        command: `install ${RENOVATE_APP_URL} (GitHub does not tell a repository's token whether it is installed), then: bunx rungate scaffold . --acknowledge renovate`,
+      };
+    },
+  },
+  { n: 12, key: "logins", who: "person", flag: "read from each CLI's status", title: "logins: owner gh, bot gh, Claude billing", read: c => loginsState(c.logins) },
+  {
+    n: null, key: "publish", who: "person", flag: "read from the workflows and the secret list", title: "publishing credential: OIDC or token, and no unused publish secret",
+    read: c => (c.publishing.kind === "UNMEASURED" ? { kind: "UNMEASURED", why: c.publishing.why } : publishingState(c.publishing.value)),
+  },
+];
+
+// ── Reading and reporting ──────────────────────────────────────
+
+export interface SetupProbes {
+  human: HumanStepProbes;
+  run: Run;
+  secretNames: (slug: string) => Promise<Reading<string[]>>;
+}
+
+const LIVE_RUN: Run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: "utf-8", timeout: 15_000 });
+
+export const LIVE_SETUP_PROBES: SetupProbes = {
+  human: LIVE_PROBES,
+  run: LIVE_RUN,
+  secretNames: async slug => readSecretNames(slug, LIVE_RUN),
+};
+
+const SECRET_LIST_LIMIT = 100;
+
+/** `gh secret list` as JSON names. A full page may be a truncated one, so it is not a reading. */
+export function readSecretNames(slug: string, run: Run): Reading<string[]> {
+  const r = run("gh", ["secret", "list", "-R", slug, "--json", "name", "--limit", String(SECRET_LIST_LIMIT)]);
+  if (r.error) return { kind: "UNMEASURED", why: `gh could not run (${r.error.message})` };
+  if (r.status !== 0) return { kind: "UNMEASURED", why: `gh secret list ${r.status === null ? "was stopped" : `exited ${r.status}`}` };
+  try {
+    const names = (JSON.parse(r.stdout) as { name: string }[]).map(s => s.name);
+    if (names.length >= SECRET_LIST_LIMIT) return { kind: "UNMEASURED", why: `${names.length} secrets listed, which may be a truncated page` };
+    return { kind: "READ", value: names };
+  } catch {
+    return { kind: "UNMEASURED", why: "gh secret list printed no JSON list of names" };
+  }
+}
+
+/** Take every reading the table needs for `root`. Reads only; writes nothing. */
+export async function readSetup(root: string, probes: SetupProbes = LIVE_SETUP_PROBES): Promise<SetupContext> {
+  const human = await readHumanSteps(root, probes.human);
+  const wf = readPublishingWorkflows(root);
+  let publishing: SetupContext["publishing"];
+  if (wf.kind === "UNMEASURED") {
+    publishing = wf;
+  } else {
+    const slug = human.slug.kind === "READ" ? human.slug.value : null;
+    const oidcOnly = wf.value.publishers.length > 0 && wf.value.publishers.every(w => w.oidc);
+    // The secret list is asked for only when it can matter.
+    const secrets: Reading<string[]> = !oidcOnly
+      ? { kind: "READ", value: [] }
+      : slug === null
+        ? { kind: "UNMEASURED", why: "no GitHub repository to list secrets for" }
+        : await probes.secretNames(slug);
+    publishing = { kind: "READ", value: { ...wf.value, secrets, slug } };
+  }
+  return {
+    root,
+    human,
+    acknowledgements: readAcknowledgements(root),
+    logins: { gh: readGhLogins(probes.run), bot: readBotLogin(root), claude: readClaudeLogin(probes.run) },
+    publishing,
+  };
+}
+
+/** Each step's state. A step whose reading throws is UNMEASURED with the error, never skipped and never done. */
+export function evaluateSteps(c: SetupContext, steps: readonly SetupStep[] = SETUP_STEPS): { step: SetupStep; state: StepState }[] {
+  return steps.map(step => {
+    try {
+      return { step, state: step.read(c) };
+    } catch (e) {
+      return { step, state: { kind: "UNMEASURED", why: `its reading threw: ${(e as Error).message}` } };
+    }
+  });
+}
+
+export const NOTHING_OWED = "SETUP: nothing owed";
+
+const label = (s: SetupStep) => (s.n === null ? "+" : String(s.n));
+
+/**
+ * One line per step, then one closing line (SC-2842). `SETUP: nothing owed`
+ * only when no step is OWED or UNMEASURED; acknowledged steps ride beside it
+ * and are never counted. Otherwise the closing line names each owed step with
+ * its exact command and each step it could not read.
+ */
+export function setupReport(rows: { step: SetupStep; state: StepState }[]): string[] {
+  const lines = rows.map(({ step, state }) => {
+    const head = `[${label(step)}] ${step.title}`;
+    switch (state.kind) {
+      case "MET": return `${head} — MET: ${state.detail}`;
+      case "OWED": return `${head} — OWED: ${state.command}`;
+      case "UNMEASURED": return `${head} — UNMEASURED: ${state.why}`;
+      case "ACKNOWLEDGED": return `${head} — ACKNOWLEDGED, not read: ${state.note}`;
+    }
+  });
+  const owed = rows.filter(r => r.state.kind === "OWED");
+  const unread = rows.filter(r => r.state.kind === "UNMEASURED");
+  const attested = rows.filter(r => r.state.kind === "ACKNOWLEDGED");
+  const beside = attested.length > 0 ? ` (acknowledged, not read: ${attested.map(r => r.step.key).join(", ")})` : "";
+  if (rows.length === 0 || owed.length > 0 || unread.length > 0) {
+    const parts = [
+      ...owed.map(r => `step ${label(r.step)} owed — ${(r.state as { command: string }).command}`),
+      ...unread.map(r => `step ${label(r.step)} UNMEASURED — ${(r.state as { why: string }).why}`),
+    ];
+    return [...lines, `SETUP: not done — ${parts.length > 0 ? parts.join("; ") : "no step was read"}${beside}`];
+  }
+  return [...lines, `${NOTHING_OWED}${beside}`];
+}

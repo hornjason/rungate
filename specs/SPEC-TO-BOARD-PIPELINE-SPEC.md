@@ -709,9 +709,11 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       placement: Phase 7
       proved-by: test/live-board-items.test.ts "SC-2841: the classification is data, pinned to the IDs the ADR names"
       fingerprint: f2f6bdad
-- [ ] SC-2842: `rungate scaffold --setup` runs every consumer-setup step as one table of steps (ADR-047) and ends, after one line per step, on one closing line: `SETUP: nothing owed` only when every step that can be read was read, none is owed and none is `UNMEASURED`, with each attested step (the stored secret, Renovate) printed beside it as acknowledged, not read, otherwise each owed step named with its exact command; a step it could not read is printed `UNMEASURED` with its reason and is never counted as done, and a step a person attested to is listed as acknowledged, not read: the Renovate App is recorded once as acknowledged by the person who installed it, and the owner, bot and Claude billing logins are read from each CLI's own status (behavioral)
+- [x] SC-2842: `rungate scaffold --setup` runs every consumer-setup step as one table of steps (ADR-047) and ends, after one line per step, on one closing line: `SETUP: nothing owed` only when every step that can be read was read, none is owed and none is `UNMEASURED`, with each attested step (the stored secret, Renovate) printed beside it as acknowledged, not read, otherwise each owed step named with its exact command; a step it could not read is printed `UNMEASURED` with its reason and is never counted as done, and a step a person attested to is listed as acknowledged, not read: the Renovate App is recorded once as acknowledged by the person who installed it, and the owner, bot and Claude billing logins are read from each CLI's own status (behavioral)
       needs: test
       placement: Phase 7
+      proved-by: test/setup-steps.test.ts "SC-2842: the table is the one source of the steps"
+      fingerprint: a02a88da
 - [ ] SC-2843: `rungate scaffold --bot <login>` makes that login a collaborator on the repository with write access and a writer on the project board, defaulting to `rungate-bot` under `--setup`, and reads both back afterwards; a login it cannot read access for is printed `UNMEASURED`, never done (ADR-047) (behavioral)
       needs: test
       placement: Phase 7

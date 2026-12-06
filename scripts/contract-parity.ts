@@ -1132,6 +1132,10 @@ export function trackedWriteSites(root: string, tracked: Set<string>): TrackedWr
  */
 export const KNOWN_UNDECLARED_WRITES: Record<string, string> = {
   "lib/scaffold/steps.ts → .claude": "the scaffolder writes .claude/rungate.json and settings.local.json",
+  "lib/scaffold/setup-steps.ts → .claude":
+    "`scaffold --acknowledge <step>` writes .claude/setup-acknowledgements.json (ADR-047, SC-2842): a person's " +
+    "record that a step nothing can read was done. It is that person's act and that person commits it; a harness " +
+    "that committed it would be attesting for them",
   "lib/scaffold/steps.ts → tsconfig.json": "scaffold seeds a tsconfig for a project that has none",
   "lib/scaffold/steps.ts → .gitignore": "scaffold appends ignore rules",
   "lib/config-trackable.ts → .gitignore":
