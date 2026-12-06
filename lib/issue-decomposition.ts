@@ -1391,7 +1391,10 @@ export function unreadablePlanHeader(text: string): string | null {
     if (heading) {
       if (/decomposition/i.test(heading.text)) {
         // A nested heading that names Decomposition never narrows the section already open.
-        section = section === null ? heading.level : Math.min(section, heading.level);
+        // A bold-only heading has no level of its own: it opens at 2, so a `###` sub-heading
+        // beneath it stays inside the section and only a `#`/`##` heading closes it.
+        const opens = bold ? 2 : heading.level;
+        section = section === null ? opens : Math.min(section, opens);
       } else if (section !== null && heading.level <= section) section = null;
       continue;
     }
