@@ -117,6 +117,7 @@ printf '%s\\n' "$*" >> "$dir/curl-argv.txt"
 case "$*" in
   *"-X PATCH"*) cat > "$dir/patch.json"; printf '{}' ;;
   *"/actions/runs/"*) [ -f "$dir/conclusion.txt" ] || exit 22; printf '{"conclusion":"%s"}' "$(cat "$dir/conclusion.txt")" ;;
+  *"/compare/"*) [ -f "$dir/compare.json" ] || exit 22; cat "$dir/compare.json" ;;
   *"/comments"*) [ -f "$dir/comments.json" ] || exit 22; cat "$dir/comments.json" ;;
   *) exit 22 ;;
 esac
@@ -299,6 +300,58 @@ describe("UD: the decide step", () => {
       expect(r.outputs).toMatchObject({ unchanged: "no", digest: d0, skipped: "2" });
     } finally {
       rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  // #3887: a blocked round whose finding names a file the base has since changed gets a fresh round.
+  test("UD-9: a blocking finding's file changed on the base gets a fresh round; an untouched one still repeats", () => {
+    const rig = makeRig();
+    const finding = (file: string, severity = "high") => ({ severity, file, line: 1, summary: "s" });
+    const compare = (...files: string[]) =>
+      writeFileSync(join(rig.dir, "compare.json"), JSON.stringify({ files: files.map(filename => ({ filename })) }));
+    const decide = (script = buildUnchangedScript()) => {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      return run(script, rig, decideEnv(rig, rig.base1));
+    };
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
+
+      // The finding's file is in the base's change: not repeated, and nothing is recorded as a repeat.
+      ledger(rig.dir, [entry(d0, { base: rig.base0, findings: [finding("other.txt")] })]);
+      compare("other.txt");
+      const moved = decide();
+      expect(moved.outputs).toMatchObject({ unchanged: "no", digest: d0 });
+      expect(moved.stdout).toContain("other.txt, which the base branch has changed");
+      expect(existsSync(join(rig.dir, "patch.json"))).toBe(false);
+      expect(readFileSync(join(rig.dir, "curl-argv.txt"), "utf8")).toContain(`/compare/${rig.base0}...${rig.base1}`);
+
+      // The base changed some other file: the repeat stands.
+      compare("elsewhere.txt");
+      expect(decide().outputs.unchanged).toBe("yes");
+
+      // The finding is advisory: the repeat stands.
+      ledger(rig.dir, [entry(d0, { base: rig.base0, findings: [finding("other.txt", "low")] })]);
+      compare("other.txt");
+      expect(decide().outputs.unchanged).toBe("yes");
+
+      // No base on the entry (written before #3887), or the files unreadable: the repeat stands.
+      ledger(rig.dir, [entry(d0, { findings: [finding("other.txt")] })]);
+      expect(decide().outputs.unchanged).toBe("yes");
+      ledger(rig.dir, [entry(d0, { base: rig.base0, findings: [finding("other.txt")] })]);
+      rmSync(join(rig.dir, "compare.json"), { force: true });
+      expect(decide().outputs.unchanged).toBe("yes");
+
+      // The mutant: without the early return the moved file is repeated like any other.
+      const real = buildUnchangedScript();
+      const clause = 'if [ -n "${hit}" ]; then finish';
+      expect(real.split(clause).length - 1).toBe(1);
+      compare("other.txt");
+      expect(decide(real.replace(clause, "if false; then finish")).outputs.unchanged).toBe("yes");
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+      rmSync(join(rig.dir, "compare.json"), { force: true });
     }
   });
 });

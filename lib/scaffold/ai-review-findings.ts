@@ -2607,6 +2607,20 @@ export function readReviewRound(path: string | undefined): number | null {
   return Number.isSafeInteger(round) && round >= 1 ? round : null;
 }
 
+/**
+ * #3887: the path prefixes the reviewer cannot read, because the generated
+ * review restores the base's copy of them (a fix to one on the pull request or
+ * on the base never reaches it).
+ */
+export const AI_REVIEW_UNREADABLE_PATH_PREFIXES: readonly string[] = [".github/workflows/"];
+
+/** The finding's normalised path when the reviewer cannot read it, else `null`. */
+export function unreadableReviewerPath(finding: Record<string, unknown>): string | null {
+  const named = normaliseRepoPath(finding[AI_REVIEW_FINDING_FIELDS.file]);
+  if (named === null) return null;
+  return AI_REVIEW_UNREADABLE_PATH_PREFIXES.some(p => named.startsWith(p)) ? named : null;
+}
+
 /** The changed-file set `findingPathScope` compares against, or `null` when the scope was not measured (readPayload builds the same set). */
 function touchedFrom(scope: AiReviewScopeReading): ReadonlySet<string> | null {
   if (scope.status !== "MEASURED") return null;
@@ -3146,6 +3160,37 @@ function readPayload(
   suppressionOut.unmeasured = suppressionUnmeasured;
   const kept = list.filter((_, i) => repeatOf[i] === null);
 
+  // #3887: a blocking finding that repeats an earlier round's, about a file the
+  // reviewer cannot read, is asked of the same gate the advisory ones go to.
+  // It is never DROPPED (it stays in `reported`); a repeat that is read as
+  // repeating stops blocking, because the reviewer is re-raising it from the
+  // base's copy of a file the pull request's own change to it never reaches.
+  // A gate that threw, answered about another number of findings or said it
+  // could not establish the prior leaves every one of them blocking.
+  const unreadableRepeats = new Set<unknown>();
+  if (suppress !== null) {
+    const candidates = kept.filter(
+      item =>
+        item !== null &&
+        typeof item === "object" &&
+        !Array.isArray(item) &&
+        findingMustAlwaysBeReported(item) &&
+        unreadableReviewerPath(item as Record<string, unknown>) !== null,
+    );
+    if (candidates.length > 0) {
+      try {
+        const verdict = suppress(candidates);
+        if (verdict.unmeasured === null && verdict.repeat.length === candidates.length) {
+          verdict.repeat.forEach((why, k) => {
+            if (typeof why === "string") unreadableRepeats.add(candidates[k]);
+          });
+        }
+      } catch {
+        // Fail toward blocking: nothing was established, so nothing is demoted.
+      }
+    }
+  }
+
   kept.forEach((item, i) => {
     if (item === null || typeof item !== "object" || Array.isArray(item)) {
       reasons.push("FINDING_NOT_AN_OBJECT");
@@ -3260,6 +3305,16 @@ function readPayload(
           )}, which has ${past.count} line(s) in the tree the reviewer read. A line that does ` +
             `not exist cannot be located, so it is reported and does not block. Whether the ` +
             `finding is right is not decided here — only that it cites nothing`,
+        );
+        return;
+      }
+      // #3887: a repeat about a file the reviewer cannot read.
+      if (unreadableRepeats.has(item)) {
+        demoted += 1;
+        detail.push(
+          `finding ${i} repeats an earlier round's and names ${JSON.stringify(unreadableReviewerPath(finding))}, ` +
+            `which the reviewer cannot read: UNREADABLE ${unreadableReviewerPath(finding)}. It is reported ` +
+            `and does not block on the pull request's own diff alone`,
         );
         return;
       }
