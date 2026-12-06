@@ -72,6 +72,7 @@ import {
   EXEMPTION_PREFIX,
   commentTargetSentence,
   declaredExemption,
+  jasonAskCitation,
   exemptionReason,
   filingFinding,
   intentsInRun,
@@ -3463,7 +3464,7 @@ describe("FG-137..FG-139, FG-153, FG-156, FG-158, FG-169, FG-177: a mutant turns
   /** `M1` — the declaration is read and never acted on. */
   const M1 = "declared === null";
   /** `M2` — the closed list stops being closed. */
-  const M2 = "if (token in COMMENT_EXEMPTIONS) return token as CommentExemption;";
+  const M2 = "if (Object.hasOwn(COMMENT_EXEMPTIONS, token)) return token as CommentExemption;";
   /**
    * `M3` — the cap never binds, however much the run has filed.
    *
@@ -5446,11 +5447,13 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // to admit one good finding is how this leaks back, and it will look
     // reasonable at the time."* A prose instruction is not one that
     // survives the next agent with a good reason; this is.
+    // #3881 added the fourth, `jason-ask`, on Jason's own words (it is not a
+    // per-finding judgement: it is verified against a recorded comment).
     expect(
       Object.keys(COMMENT_EXEMPTIONS).sort(),
-      "adding a fourth clause is how the per-finding judgement comes back — " +
+      "adding a fifth clause is how the per-finding judgement comes back — " +
         "the cap is the gate, and this list is only the record of why",
-    ).toEqual(["evidence-expires", "green-check-lies", "out-of-pr-diff"]);
+    ).toEqual(["evidence-expires", "green-check-lies", "jason-ask", "out-of-pr-diff"]);
   });
 
   test("FG-174: a remote read that FAILED is not a checkout with no origin", async () => {
@@ -5631,8 +5634,9 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // waivable and a member removed cannot go unnoticed. Two directions,
     // because membership and non-membership are different claims.
     const unwaivable = Object.keys(UNWAIVABLE_REFUSALS) as ArbiterRefusal[];
-    expect(unwaivable.sort(), "the three that make no claim about a finding").toEqual([
+    expect(unwaivable.sort(), "the four that make no claim about a finding").toEqual([
       "COMMENT_INSTEAD",
+      "JASON_ASK_UNVERIFIED",
       "OVER_CAP",
       "UNMEASURED_CAP",
     ]);
@@ -9178,5 +9182,197 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
     expect(repoFilingsCap(null).cap).toBe(REPO_FILINGS_PER_DAY);
     // A row from before ADR-020 (`ceiling: false`) is a reading all the same.
     expect(repoFilingsCap({ reading: "MEASURED", opened: 1, closed: 2, ceiling: false }).cap).toBe(NET_GROWTH_CEILING);
+  });
+});
+
+/**
+ * FG-325..FG-336: the cap's fourth route — `Cannot be a comment: jason-ask` (#3881).
+ *
+ * A filing declaring `jason-ask` is verified against the repository
+ * owner's recorded words and the comment that holds them; it waives NO cap
+ * (the waiver is #3909). Every row
+ * holds the ALLOWANCE fixed — spent, in this run — and varies what the cited
+ * comment says, who wrote it, or whether it could be read. FG-326 is the
+ * control: a spent allowance with no `jason-ask` is `OVER_CAP`; FG-325 shows a
+ * verified ask is `OVER_CAP` too.
+ */
+describe("FG-325..FG-332: a verified recorded ask is recorded and waives no cap", () => {
+  let dir: string;
+  const at = "2026-12-06T12:00:00.000Z";
+  const WORDS = "2. Yes, and make the filing cap adjustable";
+  const LINE = `Jason, 2026-12-06: "${WORDS}"`;
+  const URL = "https://github.com/hornjason/rungate/issues/3881#issuecomment-7448664804";
+  const ASK_DECLARED = DECLARED.replace("out-of-pr-diff", "jason-ask");
+
+  const filing = (declared: string = ASK_DECLARED, cite = `${LINE}\n${URL}`) =>
+    `gh issue create --repo hornjason/rungate --title "adjustable filing cap exemption" --body ${shellQuoted(
+      `lib/issue-filing-gate.ts needs an exemption. Claim 7.\n\n${declared}\n\n${cite}`,
+    )}`;
+
+  const spent = () => [
+    {
+      at,
+      key: `b.1/${at}/0${INTENT_KEY_SUFFIX}`,
+      id: "new",
+      title: "already filed by this run",
+      symptomHash: "h",
+      category: "correctness" as const,
+      severity: null,
+      disposition: "ISSUE" as const,
+      refusal: null,
+      emitted: false,
+      withheldBy: INTENT_PENDING,
+      jury: null,
+      duplicateOf: [],
+      overridden: false,
+      refiledAfter: null,
+      exemption: "out-of-pr-diff" as const,
+      intent: true,
+      run: runIdFor(dir).run!,
+    },
+  ];
+
+  const commentBy =
+    (login: string, body: string = `${LINE} (recorded by the helm)\nmore`, createdAt = "2026-12-06T10:00:00Z") =>
+    async () => ({ login, body, createdAt });
+
+  const run = (
+    cmd: string,
+    reader: (ref: { owner: string; repo: string; commentId: number }) => Promise<{ login: string; body: string }>,
+    readLedger: () => unknown = spent,
+    appended: unknown[] = [],
+  ) =>
+    filingGate(cmd, {
+      projectRoot: dir,
+      now: at,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: readLedger as never,
+      appendLedger: row => (appended.push(row), true),
+      readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
+      readPlan: { list: () => [] as string[], show: () => null },
+      readJasonAskComment: reader,
+    });
+
+  beforeAll(() => {
+    dir = join(scratch, "jason-ask");
+    mkdirSync(dir, { recursive: true });
+  });
+
+  test("FG-325: at the cap, a verified owner ask is read once and recorded, but the cap still refuses OVER_CAP", async () => {
+    const reads: unknown[] = [];
+    const appended: any[] = [];
+    const r = await run(filing(), async ref => (reads.push(ref), commentBy("hornjason")()), spent, appended);
+    expect(r.rows, "one clause").toHaveLength(1);
+    expect(r.rows[0].refusal, "the cap is not waived (#3909 carries the waiver)").toBe("OVER_CAP");
+    expect(r.rows[0].emitted).toBe(false);
+    expect(r.rows[0].exemption, "the ledger row shows the exemption").toBe("jason-ask");
+    expect(reads, "one REST read of the cited comment, once").toMatchObject([
+      { owner: "hornjason", repo: "rungate", commentId: 7448664804 },
+    ]);
+    const under = await run(filing(), commentBy("hornjason"), () => []);
+    expect(under.rows[0].refusal, "under the cap a verified ask files normally").toBeNull();
+    expect(under.rows[0].jasonAskBy).toBe(URL);
+  });
+
+  test("FG-326 CONTROL: the SAME spent allowance without a jason-ask declaration is OVER_CAP, and nothing is read", async () => {
+    let reads = 0;
+    const r = await run(filing(DECLARED), async () => (reads++, commentBy("hornjason")()));
+    expect(r.rows[0].refusal, "the allowance really is spent").toBe("OVER_CAP");
+    expect(r.rows[0].jasonAskBy, "the column is present on every row").toBeNull();
+    expect(reads, "a filing that does not declare it pays no read").toBe(0);
+  });
+
+  test("FG-327: a comment by another account is JASON_ASK_UNVERIFIED, not the cap", async () => {
+    const r = await run(filing(), commentBy("someone-else"));
+    expect(r.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    expect(r.refusal).toContain("someone-else");
+    expect(r.rows[0].emitted).toBe(false);
+  });
+
+  test("FG-328: a quote that differs from the comment's first line is JASON_ASK_UNVERIFIED", async () => {
+    const r = await run(filing(), commentBy("hornjason", 'Jason, 2026-12-06: "2. No"\nthe rest'));
+    expect(r.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    // A comment that merely MENTIONS the line further down does not open with it.
+    const r2 = await run(filing(), commentBy("hornjason", `preamble\n${LINE}`));
+    expect(r2.rows[0].refusal, "the line must open the comment").toBe("JASON_ASK_UNVERIFIED");
+  });
+
+  test("FG-329: a comment that cannot be read is JASON_ASK_UNVERIFIED, never a silent fall back to the cap", async () => {
+    const r = await run(filing(), async () => {
+      throw new Error("HTTP 404");
+    });
+    expect(r.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    expect(r.refusal).toContain("could not be read");
+  });
+
+  test("FG-330: the pipeline account's comment does NOT count (owner-only), and a declaration with no citation is refused", async () => {
+    const piped = await run(filing(), commentBy("rungate-bot"));
+    expect(piped.rows[0].refusal, "every agent posts as rungate-bot").toBe("JASON_ASK_UNVERIFIED");
+    expect(piped.refusal).toContain("only the owner's own comment");
+    let reads = 0;
+    const bare = await run(filing(ASK_DECLARED, ""), async () => (reads++, commentBy("hornjason")()));
+    expect(bare.rows[0].refusal, "no quoted line and URL, nothing to verify").toBe("JASON_ASK_UNVERIFIED");
+    expect(reads).toBe(0);
+  });
+
+  test("FG-331: an unreadable ledger still refuses a verified ask", async () => {
+    const r = await run(filing(), commentBy("hornjason"), () => null);
+    expect(r.rows[0].refusal).toBe("UNMEASURED_CAP");
+  });
+
+  test("FG-333: no label carries an UNVERIFIED jason-ask past a waivable refusal, under the cap or at it", async () => {
+    // The clause is claimless, so it already carries NO_CLAIM — which
+    // `--label arbiter-override` waives. Verification must replace that
+    // refusal, not defer to it, or the label lands an unverified ask.
+    const claimless = `gh issue create --repo hornjason/rungate --label ${FILING_OVERRIDE_LABEL} --title "adjustable filing cap exemption" --body ${shellQuoted(
+      `\`pullRequestCache\` in lib/pr-cache.ts holds 72 entries for 36 hours.\n\n${ASK_DECLARED}\n\n${LINE}\n${URL}`,
+    )}`;
+    for (const ledger of [() => [], spent] as const) {
+      const bad = await run(claimless, commentBy("someone-else"), ledger);
+      expect(bad.rows[0].refusal, "the label waives nothing here").toBe("JASON_ASK_UNVERIFIED");
+      expect(bad.rows[0].emitted).toBe(false);
+      expect(bad.refusal).not.toBeNull();
+    }
+  });
+
+  test("FG-334: the gate does not itself refuse a reused ask — that is split out (successor issue)", async () => {
+    const used = [...spent(), { ...spent()[0], key: "k2", jasonAskBy: URL, emitted: true, intent: false }];
+    const again = await run(filing(), commentBy("hornjason"), () => used);
+    expect(again.rows[0].refusal, "no ledger-based consumed check in this change; the cap still binds").toBe("OVER_CAP");
+  });
+
+  test("FG-336: an ask made on another repository of the same owner is JASON_ASK_UNVERIFIED", async () => {
+    const elsewhere = URL.replace("/rungate/", "/some-other-repo/");
+    const other = await run(filing(ASK_DECLARED, `${LINE}\n${elsewhere}`), commentBy("hornjason"));
+    expect(other.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    expect(other.refusal).toContain("not on the repository being filed to");
+  });
+
+  test("FG-335: the cited date must match the comment's creation, and the URL must be the owner's own repository", async () => {
+    const stale = await run(filing(), commentBy("hornjason", undefined, "2026-11-20T10:00:00Z"));
+    expect(stale.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    expect(stale.refusal).toContain("not created on the quoted date");
+    const noDate = await run(filing(), async () => ({ login: "hornjason", body: `${LINE}\nx` }));
+    expect(noDate.rows[0].refusal, "an unreadable creation time is unverified").toBe("JASON_ASK_UNVERIFIED");
+    const foreign = URL.replace("hornjason", "stranger");
+    const other = await run(filing(ASK_DECLARED, `${LINE}\n${foreign}`), commentBy("hornjason"));
+    expect(other.rows[0].refusal).toBe("JASON_ASK_UNVERIFIED");
+    expect(other.refusal).toContain("not the repository owner's");
+  });
+
+  test("FG-332: the citation parse, the declaration token and the refusal text", () => {
+    expect(jasonAskCitation(`x\n${LINE} (recorded at ${URL})`)).toMatchObject({
+      line: LINE,
+      url: URL,
+      owner: "hornjason",
+      repo: "rungate",
+      commentId: 7448664804,
+    });
+    expect(jasonAskCitation(LINE), "a quote with no URL").toBeNull();
+    expect(jasonAskCitation(URL), "a URL with no quote").toBeNull();
+    expect(declaredExemption(`${EXEMPTION_PREFIX} jason-ask`)).toBe("jason-ask");
+    expect(declaredExemption(`${EXEMPTION_PREFIX} constructor`), "an inherited Object key is no declaration").toBeNull();
+    const text = exemptionReason({ reading: "NO_PR", branch: "b" } as never);
+    expect(text, "the refusal does not advertise the fourth route to every filer").not.toContain("jason-ask");
   });
 });

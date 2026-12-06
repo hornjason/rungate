@@ -28,6 +28,8 @@ export interface GitHubClient {
   rest: {
     issues: {
       get: (params: { owner: string; repo: string; issue_number: number }) => Promise<{ data: any }>;
+      /** One issue comment by its id — what `jason-ask` reads once (#3881). */
+      getComment: (params: { owner: string; repo: string; comment_id: number }) => Promise<{ data: any }>;
       create: (params: { owner: string; repo: string; title: string; body?: string; labels?: string[] }) => Promise<{ data: any }>;
       createComment: (params: { owner: string; repo: string; issue_number: number; body: string }) => Promise<{ data: any }>;
       addLabels: (params: { owner: string; repo: string; issue_number: number; labels: string[] }) => Promise<{ data: any }>;
