@@ -2348,3 +2348,19 @@ describe("#3912: Ready's depth has a floor at the lanes' total workers (board.re
     expect(sel.promote).toHaveLength(4);
   });
 });
+
+describe("#3912: every Ready depth caller goes through the floor", () => {
+  const read = (rel: string) => readFileSync(join(import.meta.dir, "..", rel), "utf-8");
+
+  test("no script or lane-health call uses a bare readyCap(...) as the depth", () => {
+    for (const rel of ["scripts/board-ready.ts", "scripts/board-mirror.ts", "scripts/work-status.ts", "lib/board-lane-health.ts"]) {
+      const src = read(rel);
+      expect(src, `${rel} must call readyDepth`).toMatch(/readyDepth\(/);
+      // every `readyCap(` call sits inside a readyDepth(...) argument list (or lane-health's own
+      // `byThroughput` binding, which readyDepth then receives): look back over the call's own statement
+      const calls = [...src.matchAll(/readyCap\(/g)].length;
+      const wrapped = [...src.matchAll(/(?:readyDepth\(|byThroughput =)[^;]*?readyCap\(/g)].length;
+      expect(wrapped, `${rel}: ${calls} readyCap( call(s), ${wrapped} inside readyDepth(`).toBe(calls);
+    }
+  });
+});
