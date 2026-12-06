@@ -337,7 +337,9 @@ export function mergeBaseReadingOf(
  * identically, and neither may say UNMEASURED.
  */
 export function sameShort(head: string, base: string): boolean {
-  return head === base && !/UNMEASURED/.test(head);
+  // Line 1 is the exit and command, line 2 the item's own text; a reading is what follows. A silent exit says nothing about the board.
+  const said = head.split("\n").slice(2).some((l) => l.trim() !== "");
+  return head === base && said && !/UNMEASURED/.test(head);
 }
 
 /**
@@ -363,7 +365,7 @@ export function splitInherited<T extends { id: string; report: string }>(
         item,
         line:
           `INHERITED: short on main too — ${item.id} reads short at this head and at the merge base ${base.slice(0, 8)}; ` +
-          `the pull request did not cause it (the live readings are recorded on #${BOARD_LIVE_READINGS_ISSUE}, board-live-readings).\n` +
+          `the refusal is the same at both ends, so this diff did not change the reading (the live readings are recorded on #${BOARD_LIVE_READINGS_ISSUE}, board-live-readings).\n` +
           `     head reading:\n     ${item.report.split("\n").join("\n     ")}\n` +
           `     merge base reading:\n     ${m.report.split("\n").join("\n     ")}`,
       });

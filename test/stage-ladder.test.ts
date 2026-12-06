@@ -436,7 +436,7 @@ function mergeBaseReader(): { base: string; read: (item: LiveShort) => MergeBase
         rmSync(fresh, { recursive: true, force: true });
       }
     },
-    describe: (item, r) => refusal({ ...item, what: "" }, r as ReturnType<Exec>),
+    describe: (item, r) => refusal({ what: "", ...item }, r as ReturnType<Exec>),
     // The merge base's tree has no installed packages of its own: its commands run on this one's.
     prepare: (dir) => {
       if (existsSync(join(ROOT, "node_modules"))) symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));

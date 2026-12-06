@@ -248,10 +248,10 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
 
 
   // ADR-048: a short live item is read again at the merge base; main short too is not the pull request's.
-  const items = [{ id: "B1", report: "B1 exited 1: cmd\n     criterion-coverage 93 of 94" }, { id: "E2", report: "head: short too" }];
+  const items = [{ id: "B1", report: "B1 exited 1: cmd\n     what\n     criterion-coverage 93 of 94" }, { id: "E2", report: "head: short too" }];
 
   test("SC-2850: an item short at the merge base too is inherited, and one the merge base reads met stays the pull request's", () => {
-    const { own, inherited } = splitInherited(items, (i) => (i.id === "B1" ? { read: "short", report: "B1 exited 1: cmd\n     criterion-coverage 93 of 94" } : { read: "met", report: "" }), "deadbeefcafe");
+    const { own, inherited } = splitInherited(items, (i) => (i.id === "B1" ? { read: "short", report: "B1 exited 1: cmd\n     what\n     criterion-coverage 93 of 94" } : { read: "met", report: "" }), "deadbeefcafe");
     expect(inherited.map((i) => i.item.id)).toEqual(["B1"]);
     expect(own.map((o) => o.item.id)).toEqual(["E2"]);
     expect(inherited[0].line).toContain("INHERITED: short on main too");
@@ -261,14 +261,15 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
   });
 
   test("SC-2850: a merge-base short that is not the head's own short, or is UNMEASURED, is not inherited", () => {
-    const head = [{ id: "B2", report: "B2 exited 1: cmd\n     short on criterion Y" }];
+    const head = [{ id: "B2", report: "B2 exited 1: cmd\n     what\n     short on criterion Y" }];
     const cases: [string, string][] = [
-      ["a different failure than the head's", "B2 exited 1: cmd\n     short on criterion X"],
-      ["a different exit status", "B2 exited 2: cmd\n     short on criterion Y"],
-      ["an unmeasured board at both ends", "B2 exited 1: cmd\n     UNMEASURED"],
+      ["a different failure than the head's", "B2 exited 1: cmd\n     what\n     short on criterion X"],
+      ["a different exit status", "B2 exited 2: cmd\n     what\n     short on criterion Y"],
+      ["a silent exit at both ends", "B2 exited 1: cmd\n     what\n     "],
+      ["an unmeasured board at both ends", "B2 exited 1: cmd\n     what\n     UNMEASURED"],
     ];
     for (const [why, report] of cases) {
-      const { own, inherited } = splitInherited(why.includes("both") ? [{ id: "B2", report }] : head, () => ({ read: "short", report }), "deadbeefcafe");
+      const { own, inherited } = splitInherited(why.includes("at both") ? [{ id: "B2", report }] : head, () => ({ read: "short", report }), "deadbeefcafe");
       expect(inherited, `${why} was excused as INHERITED`).toEqual([]);
       expect(own.length).toBe(1);
     }
@@ -325,9 +326,10 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
         writeFileSync(counter, (existsSync(counter) ? readFileSync(counter, "utf-8") : "") + "x");
         return spawnSync("bash", ["-c", cmd], { cwd, encoding: "utf-8" });
       };
-      const reader = mergeBaseItemReader({ git: g, base, dir, exec, describe: (i, r) => `${i.id} exited ${r.status}` });
-      const short = reader.read({ id: "B1", verify: "grep -qx met v.txt" });
+      const reader = mergeBaseItemReader({ git: g, base, dir, exec, describe: (i, r) => `${i.id} exited ${r.status} ${(i as { what?: string }).what ?? "NO-WHAT"}` });
+      const short = reader.read({ id: "B1", verify: "grep -qx met v.txt", what: "the item's words" } as { id: string; verify: string });
       expect(short.read, "the head's tree was read as the merge base's").toBe("short");
+      expect(short.read === "short" ? short.report : "", "the item's own text never reached the describer, so no real report can equal the head's").toContain("the item's words");
       expect(readFileSync(counter, "utf-8").length, "a short was taken once").toBe(2);
       // An item, or a command, that main's plan does not hold is not a reading of main.
       const added = reader.read({ id: "E9", verify: "grep -qx met v.txt" });
