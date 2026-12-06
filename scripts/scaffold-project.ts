@@ -25,9 +25,7 @@ import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile }
 const args = process.argv.slice(2);
 // ADR-047, SC-2842. `--acknowledge <step>` takes a value, which is not the project path.
 const { setup, acknowledge, valueAt } = parseSetupFlags(args);
-// ADR-047, SC-2846: `--ai-review vertex` and the `--vertex-*` flags take values too.
-const aiReviewValueAts = parseAiReviewFlags(args).valueAts;
-const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && !aiReviewValueAts.includes(i));
+const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && !parseAiReviewFlags(args).valueAts.includes(i)); // SC-2846: `--ai-review` and `--vertex-*` take values too
 const typeFlag = args.find(arg => arg.startsWith('--type='))?.split('=')[1] ||
                  (args.indexOf('--type') !== -1 ? args[args.indexOf('--type') + 1] : null);
 const fix = args.includes('--fix');
@@ -98,11 +96,9 @@ console.log("---");
 // a stack trace. Checked here, on the real project, before either branch: an
 // audit runs the steps against a clone it deletes before this catch prints,
 // so the refusal raised inside the clone would name a path that is gone.
-let aiReview: { lines: string[]; unmeasured: number } = { lines: [], unmeasured: 0 };
-try {
+let aiReview: { lines: string[]; unmeasured: number } = { lines: [], unmeasured: 0 }; try {
 assertScaffoldConfigReadable(projectPath);
-// ADR-047, SC-2846: before the write steps, so a `--fix` regenerates ai-review.yml from the ci.vertex this run wrote.
-aiReview = await applyAiReviewFlag(projectPath, args, { audit: !fix });
+aiReview = await applyAiReviewFlag(projectPath, args, { audit: !fix }); // SC-2846: before the write steps, so --fix regenerates ai-review.yml from the ci.vertex this run wrote
 if (fix) {
   runScaffoldWriteSteps(projectPath, projectType, actions, { force, commit, profile, autoFix, pruneConsumers });
 } else {
@@ -182,8 +178,7 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 
 // ADR-047, #3900: the flags write to GitHub with or without --fix (an audit says so); UNMEASURED exits 1. The table below only reads.
 const repoSettingFlags = await applyRepoSettingFlags(projectPath, args, undefined, !fix);
-for (const line of repoSettingFlags.lines) console.log(line);
-for (const line of aiReview.lines) console.log(line);
+for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(line);
 // #2051, SC-2749: what the scaffold cannot do. Read, never written, and
 // printed after the report so it is the last thing a reader sees. Each line is
 // one command, or UNMEASURED with why — never "done". It ends with the project
