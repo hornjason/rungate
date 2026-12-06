@@ -37,6 +37,7 @@ import {
 } from "../lib/gate-refusal-currency";
 import { BUNDLE_END, BUNDLE_START } from "../scripts/build-workflow-launch";
 import { writeGateResult } from "../gates/orchestrator";
+import { noGhLogin } from "./helpers/no-gh-login";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const SHIP = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
@@ -587,6 +588,7 @@ describe("#532: the gate runner records what it measured, not only what it faile
     );
 
     const runner = join(REPO_ROOT, "gates", "run-gate.ts");
+    const noGh = noGhLogin();
     spawnSync(
       "bun",
       ["run", runner, "--gate", "scope", "--slug", "light", "--issue", "9999",
@@ -595,9 +597,10 @@ describe("#532: the gate runner records what it measured, not only what it faile
         encoding: "utf-8",
         timeout: 120000,
         cwd: REPO_ROOT,
-        env: { ...process.env, RUNGATE_WORK_DIR: WORK, RUNGATE_SKIP_AGENTS: "1", GITHUB_TOKEN: "", GH_TOKEN: "" },
+        env: { ...process.env, RUNGATE_WORK_DIR: WORK, RUNGATE_SKIP_AGENTS: "1", GITHUB_TOKEN: "", GH_TOKEN: "", PATH: noGh.PATH },
       },
     );
+    noGh.cleanup();
 
     const written = JSON.parse(readFileSync(join(dir, "workflow-state.json"), "utf-8"));
     const gate = written.gates?.scope;

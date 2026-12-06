@@ -6,6 +6,9 @@
  * All tests mock HTTP calls — never hit real GitHub API (spec constraint).
  */
 import { describe, test, expect, mock, beforeEach, afterEach, afterAll } from "bun:test";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * The options the most recent Octokit construction received. #139 is about
@@ -92,7 +95,18 @@ describe("lib/github.ts", () => {
   afterAll(() => {
     if (originalToken === undefined) delete process.env.GITHUB_TOKEN;
     else process.env.GITHUB_TOKEN = originalToken;
+    process.env.PATH = originalPath;
+    rmSync(noGhDir, { recursive: true, force: true });
   });
+
+  // #3817: with both variables unset the client asks `gh auth token`. The
+  // "no token" cases below mean no credential anywhere, so `gh` here is a stub
+  // that is never logged in, not whichever login the developer's machine has.
+  const originalPath = process.env.PATH;
+  const noGhDir = mkdtempSync(join(tmpdir(), "no-gh-"));
+  writeFileSync(join(noGhDir, "gh"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(noGhDir, "gh"), 0o755);
+  process.env.PATH = `${noGhDir}:${originalPath}`;
 
   beforeEach(() => {
     // Set a fake token so createGitHubClient() doesn't throw

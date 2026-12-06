@@ -18,6 +18,7 @@
  * eliminating the read-merge-write race condition that PUT would require.
  */
 
+import { spawnSync } from "node:child_process";
 import { Octokit } from "@octokit/rest";
 
 
@@ -171,7 +172,8 @@ export interface ListPRsOptions {
 // ── Client factory ─────────────────────────────────────────────────────────
 
 /**
- * Create a GitHub client authenticated via GITHUB_TOKEN env var.
+ * Create a GitHub client authenticated via GITHUB_TOKEN, GH_TOKEN or, when
+ * neither is set, the token `gh auth token` prints (#3817).
  * Client is created once per call — callers should cache the instance
  * (D-4: single auth point, created once per process).
  */
@@ -179,8 +181,9 @@ export function createGitHubClient(): GitHubClient {
   const token = resolveGitHubToken();
   if (!token) {
     throw new Error(
-      "GITHUB_TOKEN environment variable is not set — required for GitHub API access " +
-        "(GH_TOKEN is also accepted)",
+      "no GitHub credential found — GITHUB_TOKEN environment variable is not set, GH_TOKEN is not set, " +
+        "and `gh auth token` printed none (gh is not installed or not logged in); " +
+        "set GITHUB_TOKEN or GH_TOKEN, or run `gh auth login`",
     );
   }
   const baseUrl = resolveApiBaseUrl();
@@ -400,7 +403,46 @@ export function resolveGitHubToken(
     // 401s with nothing pointing at the whitespace as the cause.
     if (v && v.trim()) return v.trim();
   }
+  // #3817: with neither variable set, the process's own environment may still
+  // hold a gh login. Only the real environment is asked: an injected `env` is a
+  // fixture (or a second implementation compared against this one) and must
+  // answer from what it holds, never from whoever ran the test.
+  if (env === process.env) return ghAuthToken();
   return undefined;
+}
+
+/**
+ * The token `gh` holds for its stored login (#3817), or undefined.
+ *
+ * The last resort after `GITHUB_TOKEN` and `GH_TOKEN`: a session where `gh` is
+ * logged in and neither variable is exported (the hand-edits hook runs in the
+ * harness's environment, not the command's, so the usual
+ * `GITHUB_TOKEN="$(gh auth token)" cmd` prefix never reaches it). Both
+ * variables are removed from the child's environment, because `gh auth token`
+ * prints `GH_TOKEN` when it is set and says nothing of the stored login. Every
+ * failure — gh missing, not logged in, a hang, empty output — is "no token",
+ * and the caller's refusal names the three sources.
+ *
+ * `--hostname github.com`: without it gh answers for `GH_HOST` or its only
+ * configured host, and a GHES token would be sent to the host
+ * `resolveApiBaseUrl` allows (github.com or loopback). Not memoised: the
+ * client is built per call and a cached token would outlive a `gh auth
+ * logout`. A SC-893 exception, listed in `KNOWN_GH_SUBPROCESS`
+ * (`test/ticked-sc-cover.test.ts`): the hand-edits hook runs in the
+ * harness's environment, where only gh's stored login is reachable (#3817).
+ */
+export function ghAuthToken(): string | undefined {
+  const env: Record<string, string | undefined> = { ...process.env };
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  try {
+    const r = spawnSync("gh", ["auth", "token", "--hostname", "github.com"], { encoding: "utf-8", timeout: 5_000, env, stdio: ["ignore", "pipe", "ignore"] });
+    if (r.status !== 0 || typeof r.stdout !== "string") return undefined;
+    const token = r.stdout.trim();
+    return token === "" ? undefined : token;
+  } catch {
+    return undefined;
+  }
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────

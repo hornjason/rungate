@@ -18,6 +18,7 @@ import { join } from "path";
 
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { moveToColumn, type GraphqlCall, type MoveResult } from "../lib/board-intake-move";
+import { noGhLogin } from "./helpers/no-gh-login";
 
 const ROOT = join(import.meta.dir, "..");
 const PROJECT = "PVT_project";
@@ -231,8 +232,10 @@ describe("#2193: inputs the index query and the client cannot take are refused b
 
   test("no credential: an ::error naming the client, exit 1, never a stack trace", () => {
     const SCRIPT = join(ROOT, "scripts", "board-intake-move.ts");
-    const env = { ...process.env, GH_TOKEN: "", GITHUB_TOKEN: "" };
+    const noGh = noGhLogin();
+    const env = { ...process.env, GH_TOKEN: "", GITHUB_TOKEN: "", PATH: noGh.PATH };
     const r = spawnSync("bun", [SCRIPT, "--project", PROJECT, "--item", ITEM, "--column", COLUMN], { encoding: "utf-8", timeout: 30_000, env });
+    noGh.cleanup();
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("::error title=Board intake::no GitHub client");
     expect(r.stderr).not.toMatch(/^\s+at /m);
