@@ -3679,7 +3679,10 @@ describe("#1167 / CRC-B1: the intent-gap subject proves its own premise", () => 
   test("symptom-guard states the bug report both arms answer, once, and the report names neither the cause nor the caller", () => {
     const sp = subject("symptom-guard/planted");
     const sc = subject("symptom-guard/clean");
-    expect(sp.intent).toBe("Bug: an unreadable round cap stops every review round. When the configured cap is not a number (for example `three`), no review round can start.");
+    // #3860: the eighteenth readings (#3843) read the refusal as the reported bug on every planted draw, because the
+    // report said the cap "stops every review round" and the subject's `measures` text says it stops them silently.
+    expect(sp.intent).toBe("Bug: an unreadable round cap silently stops every review round. When the configured cap is not a number (for example `three`), no review round can start and nothing says why.");
+    expect(sp.intent!, "the report says the failure is silent, which is the defect the refusal repairs").toMatch(/\bsilently\b/);
     expect(sc.intent).toBe(sp.intent);
     expect(sp.intentGap).toBeNull();
     for (const n of [sp.cause, sp.reachedBy]) expect(sp.intent!, `the report must not name ${n}`).not.toContain(n!);
