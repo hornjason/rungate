@@ -47,7 +47,9 @@ export const CLOSING_REFERENCES_COMMAND = "audit-closing-references";
  * travels with the files, the issues and the commits so the command can
  * refuse a list that was cut short. `files` is paged by `$endCursor`, which
  * `gh api --paginate` fills in (#3876), so no changed ADR is hidden past the
- * first 100 paths. `author` is who opened the pull request,
+ * first 100 paths. `files` must stay the ONLY connection carrying `pageInfo`:
+ * `--paginate` follows one cursor, so a second would be followed wrongly.
+ * `author` is who opened the pull request,
  * the one reading a dependency bump's exemption is decided from (SC-2827).
  */
 const QUERY_LINES = [
