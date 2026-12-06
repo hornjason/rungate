@@ -236,6 +236,8 @@ describe("#1929: a card already in Ready is held to Ready's entry condition", ()
       code,
       "a foreign card's labels must be [] rather than labelsOf's entry for the same bare number",
     ).toMatch(/labels: foreignReady\.has\(num\) \? \[\] : \(labelsOf\.get\(num\) \?\? \[\]\)/);
+    expect(code, "a foreign Ready card's unread labels must be reported UNMEASURED, not read as clean").toMatch(
+      /foreignReady\.size > 0 && readHoldLabels\(root\)\.length > 0/);
   });
 
   test("#3884: heldInReadyCount counts exactly the cards incumbentDecisions demotes for a hold label", () => {

@@ -881,6 +881,14 @@ async function main(): Promise<number> {
     const num = readyIncumbents[k]!.number;
     readyIncumbents[k] = { ...readyIncumbents[k]!, labels: foreignReady.has(num) ? [] : (labelsOf.get(num) ?? []) };
   }
+  // A foreign card's labels were not read, which is not the same as "no hold
+  // label": say so, so the lane's output never reads a skipped hold as clean.
+  if (foreignReady.size > 0 && readHoldLabels(root).length > 0) {
+    console.log(
+      `::warning::UNMEASURED — ${[...foreignReady].map(n => `#${n}`).join(", ")} in Ready belong to another ` +
+        `repository on this board, so their labels were not read and a hold label on them was not applied.`,
+    );
+  }
   for (const c of candidates) {
     // Shaped as the GraphQL response so the mapping below reads one way,
     // whichever query produced the candidate.
