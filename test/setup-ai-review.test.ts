@@ -26,6 +26,7 @@ import {
 import type { HumanStepProbes } from "../lib/scaffold/human-steps";
 import {
   applyAiReviewFlag,
+  readAiReviewSetup,
   evaluateSteps,
   readSetup,
   SETUP_STEPS,
@@ -215,6 +216,15 @@ describe("SC-2846: a ci that is not an object is refused, never overwritten or c
     expect(readFileSync(cfg(root), "utf-8")).toBe(before);
     expect(r.unmeasured).toBeGreaterThan(0);
     expect(r.lines.join("\n")).toContain("ci is not an object");
+  });
+
+  test("the setup reading calls a non-object ci unreadable, never 'no provider' or MET", () => {
+    for (const ci of ["yes", [], null]) {
+      const root = project();
+      writeFileSync(cfg(root), JSON.stringify({ project: "x", ci }) + "\n");
+      const r = readAiReviewSetup(root, "o/r", { kind: "READ", value: ["CLAUDE_CODE_OAUTH_TOKEN"] });
+      expect(r.unreadable).toContain("ci is not an object");
+    }
   });
 
   test("oauth with ci: null reports UNMEASURED instead of throwing", async () => {

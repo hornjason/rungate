@@ -490,6 +490,9 @@ export function readSecretNames(slug: string, run: Run): Reading<string[]> {
 
 // ── AI review: the provider and its credential (step 7 and 8, SC-2846) ─────
 
+/** A `ci` that is present and not an object is corrupt, never a section that declares nothing. */
+const ciCorrupt = (ci: unknown) => ci !== undefined && (ci === null || typeof ci !== "object" || Array.isArray(ci));
+
 const workflowsIn = (root: string) => join(root, ".github", "workflows");
 
 /** The tree's AI-review configuration, read; a config that cannot be read is `unreadable`, never "no provider". */
@@ -502,6 +505,7 @@ export function readAiReviewSetup(root: string, slug: string | null, secrets: Ai
   };
   try {
     const ci = tryLoadRungateConfig(root)?.ci as { vertex?: unknown } | undefined;
+    if (ciCorrupt(ci)) throw new Error("ci is not an object");
     const vertex = vertexCiConfig(ci);
     const vertexDeclared = ci !== undefined && ci.vertex !== undefined && ci.vertex !== null;
     return { ...base, unreadable: null, vertex, vertexDeclared };
@@ -560,8 +564,7 @@ export async function applyAiReviewFlag(
     } else {
       try {
         const config = JSON.parse(readFileSync(where, "utf-8")) as Record<string, unknown>;
-        const plain = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
-        if (config.ci !== undefined && !plain(config.ci)) throw new Error("ci is not an object; fix it by hand, it is not rewritten");
+        if (ciCorrupt(config.ci)) throw new Error("ci is not an object; fix it by hand, it is not rewritten");
         const ci = (config.ci ?? {}) as Record<string, unknown>;
         // A region or model already in the block stays unless a flag replaces it; key order is not a difference.
         const kept = ci.vertex !== null && typeof ci.vertex === "object" ? ci.vertex as Record<string, unknown> : {};
@@ -600,7 +603,7 @@ export async function applyAiReviewFlag(
 
   if (flags.mode === "oauth" || flags.mode === "api-key") {
     const ci = tryLoadRungateConfig(root)?.ci;
-    if (ci !== undefined && (ci === null || typeof ci !== "object" || Array.isArray(ci))) {
+    if (ciCorrupt(ci)) {
       say("UNMEASURED: ci in the rungate config is not an object, so whether ci.vertex wins over the secret cannot be read; fix it by hand");
       unmeasured++;
     } else if (vertexCiConfig(ci).config) say("OWED: ci.vertex is set and wins over the secret; remove it from the rungate config for this provider to be used");
