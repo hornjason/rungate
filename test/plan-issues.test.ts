@@ -1254,3 +1254,90 @@ describe("#3014: the --decompose --json dry run carries the planned rows and edg
     expect("planned" in payload).toBe(false);
   });
 });
+
+/**
+ * #3908: `--dry-run` is an explicit spelling of the preview, so a permission
+ * rule can allow exactly `plan-issues … --dry-run` and never `--write`. A
+ * prefix rule for the bare form also matches the same line with `--write`
+ * appended; a flag the line must carry is what makes the rule specific.
+ */
+describe("#3908: plan-issues --dry-run is the explicit read-only preview", () => {
+  async function runRepair(extra: string[]) {
+    const calls: string[] = [];
+    const gh: PlanIssuesGitHub = {
+      readIssue: async (_r, number) => ({ number, body: "Body.", milestone: null, blockedBy: [], blocking: [] }),
+      setBody: async (_r, n) => void calls.push(`body#${n}`),
+      clearMilestone: async (_r, n) => void calls.push(`clear#${n}`),
+      removeBlockedBy: async () => void calls.push("edge"),
+      milestones: async () => LIVE_MILESTONES,
+      setMilestone: async (_r, n) => void calls.push(`place#${n}`),
+    };
+    const dir = mkdtempSync(join(tmpdir(), "rg-plan-issues-3908-"));
+    const out: string[] = [];
+    const log = console.log;
+    const err = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      writeFileSync(join(dir, "PLAN.md"), plan([ANNOTATE, DEMOTE]));
+      const code = await planIssuesMain(["--repair", "PLAN.md", "--repo", "o/r", "--project-root", dir, ...extra], gh);
+      return { code, out: out.join("\n"), calls };
+    } finally {
+      console.log = log;
+      console.error = err;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("--dry-run prints exactly what the bare preview prints and calls no write", async () => {
+    const bare = await runRepair([]);
+    const dry = await runRepair(["--dry-run"]);
+    expect(bare.out, "the bare preview printed nothing, so the comparison below is vacuous").toContain("Nothing written");
+    expect(dry.code).toBe(0);
+    expect(dry.out).toBe(bare.out);
+    expect(dry.calls).toStrictEqual([]);
+  });
+
+  test("--dry-run with --write refuses, names both flags, and writes nothing", async () => {
+    const r = await runRepair(["--dry-run", "--write"]);
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.out).toContain("--dry-run");
+    expect(r.out).toContain("--write");
+    // Exit 2 is also what an unknown flag returns: the refusal is this one's own.
+    expect(r.out).not.toContain("Unknown option");
+    expect(r.out).toContain("cannot be combined");
+    expect(r.calls, "a write went out from a run that refused").toStrictEqual([]);
+  });
+
+  test("the refusal covers --decompose and --place, not only --repair", async () => {
+    for (const mode of [["--decompose", "PLAN.md"], ["--place"]]) {
+      const out: string[] = [];
+      const err = console.error;
+      console.error = (...a: unknown[]) => void out.push(a.join(" "));
+      let code: number;
+      try {
+        code = await planIssuesMain([...mode, "--repo", "o/r", "--dry-run", "--write"]);
+      } finally {
+        console.error = err;
+      }
+      expect(code, mode.join(" ")).toBe(REFUSAL_EXIT);
+      expect(out.join("\n"), mode.join(" ")).toContain("cannot be combined");
+    }
+  });
+
+  test("every 'Nothing written' line and the usage text name --dry-run", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts", "plan-issues.ts"), "utf8");
+    const lines = src.split("\n").filter(l => l.includes("Nothing written."));
+    expect(lines.length, "the preview lines moved; this census read none").toBe(3);
+    for (const l of lines) expect(l).toContain("--dry-run");
+    expect(src.match(/const USAGE = `[\s\S]*?`;/)![0]).toContain("[--dry-run]");
+  });
+
+  test("the dry-run brief tells a worker to preview with --dry-run", () => {
+    for (const rel of ["templates/process/dry-run.md", ".claude/commands/dry-run.md"]) {
+      const line = readFileSync(join(import.meta.dir, "..", rel), "utf8").split("\n").find(l => l.includes("plan-issues --decompose"));
+      expect(line, rel).toBeDefined();
+      expect(line, rel).toContain("--dry-run");
+    }
+  });
+});

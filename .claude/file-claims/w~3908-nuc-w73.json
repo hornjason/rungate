@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3908-nuc-w73",
+      "paths": [
+        "scripts/plan-issues.ts",
+        "test/plan-issues.test.ts",
+        "templates/process/dry-run.md"
+      ],
+      "issue": 3908
+    }
+  ]
+}
