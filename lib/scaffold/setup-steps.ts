@@ -259,7 +259,13 @@ export function publishingState(p: PublishingReading): StepState {
     return { kind: "MET", detail: `publishes with a token (${token.map(w => w.file).join(", ")} reads NODE_AUTH_TOKEN or lacks id-token: write)` };
   }
   if (p.secrets.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `publishes by OIDC, but the repository secrets could not be listed (${p.secrets.why})` };
-  const unused = p.secrets.value.filter(n => PUBLISH_SECRET_NAME.test(n) && !new RegExp(`secrets\\.${n}\\b`).test(p.workflowText));
+  // `secrets: inherit` and `toJSON(secrets)` hand every secret on: no name search can say none is read.
+  if (/secrets:\s*inherit\b|toJSON\(\s*secrets\s*\)/i.test(p.workflowText)) {
+    return { kind: "UNMEASURED", why: "a workflow passes every secret on (secrets: inherit or toJSON(secrets)), so which secret no workflow reads cannot be told" };
+  }
+  // GitHub matches a secret's name without regard to case, and `secrets['NAME']` reads it as `secrets.NAME` does.
+  const reads = (n: string) => new RegExp(`secrets(?:\\.${n}\\b|\\[\\s*['"]${n}['"]\\s*\\])`, "i").test(p.workflowText);
+  const unused = p.secrets.value.filter(n => PUBLISH_SECRET_NAME.test(n) && !reads(n));
   if (unused.length === 0) return { kind: "MET", detail: "publishes by OIDC (id-token: write, no NODE_AUTH_TOKEN) and no unused publish secret is stored" };
   const slug = p.slug === null ? "" : ` -R ${p.slug}`;
   return {
@@ -287,8 +293,9 @@ export function readPublishingWorkflows(root: string): Reading<Pick<PublishingRe
     } catch (e) {
       return { kind: "UNMEASURED", why: `.github/workflows/${f} could not be read (${(e as Error).message})` };
     }
-    // A comment that says "no NODE_AUTH_TOKEN is read here" is not a read of it.
-    const code = text.split("\n").filter(l => !/^\s*#/.test(l)).join("\n");
+    // A comment that says "no NODE_AUTH_TOKEN is read here" is not a read of it: a whole-line
+    // comment goes, and a trailing one goes when no quote comes before its `#`.
+    const code = text.split("\n").filter(l => !/^\s*#/.test(l)).map(l => l.replace(/^([^"'#]*?)\s+#.*$/, "$1")).join("\n");
     workflowText += `\n${code}`;
     if (/\bnpm publish\b/.test(code)) {
       publishers.push({ file: f, oidc: /id-token:\s*write/.test(code) && !/NODE_AUTH_TOKEN/.test(code) });

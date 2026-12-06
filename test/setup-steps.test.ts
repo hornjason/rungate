@@ -327,6 +327,19 @@ describe("#3899 ask: the publishing row — OIDC or token, and an unused publish
     expect((s as { command: string }).command).toContain("unused publish secret NPM_TOKEN: delete it");
   });
 
+  test("a read GitHub would match is a read: other case, the bracket form; a trailing comment is not one", () => {
+    expect(state({ "release.yml": OIDC, "o.yml": "env:\n  X: ${{ secrets.npm_token }}\n" }, ["NPM_TOKEN"]).kind).toBe("MET");
+    expect(state({ "release.yml": OIDC, "o.yml": "env:\n  X: ${{ secrets['NPM_TOKEN'] }}\n" }, ["NPM_TOKEN"]).kind).toBe("MET");
+    // The trailing comment names NODE_AUTH_TOKEN and secrets.NPM_TOKEN: neither is a read, so the secret is still unused.
+    const trailing = OIDC.replace("id-token: write", "id-token: write  # no NODE_AUTH_TOKEN, no secrets.NPM_TOKEN");
+    expect(state({ "release.yml": trailing }, ["NPM_TOKEN"]).kind).toBe("OWED");
+  });
+
+  test("secrets: inherit or toJSON(secrets) passes every secret on: UNMEASURED, never 'delete it'", () => {
+    expect(state({ "release.yml": OIDC, "o.yml": "jobs:\n  c:\n    uses: ./x.yml\n    secrets: inherit\n" }, ["NPM_TOKEN"]).kind).toBe("UNMEASURED");
+    expect(state({ "release.yml": OIDC, "o.yml": "env:\n  ALL: ${{ toJSON(secrets) }}\n" }, ["NPM_TOKEN"]).kind).toBe("UNMEASURED");
+  });
+
   test("no workflow publishes: MET, nothing to check", () => {
     expect(state({ "ci.yml": "jobs: {}\n" }, ["NPM_TOKEN"]).kind).toBe("MET");
   });
