@@ -151,11 +151,19 @@ export function splitDemotionFromThreads(
     // nothing and the key is tried as before; it only picks the thread, so the
     // reply, the open issue and its quote below are all still required.
     const carries = (finding as { carries?: unknown }).carries;
-    const byId =
-      typeof carries === "string" && carries !== ""
-        ? threads.filter(t => t.keys.length === 1 && findingId(t.keys[0]!) === carries)
-        : [];
-    const mine = byId.length > 0 ? byId : threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
+    //
+    // The id is the finding's own claim, so it is read only at the place the
+    // thread's key names (file and cited-line anchor, the key's first two
+    // fields): an id copied from another file or line selects nothing, and a
+    // wrong id never costs the exact-key match.
+    const placeOf = (k: string): string => k.split("\u0000").slice(0, 2).join("\u0000");
+    const here = placeOf(key);
+    const mine = threads.filter(
+      t =>
+        t.keys.length === 1 &&
+        (t.keys[0] === key ||
+          (typeof carries === "string" && carries !== "" && placeOf(t.keys[0]!) === here && findingId(t.keys[0]!) === carries)),
+    );
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
     for (const thread of mine) {
       for (const n of thread.named) {

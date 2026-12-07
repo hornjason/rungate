@@ -226,6 +226,19 @@ describe("#3971: a reworded re-raise is carried only on an exact finding id", ()
     expect(read(threadsText({ issue: { state: "open", author: ACCOUNT, body: "elsewhere.ts:1" } }), ACCOUNT, noLineText, reworded(carries)).outcome).toBe("BLOCKED");
   });
 
+  test("an id copied onto a finding at another file or line selects nothing", () => {
+    const carries = { carries: idOfFirst };
+    // The split issue quotes both places, so only the id's place check holds it.
+    const both = { issue: { state: "open", author: ACCOUNT, body: `${FILE}:${LINE} and elsewhere/b.ts:20` } };
+    expect(read(threadsText(both), ACCOUNT, noLineText, reworded({ ...carries, file: "elsewhere/b.ts", line: 20 })).outcome).toBe("BLOCKED");
+    expect(read(threadsText(both), ACCOUNT, noLineText, reworded({ ...carries, line: LINE + 5 })).outcome).toBe("BLOCKED");
+  });
+
+  test("a wrong id does not cost a verbatim re-raise its exact-key match", () => {
+    const wrong = findingId(carryKey(finding({ summary: "a different defect" }), undefined) as string);
+    expect(read(threadsText(), ACCOUNT, noLineText, finding({ carries: wrong })).outcome).toBe("CLEAN");
+  });
+
   test("an id naming a thread shared by two findings holds nothing", () => {
     const other = finding({ summary: "a second defect on the same line" });
     const parsed = JSON.parse(threadsText());

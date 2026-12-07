@@ -8054,7 +8054,8 @@ The payload is a single JSON object shaped exactly like this:
       "${f.remedy}": "the code that replaces the cited line",
       "${f.defectClass}": "kind-of-defect",
       "${f.citedIdentifiers}": ["a name in the cited code"],
-      "${f.existenceClaim}": false
+      "${f.existenceClaim}": false,
+      "${f.carries}": "the id of the carried finding this one re-raises"
     }
   ],
   "${AI_REVIEW_VERDICT_KEY}": "${AI_REVIEW_VERDICTS.join(" or ")}",
