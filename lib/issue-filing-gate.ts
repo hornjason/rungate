@@ -2321,11 +2321,13 @@ export function overCapReason(
   scope: CapScope = "run",
   /** The committed override that raised the repository's budget (#3934), so the number named is the one decided. */
   repoBudget?: number,
+  /** The committed config was unreadable, so the repository budget was decided strict (#3984): name the number the stage decided against. */
+  repoStrict = false,
 ): string {
   // The repository's refusal names its own cap and why (#3791); the per-run
   // sentence about the ceiling would describe a different number beside it.
   const basis = scope === "repository" ? null : netGrowthSentence(growth);
-  const repoReading = repoFilingsCap(growth, repoBudget, unreadConfig !== undefined);
+  const repoReading = repoFilingsCap(growth, repoBudget, repoStrict || unreadConfig !== undefined);
   return [
     ...(unreadConfig === undefined
       ? []
@@ -5427,7 +5429,7 @@ export async function filingGate(
                 ? unresolvedTargetReason(attempt.repo, attempt.targetOpaque === true)
                 : runOver
                 ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
-                : overCapReason(run, repoSpent, await targetFor(attempt.repo), clauseRepo.cap, clauseRepo.basis, allowance.committedUnmeasured, "repository", clauseRepo.floor),
+                : overCapReason(run, repoSpent, await targetFor(attempt.repo), clauseRepo.cap, clauseRepo.basis, allowance.committedUnmeasured, "repository", clauseRepo.floor, allowance.unreadable),
           }
         : read2;
     const overridden = overrideOf(verdict);
@@ -5765,7 +5767,7 @@ export async function filingGate(
             "Ask again in a new comment, or file this as a comment on the issue it belongs to."
           : reading.outcome === "LOST"
           ? reading.scope === "repository"
-            ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository", repoCapFor(budgetKeyOf(attempts[index])).floor)
+            ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository", repoCapFor(budgetKeyOf(attempts[index])).floor, allowance.unreadable)
             : overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
           : reading.outcome === "UNRESERVED"
             ? unreservedCapReason(run, target, rowCap)

@@ -222,5 +222,8 @@ describe("#3934: a committed board.filingsPerRun above the repository budget rai
     const plain = overCapReason("run", 24, target, 12, m(60, 30), undefined, "repository");
     expect(plain).toContain("repository cap 24");
     expect(plain).not.toContain("board.filingsPerRun");
+    // A strict decision is named strict even when no unreadConfig sentence rides along.
+    const strict = overCapReason("run", 24, target, 12, null, undefined, "repository", undefined, true);
+    expect(strict).toContain("repository cap 24");
   });
 });
