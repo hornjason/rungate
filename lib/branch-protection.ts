@@ -520,6 +520,7 @@ export async function withReadOwner<T>(read: () => Promise<T>): Promise<T> {
   // Probes in flight together share one key; the last to finish clears it.
   if (ownedReads === 0) g[READ_OWNER_KEY] = owner;
   ownedReads++;
+  // Limit: two overlapping probes from different files share one owner key until #4032.
   try {
     return await read();
   } finally {
