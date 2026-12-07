@@ -167,10 +167,10 @@ describe("#3934: a committed board.filingsPerRun above the repository budget rai
   ];
 
   // #3984: the budget is relaxed (REPO_FILINGS_PER_DAY_RELAXED) unless a
-  // MEASURED day opened more than it closed. The override is a floor under the
+  // MEASURED day opened more than it closed, or the read failed (UNMEASURED, strict 24). The override is a floor under the
   // TIGHTENED 24 only; it never lowers the relaxed guard.
   for (const [name, basis] of readings) {
-    const tightened = basis !== null && basis.reading === "MEASURED" && basis.opened > basis.closed;
+    const tightened = basis !== null && (basis.reading === "UNMEASURED" || basis.opened > basis.closed);
     test(`with an override of 36 the budget is ${tightened ? "36" : "the relaxed guard"} when the trailing day is ${name}`, () => {
       const r = repoFilingsCap(basis, 36);
       if (tightened) {

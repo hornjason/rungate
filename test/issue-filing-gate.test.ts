@@ -9124,12 +9124,13 @@ describe("#3984: the repository budget is a relaxed guard of 100, and 24 only wh
     expect((await gate(23, { reading: "MEASURED", opened: 45, closed: 40 })).rows[0].refusal, "the 24th is within the tightened budget").toBeNull();
   });
 
-  test("FG-3984c: an UNMEASURED reading reads the relaxed guard, naming why", async () => {
-    const admitted = await gate(30, { reading: "UNMEASURED", why: "gh timed out" });
-    expect(admitted.rows[0].refusal, "an unread day tightened the budget").toBeNull();
-    const over = await gate(100, { reading: "UNMEASURED", why: "gh timed out" });
-    expect(over.refusal ?? "").toContain("repository cap 100 (the trailing day is UNMEASURED: gh timed out)");
+  test("FG-3984c: an UNMEASURED reading keeps the strict 24, naming the failed read", async () => {
+    const refused = await gate(24, { reading: "UNMEASURED", why: "gh timed out" });
+    expect(refused.rows[0].refusal, "a failed read took the relaxed budget").toBe("OVER_CAP");
+    expect(refused.refusal ?? "").toContain("repository cap 24 (the trailing-day read failed (UNMEASURED: gh timed out), so the budget stays strict)");
+    expect((await gate(23, { reading: "UNMEASURED", why: "gh timed out" })).rows[0].refusal, "the 24th is within the strict budget").toBeNull();
   });
+
 
   test("FG-3791j: the growth of THIS checkout's repository does not tighten another repository's budget", async () => {
     const other = "other/target";
@@ -9278,7 +9279,7 @@ describe("#3984: the repository budget is a relaxed guard of 100, and 24 only wh
     expect(repoFilingsCap(m(32, 44)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
     expect(repoFilingsCap(m(44, 44)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
     expect(repoFilingsCap(m(45, 44)).cap).toBe(REPO_FILINGS_PER_DAY);
-    expect(repoFilingsCap({ reading: "UNMEASURED", why: "x" }).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    expect(repoFilingsCap({ reading: "UNMEASURED", why: "x" }).cap).toBe(REPO_FILINGS_PER_DAY);
     expect(repoFilingsCap(null).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
     // A row from before ADR-020 (`ceiling: false`) is a reading all the same.
     expect(repoFilingsCap({ reading: "MEASURED", opened: 2, closed: 1, ceiling: false }).cap).toBe(REPO_FILINGS_PER_DAY);

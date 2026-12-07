@@ -1045,7 +1045,7 @@ export async function countNetGrowth(
  * hand in a client that lives in memory.
  *
  * Every failure is UNMEASURED with its reason: no slug, no token, a 401, a
- * timeout, a walk that did not finish. That is the fail-closed direction for the per-run cap (the repository budget takes the relaxed guard on an UNMEASURED read, ADR-038 decision 2) —
+ * timeout, a walk that did not finish. That is the fail-closed direction for the per-run cap (the repository budget too keeps the strict 24 on an UNMEASURED read, ADR-038 decision 2) —
  * `netGrowthCeiling` gives an unread count the ship-mode cap.
  */
 export async function readNetGrowth(
@@ -1236,7 +1236,7 @@ export const REPO_FILINGS_PER_DAY = 24;
  * **Relaxed by default, tightened on evidence.** `REPO_FILINGS_PER_DAY`
  * exists for rule 7's warning about a backlog that grows, so it binds only
  * while the backlog is MEASURED growing: *opened > closed* in the trailing day.
- * In every other state — closed ≥ opened, UNMEASURED, or never read (harness
+ * In every other state — closed ≥ opened, or never read (harness
  * mode takes no reading) — the budget is `REPO_FILINGS_PER_DAY_RELAXED`, a
  * runaway guard and not a throttle. Jason, 2026-12-07: "We shouldn't start
  * with it closed and then open it up as we go. We should allow as much
@@ -1282,7 +1282,7 @@ function repoFilingsCapByReading(basis: NetGrowthBasis | null | undefined): { ca
     return { cap: REPO_FILINGS_PER_DAY_RELAXED, why: "no trailing-day reading was taken, so it is not tightened" };
   }
   if (basis.reading === "UNMEASURED") {
-    return { cap: REPO_FILINGS_PER_DAY_RELAXED, why: `the trailing day is UNMEASURED: ${basis.why}` };
+    return { cap: REPO_FILINGS_PER_DAY, why: `the trailing-day read failed (UNMEASURED: ${basis.why}), so the budget stays strict` };
   }
   if (basis.opened > basis.closed) {
     return { cap: REPO_FILINGS_PER_DAY, why: `opened ${basis.opened} > closed ${basis.closed} in ${window}` };
