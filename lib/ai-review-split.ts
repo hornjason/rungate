@@ -17,9 +17,10 @@
  * 4. #N's body quotes the finding's `file:line`.
  *
  * "The finding's own thread" is the thread whose only key is this finding's
- * full `carryKey`. A reworded re-raise, or a finding sharing a thread with
- * another at one file:line, is not matched and keeps blocking: a split reply
- * cannot be shown to be about it.
+ * full `carryKey`, or whose only key has the id the finding names in `carries`
+ * (#3971). A reworded re-raise that names no id, or a finding sharing a thread
+ * with another at one file:line, is not matched and keeps blocking: a split
+ * reply cannot be shown to be about it.
  *
  * Anything short of all four, and every way of failing to read one (no thread
  * list, no account configured, an issue the carry step could not fetch),
@@ -34,6 +35,8 @@
  * moves, and only while #N is open.
  */
 
+import { createHash } from "node:crypto";
+
 import { carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-review-findings";
@@ -47,6 +50,18 @@ interface SplitThread {
   /** Issue numbers named by a pipeline-account reply. */
   named: string[];
   issues: Record<string, { state?: unknown; body?: unknown; author?: unknown; pullRequest?: unknown }>;
+}
+
+/**
+ * #3971: a finding's stable id, a pure function of the `carryKey` its thread
+ * was posted under (first 12 hex of its sha256). The carry step prints it on
+ * each carried finding and the reviewer copies it into `carries` when it
+ * re-raises that finding in new words; the thread's own key hashes to the same
+ * id however the summary is worded later. The jq in the carry step
+ * (`carry_id`) computes the same value, bound by test/ai-review-carry-forward.test.ts.
+ */
+export function findingId(key: string): string {
+  return createHash("sha256").update(key).digest("hex").slice(0, 12);
 }
 
 function sameLogin(a: string, b: string): boolean {
@@ -129,7 +144,18 @@ export function splitDemotionFromThreads(
     // The full key, and only on a thread that holds this finding alone: a thread
     // shared by two findings at one file:line cannot say which one the reply
     // split, so both keep blocking.
-    const mine = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
+    //
+    // #3971: a finding that names an earlier finding by `carries` (its id, copied
+    // from the carry step's list) selects the thread whose one key has that id,
+    // exactly, whatever its wording now. An id that matches nothing selects
+    // nothing and the key is tried as before; it only picks the thread, so the
+    // reply, the open issue and its quote below are all still required.
+    const carries = (finding as { carries?: unknown }).carries;
+    const byId =
+      typeof carries === "string" && carries !== ""
+        ? threads.filter(t => t.keys.length === 1 && findingId(t.keys[0]!) === carries)
+        : [];
+    const mine = byId.length > 0 ? byId : threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
     for (const thread of mine) {
       for (const n of thread.named) {

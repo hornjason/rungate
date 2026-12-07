@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
+import { findingId, splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
 import { carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -37,10 +37,10 @@ function finding(over: Record<string, unknown> = {}): Record<string, unknown> {
   };
 }
 
-function payload(): string {
+function payload(f: Record<string, unknown> = finding()): string {
   return JSON.stringify({
     [AI_REVIEW_VERDICT_KEY]: "BLOCK",
-    [AI_REVIEW_FINDINGS_KEY]: [finding()],
+    [AI_REVIEW_FINDINGS_KEY]: [f],
   });
 }
 
@@ -70,9 +70,14 @@ function threadsText(o: ThreadOpts = {}): string {
   ]);
 }
 
-function read(text: string | null, account: string | null = ACCOUNT, lineText: (f: never) => string | undefined = noLineText) {
+function read(
+  text: string | null,
+  account: string | null = ACCOUNT,
+  lineText: (f: never) => string | undefined = noLineText,
+  raised: Record<string, unknown> = finding(),
+) {
   return readAiReviewFindings(
-    payload(),
+    payload(raised),
     undefined,
     null,
     null,
@@ -179,6 +184,53 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(r.outcome, "the harness does not honour a demotion").toBe("CLEAN");
     // ...so the BLOCKED rows above witness the gate's refusal, not the reader's.
     expect(read(threadsText({ login: "someone-else" })).outcome).toBe("BLOCKED");
+  });
+});
+
+describe("#3971: a reworded re-raise is carried only on an exact finding id", () => {
+  // Round 1 posted `FIRST` at FILE:LINE and its thread T1 holds the split reply.
+  // Round 2 raises it in new words: another carryKey, the same place.
+  const FIRST = finding();
+  const reworded = (over: Record<string, unknown> = {}) =>
+    finding({ summary: "pagination is missing from the cut list", ...over });
+  const idOfFirst = findingId(carryKey(FIRST, undefined) as string);
+
+  test("the id is derived from a finding's key alone, so a rewording cannot change it", () => {
+    expect(idOfFirst).toMatch(/^[0-9a-f]{12}$/);
+    expect(findingId(carryKey(reworded(), undefined) as string)).not.toBe(idOfFirst);
+  });
+
+  test("a reworded re-raise carrying the first finding's id reads as held, naming round 1's thread", () => {
+    const r = read(threadsText(), ACCOUNT, noLineText, reworded({ carries: idOfFirst }));
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.blockingReported).toEqual([]);
+    expect(r.reported).toHaveLength(1);
+    expect(r.detail.join("\n")).toContain("thread T1");
+  });
+
+  test("the same rewording with no id still blocks: no wording or place heuristic demotes it", () => {
+    expect(read(threadsText(), ACCOUNT, noLineText, reworded()).outcome).toBe("BLOCKED");
+  });
+
+  test("a different finding id at the same place still blocks", () => {
+    const other = findingId(carryKey(finding({ summary: "a different defect" }), undefined) as string);
+    expect(read(threadsText(), ACCOUNT, noLineText, reworded({ carries: other })).outcome).toBe("BLOCKED");
+    expect(read(threadsText(), ACCOUNT, noLineText, reworded({ carries: "" })).outcome).toBe("BLOCKED");
+    expect(read(threadsText(), ACCOUNT, noLineText, reworded({ carries: 7 })).outcome).toBe("BLOCKED");
+  });
+
+  test("an id only selects the thread: the reply, the open issue and its quote of file:line are still required", () => {
+    const carries = { carries: idOfFirst };
+    expect(read(threadsText({ login: "someone-else" }), ACCOUNT, noLineText, reworded(carries)).outcome).toBe("BLOCKED");
+    expect(read(threadsText({ issue: { state: "closed", author: ACCOUNT, body: `${FILE}:${LINE}` } }), ACCOUNT, noLineText, reworded(carries)).outcome).toBe("BLOCKED");
+    expect(read(threadsText({ issue: { state: "open", author: ACCOUNT, body: "elsewhere.ts:1" } }), ACCOUNT, noLineText, reworded(carries)).outcome).toBe("BLOCKED");
+  });
+
+  test("an id naming a thread shared by two findings holds nothing", () => {
+    const other = finding({ summary: "a second defect on the same line" });
+    const parsed = JSON.parse(threadsText());
+    parsed[0].body = threadBody(FIRST, carryKey(FIRST, undefined)) + "\n" + threadBody(other, carryKey(other, undefined));
+    expect(read(JSON.stringify(parsed), ACCOUNT, noLineText, reworded({ carries: idOfFirst })).outcome).toBe("BLOCKED");
   });
 });
 
