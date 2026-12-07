@@ -546,3 +546,57 @@ describe("#4018: an anchor common across readers does not tie a reader that neve
     expect(r.declinedCommon).toEqual([]);
   });
 });
+
+// #4018 review round 1: the decline's three deciders each had a defect.
+describe("#4018: the decline's exemptions and counts are exact", () => {
+  const sub = (anchorLine: string) =>
+    `export function f() {\n  ${anchorLine}\n}\n`;
+  const change: ChangedFile[] = [{ path: "scripts/ship.ts", hunks: [{ start: 2, lines: 1 }] }];
+  const noise = (root: string, n: number, lit: string) => {
+    for (let i = 0; i < n; i++) put(root, `test/n-${i}.test.ts`, `export const a${i} = ${JSON.stringify(lit)};\n`);
+  };
+  const fresh = () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018b-"));
+    made.push(root);
+    return root;
+  };
+
+  test("a code anchor holding a capitalised run is declined, not exempted as a marker", () => {
+    const lit = "process.env.GITHUB_TOKEN";
+    const root = fresh();
+    put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, 12, lit);
+    const r = textDependents(root, change);
+    expect(readersOf(r)).toEqual([]);
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual([lit]);
+  });
+
+  test("the subject quoting its own anchor does not count as a reader", () => {
+    const lit = "process.exit(";
+    const root = fresh();
+    put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, ANCHOR_READERS_MAX, lit); // MAX readers besides the subject
+    const r = textDependents(root, change);
+    expect(readersOf(r)).toHaveLength(ANCHOR_READERS_MAX);
+    expect(r.declinedCommon).toEqual([]);
+  });
+
+  test("a short stem named through an import specifier keeps its edge", () => {
+    const lit = "process.exit(";
+    const root = fresh();
+    put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, 10, lit);
+    put(root, "test/imp.test.ts", `import { f } from "../scripts/ship";\nexport const a = ${JSON.stringify(lit)};\n`);
+    expect(readersOf(textDependents(root, change))).toEqual(["test/imp.test.ts"]);
+  });
+
+  test("a basename inside a longer name is not naming the subject", () => {
+    const lit = "process.exit(";
+    const root = fresh();
+    put(root, "scripts/git.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, 10, lit);
+    put(root, "test/digit.test.ts", `export const f = "digit.ts";\nexport const a = ${JSON.stringify(lit)};\n`);
+    const r = textDependents(root, [{ path: "scripts/git.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    expect(readersOf(r)).toEqual([]);
+  });
+});

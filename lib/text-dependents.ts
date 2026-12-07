@@ -67,8 +67,10 @@
  * is a raw text scan with the limits `lib/source-slice.ts` states, the diff's
  * line numbers are the new side only, and a span computed slightly wrong
  * narrows a run — which is the one direction a test selector may never be
- * wrong in. So an anchor match is an edge, full stop, and the span only sets
- * `direct`. A narrow answer that is sometimes wrong is worse than a wide one
+ * wrong in. So an anchor match is an edge, and the span only sets `direct`;
+ * the one removal is the common-anchor decline (`ANCHOR_READERS_MAX`, #4018),
+ * which drops only a code anchor held by many readers that do not name the
+ * subject, and reports what it dropped (`declinedCommon`). A narrow answer that is sometimes wrong is worse than a wide one
  * that is never wrong; the narrowing here is in the REPORT.
  *
  * ## UNMEASURED fails, it does not empty
@@ -163,6 +165,16 @@ export const ANCHOR_READERS_MAX = 8;
  */
 const MARKER_ANCHOR = /[A-Z][A-Z0-9_-]{5,}/;
 const CODE_ANCHOR = /[=(){}[\];<>]/;
+
+/**
+ * A literal that IS a marker label, for the #4018 decline's exemption: it
+ * matches MARKER_ANCHOR and holds no lowercase letter. `process.env.GITHUB_TOKEN`
+ * and `process.exit(EXIT_CODE);` contain a capitalised run but are code, and
+ * they must count as readers like any other code anchor.
+ */
+function isMarkerLabel(l: string): boolean {
+  return MARKER_ANCHOR.test(l) && !/[a-z]/.test(l);
+}
 
 /**
  * How much of an anchor has to be letters and digits.
@@ -735,8 +747,10 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     }
     if (anchors.size === 0) continue;
 
+    // The subject is not its own reader: it must not count toward the limit.
+    const isSubject = targets.some(t => t.path === f);
     for (const a of anchors) {
-      if (MARKER_ANCHOR.test(a)) continue;
+      if (isSubject || isMarkerLabel(a)) continue;
       const s = readersByAnchor.get(a);
       if (s) s.add(f);
       else readersByAnchor.set(a, new Set([f]));
@@ -915,14 +929,18 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
 function readerNames(code: string, path: string): boolean {
   if (code.includes(path)) return true;
   const base = path.slice(path.lastIndexOf("/") + 1);
-  if (code.includes(base)) return true;
   const stem = base.replace(/\.[^.]+$/, "");
-  if (stem.length < 6) return false;
-  let re = stemPatterns.get(stem);
+  let re = stemPatterns.get(path);
   if (!re) {
-    const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    re = new RegExp(`(^|[^A-Za-z0-9_-])${esc}(?![A-Za-z0-9_-])`);
-    stemPatterns.set(stem, re);
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // Basename, on a word boundary (`git.ts` is not in `digit.ts`); a stem of
+    // six or more characters, on one; any stem as the tail of an import
+    // specifier (`'../lib/ship'`), where its leading `/` is the boundary.
+    const parts = [`(?:^|[^A-Za-z0-9_-])${esc(base)}(?![A-Za-z0-9_-])`];
+    if (stem.length >= 6) parts.push(`(?:^|[^A-Za-z0-9_-])${esc(stem)}(?![A-Za-z0-9_-])`);
+    parts.push(`/${esc(stem)}(?:\\.[jt]sx?)?["'\`]`);
+    re = new RegExp(parts.join("|"));
+    stemPatterns.set(path, re);
   }
   return re.test(code);
 }
