@@ -1,0 +1,179 @@
+/**
+ * ADR-048 row 2 (#3942): the declared list of cases whose verdict reads outside
+ * the tree, and the reading the no-network CI job takes of it.
+ *
+ * This file does not claim the criterion the row serves: the registry readings
+ * leaving pull request and push runs are #3943's, and a tick here would say they
+ * had. What it proves is the list and the job.
+ */
+import { describe, test, expect } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  LIVE_SOURCE_CASES,
+  isDeclared,
+  noNetworkReading,
+  parseJunitCases,
+  undeclaredFailures,
+  type LiveSourceCase,
+} from "../lib/live-sources";
+import { LIVE_BOARD_ITEM_IDS } from "../lib/live-board-items";
+
+const ROOT = join(import.meta.dir, "..");
+
+const junit = (cases: Array<{ file: string; name: string; failed?: boolean; classname?: string }>) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test">\n` +
+  cases
+    .map((c) =>
+      c.failed
+        ? `<testcase name="${c.name}" classname="${c.classname ?? "suite"}" file="${c.file}" line="1"><failure type="AssertionError" /></testcase>`
+        : `<testcase name="${c.name}" classname="${c.classname ?? "suite"}" file="${c.file}" line="1" />`,
+    )
+    .join("\n") +
+  `\n</testsuites>\n`;
+
+const PLANTED: LiveSourceCase[] = [
+  { file: "test/a.test.ts", name: "reads the registry", source: "npm-registry", where: "release", why: "planted" },
+];
+
+describe("the junit reading", () => {
+  test("a failure and an error are failed, a pass and a skip are not, and entities decode", () => {
+    const xml =
+      `<testsuites><testsuite name="f">` +
+      `<testcase name="ok" classname="s" file="test/a.test.ts" />` +
+      `<testcase name="bad &quot;one&quot; &amp; two" classname="s" file="test/a.test.ts"><failure type="x" /></testcase>` +
+      `<testcase name="boom" classname="s" file="test/a.test.ts"><error type="y" /></testcase>` +
+      `<testcase name="later" classname="s" file="test/a.test.ts"><skipped /></testcase>` +
+      `</testsuite></testsuites>`;
+    const cases = parseJunitCases(xml);
+    expect(cases.map((c) => [c.name, c.failed])).toEqual([
+      ["ok", false],
+      ['bad "one" & two', true],
+      ["boom", true],
+      ["later", false],
+    ]);
+  });
+});
+
+describe("what the no-network job decides", () => {
+  test("a failed case the list does not name is UNDECLARED and turns the reading RED, by name", () => {
+    const xml = junit([
+      { file: "test/a.test.ts", name: "reads the registry", failed: true },
+      { file: "test/b.test.ts", name: "reads the board and nobody declared it", failed: true },
+      { file: "test/c.test.ts", name: "reads nothing outside" },
+    ]);
+    const r = noNetworkReading(xml, PLANTED);
+    expect(r.verdict).toBe("RED");
+    expect(r.lines.join("\n")).toContain("UNDECLARED: test/b.test.ts :: suite > reads the board and nobody declared it");
+    expect(r.lines.join("\n")).not.toContain("UNDECLARED: test/a.test.ts");
+  });
+
+  test("a declared case that fails is the list working: GREEN", () => {
+    const r = noNetworkReading(junit([{ file: "test/a.test.ts", name: "reads the registry", failed: true }]), PLANTED);
+    expect(r.verdict).toBe("GREEN");
+  });
+
+  test("the same failure is RED once the list no longer names it (the list is what decides)", () => {
+    const xml = junit([{ file: "test/a.test.ts", name: "reads the registry", failed: true }]);
+    expect(noNetworkReading(xml, PLANTED).verdict).toBe("GREEN");
+    expect(noNetworkReading(xml, []).verdict).toBe("RED");
+  });
+
+  test("a report holding no case is UNMEASURED, never GREEN", () => {
+    expect(noNetworkReading("", PLANTED).verdict).toBe("UNMEASURED");
+    expect(noNetworkReading("<testsuites></testsuites>", PLANTED).verdict).toBe("UNMEASURED");
+  });
+
+  test("a name declared in another file is not declared here", () => {
+    const cases = parseJunitCases(junit([{ file: "test/other.test.ts", name: "reads the registry", failed: true }]));
+    expect(undeclaredFailures(cases, PLANTED)).toHaveLength(1);
+  });
+
+  test("the script exits non-zero on an undeclared case and on an empty report, zero otherwise", () => {
+    const dir = mkdtempSync(join(tmpdir(), "live-sources-"));
+    const run = (xml: string) => {
+      const path = join(dir, "r.xml");
+      writeFileSync(path, xml);
+      return spawnSync("bun", [join(ROOT, "lib/live-sources.ts"), path], { encoding: "utf8" });
+    };
+    const undeclared = run(junit([{ file: "test/zz-undeclared.test.ts", name: "reads the net", failed: true }]));
+    expect(undeclared.status).toBe(1);
+    expect(undeclared.stdout).toContain("UNDECLARED: test/zz-undeclared.test.ts");
+    expect(run("").status).toBe(1);
+    expect(run(junit([{ file: "test/zz.test.ts", name: "fine" }])).status).toBe(0);
+    expect(spawnSync("bun", [join(ROOT, "lib/live-sources.ts"), join(dir, "absent.xml")], { encoding: "utf8" }).status).toBe(1);
+  });
+});
+
+describe("the declared list itself", () => {
+  test("every entry names a real file that holds the case's name, and none is listed twice", () => {
+    const seen = new Set<string>();
+    for (const c of LIVE_SOURCE_CASES) {
+      const key = `${c.file}::${c.name}`;
+      expect(seen.has(key), `${key} is listed twice`).toBe(false);
+      seen.add(key);
+      expect(existsSync(join(ROOT, c.file)), `${c.file} is on the list and does not exist`).toBe(true);
+      const text = readFileSync(join(ROOT, c.file), "utf8");
+      // A test title is a string literal in the file; a template literal or a
+      // title built at run time cannot be checked here and must be spelled out.
+      expect(text.includes(c.name), `${c.file} holds no case named "${c.name}": a renamed case silently leaves the list`).toBe(true);
+    }
+  });
+
+  test("the SC-823 registry cases are on the list as npm-registry readings", () => {
+    const registry = LIVE_SOURCE_CASES.filter((c) => c.file === "test/distribution-standing.test.ts");
+    expect(registry.length).toBeGreaterThanOrEqual(3);
+    for (const c of registry) expect(c.source).toBe("npm-registry");
+    for (const name of [
+      "the published version in SUCCESS.md is one the registry serves",
+      "the live tree has no distribution violations",
+      "the live tree's version is one a consumer can obtain, or is being published now",
+    ]) {
+      expect(isDeclared({ file: "test/distribution-standing.test.ts", name, classname: "", failed: true }), name).toBe(true);
+    }
+  });
+
+  test("the live-board items are read by one declared stage-ladder case, and the ids it reads are the ADR's eleven", () => {
+    const ladder = LIVE_SOURCE_CASES.filter((c) => c.file === "test/stage-ladder.test.ts");
+    expect(ladder.length).toBeGreaterThanOrEqual(1);
+    for (const c of ladder) {
+      expect(c.source).toBe("github-api");
+      expect(c.where).toBe("merge-base");
+    }
+    expect(LIVE_BOARD_ITEM_IDS).toHaveLength(11);
+  });
+
+  test("only a live-board case may run on a pull request, so a registry case is never homed there", () => {
+    for (const c of LIVE_SOURCE_CASES) {
+      if (c.source === "npm-registry") expect(c.where, `${c.name} reads the registry`).toBe("release");
+      if (c.where === "merge-base") expect(c.source).toBe("github-api");
+    }
+  });
+});
+
+describe("the CI job that enforces the list", () => {
+  const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  const job = ci.slice(ci.indexOf("\n  test-no-network:"));
+
+  test("exists, is not the required `test`, and is not a dependency of it", () => {
+    expect(ci).toContain("\n  test-no-network:");
+    const aggregate = ci.slice(ci.indexOf("\n  test:"), ci.indexOf("\n  test-no-network:"));
+    expect(aggregate).toContain("needs: test-shard");
+    expect(aggregate).not.toContain("test-no-network");
+  });
+
+  test("refuses the network with a namespace, proves it refused, and decides with the declared list", () => {
+    expect(job).toContain("unshare --net");
+    expect(job).toContain("registry.npmjs.org");
+    expect(job).toContain("exit 97");
+    expect(job).toContain("bun lib/live-sources.ts");
+    expect(job).toContain("--reporter=junit");
+  });
+
+  test("installs before the network is taken away", () => {
+    expect(job.indexOf("bun install")).toBeGreaterThan(-1);
+    expect(job.indexOf("bun install")).toBeLessThan(job.indexOf("unshare --net"));
+  });
+});
