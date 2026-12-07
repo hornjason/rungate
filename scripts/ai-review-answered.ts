@@ -284,11 +284,12 @@ function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { 
   let roundMeasured = false;
   let ledgerUnread: string | undefined;
   if (completedConclusions.includes("success")) {
-    // No `--slurp`: it needs gh 2.48, and a self-hosted runner's packaged gh
-    // (Ubuntu 24.04 ships 2.45) refuses it. `--paginate` alone is on every gh.
+    // No `--slurp`: it needs gh 2.48, and a gh older than that (Ubuntu 24.04
+    // packages 2.45) refuses it. `--paginate` alone is on every gh.
     const c = gh(["api", "--paginate", `repos/${repo}/issues/${pr}/comments`]);
     if (c.status !== 0) {
-      ledgerUnread = `the comments could not be listed (${((c.stderr ?? "").trim().split("\n")[0] ?? "").slice(0, 50)})`;
+      const why = ((c.stderr ?? "").trim().split("\n")[0] ?? "").slice(0, 50) || `exit ${c.status}`;
+      ledgerUnread = `the comments could not be listed (${why})`;
     } else {
       try {
         const sel = selectLedgerComment(
@@ -312,10 +313,9 @@ function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { 
 }
 
 /**
- * Every top-level JSON value in `text`, in order. `gh api --paginate` prints
- * each page's array one after another with nothing between them
- * (`[..][..]`), which is not one document; `--slurp` would wrap them but is
- * not on older gh. A single document, or a slurped `[[..],[..]]`, is one
+ * Every top-level JSON array or object in `text`, in order. `gh api --paginate`
+ * can print each page's array one after another (`[..][..]`), which is not one
+ * document; `--slurp` would wrap them but is not on older gh. A single document, or a slurped `[[..],[..]]`, is one
  * value, so both read.
  */
 export function jsonValues(text: string): any[] {

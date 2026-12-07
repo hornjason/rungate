@@ -564,12 +564,12 @@ describe("ai-review-answered: the script sets the status", () => {
 });
 
 // #4022: on fleetglass PR #222 every reply turned the status into "no measured
-// round" although the ledger held two measured rounds for the head. The runner
-// that ran it (`mini-linux`, a self-hosted box) had a `gh` the comments read
-// could not use: the read asked for `--slurp`, the status was written as if the
-// ledger held no round, and the cause was dropped. Two properties: the ledger
-// is read on a `gh` with no `--slurp`, and a ledger that could not be read is
-// reported as that, never as "no review ran".
+// round" although the ledger held two measured rounds for the head. The cause
+// is not confirmed. One mechanism that produces exactly this status, and the
+// one these cases exercise: the comments read asked for `--slurp`, a `gh` older
+// than 2.48 refuses it, and the failed read was written as a ledger with no
+// round. Two properties: the ledger is read on a `gh` with no `--slurp`, and a
+// ledger that could not be read is reported as that, whatever the cause.
 describe("ai-review-answered: a reply reads the head's measured round (#4022)", () => {
   const ranOk = { workflow_runs: [{ name: "AI Review", status: "completed", conclusion: "success" }] };
   const other = { id: 5, body: "looks good", user: { login: "someone", type: "User" } };
