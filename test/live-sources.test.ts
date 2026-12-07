@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { callerFrame, OWNER_KEY } from "../lib/no-network-preload";
+import { withReadOwner } from "../lib/branch-protection";
 import { generateConformityTest } from "../lib/scaffold/steps";
 import {
   FILE_LOAD_NAME,
@@ -640,6 +641,18 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       ].join("\n"));
       expect(new Set(attempts.map((a) => a.file))).toEqual(new Set(["caller.test.ts", "claimed.test.ts"]));
     }, 60000);
+
+    test("a probe still running keeps the owner key when another that started with it finishes first, and the last one clears it", async () => {
+      const key = () => Reflect.get(globalThis, OWNER_KEY);
+      const seen: unknown[] = [];
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      await Promise.all([
+        withReadOwner(async () => { await sleep(5); }),
+        withReadOwner(async () => { await sleep(60); seen.push(key()); }),
+      ]);
+      expect(seen).toEqual(["test/live-sources.test.ts"]);
+      expect(Reflect.has(globalThis, OWNER_KEY), "the last probe to finish clears the key").toBe(false);
+    });
 
     test("a file declared for one source does not declare a frameless read of another", () => {
       const declared = [{ file: "x.test.ts", name: FILE_LOAD_NAME, source: "github-api" as const, where: "release" as const, why: "planted" }];

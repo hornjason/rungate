@@ -504,7 +504,7 @@ const READ_OWNER_KEY = "__noNetworkAttemptOwner";
  * Set only while the read runs and only when no file already claimed one; no test
  * frame (production) sets nothing.
  */
-async function withReadOwner<T>(read: () => Promise<T>): Promise<T> {
+export async function withReadOwner<T>(read: () => Promise<T>): Promise<T> {
   const g = globalThis as Record<string, unknown>;
   const limit = Error.stackTraceLimit;
   Error.stackTraceLimit = Infinity;
@@ -515,14 +515,21 @@ async function withReadOwner<T>(read: () => Promise<T>): Promise<T> {
     const m = /(\/[^\s()]*\.test\.[cm]?[jt]sx?):\d+:\d+/.exec(line);
     if (m) owner = relative(process.cwd(), m[1]);
   }
-  if (owner === "" || READ_OWNER_KEY in g) return read();
-  g[READ_OWNER_KEY] = owner;
+  // A key already there with no probe of ours in flight is a file's own claim: leave it.
+  if (owner === "" || (READ_OWNER_KEY in g && ownedReads === 0)) return read();
+  // Probes in flight together share one key; the last to finish clears it.
+  if (ownedReads === 0) g[READ_OWNER_KEY] = owner;
+  ownedReads++;
   try {
     return await read();
   } finally {
-    delete g[READ_OWNER_KEY];
+    ownedReads--;
+    if (ownedReads === 0) delete g[READ_OWNER_KEY];
   }
 }
+
+/** Probes of this module that have set the owner key and not yet finished. */
+let ownedReads = 0;
 
 async function readProtectionFacts(slug: string): Promise<ProtectionFacts> {
   let client: GitHubClient;
