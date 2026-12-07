@@ -28,6 +28,9 @@ import { nextCursor } from "../lib/graphql-cursor";
 
 import {
   AI_REVIEW_LEDGER_READ,
+  anchorOnlyKey,
+  anchorTextOf,
+  normaliseLineText,
   readLedger,
   selectLedgerComment,
 } from "../lib/ai-review-rounds";
@@ -36,6 +39,7 @@ import {
   answeredStatus,
   type AnsweredHeadFacts,
   type AnsweredThread,
+  type CitedTextReader,
   owedReplies,
   owingLine,
 } from "../lib/scaffold/ai-review-findings";
@@ -143,6 +147,97 @@ export function readThreads(repo: string, pr: number): { threads: AnsweredThread
   return { reason: `more than ${MAX_THREAD_PAGES} pages of review threads` };
 }
 
+/** The most commits one thread's removal search will open, so a long branch cannot spend the API budget. */
+const MAX_REMOVAL_COMMITS = 40;
+
+/** The lines a patch removes, normalised the way a cited line is. */
+function removedLines(patch: unknown): string[] {
+  if (typeof patch !== "string") return [];
+  return patch
+    .split("\n")
+    .filter(l => l.startsWith("-") && !l.startsWith("---"))
+    .map(l => normaliseLineText(l.slice(1)));
+}
+
+/**
+ * CRC-B18 (ADR-048): the reader `findingsUnanswered` is given, so a finding
+ * thread whose cited line text is gone from its file at the head is answered by
+ * the commit that removed it.
+ *
+ * The anchor is read from the thread's own key by `anchorOnlyKey`, and the file
+ * at the head by the contents API, so no checkout is needed. Every way of not
+ * knowing is `unreadable` or `null`, and both leave the thread owing its reply:
+ * the file could not be read (a deleted file reads the same as a failed call),
+ * the key has no text anchor, or the text is gone but no commit on the pull
+ * request can be shown to remove it (a truncated patch, a rewritten history, a
+ * search past `MAX_REMOVAL_COMMITS`). `gone` is only ever returned with a commit.
+ */
+export function citedTextReader(repo: string, pr: number, sha: string): CitedTextReader {
+  const files = new Map<string, string[] | null>();
+  let prCommits: string[] | null | undefined;
+  const details = new Map<string, any[] | null>();
+
+  const fileAtHead = (path: string): string[] | null => {
+    if (!files.has(path)) {
+      const r = gh([
+        "api", "-H", "Accept: application/vnd.github.raw",
+        `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`,
+      ]);
+      files.set(path, r.status === 0 ? r.stdout.split("\n").map(normaliseLineText) : null);
+    }
+    return files.get(path)!;
+  };
+
+  const commitList = (): string[] | null => {
+    if (prCommits === undefined) {
+      const r = gh(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/commits?per_page=100`]);
+      try {
+        prCommits = r.status === 0 ? (JSON.parse(r.stdout) as any[][]).flat().map(c => String(c?.sha)) : null;
+      } catch {
+        prCommits = null;
+      }
+    }
+    return prCommits;
+  };
+
+  const commitFiles = (commit: string): any[] | null => {
+    if (!details.has(commit)) {
+      const r = gh(["api", `repos/${repo}/commits/${commit}`]);
+      let list: any[] | null = null;
+      try {
+        const parsed = r.status === 0 ? JSON.parse(r.stdout)?.files : null;
+        list = Array.isArray(parsed) ? parsed : null;
+      } catch {
+        list = null;
+      }
+      details.set(commit, list);
+    }
+    return details.get(commit)!;
+  };
+
+  return (key, thread) => {
+    const text = anchorTextOf(anchorOnlyKey(key));
+    const path = key.split("\u0000")[0] ?? "";
+    if (text === null || path === "") return null;
+    const lines = fileAtHead(path);
+    if (lines === null) return { kind: "unreadable", why: `${path} could not be read at the head` };
+    if (lines.includes(text)) return { kind: "stands" };
+
+    const all = commitList();
+    if (all === null) return { kind: "unreadable", why: "the pull request's commits could not be listed" };
+    const from = thread.commitOid ? all.indexOf(thread.commitOid) : -1;
+    const candidates = all.slice(from + 1, from + 1 + MAX_REMOVAL_COMMITS);
+    for (const commit of candidates) {
+      const changed = commitFiles(commit);
+      if (changed === null) return { kind: "unreadable", why: `commit ${commit.slice(0, 7)} could not be read` };
+      if (changed.some(f => (f?.filename === path || f?.previous_filename === path) && removedLines(f?.patch).includes(text))) {
+        return { kind: "gone", commit };
+      }
+    }
+    return { kind: "unreadable", why: `no commit on the pull request is shown to remove the text from ${path}` };
+  };
+}
+
 /**
  * Whether a measured round covers this head (#3796): the round was made on it,
  * or a successful `AI Review` run on it is one the #3585 skip step recorded on
@@ -218,8 +313,9 @@ export function main(argv: string[]): number {
   const read = readThreads(args.repo, args.pr);
   // #3848: the status carries a count and one thread; the log names them all,
   // from the same `owedReplies` reading the status was decided on.
+  const citedText = citedTextReader(args.repo, args.pr, args.sha);
   if ("threads" in read) {
-    const reading = owedReplies(read.threads);
+    const reading = owedReplies(read.threads, citedText);
     if (reading.status === "MEASURED") {
       for (const o of reading.owing) console.log(owingLine(read.threads[o.index]!, o.form));
     }
@@ -232,6 +328,7 @@ export function main(argv: string[]): number {
     // A review that could not be read covers nothing: the error-side reading.
     head: "reason" in head ? { completedConclusions: [], roundMeasured: false } : head,
     headSha: args.sha,
+    citedText,
   });
   // An unreadable run list is not "no review has finished": say so, and never
   // let it read as success or as a head left pending with no reason given.

@@ -2212,15 +2212,45 @@ export function populationOwedRefusal(owed: readonly string[]): string {
  * #2851); the status holds that, not the round (#3584).
  */
 export type FindingsUnansweredReading =
-  | { status: "MEASURED"; unanswered: string[]; owing: OwingThread[] }
+  | { status: "MEASURED"; unanswered: string[]; owing: OwingThread[]; removed?: RemovedThread[] }
   | { status: "UNMEASURED"; reason: string };
+
+/**
+ * CRC-B18: what became of the line a finding thread cites, at the head.
+ * `gone` names the commit that removed it; `stands` and `unreadable` both leave
+ * the thread owing its reply.
+ */
+export type CitedTextReading =
+  | { kind: "gone"; commit: string }
+  | { kind: "stands" }
+  | { kind: "unreadable"; why: string };
+
+/**
+ * INJECTED, like `AiReviewJuryGate`: this module cannot import
+ * `lib/ai-review-rounds.ts` (three mutation batteries copy it into a scratch
+ * directory carrying only `./ai-review-step`). It is given the thread's decoded
+ * key, so the one parser of a key's anchor stays in `anchorOnlyKey` and is not
+ * restated here, and returns `null` when the key carries no text anchor.
+ */
+export type CitedTextReader = (key: string, thread: PopulationThread, index: number) => CitedTextReading | null;
+
+/** A finding thread answered by the commit that removed its cited line (CRC-B18). */
+export interface RemovedThread {
+  index: number;
+  sentence: string;
+  commit: string;
+}
 
 export const UNANSWERED_REPLIES_NOT_READ =
   "carried no replies, so whether a person answered them cannot be read";
 
-export function findingsUnanswered(threads: readonly PopulationThread[]): FindingsUnansweredReading {
+export function findingsUnanswered(
+  threads: readonly PopulationThread[],
+  citedText?: CitedTextReader,
+): FindingsUnansweredReading {
   const unanswered: string[] = [];
   const owing: OwingThread[] = [];
+  const removed: RemovedThread[] = [];
   let findings = 0;
   let unread = 0;
   for (const [index, t] of threads.entries()) {
@@ -2240,13 +2270,23 @@ export function findingsUnanswered(threads: readonly PopulationThread[]): Findin
     if (t.replies.some(r => !r.bot)) continue;
     const first = String(t.body).split("\n")[0]!.replace(/^\*\*[^*]+\*\* — /, "");
     const sentence = `"${first.length > 160 ? `${first.slice(0, 157)}...` : first}"`;
+    // CRC-B18 (ADR-048): no reply, but the line the thread cites is gone at
+    // the head, so a commit answered it. Anything short of `gone` — the text
+    // still stands, no text anchor, a head that could not be read — owes the
+    // reply as before: an unmeasured read never counts as an answer.
+    const key = citedText === undefined ? null : threadKeyFrom(t.body);
+    const gone = key === null ? null : citedText!(key, t, index);
+    if (gone !== null && gone.kind === "gone") {
+      removed.push({ index, sentence, commit: gone.commit });
+      continue;
+    }
     unanswered.push(sentence);
     owing.push({ index, sentence, form: "reply" });
   }
   if (unanswered.length === 0 && unread > 0) {
     return { status: "UNMEASURED", reason: `${unread} of ${findings} finding thread(s) ${UNANSWERED_REPLIES_NOT_READ}` };
   }
-  return { status: "MEASURED", unanswered, owing };
+  return { status: "MEASURED", unanswered, owing, removed };
 }
 
 /**
@@ -2259,20 +2299,21 @@ export function findingsUnanswered(threads: readonly PopulationThread[]): Findin
  * reading `answeredStatus` always made.
  */
 export type OwedRepliesReading =
-  | { status: "MEASURED"; owing: OwingThread[] }
+  | { status: "MEASURED"; owing: OwingThread[]; removed?: RemovedThread[] }
   | { status: "UNMEASURED"; reason: string };
 
-export function owedReplies(threads: readonly PopulationThread[]): OwedRepliesReading {
-  const unanswered = findingsUnanswered(threads);
+export function owedReplies(threads: readonly PopulationThread[], citedText?: CitedTextReader): OwedRepliesReading {
+  const unanswered = findingsUnanswered(threads, citedText);
+  const removed = unanswered.status === "MEASURED" ? unanswered.removed ?? [] : [];
   const owed = populationOwed(threads);
   const owing = [
     ...(unanswered.status === "MEASURED" ? unanswered.owing : []),
     ...(owed.status === "MEASURED" ? owed.owing : []),
   ].sort((a, b) => a.index - b.index);
-  if (owing.length > 0) return { status: "MEASURED", owing };
+  if (owing.length > 0) return { status: "MEASURED", owing, removed };
   if (unanswered.status === "UNMEASURED") return { status: "UNMEASURED", reason: unanswered.reason };
   if (owed.status === "UNMEASURED") return { status: "UNMEASURED", reason: owed.reason };
-  return { status: "MEASURED", owing };
+  return { status: "MEASURED", owing, removed };
 }
 
 /** The first line of a thread's finding, without its severity word. */
@@ -2341,6 +2382,8 @@ export interface AnsweredInput {
   threadsReason?: string;
   head: AnsweredHeadFacts;
   headSha: string;
+  /** CRC-B18: reads whether a thread's cited line is gone at the head. Absent, only a reply answers. */
+  citedText?: CitedTextReader;
 }
 
 export type AnsweredDecision =
@@ -2395,7 +2438,7 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
   // #3848: one decision, `owedReplies`, for the status, the job log and
   // `ai-review-reply --list`. It counts both kinds of owing thread and names
   // the form each needs; the command the description points at lists them.
-  const reading = owedReplies(input.threads);
+  const reading = owedReplies(input.threads, input.citedText);
   if (reading.status === "MEASURED" && reading.owing.length > 0) {
     const population = reading.owing.filter(o => o.form === "population").length;
     // The count and the first thread, not every thread: the cap is 140, and
@@ -2433,6 +2476,18 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
     return err(`No review covered this head: AI Review ${[...new Set(completedConclusions)].join(", ")}. Re-run the review.`);
   }
 
+  // CRC-B18: say which commit answered a thread nobody replied to.
+  const removed = reading.status === "MEASURED" ? reading.removed ?? [] : [];
+  if (removed.length > 0) {
+    const commits = [...new Set(removed.map(r => r.commit.slice(0, 7)))].join(", ");
+    return {
+      write: true,
+      state: "success",
+      description: cutDescription(
+        `Every finding thread is answered: ${removed.length} by the commit that removed its cited line (${commits}), the rest by a reply.`,
+      ),
+    };
+  }
   return { write: true, state: "success", description: "Every finding thread has a reply from a person." };
 }
 
