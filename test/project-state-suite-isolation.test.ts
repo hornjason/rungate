@@ -38,6 +38,9 @@ const REPO = join(import.meta.dir, "..");
 /** The records the DA owns (#296). A test may read them; nothing here may write them. */
 const DA_OWNED = ["project-state.json", "PROJECT-STATE.md"];
 
+/** Hard cap on a sampler's life: above the suite's own 180 s and 300 s spawnSync timeouts. */
+const SAMPLER_MAX_MS = 10 * 60 * 1000;
+
 /**
  * A sampler that runs in its OWN process.
  *
@@ -48,11 +51,16 @@ const DA_OWNED = ["project-state.json", "PROJECT-STATE.md"];
  */
 const SAMPLER = `
 import { existsSync, readFileSync, appendFileSync } from "fs";
-const [, , out, ...targets] = process.argv;
+const [, , owner, out, ...targets] = process.argv;
 const seen = new Set();
+const deadline = Date.now() + ${SAMPLER_MAX_MS};
 // No SIGTERM handler on purpose. Registering one defers the kill to an event
 // loop this busy wait never yields to, and the sampler would outlive the test.
-for (;;) {
+// It ends itself instead (#4019): the test's \`finally\` never runs when the test
+// process is killed, so the sampler leaves when its parent is no longer the
+// pid that spawned it (the owner comes on argv; reading ppid at start would
+// race a parent that is already gone), or at the hard cap.
+while (process.ppid === Number(owner) && Date.now() < deadline) {
   for (const t of targets) {
     let obs;
     try {
@@ -77,7 +85,7 @@ function statesDuring(targets: string[], work: () => void): Map<string, Set<stri
   writeFileSync(samplerSrc, SAMPLER);
   writeFileSync(log, "");
 
-  const sampler = spawn("bun", [samplerSrc, log, ...targets], { stdio: "ignore" });
+  const sampler = spawn("bun", [samplerSrc, String(process.pid), log, ...targets], { stdio: "ignore" });
   try {
     // Let the sampler record the resting state before anything moves,
     // otherwise a fast write could be the FIRST state seen and read as "never
@@ -154,6 +162,80 @@ describe("#1135: the project-state suites leave the measured tree alone", () => 
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
+
+  /**
+   * #4019: the sampler must not outlive the test that started it. The
+   * `finally` that kills it never runs when the test process itself is killed
+   * (a bun timeout, a stopped worker, ^C), and a sampler that polls forever
+   * holds its worktree open — a 4 h 12 min orphan kept rg-w411 from cleanup.
+   *
+   * The parent here is a `bun -e` that spawns the sampler and exits at once,
+   * which is exactly a killed test as the sampler sees it. A sampler that
+   * ignores its parent is still running 5 s later.
+   */
+  test("#4019: the sampler exits on its own once the process that started it is gone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ps-orphan-"));
+    const samplerSrc = join(dir, "sampler.ts");
+    const strays: string[] = [];
+    try {
+      writeFileSync(samplerSrc, SAMPLER);
+      const log = join(dir, "observations.tsv");
+      writeFileSync(log, "");
+      const target = join(dir, "project-state.json");
+      writeFileSync(target, "original\n");
+
+      const launcher = join(dir, "launcher.ts");
+      writeFileSync(
+        launcher,
+        `import { spawn } from "child_process";\n` +
+          `const c = spawn("bun", [${JSON.stringify(samplerSrc)}, String(process.pid), ` +
+          `${JSON.stringify(log)}, ${JSON.stringify(target)}], ` +
+          `{ stdio: "ignore", detached: true, cwd: ${JSON.stringify(dir)} });\n` +
+          `c.unref();\n` +
+          // Do not die until the sampler is inside its loop, which it proves by
+          // logging the target's resting state. Exiting first makes its very
+          // first parent check fail, and a one-time check at startup would pass
+          // this case while a mid-run orphan (a killed test) still leaked.
+          `import { readFileSync } from "fs";\n` +
+          `for (let i = 0; i < 100 && !readFileSync(${JSON.stringify(log)}, "utf-8").includes("\\t"); i++) Bun.sleepSync(50);\n`,
+      );
+      const r = spawnSync("bun", [launcher], { encoding: "utf-8" });
+      expect(r.status, r.stderr ?? "").toBe(0);
+
+      const alive = (): string[] =>
+        spawnSync("ps", ["-axo", "pid,command"], { encoding: "utf-8" })
+          .stdout.split("\n")
+          .filter(l => l.includes(samplerSrc));
+
+      // Instrument check: the sampler was running its loop when the launcher
+      // exited. The launcher waited for this line, so a missing line means the
+      // sampler never started and its absence below would prove nothing.
+      expect(
+        readFileSync(log, "utf-8"),
+        "the sampler never logged, so its exit proves nothing",
+      ).toContain(target + "\t");
+
+      let left: string[] = alive();
+      for (let i = 0; i < 50 && left.length > 0; i++) {
+        spawnSync("sleep", ["0.1"]);
+        left = alive();
+      }
+      for (const l of left) strays.push(l.trim().split(/\s+/)[0]!);
+      expect(
+        left,
+        "the sampler is still running 5 s after the process that started it exited",
+      ).toEqual([]);
+    } finally {
+      for (const pid of strays) {
+        try {
+          process.kill(Number(pid), "SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   /**
    * The witness. Red before the fix with 3 states on `project-state.json`

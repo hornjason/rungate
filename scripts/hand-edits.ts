@@ -156,8 +156,15 @@ async function readIssueWrites(
   return boardWritesOf({ ...first, timelineItems: { pageInfo: { hasNextPage: false }, nodes: items } });
 }
 
-/** How far GitHub's event feed may invert created_at between neighbours (#3423). */
-export const ORDER_TOLERANCE_MS = 5_000;
+/**
+ * How far GitHub's id-ordered event feed may invert created_at between
+ * neighbours (#3423, #4013). Measured inversions on hornjason/rungate's feed:
+ * 1 s (2026-11-29T14:10:11Z follows 14:10:10Z), 11 s (2026-12-03T05:49:40Z
+ * follows 05:49:29Z, board-conformance run 47840622543) and 26 s
+ * (2026-12-03T18:04:17Z follows 18:03:51Z, run 47883846973). Two minutes
+ * clears the largest with margin; a jump of minutes past it is still not this feed.
+ */
+export const ORDER_TOLERANCE_MS = 120_000;
 
 /**
  * Issues moved into or out of a family milestone since `since` that are not
@@ -169,8 +176,10 @@ async function movedSince(
   titles: Set<string>,
   current: Set<number>,
   since: string,
-): Promise<{ issues: Set<number>; limitedWhy?: string } | { why: string }> {
+): Promise<{ issues: Set<number>; limitedWhy?: string; inversionMs: number } | { why: string }> {
   const moved = new Set<number>();
+  // The largest amount any event was newer than the oldest one before it (0 = strictly newest-first).
+  let inversionMs = 0;
   // The oldest time seen so far, in ms. Newest-first means no later event is
   // newer than it by more than ORDER_TOLERANCE_MS.
   let floor: number | null = null;
@@ -184,7 +193,7 @@ async function movedSince(
       const message = (e as Error).message;
       if (!PAGINATION_LIMITED.test(message)) throw e;
       // What was read so far is returned, so a hand edit found before the cap is still named.
-      return { issues: moved, limitedWhy: `the repository's issue events could not be read past GitHub's page limit: stopped at page ${page} before reaching ${since} (${message})` };
+      return { issues: moved, inversionMs, limitedWhy: `the repository's issue events could not be read past GitHub's page limit: stopped at page ${page} before reaching ${since} (${message})` };
     }
     if (!Array.isArray(events)) return { why: "the repository's issue events could not be read" };
     for (const e of events as Node[]) {
@@ -204,6 +213,7 @@ async function movedSince(
       if (floor !== null && atMs > floor + ORDER_TOLERANCE_MS) {
         return { why: `the repository's issue events are not newest-first (${at} follows ${new Date(floor).toISOString().replace(".000Z", "Z")}), so where the window starts cannot be found` };
       }
+      if (floor !== null) inversionMs = Math.max(inversionMs, atMs - floor);
       floor = floor === null ? atMs : Math.min(floor, atMs);
       // Skipped when before the window. The read does NOT end here: an event
       // on a later page may still be out of order, and only reading it can
@@ -226,7 +236,7 @@ async function movedSince(
     if (floor !== null && floor + ORDER_TOLERANCE_MS < sinceMs) break;
   }
   if (!reachedStart) return { why: `the repository's issue events ended before ${since}, so the start of the window was never read` };
-  return { issues: moved };
+  return { issues: moved, inversionMs };
 }
 
 /** The whole reading: writes on every issue the payload holds or held. */
@@ -235,7 +245,7 @@ export async function readPayloadWrites(
   repo: string,
   prefix: string,
   since: string,
-): Promise<{ writes: BoardWrite[]; issues: number; limitedWhy?: string } | { why: string }> {
+): Promise<{ writes: BoardWrite[]; issues: number; inversionMs: number; limitedWhy?: string } | { why: string }> {
   const [owner, name] = repo.split("/");
   if (!owner || !name) return { why: `--repo ${JSON.stringify(repo)} is not owner/name` };
   const family = await readFamily(src, owner, name, prefix);
@@ -255,7 +265,7 @@ export async function readPayloadWrites(
   if ("why" in moved) return moved;
   const again = await read([...moved.issues].sort((a, b) => a - b));
   if (again !== null) return { why: again };
-  return { writes, issues: family.issues.size + moved.issues.size, ...(moved.limitedWhy === undefined ? {} : { limitedWhy: moved.limitedWhy }) };
+  return { writes, issues: family.issues.size + moved.issues.size, inversionMs: moved.inversionMs, ...(moved.limitedWhy === undefined ? {} : { limitedWhy: moved.limitedWhy }) };
 }
 
 function liveSource(repo: string): HandEditsSource {
@@ -296,7 +306,7 @@ export async function main(
       lines: [`${COMMAND}: UNMEASURED — --prefix and --repo are both required, e.g. --prefix Convergence --repo owner/name`],
     };
   }
-  let read: { writes: BoardWrite[]; issues: number; limitedWhy?: string } | { why: string } | null = null;
+  let read: { writes: BoardWrite[]; issues: number; inversionMs: number; limitedWhy?: string } | { why: string } | null = null;
   const { since } = deps.identity;
   if (deps.identity.account !== null && since !== null && !Number.isNaN(Date.parse(since))) {
     try {
@@ -311,6 +321,8 @@ export async function main(
   const limitedWhy = read !== null && "limitedWhy" in read && read.limitedWhy !== undefined ? read.limitedWhy : null;
   const verdict = handEditVerdict(writes, deps.identity, read !== null && "why" in read ? read.why : null);
   const issues = read !== null && "issues" in read ? read.issues : 0;
+  // #4013: the feed's own disorder, named on the MET and SHORT readings, so a bound that is too tight shows before it refuses.
+  const inversion = read !== null && "inversionMs" in read ? `; largest event-time inversion read: ${Math.round(read.inversionMs / 1000)}s of ${ORDER_TOLERANCE_MS / 1000}s allowed` : "";
   // #3598: the events feed ran into GitHub's page cap. A hand edit already read
   // is still named and still fails (SHORT, below); otherwise the reading is
   // UNMEASURED by the cap alone, which has its own exit so the job can say so
@@ -327,7 +339,7 @@ export async function main(
       code: 0,
       lines: [
         `${COMMAND}: MET — no board write by a person since ${verdict.since} ` +
-          `(${verdict.read} writes read on ${issues} issues in the ${prefix} family)`,
+          `(${verdict.read} writes read on ${issues} issues in the ${prefix} family${inversion})`,
       ],
     };
   }
@@ -336,6 +348,8 @@ export async function main(
     lines: [
       `${COMMAND}: SHORT — ${verdict.edits.length} hand edit(s) since ${verdict.since} on the ${prefix} family:`,
       ...verdict.edits.map(e => `  ${e}`),
+      // A trailer in parentheses, not an edit: edit lines start "  #<issue> ".
+      ...(inversion === "" ? [] : [`  (${inversion.slice(2)})`]),
     ],
   };
 }
