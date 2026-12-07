@@ -14,8 +14,8 @@ import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
 import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/human-steps";
 import { parseBotFlag } from "../lib/scaffold/setup-bot";
-import { acknowledgeCommand, applySetupFlags, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
-import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
+import { acknowledgeCommand, applyAiReviewFlag, applySetupFlags, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
+import { parseAiReviewFlags, reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
 import type { ProjectType } from "../lib/generators/types";
@@ -26,7 +26,7 @@ import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile }
 const args = process.argv.slice(2);
 // ADR-047, SC-2842. `--acknowledge <step>` takes a value, which is not the project path.
 const { setup, acknowledge, valueAt } = parseSetupFlags(args);
-const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && i !== parseBotFlag(args, false).valueAt);
+const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && i !== parseBotFlag(args, false).valueAt && !parseAiReviewFlags(args).valueAts.includes(i)); // SC-2846: `--ai-review` and `--vertex-*` take values too
 const typeFlag = args.find(arg => arg.startsWith('--type='))?.split('=')[1] ||
                  (args.indexOf('--type') !== -1 ? args[args.indexOf('--type') + 1] : null);
 const fix = args.includes('--fix');
@@ -44,7 +44,7 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--bot <login>] [--acknowledge renovate]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate]");
   process.exit(1);
 }
 
@@ -97,10 +97,11 @@ console.log("---");
 // a stack trace. Checked here, on the real project, before either branch: an
 // audit runs the steps against a clone it deletes before this catch prints,
 // so the refusal raised inside the clone would name a path that is gone.
-try {
+let aiReview: Awaited<ReturnType<typeof applyAiReviewFlag>> = { lines: [], unmeasured: 0, after: () => {} }; try {
 assertScaffoldConfigReadable(projectPath);
+aiReview = await applyAiReviewFlag(projectPath, args, { audit: !fix }); // SC-2846: before the write steps, so --fix regenerates ai-review.yml from the ci.vertex this run wrote
 if (fix) {
-  runScaffoldWriteSteps(projectPath, projectType, actions, { force, commit, profile, autoFix, pruneConsumers });
+  runScaffoldWriteSteps(projectPath, projectType, actions, { force, commit, profile, autoFix, pruneConsumers }); aiReview.after();
 } else {
   // Audit does not PREDICT what --fix would do; it does it, against a clone,
   // and reports what the real steps said (#398). The previous audit branch was
@@ -178,7 +179,7 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 
 // ADR-047, #3900: the flags write to GitHub with or without --fix (an audit says so); UNMEASURED exits 1. The table below only reads.
 const repoSettingFlags = await applySetupFlags(projectPath, args, !fix);
-for (const line of repoSettingFlags.lines) console.log(line);
+for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(line);
 // #2051, SC-2749: what the scaffold cannot do. Read, never written, and
 // printed after the report so it is the last thing a reader sees. Each line is
 // one command, or UNMEASURED with why — never "done". It ends with the project
@@ -196,5 +197,4 @@ const humanReadings = await readHumanSteps(projectPath);
 if (isStepIncluded("createCiWorkflows", profile)) console.log(`  ${renovateAppStep(humanReadings.slug)}`);
 for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
 }
-
-if (refusals > 0 || repoSettingFlags.unmeasured > 0) process.exit(1);
+if (refusals > 0 || repoSettingFlags.unmeasured > 0 || aiReview.unmeasured > 0) process.exit(1);
