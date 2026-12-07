@@ -17,10 +17,11 @@
  * 4. #N's body quotes the finding's `file:line`.
  *
  * "The finding's own thread" is the thread whose only key is this finding's
- * full `carryKey`, or whose only key has the id the finding names in `carries`
- * (#3971). A reworded re-raise that names no id, or a finding sharing a thread
- * with another at one file:line, is not matched and keeps blocking: a split
- * reply cannot be shown to be about it.
+ * full `carryKey`. A reworded re-raise, or a finding sharing a thread with
+ * another at one file:line, is not matched and keeps blocking: a split reply
+ * cannot be shown to be about it. A `carries` id is stamped and read but selects
+ * no thread: an id the reviewer asserts is not a verified identity (#3971 round
+ * 3 ruling; the successor owns selecting by id).
  *
  * Anything short of all four, and every way of failing to read one (no thread
  * list, no account configured, an issue the carry step could not fetch),
@@ -143,35 +144,9 @@ export function splitDemotionFromThreads(
     if (typeof threads === "string") return { demote: false, reason: threads };
     // The full key, and only on a thread that holds this finding alone: a thread
     // shared by two findings at one file:line cannot say which one the reply
-    // split, so both keep blocking.
-    //
-    // #3971: a finding that names an earlier finding by `carries` (its id, copied
-    // from the carry step's list) selects the thread whose one key has that id,
-    // exactly, whatever its wording now. An id that matches nothing selects
-    // nothing and the key is tried as before; it only picks the thread, so the
-    // reply, the open issue and its quote below are all still required.
-    const carries = (finding as { carries?: unknown }).carries;
-    //
-    // The id is the finding's own claim, so it is read only at the place the
-    // thread's key names (file and cited-line anchor, the key's first two
-    // fields): an id copied from another file or line selects nothing, and a
-    // wrong id never costs the exact-key match.
-    const placeOf = (k: string): string => k.split("\u0000").slice(0, 2).join("\u0000");
-    const here = placeOf(key);
-    // The exact-key thread wins outright: the id is tried only when no thread holds
-    // this finding's own key, so a wrong id cannot reach another finding's split.
-    const exact = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
-    const mine =
-      exact.length > 0
-        ? exact
-        : threads.filter(
-            t =>
-              t.keys.length === 1 &&
-              typeof carries === "string" &&
-              carries !== "" &&
-              placeOf(t.keys[0]!) === here &&
-              findingId(t.keys[0]!) === carries,
-          );
+    // split, so both keep blocking. A `carries` id selects nothing here (#3971
+    // round 3 ruling): the reviewer's assertion is not a verified identity.
+    const mine = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
     for (const thread of mine) {
       for (const n of thread.named) {

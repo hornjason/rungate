@@ -187,72 +187,31 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
   });
 });
 
-describe("#3971: a reworded re-raise is carried only on an exact finding id", () => {
-  // Round 1 posted `FIRST` at FILE:LINE and its thread T1 holds the split reply.
-  // Round 2 raises it in new words: another carryKey, the same place.
+describe("#3971: a `carries` id is stamped but selects no thread", () => {
+  // Round 3 ruling: an id the reviewer asserts is not a verified identity, so no
+  // finding is demoted on it. Selecting by id moves to the successor issue.
   const FIRST = finding();
   const reworded = (over: Record<string, unknown> = {}) =>
     finding({ summary: "pagination is missing from the cut list", ...over });
   const idOfFirst = findingId(carryKey(FIRST, undefined) as string);
 
-  test("the id is derived from a finding's key alone, so a rewording cannot change it", () => {
+  test("the id is derived from a finding's key alone", () => {
     expect(idOfFirst).toMatch(/^[0-9a-f]{12}$/);
     expect(findingId(carryKey(reworded(), undefined) as string)).not.toBe(idOfFirst);
   });
 
-  test("a reworded re-raise carrying the first finding's id reads as held, naming round 1's thread", () => {
-    const r = read(threadsText(), ACCOUNT, noLineText, reworded({ carries: idOfFirst }));
-    expect(r.outcome).toBe("CLEAN");
-    expect(r.blockingReported).toEqual([]);
-    expect(r.reported).toHaveLength(1);
-    expect(r.detail.join("\n")).toContain("thread T1");
+  test("a reworded re-raise copying the first finding's id still blocks", () => {
+    expect(read(threadsText(), ACCOUNT, noLineText, reworded({ carries: idOfFirst })).outcome).toBe("BLOCKED");
   });
 
-  test("the same rewording with no id still blocks: no wording or place heuristic demotes it", () => {
-    expect(read(threadsText(), ACCOUNT, noLineText, reworded()).outcome).toBe("BLOCKED");
-  });
-
-  test("a different finding id at the same place still blocks", () => {
-    const other = findingId(carryKey(finding({ summary: "a different defect" }), undefined) as string);
-    expect(read(threadsText(), ACCOUNT, noLineText, reworded({ carries: other })).outcome).toBe("BLOCKED");
-    expect(read(threadsText(), ACCOUNT, noLineText, reworded({ carries: "" })).outcome).toBe("BLOCKED");
-    expect(read(threadsText(), ACCOUNT, noLineText, reworded({ carries: 7 })).outcome).toBe("BLOCKED");
-  });
-
-  test("an id only selects the thread: the reply, the open issue and its quote of file:line are still required", () => {
-    const carries = { carries: idOfFirst };
-    expect(read(threadsText({ login: "someone-else" }), ACCOUNT, noLineText, reworded(carries)).outcome).toBe("BLOCKED");
-    expect(read(threadsText({ issue: { state: "closed", author: ACCOUNT, body: `${FILE}:${LINE}` } }), ACCOUNT, noLineText, reworded(carries)).outcome).toBe("BLOCKED");
-    expect(read(threadsText({ issue: { state: "open", author: ACCOUNT, body: "elsewhere.ts:1" } }), ACCOUNT, noLineText, reworded(carries)).outcome).toBe("BLOCKED");
-  });
-
-  test("an id copied onto a finding at another file or line selects nothing", () => {
-    const carries = { carries: idOfFirst };
-    // The split issue quotes both places, so only the id's place check holds it.
-    const both = { issue: { state: "open", author: ACCOUNT, body: `${FILE}:${LINE} and elsewhere/b.ts:20` } };
-    expect(read(threadsText(both), ACCOUNT, noLineText, reworded({ ...carries, file: "elsewhere/b.ts", line: 20 })).outcome).toBe("BLOCKED");
-    expect(read(threadsText(both), ACCOUNT, noLineText, reworded({ ...carries, line: LINE + 5 })).outcome).toBe("BLOCKED");
+  test("a different defect at the same place copying the id still blocks", () => {
+    const other = finding({ summary: "SQL built by string concatenation", carries: idOfFirst });
+    expect(read(threadsText(), ACCOUNT, noLineText, other).outcome).toBe("BLOCKED");
   });
 
   test("a wrong id does not cost a verbatim re-raise its exact-key match", () => {
     const wrong = findingId(carryKey(finding({ summary: "a different defect" }), undefined) as string);
     expect(read(threadsText(), ACCOUNT, noLineText, finding({ carries: wrong })).outcome).toBe("CLEAN");
-  });
-
-  test("a wrong id cannot reach another finding's split when the finding's own thread holds none", () => {
-    // T1 holds FIRST's split; T2 holds the second finding's own key with no reply.
-    // The second finding is raised verbatim but copies FIRST's id by mistake.
-    const second = reworded();
-    const parsed = JSON.parse(threadsText());
-    parsed.push({ id: "T2", isResolved: false, body: threadBody(second, carryKey(second, undefined)), replies: [], issues: {} });
-    expect(read(JSON.stringify(parsed), ACCOUNT, noLineText, reworded({ carries: idOfFirst })).outcome).toBe("BLOCKED");
-  });
-
-  test("an id naming a thread shared by two findings holds nothing", () => {
-    const other = finding({ summary: "a second defect on the same line" });
-    const parsed = JSON.parse(threadsText());
-    parsed[0].body = threadBody(FIRST, carryKey(FIRST, undefined)) + "\n" + threadBody(other, carryKey(other, undefined));
-    expect(read(JSON.stringify(parsed), ACCOUNT, noLineText, reworded({ carries: idOfFirst })).outcome).toBe("BLOCKED");
   });
 });
 
