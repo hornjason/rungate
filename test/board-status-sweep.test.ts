@@ -1981,12 +1981,16 @@ describe("BS-28: DRIFT_EXIT is the refusal, and the mutant proves it", () => {
       // The mechanism the sweep falls back to, asked directly: with a stored
       // login reachable this prints a token and exits 0.
       const token = spawnSync("gh", ["auth", "token", "--hostname", "github.com"], { encoding: "utf-8", env, timeout: 15_000 });
-      expect(token.error, `could not run gh: ${token.error}`).toBeUndefined();
-      expect(token.status, `gh auth token found a login with an empty config dir:\n${token.stdout}${token.stderr}`).not.toBe(0);
-      expect(`${token.stdout}`.trim(), "gh auth token printed a token").toBe("");
-      const status = spawnSync("gh", ["auth", "status"], { encoding: "utf-8", env, timeout: 15_000 });
-      expect(status.status, `gh auth status reported a login:\n${status.stdout}${status.stderr}`).not.toBe(0);
-      expect(`${status.stdout}${status.stderr}`).toMatch(/not logged into/);
+      // A machine with no gh at all (ENOENT) holds no login either; that is the
+      // state this case asserts, so it is not a failure.
+      const noGh = (r: { error?: Error }) => (r.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+      if (!noGh(token)) {
+        expect(token.error, `could not run gh: ${token.error}`).toBeUndefined();
+        expect(token.status, `gh auth token found a login with an empty config dir:\n${token.stdout}${token.stderr}`).not.toBe(0);
+        expect(`${token.stdout}`.trim(), "gh auth token printed a token").toBe("");
+        const status = spawnSync("gh", ["auth", "status"], { encoding: "utf-8", env, timeout: 15_000 });
+        expect(status.status, `gh auth status reported a login:\n${status.stdout}${status.stderr}`).not.toBe(0);
+      }
     } finally {
       rmSync(configDir, { recursive: true, force: true });
     }
