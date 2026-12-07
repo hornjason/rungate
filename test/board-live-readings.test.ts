@@ -38,6 +38,7 @@ import {
   type Tracker,
 } from "../lib/board-live-readings";
 import { readsLiveBoard } from "../lib/stage-ladder";
+import { registryCasesRun } from "../lib/live-sources";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf-8");
@@ -417,7 +418,10 @@ describe("the script, end to end, against a fake gh", () => {
     expect(r.calls).not.toContain("issue create");
   });
 
-  test("the exit constants are the only exits: a lib with them set to 0 does not refuse", () => {
+  // ADR-048, SC-2851 (#3991): the mutant tree is a lib copy in /tmp with no
+  // node_modules, so bun resolves its imports from the npm registry; that read
+  // runs in release.yml, not in a pull request's, a push's or a merge group's `test`.
+  test.skipIf(!registryCasesRun(process.env).run)("the exit constants are the only exits: a lib with them set to 0 does not refuse", () => {
     const lib = read("lib/board-live-readings.ts");
     expect(lib.match(/export const UNMEASURED_EXIT = 2;/g)?.length).toBe(1);
     expect(read("scripts/board-live-readings.ts")).not.toMatch(/process\.exit\((?!main\(\))/);

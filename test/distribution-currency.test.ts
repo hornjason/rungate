@@ -54,6 +54,7 @@ import {
   type RunCommand,
 } from "../lib/published-artifact";
 import { publishedVersion } from "../lib/distribution-standing";
+import { registryCasesRun } from "../lib/live-sources";
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts", "check-distribution-currency.ts");
@@ -257,7 +258,14 @@ describe("#875: the refusal is the script's only exit, and it is removable", () 
   });
 });
 
-describe("#875: the live tree, and the script that reports it", () => {
+// ADR-048, SC-2851 (#3991): this block's beforeAll reads the registry, twice (the
+// standing and the script), so a pull request's, a push's and a merge group's
+// run skips it and release.yml runs it (`registryCasesRun`, lib/live-sources.ts).
+// A skipped describe runs no hook of its own, so nothing reaches out.
+const READ = registryCasesRun(process.env);
+const liveRegistryReading = describe.skipIf(!READ.run);
+
+liveRegistryReading("#875: the live tree, and the script that reports it", () => {
   let live: DistributionCurrency;
   let real: { status: number | null; stdout: string; stderr: string };
   let mutant: { status: number | null; stdout: string; stderr: string };
