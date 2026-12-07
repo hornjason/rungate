@@ -198,6 +198,9 @@ describe("#3934: a committed board.filingsPerRun above the repository budget rai
     expect(repoFilingsCap(m(52, 52)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
     expect(repoFilingsCap(m(32, 44)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
     expect(repoFilingsCap(null).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    // An unreadable config and the Octokit door stay strict (FG-192).
+    expect(repoFilingsCap(null, undefined, true).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(m(52, 52), null, true).cap).toBe(REPO_FILINGS_PER_DAY);
     expect(repoFilingsCap(m(60, 30)).why).not.toContain("board.filingsPerRun");
   });
 

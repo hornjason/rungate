@@ -1045,7 +1045,7 @@ export async function countNetGrowth(
  * hand in a client that lives in memory.
  *
  * Every failure is UNMEASURED with its reason: no slug, no token, a 401, a
- * timeout, a walk that did not finish. That is the fail-closed direction —
+ * timeout, a walk that did not finish. That is the fail-closed direction for the per-run cap (the repository budget takes the relaxed guard on an UNMEASURED read, ADR-038 decision 2) —
  * `netGrowthCeiling` gives an unread count the ship-mode cap.
  */
 export async function readNetGrowth(
@@ -1260,8 +1260,16 @@ export function repoFilingsCap(
    * only (`FilingCapReading.repoBudget`), so a session cannot raise its own.
    */
   floor?: number | null,
+  /**
+   * The committed config could not be read, or the caller is a door that takes
+   * no reading (the Octokit door): the STRICT budget, never the relaxed one.
+   * Corruption must not be a route to the larger allowance (FG-192).
+   */
+  strict = false,
 ): { cap: number; why: string } {
-  const base = repoFilingsCapByReading(basis);
+  const base = strict
+    ? { cap: REPO_FILINGS_PER_DAY, why: "the committed config could not be read, or this door takes no reading, so the budget stays strict" }
+    : repoFilingsCapByReading(basis);
   if (typeof floor === "number" && floor > REPO_FILINGS_PER_DAY && floor >= base.cap) {
     return { cap: floor, why: `${FILING_CAP_OVERRIDE_SOURCE} sets ${floor} in the committed config, above ${base.cap} (${base.why})` };
   }
@@ -2317,7 +2325,7 @@ export function overCapReason(
   // The repository's refusal names its own cap and why (#3791); the per-run
   // sentence about the ceiling would describe a different number beside it.
   const basis = scope === "repository" ? null : netGrowthSentence(growth);
-  const repoReading = repoFilingsCap(growth, repoBudget);
+  const repoReading = repoFilingsCap(growth, repoBudget, unreadConfig !== undefined);
   return [
     ...(unreadConfig === undefined
       ? []
@@ -4963,7 +4971,7 @@ export async function filingGate(
   const cap = growth.cap;
   // The repository's budget, decided ONCE per command from the same reading,
   // and read by the pre-read, the reservation and both refusals (#3791).
-  const repoCap = repoFilingsCap(growth.basis, allowance.repoBudget).cap;
+  const repoCap = repoFilingsCap(growth.basis, allowance.repoBudget, allowance.unreadable).cap;
   // The work queue's name, resolved ONCE per command for the same reason the
   // allowance is: per clause would let two clauses of one command be
   // adjudicated against two different queues if the config moved underneath
@@ -5136,7 +5144,7 @@ export async function filingGate(
   const repoCapFor = (key: string | null): { cap: number; basis: NetGrowthBasis | null; floor?: number } =>
     key === checkoutOrigin
       ? { cap: repoCap, basis: growth.basis, floor: allowance.repoBudget }
-      : { cap: repoFilingsCap(null).cap, basis: null };
+      : { cap: repoFilingsCap(null, undefined, allowance.unreadable).cap, basis: null };
   const emittedInCommand = new Map<string, number>();
   const repoSpentFor = (key: string): number =>
     (uncountable ? 0 : repoIntents(priorRows ?? [], key, nowMs).length) + (emittedInCommand.get(key) ?? 0);
