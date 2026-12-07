@@ -1,0 +1,7 @@
+{
+  "id": "SC-2842",
+  "issue": 3899,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/setup-steps.test.ts, which runs the real `scaffold --setup` table against a stubbed runner and a mutant that counts UNMEASURED or an acknowledged step as done."
+}

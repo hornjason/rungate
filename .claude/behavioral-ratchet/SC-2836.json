@@ -1,0 +1,7 @@
+{
+  "id": "SC-2836",
+  "issue": 3478,
+  "date": "2026-12-03",
+  "unmeasured": true,
+  "reason": "is ticked by test/package-review.test.ts, which builds the package and runs the three commands in a repository with no other rungate package; the case that deletes a reached file and watches ai-review-findings stop is its mutation check."
+}

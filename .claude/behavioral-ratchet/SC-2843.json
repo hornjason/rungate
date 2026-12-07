@@ -1,0 +1,7 @@
+{
+  "id": "SC-2843",
+  "issue": 3901,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/setup-bot.test.ts, which runs the real `scaffold --bot` CLI and feeds the writer fakes that refuse, that omit the login from the board response, and that leave the invitation pending; counting any of those as done turns it red."
+}
