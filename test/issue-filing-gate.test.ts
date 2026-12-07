@@ -123,6 +123,7 @@ import {
   criterionReadingOf,
   type FilingLedgerRow,
   REPO_FILINGS_PER_DAY,
+  REPO_FILINGS_PER_DAY_RELAXED,
   repoFilingsCap,
   type NetGrowthBasis,
 } from "../lib/issue-filing-gate";
@@ -4307,9 +4308,9 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // so the per-run cap admits all of them. Only a count that spans
     // checkouts refuses the overflow: a gate counting per checkout alone lets
     // all `workers` through, which is the defect.
-    const workers = REPO_FILINGS_PER_DAY + 3;
+    const workers = REPO_FILINGS_PER_DAY_RELAXED + 3;
     const { cleared, refused } = await swarm(workers);
-    expect(cleared, "exactly the repository's budget reaches the tracker").toBe(REPO_FILINGS_PER_DAY);
+    expect(cleared, "exactly the repository's budget reaches the tracker").toBe(REPO_FILINGS_PER_DAY_RELAXED);
     expect(refused, "and every filing past it is the cap, not a duplicate or a read failure").toEqual(
       Array(3).fill("OVER_CAP"),
     );
@@ -4318,15 +4319,15 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
   test("FG-315 CONTROL: a swarm under the repository budget is untouched, and another repository has its own", async () => {
     // One axis: the same swarm, below the budget. Without this row FG-314 is
     // satisfied by a gate that refuses everything past the first filing.
-    expect((await swarm(REPO_FILINGS_PER_DAY)).cleared, "the whole budget is spendable").toBe(
-      REPO_FILINGS_PER_DAY,
+    expect((await swarm(REPO_FILINGS_PER_DAY_RELAXED)).cleared, "the whole budget is spendable").toBe(
+      REPO_FILINGS_PER_DAY_RELAXED,
     );
     // And the budget is the REPOSITORY's: the same width against a different
     // origin is its own count, so a ledger shared by every project on the
     // machine does not make one project's swarm spend another's.
     const other: RemoteReading = { url: "https://github.com/someone/else.git", error: null, missing: false };
     const mixed: FilingLedgerRow[] = [];
-    for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {
+    for (let i = 0; i < REPO_FILINGS_PER_DAY_RELAXED; i++) {
       mixed.push({ ...landed(`${runOf(runA)}-fake-${i}`), key: `b.${i}/${AT}/0${INTENT_KEY_SUFFIX}`, origin: "hornjason/pai-harness" });
     }
     const r = await filingGate(second, {
@@ -4344,7 +4345,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
 
   test("FG-317: a HOST/OWNER/REPO spelling of --repo is charged to the repository it lands in (#3286)", async () => {
     const spent: FilingLedgerRow[] = [];
-    for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {
+    for (let i = 0; i < REPO_FILINGS_PER_DAY_RELAXED; i++) {
       spent.push({ ...landed(`far-${i}`), key: `b.${i}/${AT}/0${INTENT_KEY_SUFFIX}`, origin: "hornjason/pai-harness" });
     }
     const elsewhere: RemoteReading = { url: "https://github.com/owner/a.git", error: null, missing: false };
@@ -4462,7 +4463,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
 
   test("FG-316: the repository budget is the 24h window, and a released reservation gives its place back", async () => {
     const spent: FilingLedgerRow[] = [];
-    for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {
+    for (let i = 0; i < REPO_FILINGS_PER_DAY_RELAXED; i++) {
       spent.push({ ...landed(`far-${i}`), key: `b.${i}/${AT}/0${INTENT_KEY_SUFFIX}`, origin: "hornjason/pai-harness" });
     }
     const refuses = async (rows: FilingLedgerRow[]) =>
@@ -4509,11 +4510,12 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
           readLedger: () => sink,
           cap: FILINGS_PER_RUN_DIRECT,
           budgetKey: "hornjason/pai-harness",
+          repoCap: REPO_FILINGS_PER_DAY_RELAXED,
         },
       );
-    const outcomes = Array.from({ length: REPO_FILINGS_PER_DAY + 1 }, (_, n) => reserve(n));
-    expect(outcomes.slice(0, REPO_FILINGS_PER_DAY).every(o => o.outcome === "WON"), "the budget is spendable").toBe(true);
-    const last = outcomes[REPO_FILINGS_PER_DAY];
+    const outcomes = Array.from({ length: REPO_FILINGS_PER_DAY_RELAXED + 1 }, (_, n) => reserve(n));
+    expect(outcomes.slice(0, REPO_FILINGS_PER_DAY_RELAXED).every(o => o.outcome === "WON"), "the budget is spendable").toBe(true);
+    const last = outcomes[REPO_FILINGS_PER_DAY_RELAXED];
     expect(last.outcome).toBe("LOST");
     expect(last.outcome === "LOST" ? last.scope : null, "and it is the repository's count that refused").toBe("repository");
   });
@@ -8819,7 +8821,10 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
     }
   });
 
-  test("#3791: a draining reading (closed > opened) is never reused; a growing one is", async () => {
+  test("#3984: a relaxed reading (closed ≥ opened) is never reused; a growing one (opened > closed) is", async () => {
+    // The fail-closed side flipped with the default: the relaxed guard is the
+    // generous number, so a kept relaxed reading could admit up to 100 after
+    // the day turned net-growing. The tightened reading holds the lower number.
     const root = slugTree("drain", {});
     let state: { opened: number; closed: number } = { opened: 32, closed: 44 };
     let walks = 0;
@@ -8831,10 +8836,15 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
     expect(first).toMatchObject({ closed: 44 });
     state = { opened: 45, closed: 44 };
     const second = await cachedNetGrowth(root, T0 + 30_000, read, dir);
-    expect(second, "a stale drain kept the 36 cap after the drain reversed").toMatchObject({ opened: 45, closed: 44 });
+    expect(second, "a stale drain kept the relaxed guard after the day turned net-growing").toMatchObject({ opened: 45, closed: 44 });
     expect(walks).toBe(2);
     await cachedNetGrowth(root, T0 + 60_000, read, dir);
     expect(walks, "a growing reading is the fail-closed side and is reused").toBe(2);
+    state = { opened: 44, closed: 44 };
+    const equal = await cachedNetGrowth(root, T0 + 400_000, read, dir);
+    expect(equal, "opened == closed is relaxed: walked afresh, not kept").toMatchObject({ opened: 44, closed: 44 });
+    await cachedNetGrowth(root, T0 + 401_000, read, dir);
+    expect(walks, "an equal reading is relaxed and is never kept").toBe(4);
   });
 
   test("an UNMEASURED growth reading is not kept: a recovered token is used at once", async () => {
@@ -9020,11 +9030,14 @@ describe("#3775: the gate's growth and comment reads are reused between filings"
  * drain. Jason, 2026-12-05: "Yeah, I already said that I rec I go with your
  * recommendations for the filing budget."
  *
- * The cap is `NET_GROWTH_CEILING` (36) while the trailing day's reading is
- * MEASURED and closed > opened, and `REPO_FILINGS_PER_DAY` (24) otherwise:
- * opened ≥ closed, UNMEASURED, or never read (fail closed).
+ * #3984 inverted the default (Jason, 2026-12-07: "We shouldn't start with it
+ * closed and then open it up as we go. We should allow as much throughput as
+ * possible until agents prove us wrong by opening more than their closing."):
+ * the cap is `REPO_FILINGS_PER_DAY_RELAXED` (100) unless the trailing day's
+ * reading is MEASURED and opened > closed, then `REPO_FILINGS_PER_DAY` (24).
+ * UNMEASURED and never-read are relaxed, as is opened == closed.
  */
-describe("#3791: the repository budget is 36 while the trailing day closed more than it opened, else 24", () => {
+describe("#3984: the repository budget is a relaxed guard of 100, and 24 only while the trailing day opened more than it closed", () => {
   const at = "2026-12-05T13:00:00.000Z";
   const ORIGIN = "owner/drain";
   const remote: RemoteReading = { url: `https://github.com/${ORIGIN}.git`, error: null, missing: false };
@@ -9094,10 +9107,35 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
     expect(r.rows[0].refusal, "a draining repository is not held to 24").toBeNull();
   });
 
-  test("FG-3791j: the drain of THIS checkout's repository does not raise another repository's budget", async () => {
+  test("FG-3984a: opened 30, closed 40 reads the relaxed guard: the 25th and the 100th are admitted, the 101st is refused naming it", async () => {
+    const growth: NetGrowthReading = { reading: "MEASURED", opened: 30, closed: 40 };
+    expect((await gate(24, growth)).rows[0].refusal, "the 25th filing of a draining day").toBeNull();
+    expect((await gate(99, growth)).rows[0].refusal, "the 100th is within the guard").toBeNull();
+    const over = await gate(100, growth);
+    expect(over.rows[0].refusal).toBe("OVER_CAP");
+    expect(over.refusal ?? "").toContain(`repository cap ${REPO_FILINGS_PER_DAY_RELAXED} (`);
+    expect(over.refusal ?? "").toContain("closed 40 ≥ opened 30");
+  });
+
+  test("FG-3984b: opened 45, closed 40 tightens to 24: the 25th is refused naming opened 45 > closed 40", async () => {
+    const r = await gate(24, { reading: "MEASURED", opened: 45, closed: 40 });
+    expect(r.rows[0].refusal).toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 24 (opened 45 > closed 40 in 24h)");
+    expect((await gate(23, { reading: "MEASURED", opened: 45, closed: 40 })).rows[0].refusal, "the 24th is within the tightened budget").toBeNull();
+  });
+
+  test("FG-3984c: an UNMEASURED reading keeps the strict 24, naming the failed read", async () => {
+    const refused = await gate(24, { reading: "UNMEASURED", why: "gh timed out" });
+    expect(refused.rows[0].refusal, "a failed read took the relaxed budget").toBe("OVER_CAP");
+    expect(refused.refusal ?? "").toContain("repository cap 24 (the trailing-day read failed (UNMEASURED: gh timed out), so the budget stays strict)");
+    expect((await gate(23, { reading: "UNMEASURED", why: "gh timed out" })).rows[0].refusal, "the 24th is within the strict budget").toBeNull();
+  });
+
+
+  test("FG-3791j: the growth of THIS checkout's repository does not tighten another repository's budget", async () => {
     const other = "other/target";
-    const filing = FILING.replace("gh issue create ", `gh issue create --repo ${other} `);
-    const run = (origin: string) =>
+    const foreignFiling = FILING.replace("gh issue create ", `gh issue create --repo ${other} `);
+    const run = (origin: string, filing: string) =>
       filingGate(filing, {
         projectRoot: tree({ ship: DIRECT }),
         now: at,
@@ -9107,18 +9145,26 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
         readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
         readPlan: { list: () => [] as string[], show: () => null },
         readRemote: () => remote,
-        readGrowth: async () => ({ reading: "MEASURED", opened: 32, closed: 44 }),
+        readGrowth: async () => ({ reading: "MEASURED", opened: 60, closed: 30 }),
       });
-    const foreign = await run(other);
-    expect(foreign.rows[0].refusal, "a drain in owner/drain admitted a filing into other/target's 31st").toBe("OVER_CAP");
-    expect(foreign.refusal ?? "").toContain("repository cap 24");
+    // CONTROL: the same reading tightens the checkout's own repository.
+    const own = await run(ORIGIN, FILING);
+    expect(own.rows[0].refusal, "the control: owner/drain's own growth must tighten it to 24").toBe("OVER_CAP");
+    expect(own.refusal ?? "").toContain("repository cap 24");
+    const foreign = await run(other, foreignFiling);
+    expect(foreign.rows[0].refusal, "owner/drain's growth tightened other/target, which it never read").toBeNull();
   });
 
-  test("FG-3934a: a committed board.filingsPerRun of 36 admits the 31st filing while opened >= closed", async () => {
-    // Control is FG-3791b below: the same ledger and reading with no override
-    // is refused at 24, so this row cannot pass by a raised fixed budget.
+  // #3984: a committed `board.filingsPerRun` takes the gate out of direct-ship
+  // mode (`filingsPerRunFor` returns `direct: false`), so `netGrowthCeiling`
+  // takes NO trailing-day reading and the repository budget is the relaxed
+  // guard, at or above every legal override (#4001: equal to the ceiling). The floor is therefore only ever read
+  // by `repoFilingsCap` over a tightened reading, bound in
+  // test/filing-cap-override.test.ts; these rows bind what the GATE does with
+  // an override. The growing reading is supplied and must not matter.
+  test("FG-3934a: a committed board.filingsPerRun of 36 admits the 31st filing, whatever the day's reading", async () => {
     const r = await gate(30, { reading: "MEASURED", opened: 40, closed: 31 }, { ship: DIRECT, board: { filingsPerRun: 36 } });
-    expect(r.rows[0].refusal, "the run cap was raised but the repository budget stayed 24").toBeNull();
+    expect(r.rows[0].refusal, "an override consumer was held to the tightened 24").toBeNull();
   });
 
   test("FG-3934d: the 36th filing is admitted under an override of 36", async () => {
@@ -9126,16 +9172,16 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
     expect(admitted.rows[0].refusal, "ordinal 36 of 36 is within the budget").toBeNull();
   });
 
-  test("FG-3934b: the 37th filing is refused OVER_CAP naming the raised budget and board.filingsPerRun", async () => {
+  test("FG-3934b: an override consumer's repository budget is the relaxed guard: the 101st is refused naming it", async () => {
     const committed = { ship: DIRECT, board: { filingsPerRun: 36 } };
     const growth: NetGrowthReading = { reading: "MEASURED", opened: 40, closed: 31 };
-    const r = await gate(36, growth, committed);
+    expect((await gate(99, growth, committed)).rows[0].refusal, "the 100th is within the guard").toBeNull();
+    const r = await gate(100, growth, committed);
     expect(r.rows[0].refusal).toBe("OVER_CAP");
-    expect(r.refusal ?? "").toContain("36");
-    expect(r.refusal ?? "").toContain("`board.filingsPerRun`");
+    expect(r.refusal ?? "").toContain(`repository cap ${REPO_FILINGS_PER_DAY_RELAXED}`);
   });
 
-  test("FG-3934c: an override raises only this checkout's repository, never another's budget", async () => {
+  test("FG-3934c: an override raises only this checkout's repository, and never lowers another's relaxed guard", async () => {
     const other = "other/target";
     const filing = FILING.replace("gh issue create ", `gh issue create --repo ${other} `);
     const r = await filingGate(filing, {
@@ -9149,56 +9195,68 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
       readRemote: () => remote,
       readGrowth: async () => ({ reading: "MEASURED", opened: 40, closed: 31 }),
     });
-    expect(r.rows[0].refusal, "an override in this checkout's config admitted a filing into other/target's 31st").toBe("OVER_CAP");
-    expect(r.refusal ?? "").toContain("repository cap 24");
+    // other/target takes no reading, so it is relaxed (100) whatever this
+    // checkout's growth or override says: 30 is admitted, and 100 is refused
+    // at the relaxed number, not at this checkout's 36.
+    expect(r.rows[0].refusal, "this checkout's tightened reading held other/target to 24").toBeNull();
+    const full = await filingGate(filing, {
+      projectRoot: tree({ ship: DIRECT, board: { filingsPerRun: 36 } }),
+      now: at,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => reserved(100, other),
+      appendLedger: () => true,
+      readTarget: async () => ({ reading: "NO_PR", branch: "b" }) as never,
+      readPlan: { list: () => [] as string[], show: () => null },
+      readRemote: () => remote,
+      readGrowth: async () => ({ reading: "MEASURED", opened: 40, closed: 31 }),
+    });
+    expect(full.rows[0].refusal).toBe("OVER_CAP");
+    expect(full.refusal ?? "").toContain(`repository cap ${REPO_FILINGS_PER_DAY_RELAXED}`);
   });
 
-  test("FG-3791b: at 30 reserved with opened 40 >= closed 31, it refuses OVER_CAP naming cap 24", async () => {
+  test("FG-3791b: at 30 reserved with opened 40 > closed 31, it refuses OVER_CAP naming cap 24", async () => {
     const r = await gate(30, { reading: "MEASURED", opened: 40, closed: 31 });
     expect(r.rows[0].refusal).toBe("OVER_CAP");
-    expect(r.refusal ?? "").toContain("repository cap 24 (opened 40 ≥ closed 31 in 24h)");
+    expect(r.refusal ?? "").toContain("repository cap 24 (opened 40 > closed 31 in 24h)");
   });
 
-  test("FG-3791c: opened == closed is not draining: cap 24", async () => {
+  test("FG-3791c: opened == closed is not growing: the relaxed guard", async () => {
     const r = await gate(30, { reading: "MEASURED", opened: 31, closed: 31 });
+    expect(r.rows[0].refusal, "opened == closed tightened the budget").toBeNull();
+    const over = await gate(100, { reading: "MEASURED", opened: 31, closed: 31 });
+    expect(over.refusal ?? "").toContain("repository cap 100 (closed 31 ≥ opened 31 in 24h)");
+  });
+
+  test("FG-3791e: with no reading taken at all (harness mode) the cap is the relaxed guard", async () => {
+    const r = await gate(30, { reading: "MEASURED", opened: 60, closed: 30 }, { ship: { mode: "harness" } });
+    expect(r.rows[0].refusal, "the count is never read in harness mode, so it cannot tighten the cap").toBeNull();
+    const over = await gate(100, { reading: "MEASURED", opened: 60, closed: 30 }, { ship: { mode: "harness" } });
+    expect(over.rows[0].refusal).toBe("OVER_CAP");
+    expect(over.refusal ?? "").toContain("repository cap 100 (no trailing-day reading was taken");
+  });
+
+  test("FG-3791f: at 24 reserved with opened > closed, it refuses naming cap 24", async () => {
+    const r = await gate(24, { reading: "MEASURED", opened: 44, closed: 32 });
     expect(r.rows[0].refusal).toBe("OVER_CAP");
-    expect(r.refusal ?? "").toContain("repository cap 24 (opened 31 ≥ closed 31 in 24h)");
+    expect(r.refusal ?? "").toContain("repository cap 24 (opened 44 > closed 32 in 24h)");
   });
 
-  test("FG-3791d: at 30 reserved with an UNMEASURED reading, it refuses naming cap 24 and why", async () => {
-    const r = await gate(30, { reading: "UNMEASURED", why: "gh timed out" });
-    expect(r.rows[0].refusal).toBe("OVER_CAP");
-    expect(r.refusal ?? "").toContain("repository cap 24 (the trailing day is UNMEASURED: gh timed out)");
-  });
-
-  test("FG-3791e: with no reading taken at all (harness mode) the cap is 24", async () => {
-    const r = await gate(30, { reading: "MEASURED", opened: 32, closed: 44 }, { ship: { mode: "harness" } });
-    expect(r.rows[0].refusal, "the count is never read in harness mode, so it cannot raise the cap").toBe("OVER_CAP");
-    expect(r.refusal ?? "").toContain("repository cap 24 (");
-  });
-
-  test("FG-3791f: at 36 reserved with closed > opened, it refuses naming cap 36", async () => {
-    const r = await gate(36, { reading: "MEASURED", opened: 32, closed: 44 });
-    expect(r.rows[0].refusal).toBe("OVER_CAP");
-    expect(r.refusal ?? "").toContain("repository cap 36 (closed 44 > opened 32 in 24h)");
-  });
-
-  test("FG-3791g: the reservation stage decides against the same cap — a race to 35 is admitted, a race to 36 loses naming cap 36", async () => {
-    // The pre-read sees 30 and admits under 36. By the re-read after the
-    // intent is appended, 35 or 36 are visible. At 35 the intent's ordinal is
-    // 36, within 36 but over 24: a reservation that still compared against 24
+  test("FG-3791g: the reservation stage decides against the same cap — a race to 99 is admitted, a race to 100 loses naming cap 100", async () => {
+    // The pre-read sees 30 and admits under 100. By the re-read after the
+    // intent is appended, 99 or 100 are visible. At 99 the intent's ordinal is
+    // 100, within 100 but over 24: a reservation that still compared against 24
     // would lose it, so the admit row is the one that binds the reservation
-    // stage. At 36 the ordinal is 37 and both numbers refuse, so that row binds
+    // stage. At 100 the ordinal is 101 and both numbers refuse, so that row binds
     // only the number the refusal names.
     const growth: NetGrowthReading = { reading: "MEASURED", opened: 32, closed: 44 };
-    const admitted = await gate(30, growth, { ship: DIRECT }, 35);
-    expect(admitted.rows[0].refusal, "ordinal 36 of 36 is within the budget").toBeNull();
-    const r = await gate(30, growth, { ship: DIRECT }, 36);
+    const admitted = await gate(30, growth, { ship: DIRECT }, 99);
+    expect(admitted.rows[0].refusal, "ordinal 100 of 100 is within the budget").toBeNull();
+    const r = await gate(30, growth, { ship: DIRECT }, 100);
     expect(r.rows[0].refusal).toBe("OVER_CAP");
-    expect(r.refusal ?? "").toContain("repository cap 36 (closed 44 > opened 32 in 24h)");
+    expect(r.refusal ?? "").toContain("repository cap 100 (closed 44 ≥ opened 32 in 24h)");
   });
 
-  test("FG-3791h: reserveAllowance takes the cap it is given, and defaults to the stricter 24", () => {
+  test("FG-3791h: reserveAllowance takes the cap it is given, and a door that passes none gets the stricter 24", () => {
     const attempt = (repoCap: number | undefined) => {
       const ledger = reserved(30);
       return reserveAllowance({ ...ledger[0], key: `mine/${at}/0`, intent: false, run: "mine" }, "mine", {
@@ -9210,20 +9268,22 @@ describe("#3791: the repository budget is 36 while the trailing day closed more 
         ...(repoCap === undefined ? {} : { repoCap }),
       }).outcome;
     };
-    expect(attempt(36)).toBe("WON");
+    expect(attempt(100)).toBe("WON");
     expect(attempt(24)).toBe("LOST");
     expect(attempt(undefined), "a door that passes none gets the lower number").toBe("LOST");
   });
 
   test("FG-3791i: repoFilingsCap is one decider over the basis", () => {
     const m = (opened: number, closed: number): NetGrowthBasis => ({ reading: "MEASURED", opened, closed, ceiling: true });
-    expect(repoFilingsCap(m(32, 44)).cap).toBe(NET_GROWTH_CEILING);
-    expect(repoFilingsCap(m(44, 44)).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(REPO_FILINGS_PER_DAY_RELAXED).toBe(100);
+    expect(repoFilingsCap(m(32, 44)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    expect(repoFilingsCap(m(44, 44)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
     expect(repoFilingsCap(m(45, 44)).cap).toBe(REPO_FILINGS_PER_DAY);
     expect(repoFilingsCap({ reading: "UNMEASURED", why: "x" }).cap).toBe(REPO_FILINGS_PER_DAY);
-    expect(repoFilingsCap(null).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(null).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
     // A row from before ADR-020 (`ceiling: false`) is a reading all the same.
-    expect(repoFilingsCap({ reading: "MEASURED", opened: 1, closed: 2, ceiling: false }).cap).toBe(NET_GROWTH_CEILING);
+    expect(repoFilingsCap({ reading: "MEASURED", opened: 2, closed: 1, ceiling: false }).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap({ reading: "MEASURED", opened: 1, closed: 2, ceiling: false }).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
   });
 });
 

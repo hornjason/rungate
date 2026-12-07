@@ -50,12 +50,32 @@ const READY_NOW = {
 };
 
 /**
- * What this repository's work loop adds to the test step (#3285). `census-routing`
- * names rungate's own census tests and does not ship (ADR-023), so a consumer's
- * loop leaves the clause out.
+ * What a harness work loop with no `agentTestCmd` adds to the test step (#3285,
+ * #3995). `census-routing` names rungate's own census tests and does not ship
+ * (ADR-023), so a consumer's loop leaves the clause out; this repository's names
+ * agent-test, which runs the census line itself.
  */
 export const CENSUS_AGAIN_CLAUSE = " (run `bun scripts/census-routing.ts` again now and run the census tests it names too: they follow the diff, and the change adds rows the test-first run did not see)";
 export const CENSUS_CLAUSE = ", plus the census tests `bun scripts/census-routing.ts` names for your diff";
+
+/**
+ * #3995: when the config names a test command (not `prose:`), it is
+ * `scripts/agent-test.ts`, which runs the census line itself, so the two census
+ * clauses above would run every routed suite twice. They render only for a
+ * harness loop with no such command. Step 5's re-run then reads from a `--base`.
+ * The text this returns follows "run the same tests again" and ends the sentence.
+ */
+export function reviewRerunClause(harness: boolean, agentTestCmd?: string | null): string {
+  if (!harness) return ", so the body shows the last run's output";
+  if (!hasAgentTestCommand(agentTestCmd)) return `${CENSUS_AGAIN_CLAUSE}, so the body shows the last run's output`;
+  const cmd = String(agentTestCmd).replace(/`/g, "");
+  return ` as \`${cmd} --base <the commit your last green run measured>\` (it routes only what changed since that run, census included, so run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers`;
+}
+
+/** The same reading `testRule` makes of `dev.agentTestCmd`: set and not `prose:`. */
+function hasAgentTestCommand(agentTestCmd?: string | null): boolean {
+  return Boolean(agentTestCmd) && !agentTestCmd!.startsWith("prose:");
+}
 
 
 /** A rendered process file, or why it could not be. */
@@ -81,6 +101,7 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
   const board = source("board.md", dir);
   const workLoop = source("work-loop.md", dir);
   const cli = harness ? "bun bin/rungate.ts" : "bunx rungate";
+  const censusLoop = harness && !hasAgentTestCommand(agentTestCmd);
   return [
     command === null
       ? missing(DRY_RUN_COMMAND_PATH, "dry-run.md")
@@ -96,6 +117,6 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
       : { path: BOARD_COMMAND_PATH, content: board.replaceAll("{{CLI}}", cli) },
     workLoop === null
       ? missing(WORK_LOOP_COMMAND_PATH, "work-loop.md")
-      : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_RUN}}", () => testRun).replaceAll("{{TEST_NOTE}}", () => testNote).replaceAll("{{CENSUS}}", harness ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", harness ? CENSUS_AGAIN_CLAUSE : "")  },
+      : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_RUN}}", () => testRun).replaceAll("{{TEST_NOTE}}", () => testNote).replaceAll("{{CENSUS}}", censusLoop ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", censusLoop ? CENSUS_AGAIN_CLAUSE : "").replaceAll("{{REVIEW_RERUN}}", () => reviewRerunClause(harness, agentTestCmd)) },
   ];
 }

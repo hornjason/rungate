@@ -20,6 +20,7 @@ import {
   FILING_CAP_OVERRIDE_MAX,
   NET_GROWTH_CEILING,
   REPO_FILINGS_PER_DAY,
+  REPO_FILINGS_PER_DAY_RELAXED,
   type NetGrowthBasis,
   filingsPerRunFor,
   overCapReason,
@@ -89,25 +90,26 @@ describe("#2070: board.filingsPerRun sets the cap whatever the ship mode", () =>
     });
   });
 
-  test("the override is bounded by the net-growth ceiling, and an over-ceiling value is refused, not clamped", () => {
+  test("the override is bounded by the relaxed default, and an over-ceiling value is refused, not clamped", () => {
     // Review finding on #2075: with no ceiling, `filingsPerRun: 999999` was a
     // valid cap and walked past the bound FG-194 holds for direct mode —
     // the #1595 swarm protection. Refused rather than clamped: a silent
     // clamp is a cap nobody chose, reported as if somebody had.
     //
-    // #3934: the bound is `NET_GROWTH_CEILING` (36), not the direct-ship 12,
-    // so a consumer still being stabilised can raise its own cap to what a
-    // draining repository already gets. 36 stays under #1595's 57-a-day swarm.
-    expect(FILING_CAP_OVERRIDE_MAX, "the override ceiling is not the net-growth ceiling")
-      .toBe(NET_GROWTH_CEILING);
+    // #4001: the bound is `REPO_FILINGS_PER_DAY_RELAXED` (100, #3984), not
+    // `NET_GROWTH_CEILING` (36): a consumer that commits a budget must not
+    // get less than the relaxed default it would get by setting nothing.
+    expect(FILING_CAP_OVERRIDE_MAX, "the override ceiling is not the relaxed default")
+      .toBe(REPO_FILINGS_PER_DAY_RELAXED);
     expect(FILING_CAP_OVERRIDE_MAX, "the override ceiling is not above the old direct-ship bound")
       .toBeGreaterThan(FILINGS_PER_RUN_DIRECT);
-    expect(FILING_CAP_OVERRIDE_MAX, "the ceiling is no longer below #1595's 57-per-day swarm")
-      .toBeLessThan(57);
-    expect(FILING_CAP_OVERRIDE_MAX).toBe(36);
+    expect(FILING_CAP_OVERRIDE_MAX, "the ceiling fell below the net-growth ceiling it once was")
+      .toBeGreaterThanOrEqual(NET_GROWTH_CEILING);
+    expect(FILING_CAP_OVERRIDE_MAX).toBe(100);
+    expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 100 } })).cap, "a committed 100 was cut").toBe(100);
     expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 36 } })).cap).toBe(36);
     expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 13 } })).cap, "13 was refused as over 12").toBe(13);
-    for (const over of [FILING_CAP_OVERRIDE_MAX + 1, 999999]) {
+    for (const over of [FILING_CAP_OVERRIDE_MAX + 1, 150, 999999]) {
       const r = filingsPerRunFor(() => ({ ship: DIRECT, board: { filingsPerRun: over } }));
       expect(r, `${over} was accepted`).toEqual({
         cap: FILINGS_PER_RUN,
@@ -165,28 +167,42 @@ describe("#3934: a committed board.filingsPerRun above the repository budget rai
     ["never read", null],
   ];
 
+  // #3984: the budget is relaxed (REPO_FILINGS_PER_DAY_RELAXED) unless a
+  // MEASURED day opened more than it closed, or the read failed (UNMEASURED, strict 24). The override is a floor under the
+  // TIGHTENED 24 only; it never lowers the relaxed guard.
   for (const [name, basis] of readings) {
-    test(`with an override of 36 the budget is 36 when the trailing day is ${name}`, () => {
+    const tightened = basis !== null && (basis.reading === "UNMEASURED" || basis.opened > basis.closed);
+    test(`with an override of 36 the budget is ${tightened ? "36" : "the relaxed guard"} when the trailing day is ${name}`, () => {
       const r = repoFilingsCap(basis, 36);
-      expect(r.cap).toBe(36);
-      expect(r.why, "the sentence does not name the config line that set it").toContain("`board.filingsPerRun`");
+      if (tightened) {
+        expect(r.cap).toBe(36);
+        expect(r.why, "the sentence does not name the config line that set it").toContain("`board.filingsPerRun`");
+      } else {
+        expect(r.cap, "an override below the relaxed guard lowered it").toBe(REPO_FILINGS_PER_DAY_RELAXED);
+        expect(r.why).not.toContain("board.filingsPerRun");
+      }
     });
   }
 
-  test("a smaller override than the budget never lowers it", () => {
-    expect(repoFilingsCap(m(52, 52), 13).cap).toBe(REPO_FILINGS_PER_DAY);
-    expect(repoFilingsCap(m(52, 52), REPO_FILINGS_PER_DAY).cap).toBe(REPO_FILINGS_PER_DAY);
-    expect(repoFilingsCap(m(32, 44), 30).cap, "the drain reading still raises it past a smaller override")
-      .toBe(NET_GROWTH_CEILING);
+  test("a smaller override than the tightened budget never lowers it", () => {
+    expect(repoFilingsCap(m(60, 30), 13).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(m(60, 30), REPO_FILINGS_PER_DAY).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(m(32, 44), 30).cap, "a draining day takes the relaxed guard, not the override")
+      .toBe(REPO_FILINGS_PER_DAY_RELAXED);
   });
 
-  test("CONTROL: with no override the budget is 12/24 exactly as before", () => {
+  test("CONTROL: with no override the budget is relaxed, and 24 only while opened > closed", () => {
     expect(REPO_FILINGS_PER_DAY).toBe(24);
-    expect(repoFilingsCap(m(52, 52)).cap).toBe(24);
-    expect(repoFilingsCap(m(52, 52), null).cap).toBe(24);
-    expect(repoFilingsCap(m(32, 44)).cap).toBe(NET_GROWTH_CEILING);
-    expect(repoFilingsCap(null).cap).toBe(24);
-    expect(repoFilingsCap(m(52, 52)).why).not.toContain("board.filingsPerRun");
+    expect(REPO_FILINGS_PER_DAY_RELAXED).toBe(100);
+    expect(repoFilingsCap(m(60, 30)).cap).toBe(24);
+    expect(repoFilingsCap(m(60, 30), null).cap).toBe(24);
+    expect(repoFilingsCap(m(52, 52)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    expect(repoFilingsCap(m(32, 44)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    expect(repoFilingsCap(null).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    // An unreadable config and the Octokit door stay strict (FG-192).
+    expect(repoFilingsCap(null, undefined, true).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(m(52, 52), null, true).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(m(60, 30)).why).not.toContain("board.filingsPerRun");
   });
 
   test("filingsPerRunFor carries the override to the repository budget only when it exceeds it", () => {
@@ -196,16 +212,19 @@ describe("#3934: a committed board.filingsPerRun above the repository budget rai
     expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 5 } })).repoBudget).toBeUndefined();
     expect(filingsPerRunFor(() => ({ ship: DIRECT })).repoBudget, "ship mode alone never raises it").toBeUndefined();
     // An unusable value is the strict cap and raises nothing.
-    expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 37 } })).repoBudget).toBeUndefined();
+    expect(filingsPerRunFor(() => ({ board: { filingsPerRun: FILING_CAP_OVERRIDE_MAX + 1 } })).repoBudget).toBeUndefined();
   });
 
   test("the repository refusal names the raised budget and the config line", () => {
     const target = { reading: "NO_PR", branch: "b" } as const;
-    const text = overCapReason("run", 36, target, 36, m(52, 52), undefined, "repository", 36);
+    const text = overCapReason("run", 36, target, 36, m(60, 30), undefined, "repository", 36);
     expect(text).toContain("repository cap 36");
     expect(text).toContain("`board.filingsPerRun`");
-    const plain = overCapReason("run", 24, target, 12, m(52, 52), undefined, "repository");
+    const plain = overCapReason("run", 24, target, 12, m(60, 30), undefined, "repository");
     expect(plain).toContain("repository cap 24");
     expect(plain).not.toContain("board.filingsPerRun");
+    // A strict decision is named strict even when no unreadConfig sentence rides along.
+    const strict = overCapReason("run", 24, target, 12, null, undefined, "repository", undefined, true);
+    expect(strict).toContain("repository cap 24");
   });
 });

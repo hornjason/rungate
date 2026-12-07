@@ -68,6 +68,9 @@
     }
   },
   "pages": {},
+  "worktrees": {
+    "rebuiltIgnored": ["gates/.gate-salt", "test/fixtures/behavioral-test-tmp/"]
+  },
   "test": {
     "command": "bun test",
     "timeout": 300000

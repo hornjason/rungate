@@ -576,21 +576,9 @@ export type FilingCapReading = {
   direct: boolean;
 };
 
-/**
- * The highest per-run cap `board.filingsPerRun` may set (#2070 review, #3934).
- *
- * `NET_GROWTH_CEILING`, the most a draining repository's run already gets, so
- * a consumer still being stabilised can raise its own cap to it in committed
- * config and no further (it was the direct-ship 12 until #3934). #1595's swarm
- * filed 57 in a day and 36 stays under it; an override with no ceiling walked
- * straight past that (#2070). A literal because `NET_GROWTH_CEILING` is declared
- * further down and a `const` read before it is a TDZ error; the override test
- * asserts the two are equal, so raising one is raising both. A value above it is refused, not
- * clamped: a silent clamp is a cap nobody chose, reported as if somebody had.
- * In code, never config: the config picks a number up to this, a raise of the
- * ceiling is a reviewed commit (SC-2753).
- */
-export const FILING_CAP_OVERRIDE_MAX = 36;
+// `FILING_CAP_OVERRIDE_MAX`, the highest `board.filingsPerRun` may set, is declared
+// below `REPO_FILINGS_PER_DAY_RELAXED`, which it reads (a `const` read before its
+// declaration is a TDZ error).
 
 /** The per-run cap override's config path, as the note names it (#2070). */
 export const FILING_CAP_OVERRIDE_SOURCE = "`board.filingsPerRun`";
@@ -848,10 +836,39 @@ export function capForClause(queuedBy: string | null, runCap: number): number {
  * the window, which is the bound `FG-194` exists to keep.
  *
  * `FG-274` holds the value; `netGrowthCeiling` is the only reader of the
- * per-run cap. The per-repository budget reads it too, through
- * `repoFilingsCap`, while the trailing day closed more than it opened (#3791).
+ * per-run cap. The per-repository budget no longer reads it (#3984): it was
+ * the raise a draining day earned, and the relaxed guard replaced it.
  */
 export const NET_GROWTH_CEILING = 36;
+
+/**
+ * The repository's filing budget while the trailing day is NOT net-growing: a
+ * high runaway guard, not a throttle (#3984, ADR-038 decision 2 as amended).
+ *
+ * Jason, 2026-12-07: "We shouldn't start with it closed and then open it up as
+ * we go. We should allow as much throughput as possible until agents prove us
+ * wrong by opening more than their closing." 100 is the DA's number by default
+ * (reply on #3984 to reverse), about twice the 57 a day `FG-194` was written
+ * against. **In code, never config**, for #1595's reason.
+ */
+export const REPO_FILINGS_PER_DAY_RELAXED = 100;
+
+/**
+ * The highest per-run cap `board.filingsPerRun` may set (#2070 review, #3934,
+ * #4001).
+ *
+ * `REPO_FILINGS_PER_DAY_RELAXED`, read rather than copied so the two cannot
+ * drift: a consumer that commits its own budget must never get less than the
+ * relaxed default it would get by setting nothing (it was
+ * `NET_GROWTH_CEILING`'s 36 until #4001, so a committed 100 was cut to 36).
+ * #1595's swarm filed 57 in a day; an override with no ceiling walked straight
+ * past the bound (#2070), so the ceiling is the relaxed runaway guard, not
+ * unbounded. A value above it is refused, not clamped: a silent clamp is a cap
+ * nobody chose, reported as if somebody had. In code, never config: the config
+ * picks a number up to this, a raise of the ceiling is a reviewed commit
+ * (SC-2753).
+ */
+export const FILING_CAP_OVERRIDE_MAX = REPO_FILINGS_PER_DAY_RELAXED;
 
 /**
  * The repository's trailing-day issue counts, or why they could not be read.
@@ -1033,7 +1050,7 @@ export async function countNetGrowth(
  * hand in a client that lives in memory.
  *
  * Every failure is UNMEASURED with its reason: no slug, no token, a 401, a
- * timeout, a walk that did not finish. That is the fail-closed direction —
+ * timeout, a walk that did not finish. That is the fail-closed direction for the per-run cap (the repository budget too keeps the strict 24 on an UNMEASURED read, ADR-038 decision 2) —
  * `netGrowthCeiling` gives an unread count the ship-mode cap.
  */
 export async function readNetGrowth(
@@ -1125,15 +1142,15 @@ function isMeasuredGrowth(v: unknown): v is Extract<NetGrowthReading, { reading:
  *
  * **Reused only on the fail-closed side.** `netGrowthCeiling` gives a
  * direct-ship run the ceiling whatever the count says (ADR-020 Decision 4),
- * but the count does decide the repository budget (#3791): `repoFilingsCap`
- * raises it from 24 to 36 while *closed > opened*. A kept reading that says
- * so could be a drain that has since reversed, and would admit up to 12
- * filings over the budget for the rest of the window, so it is never reused:
- * a draining reading is read afresh every time. A kept reading with
- * *opened ≥ closed* can only hold the budget at 24, the lower number, so it
- * is reused. Only a MEASURED reading is kept: an UNMEASURED one is the
- * absence of a reading, and keeping it would hide a recovered token for the
- * whole window.
+ * but the count does decide the repository budget (#3984): `repoFilingsCap`
+ * tightens it from the relaxed guard to 24 only while *opened > closed*. A
+ * kept reading that is NOT growing could be a day that has since turned, and
+ * would admit up to the relaxed guard's 76 filings over the tightened budget
+ * for the rest of the window, so it is never reused: a relaxed reading is read
+ * afresh every time. A kept reading with *opened > closed* can only hold the
+ * budget at 24, the lower number, so it is reused. Only a MEASURED reading is
+ * kept: an UNMEASURED one is the absence of a reading, and keeping it would
+ * hide a recovered token for the whole window.
  */
 export async function cachedNetGrowth(
   projectRoot: string,
@@ -1150,9 +1167,9 @@ export async function cachedNetGrowth(
   if (slug === null) return read(projectRoot, nowMs);
   const key = `growth:${slug}`;
   const kept = readFilingCache(dir, key, nowMs);
-  if (isMeasuredGrowth(kept) && kept.closed <= kept.opened) return kept;
+  if (isMeasuredGrowth(kept) && kept.opened > kept.closed) return kept;
   const fresh = await read(projectRoot, nowMs);
-  if (fresh.reading === "MEASURED" && fresh.closed <= fresh.opened) writeFilingCache(dir, key, nowMs, fresh);
+  if (fresh.reading === "MEASURED" && fresh.opened > fresh.closed) writeFilingCache(dir, key, nowMs, fresh);
   return fresh;
 }
 
@@ -1209,24 +1226,28 @@ export const RUN_WINDOW_MS = 24 * 60 * 60 * 1000;
  * filings alone, and ADR-038 is where Jason edits it. **In code, never config**,
  * for #1595's reason: a number an agent can raise is not a cap.
  *
- * This is the budget while the backlog is not draining; `repoFilingsCap` is
- * the one reader that decides when `NET_GROWTH_CEILING` applies instead (#3791).
+ * This is the TIGHTENED budget (#3984): it binds only while a MEASURED
+ * trailing day opened more than it closed. `repoFilingsCap` is the one reader
+ * that decides when it applies, and `REPO_FILINGS_PER_DAY_RELAXED` is the
+ * budget in every other state. The Octokit door takes no reading and keeps
+ * this number as its fail-closed default.
  */
 export const REPO_FILINGS_PER_DAY = 24;
 
 /**
  * The repository's budget for the trailing day, and the sentence that says
- * why that number applied (#3791, ADR-038 decision 2 as amended).
+ * why that number applied (#3984, ADR-038 decision 2 as amended twice).
  *
- * **The budget follows the drain.** `REPO_FILINGS_PER_DAY` exists for rule 7's
- * warning about a backlog that grows, so it binds while the backlog grows. On
- * 2026-12-05 rungate opened 32 and closed 44 in the trailing day, and the
- * fixed 24 still refused the successor a Decisions ruling required. While the
- * reading is MEASURED and *closed > opened* the budget is
- * `NET_GROWTH_CEILING`; in every other state — opened ≥ closed, UNMEASURED, or
- * never read (harness mode takes no reading) — it is `REPO_FILINGS_PER_DAY`,
- * so an unread count never raises it. Jason, 2026-12-05: "Yeah, I already said
- * that I rec I go with your recommendations for the filing budget."
+ * **Relaxed by default, tightened on evidence.** `REPO_FILINGS_PER_DAY`
+ * exists for rule 7's warning about a backlog that grows, so it binds only
+ * while the backlog is MEASURED growing: *opened > closed* in the trailing day.
+ * In every other state — closed ≥ opened, or never read (harness
+ * mode takes no reading) — the budget is `REPO_FILINGS_PER_DAY_RELAXED`, a
+ * runaway guard and not a throttle. Jason, 2026-12-07: "We shouldn't start
+ * with it closed and then open it up as we go. We should allow as much
+ * throughput as possible until agents prove us wrong by opening more than
+ * their closing." This reverses #3791, which started at 24 and raised to 36
+ * only while closes beat opens.
  *
  * **The one decider.** Every read of the repository's budget — the pre-read,
  * the reservation's re-read and both refusals — calls this, so a refusal
@@ -1237,16 +1258,26 @@ export function repoFilingsCap(
   basis: NetGrowthBasis | null | undefined,
   /**
    * The committed `board.filingsPerRun`, when it is above the budget (#3934):
-   * a FLOOR, whatever the drain reading says. A run cap of 36 under a
-   * repository budget of 24 would refuse the 25th filing of a consumer that
-   * chose 36. It never lowers the budget, and it is read from committed config
+   * a FLOOR under the tightened 24 (#3984: the relaxed guard is at or above
+   * every legal override since #4001 made the ceiling equal it, so it only ever
+   * binds while tightened). A run cap of
+   * 36 under a repository budget of 24 would refuse the 25th filing of a
+   * consumer that chose 36. It never lowers the budget, and it is read from committed config
    * only (`FilingCapReading.repoBudget`), so a session cannot raise its own.
    */
   floor?: number | null,
+  /**
+   * The committed config could not be read, or the caller is a door that takes
+   * no reading (the Octokit door): the STRICT budget, never the relaxed one.
+   * Corruption must not be a route to the larger allowance (FG-192).
+   */
+  strict = false,
 ): { cap: number; why: string } {
-  const base = repoFilingsCapByReading(basis);
+  const base = strict
+    ? { cap: REPO_FILINGS_PER_DAY, why: "the committed config could not be read, or this door takes no reading, so the budget stays strict" }
+    : repoFilingsCapByReading(basis);
   if (typeof floor === "number" && floor > REPO_FILINGS_PER_DAY && floor >= base.cap) {
-    return { cap: floor, why: `${FILING_CAP_OVERRIDE_SOURCE} sets ${floor} in the committed config, above ${base.cap} (${base.why})` };
+    return { cap: floor, why: `${FILING_CAP_OVERRIDE_SOURCE} sets ${floor} in the committed config, at or above ${base.cap} (${base.why})` };
   }
   return base;
 }
@@ -1254,15 +1285,15 @@ export function repoFilingsCap(
 function repoFilingsCapByReading(basis: NetGrowthBasis | null | undefined): { cap: number; why: string } {
   const window = `${RUN_WINDOW_MS / 3_600_000}h`;
   if (basis === null || basis === undefined) {
-    return { cap: REPO_FILINGS_PER_DAY, why: "no trailing-day reading was taken, so it is not raised" };
+    return { cap: REPO_FILINGS_PER_DAY_RELAXED, why: "no trailing-day reading was taken, so it is not tightened" };
   }
   if (basis.reading === "UNMEASURED") {
-    return { cap: REPO_FILINGS_PER_DAY, why: `the trailing day is UNMEASURED: ${basis.why}` };
+    return { cap: REPO_FILINGS_PER_DAY, why: `the trailing-day read failed (UNMEASURED: ${basis.why}), so the budget stays strict` };
   }
-  if (basis.closed > basis.opened) {
-    return { cap: NET_GROWTH_CEILING, why: `closed ${basis.closed} > opened ${basis.opened} in ${window}` };
+  if (basis.opened > basis.closed) {
+    return { cap: REPO_FILINGS_PER_DAY, why: `opened ${basis.opened} > closed ${basis.closed} in ${window}` };
   }
-  return { cap: REPO_FILINGS_PER_DAY, why: `opened ${basis.opened} ≥ closed ${basis.closed} in ${window}` };
+  return { cap: REPO_FILINGS_PER_DAY_RELAXED, why: `closed ${basis.closed} ≥ opened ${basis.opened} in ${window}` };
 }
 
 /**
@@ -2296,11 +2327,13 @@ export function overCapReason(
   scope: CapScope = "run",
   /** The committed override that raised the repository's budget (#3934), so the number named is the one decided. */
   repoBudget?: number,
+  /** The committed config was unreadable, so the repository budget was decided strict (#3984): name the number the stage decided against. */
+  repoStrict = false,
 ): string {
   // The repository's refusal names its own cap and why (#3791); the per-run
   // sentence about the ceiling would describe a different number beside it.
   const basis = scope === "repository" ? null : netGrowthSentence(growth);
-  const repoReading = repoFilingsCap(growth, repoBudget);
+  const repoReading = repoFilingsCap(growth, repoBudget, repoStrict || unreadConfig !== undefined);
   return [
     ...(unreadConfig === undefined
       ? []
@@ -4946,7 +4979,7 @@ export async function filingGate(
   const cap = growth.cap;
   // The repository's budget, decided ONCE per command from the same reading,
   // and read by the pre-read, the reservation and both refusals (#3791).
-  const repoCap = repoFilingsCap(growth.basis, allowance.repoBudget).cap;
+  const repoCap = repoFilingsCap(growth.basis, allowance.repoBudget, allowance.unreadable).cap;
   // The work queue's name, resolved ONCE per command for the same reason the
   // allowance is: per clause would let two clauses of one command be
   // adjudicated against two different queues if the config moved underneath
@@ -5108,17 +5141,18 @@ export async function filingGate(
   // lets a caller mint a fresh budget by varying the spelling. The derivation
   // is `budgetKeyFor`, the one every door calls (#3449).
   const checkoutOrigin = reading.repo ?? NON_CHECKOUT_RUN;
-  // The trailing-day reading is of THIS checkout's repository, so it raises
-  // the budget of that repository alone: a clause filing into another one is
-  // held to the fixed number, never to a drain it did not read (#3791).
+  // The trailing-day reading is of THIS checkout's repository, so it tightens
+  // the budget of that repository alone: a clause filing into another one has
+  // no reading, so it takes the relaxed guard, never a growth it did not read
+  // (#3791, #3984).
   const budgetKeyOf = (a: { repo: string | null; targetOpaque?: boolean; directGh?: boolean }): string | null =>
     budgetKeyFor(a.repo, checkoutOrigin, { opaque: a.targetOpaque === true, directGh: a.directGh });
-  // The committed override raises the budget of this checkout's repository
-  // alone, for the same reason the drain does (#3934).
+  // The committed override floors the tightened budget of this checkout's
+  // repository alone, for the same reason the reading does (#3934).
   const repoCapFor = (key: string | null): { cap: number; basis: NetGrowthBasis | null; floor?: number } =>
     key === checkoutOrigin
       ? { cap: repoCap, basis: growth.basis, floor: allowance.repoBudget }
-      : { cap: REPO_FILINGS_PER_DAY, basis: null };
+      : { cap: repoFilingsCap(null, undefined, allowance.unreadable).cap, basis: null };
   const emittedInCommand = new Map<string, number>();
   const repoSpentFor = (key: string): number =>
     (uncountable ? 0 : repoIntents(priorRows ?? [], key, nowMs).length) + (emittedInCommand.get(key) ?? 0);
@@ -5401,7 +5435,7 @@ export async function filingGate(
                 ? unresolvedTargetReason(attempt.repo, attempt.targetOpaque === true)
                 : runOver
                 ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
-                : overCapReason(run, repoSpent, await targetFor(attempt.repo), clauseRepo.cap, clauseRepo.basis, allowance.committedUnmeasured, "repository", clauseRepo.floor),
+                : overCapReason(run, repoSpent, await targetFor(attempt.repo), clauseRepo.cap, clauseRepo.basis, allowance.committedUnmeasured, "repository", clauseRepo.floor, allowance.unreadable),
           }
         : read2;
     const overridden = overrideOf(verdict);
@@ -5739,7 +5773,7 @@ export async function filingGate(
             "Ask again in a new comment, or file this as a comment on the issue it belongs to."
           : reading.outcome === "LOST"
           ? reading.scope === "repository"
-            ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository", repoCapFor(budgetKeyOf(attempts[index])).floor)
+            ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository", repoCapFor(budgetKeyOf(attempts[index])).floor, allowance.unreadable)
             : overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
           : reading.outcome === "UNRESERVED"
             ? unreservedCapReason(run, target, rowCap)

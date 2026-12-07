@@ -64,7 +64,9 @@ final's PR is not read by this check, and merges as step 9 says.
 
 **The final.** Cut from the last candidate's commit, not from `main`. Step 2's
 worktree line for it is
-`git worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ vX.Y.Z-rc.N`.
+`git worktree add -b "$BRANCH" "$WT" vX.Y.Z-rc.N`, and a lane worker's is
+step 2's worker block with `BASE=vX.Y.Z-rc.N`: a new branch on the tag, never
+its own `w/` branch reset to the tag's tree.
 The final's tree must equal the candidate's with every occurrence of the candidate's version
 replaced by the final's. That is every file that holds the candidate's version
 string, `package.json` and the workflow pins among them: after step 3,
@@ -100,9 +102,17 @@ no soaked candidate is refused.
 
 Do these in order. Every step below has failed at least once when it was
 skipped or reordered. `X.Y.Z` is the version you are cutting; for a candidate it
-reads `X.Y.Z-rc.N` (the table above says which cut changes which step), and `XYZ`
-in a branch or worktree name is that version without its punctuation, with `rcN`
-added for a candidate. The `bun` scripts read their own token, in this order:
+reads `X.Y.Z-rc.N` (the table above says which cut changes which step). The
+branch and worktree a cut uses are two names, `BRANCH` and `WT`, set once in
+step 1b and read by every later step, which stops when either is unset. Cutting
+alone, they are `rg/release-<XYZ>` and `~/Projects/rg-wt-rel-<XYZ>` (`XYZ` is the
+version without its punctuation, with `rcN` added for a candidate). A lane
+worker dispatched on the release issue already has a worktree, and its
+`w/<N>-<worker>` branch is cut off `main` at some later commit than the
+candidate's tag, so a final cut on it would revert what merged between the two.
+It keeps its worktree, sets `BRANCH` as written and `WT` to that worktree's
+absolute path (step 1b), and step 2's worker block cuts `BRANCH` in it from
+the right base. The `bun` scripts read their own token, in this order:
 `GITHUB_TOKEN`, `GH_TOKEN`, then the login `gh` holds, read in the script and
 never passed on a command line (#3883). With none of the three they come back
 UNMEASURED and name the missing login: run `gh auth login`. Never put
@@ -134,16 +144,45 @@ the wrapper when you copy a step.
 # 1. What the registry serves now = PUBLISHED below
 npm view rungate version
 
+# 1b. Name the branch and the worktree, once. Every later step reads these two
+#    names and stops when either is unset, so set them in the terminal that
+#    runs the steps, and again at the top of each step when your tool starts a
+#    fresh shell per command. Cutting alone, step 2 makes both:
+BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
+#    A lane worker keeps BRANCH and sets WT to the absolute path of the
+#    worktree it was dispatched in, written out, never read from the current
+#    directory: a fresh shell starts in the launch directory, which may be the
+#    shared checkout, and `${WT:?}` refuses an empty value, not a wrong one.
+#      WT=/absolute/path/of/your/worktree; export WT
+
 # 2. Branch off main in a worktree (never the primary checkout), and install.
 #    This is where the two cuts part. A candidate branches off origin/main. A
 #    final branches off the last candidate's tag, so its tree is the one that
 #    soaked: set BASE to that tag, `BASE=vX.Y.Z-rc.N`. A final branched off
 #    main differs from the candidate by whatever merged since, and is refused.
 ( set -euo pipefail
+  : "${BRANCH:?}" "${WT:?}"
   BASE=origin/main                      # a candidate; a final: BASE=vX.Y.Z-rc.N
   git -C ~/Projects/rungate fetch -q origin --tags
-  git -C ~/Projects/rungate worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ "$BASE"
-  cd ~/Projects/rg-wt-rel-XYZ && bun install --frozen-lockfile )
+  git -C ~/Projects/rungate worktree add -b "$BRANCH" "$WT" "$BASE"
+  cd "$WT" && bun install --frozen-lockfile )
+#    A lane worker has its worktree already, and the shared checkout is not its
+#    to run git in, so instead of the block above it cuts the release branch
+#    in its own worktree. The branch starts at BASE, the same commit the
+#    block above starts at, so a final's merge-base with main is the
+#    candidate's tag and its squash reverts nothing. The worker's own `w/`
+#    branch stays where it is:
+#      ( set -euo pipefail
+#        : "${BRANCH:?}" "${WT:?}"
+#        BASE=origin/main                # a candidate; a final: BASE=vX.Y.Z-rc.N
+#        cd "$WT"
+#        [ "$(git rev-parse --show-toplevel)" = "$WT" ]   # WT is a worktree root, not a subfolder
+#        [ "$(git branch --show-current)" != main ]       # and not on main
+#        [ "$(git rev-parse --absolute-git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]   # a linked worktree, never the shared checkout
+#        [ -z "$(git status --porcelain)" ]               # clean: a switch carries uncommitted edits onto the release branch
+#        git fetch -q origin --tags
+#        git switch --no-track -c "$BRANCH" "$BASE"
+#        bun install --frozen-lockfile )
 
 # 2b. The pre-flight, IN that worktree: the red that costs a version number
 #    if found after tagging. It reads the LIVE board and must run on
@@ -153,7 +192,7 @@ npm view rungate version
 #    2b stays as written (ADR-042 Decision 1): run by hand there is no
 #    GITHUB_EVENT_NAME, so the live-board items still run here. Only
 #    release.yml's own `bun test` (a push of the tag) stops running them.
-(cd ~/Projects/rg-wt-rel-XYZ && env -u GH_TOKEN bun test test/stage-ladder.test.ts)
+(cd "${WT:?}" && env -u GH_TOKEN bun test test/stage-ladder.test.ts)
 
 # 3. In the worktree: bump, standing line, pins. Steps 3 to 6 each cd into
 #    it, because a cd inside one step's subshell does not carry to the next.
@@ -174,7 +213,7 @@ npm view rungate version
 #    of the same `X.Y.Z` needs neither edit (`0.8.57-rc.1` to `0.8.57`): the
 #    case reads the version before the suffix.
 ( set -euo pipefail
-  cd ~/Projects/rg-wt-rel-XYZ
+  cd "${WT:?}"
   bun bin/rungate.ts scaffold . --fix   # moves every `bunx rungate@` pin
   git status --short )                  # only package.json, SUCCESS.md, .github/workflows/*,
                                         # and test/pre-pr-evidence-reading.test.ts once you add
@@ -184,7 +223,7 @@ npm view rungate version
                                         # `git checkout --` anything else (CODE-MAP.md churns)
 
 # 4. Census
-(cd ~/Projects/rg-wt-rel-XYZ && bun scripts/census-routing.ts)   # prints a `bun test …` line; run it as (cd ~/Projects/rg-wt-rel-XYZ && <that line>)
+(cd "${WT:?}" && bun scripts/census-routing.ts)   # prints a `bun test …` line; run it as (cd "$WT" && <that line>)
 #    EXPECTED: test/distribution-standing.test.ts fails 2 cases ("no release
 #    run for it in flight"). They clear once the tag's release.yml run starts
 #    (#1266). ANY OTHER red: stop and fix it before tagging.
@@ -204,17 +243,18 @@ npm view rungate version
 #    dispatch a workflow that is on the default branch, which it is once #3421
 #    has merged.
 ( set -euo pipefail
-  cd ~/Projects/rg-wt-rel-XYZ
+  : "${BRANCH:?}" "${WT:?}"
+  cd "$WT"
   git diff --quiet || git commit -am "release: X.Y.Z"   # a clean tree (a re-run of 4b) skips the commit
-  git push -u origin rg/release-XYZ
+  git push -u origin "$BRANCH"
   git fetch -q origin main
   git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml \
     || { echo "UNMEASURED: the branch's rehearsal differs from main's, which the guard checked: no tag"; exit 1; }
-  gh workflow run release-rehearsal.yml --ref rg/release-XYZ
+  gh workflow run release-rehearsal.yml --ref "$BRANCH"
   HEAD_SHA=$(git rev-parse HEAD)
   RUN=""
   for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
-    RUN=$(gh run list --workflow release-rehearsal.yml --branch rg/release-XYZ \
+    RUN=$(gh run list --workflow release-rehearsal.yml --branch "$BRANCH" \
           --limit 5 --json databaseId,headSha \
           --jq "map(select(.headSha == \"$HEAD_SHA\")) | .[0].databaseId // empty") || RUN=""
     [ -n "$RUN" ] && break
@@ -253,7 +293,7 @@ npm view rungate version
 #    The reader wrote that SHA last, only on ACCEPTED, and removed any earlier
 #    one first, so a missing or malformed marker means 4b did not accept: run 4b.
 ( set -euo pipefail
-  cd ~/Projects/rg-wt-rel-XYZ
+  cd "${WT:?}"
   SHA=$(cat "$(git rev-parse --git-path release-rehearsal-accepted)")
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
   git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
@@ -285,7 +325,7 @@ npm view rungate version
 #    only PUBLISHED prints on stdout, the other four print on stderr, so both
 #    are captured, and the exit code is kept for the step to end on (#3894).
 ( set -euo pipefail
-  cd ~/Projects/rg-wt-rel-XYZ
+  cd "${WT:?}"
   RC=0
   OUT=$(bun scripts/release-wait.ts --version X.Y.Z 2>&1) || RC=$?
   echo "$OUT"
@@ -317,8 +357,10 @@ MODE=--merge   # candidate; set MODE=--squash for a final
 ( set -euo pipefail
   SHA=$(bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
   gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"
-  bun scripts/verify-merge-ref.ts --pr <N> --after-merge
-  git -C ~/Projects/rungate worktree remove ~/Projects/rg-wt-rel-XYZ )
+  bun scripts/verify-merge-ref.ts --pr <N> --after-merge )
+#    Alone, remove the worktree step 2 made, once this passes:
+#    `git -C ~/Projects/rungate worktree remove "${WT:?}"`. A lane worker leaves
+#    its own worktree: the lane removes it.
 
 # 10. Rebase every open PR onto main. See "Moving the pins" below. A
 #     generator PR that was waiting on this release: rebase it, run

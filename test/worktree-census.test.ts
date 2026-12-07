@@ -46,6 +46,7 @@ import {
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 
+import { configuredRebuiltIgnored } from "../lib/config-loader";
 import { OWNED_FILES, regeneratedLiteralPaths } from "../lib/scaffold/owned-files";
 import {
   REFUSE_EXIT,
@@ -575,6 +576,49 @@ describe("an ignored-file hold is named, and rebuilt or empty ignored paths do n
     expect(valueOf(wt)).toEqual({ clean: true, entries: 0 });
   });
 
+  // #3989: rungate's own committed config names what a run here rebuilds. The two
+  // paths are read from that file (never restated), so dropping an entry from it
+  // turns the first case red, and widening it past them turns the second red.
+  test("#3989: rungate's committed config passes a tree whose only ignored files are its rebuilt scratch", () => {
+    const rebuilt = configuredRebuiltIgnored(ROOT);
+    expect(rebuilt).toContain("gates/.gate-salt");
+    expect(rebuilt).toContain("test/fixtures/behavioral-test-tmp/");
+    const wt = worktreeWith("gates/.gate-salt\ntest/fixtures/behavioral-test-tmp/\nextra.log\n", rebuilt);
+    // As in rungate: tracked files beside them keep git from collapsing each to `gates/` or `test/`.
+    mkdirSync(join(wt, "gates"), { recursive: true });
+    mkdirSync(join(wt, "test", "fixtures"), { recursive: true });
+    writeFileSync(join(wt, "gates", "g.ts"), "export {};\n");
+    writeFileSync(join(wt, "test", "fixtures", "f.json"), "{}\n");
+    git(wt, "add", "-A");
+    git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "tracked");
+    writeFileSync(join(wt, "gates", ".gate-salt"), "salt\n");
+    mkdirSync(join(wt, "test", "fixtures", "behavioral-test-tmp"), { recursive: true });
+    writeFileSync(join(wt, "test", "fixtures", "behavioral-test-tmp", "t.json"), "{}\n");
+    expect(valueOf(wt)).toEqual({ clean: true, entries: 0 });
+    // Any other ignored file still holds, named: the config did not widen to everything.
+    writeFileSync(join(wt, "extra.log"), "mine\n");
+    expect(holdsIgnoredWork(wt)).toEqual(["extra.log"]);
+  });
+
+  // #3989 review: the exemptions come from the primary checkout, not the judged tree.
+  test("#3989: a config committed on the judged branch cannot exempt its own ignored file", () => {
+    const wt = worktreeWith(".env.local\n");
+    mkdirSync(join(wt, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(wt, ".claude", "rungate", "config.json"), JSON.stringify({ worktrees: { rebuiltIgnored: [".env.local"] } }));
+    writeFileSync(join(wt, ".env.local"), "secret\n");
+    git(wt, "add", "-A");
+    git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "self-exempt");
+    expect(holdsIgnoredWork(wt)).toEqual([".env.local"]);
+  });
+
+  test("#3989: a worktree whose own config predates the entry still reads the primary checkout's", () => {
+    const wt = worktreeWith("scratch.tmp\n", ["scratch.tmp"]);
+    writeFileSync(join(wt, "scratch.tmp"), "x\n");
+    // The worktree was cut after the entry was committed; delete it there to model an older branch.
+    rmSync(join(wt, ".claude", "rungate"), { recursive: true, force: true });
+    expect(holdsIgnoredWork(wt)).toEqual([]);
+  });
+
   test("without rebuiltIgnored the same test-results/x.json holds", () => {
     const wt = worktreeWith("test-results/\n");
     mkdirSync(join(wt, "test-results"));
@@ -619,8 +663,10 @@ describe("an ignored-file hold is named, and rebuilt or empty ignored paths do n
     const wt = worktreeWith("data/\n.claude/\n");
     mkdirSync(join(wt, "data"));
     writeFileSync(join(wt, "data", "x"), "x\n");
-    mkdirSync(join(wt, ".claude", "rungate"), { recursive: true });
-    writeFileSync(join(wt, ".claude", "rungate", "config.json"), "{not json");
+    // The exemptions are read from the primary checkout (#3989), so that is where it breaks.
+    const primary = dirname(git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir"));
+    mkdirSync(join(primary, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(primary, ".claude", "rungate", "config.json"), "{not json");
     const reading = cleanReading(wt);
     expect(reading.measured).toBe(false);
   });
@@ -988,13 +1034,13 @@ describe("a reading, not a reaper", () => {
   test("git is only ever asked read-only questions", () => {
     const src = codeOnly(readFileSync(SCRIPT, "utf-8"));
     const calls = [...src.matchAll(/censusGit\(\s*\[([^\]]*)\]/g)];
-    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(4);
+    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(5);
     const verbs = calls.map(m =>
       [...m[1].matchAll(/"([^"]+)"/g)]
         .map(x => x[1])
         .filter(x => !x.startsWith("-"))[0],
     );
-    expect(verbs.sort()).toEqual(["ls-files", "ls-files", "status", "worktree"]);
+    expect(verbs.sort()).toEqual(["ls-files", "ls-files", "rev-parse", "status", "worktree"]);
     // `worktree` has destructive verbs; this one only ever lists.
     expect(src).toContain('"worktree", "list", "--porcelain"');
   });

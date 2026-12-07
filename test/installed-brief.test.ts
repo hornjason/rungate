@@ -23,6 +23,7 @@ import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
+import { registryCasesRun } from "../lib/live-sources";
 
 const ROOT = resolve(import.meta.dir, "..");
 /**
@@ -86,7 +87,13 @@ function installedBrief(pkgDir: string): Reading {
   return { status: "MEASURED", validated: out.validated, brief: readFileSync(out.briefPath, "utf-8") };
 }
 
-beforeAll(() => {
+// ADR-048, SC-2851 (#3991): this file installs the unpacked package's
+// dependencies, which reads the npm registry, so a pull request's, a push's
+// and a merge group's `test` runs none of it; release.yml runs all of it
+// (`registryCasesRun`, lib/live-sources.ts). A top-level hook runs even when
+// every case is skipped, so the hook is registered only where the cases run.
+const READ = registryCasesRun(process.env);
+if (READ.run) beforeAll(() => {
   scratch = mkdtempSync(join(tmpdir(), "rungate-1194-"));
   const packed = spawnSync("npm", ["pack", "--silent", "--pack-destination", scratch], { cwd: ROOT, encoding: "utf-8", timeout: CHILD_TIMEOUT_MS, killSignal: "SIGKILL" });
   if (packed.status !== 0) throw new Error(`npm pack failed: ${said(packed)}`);
@@ -116,7 +123,7 @@ afterAll(() => {
   if (scratch) rmSync(scratch, { recursive: true, force: true });
 });
 
-describe("#1194 / SC-2768: a brief assembled from the installed package", () => {
+describe.skipIf(!READ.run)("#1194 / SC-2768: a brief assembled from the installed package", () => {
   test("validates against the packaged config/brief-policies.json", () => {
     expect(existsSync(join(pkg, "config", "brief-policies.json"))).toBe(true);
     const r = installedBrief(pkg);

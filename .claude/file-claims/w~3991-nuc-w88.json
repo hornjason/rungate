@@ -1,0 +1,19 @@
+{
+  "claims": [
+    {
+      "owner": "w/3991-nuc-w88",
+      "paths": [
+        "test/distribution-currency.test.ts",
+        "test/published-artifact.test.ts",
+        "test/publish-window.test.ts",
+        "test/package-board.test.ts",
+        "test/installed-brief.test.ts",
+        "test/package-review.test.ts",
+        "test/board-live-readings.test.ts",
+        "test/scaffold-installable.test.ts",
+        "test/live-sources.test.ts"
+      ],
+      "issue": 3991
+    }
+  ]
+}

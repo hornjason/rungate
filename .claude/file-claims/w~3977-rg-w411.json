@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3977-rg-w411",
+      "paths": [
+        "lib/live-sources.ts",
+        "lib/no-network-preload.ts",
+        "test/live-sources.test.ts",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-conformity.test.ts",
+        "test/branch-protection-gate.test.ts"
+      ],
+      "issue": 3977
+    }
+  ]
+}
