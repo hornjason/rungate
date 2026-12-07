@@ -1507,9 +1507,29 @@ describe("CRC-N8: a repeat at a held place is a reply on its thread", () => {
     expect(result.replied).toBe(1);
   });
 
-  test("the round counts the replies the thread already holds", async () => {
-    const prior = `<!-- ${REPEAT_REPLY_MARKER} head=${"b".repeat(40)} -->\nround 2`;
+  const marker = (head: string, round: number, ...fs: Record<string, unknown>[]) =>
+    `<!-- ${REPEAT_REPLY_MARKER} head=${head} round=${round} keys=${fs.map(f => Buffer.from(keyFor(f)!, "utf8").toString("base64")).join(",")} -->\nreply`;
+
+  test("the round is the marker's, never a count of replies", async () => {
+    const prior = marker("b".repeat(40), 2, first);
     const { replies } = await run(blocking(reworded), held([prior]));
+    expect(replies[0]!.body).toContain("round 3");
+    const chatter = ["hi", "thanks", "ok"];
+    const noisy = await run(blocking(reworded), held([...chatter, prior]));
+    expect(noisy.replies[0]!.body).toContain("round 3");
+    const later = await run(blocking(reworded), held([marker("b".repeat(40), 7, first)]));
+    expect(later.replies[0]!.body).toContain("round 8");
+  });
+
+  test("a second finding at a place the earlier reply did not name is still answered at the same head", async () => {
+    const x = reworded;
+    const y = { ...first, summary: "a second, different blocking defect on the same line" };
+    const prior = marker(HEAD, 3, x);
+    const { posted, replies } = await run(blocking(x, y), held([prior]));
+    expect(posted).toHaveLength(0);
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.body).toContain(y.summary);
+    expect(replies[0]!.body).not.toContain(x.summary);
     expect(replies[0]!.body).toContain("round 3");
   });
 
@@ -1527,7 +1547,7 @@ describe("CRC-N8: a repeat at a held place is a reply on its thread", () => {
   });
 
   test("a rerun at the head already answered replies nothing and opens nothing", async () => {
-    const prior = `<!-- ${REPEAT_REPLY_MARKER} head=${HEAD} -->\nround 2`;
+    const prior = marker(HEAD, 2, reworded);
     const { posted, replies } = await run(blocking(reworded), held([prior]));
     expect(posted).toHaveLength(0);
     expect(replies).toHaveLength(0);
@@ -1639,6 +1659,7 @@ describe("CRC-N8: only an open thread holds a place", () => {
       unique: () => true,
       reply: async () => ({ ok: true }),
     });
+    expect(result.outcome).toBe("REPLIED");
     expect(result.replied).toBe(1);
     expect(result.detail.join("\n")).not.toContain("located no finding");
     expect(result.detail.join("\n")).toContain("answered as a reply");

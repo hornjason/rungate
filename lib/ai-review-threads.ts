@@ -278,6 +278,7 @@ export const AI_REVIEW_THREADS_REFUSAL = 1;
  * |---|---|---|---|
  * | `POSTED` | ≥ 1 | no | the producer works |
  * | `NOTHING_TO_POST` | 0 | no | the review located nothing to anchor |
+ * | `REPLIED` | 0 | no | every finding was answered as a reply on a held thread (CRC-N8) |
  * | `UNMEASURED` | 0 | no | there was no reading to post FROM |
  * | `DEGRADED_NO_WRITE` | 0 | no | the token cannot write; see below |
  * | `BLOCKED_BY_PENDING_REVIEW` | 0 | **yes** (#3738) | locked, and the clear found nothing it could delete; see below |
@@ -290,6 +291,7 @@ export const AI_REVIEW_THREADS_REFUSAL = 1;
 export type AiReviewThreadOutcome =
   | "POSTED"
   | "NOTHING_TO_POST"
+  | "REPLIED"
   | "UNMEASURED"
   | "DEGRADED_NO_WRITE"
   | "BLOCKED_BY_PENDING_REVIEW"
@@ -636,14 +638,19 @@ async function postReviewThreadsBody(
         thread,
         repeats.head,
         findings.map(f => ({
+          key: keyFor(f) as string,
           ...(f.severity === undefined ? {} : { severity: String(f.severity) }),
           summary: f.summary === undefined ? "(no summary recorded)" : String(f.summary),
         })),
       );
       const where = `${String(findings[0]!.file)}:${String(findings[0]!.line)}`;
-      if (said.already) {
-        for (const f of findings) answered.add(f);
-        detail.push(`${where}: this thread already holds a reply at head ${repeats.head.slice(0, 7)}, so nothing is posted again`);
+      // Per finding, against the thread's markers: a finding the thread's
+      // replies already name at this head is answered; the rest are owed a reply.
+      const owed = new Set(said.pending.map(p => p.key));
+      const settled = findings.filter(f => !owed.has(keyFor(f) as string));
+      for (const f of settled) answered.add(f);
+      if (said.body === null) {
+        detail.push(`${where}: every finding here is already named by a reply at head ${repeats.head.slice(0, 7)}, so nothing is posted again`);
         continue;
       }
       const answer = await repeats.reply(thread.id, said.body);
@@ -670,11 +677,12 @@ async function postReviewThreadsBody(
     return { outcome: "FAILED", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
   }
   if (requests.length === 0) {
-    detail.push(
-      tally.answered > 0
-        ? `${tally.answered} ${tally.answered === 1 ? "finding was" : "findings were"} answered as a reply on the thread that holds the line, and the rest located nothing to anchor in this diff`
-        : "the reading located no finding that could be anchored to a path in this diff",
-    );
+    if (tally.answered > 0) {
+      // The round was answered, which is not the same as having nothing to post.
+      detail.push(`${tally.answered} ${tally.answered === 1 ? "finding was" : "findings were"} answered as a reply on the thread that holds the line, and the rest located nothing to anchor in this diff`);
+      return { outcome: "REPLIED", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
+    }
+    detail.push("the reading located no finding that could be anchored to a path in this diff");
     return { outcome: "NOTHING_TO_POST", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
   }
 

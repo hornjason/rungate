@@ -499,7 +499,8 @@ export function classifyPostedRound(reading: unknown): PostedState {
   // is real cannot be read from the log, so neither is taken.
   if (summaries.length > 1) return AI_REVIEW_UNMEASURED_LOG_UNREADABLE;
   const summary = summaries[0];
-  if (summary.posted > 0) return AI_REVIEW_POSTED_SOME;
+  // CRC-N8: a round answered as replies on held threads reached the pull request.
+  if (summary.posted > 0 || summary.outcome === "REPLIED") return AI_REVIEW_POSTED_SOME;
   if (summary.outcome === THREADS_NOTHING_TO_POST) return AI_REVIEW_POSTED_NOTHING_TO_POST;
   return AI_REVIEW_POSTED_NONE;
 }

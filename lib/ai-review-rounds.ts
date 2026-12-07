@@ -699,9 +699,9 @@ export interface HeldThread {
 }
 
 /**
- * The marker a repeat reply opens with. It carries the head the reply was
- * written at, so a rerun at the same head is recognised and the round of the
- * next repeat is counted from the replies that hold it. It is not the finding
+ * The marker a repeat reply opens with. It carries the head, the round and
+ * the finding keys the reply answered, so a rerun is recognised per finding
+ * and the next round is read from the marker, never counted from replies. It is not the finding
  * key marker, so `threadKeysFrom` never reads a reply as a finding.
  */
 export const REPEAT_REPLY_MARKER = "rungate:repeat-finding:v1";
@@ -730,41 +730,75 @@ export function heldThreadFor(
   return thread !== undefined && unique() ? thread : null;
 }
 
-/** Heads the thread's replies already answer at (CRC-N8). */
-function repeatHeads(thread: HeldThread): string[] {
-  const opener = `<!-- ${REPEAT_REPLY_MARKER} head=`;
-  const heads: string[] = [];
+/** One repeat reply's marker, as `repeatReply` writes it (CRC-N8). */
+interface RepeatMarker {
+  head: string;
+  round: number | null;
+  keys: string[];
+}
+
+/**
+ * The markers the thread's replies carry. The marker is the record: the head
+ * and round the reply was written at and the finding keys it answered (base64,
+ * as a key holds NUL). Nothing is inferred from how many replies there are or
+ * from what they say. A marker that does not parse is not read as one.
+ */
+function repeatMarkers(thread: HeldThread): RepeatMarker[] {
+  const opener = `<!-- ${REPEAT_REPLY_MARKER} `;
+  const out: RepeatMarker[] = [];
   for (const body of thread.replies) {
     const at = body.indexOf(opener);
     if (at === -1) continue;
     const rest = body.slice(at + opener.length);
     const end = rest.indexOf(" -->");
-    if (end > 0) heads.push(rest.slice(0, end));
+    if (end <= 0) continue;
+    const attrs = new Map<string, string>();
+    for (const part of rest.slice(0, end).split(" ")) {
+      const eq = part.indexOf("=");
+      if (eq > 0) attrs.set(part.slice(0, eq), part.slice(eq + 1));
+    }
+    const head = attrs.get("head");
+    if (head === undefined || head === "") continue;
+    const round = Number(attrs.get("round"));
+    const keys = (attrs.get("keys") ?? "")
+      .split(",")
+      .filter(k => k !== "")
+      .map(k => Buffer.from(k, "base64").toString("utf8"));
+    out.push({ head, round: Number.isInteger(round) && round >= 2 ? round : null, keys });
   }
-  return heads;
+  return out;
 }
 
 /**
- * What a repeat says on its thread: the round it is and the head it was
- * raised at. The thread's own post is round 1 and each earlier repeat reply
- * is one more, so a finding that blocks N rounds is one thread with N-1
- * replies. `already` is true when a reply at this very head exists, which is
- * a rerun of the same job and must say nothing twice.
+ * What a repeat says on its thread. The marker it writes records the head, the
+ * round and the keys of the findings it names, and `pending` is decided per
+ * finding key against the markers already on the thread, never per head: a
+ * second finding at a place whose earlier reply did not name it is still owed
+ * its own reply. The thread's own post is round 1; a reply at a head that
+ * already has one keeps that round, and a new head is the greatest recorded
+ * round plus one. `body` is null when every finding is already answered at
+ * this head, which is a rerun of the same job and must say nothing twice.
  */
 export function repeatReply(
   thread: HeldThread,
   head: string,
-  findings: readonly { severity?: string; summary: string }[],
-): { round: number; already: boolean; body: string } {
-  const heads = repeatHeads(thread);
-  const round = heads.length + 2;
+  findings: readonly { key: string; severity?: string; summary: string }[],
+): { round: number; pending: readonly { key: string; severity?: string; summary: string }[]; body: string | null } {
+  const markers = repeatMarkers(thread);
+  const answered = new Set(markers.filter(m => m.head === head).flatMap(m => m.keys));
+  const pending = findings.filter(f => !answered.has(f.key));
+  const here = markers.find(m => m.head === head && m.round !== null);
+  const recorded = markers.map((m, i) => m.round ?? i + 2);
+  const round = here?.round ?? (recorded.length === 0 ? 2 : Math.max(...recorded) + 1);
+  if (pending.length === 0) return { round, pending, body: null };
   const shown = (t: string): string => t.split("<!--").join("&lt;!--");
-  const lines = findings.map(f => `- ${f.severity === undefined ? "" : `**${shown(f.severity)}** — `}${shown(f.summary)}`);
+  const lines = pending.map(f => `- ${f.severity === undefined ? "" : `**${shown(f.severity)}** — `}${shown(f.summary)}`);
+  const keys = pending.map(f => Buffer.from(f.key, "utf8").toString("base64")).join(",");
   const body =
-    `<!-- ${REPEAT_REPLY_MARKER} head=${head} -->\n` +
+    `<!-- ${REPEAT_REPLY_MARKER} head=${head} round=${round} keys=${keys} -->\n` +
     `Raised again in review round ${round} at head \`${head.slice(0, 7)}\`, at the line this thread holds:\n\n` +
     lines.join("\n");
-  return { round, already: heads.includes(head), body };
+  return { round, pending, body };
 }
 
 export interface SuppressionReading {
