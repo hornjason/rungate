@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3956-rg-w397",
+      "paths": [
+        "package.json",
+        "SUCCESS.md"
+      ],
+      "issue": 3956
+    }
+  ]
+}
