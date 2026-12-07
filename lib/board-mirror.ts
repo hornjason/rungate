@@ -485,6 +485,23 @@ export function nearMissLine(match: string): string {
   return `Found "${match}" — the declaration is "${NAMES_NONE}" with single spaces, in any letter case`;
 }
 
+/**
+ * #3998: the open issues as a pull request leaves them. Inside a PR, an open
+ * issue the PR closes (a `Fixes`/`Closes` reference) is closed once it
+ * merges, so the `criteria-named` population does not count it: the carrier of
+ * a criterion the PR removes names an id no spec states any more, and judging
+ * it as open reads short with no fault of the PR's. `closedByPr` is an INPUT,
+ * never read here: outside a PR, or for an issue the PR does not close, the
+ * population is returned unchanged. {@link criterionAnswer} stays the one
+ * decider of what an issue answers; this only decides who is asked.
+ */
+export function openAfterPr<T extends { readonly number: number }>(
+  open: readonly T[],
+  closedByPr: ReadonlySet<number>,
+): T[] {
+  return open.filter(i => !closedByPr.has(i.number));
+}
+
 export function criterionAnswer(
   issue: { readonly title: string; readonly body?: string | null },
   criterionIds: readonly string[],

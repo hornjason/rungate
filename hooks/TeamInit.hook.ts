@@ -60,7 +60,7 @@ try {
       process.exit(0);
     } catch {
       // Invalid JSON — overwrite below
-      console.error(`[TeamInit] Invalid config.json at ${configPath} — recreating`);
+      console.error('[TeamInit] Invalid config.json — recreating');
     }
   }
 
@@ -76,7 +76,7 @@ try {
   };
 
   writeFileSync(configPath, JSON.stringify(config), 'utf-8');
-  console.error(`[TeamInit] Created team config: session-${shortId}`);
+  console.error('[TeamInit] Created team config');
 } catch (err) {
   // Never block session start
   console.error(`[TeamInit] Error (non-fatal): ${String(err).slice(0, 80)}`);

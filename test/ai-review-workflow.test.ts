@@ -1867,7 +1867,7 @@ describe("#1307: the execution file is preserved when no payload was written", (
     });
     expect(run.code, run.stderr).toBe(0);
     expect(run.kept).toEqual([]);
-    expect(warnings(run.stdout)[0]).toContain("could not be\nOPENED".replace("\n", " "));
+    expect(warnings(run.stdout)[0]).toContain("could not be\nOPENED".replace(/\n/g, " "));
   });
 
   test("#1307: a symlink planted at the destination name is refused BEFORE the write", () => {

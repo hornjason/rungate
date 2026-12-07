@@ -8,7 +8,7 @@
  */
 
 import { readFileSync, existsSync } from "fs";
-import { execFileSync, execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { resolve, join } from "path";
 
 import { tryLoadRungateConfig } from "../lib/config-loader.js";
@@ -192,15 +192,31 @@ if (config) {
       }
     | undefined;
   try {
-    const priorResult = execSync(
-      `bun -e "import {detectPriorBranch} from '${resolve(projectRoot)}/node_modules/@anthropic-ai/claude-code/lib/prior-branch.ts'; void 0;" 2>/dev/null || echo '{}'`,
-      { encoding: "utf-8", timeout: 10000, cwd: projectRoot }
-    ).trim();
-    // Prior branch detection requires harness lib — try direct import
+    // Prior branch detection requires harness lib — try direct import.
+    // No shell, and the values travel in the environment, never in the code
+    // text (#3990, js/shell-command-injection-from-environment). A failure
+    // throws into the catch below, which leaves priorBranch unset.
     const harnessRoot = getArg("harness-root") || resolve(projectRoot);
-    const detectResult = execSync(
-      `bun -e "import {detectPriorBranch} from '${harnessRoot}/lib/prior-branch.ts'; const r = await detectPriorBranch({issueNumber:${issue},projectRoot:'${resolve(projectRoot)}',runTests:false}); console.log(JSON.stringify(r))" 2>/dev/null || echo '{"branch":"","refName":"","commitCount":null}'`,
-      { encoding: "utf-8", timeout: 15000, cwd: projectRoot }
+    const detectResult = execFileSync(
+      "bun",
+      [
+        "-e",
+        "const { detectPriorBranch } = await import(process.env.PG_HARNESS_ROOT + '/lib/prior-branch.ts'); " +
+          "const r = await detectPriorBranch({ issueNumber: Number(process.env.PG_ISSUE), projectRoot: process.env.PG_PROJECT_ROOT, runTests: false }); " +
+          "console.log(JSON.stringify(r))",
+      ],
+      {
+        encoding: "utf-8",
+        timeout: 15000,
+        cwd: projectRoot,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: {
+          ...process.env,
+          PG_HARNESS_ROOT: harnessRoot,
+          PG_ISSUE: String(issue),
+          PG_PROJECT_ROOT: resolve(projectRoot),
+        },
+      }
     ).trim();
     const parsed = JSON.parse(detectResult);
     if (parsed.branch) {
