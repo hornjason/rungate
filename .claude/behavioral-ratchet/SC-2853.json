@@ -1,0 +1,7 @@
+{
+  "id": "SC-2853",
+  "issue": 3947,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/criterion-successor.test.ts, which files a needs: run successor and asserts its label is in rungate's config and in DEFAULT_HOLD_LABELS (lib/board-init.ts), and that a non-run successor has none; removing needs-run from the default turns it and test/board-init.test.ts red (the test failed against the old default before the change)."
+}

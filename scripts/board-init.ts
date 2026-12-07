@@ -16,7 +16,7 @@
  *
  * `--keys-and-labels` (what `rungate scaffold --board` runs, ADR-047, SC-2845)
  * also writes the board keys `holdLabels` (`--hold-labels=a,b` sets the list;
- * the default is `helm-hold, ready-for-human, needs-info`), `expediteLabel`,
+ * the default is `helm-hold, ready-for-human, needs-info, needs-run`, SC-2853), `expediteLabel`,
  * `queueLabel`, `engineSpec` and `milestonePrefix` into an UNSET key, and creates
  * the labels `work-this-next`, `helm-hold`, `needs-criterion`, the queue label and
  * the hold labels on the repository. `--board <id>` adopts that project.
