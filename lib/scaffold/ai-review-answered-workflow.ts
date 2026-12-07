@@ -82,7 +82,8 @@ export function buildAiReviewAnsweredWorkflow(opts: AiReviewAnsweredWorkflowOpti
 # person, so it never runs after the last round, and GitHub's own merge rule
 # asks for a thread RESOLVED, not ANSWERED. This sets the commit status
 # \`ai-review-answered\` on the head: success when every finding thread has a
-# reply, failure when one has none, error when the replies could not be read.
+# reply or its cited line is gone at the head (CRC-B18), failure when one has
+# neither, error when the replies could not be read.
 # It is informational until the context is made required on the base branch.
 #
 # It checks out nothing and runs no pull-request code. It cannot be a merge
@@ -99,6 +100,9 @@ on:
     types: [completed]
 
 permissions:
+  # The file a finding cites, read at the head through the API (CRC-B18).
+  # Nothing is checked out.
+  contents: read
   # Review threads and the AI-review ledger comment.
   pull-requests: read
   # The head's AI Review runs, to say whether the review covered it.

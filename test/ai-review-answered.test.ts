@@ -28,7 +28,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -296,7 +296,8 @@ describe("ai-review-answered: the generated workflow", () => {
   test("it may read pull requests and runs and write statuses, and nothing else", () => {
     const perms = /^permissions:\n((?:  .+\n)+)/m.exec(code)![1]!;
     const keys = perms.split("\n").filter(l => /^  \S/.test(l)).map(l => l.trim().replace(/\s+#.*$/, ""));
-    expect(keys.sort()).toEqual(["actions: read", "pull-requests: read", "statuses: write"]);
+    // contents: read is the API read of a cited file at the head (CRC-B18); nothing is checked out.
+    expect(keys.sort()).toEqual(["actions: read", "contents: read", "pull-requests: read", "statuses: write"]);
   });
 
   test("it checks out nothing and runs no pull-request code", () => {
@@ -342,15 +343,28 @@ function runScript(opts: {
   runsFail?: boolean;
   postFails?: boolean;
   noPr?: boolean;
+  /** CRC-B18: what the contents and commit calls serve. Absent, they are unexpected calls. */
+  head?: { files: Record<string, string>; prCommits: string[]; commits: Record<string, unknown> };
 }): { code: number | null; status: Record<string, string> | null; out: string } {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-answered-"));
   try {
+    let headCases = "";
+    if (opts.head) {
+      mkdirSync(join(dir, "files"));
+      for (const [p, text] of Object.entries(opts.head.files)) writeFileSync(join(dir, "files", p.replace(/\//g, "_")), text);
+      writeFileSync(join(dir, "prcommits.json"), JSON.stringify([opts.head.prCommits.map(sha => ({ sha }))]));
+      for (const [sha, body] of Object.entries(opts.head.commits)) writeFileSync(join(dir, `commit-${sha}.json`), JSON.stringify(body));
+      headCases = `
+  *contents/*) a="\${@: -1}"; p="\${a#*contents/}"; p="\${p%%\\?*}"; f="$D/files/\${p//\\//_}"; if [ -f "$f" ]; then cat "$f"; else echo "404" >&2; exit 1; fi ;;
+  *pulls/*/commits*) cat "$D/prcommits.json" ;;
+  *repos/*/commits/*) a="\${@: -1}"; cat "$D/commit-\${a##*/}.json" ;;`;
+    }
     writeFileSync(join(dir, "threads.json"), JSON.stringify(opts.threads));
     writeFileSync(join(dir, "runs.json"), JSON.stringify(opts.runs));
     writeFileSync(join(dir, "comments.json"), JSON.stringify(opts.comments));
     const stub = `#!/bin/bash
 D="${dir}"
-case "$*" in
+case "$*" in${headCases}
   *graphql*) ${opts.graphqlFails ? 'echo "boom" >&2; exit 1' : 'cat "$D/threads.json"'} ;;
   *actions/workflows/ai-review.yml/runs*) ${opts.runsFail ? 'echo boom >&2; exit 1' : 'cat "$D/runs.json"'} ;;
   *issues/*/comments*) cat "$D/comments.json" ;;
@@ -717,5 +731,178 @@ describe("ai-review-answered: owedReplies names each owing thread and the form i
     expect(out).toContain("T1 a.ts:3 Advisory class finding reply");
     expect(out).toContain("T2 a.ts:3 Blocking class finding population");
     expect(out).not.toContain("T3 ");
+  });
+});
+
+/**
+ * CRC-B18 (ADR-048): a finding thread whose cited line text is gone at the head
+ * is answered by the commit that removed it.
+ *
+ * Covers CRC-B18 (CODE-REVIEW-CONVERGENCE-SPEC.md). Every refusal sits beside
+ * a control that differs only in what the reader says about the cited line.
+ */
+const CITED = "const stale = readCache(path);";
+const COMMIT_FIX = "c".repeat(40);
+
+/** A finding thread posted under a real key: file, the cited line's text, summary. */
+function keyed(text: string = CITED): AnsweredThread {
+  const key = `a.ts\u0000t:${text.trim().toLowerCase()}\u0000the cache read is stale`;
+  return {
+    body: `**blocking** — The cache read is stale\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(key).toString("base64")} -->`,
+    replies: [],
+    commitOid: OLD,
+  };
+}
+
+const decide = (threads: AnsweredThread[], citedText?: Parameters<typeof answeredStatus>[0]["citedText"]) =>
+  answeredStatus({ trigger: "review", threads, head: COVERED, headSha: HEAD, citedText });
+
+describe("CRC-B18: the decision counts a removed cited line as an answer", () => {
+  test("a thread with no reply whose text is gone is success, naming the removing commit", () => {
+    const d = decide([keyed()], () => ({ kind: "gone", commit: COMMIT_FIX }));
+    expect(d).toMatchObject({ write: true, state: "success" });
+    expect((d as { description: string }).description).toContain(COMMIT_FIX.slice(0, 7));
+  });
+
+  test("control: the same thread, text still standing, is failure naming it", () => {
+    const d = decide([keyed()], () => ({ kind: "stands" }));
+    expect(d).toMatchObject({ write: true, state: "failure" });
+    expect((d as { description: string }).description).toContain("The cache read is stale");
+  });
+
+  test("a head whose file could not be read leaves the thread unanswered", () => {
+    expect(decide([keyed()], () => ({ kind: "unreadable", why: "x" }))).toMatchObject({ state: "failure" });
+  });
+
+  test("a key with no text anchor (the reader returns null) leaves the thread unanswered", () => {
+    expect(decide([keyed()], () => null)).toMatchObject({ state: "failure" });
+  });
+
+  test("with no reader given, only a reply answers, as before", () => {
+    expect(decide([keyed()])).toMatchObject({ state: "failure" });
+  });
+
+  test("a thread a person replied to is never put to the reader", () => {
+    const t = { ...keyed(), replies: [person("fixed in abc")] };
+    const d = decide([t], () => {
+      throw new Error("the reader must not be asked about an answered thread");
+    });
+    expect(d).toMatchObject({ state: "success", description: "Every finding thread has a reply from a person." });
+  });
+
+  test("the reader is handed the thread's own path, since the key's file part is lowercased", () => {
+    const seen: (string | null | undefined)[] = [];
+    decide([{ ...keyed(), path: "Lib/Foo.ts" }], (_key, thread) => {
+      seen.push(thread.path);
+      return { kind: "stands" };
+    });
+    expect(seen).toEqual(["Lib/Foo.ts"]);
+  });
+
+  test("one removed and one standing: failure, and only the standing one is owed", () => {
+    const gone = keyed("const gone = 1;");
+    const stands = keyed("const stands = 2;");
+    const r = owedReplies([gone, stands], (key) =>
+      key.includes("const gone") ? { kind: "gone", commit: COMMIT_FIX } : { kind: "stands" },
+    );
+    expect(r.status === "MEASURED" && r.owing.map(o => o.index)).toEqual([1]);
+    expect(r.status === "MEASURED" && r.removed?.map(x => x.index)).toEqual([0]);
+  });
+});
+
+describe("CRC-B18: the script reads the head's file and the pull request's commits", () => {
+  const ranOk = { workflow_runs: [{ name: "AI Review", status: "completed", conclusion: "success" }] };
+  const patch = (line: string) => `@@ -1,2 +1,1 @@\n-    ${line}\n context`;
+  const base = (over: Partial<NonNullable<Parameters<typeof runScript>[0]["head"]>>) => ({
+    files: { "a.ts": "line one\nline two\n" },
+    prCommits: [OLD, COMMIT_FIX, HEAD],
+    commits: {
+      [COMMIT_FIX]: { files: [{ filename: "a.ts", patch: patch(CITED) }] },
+      [HEAD]: { files: [] },
+    },
+    ...over,
+  });
+  const run = (head: ReturnType<typeof base>) =>
+    runScript({ threads: graphqlThreads([keyed()]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", head });
+
+  test("text gone at the head, removed by a commit on the pull request: success naming that commit", () => {
+    const r = run(base({}));
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.status).toMatchObject({ state: "success" });
+    expect(r.status!.description).toContain(COMMIT_FIX.slice(0, 7));
+  });
+
+  test("control: the same text still on a line of the file at the head is failure", () => {
+    const r = run(base({ files: { "a.ts": `line one\n   ${CITED.toUpperCase()}  \n` } }));
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a file that cannot be read at the head is failure, not success and not an error", () => {
+    expect(run(base({ files: {} })).status).toMatchObject({ state: "failure" });
+  });
+
+  test("text gone but no commit on the pull request is shown to remove it is failure", () => {
+    const r = run(base({ commits: { [COMMIT_FIX]: { files: [{ filename: "a.ts", patch: patch("something else") }] }, [HEAD]: { files: [] } } }));
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a commit before the thread's own commit is not searched: that removal predates the finding", () => {
+    const r = run(base({
+      prCommits: [COMMIT_FIX, OLD, HEAD],
+      commits: { [COMMIT_FIX]: { files: [{ filename: "a.ts", patch: patch(CITED) }] }, [HEAD]: { files: [] } },
+    }));
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a thread whose commit is not among the pull request's commits is unanswered, not searched from the first commit", () => {
+    const r = run(base({ prCommits: [COMMIT_FIX, HEAD] }));
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a finding cited in one file but placed on another is not answered by a removal in the placed file", () => {
+    const key = `other/b.ts\u0000t:${CITED.toLowerCase()}\u0000the cache read is stale`;
+    const t: AnsweredThread = {
+      body: `**blocking** — The cache read is stale\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(key).toString("base64")} -->`,
+      replies: [],
+      commitOid: OLD,
+      path: "a.ts",
+    } as AnsweredThread;
+    const r = runScript({
+      threads: graphqlThreads([t]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", head: base({}),
+    });
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a removed line that itself begins with -- (a SQL comment) is found", () => {
+    const sql = "-- drop the cache";
+    // The patch line for a removed `-- drop the cache` is `--- drop the cache`: no space after the sign.
+    const r = runScript({
+      threads: graphqlThreads([keyed(sql)]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review",
+      head: { ...base({}), commits: { [COMMIT_FIX]: { files: [{ filename: "a.ts", patch: `@@ -1,2 +1,1 @@\n-${sql}\n context` }] }, [HEAD]: { files: [] } } },
+    });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("the file is read at the thread's own path, not at the key's lowercased file part", () => {
+    const key = `A.TS\u0000t:${CITED.toLowerCase()}\u0000the cache read is stale`;
+    const t: AnsweredThread = {
+      body: `**blocking** — The cache read is stale\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(key).toString("base64")} -->`,
+      replies: [],
+      commitOid: OLD,
+    };
+    const r = runScript({
+      threads: graphqlThreads([t]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", head: base({}),
+    });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("a commit whose files cannot be read leaves the thread unanswered", () => {
+    const r = run(base({ commits: { [COMMIT_FIX]: {}, [HEAD]: { files: [] } } }));
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a removal in another file is not this file's removal", () => {
+    const r = run(base({ commits: { [COMMIT_FIX]: { files: [{ filename: "b.ts", patch: patch(CITED) }] }, [HEAD]: { files: [] } } }));
+    expect(r.status).toMatchObject({ state: "failure" });
   });
 });
