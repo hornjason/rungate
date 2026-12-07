@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
+import { findingId, splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
 import { carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -37,10 +37,10 @@ function finding(over: Record<string, unknown> = {}): Record<string, unknown> {
   };
 }
 
-function payload(): string {
+function payload(f: Record<string, unknown> = finding()): string {
   return JSON.stringify({
     [AI_REVIEW_VERDICT_KEY]: "BLOCK",
-    [AI_REVIEW_FINDINGS_KEY]: [finding()],
+    [AI_REVIEW_FINDINGS_KEY]: [f],
   });
 }
 
@@ -70,9 +70,14 @@ function threadsText(o: ThreadOpts = {}): string {
   ]);
 }
 
-function read(text: string | null, account: string | null = ACCOUNT, lineText: (f: never) => string | undefined = noLineText) {
+function read(
+  text: string | null,
+  account: string | null = ACCOUNT,
+  lineText: (f: never) => string | undefined = noLineText,
+  raised: Record<string, unknown> = finding(),
+) {
   return readAiReviewFindings(
-    payload(),
+    payload(raised),
     undefined,
     null,
     null,
@@ -179,6 +184,34 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(r.outcome, "the harness does not honour a demotion").toBe("CLEAN");
     // ...so the BLOCKED rows above witness the gate's refusal, not the reader's.
     expect(read(threadsText({ login: "someone-else" })).outcome).toBe("BLOCKED");
+  });
+});
+
+describe("#3971: a `carries` id is stamped but selects no thread", () => {
+  // Round 3 ruling: an id the reviewer asserts is not a verified identity, so no
+  // finding is demoted on it. Selecting by id moves to the successor issue.
+  const FIRST = finding();
+  const reworded = (over: Record<string, unknown> = {}) =>
+    finding({ summary: "pagination is missing from the cut list", ...over });
+  const idOfFirst = findingId(carryKey(FIRST, undefined) as string);
+
+  test("the id is derived from a finding's key alone", () => {
+    expect(idOfFirst).toMatch(/^[0-9a-f]{12}$/);
+    expect(findingId(carryKey(reworded(), undefined) as string)).not.toBe(idOfFirst);
+  });
+
+  test("a reworded re-raise copying the first finding's id still blocks", () => {
+    expect(read(threadsText(), ACCOUNT, noLineText, reworded({ carries: idOfFirst })).outcome).toBe("BLOCKED");
+  });
+
+  test("a different defect at the same place copying the id still blocks", () => {
+    const other = finding({ summary: "SQL built by string concatenation", carries: idOfFirst });
+    expect(read(threadsText(), ACCOUNT, noLineText, other).outcome).toBe("BLOCKED");
+  });
+
+  test("a wrong id does not cost a verbatim re-raise its exact-key match", () => {
+    const wrong = findingId(carryKey(finding({ summary: "a different defect" }), undefined) as string);
+    expect(read(threadsText(), ACCOUNT, noLineText, finding({ carries: wrong })).outcome).toBe("CLEAN");
   });
 });
 
