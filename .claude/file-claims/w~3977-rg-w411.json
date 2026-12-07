@@ -7,7 +7,8 @@
         "lib/no-network-preload.ts",
         "test/live-sources.test.ts",
         "lib/scaffold/steps.ts",
-        "test/scaffold-conformity.test.ts"
+        "test/scaffold-conformity.test.ts",
+        "test/branch-protection-gate.test.ts"
       ],
       "issue": 3977
     }
