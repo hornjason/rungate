@@ -112,7 +112,9 @@ if (import.meta.main) {
   const direct = r.edges.filter(e => e.direct);
   if (direct.length === 0) {
     console.error(
-      "text-dependents: nothing in the tree anchors into the regions you changed. That is a " +
+      (r.declinedCommon.length > 0
+        ? "text-dependents: nothing that names the changed file anchors into the regions you changed (common anchors were declined, listed below). That is a "
+        : "text-dependents: nothing in the tree anchors into the regions you changed. That is a ") +
         "reading, not a failure — the import graph still has its own opinion, so run " +
         "`bun scripts/select-affected-tests.ts` as well",
     );

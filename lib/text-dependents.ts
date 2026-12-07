@@ -168,12 +168,12 @@ const CODE_ANCHOR = /[=(){}[\];<>]/;
 
 /**
  * A literal that IS a marker label, for the #4018 decline's exemption: it
- * matches MARKER_ANCHOR and holds no lowercase letter. `process.env.SOME_SECRET_KEY`
+ * matches MARKER_ANCHOR and holds no lowercase letter and no code punctuation. `process.env.SOME_SECRET_KEY`
  * and `process.exit(EXIT_CODE);` contain a capitalised run but are code, and
  * they must count as readers like any other code anchor.
  */
 function isMarkerLabel(l: string): boolean {
-  return MARKER_ANCHOR.test(l) && !/[a-z]/.test(l);
+  return MARKER_ANCHOR.test(l) && !/[a-z]/.test(l) && !CODE_ANCHOR.test(l);
 }
 
 /**

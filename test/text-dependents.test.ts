@@ -600,3 +600,16 @@ describe("#4018: the decline's exemptions and counts are exact", () => {
     expect(readersOf(r)).toEqual([]);
   });
 });
+
+describe("#4018 review round 2: an all-caps code literal is not a marker", () => {
+  test("a literal like MAX_BYTES = 4096; is declined when many readers hold it", () => {
+    const lit = "MAX_BYTES = 4096;";
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018c-"));
+    made.push(root);
+    put(root, "scripts/ship.ts", `export function f() {\n  ${lit}\n}\n`);
+    for (let i = 0; i < 12; i++) put(root, `test/c-${i}.test.ts`, `export const a${i} = ${JSON.stringify(lit)};\n`);
+    const r = textDependents(root, [{ path: "scripts/ship.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    expect(readersOf(r)).toEqual([]);
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual([lit]);
+  });
+});
