@@ -75,6 +75,18 @@
  * refuses, and a reading that could not be taken is `UNMEASURED` and refuses
  * with the rest; it is not a pass.
  *
+ * ## The circuit breaker is read here (ADR-049)
+ *
+ * Before a pin is printed (arming and `--by-hand`, never `--after-merge`),
+ * `lib/approval-floor.ts` is spawned. When the breaker reads OPEN and no
+ * human other than the author has approved the head being pinned, the pin is
+ * refused (`BREAKER_OPEN`). CLOSED and UNMEASURED add nothing; the ask is
+ * capped at one person. `--accept-unreviewed --reason "<why>"` waives it and
+ * the reason is written to stderr. It is spawned, not imported, to keep this
+ * file import-free for the mutant below. A reading that cannot be taken
+ * refuses (`UNMEASURED`) unless waived. ADR-027: this guards against
+ * accidents; CI decides merges.
+ *
  * Every refusal exits through `REFUSE_EXIT`, declared exactly once, so
  * `test/verify-merge-ref.test.ts` can build a mutant copy with it set to `0`
  * and prove each negative case observed the refusal rather than passing for
