@@ -82,6 +82,8 @@ import {
   priorKeysFrom,
 } from "../lib/ai-review-suppression.ts";
 import { threadBody } from "../lib/scaffold/ai-review-findings.ts";
+import { findingId } from "../lib/ai-review-split";
+import { carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_LEDGER_COMMENT_MARKER,
   AI_REVIEW_LEDGER_FINDING_TEXT,
@@ -183,6 +185,8 @@ interface Carried {
   line: string;
   severity: string;
   summary: string;
+  /** #3971: the `[finding id …]` the line ends in, absent when the step stamped none. */
+  id?: string;
 }
 
 function runCarry(rig: Rig = {}) {
@@ -322,9 +326,16 @@ function runCarry(rig: Rig = {}) {
     // can see.
     const carried: Carried[] = (file ?? "")
       .split("\n")
-      .map(l => /^ {2}- \[round (.+?)\] (.*?):(.*?) \[(.*?)\] — (.*)$/.exec(l))
+      .map(l => /^ {2}- \[round (.+?)\] (.*?):(.*?) \[(.*?)\] — (.*?)(?: \[finding id ([0-9a-f]{12})\])?$/.exec(l))
       .filter((m): m is RegExpExecArray => m !== null)
-      .map(m => ({ round: m[1]!, file: m[2]!, line: m[3]!, severity: m[4]!, summary: m[5]! }));
+      .map(m => ({
+        round: m[1]!,
+        file: m[2]!,
+        line: m[3]!,
+        severity: m[4]!,
+        summary: m[5]!,
+        ...(m[6] === undefined ? {} : { id: m[6] }),
+      }));
     const argv = existsSync(argvPath)
       ? readFileSync(argvPath, "utf8").split("\n").filter(Boolean)
       : [];
@@ -634,6 +645,31 @@ describe("AC-C2 (#1381): resolved is dropped, unresolved is carried", () => {
       line: "1",
       summary: "the guard is inverted",
     });
+  });
+
+  test("#3971: a carried finding ends in the stable id of the key its thread was posted under", () => {
+    const r = runCarry({
+      list: [botComment(5, windowBody([round(2, [FINDING])]))],
+      files: { "lib/a.ts": "if (!ok) return;\n" },
+    });
+    expect(r.carried).toHaveLength(1);
+    // findingId is the one function the split gate hashes a thread's key with, so
+    // the bash here and that gate agree or this goes red.
+    const key = carryKey({ file: "lib/a.ts", summary: "the guard is inverted" }, "if (!ok) return;") as string;
+    expect(r.carried[0]!.id).toBe(findingId(key));
+    expect(r.carried[0]!.summary).toBe("the guard is inverted");
+  });
+
+  test("#3971: two findings carry two ids, and a reworded one carries another", () => {
+    const other = recorded("lib/a.ts", 1, "the guard is inverted, reworded", "if (!ok) return;");
+    const r = runCarry({
+      list: [botComment(5, windowBody([round(2, [FINDING, other])]))],
+      files: { "lib/a.ts": "if (!ok) return;\n" },
+    });
+    const ids = r.carried.map(c => c.id);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toMatch(/^[0-9a-f]{12}$/);
+    expect(new Set(ids).size).toBe(2);
   });
 
   /**
