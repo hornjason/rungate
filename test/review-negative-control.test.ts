@@ -1784,10 +1784,12 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
   });
 
   test("the box in the spec is ticked only if some answer-free reading clears the floor", () => {
+    // #3986: Jason removed CRC-B2 from the spec on 2026-12-07 ("Drop it"), so there is no box to hold open. The readings
+    // stay as the record; a line that came back would be held to the same floor as before.
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${SG_CRITERION}:`) || l.startsWith(`- [x] ${SG_CRITERION}:`));
-    expect(line, `${SG_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
-    const ticked = line!.startsWith("- [x]");
+    if (line === undefined) return;
+    const ticked = line.startsWith("- [x]");
     const supported = SG_BLOCKS.some(({ key }) => sgReadingSupportsTick(block(key)));
     expect(!ticked || supported, `${SG_CRITERION} is ticked and no answer-free reading clears the floor`).toBe(true);
   });

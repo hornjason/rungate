@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3979-rg-w410",
+      "paths": [
+        "lib/ai-review-split.ts",
+        "test/ai-review-split-demotion.test.ts"
+      ],
+      "issue": 3979
+    }
+  ]
+}

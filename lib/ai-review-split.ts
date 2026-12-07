@@ -19,9 +19,10 @@
  * "The finding's own thread" is the thread whose only key is this finding's
  * full `carryKey`. A reworded re-raise, or a finding sharing a thread with
  * another at one file:line, is not matched and keeps blocking: a split reply
- * cannot be shown to be about it. A `carries` id is stamped and read but selects
- * no thread: an id the reviewer asserts is not a verified identity (#3971 round
- * 3 ruling; the successor owns selecting by id).
+ * cannot be shown to be about it. A `carries` id selects a thread only beside a
+ * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
+ * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
+ * verifier, or one that throws or answers anything but `true`, it selects nothing.
  *
  * Anything short of all four, and every way of failing to read one (no thread
  * list, no account configured, an issue the carry step could not fetch),
@@ -64,6 +65,18 @@ interface SplitThread {
 export function findingId(key: string): string {
   return createHash("sha256").update(key).digest("hex").slice(0, 12);
 }
+
+const FINDING_ID = /^[0-9a-f]{12}$/;
+
+/**
+ * #3979: whether `finding`, re-raised in new words, is the finding whose thread
+ * was posted under `threadKey`. A check a reviewer cannot fake: it never reads
+ * the finding's own `carries` claim as an answer, and the gate takes only the
+ * exact value `true`. Wording-similarity is not a verifier (#3586 ruling, #3971
+ * round 3). None is wired into the deployed review yet, so deployed, an id
+ * still selects nothing; a caller that supplies one is what turns id selection on.
+ */
+export type SameFindingVerifier = (finding: unknown, threadKey: string) => boolean;
 
 function sameLogin(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -129,6 +142,7 @@ export function splitDemotionFromThreads(
   text: string | null,
   pipelineAccount: string | null,
   lineTextFor: (finding: never) => string | undefined,
+  verifier?: SameFindingVerifier,
 ): SplitDemotionGate {
   return (finding: unknown): SplitDemotionDecision => {
     if (pipelineAccount === null || pipelineAccount.trim() === "") {
@@ -144,11 +158,35 @@ export function splitDemotionFromThreads(
     if (typeof threads === "string") return { demote: false, reason: threads };
     // The full key, and only on a thread that holds this finding alone: a thread
     // shared by two findings at one file:line cannot say which one the reply
-    // split, so both keep blocking. A `carries` id selects nothing here (#3971
-    // round 3 ruling): the reviewer's assertion is not a verified identity.
-    const mine = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
+    // split, so both keep blocking. A `carries` id is added below only where a
+    // verifier confirms it (#3979).
+    const mine: Array<{ thread: SplitThread; byId: string | null }> = threads
+      .filter(t => t.keys.length === 1 && t.keys[0] === key)
+      .map(thread => ({ thread, byId: null }));
+    // #3979: a `carries` id selects a thread only beside a verifier, and only
+    // one that answers exactly `true` for THIS thread's key. The id alone is
+    // the reviewer's assertion; no verifier supplied, or one that throws,
+    // selects nothing.
+    const carries = (finding as { carries?: unknown }).carries;
+    if (verifier !== undefined && typeof carries === "string" && FINDING_ID.test(carries)) {
+      for (const thread of threads) {
+        const held = thread.keys[0];
+        if (thread.keys.length !== 1 || held === undefined || held === key) continue;
+        if (findingId(held) !== carries) continue;
+        let confirmed = false;
+        try {
+          // The verifier is handed the finding without its `carries` claim, so
+          // it cannot read the reviewer's assertion back as an answer.
+          const { carries: _asserted, ...withoutClaim } = finding as Record<string, unknown>;
+          confirmed = verifier(withoutClaim, held) === true;
+        } catch {
+          confirmed = false;
+        }
+        if (confirmed) mine.push({ thread, byId: carries });
+      }
+    }
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
-    for (const thread of mine) {
+    for (const { thread, byId } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
         if (issue === undefined) continue;
@@ -157,7 +195,7 @@ export function splitDemotionFromThreads(
         if (!quotesFileLine(issue.body, f.file, f.line)) continue;
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
         };
       }
     }

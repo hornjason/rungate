@@ -9,7 +9,7 @@
  * is the list, the job, and that move.
  */
 import { describe, test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -19,8 +19,10 @@ import {
   isBunRunLog,
   isDeclared,
   noNetworkReading,
+  parseAttempts,
   parseJunitCases,
   parseUnhandledFiles,
+  undeclaredAttempts,
   registryCasesRun,
   REGISTRY_READING_ENV,
   REGISTRY_READING_VALUE,
@@ -173,7 +175,14 @@ describe("what the no-network job decides", () => {
     expect(undeclared.status).toBe(1);
     expect(undeclared.stdout).toContain("UNDECLARED: test/zz-undeclared.test.ts");
     expect(run("").status).toBe(1);
-    expect(run(junit([{ file: "test/zz.test.ts", name: "fine" }])).status).toBe(0);
+    // Clean report: zero only with an attempts log; without argv[4] the check refuses (#3977).
+    const clean = junit([{ file: "test/zz.test.ts", name: "fine" }]);
+    expect(run(clean).status).toBe(1);
+    expect(run(clean).stdout).toContain("attempts log");
+    const logFile = join(dir, "attempts.jsonl");
+    writeFileSync(logFile, "");
+    const withLog = spawnSync("bun", [join(ROOT, "lib/live-sources.ts"), join(dir, "r.xml"), "", logFile], { encoding: "utf8" });
+    expect(withLog.status).toBe(0);
     expect(spawnSync("bun", [join(ROOT, "lib/live-sources.ts"), join(dir, "absent.xml")], { encoding: "utf8" }).status).toBe(1);
   });
 });
@@ -352,5 +361,169 @@ describe("the CI job that enforces the list", () => {
   test("installs before the network is taken away", () => {
     expect(job.indexOf("bun install")).toBeGreaterThan(-1);
     expect(job.indexOf("bun install")).toBeLessThan(job.indexOf("unshare --net"));
+  });
+
+  test("#3977: the suite runs under the attempts preload and the reader is handed its log", () => {
+    expect(job).toContain("--preload ./lib/no-network-preload.ts");
+    expect(job).toMatch(/NO_NETWORK_ATTEMPTS: .*attempts\.jsonl/);
+    expect(job).toContain('bun lib/live-sources.ts "$NO_NETWORK_REPORT" "$NO_NETWORK_LOG" "$NO_NETWORK_ATTEMPTS"');
+  });
+});
+
+// #3977 (ADR-048 row 2): a case that reads outside the tree and then catches the
+// refusal, passes or skips has no failure in the junit report. The preload
+// records the attempt and the reader names the case. Each row below is RED on a
+// reader that ignores the attempts log (main's), which is the proof it can fail.
+describe("#3977: an attempt to reach outside the tree is named, whatever the case did next", () => {
+  const FILE = "test/a.test.ts";
+  const DECLARED: LiveSourceCase[] = [
+    { file: FILE, name: "declared reader", source: "github-api", where: "merge-base", why: "planted" },
+  ];
+  /** Two cases: `declared reader` starts at line 10, `quiet catcher` at line 30. */
+  const xml = (extra = "") =>
+    `<testsuites><testsuite name="f">` +
+    `<testcase name="declared reader" classname="" file="${FILE}" line="10" />` +
+    `<testcase name="quiet catcher" classname="" file="${FILE}" line="30" />` +
+    extra +
+    `</testsuite></testsuites>`;
+  const log = (attempts: Array<{ host: string; file: string; line: number }>) =>
+    parseAttempts(attempts.map((a) => JSON.stringify(a)).join("\n"));
+
+  test("an undeclared case that caught the refused fetch and PASSED is RED, by name and host", () => {
+    const r = noNetworkReading(xml(), DECLARED, "", log([{ host: "api.github.com", file: FILE, line: 31 }]));
+    expect(r.verdict).toBe("RED");
+    expect(r.lines.join("\n")).toContain(`UNDECLARED ATTEMPT: ${FILE} :: quiet catcher -> api.github.com`);
+    // The same report, read the way main reads it (no attempts), says GREEN: this is the defect.
+    expect(noNetworkReading(xml(), DECLARED).verdict).toBe("GREEN");
+  });
+
+  test("an undeclared case that is SKIPPED after trying is RED too", () => {
+    const skipped = `<testsuites><testsuite name="f"><testcase name="skipper" classname="" file="${FILE}" line="50"><skipped /></testcase></testsuite></testsuites>`;
+    const r = noNetworkReading(skipped, DECLARED, "", log([{ host: "registry.npmjs.org", file: FILE, line: 52 }]));
+    expect(r.verdict).toBe("RED");
+    expect(r.lines.join("\n")).toContain(`${FILE} :: skipper -> registry.npmjs.org`);
+  });
+
+  test("cases that share one line (test.each) are all charged: a declared sibling does not excuse an undeclared one", () => {
+    const shared =
+      `<testsuites><testsuite name="f">` +
+      `<testcase name="declared reader" classname="" file="${FILE}" line="10" />` +
+      `<testcase name="each row two" classname="" file="${FILE}" line="10" />` +
+      `</testsuite></testsuites>`;
+    const r = noNetworkReading(shared, DECLARED, "", log([{ host: "api.github.com", file: FILE, line: 11 }]));
+    expect(r.verdict).toBe("RED");
+    expect(r.lines.join("\n")).toContain(`${FILE} :: each row two -> api.github.com`);
+    expect(r.lines.join("\n")).not.toContain("declared reader ->");
+  });
+
+  test("an attempt by a declared case is the list working: GREEN, and the line says how many", () => {
+    const r = noNetworkReading(xml(), DECLARED, "", log([{ host: "api.github.com", file: FILE, line: 12 }]));
+    expect(r.verdict).toBe("GREEN");
+    expect(r.lines.join("\n")).toContain("1 attempt(s)");
+  });
+
+  test("no attempts at all is GREEN, and the same attempt is RED once the list stops naming the case", () => {
+    expect(noNetworkReading(xml(), DECLARED, "", log([])).verdict).toBe("GREEN");
+    const tries = log([{ host: "api.github.com", file: FILE, line: 12 }]);
+    expect(noNetworkReading(xml(), DECLARED, "", tries).verdict).toBe("GREEN");
+    expect(noNetworkReading(xml(), [], "", tries).verdict).toBe("RED");
+  });
+
+  test("an attempt with no test frame is undeclared; one above every case is declared only when the list names its file", () => {
+    const cases = parseJunitCases(xml());
+    expect(undeclaredAttempts([{ host: "h", file: "", line: 0 }], cases, DECLARED).map((u) => u.label)).toEqual(["(no test frame on the stack)"]);
+    const hook = { host: "h", file: FILE, line: 3 };
+    // A declared case does not excuse a hook; only an entry naming a hook does.
+    expect(undeclaredAttempts([hook], cases, DECLARED)).toHaveLength(1);
+    const withHook: LiveSourceCase[] = [...DECLARED, { file: FILE, name: "(unnamed)", source: "github-api", where: "merge-base", why: "planted hook" }];
+    expect(undeclaredAttempts([hook], cases, withHook)).toEqual([]);
+    expect(undeclaredAttempts([hook], cases, [])).toHaveLength(1);
+  });
+
+  test("an unreadable attempts log is UNMEASURED, never GREEN", () => {
+    expect(parseAttempts("not json").ok).toBe(false);
+    expect(parseAttempts('{"host":1}').ok).toBe(false);
+    const r = noNetworkReading(xml(), DECLARED, "", { ok: false, why: "gone" });
+    expect(r.verdict).toBe("UNMEASURED");
+  });
+
+  describe("the preload itself, run by bun on a fixture and read back", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-no-network-preload-"));
+    const fixture = [
+      `import { test } from "bun:test";`,
+      `import http from "node:http";`,
+      `test("catches a fetch", async () => { await fetch("http://fetch-catcher.invalid/x").catch(() => {}); });`,
+      `test("catches an http request", async () => {`,
+      `  await new Promise<void>((done) => { const q = http.get("http://http-catcher.invalid/x", () => done()); q.on("error", () => done()); });`,
+      `});`,
+      `test("declared reader", async () => { await fetch("http://declared.invalid/x").catch(() => {}); });`,
+      // A helper below a DECLARED case, called by an undeclared one: charged to the caller, not the case above the helper.
+      `async function viaHelper() {`,
+      `  await fetch("http://helper-catcher.invalid/x").catch(() => {});`,
+      `}`,
+      `test("calls a helper", async () => { await viaHelper(); });`,
+      `test("loopback only", async () => { await fetch("http://127.0.0.1:1/x").catch(() => {}); });`,
+      ``,
+    ].join("\n");
+    writeFileSync(join(dir, "fixture.test.ts"), fixture);
+    const attemptsPath = join(dir, "attempts.jsonl");
+    const reportPath = join(dir, "report.xml");
+    const run = spawnSync(
+      "bun",
+      ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "--reporter=junit", `--reporter-outfile=${reportPath}`, "fixture.test.ts"],
+      { cwd: dir, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: attemptsPath } },
+    );
+    const fixtureDeclared: LiveSourceCase[] = [
+      { file: "fixture.test.ts", name: "declared reader", source: "github-api", where: "merge-base", why: "planted" },
+    ];
+
+    test("the fixture ran and the preload wrote its log", () => {
+      expect(run.status).toBe(0);
+      expect(existsSync(attemptsPath)).toBe(true);
+    });
+
+    test("it recorded the fetch and the http request, with the test's own file, and not the loopback one", () => {
+      const parsed = parseAttempts(readFileSync(attemptsPath, "utf8"));
+      expect(parsed.ok).toBe(true);
+      const attempts = parsed.ok ? parsed.attempts : [];
+      expect(attempts.map((a) => a.host).sort()).toEqual(["declared.invalid", "fetch-catcher.invalid", "helper-catcher.invalid", "http-catcher.invalid"]);
+      expect(attempts.every((a) => a.file === "fixture.test.ts" && a.line > 0)).toBe(true);
+    });
+
+    test("the reader names exactly the three undeclared catchers, each PASSED in the report", () => {
+      const xmlText = readFileSync(reportPath, "utf8");
+      expect(parseJunitCases(xmlText).every((c) => !c.failed)).toBe(true);
+      const attempts = parseAttempts(readFileSync(attemptsPath, "utf8"));
+      const r = noNetworkReading(xmlText, fixtureDeclared, "", attempts);
+      expect(r.verdict).toBe("RED");
+      const text = r.lines.join("\n");
+      expect(text).toContain("fixture.test.ts :: catches a fetch -> fetch-catcher.invalid");
+      expect(text).toContain("fixture.test.ts :: catches an http request -> http-catcher.invalid");
+      expect(text).toContain("fixture.test.ts :: calls a helper -> helper-catcher.invalid");
+      expect(text).not.toContain("declared reader ->");
+      expect(text).not.toContain("loopback only");
+      expect(noNetworkReading(xmlText, fixtureDeclared).verdict).toBe("GREEN");
+    });
+
+    test("the script exits 1 on those attempts, and 1 when the attempts file was never written (the preload did not run)", () => {
+      const script = join(ROOT, "lib/live-sources.ts");
+      const red = spawnSync("bun", [script, reportPath, "", attemptsPath], { encoding: "utf8" });
+      expect(red.status).toBe(1);
+      expect(red.stdout).toContain("UNDECLARED ATTEMPT");
+      const missing = spawnSync("bun", [script, reportPath, "", join(dir, "never-written.jsonl")], { encoding: "utf8" });
+      expect(missing.status).toBe(1);
+      expect(missing.stdout).toContain("UNMEASURED");
+    });
+
+    test("without the variable the preload changes nothing and writes nothing", () => {
+      // A fresh directory: nothing may appear in it, and the run must still pass.
+      const clean = mkdtempSync(join(tmpdir(), "rungate-no-network-off-"));
+      writeFileSync(join(clean, "fixture.test.ts"), fixture);
+      const env = { ...process.env };
+      delete env.NO_NETWORK_ATTEMPTS;
+      const r = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "fixture.test.ts"], { cwd: clean, encoding: "utf8", env });
+      expect(r.status).toBe(0);
+      expect(readdirSync(clean)).toEqual(["fixture.test.ts"]);
+    });
   });
 });
