@@ -1,7 +1,8 @@
 /**
- * CRC-F5: circuit breakers tighten approval when revert/incident rates move
- * (specs/CODE-REVIEW-CONVERGENCE-SPEC.md; decision built in #3142, claimed in #3469).
- * The claim is the "CRC-F5: ..." describe and test at the end of this file.
+ * Tests the breaker behind the circuit-breaker criterion (specs/CODE-REVIEW-CONVERGENCE-SPEC.md; decision built in #3142, test added in #3469).
+ * The criterion (F5) stays UNTICKED (needs: measurement; live reading UNMEASURED).
+ * The describe at the end of this file is the test a later tick would name; its name
+ * carries no criterion id on purpose, so a bare sync leaves the criterion open.
  * It covers the decision only: Jason dropped the second-reviewer half on
  * 2026-12-07 (#3986), and nothing calls the breaker from a live approval path.
  *
@@ -140,8 +141,8 @@ describe("the tightened detail does not tell a reader to arm auto-merge", () => 
   });
 });
 
-describe("CRC-F5: the breaker's decision across the whole reading", () => {
-  test("CRC-F5: circuit breakers tighten approval when revert/incident rates move", () => {
+describe("the breaker's decision across the whole reading", () => {
+  test("circuit breakers tighten approval when revert/incident rates move (the decision, hand-built readings)", () => {
     const rows: Array<[RateTrend, RateTrend, BreakerState, 0 | 1 | 2]> = [
       ["HELD", "HELD", "CLOSED", 0],
       ["ROSE", "HELD", "OPEN", 1],
