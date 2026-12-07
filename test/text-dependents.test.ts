@@ -613,3 +613,23 @@ describe("#4018 review round 2: an all-caps code literal is not a marker", () =>
     expect(r.declinedCommon.map(d => d.anchor)).toEqual([lit]);
   });
 });
+
+describe("#4018 review round 4: a stray anchor ahead of a marker pair does not cancel the pair", () => {
+  test("a change inside the START/END region is direct when a non-sibling anchor comes first", () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018d-"));
+    made.push(root);
+    put(
+      root,
+      "workflows/subject.js",
+      "const a = 1;\nfunction unrelatedHelper() {\n  return a;\n}\n// ──── REGION-ONE-START ────\nconst inside = 2;\nconst more = 3;\n// ──── REGION-ONE-END ────\n",
+    );
+    put(
+      root,
+      "test/marker-lift.test.ts",
+      'export const s = [\n  "function unrelatedHelper() {",\n  "// ──── REGION-ONE-START ────",\n  "// ──── REGION-ONE-END ────",\n];\n',
+    );
+    const r = textDependents(root, [{ path: "workflows/subject.js", hunks: [{ start: 7, lines: 1 }] }]);
+    expect(readersOf(r)).toEqual(["test/marker-lift.test.ts"]);
+    expect(r.edges.some(e => e.direct && e.scope === "marker-pair")).toBe(true);
+  });
+});
