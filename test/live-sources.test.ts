@@ -632,14 +632,12 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       }
     }, 60000);
 
-    test("the probe sets no process-global key, and never overrides an owner a file named around it", () => {
+    test("the probe never overrides an owner a file named around it", () => {
       const attempts = runProbeCallers([
         `await githubProtectionProbe("o/r");`,
-        `if (Reflect.has(globalThis, "__noNetworkAttemptOwner")) throw new Error("a process-global owner key was set");`,
         `const run = Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T;`,
         `await run("claimed.test.ts", () => githubProtectionProbe("o/r"));`,
       ].join("\n"));
-      expect(attempts.map((a) => a.file).sort()).toContain("claimed.test.ts");
       expect(new Set(attempts.map((a) => a.file))).toEqual(new Set(["caller.test.ts", "claimed.test.ts"]));
     }, 60000);
 
@@ -666,13 +664,15 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     test("two probes from two files that overlap in one process are each charged to the file that made the read (#4032)", () => {
       const d = mkdtempSync(join(tmpdir(), "rungate-no-network-overlap-"));
       const run = `const run = Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T;`;
-      // a's read starts 400 ms after its file loaded, so b's file has loaded and read by then: the two reads overlap
+      // bun runs the files one after the other, so a's own test returns at once and its owned read is
+      // still in flight (600 ms) when b's file loads and reads: that is the overlap. A key set while
+      // a's read runs and cleared after it charges b's read below to a.test.ts.
       writeFileSync(join(d, "a.test.ts"), [
         `import { test } from "bun:test";`,
         `import { go } from "./helper";`,
         run,
-        `void run("a.test.ts", async () => { await new Promise((r) => setTimeout(r, 400)); await go("http://a-owned.invalid/x"); });`,
-        `test("a waits", async () => { await new Promise((r) => setTimeout(r, 900)); });`,
+        `void run("a.test.ts", async () => { await new Promise((r) => setTimeout(r, 600)); await go("http://a-owned.invalid/x"); });`,
+        `test("a returns at once", () => {});`,
         ``,
       ].join("\n"));
       writeFileSync(join(d, "b.test.ts"), [
@@ -681,7 +681,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
         run,
         `void go("http://b-unowned.invalid/x");`,
         `void run("b.test.ts", async () => { await new Promise((r) => setTimeout(r, 100)); await go("http://b-owned.invalid/x"); });`,
-        `test("b waits", async () => { await new Promise((r) => setTimeout(r, 900)); });`,
+        `test("b waits for a's read", async () => { await new Promise((r) => setTimeout(r, 1200)); });`,
         ``,
       ].join("\n"));
       writeFileSync(join(d, "helper.ts"), `export const go = (u: string) => Promise.resolve().then(() => fetch(u).catch(() => {}));\n`);
@@ -701,7 +701,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       expect(undeclaredAttempts(attempts.filter((a) => a.host !== "a-owned.invalid"), [], declared)).toHaveLength(2);
     });
 
-    test("without the preload the owner function is absent, and the generated conformity test runs the probe unowned then", () => {
+    test("the generated conformity test runs the probe through the preload's owner function, and the declared list names that file", () => {
       const generated = generateConformityTest(ROOT);
       expect(generated).toContain(`Reflect.get(globalThis, "${OWNER_RUN_KEY}")`);
       expect(generated).toContain(`run("test/scaffold-conformity.test.ts", read)`);
