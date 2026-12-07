@@ -258,7 +258,7 @@ describe("SpecSCGuard hook file", () => {
 
 // ── #3973: every rule a new SC line must pass is listed in specs-routing.md ──
 
-import { readFileSync as readRuleFile } from "fs";
+import { readFileSync as readRuleFile, existsSync } from "fs";
 import { join as joinRulePath } from "path";
 import {
   NEW_SC_RULES,
@@ -268,7 +268,13 @@ import {
 
 const SC_GUARD_ROOT = joinRulePath(import.meta.dir, "..");
 
-/** The `rule: "<id>"` literals in the body of validateNewSCs. */
+/**
+ * The `rule: "<id>"` literals in the body of validateNewSCs.
+ *
+ * Limit: a text reading. A refusal built outside this slice, or with a
+ * non-literal `rule`, is not seen here; the `GuardRuleId` type (typecheck)
+ * is what catches a literal that is not in the registry.
+ */
 function refusalRuleLiterals(source: string): string[] {
   const start = source.indexOf("export function validateNewSCs(");
   const end = source.indexOf("// ── Git diff helper");
@@ -287,14 +293,25 @@ describe("specs-routing.md names every rule a new SC line must pass (#3973)", ()
     expect(
       routing,
       "specs-routing.md does not hold the list as the generator renders it: run `bun bin/rungate.ts scaffold .`, never hand-edit",
-    ).toContain(renderNewSCRules());
+    ).toContain(renderNewSCRules(["CODE-REVIEW-CONVERGENCE-SPEC.md"]));
   });
 
-  test("every rule names the check that enforces it", () => {
+  test("every rule names the check that enforces it, and each path it names exists", () => {
     for (const r of NEW_SC_RULES) {
-      expect(r.enforcedBy.length, `${r.id} names no enforcing check`).toBeGreaterThan(20);
+      const paths = [...r.enforcedBy.matchAll(/`([\w./-]+\/[\w./-]+)`/g)].map(m => m[1]);
+      expect(paths.length, `${r.id} names no file as its enforcing check`).toBeGreaterThan(0);
+      for (const p of paths) {
+        expect(existsSync(joinRulePath(SC_GUARD_ROOT, p)), `${r.id} names ${p}, which is not in the tree`).toBe(true);
+      }
       expect(routing).toContain(`**${r.id}**`);
     }
+  });
+
+  test("a project without rungate's CRC spec is not told the two rules that need it", () => {
+    const consumer = renderNewSCRules([]);
+    expect(consumer).toContain("**matchable-or-behavioral**");
+    expect(consumer).not.toContain("**crc-bucket**");
+    expect(consumer).not.toContain("**dated-number**");
   });
 
   test("each rule validateNewSCs refuses on is in the registry, and each registry guard rule is refused on", () => {

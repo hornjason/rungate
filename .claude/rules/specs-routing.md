@@ -6,7 +6,7 @@ paths:
   - "gates/**"
   - "hooks/**"
   - "scripts/**"
-generated-sha: 86aec42453f608e0
+generated-sha: ea6d2b1cd22da6e3
 ---
 
 Read the governing spec BEFORE making changes in that area.
@@ -45,6 +45,6 @@ Read the governing spec BEFORE making changes in that area.
 ## New SC lines must
 
 1. **matchable-or-behavioral** — State it so a pattern in `config/matcher-registry.json` matches (`bun scripts/create-sc.ts --list` shows them), or end it with `(behavioral)`. Enforced by `validateNewSCs` in `lib/sc-guard.ts`, run by `hooks/SpecSCGuard.hook.ts` on every spec edit.
-2. **reserved-id** — Take its id from a block reserved in `specs/sc-reservations.json`: allocate with `bun scripts/create-sc.ts --spec <spec> --pattern <name> --params '<json>'`, never by typing the next number. Enforced by the allocator, `scripts/create-sc.ts` (`lib/sc-reservations.ts`).
+2. **reserved-id** — Take its id from a block reserved in `specs/sc-reservations.json`: allocate with `bun scripts/create-sc.ts --spec <spec> --pattern <name> --params '<json>'`, never by typing the next number. Enforced by the allocator, `scripts/create-sc.ts` (`lib/sc-reservations.ts`), which hands out ids only from a reserved block; nothing refuses a hand-typed id.
 3. **crc-bucket** — A new `CRC-` criterion in `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` needs exactly one bucket: an entry under `### Not done — the remainder` (or another bucket's section) in the same edit. Enforced by `test/code-review-convergence-spec.test.ts`, "every criterion is accounted for in exactly one bucket".
-4. **dated-number** — A bullet that states a number in a measured-facts or Not-done section names the date it was read, the run, the commit or the command that gives it again. Enforced by `unretakeableBullets` in `test/code-review-convergence-spec.test.ts`.
+4. **dated-number** — A bullet that states a number in `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`'s `## Measured non-obvious facts` or `### Not done — the remainder` section (the only two it is checked in) names the date it was read, the run, the commit or the command that gives it again. Enforced by `unretakeableBullets` in `test/code-review-convergence-spec.test.ts`.

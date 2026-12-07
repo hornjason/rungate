@@ -428,7 +428,7 @@ Read the governing spec BEFORE making changes in that area.
 |------|---------|----------|
 ${specsTable}
 
-${renderNewSCRules()}`,
+${renderNewSCRules(specs.map(s => s.file))}`,
     });
   }
 
