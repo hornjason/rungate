@@ -811,15 +811,13 @@ export const READINGS: readonly ReadingSpec[] = [
     // A criterion declared outside every phase leaves BOTH sides — so an
     // issue that happens to name it is never counted as covering it.
     measure: b => {
-      const present = onBoard(b);
       const counted = b.criteria.filter(c => c.outside === undefined);
-      return {
-        measured: counted.filter(
-          c => (typeof c.satisfiedByIssue === "number" && present.has(c.satisfiedByIssue)) || c.recordedTrue === true,
-        ).length,
-        target: counted.length,
-      };
+      return { measured: counted.length - uncoveredCriteria(b).length, target: counted.length };
     },
+    // Named, because a count alone cannot tell a shortfall main already has from
+    // one criterion swapped for another: SC-2850 compares this output between a
+    // pull request's head and its merge base, and needs the names to do it.
+    offenders: b => uncoveredCriteria(b).map(c => `${c.id} names no open issue on the board`),
     declared: b => b.criteria.filter(c => c.outside !== undefined).map(c => `${c.id} — ${c.outside}`),
   },
   {
@@ -1293,6 +1291,16 @@ export function conformant(readings: readonly Reading[]): boolean {
  * reader is never told a truncated list is the whole one.
  */
 export const OFFENDERS_SHOWN = 10;
+
+/** The counted criteria no board issue covers and none is recorded true: one decider for `criterion-coverage`'s measure and its offenders. */
+function uncoveredCriteria(b: BoardSnapshot): BoardSnapshot["criteria"] {
+  const present = onBoard(b);
+  return b.criteria.filter(
+    c =>
+      c.outside === undefined &&
+      !((typeof c.satisfiedByIssue === "number" && present.has(c.satisfiedByIssue)) || c.recordedTrue === true),
+  );
+}
 
 export function formatReading(r: Reading): string {
   const mark = r.status === "met" ? "MET        " : r.status === "short" ? "SHORT      " : "UNMEASURED ";

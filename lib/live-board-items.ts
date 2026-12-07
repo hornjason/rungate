@@ -81,6 +81,15 @@ function liveBoardModeOf(env: Record<string, string | undefined>): { mode: LiveB
   return { mode: "run", why: `event "${event || "none"}" is not one the split names, so the live-board items run as they did before it` };
 }
 
+/**
+ * Whether a live item still short at this head is read again against the merge
+ * base's tree (ADR-048, SC-2850). Only a pull_request run has a merge base to
+ * read; a push, a release run or any other event keeps the first verdict.
+ */
+export function mergeBaseReadApplies(env: Record<string, string | undefined>): boolean {
+  return liveBoardModeOf(env).mode === "diff";
+}
+
 /** The env value the live-board reading sets so the currency case runs there although its event is a push or a schedule. */
 export const CURRENCY_READING_ENV = "RUNGATE_PROJECT_STATE_CURRENCY";
 export const CURRENCY_READING_VALUE = "reading";
