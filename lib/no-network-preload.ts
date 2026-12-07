@@ -148,7 +148,7 @@ export function install(path: string, cwd = process.cwd()): void {
   (net.Socket.prototype as { connect: unknown }).connect = function (this: net.Socket, ...args: unknown[]) {
     const first = args[0];
     // connect(port, host) | connect({ host, port }) | connect(path)
-    record(typeof first === "number" || (typeof first === "string" && /^\d+$/.test(first)) ? String(args[1] ?? "localhost") : optionHost(first));
+    record(typeof first === "number" || (typeof first === "string" && /^\d+$/.test(first)) ? (typeof args[1] === "string" ? args[1] : "localhost") : optionHost(first));
     return (realConnect as (...a: unknown[]) => unknown).apply(this, args);
   };
 
