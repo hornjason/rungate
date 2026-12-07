@@ -6,6 +6,7 @@
         "lib/live-sources.ts",
         "lib/live-board-items.ts",
         "lib/scaffold/managed-workflow.ts",
+        "lib/scaffold/steps.ts",
         ".github/workflows/ci.yml",
         "test/live-sources.test.ts",
         "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
