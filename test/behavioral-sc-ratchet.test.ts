@@ -120,6 +120,14 @@ describe("#328: the behavioral population is bounded", () => {
     ).toEqual([]);
   });
 
+  test("a criterion id is ticked once: a second spec ticking a listed id is not hidden by the set", () => {
+    // The verdict compares sets, so a duplicate would collapse. The count the
+    // old number bounded would have risen; this keeps that case refused.
+    const ids = tickedNow();
+    const dup = ids.filter((id, i) => ids.indexOf(id) !== i);
+    expect(dup, `ticked (behavioral) ids declared in more than one place: ${dup.join(", ")}`).toEqual([]);
+  });
+
   test("the ratchet is banked, not left slack", () => {
     // An entry for a criterion no longer ticked is a ratchet set above the real
     // population: a number nobody lowers. Delete the entry in the commit that unticks.
@@ -130,7 +138,6 @@ describe("#328: the behavioral population is bounded", () => {
         `(behavioral) SC now: ${stale.join(", ")}. Delete those files in the commit that unticks them.`,
     ).toEqual([]);
   });
-
 
   test("the scan sees real specs, so the bound is not vacuous", () => {
     // Both assertions above are satisfied by an empty scan. If

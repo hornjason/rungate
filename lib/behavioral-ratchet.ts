@@ -30,8 +30,13 @@ export function readRatchetEntries(dir: string): RatchetEntry[] {
   if (!existsSync(dir)) throw new Error(`behavioral ratchet directory is missing: ${dir}`);
   const out: RatchetEntry[] = [];
   for (const name of readdirSync(dir).filter(n => n.endsWith(".json")).sort()) {
-    const e = JSON.parse(readFileSync(join(dir, name), "utf-8")) as Partial<RatchetEntry>;
     const bad = (why: string) => new Error(`${name}: ${why}`);
+    let e: Partial<RatchetEntry>;
+    try {
+      e = JSON.parse(readFileSync(join(dir, name), "utf-8")) as Partial<RatchetEntry>;
+    } catch (err) {
+      throw bad(`is not valid JSON (${(err as Error).message})`);
+    }
     if (e.id !== name.slice(0, -".json".length)) throw bad(`id "${e.id}" does not match the file name`);
     if (!Number.isInteger(e.issue)) throw bad("issue is not an integer");
     if (typeof e.date !== "string" || !/^20\d\d-\d\d-\d\d$/.test(e.date)) throw bad("date is not YYYY-MM-DD");

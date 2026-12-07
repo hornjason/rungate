@@ -334,24 +334,32 @@ describe("#758 AC-4: the unmeasured population is bounded both ways", () => {
     const c = shippedCensus();
     expect(c.total, "no ticked behavioral criteria were collected at all").toBeGreaterThan(0);
     const { unlisted } = ratchetVerdict(c.unmeasured, UNMEASURED);
+    const flippedOff = unlisted.filter(id => ENTRIES.some(e => e.id === id));
+    const missing = unlisted.filter(id => !flippedOff.includes(id));
     expect(
       unlisted,
       `${unlisted.length} ticked (behavioral) criteria have no reading and no entry marked unmeasured in ` +
-        `${BEHAVIORAL_RATCHET_DIR}/: ${unlisted.join(", ")}. A new behavioral criterion with nothing able ` +
-        `to measure it is a criterion that is green because nobody looked. Either give it a reading, ` +
-        `or add ${BEHAVIORAL_RATCHET_DIR}/<ID>.json with "unmeasured": true, the issue, the date and the ` +
-        `reason. That entry is the whole change: edit no number.`,
+        `${BEHAVIORAL_RATCHET_DIR}/. A new behavioral criterion with nothing able to measure it is a ` +
+        `criterion that is green because nobody looked. Either give it a reading, or ` +
+        `${missing.length ? `add ${BEHAVIORAL_RATCHET_DIR}/<ID>.json for ${missing.join(", ")} with "unmeasured": true, the issue, the date and the reason` : "(no id needs a new entry)"}` +
+        `${flippedOff.length ? `; ${flippedOff.join(", ")} already has an entry saying it is measured, but the census reads no reading for it: set its "unmeasured" back to true` : ""}. ` +
+        `That entry is the whole change: edit no number.`,
     ).toEqual([]);
   });
 
   test("AC-4b: progress is banked in the commit that earns it", () => {
     const c = shippedCensus();
     const { stale } = ratchetVerdict(c.unmeasured, UNMEASURED);
+    const ticked = new Set(tickedBehavioralIds());
+    const unticked = stale.filter(id => !ticked.has(id));
+    const measured = stale.filter(id => ticked.has(id));
     expect(
       stale,
-      `${stale.length} entr(ies) in ${BEHAVIORAL_RATCHET_DIR}/ are marked unmeasured but the census reads ` +
-        `them: ${stale.join(", ")}. Set "unmeasured" to false in each, and say in its reason what started ` +
-        `measuring it, so the next rise is caught from the set you earned.`,
+      `${stale.length} entr(ies) in ${BEHAVIORAL_RATCHET_DIR}/ are marked unmeasured but the census does not ` +
+        `count them as unread. ` +
+        `${unticked.length ? `${unticked.join(", ")}: no longer a ticked (behavioral) criterion, so delete the entry (the same instruction behavioral-sc-ratchet gives). ` : ""}` +
+        `${measured.length ? `${measured.join(", ")}: now has a reading, so set "unmeasured" to false in the entry and say in its reason what started measuring it. ` : ""}` +
+        `Either way the next rise is caught from the set you earned.`,
     ).toEqual([]);
   });
 
@@ -382,7 +390,6 @@ describe("#758 AC-4: the unmeasured population is bounded both ways", () => {
     console.log(`#758 live tree — ${behavioralCensusLine(c)}`);
   });
 });
-
 
 describe("#758: the one decider", () => {
   test("every consumer of freshness routes through behavioralReading", () => {

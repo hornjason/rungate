@@ -3,6 +3,9 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
+import { behavioralCensus } from "../lib/behavioral-cache";
+import { extractSCs, isBehavioralSC } from "../lib/conformity";
+import { collectSpecFiles } from "../lib/spec-files";
 import {
   BEHAVIORAL_RATCHET_DIR,
   ratchetVerdict,
@@ -24,6 +27,25 @@ import {
  */
 
 const ROOT = join(import.meta.dir, "..");
+
+/** A numeric ratchet: a constant named *RATCHET* holding a literal, or the entry count compared with one. */
+function declaresSharedNumber(src: string): boolean {
+  return (
+    /\b\w*ratchet\w*\s*(:\s*number\s*)?=\s*\d+/i.test(src) ||
+    /ENTRIES\)?\.length\)?\.to\w+\(\s*\d+/.test(src)
+  );
+}
+
+/** Ticked `(behavioral)` ids read off a specs directory the way the ratchet suites read it. */
+function tickedBehavioralIds(specsDir: string): string[] {
+  const ids: string[] = [];
+  for (const rel of collectSpecFiles(specsDir)) {
+    for (const sc of extractSCs(readFileSync(join(specsDir, rel), "utf-8"), rel)) {
+      if (sc.checked && isBehavioralSC(sc)) ids.push(sc.id);
+    }
+  }
+  return ids.sort();
+}
 
 function git(cwd: string, ...args: string[]) {
   const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
@@ -76,12 +98,19 @@ describe("#3957: two ticks merge in either order", () => {
       try {
         mkdirSync(join(repo, ".claude"), { recursive: true });
         cpSync(join(ROOT, BEHAVIORAL_RATCHET_DIR), join(repo, BEHAVIORAL_RATCHET_DIR), { recursive: true });
+        cpSync(join(ROOT, "specs"), join(repo, "specs"), { recursive: true });
         commitAll(repo, "base");
-        const baseIds = tickedIds(readRatchetEntries(join(repo, BEHAVIORAL_RATCHET_DIR)));
+        const baseIds = tickedBehavioralIds(join(repo, "specs"));
+        expect(
+          ratchetVerdict(baseIds, tickedIds(readRatchetEntries(join(repo, BEHAVIORAL_RATCHET_DIR)))),
+          "the copied base is not itself consistent, so the merged result proves nothing",
+        ).toEqual({ unlisted: [], stale: [] });
 
-        // Neighbours of the last shipped id: the sorted-list shape conflicts on exactly this.
+        // Each branch ticks a criterion in a spec of its own AND adds its entry, as a real
+        // pull request does. The ids neighbour each other: a sorted list conflicts on exactly this.
         for (const [branch, id, issue] of [["tick-a", "SC-9001", 9001], ["tick-b", "SC-9002", 9002]] as const) {
           git(repo, "checkout", "-q", "-b", branch, "main");
+          writeFileSync(join(repo, "specs", `FIXTURE-${id}.md`), `- [x] ${id}: a fixture criterion that is ticked (behavioral)\n`);
           addEntry(repo, id, issue);
           commitAll(repo, `tick ${id}`);
         }
@@ -89,11 +118,16 @@ describe("#3957: two ticks merge in either order", () => {
         const merged = mergeBoth(repo, order[0], order[1]);
         expect(merged.status, merged.out).toBe(0);
 
+        // The ratchet suites' own reading, taken off the merged tree.
         const entries = readRatchetEntries(join(repo, BEHAVIORAL_RATCHET_DIR));
-        const population = [...baseIds, "SC-9001", "SC-9002"];
-        const verdict = ratchetVerdict(population, tickedIds(entries));
-        expect(verdict, "the merged tree's ratchet disagrees with the criteria it holds").toEqual({ unlisted: [], stale: [] });
-        expect(ratchetVerdict(population, unmeasuredIds(entries))).toEqual({ unlisted: [], stale: [] });
+        const population = tickedBehavioralIds(join(repo, "specs"));
+        expect(population, "the merged specs do not hold both ticks, so the verdict below is vacuous").toEqual(
+          expect.arrayContaining(["SC-9001", "SC-9002"]),
+        );
+        expect(population.length).toBe(baseIds.length + 2);
+        expect(ratchetVerdict(population, tickedIds(entries)), "ticked ratchet disagrees with the merged specs").toEqual({ unlisted: [], stale: [] });
+        const census = behavioralCensus(population, join(repo, "no-results.json"));
+        expect(ratchetVerdict(census.unmeasured, unmeasuredIds(entries)), "unmeasured ratchet disagrees with the census of the merged tree").toEqual({ unlisted: [], stale: [] });
         expect(entries.length).toBe(baseIds.length + 2);
       } finally {
         rmSync(repo, { recursive: true, force: true });
@@ -127,12 +161,24 @@ describe("#3957: two ticks merge in either order", () => {
   test("neither ratchet test goes back to a shared number", () => {
     for (const f of ["test/behavioral-sc-ratchet.test.ts", "test/behavioral-unmeasured-census.test.ts"]) {
       const src = readFileSync(join(ROOT, f), "utf-8");
-      expect(
-        /^const (BEHAVIORAL_TICKED|UNMEASURED)_RATCHET\s*=\s*\d+/m.test(src),
-        `${f} declares a numeric ratchet constant again: two pull requests that tick a criterion both edit it`,
-      ).toBe(false);
-      expect(src, `${f} no longer reads the entries`).toContain("readRatchetEntries");
+      expect(declaresSharedNumber(src), `${f} holds a shared ratchet number again: two pull requests that tick a criterion both edit it`).toBe(false);
+      expect(src, `${f} no longer compares against the entries`).toContain("ratchetVerdict(");
+      expect(src, `${f} no longer reads the entries`).toMatch(/readRatchetEntries\(\s*join\(/);
     }
+  });
+
+  test("the guard above flags each way of going back to a shared number", () => {
+    const mutants = [
+      "const BEHAVIORAL_TICKED_RATCHET = 53;",
+      "export const UNMEASURED_RATCHET = 53;",
+      "let BEHAVIORAL_TICKED_RATCHET = 53;",
+      "const ticked_ratchet: number = 53;",
+      "const CEILING_RATCHET=53",
+      "expect(ENTRIES.length).toBe(53);",
+      "expect(unmeasuredIds(ENTRIES).length).toBeLessThanOrEqual(53);",
+    ];
+    for (const m of mutants) expect(declaresSharedNumber(m), `not flagged: ${m}`).toBe(true);
+    expect(declaresSharedNumber("const ENTRIES = readRatchetEntries(dir);\nexpect(stale).toEqual([]);")).toBe(false);
   });
 
   test("a malformed entry is refused by name, not read as absent", () => {
