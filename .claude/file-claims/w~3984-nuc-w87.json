@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3984-nuc-w87",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "docs/adr/ADR-038-filing-budget-per-repository.md",
+        "test/issue-filing-gate.test.ts",
+        "test/filing-cap-override.test.ts"
+      ],
+      "issue": 3984
+    }
+  ]
+}
