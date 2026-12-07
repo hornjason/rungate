@@ -108,10 +108,15 @@ describe("CRC-F2: new behaviour ships behind a flag, internal users first", () =
 
     // The candidate's tag may not exist in a checkout that fetched no tags:
     // name the commit, and give the guard the tag list it reads.
-    const tagged: Git = (args, ok) =>
-      args[0] === "tag"
-        ? Buffer.from(`${candidate.tag}\n`)
-        : git(args.map(a => a.split(candidate.tag).join(candidate.commit)), ok);
+    // git grep names each hit "<ref>:<path>" and the guard slices off the tag's
+    // length, so the commit it printed goes back to the tag on the way out.
+    const tagged: Git = (args, ok) => {
+      if (args[0] === "tag") return Buffer.from(`${candidate.tag}\n`);
+      const out = git(args.map(a => a.split(candidate.tag).join(candidate.commit)), ok);
+      return args[0] === "grep"
+        ? Buffer.from(out.toString("latin1").split(candidate.commit).join(candidate.tag), "latin1")
+        : out;
+    };
     expect(soakRefusal(tagged, final.version, final.commit, mainAtFinal)).toBeNull();
     expect(soakMerges(git, candidate.commit, mainAtFinal)).toBe(CYCLE.soakingMerges);
 
