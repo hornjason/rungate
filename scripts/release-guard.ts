@@ -56,6 +56,7 @@ import {
   postflightDecision,
   preflightRefusal,
   registryState,
+  staleBaseRefusal,
   type PublishReceipt,
 } from "../lib/release-preflight";
 import { soakRefusal, type Git } from "../lib/release-soak";
@@ -150,6 +151,31 @@ async function main(): Promise<void> {
       refuse(`could not read the git history to check the soak: ${(e as Error).message}`);
     }
     if (soak!) refuse(soak!);
+
+    // #3988: a prerelease is the candidate and is not asked for a soak, but its
+    // base must not be behind main's workflows or its soak freezes at 0. Same
+    // reader; a history it cannot read refuses, as the final's soak read does.
+    if (distTagFor(treeVersion!) === "next") {
+      let stale: string | null;
+      try {
+        const wf = (ref: string) => git(["rev-parse", `${ref}:.github/workflows`]).toString("utf-8").trim();
+        const mergeBase = git(["merge-base", "HEAD", mainRef]).toString("utf-8").trim();
+        const baseTree = wf(mergeBase);
+        const mainTree = wf(mainRef);
+        const touching = baseTree === mainTree
+          ? []
+          : git(["log", "--format=%H %s", `${mergeBase}..${mainRef}`, "--", ".github/workflows"])
+              .toString("utf-8").split("\n").filter(Boolean)
+              .map((l) => {
+                const sp = l.indexOf(" ");
+                return `${l.slice(0, Math.min(9, sp))}${l.slice(sp)}`;
+              });
+        stale = staleBaseRefusal(baseTree, mainTree, mainRef, touching);
+      } catch (e) {
+        refuse(`could not read the git history to check the candidate's base: ${(e as Error).message}`);
+      }
+      if (stale!) refuse(stale!);
+    }
     console.log(
       `preflight OK: ${PKG}@${treeVersion!} is not on the registry ` +
         `(${state!.versions.length} published, latest ${state!.latest ?? "none"})`,
