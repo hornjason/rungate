@@ -1,0 +1,9 @@
+{
+  "_comment": "What `rungate scaffold --board` makes on a consumer's repository (SC-2845). Data, not code: test/board-ready-rule.test.ts forbids the Ready-deciding label as a string in lib/ and scripts/, and `expediteLabel` here is the default written to the new board's config, which that label is then read from.",
+  "expediteLabel": "work-this-next",
+  "labels": [
+    { "name": "work-this-next", "color": "FBCA04", "description": "Promotes the issue to the top of Ready" },
+    { "name": "helm-hold", "color": "B60205", "description": "Held: the Ready filler will not promote it" },
+    { "name": "needs-criterion", "color": "D93F0B", "description": "Names no criterion: closing-references will refuse its pull request" }
+  ]
+}

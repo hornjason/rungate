@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/3902-rg-w392",
+      "paths": [
+        "lib/board-init.ts",
+        "scripts/board-init.ts",
+        "scripts/scaffold-project.ts",
+        "test/board-init.test.ts",
+        "test/setup-board-flags.test.ts",
+        "lib/scaffold/setup-steps.ts",
+        "lib/config-loader.ts",
+        "test/setup-steps.test.ts"
+      ],
+      "issue": 3902
+    }
+  ]
+}
