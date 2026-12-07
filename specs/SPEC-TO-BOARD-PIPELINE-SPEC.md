@@ -745,9 +745,11 @@ Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
       placement: Phase 7
       proved-by: test/board-init.test.ts "SC-2845: scaffold --board and --hold-labels make the board, the keys and the labels through board-init"
       fingerprint: a528d7bc
-- [ ] SC-2846: `rungate scaffold --ai-review vertex|oauth|api-key|none` asks which AI-review provider the consumer uses, writes the `ci.vertex` block or the API-key secret reference that choice needs, or removes the AI-review job for `none`, and the options it offers are the providers the providers spike reported, so no provider appears there that the spike did not measure; the credential is a person step printed as one command and then checked, and an unreadable credential is printed `UNMEASURED` (ADR-047) (behavioral)
+- [x] SC-2846: `rungate scaffold --ai-review vertex|oauth|api-key|none` asks which AI-review provider the consumer uses, writes the `ci.vertex` block or the API-key secret reference that choice needs, or removes the AI-review job for `none`, and the options it offers are the providers the providers spike reported, so no provider appears there that the spike did not measure; the credential is a person step printed as one command and then checked, and an unreadable credential is printed `UNMEASURED` (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
+      proved-by: test/setup-ai-review.test.ts "SC-2846: --ai-review offers the providers the spike measured"
+      fingerprint: 3cfc7ad6
 - [x] SC-2847: Setup checks the board token `RUNGATE_PROJECT_TOKEN` by what it can reach, not by its name: GitHub never returns a secret's value, so setup tries the token the person supplies to it, never the owner's gh login, and the stored secret itself stays unread, so its step is listed acknowledged, not read, beside the closing line; with no token supplied the reach is printed `UNMEASURED`, never done; given one, it reads `repository{id}` for the consumer's own repository and makes a board write that changes nothing, and a token that cannot see the repository or cannot write the board is printed OWED with the command that replaces it, one that could not be tried is printed `UNMEASURED` with its reason (ADR-047) (behavioral)
       needs: test
       placement: Phase 7

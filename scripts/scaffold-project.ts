@@ -12,9 +12,9 @@ import { basename } from "path";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
-import { acknowledgeCommand, applySetupFlags, LIVE_SETUP_PROBES, parseSetupFlags, printOwedSteps } from "../lib/scaffold/setup-steps";
+import { acknowledgeCommand, applyAiReviewFlag, applySetupFlags, LIVE_SETUP_PROBES, parseSetupFlags, printOwedSteps } from "../lib/scaffold/setup-steps";
 import { parseBotFlag } from "../lib/scaffold/setup-bot";
-import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
+import { parseAiReviewFlags, reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { parseBoardFlags } from "../lib/board-init";
 import { scaffoldBoardStep } from "../lib/scaffold/board-step";
@@ -30,7 +30,7 @@ const { setup, acknowledge, valueAt } = parseSetupFlags(args);
 // ADR-047, SC-2845: `--board new|<id>` takes a value; `--hold-labels` takes one only as `=a,b`.
 const boardFlags = parseBoardFlags(args, { audit: !args.includes('--fix') });
 const boardValueAts = boardFlags.kind === "on" ? boardFlags.valueAts : [];
-const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && i !== parseBotFlag(args, false).valueAt && !boardValueAts.includes(i));
+const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && i !== parseBotFlag(args, false).valueAt && !boardValueAts.includes(i) && !parseAiReviewFlags(args).valueAts.includes(i)); // SC-2846: `--ai-review` and `--vertex-*` take values too
 const typeFlag = args.find(arg => arg.startsWith('--type='))?.split('=')[1] ||
                  (args.indexOf('--type') !== -1 ? args[args.indexOf('--type') + 1] : null);
 const fix = args.includes('--fix');
@@ -48,7 +48,7 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--bot <login>] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]");
   process.exit(1);
 }
 if (boardFlags.kind === "refused") {
@@ -105,10 +105,11 @@ console.log("---");
 // a stack trace. Checked here, on the real project, before either branch: an
 // audit runs the steps against a clone it deletes before this catch prints,
 // so the refusal raised inside the clone would name a path that is gone.
-try {
+let aiReview: Awaited<ReturnType<typeof applyAiReviewFlag>> = { lines: [], unmeasured: 0, after: () => {} }; try {
 assertScaffoldConfigReadable(projectPath);
+aiReview = await applyAiReviewFlag(projectPath, args, { audit: !fix }); // SC-2846: before the write steps, so --fix regenerates ai-review.yml from the ci.vertex this run wrote
 if (fix) {
-  runScaffoldWriteSteps(projectPath, projectType, actions, { force, commit, profile, autoFix, pruneConsumers });
+  runScaffoldWriteSteps(projectPath, projectType, actions, { force, commit, profile, autoFix, pruneConsumers }); aiReview.after();
 } else {
   // Audit does not PREDICT what --fix would do; it does it, against a clone,
   // and reports what the real steps said (#398). The previous audit branch was
@@ -186,10 +187,11 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 
 // ADR-047, #3900: the flags write to GitHub with or without --fix (an audit says so); UNMEASURED exits 1. The table below only reads.
 const repoSettingFlags = await applySetupFlags(projectPath, args, !fix);
-for (const line of repoSettingFlags.lines) console.log(line);
+for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(line);
 // ADR-047, SC-2845: the board, its config keys and the labels, through board-init (the one writer of board.id).
 const boardExit = boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags, !fix) : 0;
 // #2051, SC-2749: what the scaffold cannot do, printed last. `minimal` skips createCiWorkflows, which writes the config the Renovate step reads.
 await printOwedSteps(projectPath, setup, isStepIncluded("createCiWorkflows", profile), repoSettingFlags.bot);
 
-if (refusals > 0 || repoSettingFlags.unmeasured > 0 || boardExit !== 0) process.exit(1);
+if (refusals > 0 || repoSettingFlags.unmeasured > 0 || aiReview.unmeasured > 0 || boardExit !== 0) process.exit(1);
+
