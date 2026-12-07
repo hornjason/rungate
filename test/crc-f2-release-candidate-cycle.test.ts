@@ -82,6 +82,10 @@ describe("CRC-F2: new behaviour ships behind a flag, internal users first", () =
     const range = harnessDevDepRange(CYCLE.final.version);
     expect(satisfiesCaret(CYCLE.candidate.version, range), `${range} must admit ${CYCLE.candidate.version}`).toBe(true);
     expect(satisfiesCaret(CYCLE.final.version, range), `${range} must admit ${CYCLE.final.version}`).toBe(true);
+    // The candidate's own scaffold emits a range too: it must admit itself and its final.
+    const own = harnessDevDepRange(CYCLE.candidate.version);
+    expect(satisfiesCaret(CYCLE.candidate.version, own), `${own} must admit ${CYCLE.candidate.version}`).toBe(true);
+    expect(satisfiesCaret(CYCLE.final.version, own), `${own} must admit ${CYCLE.final.version}`).toBe(true);
     // The negative control: the minor floor alone refuses the candidate of a
     // patch, which is the defect the single range was written to avoid.
     expect(satisfiesCaret(CYCLE.candidate.version, "^0.8.0")).toBe(false);
