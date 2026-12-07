@@ -88,6 +88,10 @@ interface SpyOptions {
   comments?: Record<number, IssueComment[]>;
   /** SC-2783: what `readComments` throws instead of answering. */
   commentsThrow?: Error;
+  /** #3998: the issues the running pull request closes. Given, the spy can read them; absent, it cannot. */
+  closing?: number[];
+  /** #3998: what `readClosingReferences` throws instead of answering. */
+  closingThrow?: Error;
 }
 
 /** One live issue, with the fields a case is not asserting on defaulted. */
@@ -161,6 +165,15 @@ function spy(live: Live[] = [], throwsOrOpts?: Error | SpyOptions) {
             calls.push(`readComments ${n}`);
             if (o.commentsThrow) throw o.commentsThrow;
             return o.comments?.[n] ?? [];
+          },
+        }
+      : {}),
+    ...(o.closing !== undefined || o.closingThrow !== undefined
+      ? {
+          readClosingReferences: async (repo: string, pr: number) => {
+            calls.push(`readClosingReferences ${repo} ${pr}`);
+            if (o.closingThrow) throw o.closingThrow;
+            return o.closing ?? [];
           },
         }
       : {}),
@@ -2502,6 +2515,84 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
         "SC-9002 (specs/FIXTURE-SPEC.md) names no open issue",
         "E2 (project-state.json) names no open issue",
       ]);
+    });
+  });
+
+  /**
+   * #3998: inside a pull request, an open issue the PR closes is judged as the
+   * PR leaves it — closed — so the carrier of a criterion the PR removes (it
+   * names an id no spec states any more) is not counted as naming nothing.
+   * Issue 10's body names SC-9999, which the fixture spec does not state.
+   */
+  describe("#3998: an issue the running pull request closes is not in the criteria-named population", () => {
+    const carrier = iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9999" });
+    const other = iss({ number: 11, title: SECOND, milestone: "Fix Phase 1 — the second one", body: "this one serves SC-9003" });
+    const argvFor = (dir: string, at: string, ...more: string[]) =>
+      [at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir, ...more];
+
+    test("a carrier the PR closes drops out, and the read is made once for that PR", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        const { gh, calls } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] });
+        const snap = await emitted(argvFor(dir, at, "--pr", "7"), gh);
+        expect(snap.repoIssues?.map(i => i.number)).toEqual([11]);
+        expect(calls.filter(c => c.startsWith("readClosingReferences"))).toEqual(["readClosingReferences o/n 7"]);
+      });
+    });
+
+    test("a carrier the PR does not close still reads as naming nothing", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        const { gh } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [11] });
+        const snap = await emitted(argvFor(dir, at, "--pr", "7"), gh);
+        expect(snap.repoIssues?.map(i => [i.number, i.names])).toEqual([
+          [10, []],
+          [11, ["SC-9003"]],
+        ]);
+      });
+    });
+
+    test("outside a pull request nothing is read and nothing drops out", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        const { gh, calls } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] });
+        const code = await boardSnapshotMain(argvFor(dir, at), gh, undefined, {});
+        expect(code).toBe(0);
+        expect(calls.some(c => c.startsWith("readClosingReferences"))).toBe(false);
+      });
+    });
+
+    test("the running PR is read from the Actions event when no --pr is given", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        const event = join(dir, "event.json");
+        writeFileSync(event, JSON.stringify({ number: 42, pull_request: { number: 42 } }));
+        const { gh, calls } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] });
+        const chunks: string[] = [];
+        const write = process.stdout.write.bind(process.stdout);
+        process.stdout.write = ((s: string) => (chunks.push(s), true)) as typeof process.stdout.write;
+        try {
+          const code = await boardSnapshotMain(argvFor(dir, at), gh, undefined, {
+            GITHUB_EVENT_NAME: "pull_request",
+            GITHUB_EVENT_PATH: event,
+          });
+          expect(code).toBe(0);
+        } finally {
+          process.stdout.write = write;
+        }
+        const snap = JSON.parse(chunks.join("")) as ProducedSnapshot;
+        expect(snap.repoIssues?.map(i => i.number)).toEqual([11]);
+        expect(calls).toContain("readClosingReferences o/n 42");
+      });
+    });
+
+    test("closing references that cannot be read omit `repoIssues` — an unread list is not an empty one", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        const { gh } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closingThrow: new Error("gh down") });
+        const snap = await emitted(argvFor(dir, at, "--pr", "7"), gh);
+        expect(snap.repoIssues).toBeUndefined();
+      });
     });
   });
 
