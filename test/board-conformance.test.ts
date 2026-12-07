@@ -40,6 +40,7 @@ import {
   READINGS,
   READING_NAMES,
   REFUSE_EXIT,
+  MEASURED_SHORT_MARKER,
   PRODUCE_TIMEOUT_MS,
   conformant,
   declaredWorkUnaccounted,
@@ -2940,5 +2941,41 @@ describe("#2951: files-drift reads a placed issue's file list against its ADR ro
     const bad = JSON.parse(JSON.stringify(b)) as { placedFiles: unknown[] };
     bad.placedFiles = [{ issue: "two", outcome: "x", adr: "a", rowFiles: [], issueFiles: [] }];
     expect(readSnapshotText(JSON.stringify(bad)).board?.placedFiles, "a malformed row shortened the population").toBeUndefined();
+  });
+});
+
+// SC-2850 (#3952): a consumer that reads a refusal against the merge base must tell
+// "the board is short" from "the tool failed". The exit code is the same for both;
+// the marker on stderr is the only thing that differs.
+describe("a measured-short refusal prints MEASURED SHORT; a failure to measure does not", () => {
+  test("a reading planted short prints the marker, whole board and one reading alike", () => {
+    const b = completeBoard();
+    b.issues[1]!.labels = ["bug"];
+    const at = plant("marker-short", b);
+    for (const args of [["--snapshot", at, "--reading", "queue-label"], ["--snapshot", at]]) {
+      const r = run(SCRIPT, args);
+      expect(r.code).toBe(REFUSE_EXIT);
+      expect(r.err, `[${args.join(" ")}] refused short without the marker`).toContain(MEASURED_SHORT_MARKER);
+    }
+  });
+
+  test("a board that is met prints no marker", () => {
+    const r = run(SCRIPT, ["--snapshot", plant("marker-met", completeBoard()), "--reading", "queue-label"]);
+    expect(r.code).toBe(0);
+    expect(r.err).not.toContain(MEASURED_SHORT_MARKER);
+  });
+
+  test("an unreadable snapshot refuses the same code with no marker", () => {
+    const junk = join(SCRATCH, "marker-junk.json");
+    writeFileSync(junk, "{ not a board");
+    for (const args of [["--snapshot", junk], ["--snapshot", join(SCRATCH, "does-not-exist.json")]]) {
+      const r = run(SCRIPT, args);
+      expect(r.code, `[${args.join(" ")}]`).toBe(REFUSE_EXIT);
+      expect(r.err, `[${args.join(" ")}] a failure to measure carried the measured-short marker`).not.toContain(MEASURED_SHORT_MARKER);
+    }
+  });
+
+  test("the marker is a distinct, stable string", () => {
+    expect(MEASURED_SHORT_MARKER).toBe("board-conformance: MEASURED SHORT");
   });
 });
