@@ -152,7 +152,7 @@ describe("#1968: --project-root names the tree the report measures", () => {
       mkdirSync(ghDir, { recursive: true });
       writeFileSync(
         join(ghDir, "hosts.yml"),
-        "github.com:\n    user: planted\n    oauth_token: ghp_plantedplantedplantedplantedplanted00\n    git_protocol: https\n",
+        `github.com:\n    user: planted\n    oauth_token: ${["ghp", "x".repeat(36)].join("_")}\n    git_protocol: https\n`,
       );
       // The parent's environment, as a logged-in machine has it; passed as the
       // helper's base so this test writes no process.env of its own.
