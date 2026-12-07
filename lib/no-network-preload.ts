@@ -28,8 +28,9 @@
  * (a timer callback) is recorded with an empty file and is undeclared by
  * definition: loud RED, never GREEN. The one exception is a file that sets
  * `__noNetworkAttemptOwner` around a read it owns (#3977): that attempt is
- * charged to the file, line 0. Any other frameless read, from any other caller,
- * stays unattributed and RED by design: attribution is opt-in, per file.
+ * charged to the file, line 0. `githubProtectionProbe` sets it itself for its caller (#4017),
+ * so every caller of that read is attributed. Any other frameless read stays
+ * unattributed and RED by design: attribution is opt-in, per read.
  */
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { relative } from "node:path";

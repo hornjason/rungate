@@ -89,7 +89,7 @@
  */
 
 import { lstatSync, readFileSync, readdirSync, statSync } from "fs";
-import { join } from "path";
+import { join, relative } from "path";
 
 import { createGitHubClient, parseOwnerRepo, type GitHubClient } from "./github";
 import { AI_REVIEW_THREADS_STEP_ID } from "./scaffold/ai-review-step";
@@ -487,7 +487,44 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
  * and the check would have to pick one; with it, `protected: false` is a fact
  * and a 403/404 at step 3 is UNMEASURED.
  */
-export const githubProtectionProbe: ProtectionProbe = async (slug) => {
+export const githubProtectionProbe: ProtectionProbe = (slug) => withReadOwner(() => readProtectionFacts(slug));
+
+/**
+ * The global lib/no-network-preload.ts reads (`OWNER_KEY` there; spelled as a literal
+ * here because this file ships to consumers and imports nothing from the preload).
+ */
+const READ_OWNER_KEY = "__noNetworkAttemptOwner";
+
+/**
+ * Say whose read this is, at the one place every caller passes through (#4017). The
+ * probe's octokit reads happen after an `await`, where no frame of the calling test
+ * file is left, so the no-network job could charge them to no file. The stack at entry
+ * still holds the caller's frames: the OUTERMOST `*.test.*` frame is the file that
+ * owns the read, whether it called the probe directly or through `readHumanSteps`.
+ * Set only while the read runs and only when no file already claimed one; no test
+ * frame (production) sets nothing.
+ */
+async function withReadOwner<T>(read: () => Promise<T>): Promise<T> {
+  const g = globalThis as Record<string, unknown>;
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = Infinity;
+  const stack = new Error().stack ?? "";
+  Error.stackTraceLimit = limit;
+  let owner = "";
+  for (const line of stack.split("\n")) {
+    const m = /(\/[^\s()]*\.test\.[cm]?[jt]sx?):\d+:\d+/.exec(line);
+    if (m) owner = relative(process.cwd(), m[1]);
+  }
+  if (owner === "" || READ_OWNER_KEY in g) return read();
+  g[READ_OWNER_KEY] = owner;
+  try {
+    return await read();
+  } finally {
+    delete g[READ_OWNER_KEY];
+  }
+}
+
+async function readProtectionFacts(slug: string): Promise<ProtectionFacts> {
   let client: GitHubClient;
   try {
     client = createGitHubClient();
@@ -572,7 +609,7 @@ export const githubProtectionProbe: ProtectionProbe = async (slug) => {
         : "";
     return partial(`GET /repos/${slug}/branches/${branch}/protection failed — ${describeError(e)}${note}`);
   }
-};
+}
 
 /**
  * The protection payload reduced to the four fields a verdict depends on.
