@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3945-nuc-w82",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "lib/ai-review-threads.ts",
+        "lib/ai-review-suppression.ts",
+        "test/ai-review-threads.test.ts",
+        "test/ai-review-carry-forward.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3945
+    }
+  ]
+}
