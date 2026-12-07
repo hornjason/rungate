@@ -555,20 +555,20 @@ const pairingCache = new WeakMap<object, Map<number, number>>();
  * END]`). The earlier rule paired only when the first unpaired site opened
  * a pair, so one stray cancelled that pair and every later one (#4043). A
  * site that opens nothing — no sibling after it — is a stray too, and the
- * walk moves on from it. Pairs still do not overlap: the walk resumes after
- * the closer, so a closer never opens the next pair.
+ * walk moves on from it. Pairs still do not overlap: a site already taken as a
+ * closer never opens the next pair, but an opener lying between another
+ * pair's opener and closer still opens its own (interleaved pairs).
  */
 function pairSites(sites: { anchor: string; start: number; end: number }[]): Map<number, number> {
   const out = new Map<number, number>();
-  let k = 0;
-  while (k < sites.length) {
+  const closed = new Set<number>();
+  for (let k = 0; k < sites.length; k++) {
+    if (closed.has(k)) continue;
     let j = k + 1;
-    while (j < sites.length && !pairs(sites[k], sites[j])) j++;
+    while (j < sites.length && (closed.has(j) || !pairs(sites[k], sites[j]))) j++;
     if (j < sites.length) {
       out.set(k, j);
-      k = j + 1;
-    } else {
-      k++;
+      closed.add(j);
     }
   }
   return out;
@@ -579,7 +579,7 @@ function pairSites(sites: { anchor: string; start: number; end: number }[]): Map
  *
  * Disjoint, and SIBLING NAMES — the two anchors agree on at least half of
  * the shorter one. `// ──── SECURITY-DECISION-START ────` and
- * `// ──── SECURITY-DECISION-END ────` agree on thirty characters; `function
+ * `// ──── SECURITY-DECISION-END ────` agree on twenty-six characters; `function
  * shellQuote(` and whatever a reader quotes six thousand lines later agree
  * on nothing, and joining them produced a `ship.js` 497–7000 "region" and
  * 39 direct readers on a one-file diff.

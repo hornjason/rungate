@@ -487,19 +487,48 @@ describe("#4043: a stray anchor does not cancel a START/END pair", () => {
       "", // 3
       "// gap", // 4
       "", // 5
-      "zzzzzz = 2", // 6
+      "zzzzzz = 2 + yyyyyy", // 6
       "",
     ].join("\n");
     const root = strayRoot(
       subject,
       'export const a = S.indexOf("const strayOne = 1");\n' +
-        'export const b = S.indexOf("zzzzzz = 2");\n',
+        'export const b = S.indexOf("zzzzzz = 2 + yyyyyy");\n',
     );
     const r = textDependents(root, at(4));
     expect(
       r.edges.some(e => e.direct && e.scope === "marker-pair"),
       "unrelated anchors were paired",
     ).toBe(false);
+  });
+
+  // Interleaved pairs: BETA-REGION-START sits between ALPHA's opener and closer, and
+  // must still open its own pair. Line 5 is inside BETA only.
+  test("an opener between another pair's opener and closer still opens its pair", () => {
+    const subject = [
+      "// ──── ALPHA-REGION-START ────", // 1
+      "// ──── BETA-REGION-START ────", // 2
+      "const x = 1", // 3
+      "// ──── ALPHA-REGION-END ────", // 4
+      "const y = 2", // 5
+      "// ──── BETA-REGION-END ────", // 6
+      "",
+    ].join("\n");
+    const root = strayRoot(
+      subject,
+      'export const a = S.indexOf("// ──── ALPHA-REGION-START ────");\n' +
+        'export const b = S.indexOf("// ──── BETA-REGION-START ────");\n' +
+        'export const c = S.indexOf("// ──── ALPHA-REGION-END ────");\n' +
+        'export const d = S.indexOf("// ──── BETA-REGION-END ────");\n',
+    );
+    const r = textDependents(root, at(5));
+    expect(
+      r.edges.some(
+        e =>
+          e.reader === "test/stray-lift.test.ts" && e.direct && e.scope === "marker-pair",
+      ),
+      "BETA-REGION-START was never considered as an opener",
+    ).toBe(true);
   });
 });
 
