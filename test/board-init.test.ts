@@ -1000,9 +1000,11 @@ describe("SC-2845: scaffold --board and --hold-labels make the board, the keys a
   test("SC-2845: parseBoardFlags reads --board and --hold-labels, and says which arguments are values", () => {
     expect(parseBoardFlags(["p", "--board", "new"], { audit: false })).toEqual({ kind: "on", board: "new", holdLabels: null, valueAts: [2] });
     expect(parseBoardFlags(["p", "--board=PVT_1", "--hold-labels=a, b"], { audit: false })).toEqual({ kind: "on", board: "PVT_1", holdLabels: ["a", "b"], valueAts: [] });
-    expect(parseBoardFlags(["--hold-labels", "a,b", "p"], { audit: false })).toEqual({ kind: "on", board: "new", holdLabels: ["a", "b"], valueAts: [1] });
+    expect(parseBoardFlags(["--hold-labels", "a,b", "p"], { audit: false }).kind).toBe("refused");
+    expect(parseBoardFlags(["--hold-labels", "p"], { audit: false })).toEqual({ kind: "on", board: "new", holdLabels: null, valueAts: [] });
     // A bare comma is no label, as `--hold-labels=,` is none.
     expect(parseBoardFlags(["--hold-labels", ","], { audit: false }).kind).toBe("refused");
+    expect(parseBoardFlags(["--hold-labels"], { audit: false })).toEqual({ kind: "on", board: "new", holdLabels: null, valueAts: [] });
     // A bare path after --hold-labels is the project path, not a value.
     expect(parseBoardFlags(["--hold-labels", "p"], { audit: false })).toEqual({ kind: "on", board: "new", holdLabels: null, valueAts: [] });
     expect(parseBoardFlags(["p", "--board"], { audit: false }).kind).toBe("refused");

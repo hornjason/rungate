@@ -538,8 +538,8 @@ export type BoardFlags =
  * Whether scaffold is asked to make the board. `--setup` turns it on as `new`
  * (an adopted board when `board.id` is set), except in an audit, where a bare
  * `--setup` only reads (#3900). `--hold-labels` alone also turns it on. The
- * value of `--hold-labels` is optional: a following argument that starts with
- * `--` or is the project path is not one, so write `--hold-labels=a,b` there.
+ * value of `--hold-labels` is `=`-attached (`--hold-labels=a,b`); the bare flag
+ * takes none and means the default list.
  */
 export function parseBoardFlags(args: string[], opts: { audit: boolean }): BoardFlags {
   const valueAts: number[] = [];
@@ -561,11 +561,9 @@ export function parseBoardFlags(args: string[], opts: { audit: boolean }): Board
         holdLabels = raw.split(",").map(s => s.trim()).filter(s => s !== "");
         if (holdLabels.length === 0) return { kind: "refused", why: "--hold-labels= needs at least one label" };
       }
-      // `--hold-labels a,b`: a value only when it holds a comma, so a bare path after the flag stays the project path.
+      // The bare flag takes no value: a value is only ever `=`-attached, so no token is guessed at. A comma list after it is refused rather than read as the path.
       else if (args[i + 1] !== undefined && !args[i + 1].startsWith("--") && args[i + 1].includes(",")) {
-        holdLabels = args[i + 1].split(",").map(s => s.trim()).filter(s => s !== "");
-        if (holdLabels.length === 0) return { kind: "refused", why: "--hold-labels needs at least one label" };
-        valueAts.push(i + 1);
+        return { kind: "refused", why: `--hold-labels takes its list after an =, as --hold-labels=${args[i + 1]}` };
       }
     }
   }

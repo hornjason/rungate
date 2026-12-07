@@ -15,7 +15,7 @@
  * adds that issue. `lib/board-init.ts` decides; this reads, writes and reports.
  *
  * `--keys-and-labels` (what `rungate scaffold --board` runs, ADR-047, SC-2845)
- * also writes the board keys `holdLabels` (`--hold-labels a,b` sets the list;
+ * also writes the board keys `holdLabels` (`--hold-labels=a,b` sets the list;
  * the default is `helm-hold, ready-for-human, needs-info`), `expediteLabel`,
  * `queueLabel`, `engineSpec` and `milestonePrefix` into an UNSET key, and creates
  * the labels `work-this-next`, `helm-hold`, `needs-criterion`, the queue label and

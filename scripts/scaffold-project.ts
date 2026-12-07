@@ -27,7 +27,7 @@ import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile }
 const args = process.argv.slice(2);
 // ADR-047, SC-2842. `--acknowledge <step>` takes a value, which is not the project path.
 const { setup, acknowledge, valueAt } = parseSetupFlags(args);
-// ADR-047, SC-2845: `--board new|<id>` and `--hold-labels a,b` take values too.
+// ADR-047, SC-2845: `--board new|<id>` takes a value; `--hold-labels` takes one only as `=a,b`.
 const boardFlags = parseBoardFlags(args, { audit: !args.includes('--fix') });
 const boardValueAts = boardFlags.kind === "on" ? boardFlags.valueAts : [];
 const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && i !== parseBotFlag(args, false).valueAt && !boardValueAts.includes(i));
