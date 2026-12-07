@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
-import { execSync } from "child_process";
+import { spawnSync } from "child_process";
 
 import {
   containmentRemedy,
@@ -13,6 +13,11 @@ import {
 } from "../lib/containment";
 
 const HARNESS_ROOT = resolve(import.meta.dir, "..");
+
+/** stdout of a program run with no shell; stderr dropped and the exit code ignored, as `2>/dev/null || true` did (grep exits 1 on no match). */
+function stdoutOf(cmd: string, args: string[]): string {
+  return spawnSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).stdout ?? "";
+}
 
 interface ManifestEntry {
   source: string;
@@ -123,10 +128,7 @@ describe("ST-2c: Hook independence — no PAI imports", () => {
   test("hooks have zero imports from ~/.pai/hooks/lib/", () => {
     const hooksDir = join(HARNESS_ROOT, "hooks");
     if (!existsSync(hooksDir)) return;
-    const result = execSync(
-      `grep -rn "from.*\\.pai/hooks\\|require.*\\.pai/hooks\\|from.*hooks/lib/paths\\|from.*hooks/lib/parseStdin\\|from.*hooks/lib/findWorkflow\\|from.*hooks/lib/agentDetection" ${hooksDir} --include='*.ts' 2>/dev/null || true`,
-      { encoding: "utf8" }
-    );
+    const result = stdoutOf("grep", ["-rn", "from.*\\.pai/hooks\\|require.*\\.pai/hooks\\|from.*hooks/lib/paths\\|from.*hooks/lib/parseStdin\\|from.*hooks/lib/findWorkflow\\|from.*hooks/lib/agentDetection", hooksDir, "--include=*.ts"]);
     const lines = result.trim().split("\n").filter(l => l.length > 0);
     expect(lines).toEqual([]);
   });
@@ -193,10 +195,7 @@ describe("ST-3: Path purity — no hardcoded ~/.claude/ paths", () => {
     // old pattern searched for the path of whoever ran the suite, so in CI —
     // where the home directory is `/home/runner` and no source could name it
     // — the check was vacuous and could not fail.
-    const result = execSync(
-      `grep -rnE '(/Users/|/home/)[A-Za-z0-9._-]+/\\.claude' ${existingDirs.join(" ")} --include='*.ts' --include='*.js' 2>/dev/null || true`,
-      { encoding: "utf8" }
-    );
+    const result = stdoutOf("grep", ["-rnE", "(/Users/|/home/)[A-Za-z0-9._-]+/\\.claude", ...existingDirs, "--include=*.ts", "--include=*.js"]);
     const lines = result.trim().split("\n").filter(l => l.length > 0);
     expect(lines).toEqual([]);
   });
@@ -207,10 +206,7 @@ describe("ST-4: Config dedup — each config file exists exactly once", () => {
 
   for (const file of configFiles) {
     test(`${file} exists exactly once`, () => {
-      const result = execSync(
-        `find ${HARNESS_ROOT} -path '*/.claude/worktrees' -prune -o -name '${file}' -type f -print 2>/dev/null`,
-        { encoding: "utf8" }
-      );
+      const result = stdoutOf("find", [HARNESS_ROOT, "-path", "*/.claude/worktrees", "-prune", "-o", "-name", file, "-type", "f", "-print"]);
       const matches = result.trim().split("\n").filter(l => l.length > 0);
       expect(matches.length).toBe(1);
     });

@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4013-nuc-w96",
+      "paths": [
+        "test/hand-edits-script.test.ts"
+      ],
+      "issue": 4013
+    }
+  ]
+}
