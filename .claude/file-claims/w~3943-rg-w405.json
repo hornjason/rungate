@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3943-rg-w405",
+      "paths": [
+        "test/distribution-standing.test.ts",
+        "lib/distribution-standing.ts",
+        "lib/live-sources.ts",
+        ".github/workflows/release.yml",
+        "test/live-sources.test.ts"
+      ],
+      "issue": 3943
+    }
+  ]
+}

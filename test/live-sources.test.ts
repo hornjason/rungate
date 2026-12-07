@@ -2,9 +2,11 @@
  * ADR-048 row 2 (#3942): the declared list of cases whose verdict reads outside
  * the tree, and the reading the no-network CI job takes of it.
  *
- * This file does not claim the criterion the row serves: the registry readings
- * leaving pull request and push runs are #3943's, and a tick here would say they
- * had. What it proves is the list and the job.
+ * This file does not claim the criterion the rows serve: SC-2851 asks that EVERY
+ * declared `release` case leave a pull request's and a push's run, and #3943
+ * moved only the SC-823 cases of distribution-standing. The rest are named in
+ * NOT_YET_GATED below, so a tick here would say they had moved. What it proves
+ * is the list, the job, and that move.
  */
 import { describe, test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -19,6 +21,9 @@ import {
   noNetworkReading,
   parseJunitCases,
   parseUnhandledFiles,
+  registryCasesRun,
+  REGISTRY_READING_ENV,
+  REGISTRY_READING_VALUE,
   undeclaredFailures,
   type LiveSourceCase,
 } from "../lib/live-sources";
@@ -219,6 +224,99 @@ describe("the declared list itself", () => {
       if (c.source === "npm-registry") expect(c.where, `${c.name} reads the registry`).toBe("release");
       if (c.where === "merge-base") expect(c.source).toBe("github-api");
     }
+  });
+});
+
+/**
+ * The files holding a declared `release` case that do not yet call
+ * `registryCasesRun`: the part of SC-2851 still owed. A file leaves this set in
+ * the commit that gates it, and the test below refuses both a gated file left
+ * here and an ungated one not named.
+ */
+const NOT_YET_GATED = [
+  "test/distribution-currency.test.ts",
+  "test/published-artifact.test.ts",
+  "test/publish-window.test.ts",
+  "test/package-board.test.ts",
+  "test/installed-brief.test.ts",
+  "test/package-review.test.ts",
+  "test/board-live-readings.test.ts",
+  "test/scaffold-installable.test.ts",
+];
+
+describe("#3943: the registry readings of distribution-standing leave pull request and push runs and run in release.yml", () => {
+  test("every file with a declared release case calls registryCasesRun, or is named in NOT_YET_GATED, and not both", () => {
+    const files = [...new Set(LIVE_SOURCE_CASES.filter((c) => c.where === "release").map((c) => c.file))];
+    for (const file of files) {
+      const gated = /registryCasesRun\(/.test(readFileSync(join(ROOT, file), "utf8"));
+      expect(gated, `${file} calls registryCasesRun and is still in NOT_YET_GATED`).toBe(!NOT_YET_GATED.includes(file));
+    }
+    for (const file of NOT_YET_GATED) expect(files, `${file} is in NOT_YET_GATED with no release case declared`).toContain(file);
+  });
+
+  const at = (env: Record<string, string>) => registryCasesRun(env);
+
+  test("a pull_request, a push and a merge_group do not read the registry; a tag, the rehearsal, release.yml's reading and an unnamed event do", () => {
+    for (const GITHUB_EVENT_NAME of ["pull_request", "push", "merge_group"]) {
+      expect(at({ GITHUB_EVENT_NAME }).run, GITHUB_EVENT_NAME).toBe(false);
+    }
+    expect(at({ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3", GITHUB_REF_TYPE: "tag" }).run).toBe(true);
+    expect(at({ GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "Release rehearsal" }).run).toBe(true);
+    expect(at({ GITHUB_EVENT_NAME: "push", [REGISTRY_READING_ENV]: REGISTRY_READING_VALUE }).run).toBe(true);
+    expect(at({ GITHUB_EVENT_NAME: "schedule" }).run).toBe(true);
+    expect(at({}).run, "a local run reads the registry as it did before").toBe(true);
+    // The switch is read exactly: another value turns nothing on.
+    expect(at({ GITHUB_EVENT_NAME: "pull_request", [REGISTRY_READING_ENV]: "1" }).run).toBe(false);
+  });
+
+  // The same poisoned `fetch` on both runs, and only the event differs: a
+  // registry read that happens throws "POISON", the file does not load, and the
+  // run is red. Off the gate the file loads, skips the four registry cases and
+  // passes every planted-reading case, so the gate is what is witnessed.
+  const dir = mkdtempSync(join(tmpdir(), "live-sources-registry-"));
+  const preload = join(dir, "poison-fetch.ts");
+  writeFileSync(preload, `globalThis.fetch = (() => { throw new Error("POISON: a network read"); }) as unknown as typeof fetch;\n`);
+  const runStanding = (env: Record<string, string>) => {
+    const clean: Record<string, string | undefined> = { ...process.env };
+    for (const k of ["GITHUB_EVENT_NAME", "GITHUB_WORKFLOW", "GITHUB_REF", "GITHUB_REF_TYPE", REGISTRY_READING_ENV]) delete clean[k];
+    const r = spawnSync("bun", ["test", "--preload", preload, join(ROOT, "test/distribution-standing.test.ts")], {
+      cwd: ROOT,
+      env: { ...clean, ...env } as Record<string, string>,
+      encoding: "utf8",
+    });
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+
+  for (const event of ["pull_request", "push", "merge_group"]) {
+    test(`a ${event} run loads distribution-standing with no registry read and skips the four registry cases`, () => {
+      const r = runStanding({ GITHUB_EVENT_NAME: event });
+      expect(r.out).not.toContain("POISON");
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).toMatch(/\b4 skip\b/);
+    });
+  }
+
+  test("the same poisoned run, with release.yml's reading set, reads the registry — so the gate is what spared the file", () => {
+    const r = runStanding({ GITHUB_EVENT_NAME: "pull_request", [REGISTRY_READING_ENV]: REGISTRY_READING_VALUE });
+    expect(r.out).toContain("POISON");
+    expect(r.status).not.toBe(0);
+  });
+
+  test("every registry case of distribution-standing is declared, and the file runs them through the one gate", () => {
+    const text = readFileSync(join(ROOT, "test/distribution-standing.test.ts"), "utf8");
+    const gated = [...text.matchAll(/registryCase\(\s*"([^"]+)"/g)].map((m) => m[1]);
+    expect(gated).toHaveLength(4);
+    for (const name of gated) {
+      expect(isDeclared({ file: "test/distribution-standing.test.ts", name, classname: "", failed: true }), name).toBe(true);
+    }
+    expect(text.match(/registryCasesRun\(/g)).toHaveLength(1);
+  });
+
+  test("release.yml hands its `bun test` the reading, so the registry cases run there by declaration", () => {
+    const release = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
+    const step = release.slice(release.indexOf("      - run: bun test\n"), release.indexOf("      - run: bun scripts/typecheck.ts"));
+    expect(step).toContain("- run: bun test");
+    expect(step).toContain(`${REGISTRY_READING_ENV}: ${REGISTRY_READING_VALUE}`);
   });
 });
 

@@ -69,4 +69,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_RUN_TOKEN: ${{ github.token }}
+          RUNGATE_REGISTRY_READING: reading
           AILS_API_KEY: ${{ secrets.AILS_API_KEY }}
