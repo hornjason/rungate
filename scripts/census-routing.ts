@@ -434,8 +434,21 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
       // Found by it going red in CI on a branch whose local routed set was
       // green, which is the #1624 shape over again (#1803 round 2).
       "test/census-routing.test.ts",
+      // #4027. Its fixed-scratch-folder guard reads every test file's text,
+      // so a new test file that declares a fixed `/tmp/rungate-*` folder
+      // reddens it.
+      "test/phase-0-collection-stability.test.ts",
     ],
     fires: c => c.isNew && /^test\/.*\.test\.tsx?$/.test(c.path),
+  },
+  {
+    // #4027, round 1. The new-test-file row fires only on an ADDED test file, but the
+    // fixed-scratch guard reads every test file, so an edit that adds a fixed
+    // `/tmp/rungate-*` folder to an existing test reddens it with nothing routed.
+    id: "fixed-scratch-folder",
+    event: "added a /tmp/rungate- or rungate- scratch name in a test file",
+    tests: ["test/phase-0-collection-stability.test.ts"],
+    fires: c => /^test\/.*\.tsx?$/.test(c.path) && c.added.some(l => /rungate-/.test(l)),
   },
   {
     // #2150. sc-fixture-namespace reads every criterion id spelled in
