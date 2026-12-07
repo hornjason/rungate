@@ -649,8 +649,10 @@ describe("#2061: the closing check and the board answer the criterion question t
     expect(r.code, r.err).toBe(0);
   });
 
-  test("the declaration is the exact words: a capitalised one is refused, exactly as the label reads it", () => {
-    const r = run(SCRIPT, payload([closes(42, THIS_REPO, "Cleanup. Serves no criterion.\n")]), THIS_REPO, ON);
+  test("the declaration is the exact words in any letter case: a capitalised one answers, a doubled space is refused, exactly as the label reads it", () => {
+    const cap = run(SCRIPT, payload([closes(42, THIS_REPO, "Cleanup. Serves no criterion.\n")]), THIS_REPO, ON);
+    expect(cap.code, cap.err).toBe(0);
+    const r = run(SCRIPT, payload([closes(42, THIS_REPO, "Cleanup. Serves  no criterion.\n")]), THIS_REPO, ON);
     expect(r.code).toBe(REFUSE_EXIT);
     expect(r.err, "the refusal must print the exact words to write").toContain('"serves no criterion"');
   });

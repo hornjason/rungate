@@ -158,7 +158,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // 51: SC-2854 (#3948) is ticked by test/board-ready-rule.test.ts, which has no reading in this census yet (2026-12-06).
 // 50: SC-2846 (#3903) is ticked by test/setup-ai-review.test.ts, which has no reading in this census yet.
 // 52: CRC-N8 (#3945) is ticked by test/ai-review-threads.test.ts, which has no reading in this census yet.
-const UNMEASURED_RATCHET = 52;
+// 53: SC-2852 (#3944) is ticked by test/board-mirror.test.ts, which has no reading in this census yet (2026-12-07).
+const UNMEASURED_RATCHET = 53;
 
 const SPECS = join(import.meta.dir, "..", "specs");
 

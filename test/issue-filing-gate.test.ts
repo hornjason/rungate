@@ -7353,11 +7353,13 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
     // The gate calls the board's decider, imported from where the board reads it.
     expect(gate).toMatch(/import\s*\{[^}]*\bcriterionAnswer\b[^}]*\}\s*from\s*"\.\/board-mirror"/);
     expect(gate).toMatch(/\bcriterionAnswer\(/);
-    // ...and that decider is `criteriaNamedBy` plus `NAMES_NONE`.
+    // ...and that decider is `criteriaNamedBy` plus `DECLARATION`, the case-insensitive
+    // reading of `NAMES_NONE` (SC-2852).
     const answer = mirror.slice(mirror.indexOf("export function criterionAnswer("));
     const answerBody = answer.slice(0, answer.indexOf("\n}\n"));
     expect(answerBody).toMatch(/\bcriteriaNamedBy\(/);
-    expect(answerBody).toMatch(/\bNAMES_NONE\b/);
+    expect(answerBody).toMatch(/\bDECLARATION\.test\(/);
+    expect(mirror).toMatch(/const DECLARATION = new RegExp\(`[^`]*\$\{NAMES_NONE\}[^`]*`, "i"\)/);
     // No copy of either half spelled in the gate.
     expect(gate, "the declaration is interpolated, never retyped").not.toContain(NAMES_NONE);
     expect(gate).not.toMatch(/\boneScMentionPattern\b|\bidBoundedPattern\b/);

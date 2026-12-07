@@ -64,6 +64,8 @@ import {
   openFrontier,
   phaseOf,
   specCriteriaIn,
+  criterionAnswer,
+  nearMissDeclaration,
   unlocatableEntries,
 } from "../lib/board-mirror";
 import { parseCriteria } from "../lib/spec-evidence";
@@ -1850,5 +1852,25 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     // ...and a failed read leaves through the one refusal constant.
     const refusal = src.slice(read, firstWrite);
     expect(refusal).toMatch(/"unmeasured" in reading[^]*return REFUSAL_EXIT/);
+  });
+});
+
+// SC-2852: the declaration reads in any letter case; the label, criteria-named
+// and closing-references all call `criterionAnswer`, so this is the one decider.
+describe("SC-2852: criterionAnswer reads `serves no criterion` in any letter case", () => {
+  const ask = (title: string, body: string) => criterionAnswer({ title, body }, ["SC-1"]);
+
+  test("SC-2852: title or body, any case, answers", () => {
+    expect(ask("t", "It serves no criterion: x").servesNone).toBe(true);
+    expect(ask("t", "Serves No Criterion").answered).toBe(true);
+    expect(ask("SERVES NO CRITERION", "").answered).toBe(true);
+  });
+
+  test("SC-2852: another spelling answers nothing and is the near miss", () => {
+    for (const text of ["Serves  no criterion", "serves\tno criterion", "Observes no criterion", "serves no criteria"]) {
+      expect(ask("t", text).answered).toBe(false);
+    }
+    expect(nearMissDeclaration("Serves  no criterion")).toBe("Serves  no criterion");
+    expect(nearMissDeclaration("Serves No Criterion")).toBeNull();
   });
 });

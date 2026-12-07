@@ -42,22 +42,23 @@ describe("#2020: criterionAnswer — the one decider", () => {
   test("an id no spec states is not an answer, and the declaration is read exactly as criteria-named reads it", () => {
     // ZZ-9 is in no spec, so naming it answers nothing — the same as E2.
     expect(criterionAnswer(issue(5, "Serves ZZ-9."), IDS).answered).toBe(false);
-    // Capitalised is not the declaration E2 counts (#1983 was measured
-    // passing closing-references and short on the board with exactly this).
-    expect(criterionAnswer(issue(6, "Serves No Criterion."), IDS).answered).toBe(false);
+    // SC-2852: any letter case is the declaration (it was not before: #1983 was measured
+    // passing closing-references and short on the board with exactly this; one decider now).
+    expect(criterionAnswer(issue(6, "Serves No Criterion."), IDS).answered).toBe(true);
+    expect(criterionAnswer(issue(7, "Serves  No Criterion."), IDS).answered).toBe(false);
     // The declaration may sit in the title.
     expect(criterionAnswer({ title: `chore: ${NAMES_NONE}`, body: "" }, IDS).answered).toBe(true);
   });
 
   test("the declaration is matched in exactly one place, so the label and criteria-named cannot disagree", () => {
-    // A second `.includes(NAMES_NONE)` is a second decider; a mutation of
+    // A second reading of NAMES_NONE (`servesNone = DECLARATION.test(`) is a second decider; a mutation of
     // one would leave the other holding the case up (checks-must-be-able-to-fail,
     // fourth shape). Population: every .ts under lib/ and scripts/.
     const sites: string[] = [];
     for (const dir of ["lib", "scripts"]) {
       for (const f of readdirSync(join(ROOT, dir), { recursive: true }) as string[]) {
         if (!f.endsWith(".ts")) continue;
-        const n = (readFileSync(join(ROOT, dir, f), "utf8").match(/\.includes\(NAMES_NONE\)/g) ?? []).length;
+        const n = (readFileSync(join(ROOT, dir, f), "utf8").match(/servesNone = DECLARATION\.test\(/g) ?? []).length;
         for (let i = 0; i < n; i++) sites.push(`${dir}/${f}`);
       }
     }

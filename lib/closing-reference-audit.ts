@@ -415,8 +415,8 @@ export function closingRequirement(
     .filter(([, issue]) => !criterionAnswer(issue, criteria.ids).answered)
     .map(([n]) => n);
   if (issues.length > 0) {
-    // #3847: an issue that wrote the declaration in the wrong case is told so,
-    // by number. `criterionAnswer` above is unchanged — it still does not answer.
+    // #3847: an issue that wrote the declaration with a spelling that does not count is told so,
+    // by number. `criterionAnswer` reads any letter case (SC-2852); what is named here is another spelling.
     const nearMisses = issues
       .map(n => {
         const issue = linkedIssues.get(n)!;
