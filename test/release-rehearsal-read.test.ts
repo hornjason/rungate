@@ -161,7 +161,11 @@ describe("the two named cases are real test names", () => {
       const [d, t] = name.split(" > ");
       expect(t, `${name} is not in 'describe > test' form`).toBeDefined();
       expect(STANDING_TEST, `describe title '${d}' is not in distribution-standing.test.ts`).toContain(`describe("${d}"`);
-      expect(STANDING_TEST, `test title '${t}' is not in distribution-standing.test.ts`).toContain(`test("${t}"`);
+      // #3943: a registry case is declared `registryCase("…")` (test.skipIf), a plain one `test("…")`.
+      expect(
+        STANDING_TEST.includes(`test("${t}"`) || STANDING_TEST.includes(`registryCase("${t}"`),
+        `test title '${t}' is not in distribution-standing.test.ts`,
+      ).toBe(true);
     }
     expect(EXPECTED_FAIL_NAMES.size).toBe(2);
   });
