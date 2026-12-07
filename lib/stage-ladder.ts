@@ -334,7 +334,8 @@ export function mergeBaseReadingOf(
   if (r.status === null || r.status === commandNotFound) {
     return { read: "unread", why: r.status === null ? "the command was killed before it answered" : `the tool is not here (exit ${commandNotFound})` };
   }
-  if (`${r.stdout ?? ""}\n${r.stderr ?? ""}`.includes(MEASURED_SHORT_MARKER)) return { read: "short", report };
+  // stderr only: the script prints the marker there, and a command whose stdout merely contains the text (a grep over source) is no measured short.
+  if ((r.stderr ?? "").includes(MEASURED_SHORT_MARKER)) return { read: "short", report };
   return { read: "unread", why: `exit ${r.status} without the measured-short marker: a crash or an unmeasured board says nothing about main` };
 }
 
@@ -398,6 +399,8 @@ export function checkoutMergeBase(git: GitRun, base: string, dir: string): { ok:
 /** Remove what {@link checkoutMergeBase} made. */
 export function removeMergeBase(git: GitRun, dir: string): void {
   git(["worktree", "remove", "--force", dir]);
+  // Only this worktree's own stale entry (its directory is gone by now); `remove` can fail and leave the registration behind.
+  git(["worktree", "prune"]);
 }
 
 /** Whether the plan at the merge base holds this item, done, with this very command. */

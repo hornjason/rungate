@@ -750,6 +750,7 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     expect(mergeBaseReadingOf({ status: 0 }, COMMAND_NOT_FOUND, "r").read).toBe("met");
     expect(mergeBaseReadingOf({ status: 1, stderr: MEASURED_SHORT_MARKER }, COMMAND_NOT_FOUND, "r").read).toBe("short");
     expect(mergeBaseReadingOf({ status: 1, stderr: "GraphQL: API rate limit exceeded" }, COMMAND_NOT_FOUND, "r").read, "a crash read as short main").toBe("unread");
+    expect(mergeBaseReadingOf({ status: 1, stdout: MEASURED_SHORT_MARKER }, COMMAND_NOT_FOUND, "r").read, "the marker on stdout is not the script's measured short").toBe("unread");
     expect(MEASURED_SHORT_MARKER, "the lib copy drifted from the script").toBe(SCRIPT_MARKER);
     expect(mergeBaseReadingOf({ status: null }, COMMAND_NOT_FOUND, "r").read, "a kill read as short main").toBe("unread");
     expect(mergeBaseReadingOf({ status: COMMAND_NOT_FOUND }, COMMAND_NOT_FOUND, "r").read).toBe("unread");
