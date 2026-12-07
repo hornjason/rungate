@@ -434,6 +434,10 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
       // Found by it going red in CI on a branch whose local routed set was
       // green, which is the #1624 shape over again (#1803 round 2).
       "test/census-routing.test.ts",
+      // #4027. Its fixed-scratch-folder guard reads every test file's text,
+      // so a new test file that declares a fixed `/tmp/rungate-*` folder
+      // reddens it.
+      "test/phase-0-collection-stability.test.ts",
     ],
     fires: c => c.isNew && /^test\/.*\.test\.tsx?$/.test(c.path),
   },
