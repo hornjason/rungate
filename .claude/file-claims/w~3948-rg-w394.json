@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3948-rg-w394",
+      "paths": [
+        "test/board-ready-rule.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "test/board-ready-fanout.test.ts",
+        "test/behavioral-sc-ratchet.test.ts"
+      ],
+      "issue": 3948
+    }
+  ]
+}
