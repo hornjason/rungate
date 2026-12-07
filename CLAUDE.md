@@ -20,9 +20,9 @@ nothing here has been deleted.
 
 STOP. Do NOT read source code, edit files, or write code until all 4 steps are done:
 
-1. Run the tests your change touches: `bun scripts/agent-test.ts` and the
-   `bun test <files>` line `bun scripts/census-routing.ts` prints for your diff; confirm 0
-   failures. With no diff yet, agent-test exits 2 ("ran nothing"): run `bun test <file>` for the
+1. Run the tests your change touches: `bun scripts/agent-test.ts` (it already
+   runs the `bun test <files>` line `bun scripts/census-routing.ts` prints for your diff;
+   no second census run); confirm 0 failures. With no diff yet, agent-test exits 2 ("ran nothing"): run `bun test <file>` for the
    area you will change, and agent-test again after your first change. CI runs the full suite; no bare `bun test` here (#3587), and
    `lib/transcript-checker.ts` DA-02 matches the targeted `bun test <files>` line.
    If the guard blocks you because other sessions are running suites, wait or run
