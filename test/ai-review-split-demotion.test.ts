@@ -98,6 +98,11 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(r.detail.join("\n")).toContain("held by an open issue");
   });
 
+  test("#3963: a carried finding's reason names the thread whose reply holds it", () => {
+    const r = read(threadsText({ issue: { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } }));
+    expect(r.detail.join("\n")).toContain("thread T1");
+  });
+
   test("the same issue closed: the finding blocks again", () => {
     const r = read(threadsText({ issue: { state: "closed", author: ACCOUNT, body: `${FILE}:${LINE}` } }));
     expect(r.outcome).toBe("BLOCKED");
