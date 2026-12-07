@@ -50,6 +50,8 @@
     "lib/issue-filing-gate.ts::file | dir: parameter (nested), key: parameter (nested)",
     "lib/issue-filing-gate.ts::part | dir: parameter (nested), key: parameter (nested)",
     "lib/issue-filing-gate.ts::path | path: parameter",
+    "lib/no-network-preload.ts::path | path: parameter",
+    "lib/no-network-preload.ts::path | path: parameter",
     "lib/organize.ts::agentsPath | root: parameter (nested)",
     "lib/organize.ts::tgtPath | root: parameter (nested), proposal: no-initialiser (nested)",
     "lib/promote-outputs.ts::destFile | projectRoot: parameter (nested)",
