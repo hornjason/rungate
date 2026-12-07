@@ -293,8 +293,23 @@ export function reposToSweep(launchDir: string): string[] {
 
 /** `owner/name` from a GitHub remote URL, or null for anything else. */
 export function originSlug(url: string): string | null {
-  const m = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url.trim());
-  return m ? `${m[1]}/${m[2]}` : null;
+  // String steps, no backtracking regex: a long adversarial URL is linear (#3990, js/polynomial-redos).
+  const s = url.trim();
+  const host = "github.com";
+  for (let at = s.indexOf(host); at >= 0; at = s.indexOf(host, at + 1)) {
+    const sep = s[at + host.length];
+    if (sep !== ":" && sep !== "/") continue;
+    let rest = s.slice(at + host.length + 1);
+    if (rest.endsWith("/")) rest = rest.slice(0, -1);
+    const slash = rest.indexOf("/");
+    if (slash < 1) continue;
+    const owner = rest.slice(0, slash);
+    let name = rest.slice(slash + 1);
+    if (name.endsWith(".git") && name.length > 4) name = name.slice(0, -4);
+    if (name === "" || /[/\s]/.test(owner + name)) continue;
+    return `${owner}/${name}`;
+  }
+  return null;
 }
 
 /** How long one read of a repository's pull requests is reused, in minutes (#3588). */
