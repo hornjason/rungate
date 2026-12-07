@@ -38,7 +38,6 @@ import { isAbsolute, join, relative } from "path";
 import { parseArgs } from "util";
 import { describeSpecSource, resolveSpecSource, type GitRunner } from "../lib/spec-source";
 import { openAfterPr, phaseOf } from "../lib/board-mirror";
-import { linkedIssuesInThisRepo } from "../lib/closing-reference-audit";
 import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { createGitHubClient, listMilestones } from "../lib/github";
 import { readBoardConfig, readBoardInputs, readQueueLabel } from "../lib/config-readers";
@@ -150,7 +149,13 @@ const LIVE_GITHUB: BoardSnapshotGitHub = {
     }).closingIssuesReferences;
     // An absent field is a failed read, never a PR closing nothing.
     if (!Array.isArray(nodes)) throw new Error("gh pr view returned no closingIssuesReferences");
-    return [...linkedIssuesInThisRepo(nodes, repo)];
+    // Only this repository's issues. Spelled here, not imported from lib/closing-reference-audit.ts:
+    // that module's import closure is not on the board-pipeline list (SC-2839).
+    return nodes
+      .filter((n): n is { number: number; repository?: { name?: string; owner?: { login?: string } } } =>
+        n !== null && typeof n === "object" && typeof (n as { number?: unknown }).number === "number")
+      .filter(n => `${n.repository?.owner?.login}/${n.repository?.name}` === repo)
+      .map(n => n.number);
   },
   readComments: async (repo, number) =>
     ghWithoutGhToken(["api", "--paginate", `repos/${repo}/issues/${number}/comments?per_page=100`, "--jq", ".[] | [.body, .user.login, .author_association] | @json"])
