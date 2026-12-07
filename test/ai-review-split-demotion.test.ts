@@ -239,6 +239,15 @@ describe("#3971: a reworded re-raise is carried only on an exact finding id", ()
     expect(read(threadsText(), ACCOUNT, noLineText, finding({ carries: wrong })).outcome).toBe("CLEAN");
   });
 
+  test("a wrong id cannot reach another finding's split when the finding's own thread holds none", () => {
+    // T1 holds FIRST's split; T2 holds the second finding's own key with no reply.
+    // The second finding is raised verbatim but copies FIRST's id by mistake.
+    const second = reworded();
+    const parsed = JSON.parse(threadsText());
+    parsed.push({ id: "T2", isResolved: false, body: threadBody(second, carryKey(second, undefined)), replies: [], issues: {} });
+    expect(read(JSON.stringify(parsed), ACCOUNT, noLineText, reworded({ carries: idOfFirst })).outcome).toBe("BLOCKED");
+  });
+
   test("an id naming a thread shared by two findings holds nothing", () => {
     const other = finding({ summary: "a second defect on the same line" });
     const parsed = JSON.parse(threadsText());

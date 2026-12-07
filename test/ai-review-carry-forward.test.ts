@@ -83,7 +83,6 @@ import {
 } from "../lib/ai-review-suppression.ts";
 import { threadBody } from "../lib/scaffold/ai-review-findings.ts";
 import { findingId } from "../lib/ai-review-split";
-import { carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_LEDGER_COMMENT_MARKER,
   AI_REVIEW_LEDGER_FINDING_TEXT,

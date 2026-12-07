@@ -158,12 +158,20 @@ export function splitDemotionFromThreads(
     // wrong id never costs the exact-key match.
     const placeOf = (k: string): string => k.split("\u0000").slice(0, 2).join("\u0000");
     const here = placeOf(key);
-    const mine = threads.filter(
-      t =>
-        t.keys.length === 1 &&
-        (t.keys[0] === key ||
-          (typeof carries === "string" && carries !== "" && placeOf(t.keys[0]!) === here && findingId(t.keys[0]!) === carries)),
-    );
+    // The exact-key thread wins outright: the id is tried only when no thread holds
+    // this finding's own key, so a wrong id cannot reach another finding's split.
+    const exact = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
+    const mine =
+      exact.length > 0
+        ? exact
+        : threads.filter(
+            t =>
+              t.keys.length === 1 &&
+              typeof carries === "string" &&
+              carries !== "" &&
+              placeOf(t.keys[0]!) === here &&
+              findingId(t.keys[0]!) === carries,
+          );
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
     for (const thread of mine) {
       for (const n of thread.named) {
