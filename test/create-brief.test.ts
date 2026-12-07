@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { generateBriefTemplate, registerRole, buildAgentMeta } from "../lib/create-brief";
 
@@ -67,10 +68,12 @@ describe("create-brief", () => {
   describe("AC-3: registerRole puts the role in the project's config", () => {
     // #415: the role goes where the LOADER says the config is, so the test
     // hands over a project root rather than a path it picked itself.
-    const projectRoot = "/tmp/rungate-create-brief-test";
-    const tmpConfig = `${projectRoot}/.claude/rungate.json`;
+    let projectRoot = "";
+    let tmpConfig = "";
 
     beforeAll(() => {
+      projectRoot = mkdtempSync(join(tmpdir(), "rungate-create-brief-"));
+      tmpConfig = `${projectRoot}/.claude/rungate.json`;
       mkdirSync(`${projectRoot}/.claude`, { recursive: true });
     });
 

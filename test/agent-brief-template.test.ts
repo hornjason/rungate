@@ -1,4 +1,4 @@
-import { test, expect, describe, beforeAll } from "bun:test";
+import { test, expect, describe, beforeAll, afterAll } from "bun:test";
 import { cpSync, existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { execSync } from "child_process";
@@ -8,13 +8,17 @@ import { loadRoleConfig } from "../lib/config-readers";
 import { generateAgentBriefsStep } from "../lib/scaffold/steps";
 
 const FIXTURE = join(import.meta.dir, "fixtures/golden-project");
-const OUTPUT = "/tmp/rungate-agent-brief-template-test";
+let OUTPUT = "";
 const SCAFFOLD = join(import.meta.dir, "..", "scripts", "scaffold-project.ts");
 const TEMPLATES_DIR = join(import.meta.dir, "..", "templates", "agent-briefs");
 
+afterAll(() => {
+  rmSync(OUTPUT, { recursive: true, force: true });
+});
+
 beforeAll(() => {
   // Clean and setup output directory
-  try { execSync(`rm -rf ${OUTPUT}`, { stdio: "pipe" }); } catch {}
+  OUTPUT = mkdtempSync(join(tmpdir(), "rungate-agent-brief-template-"));
   mkdirSync(OUTPUT, { recursive: true });
 
   // Copy golden fixture
@@ -214,7 +218,10 @@ describe("Agent Brief Template Tests", () => {
   // It is kept because naming the spec a claim belongs to costs nothing and
   // is what stopped the collision being silent in the first place.
   describe("SC-386 of AGENT-BRIEF-TEMPLATE-SPEC.md: promptKeywords override in rungate.json", () => {
-    const OUTPUT_KW = "/tmp/rungate-agent-brief-keyword-test";
+    let OUTPUT_KW = "";
+    afterAll(() => {
+      if (OUTPUT_KW) rmSync(OUTPUT_KW, { recursive: true, force: true });
+    });
 
     test("default keywords produce routing table entries without config override", () => {
       const briefPath = join(OUTPUT, ".claude/agents/marcus.md");
@@ -225,7 +232,7 @@ describe("Agent Brief Template Tests", () => {
 
     test("promptKeywords override merges with defaults and appears in generated brief", () => {
       // Setup: copy golden fixture, add promptKeywords override to rungate.json
-      try { execSync(`rm -rf ${OUTPUT_KW}`, { stdio: "pipe" }); } catch {}
+      OUTPUT_KW = mkdtempSync(join(tmpdir(), "rungate-agent-brief-keyword-"));
       mkdirSync(OUTPUT_KW, { recursive: true });
       execSync(`cp -r ${FIXTURE}/. ${OUTPUT_KW}/`);
       initFixtureRepo(OUTPUT_KW);
