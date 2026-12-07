@@ -1258,8 +1258,9 @@ export function repoFilingsCap(
   basis: NetGrowthBasis | null | undefined,
   /**
    * The committed `board.filingsPerRun`, when it is above the budget (#3934):
-   * a FLOOR under the tightened 24 (#3984: the relaxed guard is already above
-   * every legal override, so it only ever binds while tightened). A run cap of
+   * a FLOOR under the tightened 24 (#3984: the relaxed guard is at or above
+   * every legal override since #4001 made the ceiling equal it, so it only ever
+   * binds while tightened). A run cap of
    * 36 under a repository budget of 24 would refuse the 25th filing of a
    * consumer that chose 36. It never lowers the budget, and it is read from committed config
    * only (`FilingCapReading.repoBudget`), so a session cannot raise its own.
@@ -1276,7 +1277,7 @@ export function repoFilingsCap(
     ? { cap: REPO_FILINGS_PER_DAY, why: "the committed config could not be read, or this door takes no reading, so the budget stays strict" }
     : repoFilingsCapByReading(basis);
   if (typeof floor === "number" && floor > REPO_FILINGS_PER_DAY && floor >= base.cap) {
-    return { cap: floor, why: `${FILING_CAP_OVERRIDE_SOURCE} sets ${floor} in the committed config, above ${base.cap} (${base.why})` };
+    return { cap: floor, why: `${FILING_CAP_OVERRIDE_SOURCE} sets ${floor} in the committed config, at or above ${base.cap} (${base.why})` };
   }
   return base;
 }
