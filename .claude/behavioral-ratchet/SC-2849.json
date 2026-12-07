@@ -1,0 +1,7 @@
+{
+  "id": "SC-2849",
+  "issue": 3906,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/setup-steps.test.ts, which runs the real `setupReport` and counts exactly one FLEET line ahead of the closing line, with none of the fleet terms in any step's title or reading; dropping the line from `setupReport`, or letting it change the closing line, turns it red (the PR's mutation check)."
+}

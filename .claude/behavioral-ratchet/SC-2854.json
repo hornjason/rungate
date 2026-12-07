@@ -1,0 +1,7 @@
+{
+  "id": "SC-2854",
+  "issue": 3948,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/board-ready-rule.test.ts, whose #3912 cases run `readyDepth` with the floor above and below throughput and unset, and `readyFloorUnsetLine` with and without the key, and test/board-ready-fanout.test.ts runs the real script with the key unset and set and counts the `UNSET: board.readyFloor` lines (removing the print turns it red); replacing `max` with the throughput cap or the floor alone reddens them."
+}

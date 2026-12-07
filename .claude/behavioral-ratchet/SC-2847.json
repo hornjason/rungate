@@ -1,0 +1,7 @@
+{
+  "id": "SC-2847",
+  "issue": 3904,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/setup-token-reach.test.ts, which tries a supplied token against a stubbed GitHub through repository id and a same-title board write and classifies OWED, UNMEASURED and MET; counting the gh login, leaking the token into any output, or reading MET as met instead of acknowledged turns it red (the PR's mutation battery)."
+}
