@@ -296,6 +296,15 @@ describe("#3979: a `carries` id selects a split thread only where a verifier con
       },
     ]);
     expect(readWith(shared, reworded({ carries: idOfFirst }), () => true).outcome).toBe("BLOCKED");
+    // Positive control: the same fixture holding the first finding alone demotes.
+    const alone = JSON.stringify([{ ...JSON.parse(shared)[0], body: threadBody(FIRST, k1) }]);
+    expect(readWith(alone, reworded({ carries: idOfFirst }), () => true).outcome).toBe("CLEAN");
+  });
+
+  test("the verifier is never handed the reviewer's `carries` claim", () => {
+    let seen: unknown = "unset";
+    readWith(threadsText(), reworded({ carries: idOfFirst }), f => ((seen = (f as { carries?: unknown }).carries), true));
+    expect(seen).toBeUndefined();
   });
 
   test("a confirmed id still needs every other leg of the split", () => {

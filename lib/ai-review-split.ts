@@ -175,7 +175,10 @@ export function splitDemotionFromThreads(
         if (findingId(held) !== carries) continue;
         let confirmed = false;
         try {
-          confirmed = verifier(finding, held) === true;
+          // The verifier is handed the finding without its `carries` claim, so
+          // it cannot read the reviewer's assertion back as an answer.
+          const { carries: _asserted, ...withoutClaim } = finding as Record<string, unknown>;
+          confirmed = verifier(withoutClaim, held) === true;
         } catch {
           confirmed = false;
         }
