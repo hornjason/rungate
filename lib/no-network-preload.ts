@@ -59,6 +59,19 @@ export function testFrame(stack: string, cwd: string): { file: string; line: num
   return found;
 }
 
+/**
+ * The innermost repo frame of a stack that is not this preload: `lib/github.ts:41`,
+ * the code that reached outside. "" when the stack holds none (node_modules, node:).
+ */
+export function callerFrame(stack: string, cwd: string): string {
+  for (const line of stack.split("\n")) {
+    const m = /(\/[^\s()]*\.[cm]?[jt]sx?):(\d+):\d+/.exec(line);
+    if (!m || m[1].includes("/node_modules/") || m[1].endsWith("/no-network-preload.ts")) continue;
+    return `${relative(cwd, m[1])}:${m[2]}`;
+  }
+  return "";
+}
+
 function hostOf(arg: unknown): string {
   try {
     if (typeof arg === "string") return new URL(arg).hostname;
@@ -91,6 +104,9 @@ export function install(path: string, cwd = process.cwd()): void {
     Error.stackTraceLimit = limit;
     const { file, line } = testFrame(stack, cwd);
     const attempt: Attempt = { host, file, line };
+    // With no test frame (an attempt after an `await` loses the case's frames) the
+    // log still names the repo code that made the call, so the reader can say who (#3977).
+    if (file === "") attempt.via = callerFrame(stack, cwd);
     appendFileSync(path, JSON.stringify(attempt) + "\n");
   };
 

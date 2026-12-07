@@ -82,6 +82,14 @@ export const LIVE_SOURCE_CASES: readonly LiveSourceCase[] = [
   { file: "test/distribution-currency.test.ts", name: "the constant is declared exactly once in the module", source: "npm-registry", where: "release", why: "carries the attempts of the beforeAll right below it, which reads the registry: a hook has no line of its own" },
   { file: "test/published-artifact.test.ts", name: "the live standing is MEASURED — a registry nobody could reach reds here", source: "npm-registry", where: "release", why: "asserts the tarball standing was measured against the registry" },
   { file: "test/published-artifact.test.ts", name: "the live reading is RECORDED, and whether it gates is a release decision", source: "npm-registry", where: "release", why: "records the live registry reading" },
+  // The file's top-level `await measureArtifactStanding(...)` reads the registry; a top-level read has no case, so this names the file's hook (#3977).
+  { file: "test/published-artifact.test.ts", name: FILE_LOAD_NAME, source: "npm-registry", where: "release", why: "the top-level await measures the tarball standing against the registry; a top-level read has no case, so the file entry names it" },
+  // The Contents step's shell runs `npm dist-tag add` on a STALE reading; with no registry npm retries until the case's 60s timeout (#3977).
+  { file: "test/distribution-contents-refusal.test.ts", name: "the step's own shell: STALE raises mismatch and the version; UNMEASURED raises only the version", source: "npm-registry", where: "release", why: "runs the release step's shell, whose `npm dist-tag add` writes to the registry" },
+  // The beforeAll runs the template-compliance tools, `npx @reporails/cli` among them, which fetches its package from the registry; without it no tool answers (#3977).
+  { file: "test/instruction-compliance.test.ts", name: "at least one external tool is available", source: "npm-registry", where: "release", why: "reads the beforeAll's report, whose reporails tool is fetched by npx from the registry" },
+  { file: "test/instruction-compliance.test.ts", name: "#755: agent briefs are read by at least one tool", source: "npm-registry", where: "release", why: "reads the beforeAll's report, whose reporails tool is fetched by npx from the registry" },
+  { file: "test/instruction-compliance.test.ts", name: "#755: AGENTS.md is read by at least one tool", source: "npm-registry", where: "release", why: "reads the beforeAll's report, whose reporails tool is fetched by npx from the registry" },
   { file: "test/publish-window.test.ts", name: "it resolves the package this repo publishes", source: "npm-registry", where: "release", why: "resolves this repo's package name against the registry" },
   // Cases that build a package in a temp dir and run `bun install` or the
   // package's own scripts, which reach the registry or GitHub from there.
@@ -150,6 +158,8 @@ export interface Attempt {
   host: string;
   file: string;
   line: number;
+  /** Only when `file` is empty: the innermost repo frame that made the call, `lib/x.ts:12`. */
+  via?: string;
 }
 
 /** What the attempts log of one run says: the attempts, or why there are none to read. */
@@ -170,7 +180,7 @@ export function parseAttempts(text: string): AttemptsLog {
     if (!a || typeof a.host !== "string" || typeof a.file !== "string" || typeof a.line !== "number") {
       return { ok: false, why: `a line of the attempts log is not an attempt: ${raw.slice(0, 80)}` };
     }
-    attempts.push({ host: a.host, file: a.file, line: a.line });
+    attempts.push({ host: a.host, file: a.file, line: a.line, ...(typeof a.via === "string" && a.via !== "" ? { via: a.via } : {}) });
   }
   return { ok: true, attempts };
 }
@@ -327,7 +337,7 @@ export function undeclaredAttempts(
   for (const a of attempts) {
     let label: string | null;
     if (a.file === "") {
-      label = "(no test frame on the stack)";
+      label = a.via ? `(no test frame on the stack; called from ${a.via})` : "(no test frame on the stack)";
     } else {
       const owners = casesOfAttempt(a, cases);
       if (owners.length > 0) {

@@ -13,6 +13,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { callerFrame } from "../lib/no-network-preload";
 import {
   FILE_LOAD_NAME,
   LIVE_SOURCE_CASES,
@@ -251,6 +252,8 @@ const NOT_YET_GATED = [
   "test/package-review.test.ts",
   "test/board-live-readings.test.ts",
   "test/scaffold-installable.test.ts",
+  "test/distribution-contents-refusal.test.ts",
+  "test/instruction-compliance.test.ts",
 ];
 
 describe("#3943: the registry readings of distribution-standing leave pull request and push runs and run in release.yml", () => {
@@ -438,6 +441,38 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     const withHook: LiveSourceCase[] = [...DECLARED, { file: FILE, name: "(unnamed)", source: "github-api", where: "merge-base", why: "planted hook" }];
     expect(undeclaredAttempts([hook], cases, withHook)).toEqual([]);
     expect(undeclaredAttempts([hook], cases, [])).toHaveLength(1);
+  });
+
+  test("an attempt with no test frame names the repo code that made it, when the log says (#3977)", () => {
+    const cases = parseJunitCases(xml());
+    const parsed = parseAttempts('{"host":"api.github.com","file":"","line":0,"via":"lib/github.ts:41"}\n');
+    expect(parsed.ok && parsed.attempts[0].via).toBe("lib/github.ts:41");
+    const labels = undeclaredAttempts(parsed.ok ? parsed.attempts : [], cases, DECLARED).map((u) => u.label);
+    expect(labels).toEqual(["(no test frame on the stack; called from lib/github.ts:41)"]);
+    // the preload side: skips its own frame and node_modules, takes the innermost repo frame
+    const stack = ["Error", "    at record (/w/lib/no-network-preload.ts:90:5)", "    at x (/w/node_modules/p/i.js:1:1)", "    at fetchIt (/w/lib/github.ts:41:9)", "    at y (/w/lib/z.ts:2:2)"].join("\n");
+    expect(callerFrame(stack, "/w")).toBe("lib/github.ts:41");
+    expect(callerFrame("Error\n    at native", "/w")).toBe("");
+  });
+
+  // The cases the first run of the job named on main (PR #3987, 2026-12-07 14:00Z). Each is a case whose
+  // verdict reads the registry; leaving one off the list is what turned shards 2 and 4 red.
+  test("the cases the no-network job named on main are on the declared list (#3977)", () => {
+    const named: Array<[string, string]> = [
+      ["test/instruction-compliance.test.ts", "at least one external tool is available"],
+      ["test/instruction-compliance.test.ts", "#755: agent briefs are read by at least one tool"],
+      ["test/instruction-compliance.test.ts", "#755: AGENTS.md is read by at least one tool"],
+      ["test/distribution-contents-refusal.test.ts", "the step's own shell: STALE raises mismatch and the version; UNMEASURED raises only the version"],
+      ["test/published-artifact.test.ts", FILE_LOAD_NAME],
+    ];
+    for (const [file, name] of named) {
+      expect(LIVE_SOURCE_CASES.some((d) => d.file === file && d.name === name), `${file} :: ${name}`).toBe(true);
+    }
+    // and the registry reading by that file's top level is excused by the file-level entry, not by a case entry
+    const top = { host: "registry.npmjs.org", file: "test/published-artifact.test.ts", line: 66 };
+    const cases = [{ file: "test/published-artifact.test.ts", classname: "", name: "later case", line: 200, failed: false }];
+    expect(undeclaredAttempts([top], cases, LIVE_SOURCE_CASES)).toEqual([]);
+    expect(undeclaredAttempts([top], cases, LIVE_SOURCE_CASES.filter((d) => !(d.file === top.file && d.name === FILE_LOAD_NAME)))).toHaveLength(1);
   });
 
   test("an unreadable attempts log is UNMEASURED, never GREEN", () => {
