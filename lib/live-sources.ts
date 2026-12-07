@@ -28,7 +28,7 @@
  * (`mergeBaseReadApplies`, lib/live-board-items.ts); `release` is a registry
  * reading, which belongs in `release.yml` or a reading on main. Moving the
  * registry cases there is #3943; until it lands they are listed as `release`
- * with `moved: false`, and the job still names them as declared.
+ * and the job still names them as declared.
  */
 import { readFileSync } from "node:fs";
 import { LIVE_BOARD_ITEM_IDS } from "./live-board-items";
@@ -78,6 +78,7 @@ export const LIVE_SOURCE_CASES: readonly LiveSourceCase[] = [
   // Cases that build a package in a temp dir and run `bun install` or the
   // package's own scripts, which reach the registry or GitHub from there.
   { file: "test/package-board.test.ts", name: "(unnamed)", source: "npm-registry", where: "release", why: "the beforeAll runs `bun install` on the built package, which reads the registry" },
+  { file: "test/installed-brief.test.ts", name: "(unnamed)", source: "npm-registry", where: "release", why: "the beforeAll runs `bun install` in the unpacked package, which reads the registry" },
   { file: "test/package-review.test.ts", name: "ai-review-findings blocks a blocking payload and names the finding, and passes a clean one", source: "npm-registry", where: "release", why: "runs the packaged script from a temp copy that resolves its dependencies from the registry" },
   { file: "test/package-review.test.ts", name: "ai-review-merge-drafts writes the union of two drafts, keeping the blocking finding once", source: "npm-registry", where: "release", why: "runs the packaged script from a temp copy that resolves its dependencies from the registry" },
   { file: "test/package-review.test.ts", name: "ai-review-threads reaches its own GitHub read, which only its script makes", source: "npm-registry", where: "release", why: "runs the packaged script from a temp copy that resolves its dependencies from the registry" },
