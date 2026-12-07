@@ -442,6 +442,15 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     fires: c => c.isNew && /^test\/.*\.test\.tsx?$/.test(c.path),
   },
   {
+    // #4027, round 1. The new-test-file row fires only on an ADDED test file, but the
+    // fixed-scratch guard reads every test file, so an edit that adds a fixed
+    // `/tmp/rungate-*` folder to an existing test reddens it with nothing routed.
+    id: "fixed-scratch-folder",
+    event: "added a /tmp/rungate- or rungate- scratch name in a test file",
+    tests: ["test/phase-0-collection-stability.test.ts"],
+    fires: c => /^test\/.*\.tsx?$/.test(c.path) && c.added.some(l => /rungate-/.test(l)),
+  },
+  {
     // #2150. sc-fixture-namespace reads every criterion id spelled in
     // `SC_SOURCE_DIRS`; sc-id-namespace reads test/ only, so routing it for
     // the other three over-triggers, the safe direction. `new-test-file`

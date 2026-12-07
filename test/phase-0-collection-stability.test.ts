@@ -194,18 +194,21 @@ describe("#799: phase-0 collects from a fixture it built, not one a previous run
  * shared by every account and every concurrent run on the machine. A folder
  * left by another uid (nuc01, uid 1003, 2026-12-03) failed `rm -rf` and `cp`
  * in `beforeAll` for every later run, and two runs at once write into one
- * folder. A string that is only compared or passed, never created, is not
- * the defect and is not counted.
+ * folder. A string that is only a property or call argument (`projectRoot: "/tmp/rungate-x"`,
+ * `repoMatches("/tmp/rungate-x")`) is not a declaration and is not counted; a
+ * `const X = "/tmp/rungate-..."` is counted whether or not the test creates it.
  *
  * The signature is the declaration: `const X = "/tmp/rungate-..."`. Every
  * folder the tests built was named that way; the strings left alone are
  * object properties and call arguments.
  */
 const DECLARED_FIXED_SCRATCH = /\b(?:const|let|var)\s+\w+(?:\s*:\s*[\w\s|<>[\]]+?)?\s*=\s*["'`]\/tmp\/rungate-[^"'`]*["'`]/g;
+// The same folder spelled `join(tmpdir(), "rungate-x")`: still one path for every account and run.
+const DECLARED_FIXED_TMPDIR_JOIN = /\b(?:const|let|var)\s+\w+(?:\s*:\s*[\w\s|<>[\]]+?)?\s*=\s*join\(\s*tmpdir\(\)\s*,\s*["'`]rungate-[^"'`$]*["'`]\s*\)/g;
 
 export function fixedScratchFolders(source: string): { line: number; text: string }[] {
   // Whole-source, not line by line: a declaration broken after `=` is the same defect.
-  return [...source.matchAll(DECLARED_FIXED_SCRATCH)].map(m => ({
+  return [...source.matchAll(DECLARED_FIXED_SCRATCH), ...source.matchAll(DECLARED_FIXED_TMPDIR_JOIN)].map(m => ({
     line: source.slice(0, m.index).split("\n").length,
     text: m[0].replace(/\s+/g, " "),
   }));
@@ -234,6 +237,8 @@ describe("#4027: tests build their scratch folders under their own mkdtemp, not 
     expect(fixedScratchFolders("    const dest: string = '/tmp/rungate-y';")).toHaveLength(1);
     expect(fixedScratchFolders('projectRoot: "/tmp/rungate-harness-contract",')).toEqual([]);
     expect(fixedScratchFolders('expect(repoMatches("/tmp/rungate-430-abc/fixture.git", "r")).toBe(false);')).toEqual([]);
+    expect(fixedScratchFolders('const PLANT = join(tmpdir(), "rungate-405-gate-check");')).toHaveLength(1);
+    expect(fixedScratchFolders('const D = join(tmpdir(), `rungate-x-${process.pid}`);')).toEqual([]);
     expect(fixedScratchFolders("const TMP = mkdtempSync(join(tmpdir(), 'rungate-x-'));")).toEqual([]);
   });
 });

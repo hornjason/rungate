@@ -128,6 +128,7 @@ events (#990).
 | edited any markdown outside test/fixtures/ | `test/prose-self-distance.test.ts` |
 | added or edited CLAUDE.md, AGENTS.md or a .claude/rules/ doc | `test/rule-provenance.test.ts` `test/instruction-surface-budget.test.ts` `test/harness-fixed-point.test.ts` |
 | added a test file | `test/sc-id-namespace.test.ts` `test/sc-fixture-namespace.test.ts` `test/scratch-paths-unique.test.ts` `test/scratch-cleanup.test.ts` `test/consumer-no-rebuild-delegation.test.ts` `test/ai-review-runner-shell-parity.test.ts` `test/unit/ambiguous-anchor.test.ts` `test/source-census.test.ts` `test/verify-title-check.test.ts` `test/census-routing.test.ts` `test/phase-0-collection-stability.test.ts` |
+| added a /tmp/rungate- or rungate- scratch name in a test file | `test/phase-0-collection-stability.test.ts` |
 | added a criterion id in test/, lib/, scripts/, gates/ | `test/sc-id-namespace.test.ts` `test/sc-fixture-namespace.test.ts` |
 | added a file write where the write-site sweep looks | `test/spec-write-chokepoint.test.ts` |
 | touched a test file that writes process.env | `test/late-env-spawn.test.ts` |
