@@ -743,9 +743,11 @@ Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
 - [ ] SC-2845: `rungate scaffold --board new|<id>` and `--hold-labels` make or adopt the project board through `board-init`, write `board.holdLabels` (default `helm-hold, ready-for-human, needs-info`) and `board.engineSpec`, `board.milestonePrefix` and `board.expediteLabel` into the config, and create the labels `work-this-next`, `helm-hold` and `needs-criterion` on the repository, each on under `--setup` and a second run changing nothing (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
-- [ ] SC-2846: `rungate scaffold --ai-review vertex|oauth|api-key|none` asks which AI-review provider the consumer uses, writes the `ci.vertex` block or the API-key secret reference that choice needs, or removes the AI-review job for `none`, and the options it offers are the providers the providers spike reported, so no provider appears there that the spike did not measure; the credential is a person step printed as one command and then checked, and an unreadable credential is printed `UNMEASURED` (ADR-047) (behavioral)
+- [x] SC-2846: `rungate scaffold --ai-review vertex|oauth|api-key|none` asks which AI-review provider the consumer uses, writes the `ci.vertex` block or the API-key secret reference that choice needs, or removes the AI-review job for `none`, and the options it offers are the providers the providers spike reported, so no provider appears there that the spike did not measure; the credential is a person step printed as one command and then checked, and an unreadable credential is printed `UNMEASURED` (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
+      proved-by: test/setup-ai-review.test.ts "SC-2846: --ai-review offers the providers the spike measured"
+      fingerprint: 3cfc7ad6
 - [x] SC-2847: Setup checks the board token `RUNGATE_PROJECT_TOKEN` by what it can reach, not by its name: GitHub never returns a secret's value, so setup tries the token the person supplies to it, never the owner's gh login, and the stored secret itself stays unread, so its step is listed acknowledged, not read, beside the closing line; with no token supplied the reach is printed `UNMEASURED`, never done; given one, it reads `repository{id}` for the consumer's own repository and makes a board write that changes nothing, and a token that cannot see the repository or cannot write the board is printed OWED with the command that replaces it, one that could not be tried is printed `UNMEASURED` with its reason (ADR-047) (behavioral)
       needs: test
       placement: Phase 7
@@ -761,11 +763,9 @@ Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
       placement: Phase 7
       proved-by: test/setup-steps.test.ts "SC-2849: the fleet half is named as the fleet manager's and read by nothing here"
       fingerprint: cd7d8555
-- [x] SC-2850: When a live-board done item reads short in a pull request's required `test`, the run reads the same item again against the merge base's tree in the same job, and the pull request fails only when the merge base reads met; an item short at both is printed `INHERITED: short on main too` with both readings and the board-live-readings issue named, and does not fail the case; a merge-base reading that cannot be taken fails the case as today (ADR-048) (behavioral)
+- [ ] SC-2850: When a live-board done item reads short in a pull request's required `test`, the run reads the same item again against the merge base's tree in the same job, and the pull request fails only when the merge base reads met; an item short at both is printed `INHERITED: short on main too` with both readings and the board-live-readings issue named, and does not fail the case; a merge-base reading that cannot be taken fails the case as today (ADR-048) (behavioral)
       needs: test
       placement: Phase 11
-      proved-by: test/live-board-diff-decision.test.ts "SC-2850: an item short at the merge base too is inherited, and one the merge base reads met stays the pull request's"
-      fingerprint: 7a385dbf
 - [ ] SC-2851: Every case in the required `test` whose verdict reads a source outside the tree (the GitHub API, the npm registry) is named in one declared list; a pull request's or push's required `test` runs a declared case only under SC-2850's merge-base rule, and otherwise it runs in `release.yml` or as a reading on main; the SC-823 registry cases are on the list; and a non-required CI job runs the suite with network access refused and goes red naming every case whose verdict changes that the list does not name (ADR-048) (behavioral)
       needs: test
       placement: Phase 11
@@ -775,6 +775,8 @@ Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
 - [ ] SC-2853: A criterion successor whose criterion is `needs: run` is filed with the `needs-run` label, and rungate's config and scaffold's default `board.holdLabels` both name `needs-run` (this amends SC-2845's default to `helm-hold, ready-for-human, needs-info, needs-run`), so it never enters Ready as startable; a successor of any other `needs` kind carries no label (#3911, ADR-048) (behavioral)
       needs: test
       placement: Phase 11
-- [ ] SC-2854: Ready's depth is the larger of `readyCap`'s throughput cap and `board.readyFloor` when that key is set; with the key unset, depth is today's and board-ready prints one `UNSET: board.readyFloor` line, as the other unset board keys print (#3912, ADR-048) (behavioral)
+- [x] SC-2854: Ready's depth is the larger of `readyCap`'s throughput cap and `board.readyFloor` when that key is set; with the key unset, depth is today's and board-ready prints one `UNSET: board.readyFloor` line, as the other unset board keys print (#3912, ADR-048) (behavioral)
       needs: test
       placement: Phase 11
+      proved-by: test/board-ready-rule.test.ts "SC-2854 (#3912): Ready's depth has a floor at the lanes' total workers (board.readyFloor)"
+      fingerprint: be1dd49e

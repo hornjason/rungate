@@ -2628,6 +2628,43 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 90_000);
 
+  test("SC-2854 (#3948): board-ready prints one `UNSET: board.readyFloor` line with the key unset, and none with it set", async () => {
+    // The script's own call site: `readyFloorUnsetLine` is covered as a function in
+    // test/board-ready-rule.test.ts, and deleting the `console.log` of it here leaves that green.
+    // ONE variable differs between the two trees: `board.readyFloor`.
+    const treeWithFloor = (floor: number | null): string => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "board-ready-floor-")));
+      const config = JSON.parse(readFileSync(join(ROOT, ".claude", "rungate", "config.json"), "utf-8"));
+      config.board.id = PROJECT;
+      if (floor === null) delete config.board.readyFloor;
+      else config.board.readyFloor = floor;
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify(config, null, 2));
+      return root;
+    };
+    const board = plan({
+      items: [{ itemId: "PVTI_a", number: 101, status: "Backlog", blockedBy: 0, assignees: 0, milestone: FOCUS }],
+      openIssues: [101],
+    });
+    const unset = treeWithFloor(null);
+    const set = treeWithFloor(4);
+    let fake = startFakeGitHub(board);
+    try {
+      const without = await runWithout(fake, ["--top-up", "--project-root", unset]);
+      expect(without.code, without.out).toBe(0);
+      expect(without.out.match(/UNSET: board\.readyFloor/g) ?? [], without.out).toHaveLength(1);
+      await fake.stop();
+
+      fake = startFakeGitHub(board);
+      const withFloor = await runWithout(fake, ["--top-up", "--project-root", set]);
+      expect(withFloor.code, withFloor.out).toBe(0);
+      expect(withFloor.out).not.toMatch(/UNSET: board\.readyFloor/);
+    } finally {
+      for (const d of [unset, set]) rmSync(d, { recursive: true, force: true });
+      await fake.stop();
+    }
+  }, 90_000);
+
   test("BR-75: a blocked incumbent of Ready is demoted, by its OWN item id", async () => {
     // The demotion path, and the one that carries both mutations #1935 names.
     // The write target comes from `readyIncumbents`, gathered on the `holds`

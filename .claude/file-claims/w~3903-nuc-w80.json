@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3903-nuc-w80",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/scaffold/setup-steps.ts",
+        "scripts/scaffold-project.ts",
+        "test/setup-ai-review.test.ts"
+      ],
+      "issue": 3903
+    }
+  ]
+}

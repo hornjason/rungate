@@ -1,5 +1,6 @@
 /**
  * Covers SC-2710, SC-2711, SC-2712, SC-2715, SC-2716, SC-2719, SC-2723 (specs/BOARD-FLOW-SPEC.md).
+ * Covers SC-2854 (specs/SPEC-TO-BOARD-PIPELINE-SPEC.md), ADR-048: the `#3912` describe below.
  *
  * ## The mutation battery, predicted before it was run
  *
@@ -2303,7 +2304,7 @@ describe("#3847: a needs-criterion refusal names a near-miss declaration", () =>
   });
 });
 
-describe("#3912: Ready's depth has a floor at the lanes' total workers (board.readyFloor)", () => {
+describe("SC-2854 (#3912): Ready's depth has a floor at the lanes' total workers (board.readyFloor)", () => {
   // Throughput of 1 card in 10 days gives readyCap 1: the fleetglass reading.
   const slow = { delivered: 1, days: 10 };
   // 12 cards in 1 day gives floor(12 * 0.5) = 6.

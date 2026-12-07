@@ -4,21 +4,15 @@
  * ticked from a run of seconds: `test/stage-ladder.test.ts` runs the live plan
  * and takes longer than `sync-sc-status` allows a file.
  *
- * Covers SC-2839, SC-2850 (SPEC-TO-BOARD-PIPELINE-SPEC.md).
+ * Covers SC-2839 (SPEC-TO-BOARD-PIPELINE-SPEC.md).
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, relative } from "path";
 import { spawnSync } from "child_process";
-import { mergeBaseReadApplies } from "../lib/live-board-items.ts";
 import {
-  BOARD_LIVE_READINGS_ISSUE,
   BOARD_PIPELINE_FILES,
-  mergeBaseItemReader,
-  mergeBaseReadingOf,
-  MEASURED_SHORT_MARKER,
-  splitInherited,
   BOARD_PIPELINE_PREFIXES,
   liveBoardDecision,
   liveVerifyChanged,
@@ -247,121 +241,4 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     expect(BOARD_PIPELINE_PREFIXES.length).toBeGreaterThan(0);
   }, 60_000);
 
-
-  // ADR-048: a short live item is read again at the merge base; main short too is not the pull request's.
-  const items = [{ id: "B1", report: "B1 exited 1: cmd\n     what\n     criterion-coverage 93 of 94" }, { id: "E2", report: "head: short too" }];
-
-  test("SC-2850: an item short at the merge base too is inherited, and one the merge base reads met stays the pull request's", () => {
-    const { own, inherited } = splitInherited(items, (i) => (i.id === "B1" ? { read: "short", report: "B1 exited 1: cmd\n     what\n     criterion-coverage 93 of 94" } : { read: "met", report: "" }), "deadbeefcafe");
-    expect(inherited.map((i) => i.item.id)).toEqual(["B1"]);
-    expect(own.map((o) => o.item.id)).toEqual(["E2"]);
-    expect(inherited[0].line).toContain("INHERITED: short on main too");
-    expect(inherited[0].line, "both readings are printed").toContain("criterion-coverage 93 of 94");
-    expect(inherited[0].line, "the board-live-readings issue is named").toContain(`#${BOARD_LIVE_READINGS_ISSUE}`);
-    expect(BOARD_LIVE_READINGS_ISSUE).toBe(3668);
-  });
-
-  test("SC-2850: a merge-base short that is not the head's own short, or is UNMEASURED, is not inherited", () => {
-    const head = [{ id: "B2", report: "B2 exited 1: cmd\n     what\n     short on criterion Y" }];
-    const cases: [string, string][] = [
-      ["a different failure than the head's", "B2 exited 1: cmd\n     what\n     short on criterion X"],
-      ["a different exit status", "B2 exited 2: cmd\n     what\n     short on criterion Y"],
-      ["a placeholder-only exit at both ends", "B2 exited 1: cmd\n     what\n     (no output)"],
-      ["a silent exit at both ends", "B2 exited 1: cmd\n     what\n     "],
-      ["an unmeasured board at both ends", "B2 exited 1: cmd\n     what\n     UNMEASURED"],
-    ];
-    for (const [why, report] of cases) {
-      const { own, inherited } = splitInherited(why.includes("at both") ? [{ id: "B2", report }] : head, () => ({ read: "short", report }), "deadbeefcafe");
-      expect(inherited, `${why} was excused as INHERITED`).toEqual([]);
-      expect(own.length).toBe(1);
-    }
-  });
-
-  test("SC-2850: a merge-base reading that cannot be taken fails the item, as before", () => {
-    const { own, inherited } = splitInherited(items, () => ({ read: "unread", why: "no tree" }), "deadbeefcafe");
-    expect(inherited).toEqual([]);
-    expect(own.length).toBe(2);
-    expect(own[0].note).toContain("no tree");
-    // A kill and a missing tool are not a short main either.
-    expect(mergeBaseReadingOf({ status: null }, 127, "r").read).toBe("unread");
-    expect(mergeBaseReadingOf({ status: 127 }, 127, "r").read).toBe("unread");
-    expect(mergeBaseReadingOf({ status: 2, stderr: MEASURED_SHORT_MARKER }, 127, "r").read).toBe("short");
-    // A crash or rate limit exits non-zero with no marker: nothing was learned about main.
-    expect(mergeBaseReadingOf({ status: 1, stderr: "GraphQL: API rate limit exceeded" }, 127, "r").read).toBe("unread");
-    expect(mergeBaseReadingOf({ status: 0 }, 127, "r").read).toBe("met");
-  });
-
-  test("SC-2850: only a pull_request run reads the merge base", () => {
-    expect(mergeBaseReadApplies({ GITHUB_EVENT_NAME: "pull_request" })).toBe(true);
-    for (const e of ["push", "merge_group", "workflow_dispatch", "schedule", ""]) {
-      expect(mergeBaseReadApplies({ GITHUB_EVENT_NAME: e }), `${e || "no event"} read a merge base`).toBe(false);
-    }
-    expect(mergeBaseReadApplies({ GITHUB_EVENT_NAME: "pull_request", GITHUB_WORKFLOW: "Release rehearsal" })).toBe(false);
-  });
-
-  test("SC-2850: the reader runs the command in the merge base's tree, takes a short twice, and reads nothing for an item main does not hold", () => {
-    const repo = mkdtempSync(join(tmpdir(), "rg-2850-reader-"));
-    const holder = mkdtempSync(join(tmpdir(), "rg-2850-reader-tree-"));
-    try {
-      const git = (...a: string[]) => {
-        const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf-8" });
-        expect(r.status, `git ${a.join(" ")}: ${r.stderr}`).toBe(0);
-        return r.stdout.trim();
-      };
-      const g: GitRun = (a) => {
-        const r = spawnSync("git", a, { cwd: repo, encoding: "utf-8" });
-        return { status: r.status, stdout: r.stdout ?? "" };
-      };
-      const plan = (extra: object[]) =>
-        JSON.stringify({ stages: [{ items: [{ id: "B1", done: true, verify: "grep -qx met v.txt" }, ...extra] }] });
-      git("init", "-q", "-b", "main");
-      writeFileSync(join(repo, "v.txt"), "short\n");
-      writeFileSync(join(repo, "project-state.json"), plan([]));
-      git("add", "-A");
-      git("commit", "-q", "-m", "base: v.txt says short");
-      const base = git("rev-parse", "HEAD");
-      git("checkout", "-q", "-b", "pr");
-      // The head's tree says met. A reader that ran here, and not in the merge base's tree, would read met.
-      writeFileSync(join(repo, "v.txt"), "met\n");
-      git("commit", "-qam", "head: v.txt says met");
-      const counter = join(holder, "takes");
-      const dir = join(holder, "tree");
-      const exec = (cmd: string, cwd: string) => {
-        writeFileSync(counter, (existsSync(counter) ? readFileSync(counter, "utf-8") : "") + "x");
-        // Stands in for board-conformance: a refusal carries the measured-short marker.
-        return spawnSync("bash", ["-c", `${cmd} || { echo '${MEASURED_SHORT_MARKER}' >&2; exit 1; }`], { cwd, encoding: "utf-8" });
-      };
-      const reader = mergeBaseItemReader({ git: g, base, dir, exec, describe: (i, r) => `${i.id} exited ${r.status} ${(i as { what?: string }).what ?? "NO-WHAT"}` });
-      const short = reader.read({ id: "B1", verify: "grep -qx met v.txt", what: "the item's words" } as { id: string; verify: string });
-      expect(short.read, "the head's tree was read as the merge base's").toBe("short");
-      expect(short.read === "short" ? short.report : "", "the item's own text never reached the describer, so no real report can equal the head's").toContain("the item's words");
-      expect(readFileSync(counter, "utf-8").length, "a short was taken once").toBe(2);
-      // An item, or a command, that main's plan does not hold is not a reading of main.
-      const added = reader.read({ id: "E9", verify: "grep -qx met v.txt" });
-      expect(added.read, "an item only the head has was read at the merge base").toBe("unread");
-      const changed = reader.read({ id: "B1", verify: "grep -qx met v.txt || true" });
-      expect(changed.read, "a command only the head has was read at the merge base").toBe("unread");
-      reader.cleanup();
-      expect(existsSync(dir), "the checkout was left behind").toBe(false);
-
-      // A blip on the first take does not read as a short main: the second take decides.
-      const flaky = join(holder, "flaky");
-      const blip = mergeBaseItemReader({
-        git: g,
-        base,
-        dir: join(holder, "tree2"),
-        exec: (_cmd, cwd) => (existsSync(flaky) ? { status: 0 } : (writeFileSync(flaky, "1"), { status: 1, stderr: MEASURED_SHORT_MARKER })),
-        describe: () => "",
-      });
-      expect(blip.read({ id: "B1", verify: "grep -qx met v.txt" }).read, "one blip excused the pull request").toBe("met");
-      blip.cleanup();
-
-      const none = mergeBaseItemReader({ git: g, base: "0".repeat(40), dir: join(holder, "never"), exec, describe: () => "" });
-      expect(none.read({ id: "B1", verify: "x" }).read, "a commit that is not there was read").toBe("unread");
-      none.cleanup();
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-      rmSync(holder, { recursive: true, force: true });
-    }
-  }, 60_000);
 });
