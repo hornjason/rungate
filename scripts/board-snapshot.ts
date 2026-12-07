@@ -1138,8 +1138,8 @@ export async function main(
   // enumeration here would be a second decider that no behavioural case
   // could separate from the first.
   //
-  // `servesNone` is the literal `NAMES_NONE` string, which is the one way
-  // this repository spells the declaration (SC-2609). Matching anything
+  // `servesNone` is the `NAMES_NONE` words in any letter case (SC-2852), and
+  // no other spelling (SC-2609). Matching anything
   // looser — "no criterion", "n/a" — would let an issue opt out by accident,
   // and the entire criterion is that *has not said* and *says none* are
   // different facts.
