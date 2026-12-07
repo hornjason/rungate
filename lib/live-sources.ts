@@ -1,0 +1,236 @@
+/**
+ * ADR-048 row 2 (#3942): every case in the required `test` whose verdict reads
+ * a source outside the tree is on ONE declared list, and a job with network
+ * access refused names the ones the list does not hold.
+ *
+ * Why a list and a job, not a rule: the shared reds (ADR-048 class 1) were
+ * cases whose verdict moved with the live board or the npm registry and not
+ * with the pull request's diff. Nothing in the tree said which cases those
+ * are, so each new one was found by the next red. The list is the declaration;
+ * the job is the check that the declaration is complete for the cases it can
+ * see: a case that reads outside the tree, is not listed, and FAILS with the
+ * network gone is named there. A case that catches the refusal, skips or passes
+ * offline gives the job nothing to see and reads GREEN; observing the attempt
+ * (a preload on fetch and net connect) would close that and is not built here.
+ *
+ * What the job reads: the `test-no-network` job of `.github/workflows/ci.yml`
+ * runs the suite inside a network namespace that has no route out and writes a
+ * junit report. `bun lib/live-sources.ts <junit.xml>` reads it and exits
+ * non-zero when
+ *  - a case failed and the list does not name it (UNDECLARED), or
+ *  - the report holds no case at all (UNMEASURED: a job that read nothing is
+ *    not a job that passed).
+ * A listed case that failed is the list working, and is not a finding.
+ * A case that fails there for a reason that is not the network (a plain bug)
+ * is red in the required `test` as well, so it is nothing new here.
+ *
+ * Where each case runs (the `where` field) is the other half of SC-2851 and is
+ * read by the cases themselves: `merge-base` is the live-board items, which a
+ * pull request's `test` runs only under SC-2850's merge-base rule
+ * (`mergeBaseReadApplies`, lib/live-board-items.ts); `release` is a registry
+ * reading, which belongs in `release.yml` or a reading on main. Moving the
+ * registry cases there is #3943; until it lands they are listed as `release`
+ * and the job still names them as declared.
+ */
+import { readFileSync } from "node:fs";
+import { LIVE_BOARD_ITEM_IDS } from "./live-board-items";
+
+/** The two sources outside the tree the required `test` reads (ADR-048). */
+export type LiveSource = "github-api" | "npm-registry";
+
+/** Where a declared case is allowed to run once SC-2851 holds. */
+export type LiveCaseHome = "merge-base" | "release";
+
+export interface LiveSourceCase {
+  /** Repo-relative path of the test file. */
+  file: string;
+  /** The case's own name, exactly as the junit report prints it (`name=`). */
+  name: string;
+  source: LiveSource;
+  where: LiveCaseHome;
+  /** One sentence: what outside the tree its verdict reads. */
+  why: string;
+}
+
+/**
+ * The name a file that did not LOAD is given. A top-level `await` that throws
+ * (test/distribution-standing.test.ts reads the registry that way) makes bun
+ * print "# Unhandled error between tests" under the file's header and write NO
+ * `<testcase>` to the junit report, so the report alone cannot see it. A list
+ * entry with this name declares that the whole file may fail to load.
+ */
+export const FILE_LOAD_NAME = "(file did not load)";
+
+/**
+ * THE declared list. Adding a case here is a reviewed diff: it says the case's
+ * verdict can change with no change in the pull request.
+ */
+export const LIVE_SOURCE_CASES: readonly LiveSourceCase[] = [
+  // The SC-823 registry cases. `distribution-standing` awaits the registry at
+  // the top of the file, so with the registry gone the FILE does not load and
+  // writes no case at all: that is the (file did not load) entry (#3942).
+  { file: "test/distribution-standing.test.ts", name: FILE_LOAD_NAME, source: "npm-registry", where: "release", why: "awaits the npm registry at the top of the file; with it unreachable the file does not load" },
+  { file: "test/distribution-standing.test.ts", name: "the published version in SUCCESS.md is one the registry serves", source: "npm-registry", where: "release", why: "asks the registry whether the version SUCCESS.md names is served" },
+  { file: "test/distribution-standing.test.ts", name: "the live tree has no distribution violations", source: "npm-registry", where: "release", why: "measures the live tree against what the registry serves" },
+  { file: "test/distribution-standing.test.ts", name: "the live tree's version is one a consumer can obtain, or is being published now", source: "npm-registry", where: "release", why: "asks the registry whether a consumer can obtain the tree's version" },
+  { file: "test/distribution-currency.test.ts", name: "the live reading was TAKEN — a registry nobody could reach reds here", source: "npm-registry", where: "release", why: "asserts a registry reading happened; UNMEASURED without the registry" },
+  { file: "test/published-artifact.test.ts", name: "the live standing is MEASURED — a registry nobody could reach reds here", source: "npm-registry", where: "release", why: "asserts the tarball standing was measured against the registry" },
+  { file: "test/published-artifact.test.ts", name: "the live reading is RECORDED, and whether it gates is a release decision", source: "npm-registry", where: "release", why: "records the live registry reading" },
+  { file: "test/publish-window.test.ts", name: "it resolves the package this repo publishes", source: "npm-registry", where: "release", why: "resolves this repo's package name against the registry" },
+  // Cases that build a package in a temp dir and run `bun install` or the
+  // package's own scripts, which reach the registry or GitHub from there.
+  { file: "test/package-board.test.ts", name: "(unnamed)", source: "npm-registry", where: "release", why: "the beforeAll runs `bun install` on the built package, which reads the registry" },
+  { file: "test/installed-brief.test.ts", name: "(unnamed)", source: "npm-registry", where: "release", why: "the beforeAll runs `bun install` in the unpacked package, which reads the registry" },
+  { file: "test/package-review.test.ts", name: "ai-review-findings blocks a blocking payload and names the finding, and passes a clean one", source: "npm-registry", where: "release", why: "runs the packaged script from a temp copy that resolves its dependencies from the registry" },
+  { file: "test/package-review.test.ts", name: "ai-review-merge-drafts writes the union of two drafts, keeping the blocking finding once", source: "npm-registry", where: "release", why: "runs the packaged script from a temp copy that resolves its dependencies from the registry" },
+  { file: "test/package-review.test.ts", name: "ai-review-threads reaches its own GitHub read, which only its script makes", source: "npm-registry", where: "release", why: "runs the packaged script from a temp copy that resolves its dependencies from the registry" },
+  { file: "test/board-live-readings.test.ts", name: "the exit constants are the only exits: a lib with them set to 0 does not refuse", source: "npm-registry", where: "release", why: "runs a lib copy in /tmp that has no node_modules and resolves them from the registry" },
+  { file: "test/scaffold-installable.test.ts", name: "bun install succeeds in a temp dir with no sibling harness", source: "npm-registry", where: "release", why: "`bun install` in a temp dir reads the registry" },
+  { file: "test/scaffold-installable.test.ts", name: "the version actually installed is the one the range asked for", source: "npm-registry", where: "release", why: "reads the version `bun install` fetched from the registry" },
+  { file: "test/scaffold-installable.test.ts", name: "and the lockfile it pins is resolvable again from scratch", source: "npm-registry", where: "release", why: "re-resolves the lockfile from scratch against the registry" },
+  // The stage ladder's live plan: the items' verify commands read the board.
+  { file: "test/stage-ladder.test.ts", name: "every DONE item's verify command exits 0 — this is what 'done' means", source: "github-api", where: "merge-base", why: "runs the live-board items' verify commands, which read the GitHub API (ADR-042 Decision 1)" },
+  { file: "test/stage-ladder.test.ts", name: "the overall goal's command produces a VERDICT about the board, whichever verdict that is", source: "github-api", where: "merge-base", why: "runs the overall goal's command, which reads the GitHub API" },
+];
+
+/** One case of one junit report. */
+export interface SuiteCase {
+  file: string;
+  name: string;
+  classname: string;
+  failed: boolean;
+}
+
+const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
+
+function decode(text: string): string {
+  // One pass, so `&amp;#39;` decodes to the text `&#39;` and not on to `'`.
+  return text.replace(/&(?:amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-fA-F]+));/g, (m, dec, hex) =>
+    dec ? String.fromCodePoint(Number(dec)) : hex ? String.fromCodePoint(parseInt(hex, 16)) : (ENTITIES[m] ?? m));
+}
+
+function attributes(tag: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of tag.matchAll(/([A-Za-z_:][\w:.-]*)="([^"]*)"/g)) out[m[1]] = decode(m[2]);
+  return out;
+}
+
+/**
+ * Every `<testcase>` of a bun junit report, with whether it failed. A case is
+ * failed when it holds a `<failure>` or an `<error>` child; `<skipped>` is not
+ * a failure and not a pass, and is read as neither.
+ */
+export function parseJunitCases(xml: string): SuiteCase[] {
+  const cases: SuiteCase[] = [];
+  const re = /<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g;
+  for (const m of xml.matchAll(re)) {
+    const attrs = attributes(m[1]);
+    const body = m[3] ?? "";
+    cases.push({
+      file: attrs.file ?? "",
+      name: attrs.name ?? "",
+      classname: attrs.classname ?? "",
+      failed: /<(failure|error)\b/.test(body),
+    });
+  }
+  return cases;
+}
+
+
+/** Files bun's console log says failed between tests, as failed cases of {@link FILE_LOAD_NAME}. */
+export function parseUnhandledFiles(log: string): SuiteCase[] {
+  const files = new Set<string>();
+  // The marker belongs to the LAST file header above it, however many cases
+  // printed in between: an error after a file's first case is still that file's.
+  let current = "";
+  for (const line of log.split(/\r?\n/)) {
+    const header = /^(\S+\.test\.[cm]?[jt]sx?):$/.exec(line);
+    if (header) current = header[1];
+    else if (line.startsWith("# Unhandled error between tests") && current) files.add(current);
+  }
+  return [...files].map((file) => ({ file, name: FILE_LOAD_NAME, classname: "", failed: true }));
+}
+
+/**
+ * Is this text bun's console log of a finished run? Bun ends every run with
+ * "Ran N tests across M files." An empty log, or one in a format the reader
+ * does not know, would let a file that failed to load read GREEN, so the CLI
+ * calls it UNMEASURED instead.
+ */
+export function isBunRunLog(log: string): boolean {
+  return /^Ran \d+ tests? across \d+ files?\./m.test(log);
+}
+
+export function isDeclared(c: SuiteCase, declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES): boolean {
+  return declared.some((d) => d.file === c.file && d.name === c.name);
+}
+
+/** The cases that failed with the network refused and that the list does not name. */
+export function undeclaredFailures(cases: readonly SuiteCase[], declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES): SuiteCase[] {
+  return cases.filter((c) => c.failed && !isDeclared(c, declared));
+}
+
+export interface NoNetworkReading {
+  /** RED names undeclared cases; UNMEASURED read no case; GREEN is neither. */
+  verdict: "GREEN" | "RED" | "UNMEASURED";
+  lines: string[];
+}
+
+/** The job's whole decision, from the junit text: pure, so a test plants the report. */
+export function noNetworkReading(xml: string, declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES, log = ""): NoNetworkReading {
+  const cases = [...parseJunitCases(xml), ...parseUnhandledFiles(log)];
+  if (cases.length === 0) {
+    return { verdict: "UNMEASURED", lines: ["UNMEASURED: the junit report holds no case, so nothing was read with the network refused."] };
+  }
+  const undeclared = undeclaredFailures(cases, declared);
+  const declaredFailed = cases.filter((c) => c.failed && isDeclared(c, declared)).length;
+  if (undeclared.length === 0) {
+    return { verdict: "GREEN", lines: [`${cases.length} cases read with the network refused; ${declaredFailed} failed and every one is on the declared list (lib/live-sources.ts).`] };
+  }
+  return {
+    verdict: "RED",
+    lines: [
+      `${undeclared.length} case(s) fail with the network refused and are not on the declared list, so their verdict reads a source outside the tree:`,
+      ...undeclared.map((c) => `UNDECLARED: ${c.file} :: ${c.classname ? `${c.classname} > ` : ""}${c.name}`),
+      "Add each to LIVE_SOURCE_CASES in lib/live-sources.ts, or make the case read nothing outside the tree (ADR-048, row 2).",
+    ],
+  };
+}
+
+/** The live-board plan items, which the stage ladder's own case reads (ADR-042 Decision 1). */
+export function liveBoardItemIds(): readonly string[] {
+  return LIVE_BOARD_ITEM_IDS;
+}
+
+if (import.meta.main) {
+  const path = process.argv[2];
+  if (!path) {
+    console.error("usage: bun lib/live-sources.ts <junit.xml> [bun-console.log]");
+    process.exit(2);
+  }
+  const logPath = process.argv[3];
+  let xml = "";
+  try {
+    xml = readFileSync(path, "utf8");
+  } catch (e) {
+    console.error(`UNMEASURED: ${path} could not be read: ${(e as Error).message}`);
+    process.exit(1);
+  }
+  let log = "";
+  if (logPath) {
+    try {
+      log = readFileSync(logPath, "utf8");
+    } catch (e) {
+      // Without the log a file that failed to load is invisible: not GREEN.
+      console.error(`UNMEASURED: ${logPath} could not be read: ${(e as Error).message}`);
+      process.exit(1);
+    }
+    if (!isBunRunLog(log)) {
+      console.error(`UNMEASURED: ${logPath} is not bun's console log of a finished run (no "Ran N tests across M files." line), so a file that failed to load would be invisible.`);
+      process.exit(1);
+    }
+  }
+  const reading = noNetworkReading(xml, LIVE_SOURCE_CASES, log);
+  for (const line of reading.lines) console.log(line);
+  process.exit(reading.verdict === "GREEN" ? 0 : 1);
+}

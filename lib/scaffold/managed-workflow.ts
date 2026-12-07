@@ -891,7 +891,7 @@ export function jobNames(text: string): string[] {
  * A name here is removed when it is not regenerated. Add a conditionally
  * emitted job to this set in the same commit that makes it conditional.
  */
-const HARNESS_OWNED_JOBS = new Set(["test", "test-shard", "gates"]);
+const HARNESS_OWNED_JOBS = new Set(["test", "test-shard", "gates", "test-no-network"]);
 
 function mergeJobsSection(before: Section, generated: Section): string[] {
   const g = parseJobsSection(generated.lines);
