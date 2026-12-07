@@ -771,12 +771,16 @@ Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
 - [ ] SC-2851: Every case in the required `test` whose verdict reads a source outside the tree (the GitHub API, the npm registry) is named in one declared list; a pull request's or push's required `test` runs a declared case only under SC-2850's merge-base rule, and otherwise it runs in `release.yml` or as a reading on main; the SC-823 registry cases are on the list; and a non-required CI job runs the suite with network access refused and goes red naming every case whose verdict changes that the list does not name (ADR-048) (behavioral)
       needs: test
       placement: Phase 11
-- [ ] SC-2852: An issue declares it serves no criterion when its title or body contains the words `serves no criterion`, in any letter case; the words with any other spelling still answer nothing and are named by `nearMissDeclaration`, and the label, `criteria-named` and `closing-references` read that one decider (ADR-048; amends SC-2609's exact-literal rule) (behavioral)
+- [x] SC-2852: An issue declares it serves no criterion when its title or body contains the words `serves no criterion`, in any letter case; the words with any other spelling still answer nothing and are named by `nearMissDeclaration`, and the label, `criteria-named` and `closing-references` read that one decider (ADR-048; amends SC-2609's exact-literal rule) (behavioral)
       needs: test
       placement: Phase 11
+      proved-by: test/board-mirror.test.ts "SC-2852: criterionAnswer reads `serves no criterion` in any letter case"
+      fingerprint: f3d9481f
 - [ ] SC-2853: A criterion successor whose criterion is `needs: run` is filed with the `needs-run` label, and rungate's config and scaffold's default `board.holdLabels` both name `needs-run` (this amends SC-2845's default to `helm-hold, ready-for-human, needs-info, needs-run`), so it never enters Ready as startable; a successor of any other `needs` kind carries no label (#3911, ADR-048) (behavioral)
       needs: test
       placement: Phase 11
-- [ ] SC-2854: Ready's depth is the larger of `readyCap`'s throughput cap and `board.readyFloor` when that key is set; with the key unset, depth is today's and board-ready prints one `UNSET: board.readyFloor` line, as the other unset board keys print (#3912, ADR-048) (behavioral)
+- [x] SC-2854: Ready's depth is the larger of `readyCap`'s throughput cap and `board.readyFloor` when that key is set; with the key unset, depth is today's and board-ready prints one `UNSET: board.readyFloor` line, as the other unset board keys print (#3912, ADR-048) (behavioral)
       needs: test
       placement: Phase 11
+      proved-by: test/board-ready-rule.test.ts "SC-2854 (#3912): Ready's depth has a floor at the lanes' total workers (board.readyFloor)"
+      fingerprint: be1dd49e

@@ -254,11 +254,22 @@ describe("#3847: the criterion refusal names a near-miss declaration", () => {
     return closingRequirementMessage(f!, 9);
   };
 
-  test("'Serves no criterion: x' is still refused, and the refusal names the near miss", () => {
-    const msg = refuse("t", "Serves no criterion: cleanup");
-    expect(msg).toContain('#7: Found "Serves no criterion" — the declaration is lowercase: "serves no criterion"');
-    expect(nearMissDeclaration("Serves no criterion: cleanup")).toBe("Serves no criterion");
-    expect(criterionAnswer({ title: "t", body: "Serves no criterion" }, ["SC-1"]).answered).toBe(false);
+  // SC-2852: letter case no longer matters; spacing and spelling still do.
+  test("SC-2852: 'Serves no criterion: x' answers, in any letter case", () => {
+    for (const body of ["Serves no criterion: cleanup", "SERVES NO CRITERION", "Serves No Criterion"]) {
+      expect(criterionAnswer({ title: "t", body }, ["SC-1"]).servesNone).toBe(true);
+      expect(criterionAnswer({ title: "t", body }, ["SC-1"]).answered).toBe(true);
+      expect(nearMissDeclaration(body)).toBeNull();
+    }
+    expect(criterionAnswer({ title: "Serves No Criterion", body: "" }, ["SC-1"]).answered).toBe(true);
+  });
+
+  test("SC-2852: another spelling still answers nothing, and the refusal names it", () => {
+    const msg = refuse("t", "Serves  No Criterion: cleanup");
+    expect(msg).toContain('#7: Found "Serves  No Criterion" — the declaration is "serves no criterion" with single spaces, in any letter case');
+    expect(nearMissDeclaration("Serves  No Criterion: cleanup")).toBe("Serves  No Criterion");
+    expect(criterionAnswer({ title: "t", body: "Serves  No Criterion" }, ["SC-1"]).answered).toBe(false);
+    expect(criterionAnswer({ title: "t", body: "Observes No Criterion" }, ["SC-1"]).answered).toBe(false);
   });
 
   test("the exact literal passes as today", () => {
@@ -275,8 +286,8 @@ describe("#3847: the criterion refusal names a near-miss declaration", () => {
     expect(msg).toEndWith("re-run this check after: rerun-it");
   });
 
-  test("a case variant sitting after an exact literal is not what is reported", () => {
-    expect(nearMissDeclaration("serves no criterion, Serves No Criterion")).toBe("Serves No Criterion");
+  test("a misspelling sitting after a good declaration is still what is reported", () => {
+    expect(nearMissDeclaration("serves no criterion, Serves  No Criterion")).toBe("Serves  No Criterion");
   });
 });
 
@@ -288,6 +299,7 @@ describe("#3847: nearMissDeclaration matches the phrase, not a longer word or a 
   test("a break between the words is not spanned", () => {
     expect(nearMissDeclaration("Serves\nno criterion")).toBeNull();
     expect(nearMissDeclaration("Serves  No   Criterion")).toBe("Serves  No   Criterion");
+    expect(nearMissDeclaration("Serves\tno criterion")).toBe("Serves\tno criterion");
   });
 });
 
