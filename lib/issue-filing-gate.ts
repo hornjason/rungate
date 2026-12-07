@@ -2596,7 +2596,7 @@ export function noCriterionReason(): string {
     `criteria-named reading counts it short, and that reading runs inside every open pull ` +
     `request's stage-ladder shard. Name the criterion it serves as ` +
     `\`It serves SC-<id>: …\`, using an id a spec under specs/ states, or, if it serves none, ` +
-    `write \`It ${NAMES_NONE}: …\` — those words exactly, in lower case`
+    `write \`It ${NAMES_NONE}: …\` — those words, single-spaced, in any letter case`
   );
 }
 

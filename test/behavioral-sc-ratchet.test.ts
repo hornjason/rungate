@@ -96,7 +96,8 @@ const SPECS = join(ROOT, "specs");
 // 49: SC-2843 (#3901) is ticked by test/setup-bot.test.ts, which runs the real `scaffold --bot` CLI and feeds the writer fakes that refuse, that omit the login from the board response, and that leave the invitation pending; counting any of those as done turns it red.
 // 51: SC-2854 (#3948) is ticked by test/board-ready-rule.test.ts, whose #3912 cases run `readyDepth` with the floor above and below throughput and unset, and `readyFloorUnsetLine` with and without the key, and test/board-ready-fanout.test.ts runs the real script with the key unset and set and counts the `UNSET: board.readyFloor` lines (removing the print turns it red); replacing `max` with the throughput cap or the floor alone reddens them.
 // 50: SC-2846 (#3903) is ticked by test/setup-ai-review.test.ts, which runs `--ai-review` against a scratch project and reads the block back through the job's own `vertexCiConfig`; skipping that check, or offering Bedrock, turns it red (mutated both ways).
-const BEHAVIORAL_TICKED_RATCHET = 51;
+// 52: SC-2852 (#3944) is ticked by test/board-mirror.test.ts, which runs `criterionAnswer` and `nearMissDeclaration` over any letter case, a doubled space, a tab and a longer word ("Observes"), and test/closing-reference-audit.test.ts runs the refusal's near-miss line; restoring the case-sensitive `includes` turns both red (mutation shown by the failing run before the change).
+const BEHAVIORAL_TICKED_RATCHET = 52;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];
