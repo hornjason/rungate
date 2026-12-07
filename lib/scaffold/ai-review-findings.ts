@@ -2234,7 +2234,7 @@ export type CitedTextReading =
  */
 export type CitedTextReader = (
   key: string,
-  thread: PopulationThread & { commitOid?: string | null },
+  thread: PopulationThread & { commitOid?: string | null; path?: string | null },
   index: number,
 ) => CitedTextReading | null;
 
@@ -2488,7 +2488,7 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
       write: true,
       state: "success",
       description: cutDescription(
-        `Every finding thread is answered: ${removed.length} by the commit that removed its cited line (${commits}), the rest by a reply.`,
+        `Answered: ${removed.length} by the commit that removed the cited line (${commits}), the rest by a reply.`,
       ),
     };
   }

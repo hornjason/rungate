@@ -790,6 +790,15 @@ describe("CRC-B18: the decision counts a removed cited line as an answer", () =>
     expect(d).toMatchObject({ state: "success", description: "Every finding thread has a reply from a person." });
   });
 
+  test("the reader is handed the thread's own path, since the key's file part is lowercased", () => {
+    const seen: (string | null | undefined)[] = [];
+    decide([{ ...keyed(), path: "Lib/Foo.ts" }], (_key, thread) => {
+      seen.push(thread.path);
+      return { kind: "stands" };
+    });
+    expect(seen).toEqual(["Lib/Foo.ts"]);
+  });
+
   test("one removed and one standing: failure, and only the standing one is owed", () => {
     const gone = keyed("const gone = 1;");
     const stands = keyed("const stands = 2;");
@@ -834,6 +843,28 @@ describe("CRC-B18: the script reads the head's file and the pull request's commi
 
   test("text gone but no commit on the pull request is shown to remove it is failure", () => {
     const r = run(base({ commits: { [COMMIT_FIX]: { files: [{ filename: "a.ts", patch: patch("something else") }] }, [HEAD]: { files: [] } } }));
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a commit before the thread's own commit is not searched: that removal predates the finding", () => {
+    const r = run(base({
+      prCommits: [COMMIT_FIX, OLD, HEAD],
+      commits: { [COMMIT_FIX]: { files: [{ filename: "a.ts", patch: patch(CITED) }] }, [HEAD]: { files: [] } },
+    }));
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a removed line that itself begins with -- (a SQL comment) is found", () => {
+    const sql = "-- drop the cache";
+    const r = runScript({
+      threads: graphqlThreads([keyed(sql)]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review",
+      head: { ...base({}), commits: { [COMMIT_FIX]: { files: [{ filename: "a.ts", patch: patch(sql) }] }, [HEAD]: { files: [] } } },
+    });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("a commit whose files cannot be read leaves the thread unanswered", () => {
+    const r = run(base({ commits: { [COMMIT_FIX]: {}, [HEAD]: { files: [] } } }));
     expect(r.status).toMatchObject({ state: "failure" });
   });
 

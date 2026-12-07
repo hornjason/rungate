@@ -155,7 +155,7 @@ function removedLines(patch: unknown): string[] {
   if (typeof patch !== "string") return [];
   return patch
     .split("\n")
-    .filter(l => l.startsWith("-") && !l.startsWith("---"))
+    .filter(l => l.startsWith("-"))
     .map(l => normaliseLineText(l.slice(1)));
 }
 
@@ -217,7 +217,8 @@ export function citedTextReader(repo: string, pr: number, sha: string): CitedTex
 
   return (key, thread) => {
     const text = anchorTextOf(anchorOnlyKey(key));
-    const path = key.split("\u0000")[0] ?? "";
+    // The key's file part is lowercased by carryKey; the contents API is case-sensitive, so prefer the thread's own path.
+    const path = thread.path || (key.split("\u0000")[0] ?? "");
     if (text === null || path === "") return null;
     const lines = fileAtHead(path);
     if (lines === null) return { kind: "unreadable", why: `${path} could not be read at the head` };
