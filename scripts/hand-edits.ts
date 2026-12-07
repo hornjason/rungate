@@ -348,6 +348,7 @@ export async function main(
     lines: [
       `${COMMAND}: SHORT — ${verdict.edits.length} hand edit(s) since ${verdict.since} on the ${prefix} family:`,
       ...verdict.edits.map(e => `  ${e}`),
+      // A trailer in parentheses, not an edit: edit lines start "  #<issue> ".
       ...(inversion === "" ? [] : [`  (${inversion.slice(2)})`]),
     ],
   };
