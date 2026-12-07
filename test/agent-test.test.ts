@@ -135,6 +135,66 @@ describe("#3486: agent-test runs the changed test files plus the census line", (
     }
   });
 
+  // #3996: the third router. `lib/a.ts` holds a literal; `test/b.test.ts` reads it as text and
+  // asserts it without importing it, so neither the diff nor the census names the test.
+  function textFixture(): string {
+    const dir = fixture();
+    mkdirSync(join(dir, "lib"));
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "lib/a.ts"), 'export const a = 1;\nexport const label = "pinned";\nexport const z = 2;\n');
+    writeFileSync(
+      join(dir, "test/b.test.ts"),
+      'import { test, expect } from "bun:test";\nimport { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/a.ts", "utf-8");\n' +
+        'test("pins the label", () => { expect(S).toContain(\'export const label = "pinned";\'); });\n',
+    );
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "lib and its text reader");
+    writeFileSync(join(dir, "lib/a.ts"), 'export const a = 1;\nexport const label = "pinned"; // edited\nexport const z = 2;\n');
+    return dir;
+  }
+
+  function mutantNoTextStep(): string {
+    const src = readFileSync(SCRIPT, "utf8");
+    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];";
+    expect(src.split(union).length - 1, "the union is one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests])];"));
+    return f;
+  }
+
+  const TEXT = join(import.meta.dir, "..", "scripts", "text-dependents.ts");
+  const withText = (path = TEXT) => ["--text-dependents", path];
+
+  test("a test that reads the changed text without importing it is named; the mutant without the step does not name it", () => {
+    const dir = textFixture();
+    const real = run(dir, "HEAD", SCRIPT, withText());
+    expect(real.code, real.err).toBe(0);
+    expect(real.out.split(/\s+/), real.err).toContain("test/b.test.ts");
+    expect(real.err).toMatch(/routers added — diff 0, census \d+, text-dependents 1 test/);
+    const mutant = run(dir, "HEAD", mutantNoTextStep(), withText());
+    expect(mutant.out.split(/\s+/), mutant.err).not.toContain("test/b.test.ts");
+  });
+
+  test("a text-dependents exit of 2 prints UNMEASURED for that router, distinct from an empty selection", () => {
+    const dir = textFixture();
+    const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-stub-")), "text-dependents.ts");
+    dirs.push(join(stub, ".."));
+    writeFileSync(stub, 'console.error("text-dependents: UNMEASURED — stub"); process.exit(2);\n');
+    const unmeasured = run(dir, "HEAD", SCRIPT, withText(stub));
+    expect(unmeasured.err).toContain("agent-test: UNMEASURED — text-dependents exited 2");
+    expect(unmeasured.err).toContain("text-dependents UNMEASURED test(s)");
+    expect(unmeasured.out.split(/\s+/)).not.toContain("test/b.test.ts");
+    // The empty-selection reading: exit 0, no stdout, and no UNMEASURED word from agent-test.
+    const empty = join(stub, "..", "empty.ts");
+    writeFileSync(empty, "process.exit(0);\n");
+    const none = run(dir, "HEAD", SCRIPT, withText(empty));
+    expect(none.err).not.toContain("agent-test: UNMEASURED");
+    expect(none.err).toMatch(/text-dependents 0 test/);
+  });
+
   test("a path git quotes (non-ASCII) is named, and printed shell-quoted when it has a space", () => {
     const dir = fixture();
     mkdirSync(join(dir, "test"));

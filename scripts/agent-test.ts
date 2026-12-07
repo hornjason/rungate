@@ -8,6 +8,14 @@
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
  *
+ * Three routers feed the line (#3996): the diff's own test files, the census
+ * (what the diff DID) and `scripts/text-dependents.ts` (tests that read the
+ * changed text by an anchor literal, #1054), the last given the census's own
+ * `--root` and `--base`. `--text-dependents <path>` names that script. One stderr
+ * line counts the tests each router added. A text-dependents exit of 2 prints
+ * UNMEASURED by name, here and in the closing lines of a run; it does not stop the run,
+ * because the other routers still measured, but it is never read as an empty selection.
+ *
  * A run gives bun a per-test timeout (#3924): `--timeout <ms>`, default LOCAL_TIMEOUT_MS. Bun's
  * own 5,000 ms holds on CI's quiet runner and false-fails on a loaded laptop; CI runs
  * `bun test` and keeps it. The first line names the budget, and a test that failed by
@@ -89,14 +97,29 @@ if (census.exitCode !== 0 || /UNMEASURED/.test(censusErr)) {
   console.error(`agent-test: could not read the diff — census-routing exited ${census.exitCode}${/UNMEASURED/.test(censusErr) ? " with UNMEASURED nodes" : ""}`);
   process.exit(REFUSED);
 }
-const censusTests = census.stdout
-  .toString()
-  .trim()
-  .replace(/^bun test\s*/, "")
-  .split(/\s+/)
-  .filter(Boolean);
+const testLine = (out: string) => out.trim().replace(/^bun test\s*/, "").split(/\s+/).filter(Boolean);
+const censusTests = testLine(census.stdout.toString());
 
-const tests = [...new Set([...testFiles, ...censusTests])];
+// #3996: the third router, with the census's own --root and --base. Exit 2 is
+// UNMEASURED (or REFUSED on an unsafe path) and stdout is empty then, so the exit
+// code, not the empty list, is what is read: it is said by name here and again
+// at the end of a run, and never reads as "no text dependents".
+const textArgs = ["bun", flag("text-dependents") ?? join(import.meta.dir, "text-dependents.ts"), "--root", root];
+if (base) textArgs.push("--base", base);
+const textRun = Bun.spawnSync(textArgs, { stdout: "pipe", stderr: "pipe" });
+process.stderr.write(textRun.stderr.toString());
+const textUnmeasured =
+  textRun.exitCode === 0
+    ? undefined
+    : `text-dependents exited ${textRun.exitCode} (UNMEASURED or REFUSED) — the tests that read the changed text were NOT routed; run \`bun scripts/text-dependents.ts\` and read why`;
+const textTests = textUnmeasured ? [] : testLine(textRun.stdout.toString());
+if (textUnmeasured) console.error(`agent-test: UNMEASURED — ${textUnmeasured}`);
+const known = new Set([...testFiles, ...censusTests]);
+console.error(
+  `agent-test: routers added — diff ${testFiles.length}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)`,
+);
+
+const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];
 const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - would parse as a bun option
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {
@@ -183,6 +206,7 @@ async function runSuites(): Promise<{ exitCode: number }> {
 
 const run = await runSuites();
 console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
+if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
 if (run.exitCode !== 0) {
   failedTitles.forEach((t, i) => console.log(`agent-test: failed ${t}${timedOut.has(i) ? ` — timed out after ${timeoutMs} ms` : ""}`));
