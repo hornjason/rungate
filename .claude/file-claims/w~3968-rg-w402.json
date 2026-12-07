@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3968-rg-w402",
+      "paths": [
+        "lib/ship-mode.ts",
+        ".claude/rules/ship-workflow.md",
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "test/ship-mode.test.ts",
+        "test/work-loop-command.test.ts"
+      ],
+      "issue": 3968
+    }
+  ]
+}
