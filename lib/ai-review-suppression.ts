@@ -469,7 +469,12 @@ export function productionSuppression(
   const splitDemotion =
     threadsPath === undefined || threadsPath === ""
       ? null
-      : splitDemotionFromThreads(readOrNull(threadsPath), readPipelineAccount(root), reader.lineTextFor);
+      : splitDemotionFromThreads(
+          readOrNull(threadsPath),
+          readPipelineAccount(root),
+          reader.lineTextFor,
+          (finding, anchorKey) => anchorIsUnique(reader.occurrencesOf, finding as ReviewFinding, anchorKey),
+        );
   return {
     gate,
     lineTextFor: reader.lineTextFor,

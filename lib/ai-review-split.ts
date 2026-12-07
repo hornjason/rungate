@@ -34,7 +34,7 @@
  * moves, and only while #N is open.
  */
 
-import { carryKey } from "./ai-review-rounds";
+import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-review-findings";
 
@@ -42,6 +42,7 @@ import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-rev
 const SPLIT_TO = /split to #(\d+)/gi;
 
 interface SplitThread {
+  id: string | null;
   keys: string[];
   /** Issue numbers named by a pipeline-account reply. */
   named: string[];
@@ -82,7 +83,7 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
   const threads: SplitThread[] = [];
   for (const t of parsed) {
     if (t === null || typeof t !== "object") continue;
-    const node = t as { body?: unknown; replies?: unknown; issues?: unknown };
+    const node = t as { id?: unknown; body?: unknown; replies?: unknown; issues?: unknown };
     const keys = threadKeysFrom(node.body);
     if (keys.length === 0) continue;
     const named: string[] = [];
@@ -98,7 +99,7 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
       node.issues !== null && typeof node.issues === "object" && !Array.isArray(node.issues)
         ? (node.issues as SplitThread["issues"])
         : {};
-    threads.push({ keys, named, issues });
+    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, named, issues });
   }
   return threads;
 }
@@ -112,6 +113,7 @@ export function splitDemotionFromThreads(
   text: string | null,
   pipelineAccount: string | null,
   lineTextFor: (finding: never) => string | undefined,
+  anchorUnique?: (finding: never, anchorKey: string) => boolean,
 ): SplitDemotionGate {
   return (finding: unknown): SplitDemotionDecision => {
     if (pipelineAccount === null || pipelineAccount.trim() === "") {
@@ -128,9 +130,25 @@ export function splitDemotionFromThreads(
     // The full key, and only on a thread that holds this finding alone: a thread
     // shared by two findings at one file:line cannot say which one the reply
     // split, so both keep blocking.
-    const mine = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
+    const exact = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
+    // #3963: the same place raised again in other words. A later round's finding
+    // is on a thread of its own and its reply list is empty, so the split reply
+    // sits on the EARLIER thread, under the earlier wording. A thread that holds
+    // one finding alone, at the place this finding cites (file and the TEXT of
+    // the line, `anchorOnlyKey`, the reading CRC-N8 uses), carries it, provided
+    // the line text names one line of its file: a `}` recurs and is not a place.
+    // Every other condition below is unchanged, so the issue must still be open,
+    // the pipeline account's, and quote this finding's file:line.
+    const anchor = anchorOnlyKey(key);
+    const sameWords = new Set(exact);
+    const samePlace =
+      anchor !== null && anchorUnique !== undefined && anchorUnique(finding as never, anchor)
+        ? threads.filter(t => !sameWords.has(t) && t.keys.length === 1 && anchorOnlyKey(t.keys[0]!) === anchor)
+        : [];
+    const mine = [...exact, ...samePlace];
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
     for (const thread of mine) {
+      const carried = samePlace.includes(thread);
       for (const n of thread.named) {
         const issue = thread.issues[n];
         if (issue === undefined) continue;
@@ -139,7 +157,11 @@ export function splitDemotionFromThreads(
         if (!quotesFileLine(issue.body, f.file, f.line)) continue;
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}`,
+          reason:
+            `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}` +
+            (carried
+              ? `; the reply is on the earlier thread ${thread.id ?? "(unnamed)"}, which holds this place under other wording (#3963)`
+              : ""),
         };
       }
     }
