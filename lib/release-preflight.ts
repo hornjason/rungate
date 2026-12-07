@@ -218,6 +218,38 @@ export function preflightRefusal(
 }
 
 /**
+ * A candidate's base must not be behind main's workflows (#3988, ADR-036 row 4).
+ *
+ * The soak counts only main merges whose parent's `.github/workflows/` is
+ * byte-identical to the candidate tag's (`soakMerges`, lib/release-soak.ts). A
+ * candidate cut from a base older than main's latest workflow change publishes
+ * fine, and once its pin PR merges main's workflows hold that change AND the
+ * candidate's pins, equal to neither, so no later merge ever counts: 0.8.60-rc.0
+ * froze at 0 of 3 (#3976). Pure: the caller reads git. `baseWorkflows` and
+ * `mainWorkflows` are the tree ids of `.github/workflows` at the merge base of
+ * HEAD and main and at main; `touching` is one line per commit in base..main that
+ * changed that directory. Equal trees allow. Unequal trees refuse, naming each
+ * commit; unequal trees with no commit named is an inconsistent reading, which
+ * also refuses rather than passes.
+ */
+export function staleBaseRefusal(
+  baseWorkflows: string,
+  mainWorkflows: string,
+  mainRef: string,
+  touching: string[],
+): string | null {
+  if (baseWorkflows === mainWorkflows) return null;
+  const named = touching.length > 0
+    ? `${touching.length} commit(s) since changed .github/workflows/: ${touching.join("; ")}`
+    : `its workflows differ but no commit in the range was found to name`;
+  return (
+    `this candidate's base is behind ${mainRef}'s workflows — ${named}. Its soak would freeze at 0: ` +
+    `no merge after its pin PR counts against workflows that are equal to neither (ADR-036 decision 4). ` +
+    `Bring the candidate up to date with ${mainRef}, then cut.`
+  );
+}
+
+/**
  * The ONE question the postflight answers: is the version on the registry?
  *
  * The `versions` list, not `dist-tags.latest` (#445). They are different
