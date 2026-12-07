@@ -154,7 +154,7 @@ export interface SuiteCase {
 /**
  * One attempt to reach a host outside the machine, recorded by
  * lib/no-network-preload.ts. `file` is repo-relative, "" when no test frame was
- * on the stack and no file claimed the read through `__noNetworkAttemptOwner`
+ * on the stack and no file claimed the read through `__noNetworkOwnerRun`
  * (then `file` is the claiming file and `line` is 0); `line` is otherwise the
  * line of the innermost test-file frame.
  */
