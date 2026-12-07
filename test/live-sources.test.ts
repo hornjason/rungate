@@ -175,7 +175,14 @@ describe("what the no-network job decides", () => {
     expect(undeclared.status).toBe(1);
     expect(undeclared.stdout).toContain("UNDECLARED: test/zz-undeclared.test.ts");
     expect(run("").status).toBe(1);
-    expect(run(junit([{ file: "test/zz.test.ts", name: "fine" }])).status).toBe(0);
+    // Clean report: zero only with an attempts log; without argv[4] the check refuses (#3977).
+    const clean = junit([{ file: "test/zz.test.ts", name: "fine" }]);
+    expect(run(clean).status).toBe(1);
+    expect(run(clean).stdout).toContain("attempts log");
+    const logFile = join(dir, "attempts.jsonl");
+    writeFileSync(logFile, "");
+    const withLog = spawnSync("bun", [join(ROOT, "lib/live-sources.ts"), join(dir, "r.xml"), "", logFile], { encoding: "utf8" });
+    expect(withLog.status).toBe(0);
     expect(spawnSync("bun", [join(ROOT, "lib/live-sources.ts"), join(dir, "absent.xml")], { encoding: "utf8" }).status).toBe(1);
   });
 });

@@ -380,7 +380,8 @@ if (import.meta.main) {
     }
   }
   const attemptsPath = process.argv[4];
-  let attemptsLog: AttemptsLog | undefined;
+  // No path is a refusal, not a skip: dropping the argument must not drop the check.
+  let attemptsLog: AttemptsLog | undefined = attemptsPath ? undefined : { ok: false, why: "no attempts log path was given (argv[4])" };
   if (attemptsPath) {
     try {
       attemptsLog = parseAttempts(readFileSync(attemptsPath, "utf8"));
