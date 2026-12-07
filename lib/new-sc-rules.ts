@@ -16,6 +16,7 @@ export const NEW_SC_RULES = [
   {
     id: "matchable-or-behavioral",
     guard: true,
+    onlyWithSpec: "CODE-REVIEW-CONVERGENCE-SPEC.md",
     text:
       "State it so a pattern in `config/matcher-registry.json` matches " +
       "(`bun scripts/create-sc.ts --list` shows them), or end it with `(behavioral)`.",
@@ -24,6 +25,7 @@ export const NEW_SC_RULES = [
   {
     id: "reserved-id",
     guard: false,
+    onlyWithSpec: "CODE-REVIEW-CONVERGENCE-SPEC.md",
     text:
       "Take its id from a block reserved in `specs/sc-reservations.json`: " +
       "allocate with `bun scripts/create-sc.ts --spec <spec> --pattern <name> --params '<json>'`, never by typing the next number.",
@@ -62,11 +64,13 @@ export const NEW_SC_RULES_HEADING = "New SC lines must";
 
 /** The list as the rule file shows it: one numbered item per rule, each naming its enforcing check. */
 export function renderNewSCRules(specFiles: readonly string[]): string {
-  // A rule tied to one spec is listed only where that spec exists: this
-  // generator also writes a consumer's rule file, and a consumer has none of
-  // rungate's own spec or the test that reads it.
+  // Every rule here names a file only rungate's own tree has (its scripts/,
+  // specs/sc-reservations.json, hooks/, or its CRC spec), so each is listed only
+  // where rungate's CRC spec exists: this generator also writes a consumer's
+  // rule file, and a consumer's agent would read paths it does not have.
   const items = NEW_SC_RULES.filter(
     r => !("onlyWithSpec" in r) || specFiles.includes(r.onlyWithSpec),
   ).map((r, i) => `${i + 1}. **${r.id}** — ${r.text} Enforced by ${r.enforcedBy}.`);
+  if (items.length === 0) return "";
   return `## ${NEW_SC_RULES_HEADING}\n\n${items.join("\n")}\n`;
 }

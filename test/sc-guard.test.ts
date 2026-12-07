@@ -307,11 +307,11 @@ describe("specs-routing.md names every rule a new SC line must pass (#3973)", ()
     }
   });
 
-  test("a project without rungate's CRC spec is not told the two rules that need it", () => {
-    const consumer = renderNewSCRules([]);
-    expect(consumer).toContain("**matchable-or-behavioral**");
-    expect(consumer).not.toContain("**crc-bucket**");
-    expect(consumer).not.toContain("**dated-number**");
+  test("a project without rungate's CRC spec is told none of the rules: each names a rungate-only path", () => {
+    expect(renderNewSCRules([])).toBe("");
+    expect(renderNewSCRules(["SOME-OTHER-SPEC.md"])).toBe("");
+    const own = renderNewSCRules(["CODE-REVIEW-CONVERGENCE-SPEC.md"]);
+    for (const r of NEW_SC_RULES) expect(own).toContain(`**${r.id}**`);
   });
 
   test("each rule validateNewSCs refuses on is in the registry, and each registry guard rule is refused on", () => {
