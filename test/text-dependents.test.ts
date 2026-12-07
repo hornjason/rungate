@@ -562,7 +562,7 @@ describe("#4018: the decline's exemptions and counts are exact", () => {
   };
 
   test("a code anchor holding a capitalised run is declined, not exempted as a marker", () => {
-    const lit = "process.env.GITHUB_TOKEN";
+    const lit = "process.env.SOME_SECRET_KEY";
     const root = fresh();
     put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
     noise(root, 12, lit);
