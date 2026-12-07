@@ -1,7 +1,7 @@
 /**
  * CRC-F5: circuit breakers tighten approval when revert/incident rates move
  * (specs/CODE-REVIEW-CONVERGENCE-SPEC.md; decision built in #3142, claimed in #3469).
- * The claim is the single test titled "CRC-F5: ..." at the end of this file.
+ * The claim is the "CRC-F5: ..." describe and test at the end of this file.
  * It covers the decision only: Jason dropped the second-reviewer half on
  * 2026-12-07 (#3986), and nothing calls the breaker from a live approval path.
  *
