@@ -156,6 +156,81 @@ describe("#1135: the project-state suites leave the measured tree alone", () => 
   }, 60_000);
 
   /**
+   * #4019: the sampler must not outlive the test that started it. The
+   * `finally` that kills it never runs when the test process itself is killed
+   * (a bun timeout, a stopped worker, ^C), and a sampler that polls forever
+   * holds its worktree open — a 4 h 12 min orphan kept rg-w411 from cleanup.
+   *
+   * The parent here is a `bun -e` that spawns the sampler and exits at once,
+   * which is exactly a killed test as the sampler sees it. A sampler that
+   * ignores its parent is still running 5 s later.
+   */
+  test("#4019: the sampler exits on its own once the process that started it is gone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ps-orphan-"));
+    const samplerSrc = join(dir, "sampler.ts");
+    const strays: string[] = [];
+    try {
+      writeFileSync(samplerSrc, SAMPLER);
+      const log = join(dir, "observations.tsv");
+      writeFileSync(log, "");
+      const target = join(dir, "project-state.json");
+      writeFileSync(target, "original\n");
+
+      const launcher = join(dir, "launcher.ts");
+      writeFileSync(
+        launcher,
+        `import { spawn } from "child_process";\n` +
+          `const c = spawn("bun", [${JSON.stringify(samplerSrc)}, String(process.pid), ` +
+          `${JSON.stringify(log)}, ${JSON.stringify(target)}], ` +
+          `{ stdio: "ignore", detached: true, cwd: ${JSON.stringify(dir)} });\n` +
+          `c.unref();\n`,
+      );
+      const r = spawnSync("bun", [launcher], { encoding: "utf-8" });
+      expect(r.status, r.stderr ?? "").toBe(0);
+
+      const alive = (): string[] =>
+        spawnSync("ps", ["-axo", "pid,command"], { encoding: "utf-8" })
+          .stdout.split("\n")
+          .filter(l => l.includes(samplerSrc));
+
+      // Instrument check: the sampler did start. A sampler that died at launch
+      // would also leave nothing behind and this case would pass for nothing.
+      let seen: string[] = [];
+      for (let i = 0; i < 20 && seen.length === 0; i++) {
+        seen = alive();
+        if (seen.length === 0) spawnSync("sleep", ["0.1"]);
+      }
+      // It may legitimately be gone already if it exited fast; the log is the
+      // proof it ran, because it records the target's resting state first.
+      const logged = readFileSync(log, "utf-8");
+      expect(
+        seen.length > 0 || logged.includes(target),
+        "the sampler never started, so its exit proves nothing",
+      ).toBe(true);
+
+      let left: string[] = alive();
+      for (let i = 0; i < 50 && left.length > 0; i++) {
+        spawnSync("sleep", ["0.1"]);
+        left = alive();
+      }
+      for (const l of left) strays.push(l.trim().split(/\s+/)[0]!);
+      expect(
+        left,
+        "the sampler is still running 5 s after the process that started it exited",
+      ).toEqual([]);
+    } finally {
+      for (const pid of strays) {
+        try {
+          process.kill(Number(pid), "SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  /**
    * The witness. Red before the fix with 3 states on `project-state.json`
    * (committed, fixture, ABSENT) and 2 on `PROJECT-STATE.md`; 1 each after.
    */
