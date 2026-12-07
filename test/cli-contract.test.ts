@@ -23,7 +23,7 @@ import { spawnSync } from "child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { rehearsalNotice, type Rehearsal } from "../lib/scaffold/rehearsal";
+import { rehearsalNotice, REHEARSAL_SENTENCE, type Rehearsal } from "../lib/scaffold/rehearsal";
 import {
   CLI_COMMANDS,
   bunxInvocations,
@@ -669,10 +669,25 @@ describe("#3997: scaffold's help and its rehearsal notice say that only --fix wr
     expect(usage).toMatch(WRITES_NOTHING);
   });
 
-  test("rehearsalNotice leads with the rehearsal and --fix, so a tail of the output shows it", () => {
+  test("rehearsalNotice leads with the rehearsal and --fix", () => {
     const notice = rehearsalNotice({ dir: "/tmp/x-clone", parent: "/tmp/x", method: "clone", source: "/proj" } as Rehearsal);
     const first = notice.split(/(?<=\.)\s/)[0]!;
     expect(first).toBe("Rehearsal: nothing was written; re-run with --fix to apply.");
     expect(notice.startsWith("Rehearsal: nothing was written; re-run with --fix to apply")).toBe(true);
+  });
+
+  test("a real audit run ends on the rehearsal sentence, so a `| tail` shows it, and writes nothing", () => {
+    const proj = mkdtempSync(join(tmpdir(), "rungate-scaffold-tail-"));
+    try {
+      writeFileSync(join(proj, "package.json"), '{"name":"x"}\n');
+      const git = (...a: string[]) => spawnSync("git", ["-c", "user.email=a@b", "-c", "user.name=n", ...a], { cwd: proj, encoding: "utf-8" });
+      git("init", "-q"); git("add", "-A"); git("commit", "-qm", "i");
+      const r = spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), proj], { encoding: "utf-8", timeout: 120_000 });
+      const lines = r.stdout.split("\n").filter(l => l.trim() !== "");
+      expect(lines[lines.length - 1], r.stderr).toBe(REHEARSAL_SENTENCE);
+      expect(readdirSync(proj).filter(e => e !== ".git")).toEqual(["package.json"]);
+    } finally {
+      rmSync(proj, { recursive: true, force: true });
+    }
   });
 });

@@ -21,7 +21,7 @@ import { parseAiReviewFlags, reviewModelPinNote } from "../lib/scaffold/ai-revie
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { parseBoardFlags } from "../lib/board-init";
 import { scaffoldBoardStep } from "../lib/scaffold/board-step";
-import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
+import { cloneForRehearsal, discardRehearsal, rehearsalNotice, REHEARSAL_SENTENCE } from "../lib/scaffold/rehearsal";
 import type { ProjectType } from "../lib/generators/types";
 import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile } from "../lib/scaffold/profiles";
 
@@ -195,6 +195,8 @@ for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(l
 const boardExit = boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags, !fix) : 0;
 // #2051, SC-2749: what the scaffold cannot do, printed last. `minimal` skips createCiWorkflows, which writes the config the Renovate step reads.
 await printOwedSteps(projectPath, setup, isStepIncluded("createCiWorkflows", profile), repoSettingFlags.bot);
+// #3997: the notice above printed at the top; a `| tail` never sees it, so an audit also ends on it.
+if (!fix) console.log(`\n${REHEARSAL_SENTENCE}`);
 
 if (refusals > 0 || repoSettingFlags.unmeasured > 0 || aiReview.unmeasured > 0 || boardExit !== 0) process.exit(1);
 
