@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3985-nuc-w93",
+      "paths": [
+        "docs/guides/RELEASING.md",
+        "test/releasing-guide.test.ts"
+      ],
+      "issue": 3985
+    }
+  ]
+}
