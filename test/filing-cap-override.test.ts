@@ -20,6 +20,7 @@ import {
   FILING_CAP_OVERRIDE_MAX,
   NET_GROWTH_CEILING,
   REPO_FILINGS_PER_DAY,
+  REPO_FILINGS_PER_DAY_RELAXED,
   type NetGrowthBasis,
   filingsPerRunFor,
   overCapReason,
@@ -165,28 +166,39 @@ describe("#3934: a committed board.filingsPerRun above the repository budget rai
     ["never read", null],
   ];
 
+  // #3984: the budget is relaxed (REPO_FILINGS_PER_DAY_RELAXED) unless a
+  // MEASURED day opened more than it closed. The override is a floor under the
+  // TIGHTENED 24 only; it never lowers the relaxed guard.
   for (const [name, basis] of readings) {
-    test(`with an override of 36 the budget is 36 when the trailing day is ${name}`, () => {
+    const tightened = basis !== null && basis.reading === "MEASURED" && basis.opened > basis.closed;
+    test(`with an override of 36 the budget is ${tightened ? "36" : "the relaxed guard"} when the trailing day is ${name}`, () => {
       const r = repoFilingsCap(basis, 36);
-      expect(r.cap).toBe(36);
-      expect(r.why, "the sentence does not name the config line that set it").toContain("`board.filingsPerRun`");
+      if (tightened) {
+        expect(r.cap).toBe(36);
+        expect(r.why, "the sentence does not name the config line that set it").toContain("`board.filingsPerRun`");
+      } else {
+        expect(r.cap, "an override below the relaxed guard lowered it").toBe(REPO_FILINGS_PER_DAY_RELAXED);
+        expect(r.why).not.toContain("board.filingsPerRun");
+      }
     });
   }
 
-  test("a smaller override than the budget never lowers it", () => {
-    expect(repoFilingsCap(m(52, 52), 13).cap).toBe(REPO_FILINGS_PER_DAY);
-    expect(repoFilingsCap(m(52, 52), REPO_FILINGS_PER_DAY).cap).toBe(REPO_FILINGS_PER_DAY);
-    expect(repoFilingsCap(m(32, 44), 30).cap, "the drain reading still raises it past a smaller override")
-      .toBe(NET_GROWTH_CEILING);
+  test("a smaller override than the tightened budget never lowers it", () => {
+    expect(repoFilingsCap(m(60, 30), 13).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(m(60, 30), REPO_FILINGS_PER_DAY).cap).toBe(REPO_FILINGS_PER_DAY);
+    expect(repoFilingsCap(m(32, 44), 30).cap, "a draining day takes the relaxed guard, not the override")
+      .toBe(REPO_FILINGS_PER_DAY_RELAXED);
   });
 
-  test("CONTROL: with no override the budget is 12/24 exactly as before", () => {
+  test("CONTROL: with no override the budget is relaxed, and 24 only while opened > closed", () => {
     expect(REPO_FILINGS_PER_DAY).toBe(24);
-    expect(repoFilingsCap(m(52, 52)).cap).toBe(24);
-    expect(repoFilingsCap(m(52, 52), null).cap).toBe(24);
-    expect(repoFilingsCap(m(32, 44)).cap).toBe(NET_GROWTH_CEILING);
-    expect(repoFilingsCap(null).cap).toBe(24);
-    expect(repoFilingsCap(m(52, 52)).why).not.toContain("board.filingsPerRun");
+    expect(REPO_FILINGS_PER_DAY_RELAXED).toBe(100);
+    expect(repoFilingsCap(m(60, 30)).cap).toBe(24);
+    expect(repoFilingsCap(m(60, 30), null).cap).toBe(24);
+    expect(repoFilingsCap(m(52, 52)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    expect(repoFilingsCap(m(32, 44)).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    expect(repoFilingsCap(null).cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    expect(repoFilingsCap(m(60, 30)).why).not.toContain("board.filingsPerRun");
   });
 
   test("filingsPerRunFor carries the override to the repository budget only when it exceeds it", () => {
@@ -201,10 +213,10 @@ describe("#3934: a committed board.filingsPerRun above the repository budget rai
 
   test("the repository refusal names the raised budget and the config line", () => {
     const target = { reading: "NO_PR", branch: "b" } as const;
-    const text = overCapReason("run", 36, target, 36, m(52, 52), undefined, "repository", 36);
+    const text = overCapReason("run", 36, target, 36, m(60, 30), undefined, "repository", 36);
     expect(text).toContain("repository cap 36");
     expect(text).toContain("`board.filingsPerRun`");
-    const plain = overCapReason("run", 24, target, 12, m(52, 52), undefined, "repository");
+    const plain = overCapReason("run", 24, target, 12, m(60, 30), undefined, "repository");
     expect(plain).toContain("repository cap 24");
     expect(plain).not.toContain("board.filingsPerRun");
   });

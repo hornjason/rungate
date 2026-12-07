@@ -854,6 +854,18 @@ export function capForClause(queuedBy: string | null, runCap: number): number {
 export const NET_GROWTH_CEILING = 36;
 
 /**
+ * The repository's filing budget while the trailing day is NOT net-growing: a
+ * high runaway guard, not a throttle (#3984, ADR-038 decision 2 as amended).
+ *
+ * Jason, 2026-12-07: "We shouldn't start with it closed and then open it up as
+ * we go. We should allow as much throughput as possible until agents prove us
+ * wrong by opening more than their closing." 100 is the DA's number by default
+ * (reply on #3984 to reverse), about twice the 57 a day `FG-194` was written
+ * against. **In code, never config**, for #1595's reason.
+ */
+export const REPO_FILINGS_PER_DAY_RELAXED = 100;
+
+/**
  * The repository's trailing-day issue counts, or why they could not be read.
  *
  * `UNMEASURED` is never zeros. Zero opened and zero closed is a quiet day and
