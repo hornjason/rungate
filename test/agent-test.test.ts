@@ -435,3 +435,61 @@ describe("#3924: agent-test gives a local run a per-test timeout and CI keeps bu
     expect(pkg.scripts.test, "CI keeps bun's default budget").toBe("bun test");
   });
 });
+
+// #4030: in a long run bun 1.3.14 prints, after the last file, `N tests failed:`
+// and each `(fail)` line again with no `path:` header. A `bun` shim on PATH
+// replays bun's output for `bun test` (every other call goes to the real bun),
+// so the recap is fed exactly as a 31-file run prints it, without 31 files.
+describe("#4030: agent-test does not count bun's end-of-run failure recap against a suite", () => {
+  function replay(output: string, exitCode: number) {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha")); // routes one file so the run starts
+    const shim = mkdtempSync(join(tmpdir(), "rg-agent-test-shim-"));
+    dirs.push(shim);
+    writeFileSync(join(shim, "out.txt"), output);
+    writeFileSync(join(shim, "bun"), `#!/bin/sh\nif [ "$1" = test ]; then cat '${join(shim, "out.txt")}'; exit ${exitCode}; fi\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+    const p = Bun.spawn([process.execPath, SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log")], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, PATH: `${shim}:${process.env.PATH}` },
+    });
+    return Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+  }
+
+  const FAILING_THEN_PASSING = [
+    "test/b.test.ts:",
+    "(fail) boom title [1.50ms]",
+    "(pass) b ok [0.10ms]",
+    "",
+    "test/c.test.ts:",
+    "(pass) c one [0.10ms]",
+    "(pass) c two [0.10ms]",
+    "",
+  ];
+
+  test("one failing suite, one passing suite, then the recap: 1 fail, only the failing suite FAIL, the title once", async () => {
+    const [out, , code] = await replay(
+      [...FAILING_THEN_PASSING, "1 tests failed:", "(fail) boom title [1.50ms]", "", " 3 pass", " 1 fail", ""].join("\n"),
+      1,
+    );
+    expect(code).toBe(1);
+    const suiteLines = out.filter(l => /^agent-test: suite /.test(l));
+    expect(suiteLines.find(l => /b\.test\.ts/.test(l)), "failing suite").toMatch(/FAIL .*1 pass, 1 fail/);
+    expect(suiteLines.find(l => /c\.test\.ts/.test(l)), "passing suite is not blamed").toMatch(/ok .*2 pass, 0 fail/);
+    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
+    expect(out.filter(l => /^agent-test: failed /.test(l)), "the title is listed once").toEqual(["agent-test: failed test/b.test.ts > boom title"]);
+    expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
+  }, 30_000);
+
+  test("a recap whose N differs from the counted failures prints one UNMEASURED line", async () => {
+    const [out] = await replay([...FAILING_THEN_PASSING, "2 tests failed:", "(fail) boom title [1.50ms]", "(fail) (unnamed) [3.00ms]", ""].join("\n"), 1);
+    const lines = out.filter(l => l.includes("recap names"));
+    expect(lines).toEqual(["agent-test: UNMEASURED — bun's recap names 2 failures, the suites counted 1"]);
+  }, 30_000);
+
+  test("without a recap the same output counts as before (a short run prints none)", async () => {
+    const [out] = await replay([...FAILING_THEN_PASSING, " 3 pass", " 1 fail", ""].join("\n"), 1);
+    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
+    expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
+  }, 30_000);
+});
