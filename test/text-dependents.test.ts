@@ -443,6 +443,41 @@ describe("#4043: a stray anchor does not cancel a START/END pair", () => {
     expect(edge!.to).toBe(10);
   });
 
+  // CONTROL: pairs do not overlap. END1 must not open a pair with START2, so
+  // the text between them (line 8) is in no region. A sliding-window fix
+  // passes both stray cases above and fails here.
+  test("consecutive pairs stay disjoint, with a stray ahead of the first", () => {
+    const subject = [
+      "const strayAhead = 1", // 1
+      "// ──── ONE-REGION-START ────", // 2
+      "const a = 1", // 3
+      "// ──── ONE-REGION-END ────", // 4
+      "", // 5
+      "", // 6
+      "const between = 2", // 7
+      "// ──── ONE-REGION-START ────", // 8
+      "const b = 1", // 9
+      "// ──── ONE-REGION-END ────", // 10
+      "",
+    ].join("\n");
+    const root = strayRoot(
+      subject,
+      'export const z = S.indexOf("const strayAhead = 1");\n' +
+        'export const s1 = S.indexOf("// ──── ONE-REGION-START ────");\n' +
+        'export const e1 = S.indexOf("// ──── ONE-REGION-END ────");\n' +
+        'export const s2 = S.lastIndexOf("// ──── ONE-REGION-START ────");\n' +
+        'export const e2 = S.lastIndexOf("// ──── ONE-REGION-END ────");\n',
+    );
+    const spans = textDependents(root, at(6)).edges.filter(
+      x => x.reader === "test/stray-lift.test.ts" && x.direct && x.scope === "marker-pair",
+    );
+    expect(spans, "a change between two pairs was attributed to a region").toEqual([]);
+    const inside = textDependents(root, at(9)).edges.filter(
+      x => x.reader === "test/stray-lift.test.ts" && x.direct && x.scope === "marker-pair",
+    );
+    expect(inside.length, "the second pair was lost behind a stray").toBeGreaterThan(0);
+  });
+
   // CONTROL: skipping strays must not turn a stray into a region of its own,
   // nor pair two unrelated anchors. Line 4 is between them and in no block.
   test("two non-sibling anchors with nothing paired still make no region", () => {
