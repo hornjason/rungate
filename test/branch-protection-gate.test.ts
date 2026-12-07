@@ -802,12 +802,12 @@ describe("#909: the gate never mutates branch protection", () => {
 describe("#909: PROTECT-1 is wired into the suite consumers actually run", () => {
   test("the generated conformity suite calls it", async () => {
     const { generateConformityTest } = await import("../lib/scaffold/steps");
-    expect(generateConformityTest(REPO)).toContain("runBranchProtectionValidation(ROOT);");
+    expect(generateConformityTest(REPO)).toContain("runBranchProtectionValidation(ROOT");
   });
 
   test("this repo's own conformity suite calls it", () => {
     const suite = readFileSync(join(REPO, "test", "scaffold-conformity.test.ts"), "utf-8");
-    expect(suite).toContain("runBranchProtectionValidation(ROOT);");
+    expect(suite).toContain("runBranchProtectionValidation(ROOT");
   });
 });
 

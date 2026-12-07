@@ -10,7 +10,7 @@
  * SPEC-REF: INSTRUCTION-COMPLIANCE-SPEC.md § Success Criteria
  * SPEC-REF: SESSION-AUDIT-SPEC.md § Two Feedback Loops
  */
-import { describe, test, expect, beforeEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterAll } from "bun:test";
 import {
   matchPattern,
   writeFindingsReport,
@@ -84,6 +84,11 @@ describe("writeFindingsReport includes behavioralCount", () => {
     clearFindings();
     if (existsSync(tmpRoot)) rmSync(tmpRoot, { recursive: true });
     mkdirSync(join(tmpRoot, ".rungate"), { recursive: true });
+  });
+
+  // #3989: leave no ignored scratch in the worktree for the census to count.
+  afterAll(() => {
+    rmSync(tmpRoot, { recursive: true, force: true });
   });
 
   test("behavioralCount field present in conformity-findings.json", () => {
