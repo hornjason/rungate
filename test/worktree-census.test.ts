@@ -46,6 +46,7 @@ import {
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 
+import { configuredRebuiltIgnored } from "../lib/config-loader";
 import { OWNED_FILES, regeneratedLiteralPaths } from "../lib/scaffold/owned-files";
 import {
   REFUSE_EXIT,
@@ -573,6 +574,30 @@ describe("an ignored-file hold is named, and rebuilt or empty ignored paths do n
     mkdirSync(join(wt, "test-results"));
     writeFileSync(join(wt, "test-results", "x.json"), "{}\n");
     expect(valueOf(wt)).toEqual({ clean: true, entries: 0 });
+  });
+
+  // #3989: rungate's own committed config names what a run here rebuilds. The two
+  // paths are read from that file (never restated), so dropping an entry from it
+  // turns the first case red, and widening it past them turns the second red.
+  test("#3989: rungate's committed config passes a tree whose only ignored files are its rebuilt scratch", () => {
+    const rebuilt = configuredRebuiltIgnored(ROOT);
+    expect(rebuilt).toContain("gates/.gate-salt");
+    expect(rebuilt).toContain("test/fixtures/behavioral-test-tmp/");
+    const wt = worktreeWith("gates/.gate-salt\ntest/fixtures/behavioral-test-tmp/\nextra.log\n", rebuilt);
+    // As in rungate: tracked files beside them keep git from collapsing each to `gates/` or `test/`.
+    mkdirSync(join(wt, "gates"), { recursive: true });
+    mkdirSync(join(wt, "test", "fixtures"), { recursive: true });
+    writeFileSync(join(wt, "gates", "g.ts"), "export {};\n");
+    writeFileSync(join(wt, "test", "fixtures", "f.json"), "{}\n");
+    git(wt, "add", "-A");
+    git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "tracked");
+    writeFileSync(join(wt, "gates", ".gate-salt"), "salt\n");
+    mkdirSync(join(wt, "test", "fixtures", "behavioral-test-tmp"), { recursive: true });
+    writeFileSync(join(wt, "test", "fixtures", "behavioral-test-tmp", "t.json"), "{}\n");
+    expect(valueOf(wt)).toEqual({ clean: true, entries: 0 });
+    // Any other ignored file still holds, named: the config did not widen to everything.
+    writeFileSync(join(wt, "extra.log"), "mine\n");
+    expect(holdsIgnoredWork(wt)).toEqual(["extra.log"]);
   });
 
   test("without rebuiltIgnored the same test-results/x.json holds", () => {
