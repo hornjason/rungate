@@ -7,9 +7,11 @@
  * cases whose verdict moved with the live board or the npm registry and not
  * with the pull request's diff. Nothing in the tree said which cases those
  * are, so each new one was found by the next red. The list is the declaration;
- * the job is the check that the declaration is complete, because a case that
- * reads outside the tree and is not listed fails there, by name, with the
- * network gone.
+ * the job is the check that the declaration is complete for the cases it can
+ * see: a case that reads outside the tree, is not listed, and FAILS with the
+ * network gone is named there. A case that catches the refusal, skips or passes
+ * offline gives the job nothing to see and reads GREEN; observing the attempt
+ * (a preload on fetch and net connect) would close that and is not built here.
  *
  * What the job reads: the `test-no-network` job of `.github/workflows/ci.yml`
  * runs the suite inside a network namespace that has no route out and writes a
