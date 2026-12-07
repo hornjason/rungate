@@ -38,6 +38,31 @@ export function literalOutsideNaming(guide: string): string[] {
   return lines.filter((l, i) => LITERAL.test(l) && (i < start || i >= end));
 }
 
+/** Steps (by number) that read `$BRANCH`/`$WT`, split by whether they carry a `:?` guard. */
+export function unguardedSteps(guide: string): { guarded: string[]; unguarded: string[] } {
+  const guarded: string[] = [];
+  const unguarded: string[] = [];
+  let id = "";
+  let reads = false;
+  let guard = false;
+  const flush = () => {
+    if (id && reads) (guard ? guarded : unguarded).push(id);
+  };
+  for (const l of sequenceBlock(guide)) {
+    const m = /^# (\d+b?)\./.exec(l);
+    if (m) {
+      flush();
+      id = m[1];
+      reads = false;
+      guard = false;
+    }
+    if (/\$\{(BRANCH|WT):\?/.test(l)) guard = true;
+    if (/\$\{?(BRANCH|WT)\b/.test(l)) reads = true;
+  }
+  flush();
+  return { guarded, unguarded };
+}
+
 describe("RELEASING.md: BRANCH and WT are set once", () => {
   test("the sequence has a naming step that assigns both", () => {
     const lines = sequenceBlock(GUIDE);
@@ -56,13 +81,17 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
   });
 
   test("every step that uses the pair refuses to run when it is unset", () => {
-    const lines = sequenceBlock(GUIDE);
-    const using = lines.filter((l) => /\$\{?(BRANCH|WT)\b/.test(l) && !/\$\{(BRANCH|WT):\?/.test(l));
-    // A step may read the names only after a `${BRANCH:?}` / `${WT:?}` line
-    // within its own subshell, so an unset pair stops it before it acts.
-    const guarded = lines.filter((l) => /\$\{(BRANCH|WT):\?/.test(l));
-    expect(guarded.length).toBeGreaterThanOrEqual(5);
-    expect(using.length).toBeGreaterThan(0);
+    // A step may read the names only when it carries a `${BRANCH:?}` or
+    // `${WT:?}`, so an unset pair stops it before it acts.
+    const steps = unguardedSteps(GUIDE);
+    expect(steps.guarded.length).toBeGreaterThanOrEqual(7);
+    expect(steps.unguarded).toEqual([]);
+  });
+
+  test("the guard can fail: a step that reads the pair with no `:?` is caught", () => {
+    const bad = GUIDE.replace(/\n {2}: "\$\{BRANCH:\?\}" "\$\{WT:\?\}"\n {2}cd "\$WT"\n {2}git diff/, '\n  cd "$WT"\n  git diff');
+    expect(bad).not.toBe(GUIDE);
+    expect(unguardedSteps(bad).unguarded).toEqual(["4b"]);
   });
 
   test("the guard can fail: a guide that names the branch literally is caught", () => {
