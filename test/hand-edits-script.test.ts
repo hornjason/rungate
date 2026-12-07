@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { readPipelineAccount } from "../lib/config-readers";
+import { readPipelineAccount, readPipelineSince } from "../lib/config-readers";
 import { HAND_EDITS_LIMIT_EXIT, HAND_EDITS_REFUSAL_EXIT, ORDER_TOLERANCE_MS, main, type HandEditsSource } from "../scripts/hand-edits";
 
 /**
@@ -550,5 +550,11 @@ describe("#1722: the pipeline account comes from config, and absent is null", ()
     expect(readPipelineAccount(dir({ board: {} }))).toBeNull();
     expect(readPipelineAccount(dir({ board: { pipelineAccount: "  " } }))).toBeNull();
     expect(readPipelineAccount(ROOT)).toBe("rungate-bot");
+  });
+});
+
+describe("#4035: board.pipelineSince sits after the last named hand edit", () => {
+  test("this repo's pipelineSince is the ruled value, in Z form (#1722 ruling, 2026-12-07)", () => {
+    expect(readPipelineSince(ROOT)).toBe("2026-12-05T05:19:29Z");
   });
 });
