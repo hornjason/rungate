@@ -90,25 +90,26 @@ describe("#2070: board.filingsPerRun sets the cap whatever the ship mode", () =>
     });
   });
 
-  test("the override is bounded by the net-growth ceiling, and an over-ceiling value is refused, not clamped", () => {
+  test("the override is bounded by the relaxed default, and an over-ceiling value is refused, not clamped", () => {
     // Review finding on #2075: with no ceiling, `filingsPerRun: 999999` was a
     // valid cap and walked past the bound FG-194 holds for direct mode —
     // the #1595 swarm protection. Refused rather than clamped: a silent
     // clamp is a cap nobody chose, reported as if somebody had.
     //
-    // #3934: the bound is `NET_GROWTH_CEILING` (36), not the direct-ship 12,
-    // so a consumer still being stabilised can raise its own cap to what a
-    // draining repository already gets. 36 stays under #1595's 57-a-day swarm.
-    expect(FILING_CAP_OVERRIDE_MAX, "the override ceiling is not the net-growth ceiling")
-      .toBe(NET_GROWTH_CEILING);
+    // #4001: the bound is `REPO_FILINGS_PER_DAY_RELAXED` (100, #3984), not
+    // `NET_GROWTH_CEILING` (36): a consumer that commits a budget must not
+    // get less than the relaxed default it would get by setting nothing.
+    expect(FILING_CAP_OVERRIDE_MAX, "the override ceiling is not the relaxed default")
+      .toBe(REPO_FILINGS_PER_DAY_RELAXED);
     expect(FILING_CAP_OVERRIDE_MAX, "the override ceiling is not above the old direct-ship bound")
       .toBeGreaterThan(FILINGS_PER_RUN_DIRECT);
-    expect(FILING_CAP_OVERRIDE_MAX, "the ceiling is no longer below #1595's 57-per-day swarm")
-      .toBeLessThan(57);
-    expect(FILING_CAP_OVERRIDE_MAX).toBe(36);
+    expect(FILING_CAP_OVERRIDE_MAX, "the ceiling fell below the net-growth ceiling it once was")
+      .toBeGreaterThanOrEqual(NET_GROWTH_CEILING);
+    expect(FILING_CAP_OVERRIDE_MAX).toBe(100);
+    expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 100 } })).cap, "a committed 100 was cut").toBe(100);
     expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 36 } })).cap).toBe(36);
     expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 13 } })).cap, "13 was refused as over 12").toBe(13);
-    for (const over of [FILING_CAP_OVERRIDE_MAX + 1, 999999]) {
+    for (const over of [FILING_CAP_OVERRIDE_MAX + 1, 150, 999999]) {
       const r = filingsPerRunFor(() => ({ ship: DIRECT, board: { filingsPerRun: over } }));
       expect(r, `${over} was accepted`).toEqual({
         cap: FILINGS_PER_RUN,
