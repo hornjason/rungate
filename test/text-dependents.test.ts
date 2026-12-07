@@ -104,6 +104,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 
 import {
+  ANCHOR_READERS_MAX,
   literalRuns,
   regexAnchors,
   stringLiterals,
@@ -499,6 +500,33 @@ describe("#4018: an anchor common across readers does not tie a reader that neve
 
     expect(readersOf(r)).toEqual(["test/few.test.ts", "test/names-subject.test.ts"]);
     expect(r.declinedCommon).toEqual([]);
+  });
+
+  // Boundary: ANCHOR_READERS_MAX readers keep their edges, one more declines.
+  test("the decline starts above ANCHOR_READERS_MAX readers, not at it", () => {
+    const withNoise = (n: number) => {
+      const root = tree();
+      for (let i = n; i < NOISE; i++) rmSync(join(root, `test/noise-${i}.test.ts`));
+      return textDependents(root, changeLine4);
+    };
+    const atMax = withNoise(ANCHOR_READERS_MAX - 1); // + the naming reader = MAX
+    expect(readersOf(atMax)).toHaveLength(ANCHOR_READERS_MAX);
+    expect(atMax.declinedCommon).toEqual([]);
+
+    const over = withNoise(ANCHOR_READERS_MAX); // MAX + 1 readers
+    expect(readersOf(over)).toEqual(["test/names-subject.test.ts"]);
+    expect(over.declinedCommon.map(d => d.readers)).toEqual([ANCHOR_READERS_MAX + 1]);
+  });
+
+  test("a reader that names the subject only by its stem keeps its edge", () => {
+    const root = tree();
+    put(
+      root,
+      "test/stem-only.test.ts",
+      'import { run } from "../scripts/subject";\nexport const at = "process.exit(";\nexport const r = run;\n',
+    );
+    const r = textDependents(root, changeLine4);
+    expect(readersOf(r)).toEqual(["test/names-subject.test.ts", "test/stem-only.test.ts"]);
   });
 
   test("a marker anchor is never declined for being common", () => {

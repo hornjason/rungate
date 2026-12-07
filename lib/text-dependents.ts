@@ -821,7 +821,8 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
   const dropped = new Map<string, number>();
   for (let i = edges.length - 1; i >= 0; i--) {
     const e = edges[i];
-    if (MARKER_ANCHOR.test(e.anchor)) continue;
+    // A marker was never counted into `readersByAnchor`, so it reads 0 here
+    // and is kept: one decider for the marker exemption, not two.
     if ((readersByAnchor.get(e.anchor)?.size ?? 0) <= ANCHOR_READERS_MAX) continue;
     if (namesTarget.has(`${e.reader}\u0000${e.target}`)) continue;
     edges.splice(i, 1);
@@ -917,9 +918,17 @@ function readerNames(code: string, path: string): boolean {
   if (code.includes(base)) return true;
   const stem = base.replace(/\.[^.]+$/, "");
   if (stem.length < 6) return false;
-  const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^A-Za-z0-9_-])${esc}(?![A-Za-z0-9_-])`).test(code);
+  let re = stemPatterns.get(stem);
+  if (!re) {
+    const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    re = new RegExp(`(^|[^A-Za-z0-9_-])${esc}(?![A-Za-z0-9_-])`);
+    stemPatterns.set(stem, re);
+  }
+  return re.test(code);
 }
+
+/** One compiled pattern per stem, not one per reader/target pair. */
+const stemPatterns = new Map<string, RegExp>();
 
 /**
  * Resolve a relative specifier written in `from` against `known`.
