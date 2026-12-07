@@ -28,7 +28,8 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { stripJsComments } from "../lib/strip-js-comments";
 import { resolveConfig } from "../lib/config-loader";
-import { mkdirSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 
 const ROOT = join(import.meta.dir, "..");
 const code = (rel: string) => stripJsComments(readFileSync(join(ROOT, rel), "utf-8"));
@@ -164,8 +165,7 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
   });
 
   test("a container block without rebuildCommand resolves to undefined, not a default", () => {
-    const TMP = "/tmp/rungate-adr002-guard3";
-    rmSync(TMP, { recursive: true, force: true });
+    const TMP = mkdtempSync(join(tmpdir(), "rungate-adr002-guard3-"));
     mkdirSync(join(TMP, ".claude"), { recursive: true });
     writeFileSync(
       join(TMP, ".claude", "rungate.json"),

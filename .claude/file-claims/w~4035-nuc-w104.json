@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4035-nuc-w104",
+      "paths": [
+        ".claude/rungate/config.json"
+      ],
+      "issue": 4035
+    }
+  ]
+}

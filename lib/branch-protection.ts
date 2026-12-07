@@ -490,10 +490,10 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 export const githubProtectionProbe: ProtectionProbe = (slug) => withReadOwner(() => readProtectionFacts(slug));
 
 /**
- * The global lib/no-network-preload.ts reads (`OWNER_KEY` there; spelled as a literal
- * here because this file ships to consumers and imports nothing from the preload).
+ * The function lib/no-network-preload.ts publishes (`OWNER_RUN_KEY` there; spelled as a
+ * literal here because this file ships to consumers and imports nothing from the preload).
  */
-const READ_OWNER_KEY = "__noNetworkAttemptOwner";
+const READ_OWNER_RUN_KEY = "__noNetworkOwnerRun";
 
 /**
  * Say whose read this is, at the one place every caller passes through (#4017). The
@@ -501,11 +501,12 @@ const READ_OWNER_KEY = "__noNetworkAttemptOwner";
  * file is left, so the no-network job could charge them to no file. The stack at entry
  * still holds the caller's frames: the OUTERMOST `*.test.*` frame is the file that
  * owns the read, whether it called the probe directly or through `readHumanSteps`.
- * Set only while the read runs and only when no file already claimed one; no test
- * frame (production) sets nothing.
+ * The read runs inside the preload's per-async-context owner (#4032), so two probes
+ * from two files that overlap each keep their own, and nothing is left set after; a
+ * file that already named an owner around this call keeps it. No test frame
+ * (production), or no preload, runs the read unowned.
  */
 export async function withReadOwner<T>(read: () => Promise<T>): Promise<T> {
-  const g = globalThis as Record<string, unknown>;
   const limit = Error.stackTraceLimit;
   Error.stackTraceLimit = Infinity;
   const stack = new Error().stack ?? "";
@@ -515,22 +516,9 @@ export async function withReadOwner<T>(read: () => Promise<T>): Promise<T> {
     const m = /(\/[^\s()]*\.test\.[cm]?[jt]sx?):\d+:\d+/.exec(line);
     if (m) owner = relative(process.cwd(), m[1]);
   }
-  // A key already there with no probe of ours in flight is a file's own claim: leave it.
-  if (owner === "" || (READ_OWNER_KEY in g && ownedReads === 0)) return read();
-  // Probes in flight together share one key; the last to finish clears it.
-  if (ownedReads === 0) g[READ_OWNER_KEY] = owner;
-  ownedReads++;
-  // Limit: two overlapping probes from different files share one owner key until #4032.
-  try {
-    return await read();
-  } finally {
-    ownedReads--;
-    if (ownedReads === 0) delete g[READ_OWNER_KEY];
-  }
+  const run = Reflect.get(globalThis, READ_OWNER_RUN_KEY) as undefined | (<R>(file: string, fn: () => R) => R);
+  return owner === "" || typeof run !== "function" ? read() : run(owner, read);
 }
-
-/** Probes of this module that have set the owner key and not yet finished. */
-let ownedReads = 0;
 
 async function readProtectionFacts(slug: string): Promise<ProtectionFacts> {
   let client: GitHubClient;

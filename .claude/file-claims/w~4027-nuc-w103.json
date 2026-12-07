@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4027-nuc-w103",
+      "paths": [
+        "scripts/census-routing.ts",
+        ".claude/rules/self-referential-tests.md"
+      ],
+      "issue": 4027
+    }
+  ]
+}

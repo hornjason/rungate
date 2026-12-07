@@ -8,13 +8,14 @@
  *       customization path (the config lives in .claude/rungate/config.json)
  */
 import { test, expect, describe, beforeAll, afterAll } from "bun:test";
-import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { createCiWorkflows } from "../lib/scaffold/steps";
 import { MINIMAL_TS_PROJECT, scaffoldMinimalProject } from "./helpers/scaffold-fixture";
 
 const ROOT = join(import.meta.dir, "..");
-const TMP = "/tmp/rungate-ci-config-test";
+let TMP = "";
 
 // `*` is an alias indicator and `*-dev` an unresolved alias in plain YAML, so an
 // unquoted branch list turns a legal GitHub Actions glob into a parse error.
@@ -27,7 +28,7 @@ function readWorkflow(name: string): string {
 }
 
 beforeAll(() => {
-  rmSync(TMP, { recursive: true, force: true });
+  TMP = mkdtempSync(join(tmpdir(), "rungate-ci-config-"));
   mkdirSync(join(TMP, ".claude", "rungate"), { recursive: true });
   writeFileSync(
     join(TMP, ".claude", "rungate", "config.json"),
@@ -115,9 +116,12 @@ describe("AC-5: customization path points at the config directory", () => {
  * pipeline on a project that starts with no tsconfig at all.
  */
 describe("AC-5: full scaffold of a project with no tsconfig emits the CI type check", () => {
-  const dest = "/tmp/rungate-ci-no-tsconfig-test";
+  let dest = "";
 
-  beforeAll(() => scaffoldMinimalProject(dest), 180_000);
+  beforeAll(() => {
+    dest = mkdtempSync(join(tmpdir(), "rungate-ci-no-tsconfig-"));
+    scaffoldMinimalProject(dest);
+  }, 180_000);
   afterAll(() => rmSync(dest, { recursive: true, force: true }));
 
   test("the project really had no tsconfig going in, and has one coming out", () => {
