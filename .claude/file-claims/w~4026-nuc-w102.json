@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4026-nuc-w102",
+      "paths": [
+        "test/work-status.test.ts"
+      ],
+      "issue": 4026
+    }
+  ]
+}
