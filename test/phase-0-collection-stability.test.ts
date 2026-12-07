@@ -201,10 +201,14 @@ describe("#799: phase-0 collects from a fixture it built, not one a previous run
  * folder the tests built was named that way; the strings left alone are
  * object properties and call arguments.
  */
-const DECLARED_FIXED_SCRATCH = /\b(?:const|let|var)\s+\w+(?:\s*:\s*string)?\s*=\s*["'`]\/tmp\/rungate-[^"'`]*["'`]/;
+const DECLARED_FIXED_SCRATCH = /\b(?:const|let|var)\s+\w+(?:\s*:\s*[\w\s|<>[\]]+?)?\s*=\s*["'`]\/tmp\/rungate-[^"'`]*["'`]/g;
 
 export function fixedScratchFolders(source: string): { line: number; text: string }[] {
-  return source.split("\n").flatMap((text, i) => (DECLARED_FIXED_SCRATCH.test(text) ? [{ line: i + 1, text: text.trim() }] : []));
+  // Whole-source, not line by line: a declaration broken after `=` is the same defect.
+  return [...source.matchAll(DECLARED_FIXED_SCRATCH)].map(m => ({
+    line: source.slice(0, m.index).split("\n").length,
+    text: m[0].replace(/\s+/g, " "),
+  }));
 }
 
 describe("#4027: tests build their scratch folders under their own mkdtemp, not a fixed /tmp/rungate-* path", () => {
@@ -223,7 +227,10 @@ describe("#4027: tests build their scratch folders under their own mkdtemp, not 
 
   test("AC-2: the scan sees a declaration and passes a string that is never created", () => {
     // The control: `[].toEqual([])` also passes over a scanner that matches nothing.
-    expect(fixedScratchFolders('const TMP = "/tmp/rungate-x-test";\n')).toEqual([{ line: 1, text: 'const TMP = "/tmp/rungate-x-test";' }]);
+    expect(fixedScratchFolders('const TMP = "/tmp/rungate-x-test";\n')).toEqual([{ line: 1, text: 'const TMP = "/tmp/rungate-x-test"' }]);
+    // The reformatted shapes: broken after `=`, and a union type.
+    expect(fixedScratchFolders('x;\nconst TMP =\n  "/tmp/rungate-z";')).toEqual([{ line: 2, text: 'const TMP = "/tmp/rungate-z"' }]);
+    expect(fixedScratchFolders('let TMP: string | undefined = "/tmp/rungate-u";')).toHaveLength(1);
     expect(fixedScratchFolders("    const dest: string = '/tmp/rungate-y';")).toHaveLength(1);
     expect(fixedScratchFolders('projectRoot: "/tmp/rungate-harness-contract",')).toEqual([]);
     expect(fixedScratchFolders('expect(repoMatches("/tmp/rungate-430-abc/fixture.git", "r")).toBe(false);')).toEqual([]);
