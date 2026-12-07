@@ -433,7 +433,10 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     const cases = parseJunitCases(xml());
     expect(undeclaredAttempts([{ host: "h", file: "", line: 0 }], cases, DECLARED).map((u) => u.label)).toEqual(["(no test frame on the stack)"]);
     const hook = { host: "h", file: FILE, line: 3 };
-    expect(undeclaredAttempts([hook], cases, DECLARED)).toEqual([]);
+    // A declared case does not excuse a hook; only an entry naming a hook does.
+    expect(undeclaredAttempts([hook], cases, DECLARED)).toHaveLength(1);
+    const withHook: LiveSourceCase[] = [...DECLARED, { file: FILE, name: "(unnamed)", source: "github-api", where: "merge-base", why: "planted hook" }];
+    expect(undeclaredAttempts([hook], cases, withHook)).toEqual([]);
     expect(undeclaredAttempts([hook], cases, [])).toHaveLength(1);
   });
 

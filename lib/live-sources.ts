@@ -338,7 +338,9 @@ export function undeclaredAttempts(
         }
         continue;
       }
-      label = declared.some((d) => d.file === a.file) ? null : `${a.file} (outside any case: a hook or the top level)`;
+      // Excused only by an entry that names a hook or the load itself: a file that
+      // declares one reading case does not thereby declare every hook in it.
+      label = declared.some((d) => d.file === a.file && (d.name === "(unnamed)" || d.name === FILE_LOAD_NAME)) ? null : `${a.file} (outside any case: a hook or the top level)`;
     }
     if (label === null) continue;
     byLabel.set(label, (byLabel.get(label) ?? new Set()).add(a.host));
