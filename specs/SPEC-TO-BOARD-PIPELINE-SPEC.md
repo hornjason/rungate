@@ -555,6 +555,22 @@ was fixed, are review behaviour and are CRC-N8 and CRC-B18 in
 agent placed it) first. It carries a due date, so Ready ranks it ahead of
 Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
 
+### Phase 12 — a consumer runs the current rungate with no hand step
+
+Every rungate release reaches a consumer's pin today only through a bump pull
+request somebody files by hand: 8 of them in 4 days across fleetglass and
+asaCommandCenter (ADR-050, measured at the time of writing), while Renovate
+has opened none and `rungate-upgrade.yml` pushes nothing for want of a token.
+This phase removes that hand step: `rungate upgrade` opens the pin pull
+request (SC-2855), `rungate upgrade --check` reads the pin against its
+channel (SC-2856), the generated Renovate rule follows the channel
+(SC-2857), setup lists the token the upgrade workflow needs (SC-2858), and
+the exit is observed on two releases (SC-2859). CRC-B19 and CRC-C5 ride
+alongside as rows in `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`. It serves
+Claim 5 (the harness works on a repo that is not this one) first. Its
+criteria are proposed in ADR-050 and are the repository owner's to accept,
+edit or drop on that pull request.
+
 ### Exit conditions
 
 - Every open issue names at least one criterion, or carries a recorded reason
@@ -788,3 +804,18 @@ Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
       placement: Phase 11
       proved-by: test/board-ready-rule.test.ts "SC-2854 (#3912): Ready's depth has a floor at the lanes' total workers (board.readyFloor)"
       fingerprint: be1dd49e
+- [ ] SC-2855: `rungate upgrade <version>`, run in a consumer, sets the rungate pin in `package.json` and `bun.lock`, runs that version's `scaffold . --fix`, opens one pull request labelled `rungate-upgrade` that carries both changes, and files no issue; a version the registry does not serve is refused, and a run that cannot push prints UNMEASURED and names the missing credential (ADR-050) (behavioral)
+      needs: test
+      placement: Phase 12
+- [ ] SC-2856: `rungate upgrade --check` prints the consumer's pin beside its channel's dist-tag; the channel is `latest`, or `next` when the consumer's committed config opts in; the line reads CURRENT, or BEHIND with the number of releases between, and an unreadable registry reads UNMEASURED (ADR-050) (behavioral)
+      needs: test
+      placement: Phase 12
+- [ ] SC-2857: The generated Renovate rule for the rungate pin follows the consumer's channel, with no weekly schedule and no `minimumReleaseAge` for rungate, because a candidate's soak is its age gate; every other package keeps ADR-031's weekly policy (ADR-050; amends ADR-031 Decision 2) (behavioral)
+      needs: test
+      placement: Phase 12
+- [ ] SC-2858: `scaffold --setup` lists `RUNGATE_UPGRADE_TOKEN` as a person step, read by name from the repository's secret list, and a consumer whose `rungate-upgrade.yml` would push nothing reads OWED, never `SETUP: nothing owed` (ADR-050) (behavioral)
+      needs: test
+      placement: Phase 12
+- [ ] SC-2859: The next two rungate releases reach fleetglass's and asaCommandCenter's pins through `rungate upgrade` (SC-2855), with 0 bump issues filed by hand in that stretch; a stretch with no release reads UNMEASURED, never a pass (ADR-050; ADR-046) (behavioral)
+      needs: run
+      placement: Phase 12

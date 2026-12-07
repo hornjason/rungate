@@ -3233,3 +3233,9 @@ Recorded because each one invalidates a naive reading of the criteria above.
       placement: Phase 4
       proved-by: test/ai-review-answered.test.ts "CRC-B18: the decision counts a removed cited line as an answer"
       fingerprint: d580d353
+- [ ] CRC-B19: After a reply with no new push, `ai-review-answered` reads the head's latest measured round from the ledger and counts the reply; it reports "no measured round" only when the ledger holds no round for that head, and a thread of info severity never turns the check to error (2026-12-07, ADR-050; #4022 carries the other half) (behavioral)
+      needs: test
+      placement: Phase 4
+- [ ] CRC-C5: A pull request cannot merge while a CI job that its own diff adds or changes is red on its head; "changes" includes a workflow file and the generator that writes it, the required `test` names the job and its run, and a job it cannot read holds the merge as UNMEASURED (2026-12-07, ADR-050) (behavioral)
+      needs: test
+      placement: Phase 6

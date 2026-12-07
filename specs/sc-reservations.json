@@ -144,6 +144,12 @@
       "from": 2850,
       "to": 2854,
       "note": "ADR-048 criteria (#3913), SC-2850..2854; above SC-2849, the highest id reserved 2026-12-06"
+    },
+    {
+      "owner": "w/4038-nuc-w108",
+      "from": 2855,
+      "to": 2859,
+      "note": "ADR-050 criteria (#4038), SC-2855..2859; above SC-2854, the highest id reserved 2026-12-07"
     }
   ]
 }
