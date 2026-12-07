@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3989-rg-w414",
+      "paths": [
+        ".claude/rungate/config.json",
+        "test/worktree-census.test.ts"
+      ],
+      "issue": 3989
+    }
+  ]
+}
