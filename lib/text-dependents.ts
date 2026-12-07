@@ -517,8 +517,9 @@ function spansFor(
 /**
  * The site that closes the region site `i` opens, under a START/END reading.
  *
- * Sites are paired greedily and WITHOUT OVERLAP in file order: 0 with 1, 2
- * with 3, and so on. A site that closes a pair does not open the next one.
+ * Sites are paired greedily and WITHOUT OVERLAP in file order, each opener
+ * with the next sibling site (`pairSites`). A site that closes a pair does
+ * not open the next one.
  *
  * That one clause is what makes the pairing a region rule rather than a
  * sliding window, and it was measured into existence. Pairing every site
@@ -526,16 +527,51 @@ function spansFor(
  * `ship.js` 2413–8776 — the END marker of the region it lifts, joined to
  * the next unrelated anchor nine thousand lines later — and 55 direct
  * readers on a one-file diff. A reader that quotes a START and an END
- * quotes them in that order, so the even sites are the openers.
+ * quotes them in that order, so the first site of a sibling pair is the opener.
  */
 function pairedWith(
   sites: { anchor: string; start: number; end: number }[],
   i: number,
 ): { start: number; end: number } | undefined {
-  let open = 0;
-  for (let k = 0; k < i; k++) if (open === k && pairs(sites[k], sites[k + 1])) open = k + 2;
-  if (open !== i) return undefined;
-  return pairs(sites[i], sites[i + 1]) ? sites[i + 1] : undefined;
+  // Cached per sites array: `spansFor` asks once per site, and the walk is
+  // quadratic in the reader's sites for a target.
+  let partners = pairingCache.get(sites);
+  if (!partners) {
+    partners = pairSites(sites);
+    pairingCache.set(sites, partners);
+  }
+  const j = partners.get(i);
+  return j === undefined ? undefined : sites[j];
+}
+
+const pairingCache = new WeakMap<object, Map<number, number>>();
+
+/**
+ * Opener index → closer index, for every START/END pair in `sites`.
+ *
+ * An opener pairs with the next SIBLING site after it, and a site that is
+ * not a sibling of the opener is a stray: it is skipped, whether it sits
+ * ahead of the pair (`[stray, START, END]`) or inside it (`[START, helper,
+ * END]`). The earlier rule paired only when the first unpaired site opened
+ * a pair, so one stray cancelled that pair and every later one (#4043). A
+ * site that opens nothing — no sibling after it — is a stray too, and the
+ * walk moves on from it. Pairs still do not overlap: the walk resumes after
+ * the closer, so a closer never opens the next pair.
+ */
+function pairSites(sites: { anchor: string; start: number; end: number }[]): Map<number, number> {
+  const out = new Map<number, number>();
+  let k = 0;
+  while (k < sites.length) {
+    let j = k + 1;
+    while (j < sites.length && !pairs(sites[k], sites[j])) j++;
+    if (j < sites.length) {
+      out.set(k, j);
+      k = j + 1;
+    } else {
+      k++;
+    }
+  }
+  return out;
 }
 
 /**
