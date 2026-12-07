@@ -51,10 +51,44 @@ export interface LiveSourceCase {
 }
 
 /**
+ * The name a file that did not LOAD is given. A top-level `await` that throws
+ * (test/distribution-standing.test.ts reads the registry that way) makes bun
+ * print "# Unhandled error between tests" under the file's header and write NO
+ * `<testcase>` to the junit report, so the report alone cannot see it. A list
+ * entry with this name declares that the whole file may fail to load.
+ */
+export const FILE_LOAD_NAME = "(file did not load)";
+
+/**
  * THE declared list. Adding a case here is a reviewed diff: it says the case's
  * verdict can change with no change in the pull request.
  */
-export const LIVE_SOURCE_CASES: readonly LiveSourceCase[] = [];
+export const LIVE_SOURCE_CASES: readonly LiveSourceCase[] = [
+  // The SC-823 registry cases. `distribution-standing` awaits the registry at
+  // the top of the file, so with the registry gone the FILE does not load and
+  // writes no case at all: that is the (file did not load) entry (#3942).
+  { file: "test/distribution-standing.test.ts", name: FILE_LOAD_NAME, source: "npm-registry", where: "release", why: "awaits the npm registry at the top of the file; with it unreachable the file does not load" },
+  { file: "test/distribution-standing.test.ts", name: "the published version in SUCCESS.md is one the registry serves", source: "npm-registry", where: "release", why: "asks the registry whether the version SUCCESS.md names is served" },
+  { file: "test/distribution-standing.test.ts", name: "the live tree has no distribution violations", source: "npm-registry", where: "release", why: "measures the live tree against what the registry serves" },
+  { file: "test/distribution-standing.test.ts", name: "the live tree's version is one a consumer can obtain, or is being published now", source: "npm-registry", where: "release", why: "asks the registry whether a consumer can obtain the tree's version" },
+  { file: "test/distribution-currency.test.ts", name: "the live reading was TAKEN — a registry nobody could reach reds here", source: "npm-registry", where: "release", why: "asserts a registry reading happened; UNMEASURED without the registry" },
+  { file: "test/published-artifact.test.ts", name: "the live standing is MEASURED — a registry nobody could reach reds here", source: "npm-registry", where: "release", why: "asserts the tarball standing was measured against the registry" },
+  { file: "test/published-artifact.test.ts", name: "the live reading is RECORDED, and whether it gates is a release decision", source: "npm-registry", where: "release", why: "records the live registry reading" },
+  { file: "test/publish-window.test.ts", name: "it resolves the package this repo publishes", source: "npm-registry", where: "release", why: "resolves this repo's package name against the registry" },
+  // Cases that build a package in a temp dir and run `bun install` or the
+  // package's own scripts, which reach the registry or GitHub from there.
+  { file: "test/package-board.test.ts", name: "(unnamed)", source: "npm-registry", where: "release", why: "the beforeAll runs `bun install` on the built package, which reads the registry" },
+  { file: "test/package-review.test.ts", name: "ai-review-findings blocks a blocking payload and names the finding, and passes a clean one", source: "npm-registry", where: "release", why: "runs the packaged script from a temp copy that resolves its dependencies from the registry" },
+  { file: "test/package-review.test.ts", name: "ai-review-merge-drafts writes the union of two drafts, keeping the blocking finding once", source: "npm-registry", where: "release", why: "runs the packaged script from a temp copy that resolves its dependencies from the registry" },
+  { file: "test/package-review.test.ts", name: "ai-review-threads reaches its own GitHub read, which only its script makes", source: "npm-registry", where: "release", why: "runs the packaged script from a temp copy that resolves its dependencies from the registry" },
+  { file: "test/board-live-readings.test.ts", name: "the exit constants are the only exits: a lib with them set to 0 does not refuse", source: "npm-registry", where: "release", why: "runs a lib copy in /tmp that has no node_modules and resolves them from the registry" },
+  { file: "test/scaffold-installable.test.ts", name: "bun install succeeds in a temp dir with no sibling harness", source: "npm-registry", where: "release", why: "`bun install` in a temp dir reads the registry" },
+  { file: "test/scaffold-installable.test.ts", name: "the version actually installed is the one the range asked for", source: "npm-registry", where: "release", why: "reads the version `bun install` fetched from the registry" },
+  { file: "test/scaffold-installable.test.ts", name: "and the lockfile it pins is resolvable again from scratch", source: "npm-registry", where: "release", why: "re-resolves the lockfile from scratch against the registry" },
+  // The stage ladder's live plan: the items' verify commands read the board.
+  { file: "test/stage-ladder.test.ts", name: "every DONE item's verify command exits 0 — this is what 'done' means", source: "github-api", where: "merge-base", why: "runs the live-board items' verify commands, which read the GitHub API (ADR-042 Decision 1)" },
+  { file: "test/stage-ladder.test.ts", name: "the overall goal's command produces a VERDICT about the board, whichever verdict that is", source: "github-api", where: "merge-base", why: "runs the overall goal's command, which reads the GitHub API" },
+];
 
 /** One case of one junit report. */
 export interface SuiteCase {
@@ -97,14 +131,6 @@ export function parseJunitCases(xml: string): SuiteCase[] {
   return cases;
 }
 
-/**
- * The name a file that did not LOAD is given. A top-level `await` that throws
- * (test/distribution-standing.test.ts reads the registry that way) makes bun
- * print "# Unhandled error between tests" under the file's header and write NO
- * `<testcase>` to the junit report, so the report alone cannot see it. A list
- * entry with this name declares that the whole file may fail to load.
- */
-export const FILE_LOAD_NAME = "(file did not load)";
 
 /** Files bun's console log says failed between tests, as failed cases of {@link FILE_LOAD_NAME}. */
 export function parseUnhandledFiles(log: string): SuiteCase[] {

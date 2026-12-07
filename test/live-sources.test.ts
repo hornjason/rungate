@@ -157,7 +157,9 @@ describe("the declared list itself", () => {
       // A test title is a string literal in the file; a template literal or a
       // title built at run time cannot be checked here and must be spelled out.
       // A load entry names the file, not a case: there is no title to find.
-      expect(c.name === FILE_LOAD_NAME || text.includes(c.name), `${c.file} holds no case named "${c.name}": a renamed case silently leaves the list`).toBe(true);
+      // "(unnamed)" is what bun writes for a failed hook: the file must hold one.
+      const holds = c.name === FILE_LOAD_NAME || (c.name === "(unnamed)" ? text.includes("beforeAll(") : text.includes(c.name));
+      expect(holds, `${c.file} holds no case named "${c.name}": a renamed case silently leaves the list`).toBe(true);
     }
   });
 
