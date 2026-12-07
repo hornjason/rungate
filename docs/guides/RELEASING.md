@@ -177,7 +177,9 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #        BASE=origin/main                # a candidate; a final: BASE=vX.Y.Z-rc.N
 #        cd "$WT"
 #        [ "$(git rev-parse --show-toplevel)" = "$WT" ]   # WT is a worktree root, not a subfolder
-#        [ "$(git branch --show-current)" != main ]       # and not the shared checkout
+#        [ "$(git branch --show-current)" != main ]       # and not on main
+#        [ "$(git rev-parse --absolute-git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]   # a linked worktree, never the shared checkout
+#        [ -z "$(git status --porcelain)" ]               # clean: a switch carries uncommitted edits onto the release branch
 #        git fetch -q origin --tags
 #        git switch --no-track -c "$BRANCH" "$BASE"
 #        bun install --frozen-lockfile )

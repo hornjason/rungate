@@ -91,6 +91,10 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
     // Never the worker's own `w/` branch reset to the tag's tree: a final's squash would revert main.
     expect(body).not.toContain("read-tree");
     expect(body).toContain('[ "$(git branch --show-current)" != main ]');
+    // A switch carries uncommitted edits onto the release branch, and a branch test cannot tell the shared checkout.
+    expect(body).toContain('[ -z "$(git status --porcelain)" ]');
+    expect(body).toContain("--absolute-git-dir");
+    expect(body).toContain("--git-common-dir");
   });
 
   test("no command outside the naming step spells rg/release-XYZ or rg-wt-rel-XYZ", () => {
