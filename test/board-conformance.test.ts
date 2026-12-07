@@ -2944,7 +2944,7 @@ describe("#2951: files-drift reads a placed issue's file list against its ADR ro
   });
 });
 
-// SC-2850 (#3952): a consumer that reads a refusal against the merge base must tell
+// #3952 (a prerequisite of the merge-base criterion, not that criterion): a consumer that reads a refusal against the merge base must tell
 // "the board is short" from "the tool failed". The exit code is the same for both;
 // the marker on stderr is the only thing that differs.
 describe("a measured-short refusal prints MEASURED SHORT; a failure to measure does not", () => {
