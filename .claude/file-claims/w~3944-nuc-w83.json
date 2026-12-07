@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3944-nuc-w83",
+      "paths": [
+        "lib/board-mirror.ts",
+        "lib/closing-reference-audit.ts",
+        "lib/issue-filing-gate.ts",
+        "test/board-mirror.test.ts",
+        "test/closing-reference-audit.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
+      ],
+      "issue": 3944
+    }
+  ]
+}
