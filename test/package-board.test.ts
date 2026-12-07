@@ -29,6 +29,9 @@ import { dirname, join, relative, resolve } from "path";
 import { assembledFiles, readBoundaryTable } from "../lib/package-boundaries";
 import { buildPackageFromTable } from "../lib/package-build";
 import { noGhLogin } from "./helpers/no-gh-login";
+import { registryCasesRun } from "../lib/live-sources";
+
+const READ = registryCasesRun(process.env);
 
 setDefaultTimeout(60_000); // each case starts bun; a loaded machine outruns the 5s default
 const ROOT = resolve(import.meta.dir, "..");
@@ -53,7 +56,7 @@ function installDependencies(dir: string): void {
 let consumer = "";
 beforeAll(() => {
   buildPackageFromTable(ROOT, "board", OUT);
-  installDependencies(OUT);
+  if (READ.run) installDependencies(OUT);
   // A repository with nothing of rungate's in it, and not this one.
   consumer = join(scratch, "consumer");
   expect(sh(["git", "init", "-q", consumer], scratch).code).toBe(0);
@@ -80,13 +83,20 @@ describe("the board package is built from the table", () => {
       expect(existsSync(join(dir, "node_modules")), `${dir}/node_modules`).toBe(false);
     }
     // What is installed beside it is its manifest's own dependencies, and no rungate package among them.
-    const installed = readdirSync(join(OUT, "node_modules"));
-    expect(installed).toContain("@octokit");
-    expect(installed.filter(n => /rungate/i.test(n))).toEqual([]);
+    // Only where the install ran (`READ.run`): the install reads the npm registry.
+    if (READ.run) {
+      const installed = readdirSync(join(OUT, "node_modules"));
+      expect(installed).toContain("@octokit");
+      expect(installed.filter(n => /rungate/i.test(n))).toEqual([]);
+    }
   });
 });
 
-describe("it runs the board and planning commands a consumer workflow calls, on its own", () => {
+// ADR-048, SC-2851 (#3991): `bun install` on the built package reads the npm
+// registry, so a pull request's, a push's and a merge group's `test` neither
+// installs nor runs what needs the install; release.yml does both
+// (`registryCasesRun`, lib/live-sources.ts). The build cases above need no install.
+describe.skipIf(!READ.run)("it runs the board and planning commands a consumer workflow calls, on its own", () => {
   test("board-id prints the board the consumer's config names", () => {
     const r = run(["board-id"]);
     expect(r.out.trim()).toBe("PVT_consumer_board");

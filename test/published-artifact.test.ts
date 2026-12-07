@@ -58,20 +58,32 @@ import {
   type StandingCause,
 } from "../lib/published-artifact";
 import { publishedVersion } from "../lib/distribution-standing";
+import { registryCasesRun } from "../lib/live-sources";
 
 const ROOT = join(import.meta.dir, "..");
 const scratch: string[] = [];
 
-/** Resolved once, over the network, before any case runs. */
-const live = await measureArtifactStanding({
-  pkg: "rungate",
-  root: ROOT,
-  run: (cmd, cwd) => {
-    const r = spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf-8" });
-    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
-  },
-  latestVersion: publishedVersion,
-});
+/**
+ * ADR-048, SC-2851 (#3991): the registry reading runs in release.yml, not in a
+ * pull request's, a push's or a merge group's `test` (`registryCasesRun`,
+ * lib/live-sources.ts). Off that path nothing here touches the network: `live`
+ * stays null and the two live cases below are skipped.
+ */
+const READ = registryCasesRun(process.env);
+const registryCase = test.skipIf(!READ.run);
+
+/** Resolved once, over the network, before any case runs, where the registry is read. */
+const live: ArtifactStanding = READ.run
+  ? await measureArtifactStanding({
+      pkg: "rungate",
+      root: ROOT,
+      run: (cmd, cwd) => {
+        const r = spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf-8" });
+        return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+      },
+      latestVersion: publishedVersion,
+    })
+  : (null as unknown as ArtifactStanding);
 
 afterAll(() => {
   for (const d of scratch) rmSync(d, { recursive: true, force: true });
@@ -510,7 +522,7 @@ describe("#1117: the red says WHICH condition produced it, and refuses the same 
 });
 
 describe("#875: the live tree, measured against what npm actually serves", () => {
-  test("the live standing is MEASURED — a registry nobody could reach reds here", () => {
+  registryCase("the live standing is MEASURED — a registry nobody could reach reds here", () => {
     // The instrument control. It asserts the reading was TAKEN, not that it
     // passed: with the registry blocked `measureArtifactStanding` returns
     // UNMEASURED and this case fails. A skip would have been a green over a
@@ -527,7 +539,7 @@ describe("#875: the live tree, measured against what npm actually serves", () =>
     expect(live.difference!.localCount).toBeGreaterThan(0);
   });
 
-  test("the live reading is RECORDED, and whether it gates is a release decision", () => {
+  registryCase("the live reading is RECORDED, and whether it gates is a release decision", () => {
     // Deliberately not `artifactViolations(live).toEqual([])`. On 2026-10-21
     // the live reading is DIVERGED — `rungate@0.6.0` on npm and the 0.6.0
     // tree are different software — and that cannot be cleared from a
