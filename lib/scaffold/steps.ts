@@ -432,7 +432,11 @@ export function generateAgentsMdContent(
         const endFm = readme.indexOf("\n---\n", 4);
         if (endFm > 0) { readme = readme.slice(endFm + 5); } else { break; }
       }
-      readme = readme.replace(/<!--[\s\S]*?-->/g, "");
+      // Strip until stable: one pass over `<!<!-- x -->-->` leaves a `<!-- ` behind.
+      for (let before = ""; before !== readme; ) {
+        before = readme;
+        readme = readme.replace(/<!--[\s\S]*?-->/g, "");
+      }
       const paragraphs = readme.split(/\n\n+/).filter(p =>
         !p.startsWith("#") && !p.startsWith("---") && !p.startsWith("<") &&
         !/^[\s]*$/.test(p) && p.trim().length > 20
