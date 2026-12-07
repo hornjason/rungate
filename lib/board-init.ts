@@ -438,8 +438,12 @@ export async function boardInit(opts: {
 
 // ── Keys and labels (ADR-047, SC-2845, #3902) ──────────────────
 
-/** `board.holdLabels` when none is set: the Ready filler never promotes an issue carrying one. */
-export const DEFAULT_HOLD_LABELS: readonly string[] = ["helm-hold", "ready-for-human", "needs-info"];
+/**
+ * `board.holdLabels` when none is set: the Ready filler never promotes an issue carrying one.
+ * `needs-run` is the label `criterion-successor` files a `needs: run` successor with
+ * (SC-2853, ADR-048): no worker can make the run, so it must not enter Ready as startable.
+ */
+export const DEFAULT_HOLD_LABELS: readonly string[] = ["helm-hold", "ready-for-human", "needs-info", "needs-run"];
 /** `board.queueLabel` when none is set: the label board-intake and helm-file put on queued work. */
 export const DEFAULT_QUEUE_LABEL = "engine";
 /** `board.expediteLabel` when none is set: the label that promotes an issue to the top of Ready. */

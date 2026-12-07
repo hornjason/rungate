@@ -924,13 +924,13 @@ describe("SC-2845: scaffold --board and --hold-labels make the board, the keys a
     const r = await run(d, ["--write", "--keys-and-labels"], api, labels);
     expect(r.code, r.out).toBe(0);
     const b = boardOf(d);
-    expect(b.holdLabels).toEqual(["helm-hold", "ready-for-human", "needs-info"]);
+    expect(b.holdLabels).toEqual(["helm-hold", "ready-for-human", "needs-info", "needs-run"]);
     expect(b.engineSpec).toBe("specs/PLAN.md");
     expect(b.milestonePrefix).toBe("Engine");
     expect(b.expediteLabel).toBe("work-this-next");
     expect(b.queueLabel).toBe("engine");
     expect(typeof b.id).toBe("string");
-    expect([...creates].sort()).toEqual(["engine", "helm-hold", "needs-criterion", "needs-info", "ready-for-human", "work-this-next"]);
+    expect([...creates].sort()).toEqual(["engine", "helm-hold", "needs-criterion", "needs-info", "needs-run", "ready-for-human", "work-this-next"]);
   });
 
   test("SC-2845: a second run creates nothing and leaves the config byte-identical", async () => {
