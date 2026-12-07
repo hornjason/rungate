@@ -3179,10 +3179,11 @@ ${parts.setupBunStep}
           # skips without one runs here and fails on the missing route.
 ${parts.tokenEnv}
           NO_NETWORK_REPORT: \${{ runner.temp }}/rungate-no-network-\${{ matrix.shard }}.xml
+          NO_NETWORK_LOG: \${{ runner.temp }}/rungate-no-network-\${{ matrix.shard }}.log
           NO_NETWORK_SHARD: \${{ matrix.shard }}/${parts.shards}
         run: |
           set -uo pipefail
-          rm -f "$NO_NETWORK_REPORT"
+          rm -f "$NO_NETWORK_REPORT" "$NO_NETWORK_LOG"
           # \`unshare --net\` leaves only a down loopback. It is brought up so a
           # case that talks to localhost still can, then the suite drops back
           # to this user. The probe is the proof the namespace refuses.
@@ -3193,12 +3194,15 @@ ${parts.tokenEnv}
             exit ${NO_NETWORK_UNREFUSED_EXIT}
           fi
           echo "network refused: the registry and the GitHub API are unreachable here."
-          exec setpriv --reuid "$1" --regid "$2" --init-groups bun test --shard="$NO_NETWORK_SHARD" --reporter=junit --reporter-outfile="$NO_NETWORK_REPORT"'
+          setpriv --reuid "$1" --regid "$2" --init-groups bun test --shard="$NO_NETWORK_SHARD" --reporter=junit --reporter-outfile="$NO_NETWORK_REPORT" 2> "$NO_NETWORK_LOG"'
           sudo -E env "PATH=$PATH" unshare --net -- bash -c "$inner" _ "$(id -u)" "$(id -g)"
           status=$?
           if [ "$status" -eq ${NO_NETWORK_UNREFUSED_EXIT} ]; then exit 1; fi
           echo "bun test exited $status; the declared list, not the exit code, decides."
-          bun lib/live-sources.ts "$NO_NETWORK_REPORT"
+          # bun's console log is read too: a file whose top level throws writes
+          # no case to the report, only "Unhandled error between tests" here.
+          tail -n 40 "$NO_NETWORK_LOG" || true
+          bun lib/live-sources.ts "$NO_NETWORK_REPORT" "$NO_NETWORK_LOG"
 `;
 }
 

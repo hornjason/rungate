@@ -97,6 +97,22 @@ export function parseJunitCases(xml: string): SuiteCase[] {
   return cases;
 }
 
+/**
+ * The name a file that did not LOAD is given. A top-level `await` that throws
+ * (test/distribution-standing.test.ts reads the registry that way) makes bun
+ * print "# Unhandled error between tests" under the file's header and write NO
+ * `<testcase>` to the junit report, so the report alone cannot see it. A list
+ * entry with this name declares that the whole file may fail to load.
+ */
+export const FILE_LOAD_NAME = "(file did not load)";
+
+/** Files bun's console log says failed between tests, as failed cases of {@link FILE_LOAD_NAME}. */
+export function parseUnhandledFiles(log: string): SuiteCase[] {
+  const files = new Set<string>();
+  for (const m of log.matchAll(/^(\S+\.test\.[cm]?[jt]sx?):\r?\n\r?\n# Unhandled error between tests/gm)) files.add(m[1]);
+  return [...files].map((file) => ({ file, name: FILE_LOAD_NAME, classname: "", failed: true }));
+}
+
 export function isDeclared(c: SuiteCase, declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES): boolean {
   return declared.some((d) => d.file === c.file && d.name === c.name);
 }
@@ -113,8 +129,8 @@ export interface NoNetworkReading {
 }
 
 /** The job's whole decision, from the junit text: pure, so a test plants the report. */
-export function noNetworkReading(xml: string, declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES): NoNetworkReading {
-  const cases = parseJunitCases(xml);
+export function noNetworkReading(xml: string, declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES, log = ""): NoNetworkReading {
+  const cases = [...parseJunitCases(xml), ...parseUnhandledFiles(log)];
   if (cases.length === 0) {
     return { verdict: "UNMEASURED", lines: ["UNMEASURED: the junit report holds no case, so nothing was read with the network refused."] };
   }
@@ -141,9 +157,10 @@ export function liveBoardItemIds(): readonly string[] {
 if (import.meta.main) {
   const path = process.argv[2];
   if (!path) {
-    console.error("usage: bun lib/live-sources.ts <junit.xml>");
+    console.error("usage: bun lib/live-sources.ts <junit.xml> [bun-console.log]");
     process.exit(2);
   }
+  const logPath = process.argv[3];
   let xml = "";
   try {
     xml = readFileSync(path, "utf8");
@@ -151,7 +168,17 @@ if (import.meta.main) {
     console.error(`UNMEASURED: ${path} could not be read: ${(e as Error).message}`);
     process.exit(1);
   }
-  const reading = noNetworkReading(xml);
+  let log = "";
+  if (logPath) {
+    try {
+      log = readFileSync(logPath, "utf8");
+    } catch (e) {
+      // Without the log a file that failed to load is invisible: not GREEN.
+      console.error(`UNMEASURED: ${logPath} could not be read: ${(e as Error).message}`);
+      process.exit(1);
+    }
+  }
+  const reading = noNetworkReading(xml, LIVE_SOURCE_CASES, log);
   for (const line of reading.lines) console.log(line);
   process.exit(reading.verdict === "GREEN" ? 0 : 1);
 }

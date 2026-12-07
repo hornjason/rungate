@@ -12,10 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
+  FILE_LOAD_NAME,
   LIVE_SOURCE_CASES,
   isDeclared,
   noNetworkReading,
   parseJunitCases,
+  parseUnhandledFiles,
   undeclaredFailures,
   type LiveSourceCase,
 } from "../lib/live-sources";
@@ -46,6 +48,7 @@ describe("the junit reading", () => {
       `<testcase name="bad &quot;one&quot; &amp; two" classname="s" file="test/a.test.ts"><failure type="x" /></testcase>` +
       `<testcase name="boom" classname="s" file="test/a.test.ts"><error type="y" /></testcase>` +
       `<testcase name="later" classname="s" file="test/a.test.ts"><skipped /></testcase>` +
+      `<testcase name="the live tree&apos;s version" classname="s" file="test/a.test.ts"><failure type="x" /></testcase>` +
       `</testsuite></testsuites>`;
     const cases = parseJunitCases(xml);
     expect(cases.map((c) => [c.name, c.failed])).toEqual([
@@ -53,7 +56,42 @@ describe("the junit reading", () => {
       ['bad "one" & two', true],
       ["boom", true],
       ["later", false],
+      ["the live tree's version", true],
     ]);
+  });
+});
+
+describe("a file that did not load writes no case, only a console-log block", () => {
+  const log =
+    "test/ok.test.ts:\n(pass) fine [1ms]\n\ntest/distribution-standing.test.ts:\n\n# Unhandled error between tests\n-------------------------------\nerror: FailedToOpenSocket\n";
+
+  test("the log names the file, and the junit report alone cannot", () => {
+    expect(parseUnhandledFiles(log).map((c) => [c.file, c.name, c.failed])).toEqual([
+      ["test/distribution-standing.test.ts", FILE_LOAD_NAME, true],
+    ]);
+    expect(parseUnhandledFiles("test/ok.test.ts:\n(pass) fine [1ms]\n")).toEqual([]);
+  });
+
+  test("it turns the reading RED unless the list declares the file's load, and a report with the log is never read without it", () => {
+    const xml = junit([{ file: "test/ok.test.ts", name: "fine" }]);
+    expect(noNetworkReading(xml, PLANTED).verdict).toBe("GREEN");
+    const red = noNetworkReading(xml, PLANTED, log);
+    expect(red.verdict).toBe("RED");
+    expect(red.lines.join("\n")).toContain("test/distribution-standing.test.ts");
+    const declared = [
+      ...PLANTED,
+      { file: "test/distribution-standing.test.ts", name: FILE_LOAD_NAME, source: "npm-registry" as const, where: "release" as const, why: "planted" },
+    ];
+    expect(noNetworkReading(xml, declared, log).verdict).toBe("GREEN");
+  });
+
+  test("the script exits 1 when the log it was handed cannot be read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "live-sources-log-"));
+    const xmlPath = join(dir, "r.xml");
+    writeFileSync(xmlPath, junit([{ file: "test/zz.test.ts", name: "fine" }]));
+    const r = spawnSync("bun", [join(ROOT, "lib/live-sources.ts"), xmlPath, join(dir, "absent.log")], { encoding: "utf8" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("UNMEASURED");
   });
 });
 
@@ -118,7 +156,8 @@ describe("the declared list itself", () => {
       const text = readFileSync(join(ROOT, c.file), "utf8");
       // A test title is a string literal in the file; a template literal or a
       // title built at run time cannot be checked here and must be spelled out.
-      expect(text.includes(c.name), `${c.file} holds no case named "${c.name}": a renamed case silently leaves the list`).toBe(true);
+      // A load entry names the file, not a case: there is no title to find.
+      expect(c.name === FILE_LOAD_NAME || text.includes(c.name), `${c.file} holds no case named "${c.name}": a renamed case silently leaves the list`).toBe(true);
     }
   });
 
