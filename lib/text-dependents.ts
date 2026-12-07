@@ -569,9 +569,7 @@ function pairedWith(
   i: number,
 ): { start: number; end: number } | undefined {
   let open = 0;
-  // A site that pairs with nothing is skipped, not a wall: one stray anchor
-  // ahead of a START/END pair must not cancel the pair (#4018 review).
-  for (let k = 0; k < i; k++) if (open === k) open = pairs(sites[k], sites[k + 1]) ? k + 2 : k + 1;
+  for (let k = 0; k < i; k++) if (open === k && pairs(sites[k], sites[k + 1])) open = k + 2;
   if (open !== i) return undefined;
   return pairs(sites[i], sites[i + 1]) ? sites[i + 1] : undefined;
 }
