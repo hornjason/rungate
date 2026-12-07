@@ -40,6 +40,7 @@
  * changed keeps them, like any adopted board.
  */
 
+import { existsSync } from "node:fs";
 import { type PullRequestAuthor, updateBotAuthored } from "./closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "./github";
 import setupLabelData from "../config/board-setup-labels.json";
@@ -467,7 +468,7 @@ const isSetKey = (v: unknown): v is string => typeof v === "string" && v.trim() 
  * a,b`); every other key is written into an UNSET key only, because a value
  * somebody set is a decision (`.claude/rules/config-access.md`), an empty
  * `holdLabels` list included. Only a `holdLabels` that is not a list of names is
- * replaced by the default: it is unusable, so it is no decision.
+ * repaired: it keeps its valid names, or takes the default when it has none.
  */
 export function boardSetupKeys(
   current: Record<string, unknown> | undefined,
@@ -478,8 +479,9 @@ export function boardSetupKeys(
   if (ask.holdLabels !== null) {
     if (JSON.stringify(board.holdLabels) !== JSON.stringify(ask.holdLabels)) out.holdLabels = [...ask.holdLabels];
   } else if (!Array.isArray(board.holdLabels) || !board.holdLabels.every(l => typeof l === "string" && l.trim() !== "")) {
-    // An empty list is a decision (it holds nothing) and stays. Anything that is not a list of names is unusable, not a decision: the Ready filler refuses it, so it reads as unset, as step 5 does (missingBoardKeys).
-    out.holdLabels = [...DEFAULT_HOLD_LABELS];
+    // An empty list is a decision and stays. A list with a blank or non-string entry keeps its valid names; anything else unusable (no list, or no valid name) reads as unset, as step 5 does (missingBoardKeys).
+    const kept = Array.isArray(board.holdLabels) ? board.holdLabels.filter((l): l is string => typeof l === "string" && l.trim() !== "").map(l => l.trim()) : [];
+    out.holdLabels = kept.length > 0 ? kept : [...DEFAULT_HOLD_LABELS];
   }
   const fill = (key: string, value: string | null) => {
     // Anything but a non-blank string reads as unset, the same reading step 5 takes (missingBoardKeys).
@@ -561,8 +563,8 @@ export function parseBoardFlags(args: string[], opts: { audit: boolean }): Board
         holdLabels = raw.split(",").map(s => s.trim()).filter(s => s !== "");
         if (holdLabels.length === 0) return { kind: "refused", why: "--hold-labels= needs at least one label" };
       }
-      // The bare flag takes no value: a value is only ever `=`-attached, so no token is guessed at. A comma list after it is refused rather than read as the path.
-      else if (args[i + 1] !== undefined && !args[i + 1].startsWith("--") && args[i + 1].includes(",")) {
+      // The bare flag takes no value: a value is only ever `=`-attached. A following word that is no existing path is a value somebody meant, so it is refused, never read as the path nor dropped.
+      else if (args[i + 1] !== undefined && !args[i + 1].startsWith("--") && !existsSync(args[i + 1])) {
         return { kind: "refused", why: `--hold-labels takes its list after an =, as --hold-labels=${args[i + 1]}` };
       }
     }
