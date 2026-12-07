@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3957-nuc-w84",
+      "paths": [
+        "test/behavioral-sc-ratchet.test.ts",
+        "test/behavioral-unmeasured-census.test.ts",
+        "test/behavioral-ratchet-merge.test.ts",
+        "lib/behavioral-ratchet.ts",
+        ".claude/rules/self-referential-tests.md",
+        ".claude/behavioral-ratchet"
+      ],
+      "issue": 3957
+    }
+  ]
+}

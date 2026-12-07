@@ -1,0 +1,7 @@
+{
+  "id": "SC-384",
+  "issue": 758,
+  "date": "2026-10-19",
+  "unmeasured": true,
+  "reason": "In the population measured at 824f0cae, before per-criterion entries: ticked (behavioral) with no committed reading."
+}
