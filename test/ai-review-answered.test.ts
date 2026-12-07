@@ -341,6 +341,14 @@ function runScript(opts: {
   trigger: "reply" | "review";
   graphqlFails?: boolean;
   runsFail?: boolean;
+  /** #4022: the comments read fails outright (a token or network error). */
+  commentsFail?: boolean;
+  /**
+   * #4022: a `gh` older than 2.48, which has no `--slurp`: it refuses the flag,
+   * and `--paginate` alone prints each page's array one after another, not
+   * wrapped in one. Ubuntu 24.04's packaged `gh` is 2.45.
+   */
+  oldGh?: boolean;
   postFails?: boolean;
   noPr?: boolean;
   /** CRC-B18: what the contents and commit calls serve. Absent, they are unexpected calls. */
@@ -361,13 +369,22 @@ function runScript(opts: {
     }
     writeFileSync(join(dir, "threads.json"), JSON.stringify(opts.threads));
     writeFileSync(join(dir, "runs.json"), JSON.stringify(opts.runs));
-    writeFileSync(join(dir, "comments.json"), JSON.stringify(opts.comments));
+    writeFileSync(
+      join(dir, "comments.json"),
+      opts.oldGh ? (opts.comments as unknown[]).map(p => JSON.stringify(p)).join("") : JSON.stringify(opts.comments),
+    );
     const stub = `#!/bin/bash
 D="${dir}"
 case "$*" in${headCases}
   *graphql*) ${opts.graphqlFails ? 'echo "boom" >&2; exit 1' : 'cat "$D/threads.json"'} ;;
   *actions/workflows/ai-review.yml/runs*) ${opts.runsFail ? 'echo boom >&2; exit 1' : 'cat "$D/runs.json"'} ;;
-  *issues/*/comments*) cat "$D/comments.json" ;;
+  *issues/*/comments*) ${
+    opts.commentsFail
+      ? 'echo "HTTP 502" >&2; exit 1'
+      : opts.oldGh
+        ? 'case "$*" in *--slurp*) echo "unknown flag: --slurp" >&2; exit 1 ;; esac; cat "$D/comments.json"'
+        : 'cat "$D/comments.json"'
+  } ;;
   *statuses/*) ${opts.postFails ? 'echo denied >&2; exit 1' : 'printf \'%s\\n\' "$@" >> "$D/status.log"'} ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
@@ -543,6 +560,59 @@ describe("ai-review-answered: the script sets the status", () => {
     expect(r.status).toBeNull();
     expect(r.code).toBe(0);
     expect(r.out).toContain("no pull request");
+  });
+});
+
+// #4022: on fleetglass PR #222 every reply turned the status into "no measured
+// round" although the ledger held two measured rounds for the head. The runner
+// that ran it (`mini-linux`, a self-hosted box) had a `gh` the comments read
+// could not use: the read asked for `--slurp`, the status was written as if the
+// ledger held no round, and the cause was dropped. Two properties: the ledger
+// is read on a `gh` with no `--slurp`, and a ledger that could not be read is
+// reported as that, never as "no review ran".
+describe("ai-review-answered: a reply reads the head's measured round (#4022)", () => {
+  const ranOk = { workflow_runs: [{ name: "AI Review", status: "completed", conclusion: "success" }] };
+  const other = { id: 5, body: "looks good", user: { login: "someone", type: "User" } };
+  const answered = () => graphqlThreads([finding("A finding", { replies: [person("fixed in abc1234")] })]);
+
+  test("every thread replied, the ledger on page 2, a gh with no --slurp: success", () => {
+    const r = runScript({ threads: answered(), runs: ranOk, comments: [[other], [LEDGER(HEAD)]], trigger: "reply", oldGh: true });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+    expect(r.status!.description).not.toContain("no measured round");
+  });
+
+  test("control: one thread unreplied, the same gh, is still the thread owed", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A finding", { replies: [person("fixed")] }), finding("Another one")]),
+      runs: ranOk,
+      comments: [[other], [LEDGER(HEAD)]],
+      trigger: "reply",
+      oldGh: true,
+    });
+    expect(r.status).toMatchObject({ state: "failure" });
+    expect(r.status!.description).toContain("1 thread(s) owe a reply");
+  });
+
+  test("control: a ledger with no round for the head, on the same gh, is still 'no measured round'", () => {
+    const r = runScript({ threads: answered(), runs: ranOk, comments: [[other], [LEDGER(OLD)]], trigger: "reply", oldGh: true });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("no measured round");
+  });
+
+  test("a comments read that fails says the ledger was not read, and why, not 'no review ran'", () => {
+    const r = runScript({ threads: answered(), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "reply", commentsFail: true });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("ledger not read");
+    expect(r.status!.description).toContain("HTTP 502");
+    expect(r.status!.description).not.toContain("no review ran");
+  });
+
+  test("a ledger comment that cannot be parsed says so too", () => {
+    const broken = { ...LEDGER(HEAD), body: "<!-- rungate:ai-review-ledger:v1 -->\n```json\n{ not json\n```" };
+    const r = runScript({ threads: answered(), runs: ranOk, comments: [[broken]], trigger: "reply" });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("ledger not read");
   });
 });
 
