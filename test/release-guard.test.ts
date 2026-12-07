@@ -52,6 +52,7 @@ import {
   preflightRefusal,
   registryServes,
   registryState,
+  staleBaseRefusal,
 } from "../lib/release-preflight";
 
 const ROOT = join(import.meta.dir, "..");
@@ -681,6 +682,50 @@ function soakedRoot(version: string, merges: number): string {
   return dir;
 }
 
+/**
+ * A git repository for a CANDIDATE's preflight (#3988): main holds a base commit
+ * A; HEAD is on branch `cand`, A plus a version bump to `version`. Then `main`
+ * gains `workflowCommits` commits that change `.github/workflows/` and
+ * `otherCommits` that do not. Returns the abbreviated shas of the workflow ones.
+ */
+function candidateRoot(version: string, workflowCommits: number, otherCommits = 0): { root: string; workflowCommits: string[] } {
+  const dir = mkdtempSync(join(tmpdir(), "rungate-relcand-"));
+  scratch.push(dir);
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf-8" });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const put = (rel: string, body: string) => {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), body);
+  };
+  git("init", "-q", "-b", "main");
+  put("package.json", JSON.stringify({ name: "rungate", version: "0.2.1" }));
+  put(WORKFLOW_REL, "run: one\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "base");
+  git("checkout", "-q", "-b", "cand");
+  put("package.json", JSON.stringify({ name: "rungate", version }));
+  git("add", "-A");
+  git("commit", "-q", "-m", "bump");
+  git("checkout", "-q", "main");
+  const shas: string[] = [];
+  for (let i = 0; i < workflowCommits; i++) {
+    put(WORKFLOW_REL, `run: changed ${i}\n`);
+    git("add", "-A");
+    git("commit", "-q", "-m", `workflow change ${i}`);
+    shas.push(git("rev-parse", "--short=9", "HEAD"));
+  }
+  for (let i = 0; i < otherCommits; i++) {
+    put(`other${i}.txt`, "x\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", `other ${i}`);
+  }
+  git("checkout", "-q", "cand");
+  return { root: dir, workflowCommits: shas };
+}
+
 /** A file:// registry stub, so no case below touches the network. */
 function fakeRegistry(packument: unknown | null): string {
   const dir = mkdtempSync(join(tmpdir(), "rungate-relreg-"));
@@ -840,13 +885,85 @@ describe("#364 SC-831: every refusal travels through one exit code", () => {
   }, 180_000);
 
   test("ADR-036 row 4: a candidate is not asked for a soak", () => {
+    // Up to date with main, so nothing is refused; the soak count is a final's question.
     const real = run(SCRIPT, [
-      "--phase", "preflight", "--root", fakeRoot("0.3.0-rc.1"),
+      "--phase", "preflight", "--root", candidateRoot("0.3.0-rc.1", 0).root, "--main-ref", "main",
       "--registry", fakeRegistry({ versions: { "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } }),
     ]);
     expect(real.code, real.out).toBe(0);
     expect(real.out).toContain("preflight OK");
   }, 180_000);
+
+  // #3988: a candidate cut from a base older than main's latest workflow change
+  // publishes fine and then its soak freezes at 0 (0.8.60-rc.0, #3976).
+  describe("#3988 SC-831: a candidate whose base is behind main's workflows refuses", () => {
+    const REG = { versions: { "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } };
+    const argsFor = (root: string) => [
+      "--phase", "preflight", "--root", root, "--main-ref", "main", "--registry", fakeRegistry(REG),
+    ];
+
+    test("main gained a workflow commit after the candidate's base: refuses naming it, and the mutant does not", () => {
+      const { root, workflowCommits } = candidateRoot("0.3.0-rc.1", 1);
+      expect(workflowCommits).toHaveLength(1);
+      const real = run(SCRIPT, argsFor(root));
+      expect(real.code, real.out).toBe(1);
+      expect(real.out).toContain(workflowCommits[0]);
+      expect(real.out).toContain("soak would freeze at 0");
+      // the mutant reaching "preflight OK" proves the refusal travelled through REFUSE_EXIT
+      const mutant = run(mutantScript(), argsFor(root));
+      expect(mutant.code, mutant.out).toBe(0);
+      expect(mutant.out).toContain(workflowCommits[0]);
+    }, 180_000);
+
+    test("every workflow commit in base..main is named", () => {
+      const { root, workflowCommits } = candidateRoot("0.3.0-rc.1", 2);
+      const real = run(SCRIPT, argsFor(root));
+      expect(real.code, real.out).toBe(1);
+      for (const c of workflowCommits) expect(real.out).toContain(c);
+    }, 180_000);
+
+    test("main commits that leave the workflows alone do not refuse", () => {
+      const { root } = candidateRoot("0.3.0-rc.1", 0, 3);
+      const real = run(SCRIPT, argsFor(root));
+      expect(real.code, real.out).toBe(0);
+    }, 180_000);
+
+    test("the same candidate, brought up to date with main, passes", () => {
+      const { root } = candidateRoot("0.3.0-rc.1", 1);
+      spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "rebase", "main"], { encoding: "utf-8" });
+      const real = run(SCRIPT, argsFor(root));
+      expect(real.code, real.out).toBe(0);
+      expect(real.out).toContain("preflight OK");
+    }, 180_000);
+
+    test("a prerelease read from a root git cannot read refuses, not passes", () => {
+      const real = run(SCRIPT, [
+        "--phase", "preflight", "--root", fakeRoot("0.3.0-rc.1"), "--main-ref", "main",
+        "--registry", fakeRegistry(REG),
+      ]);
+      expect(real.code, real.out).toBe(1);
+      expect(real.out).toContain("could not read the git history");
+    }, 180_000);
+
+    test("a final is unchanged: a stale-base question is not asked of it", () => {
+      // soakedRoot's final has main's workflows ahead of nothing; the soak decides alone.
+      const real = run(SCRIPT, [
+        "--phase", "preflight", "--root", soakedRoot("0.3.0", 3), "--main-ref", "main",
+        "--registry", fakeRegistry(REG),
+      ]);
+      expect(real.code, real.out).toBe(0);
+    }, 180_000);
+
+    test("the decider: equal trees allow, unequal trees refuse naming each commit, unreadable input refuses", () => {
+      expect(staleBaseRefusal("aaa", "aaa", "origin/main", [])).toBeNull();
+      const no = staleBaseRefusal("aaa", "bbb", "origin/main", ["9ea8c031b PR #3978", "1234567 other"]);
+      expect(no).toContain("9ea8c031b");
+      expect(no).toContain("1234567");
+      expect(no).toContain("soak would freeze at 0");
+      // trees differ but no commit is named: the history is inconsistent, which is a refusal, not a pass
+      expect(staleBaseRefusal("aaa", "bbb", "origin/main", [])).not.toBeNull();
+    });
+  });
 
   test("an unreachable registry refuses rather than reporting a clean reading", () => {
     const args = [
