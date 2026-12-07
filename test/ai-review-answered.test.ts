@@ -46,7 +46,7 @@ import {
   populationOwed,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_LEDGER_UNCHANGED_KEY } from "../lib/ai-review-rounds";
-import { headCovered } from "../scripts/ai-review-answered";
+import { headCovered, jsonValues } from "../scripts/ai-review-answered";
 import {
   AI_REVIEW_LEDGER_UNCHANGED_FIELD,
   AI_REVIEW_THREAD_KEY_MARKER,
@@ -606,6 +606,30 @@ describe("ai-review-answered: a reply reads the head's measured round (#4022)", 
     expect(r.status!.description).toContain("ledger not read");
     expect(r.status!.description).toContain("HTTP 502");
     expect(r.status!.description).not.toContain("no review ran");
+  });
+
+  test("jsonValues: concatenated pages, a slurped document and brackets inside strings all read", () => {
+    expect(jsonValues('[{"a":1}][{"a":2}]')).toEqual([[{ a: 1 }], [{ a: 2 }]]);
+    expect(jsonValues('[[{"a":1}],[{"a":2}]]').flat(2)).toEqual([{ a: 1 }, { a: 2 }]);
+    expect(jsonValues('[{"body":"]\\"[ } {"}]\n[]')).toEqual([[{ body: ']"[ } {' }], []]);
+    expect(jsonValues("")).toEqual([]);
+  });
+
+  test("jsonValues: a truncated page throws, so it is never read as fewer comments", () => {
+    expect(() => jsonValues('[{"a":1}][{"a":')).toThrow();
+  });
+
+  test("the decision: a ledger that was asked for and not read names why, and a read one with no round does not", () => {
+    const unread = answeredStatus({
+      trigger: "reply",
+      threads: [],
+      head: { completedConclusions: ["success"], roundMeasured: false, ledgerUnread: "the comments could not be listed (HTTP 502)" },
+      headSha: HEAD,
+    });
+    expect(unread).toMatchObject({ write: true, state: "error" });
+    expect((unread as { description: string }).description).toContain("ledger not read: the comments could not be listed");
+    const none = answeredStatus({ trigger: "reply", threads: [], head: { completedConclusions: ["success"], roundMeasured: false }, headSha: HEAD });
+    expect((none as { description: string }).description).toContain("no measured round");
   });
 
   test("a ledger comment that cannot be parsed says so too", () => {

@@ -27,6 +27,7 @@ import { spawnSync } from "node:child_process";
 import { nextCursor } from "../lib/graphql-cursor";
 
 import {
+  AI_REVIEW_LEDGER_ABSENT,
   AI_REVIEW_LEDGER_READ,
   anchorOnlyKey,
   anchorTextOf,
@@ -277,27 +278,72 @@ function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { 
   }
 
   // The ledger is read only when a run could have written a round; the
-  // coverage rule never needs it otherwise, and an unreadable ledger counts
-  // as "no measured round" (the uncovered, error-side reading).
+  // coverage rule never needs it otherwise. A ledger that could not be read
+  // is still the uncovered, error-side reading, but it says WHY (#4022): it
+  // is not "no measured round", which means the ledger was read and holds none.
   let roundMeasured = false;
+  let ledgerUnread: string | undefined;
   if (completedConclusions.includes("success")) {
-    const c = gh(["api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments`]);
-    if (c.status === 0) {
+    // No `--slurp`: it needs gh 2.48, and a self-hosted runner's packaged gh
+    // (Ubuntu 24.04 ships 2.45) refuses it. `--paginate` alone is on every gh.
+    const c = gh(["api", "--paginate", `repos/${repo}/issues/${pr}/comments`]);
+    if (c.status !== 0) {
+      ledgerUnread = `the comments could not be listed (${((c.stderr ?? "").trim().split("\n")[0] ?? "").slice(0, 50)})`;
+    } else {
       try {
-        const pages: any[][] = JSON.parse(c.stdout);
         const sel = selectLedgerComment(
-          pages.flat().map(x => ({ id: x?.id, body: x?.body, login: x?.user?.login, type: x?.user?.type })),
+          jsonValues(c.stdout)
+            .flat(2)
+            .map((x: any) => ({ id: x?.id, body: x?.body, login: x?.user?.login, type: x?.user?.type })),
         );
         if (sel.status === AI_REVIEW_LEDGER_READ) {
           const ledger = readLedger(sel.comment.body);
-          roundMeasured = ledger.status === AI_REVIEW_LEDGER_READ && headCovered(ledger.rounds, sha, successRunIds);
+          if (ledger.status === AI_REVIEW_LEDGER_READ) roundMeasured = headCovered(ledger.rounds, sha, successRunIds);
+          else ledgerUnread = "the ledger comment is unreadable";
+        } else if (sel.status !== AI_REVIEW_LEDGER_ABSENT) {
+          ledgerUnread = "which comment is the ledger could not be established";
         }
       } catch {
-        roundMeasured = false;
+        ledgerUnread = "the comments were not readable JSON";
       }
     }
   }
-  return { completedConclusions, roundMeasured };
+  return { completedConclusions, roundMeasured, ...(ledgerUnread ? { ledgerUnread } : {}) };
+}
+
+/**
+ * Every top-level JSON value in `text`, in order. `gh api --paginate` prints
+ * each page's array one after another with nothing between them
+ * (`[..][..]`), which is not one document; `--slurp` would wrap them but is
+ * not on older gh. A single document, or a slurped `[[..],[..]]`, is one
+ * value, so both read.
+ */
+export function jsonValues(text: string): any[] {
+  const out: any[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "[" || ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 0) out.push(JSON.parse(text.slice(start, i + 1)));
+      if (depth < 0) throw new Error("unbalanced JSON");
+    }
+  }
+  if (depth !== 0 || inString) throw new Error("truncated JSON");
+  return out;
 }
 
 export function main(argv: string[]): number {
