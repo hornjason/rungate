@@ -1,6 +1,6 @@
 ---
 description: This project ships DIRECTLY as of 2026-10-19 — do not route work through the ship workflow
-generated-sha: 17756a8fc8aa1f5b
+generated-sha: 00b95eeac18446dd
 ---
 
 ## Direct-ship mode, since 2026-10-19
@@ -31,10 +31,16 @@ and the reason above are the answer.
    touches. Paste the command and its verbatim output into the PR body; "tests
    pass" in prose is not evidence.
 5. **Before the PR opens, commit, then have a fresh-context subagent review
-   `git diff origin/main...`**, given only the diff and the issue. Paste that
-   command's output and the issue body into the reviewer's prompt, and never
-   ask it to run git in your checkout: an isolated reviewer is refused there
-   and reviews blind. One that must run tests does so in its own worktree,
+   `git diff origin/main...`**, given only the diff and the issue. Write that
+   command's output and the issue body to two files outside your checkout,
+   under `$TMPDIR` (`git diff origin/main... > "$TMPDIR/pre-pr-<N>.diff"`,
+   `gh issue view <N> --json title,body > "$TMPDIR/pre-pr-<N>-issue.json"`),
+   and give the reviewer their two absolute paths to read, expanded
+   (`echo "$TMPDIR/pre-pr-<N>.diff"`), not the variable. Paste neither into its
+   prompt, so a large diff never fills both contexts, and write no `$(cat …)`
+   in it: a prompt is not a shell, and the reviewer receives that text
+   literally; and never ask it to run git in your checkout: an isolated reviewer
+   is refused there and reviews blind. One that must run tests does so in its own worktree,
    after you push the branch and it fetches it. Put
    its findings in the PR body under the heading `## Pre-PR review` (what
    `closing-references` reads), or a line under that heading saying it

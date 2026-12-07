@@ -247,15 +247,22 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
 
   // #3921: a reviewer spawned with worktree isolation cannot run git in the
   // worker's checkout (the isolation guard refuses the cd), so it traced the
-  // code by hand. The worker pastes the diff into the prompt instead.
-  test("the worker pastes the diff and the issue into the reviewer's prompt and never sends it into the worker's checkout (#3921)", () => {
+  // code by hand. #3968: pasting it put a large diff in both contexts, and a
+  // `$(cat <file>)` in the prompt reached the subagent as literal text, so the
+  // worker writes the diff and the issue to files and gives the reviewer paths.
+  test("the worker writes the diff and the issue to files outside the checkout, hands the reviewer the paths, and never sends it into the worker's checkout (#3921, #3968)", () => {
     const review = step("5. **Fresh-context review:**", 6);
-    expect(review).toContain("Paste the output of `git diff origin/HEAD...`");
-    expect(review).toContain("into the reviewer's prompt");
+    expect(review).toContain('git diff origin/HEAD... > "$TMPDIR/');
+    expect(review).toContain('gh issue view <N> --json title,body > "$TMPDIR/');
+    expect(review).toContain("outside your checkout");
+    expect(review).toContain("absolute paths");
+    expect(review).toContain("Paste neither into its prompt");
+    expect(review).toContain("a prompt is not a shell");
+    expect(review).not.toContain("Paste the output of");
+    expect(review).not.toContain("into the reviewer's prompt");
     expect(review).toContain("never ask it to run git in your checkout");
     expect(review).toContain("its own isolated worktree");
     expect(review).toContain("never by changing into yours");
-    expect(review).toContain("and the issue body");
     expect(review).toContain("push the branch, then `git fetch` it there");
     // the opening no longer tells the reviewer to run the command itself
     expect(review).not.toContain("review `git diff origin/HEAD...`");

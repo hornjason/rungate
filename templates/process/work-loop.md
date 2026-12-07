@@ -40,9 +40,13 @@ remote.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review the diff `git diff origin/HEAD...`
    prints (committed work only), given only that diff and the issue, not your
-   notes or reasoning. Paste the output of `git diff origin/HEAD...` and the issue body
-   into the reviewer's prompt, and never ask it to run git in your checkout: an
-   isolated reviewer is refused there and reviews blind. A reviewer that must
+   notes or reasoning. Write the output of `git diff origin/HEAD...` and the issue body to two
+   files outside your checkout, under `$TMPDIR` (`git diff origin/HEAD... > "$TMPDIR/pre-pr-<N>.diff"`,
+   `gh issue view <N> --json title,body > "$TMPDIR/pre-pr-<N>-issue.json"`), and give the reviewer
+   their two absolute paths to read, expanded (`echo "$TMPDIR/pre-pr-<N>.diff"`), not the variable.
+   Paste neither into its prompt, so a large diff never fills both contexts, and write no `$(cat …)`
+   in it: a prompt is not a shell, and the reviewer receives that text literally; and never
+   ask it to run git in your checkout: an isolated reviewer is refused there and reviews blind. A reviewer that must
    run tests does so in its own isolated worktree, at your head (push the branch, then
    `git fetch` it there), never by changing into yours. Fix what it finds that is real, commit, and
    run the same tests again{{CENSUS_AGAIN}}, so the body shows the last run's output.
