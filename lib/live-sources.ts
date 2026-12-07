@@ -101,7 +101,9 @@ export interface SuiteCase {
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
 
 function decode(text: string): string {
-  return text.replace(/&(?:amp|lt|gt|quot|apos);/g, (m) => ENTITIES[m] ?? m).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+  // One pass, so `&amp;#39;` decodes to the text `&#39;` and not on to `'`.
+  return text.replace(/&(?:amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-fA-F]+));/g, (m, dec, hex) =>
+    dec ? String.fromCodePoint(Number(dec)) : hex ? String.fromCodePoint(parseInt(hex, 16)) : (ENTITIES[m] ?? m));
 }
 
 function attributes(tag: string): Record<string, string> {
@@ -135,8 +137,25 @@ export function parseJunitCases(xml: string): SuiteCase[] {
 /** Files bun's console log says failed between tests, as failed cases of {@link FILE_LOAD_NAME}. */
 export function parseUnhandledFiles(log: string): SuiteCase[] {
   const files = new Set<string>();
-  for (const m of log.matchAll(/^(\S+\.test\.[cm]?[jt]sx?):\r?\n\r?\n# Unhandled error between tests/gm)) files.add(m[1]);
+  // The marker belongs to the LAST file header above it, however many cases
+  // printed in between: an error after a file's first case is still that file's.
+  let current = "";
+  for (const line of log.split(/\r?\n/)) {
+    const header = /^(\S+\.test\.[cm]?[jt]sx?):$/.exec(line);
+    if (header) current = header[1];
+    else if (line.startsWith("# Unhandled error between tests") && current) files.add(current);
+  }
   return [...files].map((file) => ({ file, name: FILE_LOAD_NAME, classname: "", failed: true }));
+}
+
+/**
+ * Is this text bun's console log of a finished run? Bun ends every run with
+ * "Ran N tests across M files." An empty log, or one in a format the reader
+ * does not know, would let a file that failed to load read GREEN, so the CLI
+ * calls it UNMEASURED instead.
+ */
+export function isBunRunLog(log: string): boolean {
+  return /^Ran \d+ tests? across \d+ files?\./m.test(log);
 }
 
 export function isDeclared(c: SuiteCase, declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES): boolean {
@@ -201,6 +220,10 @@ if (import.meta.main) {
     } catch (e) {
       // Without the log a file that failed to load is invisible: not GREEN.
       console.error(`UNMEASURED: ${logPath} could not be read: ${(e as Error).message}`);
+      process.exit(1);
+    }
+    if (!isBunRunLog(log)) {
+      console.error(`UNMEASURED: ${logPath} is not bun's console log of a finished run (no "Ran N tests across M files." line), so a file that failed to load would be invisible.`);
       process.exit(1);
     }
   }

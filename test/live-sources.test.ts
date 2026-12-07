@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import {
   FILE_LOAD_NAME,
   LIVE_SOURCE_CASES,
+  isBunRunLog,
   isDeclared,
   noNetworkReading,
   parseJunitCases,
@@ -83,6 +84,33 @@ describe("a file that did not load writes no case, only a console-log block", ()
       { file: "test/distribution-standing.test.ts", name: FILE_LOAD_NAME, source: "npm-registry" as const, where: "release" as const, why: "planted" },
     ];
     expect(noNetworkReading(xml, declared, log).verdict).toBe("GREEN");
+  });
+
+  test("an error after the file's first case is still that file's (the marker is not always right under the header)", () => {
+    const late = "test/x.test.ts:\n(pass) a [1ms]\n(pass) b [1ms]\n\n# Unhandled error between tests\n---\nerror: FailedToOpenSocket\n";
+    expect(parseUnhandledFiles(late).map((c) => c.file)).toEqual(["test/x.test.ts"]);
+    // The nearest header wins: a later file's header ends the earlier file's block.
+    const two = "test/a.test.ts:\n(pass) a [1ms]\n\ntest/b.test.ts:\n(pass) b [1ms]\n\n# Unhandled error between tests\n";
+    expect(parseUnhandledFiles(two).map((c) => c.file)).toEqual(["test/b.test.ts"]);
+  });
+
+  test("a log that is not bun's finished-run log is UNMEASURED at the script, never read as 'nothing failed to load'", () => {
+    expect(isBunRunLog("test/a.test.ts:\n(pass) a [1ms]\n\n 1 pass\n 0 fail\nRan 1 test across 1 file. [3.00ms]\n")).toBe(true);
+    expect(isBunRunLog("")).toBe(false);
+    expect(isBunRunLog("some other tool's output\n")).toBe(false);
+    const dir = mkdtempSync(join(tmpdir(), "live-sources-emptylog-"));
+    const xmlPath = join(dir, "r.xml");
+    const logPath = join(dir, "empty.log");
+    writeFileSync(xmlPath, junit([{ file: "test/zz.test.ts", name: "fine" }]));
+    writeFileSync(logPath, "");
+    const r = spawnSync("bun", [join(ROOT, "lib/live-sources.ts"), xmlPath, logPath], { encoding: "utf8" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("UNMEASURED");
+  });
+
+  test("an entity is decoded once: a literal `&#39;` in a title is not turned on into an apostrophe, and hex entities decode", () => {
+    const xml = `<testsuites><testsuite><testcase name="a &amp;#39; b and it&#x27;s" classname="" file="test/q.test.ts" /></testsuite></testsuites>`;
+    expect(parseJunitCases(xml)[0].name).toBe("a &#39; b and it's");
   });
 
   test("the script exits 1 when the log it was handed cannot be read", () => {

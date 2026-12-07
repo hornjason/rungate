@@ -1,4 +1,4 @@
-# generated-sha: 40671fa6ef4740f5
+# generated-sha: e202d74e210d5b0f
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -492,6 +492,9 @@ jobs:
           # skips without one runs here and fails on the missing route.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          # ci.testSecrets — each named secret, handed to the suite under its own
+          # name (#2594). Unset is empty, and the reader that needs it says so.
+          AILS_API_KEY: ${{ secrets.AILS_API_KEY }}
           NO_NETWORK_REPORT: ${{ runner.temp }}/rungate-no-network-${{ matrix.shard }}.xml
           NO_NETWORK_LOG: ${{ runner.temp }}/rungate-no-network-${{ matrix.shard }}.log
           NO_NETWORK_SHARD: ${{ matrix.shard }}/4

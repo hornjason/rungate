@@ -4298,7 +4298,7 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
         with:
 ${bunStep}
 ${setupBunEnv("        ")}`,
-        tokenEnv: `          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}`,
+        tokenEnv: `          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}${secretEnv}`,
       })
     : "";
   const ciYml = shards > 1
