@@ -28,12 +28,13 @@
  * read by the cases themselves: `merge-base` is the live-board items, which a
  * pull request's `test` runs only under SC-2850's merge-base rule
  * (`mergeBaseReadApplies`, lib/live-board-items.ts); `release` is a registry
- * reading, which belongs in `release.yml` or a reading on main. Moving the
- * registry cases there is #3943; until it lands they are listed as `release`
- * and the job still names them as declared.
+ * reading, which belongs in `release.yml` ({@link registryCasesRun}, #3943).
+ * The SC-823 cases of `distribution-standing` read it through that function;
+ * the other `release` entries are still declared only, and move when their
+ * own issue does.
  */
 import { readFileSync } from "node:fs";
-import { LIVE_BOARD_ITEM_IDS } from "./live-board-items";
+import { LIVE_BOARD_ITEM_IDS, isReleaseRun } from "./live-board-items";
 
 /** The two sources outside the tree the required `test` reads (ADR-048). */
 export type LiveSource = "github-api" | "npm-registry";
@@ -73,6 +74,7 @@ export const LIVE_SOURCE_CASES: readonly LiveSourceCase[] = [
   { file: "test/distribution-standing.test.ts", name: "the published version in SUCCESS.md is one the registry serves", source: "npm-registry", where: "release", why: "asks the registry whether the version SUCCESS.md names is served" },
   { file: "test/distribution-standing.test.ts", name: "the live tree has no distribution violations", source: "npm-registry", where: "release", why: "measures the live tree against what the registry serves" },
   { file: "test/distribution-standing.test.ts", name: "the live tree's version is one a consumer can obtain, or is being published now", source: "npm-registry", where: "release", why: "asks the registry whether a consumer can obtain the tree's version" },
+  { file: "test/distribution-standing.test.ts", name: "the registry read is real — it resolves the package this repo publishes", source: "npm-registry", where: "release", why: "asserts the registry returned a usable version for this package" },
   { file: "test/distribution-currency.test.ts", name: "the live reading was TAKEN — a registry nobody could reach reds here", source: "npm-registry", where: "release", why: "asserts a registry reading happened; UNMEASURED without the registry" },
   { file: "test/published-artifact.test.ts", name: "the live standing is MEASURED — a registry nobody could reach reds here", source: "npm-registry", where: "release", why: "asserts the tarball standing was measured against the registry" },
   { file: "test/published-artifact.test.ts", name: "the live reading is RECORDED, and whether it gates is a release decision", source: "npm-registry", where: "release", why: "records the live registry reading" },
@@ -92,6 +94,38 @@ export const LIVE_SOURCE_CASES: readonly LiveSourceCase[] = [
   { file: "test/stage-ladder.test.ts", name: "every DONE item's verify command exits 0 — this is what 'done' means", source: "github-api", where: "merge-base", why: "runs the live-board items' verify commands, which read the GitHub API (ADR-042 Decision 1)" },
   { file: "test/stage-ladder.test.ts", name: "the overall goal's command produces a VERDICT about the board, whichever verdict that is", source: "github-api", where: "merge-base", why: "runs the overall goal's command, which reads the GitHub API" },
 ];
+
+/**
+ * The env value `release.yml` sets on its `bun test` step, so the registry
+ * cases run there by declaration and not only because the ref is a tag. Any
+ * other value does not turn them on.
+ */
+export const REGISTRY_READING_ENV = "RUNGATE_REGISTRY_READING";
+export const REGISTRY_READING_VALUE = "reading";
+
+/**
+ * Whether the declared `release` cases run in this process (ADR-048, SC-2851,
+ * #3943). A pull request's, a push's and a merge group's required `test` does
+ * not run them: their verdict moves with the npm registry and not with the
+ * diff, which is how a publish reddened `main` with no change to blame. They
+ * run in `release.yml` (its step sets {@link REGISTRY_READING_ENV}; a tag ref or
+ * the release rehearsal does the same) and, outside those three CI events (a
+ * local run, a schedule, a dispatch), as they did before: a gate that cannot
+ * tell does not skip.
+ */
+export function registryCasesRun(env: Record<string, string | undefined>): { run: boolean; why: string } {
+  if (env[REGISTRY_READING_ENV] === REGISTRY_READING_VALUE) {
+    return { run: true, why: "release.yml's reading of the registry (ADR-048, SC-2851)" };
+  }
+  if (isReleaseRun(env)) {
+    return { run: true, why: "a release tag or the release rehearsal reads the registry: release.yml publishes on it" };
+  }
+  const event = env.GITHUB_EVENT_NAME ?? "";
+  if (event === "pull_request" || event === "push" || event === "merge_group") {
+    return { run: false, why: `a ${event} run does not read the npm registry: the registry cases run in release.yml (ADR-048, SC-2851)` };
+  }
+  return { run: true, why: `event "${event || "none"}" is not one the split names, so the registry cases run` };
+}
 
 /** One case of one junit report. */
 export interface SuiteCase {

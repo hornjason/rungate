@@ -59,6 +59,7 @@ import {
   readReleaseRun,
   type PublishState,
 } from "../lib/publish-window";
+import { registryCasesRun } from "../lib/live-sources";
 
 const ROOT = join(import.meta.dir, "..");
 const SUCCESS = readFileSync(join(ROOT, "SUCCESS.md"), "utf-8");
@@ -68,9 +69,19 @@ const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
 const REPO = /github\.com[/:]([\w-]+\/[\w.-]+?)(?:\.git)?$/.exec(String(PKG.repository?.url ?? ""))?.[1];
 if (REPO === undefined) throw new Error(`package.json repository.url names no GitHub repository`);
 
+/**
+ * ADR-048, #3943: the registry readings leave a pull request's, a
+ * push's and a merge group's required `test` and run in `release.yml`
+ * (`registryCasesRun`, lib/live-sources.ts). Off that path nothing below
+ * touches the network: the file loads, the four registry cases are skipped,
+ * and every planted-reading case still runs.
+ */
+const READ = registryCasesRun(process.env);
+const registryCase = test.skipIf(!READ.run);
+
 /** Resolved once; every case below reads the same answer. */
-const published = await publishedVersion("rungate");
-const packument = await readPackument("rungate");
+const published = READ.run ? await publishedVersion("rungate") : null;
+const packument = READ.run ? await readPackument("rungate") : null;
 
 /**
  * The release run is asked for only when the registry LACKS the tree's
@@ -96,25 +107,29 @@ const packument = await readPackument("rungate");
  * A failed read throws, as `readPackument` does: it names the instrument, not
  * the tree, as what went wrong.
  */
-const releaseRun = packument.versions.includes(PKG.version)
-  ? null
-  : await readReleaseRun(REPO, PKG.version, {
-      token: process.env.RELEASE_RUN_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
-    });
+const releaseRun =
+  packument === null || packument.versions.includes(PKG.version)
+    ? null
+    : await readReleaseRun(REPO, PKG.version, {
+        token: process.env.RELEASE_RUN_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
+      });
 
-/** The live reading, taken the way `distributionViolations`'s caller takes it. */
-const live = {
-  state: publishState({
-    treeVersion: PKG.version,
-    packument,
-    releaseRun,
-    now: new Date(),
-  }),
-  latest: packument.latest,
-  previous: previousPublished(packument),
-  next: candidateOnNext(packument),
-  previousFinal: previousFinalPublished(packument),
-};
+/** The live reading, taken the way `distributionViolations`'s caller takes it. Null where `READ` says the registry is not read. */
+const live =
+  packument === null
+    ? null
+    : {
+        state: publishState({
+          treeVersion: PKG.version,
+          packument,
+          releaseRun,
+          now: new Date(),
+        }),
+        latest: packument.latest,
+        previous: previousPublished(packument),
+        next: candidateOnNext(packument),
+        previousFinal: previousFinalPublished(packument),
+      };
 
 /** A final, or a release candidate `X-rc.N` (ADR-036). `latest` itself stays a plain final. */
 const VERSION_OR_CANDIDATE = /^\d+\.\d+\.\d+(-rc\.\d+)?$/;
@@ -161,35 +176,37 @@ describe("#366 SC-823: the recorded versions are checked, not just present", () 
     ).toBe(PKG.version);
   });
 
-  test("the published version in SUCCESS.md is one the registry serves", () => {
+  registryCase("the published version in SUCCESS.md is one the registry serves", () => {
     // Was an equality against `latest`. An equality here is the #1237 defect:
     // the registry moves on `npm publish` and this line moves when a human
     // edits a markdown file, so the two cannot both be current across a
     // release and `main` went red on every one of them.
     const s = parseDistributionStanding(SUCCESS)!;
+    const reading = live!;
     expect(
-      [live.latest, live.previous, live.next, live.previousFinal],
-      `SUCCESS.md says ${s.published} is published; the registry serves ${live.latest} ` +
-        `and served ${live.previous} before it — a line two releases behind is not a lag, it is stale`,
+      [reading.latest, reading.previous, reading.next, reading.previousFinal],
+      `SUCCESS.md says ${s.published} is published; the registry serves ${reading.latest} ` +
+        `and served ${reading.previous} before it — a line two releases behind is not a lag, it is stale`,
     ).toContain(s.published);
   });
 
-  test("the live tree has no distribution violations", () => {
-    expect(distributionViolations(parseDistributionStanding(SUCCESS), PKG.version, live)).toEqual([]);
+  registryCase("the live tree has no distribution violations", () => {
+    expect(distributionViolations(parseDistributionStanding(SUCCESS), PKG.version, live!)).toEqual([]);
   });
 
-  test("the live tree's version is one a consumer can obtain, or is being published now", () => {
+  registryCase("the live tree's version is one a consumer can obtain, or is being published now", () => {
+    const reading = live!;
     // The state that used to be invisible here: `main` declaring a version
     // the registry does not have, with no release in flight. The old check
     // could not see it, because a bump commit that updates both halves of
     // the standing line satisfies every equality it made.
     expect(
-      live.state,
-      `package.json says ${PKG.version}; the registry serves ${live.latest} and there is ` +
+      reading.state,
+      `package.json says ${PKG.version}; the registry serves ${reading.latest} and there is ` +
         `no release run for ${PKG.version} in flight inside the publish window. Cut the release, or ` +
         `revert the bump — main is claiming a version nobody can install.`,
     ).not.toBe("NEVER_PUBLISHED");
-    expect(live.state, "the registry was not read; a reading nobody took is not one that passed").not.toBe(
+    expect(reading.state, "the registry was not read; a reading nobody took is not one that passed").not.toBe(
       "UNMEASURED",
     );
   });
@@ -316,7 +333,7 @@ describe("#366 SC-824: the check the issue asked for can fail", () => {
     await expect(publishedVersion("rungate", empty)).rejects.toThrow("no version");
   });
 
-  test("the registry read is real — it resolves the package this repo publishes", () => {
+  registryCase("the registry read is real — it resolves the package this repo publishes", () => {
     // A positive control on the network call. Every case above would also
     // pass against a stubbed constant, and the one thing that cannot be
     // stubbed is agreement with what `bun add -d rungate` would fetch.
