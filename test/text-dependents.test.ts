@@ -431,3 +431,90 @@ describe("#1054: the anchor extractors", () => {
     expect(regexAnchors("const r = total / countOfThings / 2")).toEqual([]);
   });
 });
+
+// #4018: a call token every script uses is not a name. Measured at origin/main
+// 2026-12-07: one trailing comment on `scripts/agent-test.ts:62` routed 44 test
+// files, 43 through the one anchor `"process.exit("`, and only 2 of the 44
+// name `agent-test` at all.
+describe("#4018: an anchor common across readers does not tie a reader that never names the subject", () => {
+  const SUBJECT_TS =
+    'import { x } from "./y";\n' + // 1
+    "export function run(code: number) {\n" + // 2
+    "  if (code > 1) {\n" + // 3
+    "    process.exit(1);\n" + // 4
+    "  }\n" + // 5
+    "  return code;\n" + // 6
+    "}\n"; // 7
+
+  const NOISE = 10;
+  const changeLine4: ChangedFile[] = [
+    { path: "scripts/subject.ts", hunks: [{ start: 4, lines: 1 }] },
+  ];
+
+  function tree(): string {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018-"));
+    made.push(root);
+    put(root, "scripts/subject.ts", SUBJECT_TS);
+    // Names the subject AND holds the same call token as its anchor.
+    put(
+      root,
+      "test/names-subject.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("scripts/subject.ts", "utf-8");\n' +
+        'export const at = S.indexOf("process.exit(");\n',
+    );
+    for (let i = 0; i < NOISE; i++) {
+      put(
+        root,
+        `test/noise-${i}.test.ts`,
+        `export const needle${i} = "process.exit(";\n` + `export const other${i} = ${i};\n`,
+      );
+    }
+    return root;
+  }
+
+  test("a change to the subject's process.exit line routes the reader that names it, not the noise", () => {
+    const r = textDependents(tree(), changeLine4);
+
+    expect(r.reading, r.unmeasuredReasons.join("; ")).toBe("MEASURED");
+    expect(readersOf(r), "the reader that names the subject was dropped").toEqual([
+      "test/names-subject.test.ts",
+    ]);
+    expect(r.tests).toEqual(["test/names-subject.test.ts"]);
+  });
+
+  test("the declined anchor is named, with how many readers shared it and how many edges it cost", () => {
+    const r = textDependents(tree(), changeLine4);
+
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual(["process.exit("]);
+    expect(r.declinedCommon[0].readers, "readers sharing the anchor").toBe(NOISE + 1);
+    expect(r.declinedCommon[0].dropped, "edges removed by the decline").toBe(NOISE);
+  });
+
+  test("an anchor shared by few readers still routes them, naming the subject or not", () => {
+    const root = tree();
+    for (let i = 0; i < NOISE; i++) rmSync(join(root, `test/noise-${i}.test.ts`));
+    put(root, "test/few.test.ts", 'export const needle = "process.exit(";\n');
+    const r = textDependents(root, changeLine4);
+
+    expect(readersOf(r)).toEqual(["test/few.test.ts", "test/names-subject.test.ts"]);
+    expect(r.declinedCommon).toEqual([]);
+  });
+
+  test("a marker anchor is never declined for being common", () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018-"));
+    made.push(root);
+    put(
+      root,
+      "scripts/subject.ts",
+      "// ──── SHARED-REGION-START ────\nexport const a = 1;\n// ──── SHARED-REGION-END ────\n",
+    );
+    for (let i = 0; i < NOISE; i++) {
+      put(root, `test/m-${i}.test.ts`, 'export const s = "// ──── SHARED-REGION-START ────";\n');
+    }
+    const r = textDependents(root, [{ path: "scripts/subject.ts", hunks: [{ start: 1, lines: 1 }] }]);
+
+    expect(readersOf(r)).toHaveLength(NOISE);
+    expect(r.declinedCommon).toEqual([]);
+  });
+});
