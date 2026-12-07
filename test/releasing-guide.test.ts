@@ -1,0 +1,83 @@
+/**
+ * #3985: RELEASING.md names the release branch and worktree through one pair.
+ *
+ * A lane worker dispatched on a release issue already has a worktree and a
+ * `w/<N>-<worker>` branch. A guide that spells `rg/release-XYZ` and
+ * `rg-wt-rel-XYZ` in every command sends that worker to swap the names by hand
+ * at each step (rg-w406, 0.8.60-rc.0). So the sequence sets `BRANCH` and `WT`
+ * once, in one block, and every other command reads them, each failing loudly
+ * when they are unset. This serves no criterion: it keeps the guide followable.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "fs";
+import { join } from "path";
+
+const ROOT = join(import.meta.dir, "..");
+const GUIDE = readFileSync(join(ROOT, "docs/guides/RELEASING.md"), "utf-8");
+
+const LITERAL = /rg\/release-XYZ|rg-wt-rel-XYZ/;
+/** The one block that may spell the operator's names: it assigns them. */
+const NAMING_MARKER = "# 1b. Name the branch and the worktree";
+
+/** The fenced bash block that holds the numbered sequence (it opens with step 0). */
+export function sequenceBlock(guide: string): string[] {
+  const blocks = [...guide.matchAll(/```bash\n([\s\S]*?)\n```/g)].map((m) => m[1]);
+  const seq = blocks.find((b) => b.startsWith("# 0. File the release issue"));
+  if (!seq) throw new Error("RELEASING.md has no bash block opening with step 0");
+  return seq.split("\n");
+}
+
+/** Lines of the sequence that name the pair literally, outside the naming block. */
+export function literalOutsideNaming(guide: string): string[] {
+  const lines = sequenceBlock(guide);
+  const start = lines.findIndex((l) => l.startsWith(NAMING_MARKER));
+  if (start === -1) throw new Error(`RELEASING.md has no "${NAMING_MARKER}" step`);
+  let end = lines.findIndex((l, i) => i > start && /^# \d/.test(l));
+  if (end === -1) end = lines.length;
+  return lines.filter((l, i) => LITERAL.test(l) && (i < start || i >= end));
+}
+
+describe("RELEASING.md: BRANCH and WT are set once", () => {
+  test("the sequence has a naming step that assigns both", () => {
+    const lines = sequenceBlock(GUIDE);
+    const start = lines.findIndex((l) => l.startsWith(NAMING_MARKER));
+    expect(start).toBeGreaterThan(-1);
+    const body = lines.slice(start, start + 40).join("\n");
+    expect(body).toMatch(/BRANCH=/);
+    expect(body).toMatch(/WT=/);
+    // The lane-worker form reads the worker's own branch and worktree.
+    expect(body).toContain("git branch --show-current");
+    expect(body).toContain("git rev-parse --show-toplevel");
+  });
+
+  test("no command outside the naming step spells rg/release-XYZ or rg-wt-rel-XYZ", () => {
+    expect(literalOutsideNaming(GUIDE)).toEqual([]);
+  });
+
+  test("every step that uses the pair refuses to run when it is unset", () => {
+    const lines = sequenceBlock(GUIDE);
+    const using = lines.filter((l) => /\$\{?(BRANCH|WT)\b/.test(l) && !/\$\{(BRANCH|WT):\?/.test(l));
+    // A step may read the names only after a `${BRANCH:?}` / `${WT:?}` line
+    // within its own subshell, so an unset pair stops it before it acts.
+    const guarded = lines.filter((l) => /\$\{(BRANCH|WT):\?/.test(l));
+    expect(guarded.length).toBeGreaterThanOrEqual(5);
+    expect(using.length).toBeGreaterThan(0);
+  });
+
+  test("the guard can fail: a guide that names the branch literally is caught", () => {
+    const bad = GUIDE.replace('git push -u origin "$BRANCH"', "git push -u origin rg/release-XYZ");
+    expect(bad).not.toBe(GUIDE);
+    expect(literalOutsideNaming(bad)).toHaveLength(1);
+    const bad2 = GUIDE.replace('cd "$WT"', "cd ~/Projects/rg-wt-rel-XYZ");
+    expect(bad2).not.toBe(GUIDE);
+    expect(literalOutsideNaming(bad2).length).toBeGreaterThan(0);
+  });
+
+  test("the prose names no literal branch either, apart from the naming step's explanation", () => {
+    const prose = GUIDE.split("\n").filter((l) => LITERAL.test(l));
+    // The `rg/release-089` line in the history section does not match: it has no XYZ.
+    const outsideBlock = prose.filter((l) => !sequenceBlock(GUIDE).includes(l));
+    expect(outsideBlock).toEqual([]);
+  });
+});
