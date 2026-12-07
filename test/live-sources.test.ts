@@ -664,29 +664,27 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     test("two probes from two files that overlap in one process are each charged to the file that made the read (#4032)", () => {
       const d = mkdtempSync(join(tmpdir(), "rungate-no-network-overlap-"));
       const run = `const run = Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T;`;
-      // bun runs the files one after the other, so a's own test returns at once and its owned read is
-      // still in flight (600 ms) when b's file loads and reads: that is the overlap. A key set while
-      // a's read runs and cleared after it charges b's read below to a.test.ts.
-      writeFileSync(join(d, "a.test.ts"), [
+      // Bun runs test files one after another and drops a finished file's pending timers, so two FILES
+      // cannot be made to overlap in a fixture. What overlaps is the two owned reads, in one process:
+      // a's starts first and is still in flight (200 ms) when b's runs inside it. A key set while a's
+      // read runs, or overwritten by b's, charges b's read (and a's) to the wrong file. The reads
+      // are frameless (made after an await in helper.ts), so the owner is the only thing naming a file.
+      writeFileSync(join(d, "overlap.test.ts"), [
         `import { test } from "bun:test";`,
         `import { go } from "./helper";`,
         run,
-        `void run("a.test.ts", async () => { await new Promise((r) => setTimeout(r, 600)); await go("http://a-owned.invalid/x"); });`,
-        `test("a returns at once", () => {});`,
-        ``,
-      ].join("\n"));
-      writeFileSync(join(d, "b.test.ts"), [
-        `import { test } from "bun:test";`,
-        `import { go } from "./helper";`,
-        run,
-        `void go("http://b-unowned.invalid/x");`,
-        `void run("b.test.ts", async () => { await new Promise((r) => setTimeout(r, 100)); await go("http://b-owned.invalid/x"); });`,
-        `test("b waits for a's read", async () => { await new Promise((r) => setTimeout(r, 1200)); });`,
+        `test("two owners at once", async () => {`,
+        `  await Promise.all([`,
+        `    run("a.test.ts", async () => { await new Promise((r) => setTimeout(r, 200)); await go("http://a-owned.invalid/x"); }),`,
+        `    (async () => { await new Promise((r) => setTimeout(r, 50)); await run("b.test.ts", async () => { await go("http://b-owned.invalid/x"); }); })(),`,
+        `  ]);`,
+        `  await go("http://unowned.invalid/x");`,
+        `});`,
         ``,
       ].join("\n"));
       writeFileSync(join(d, "helper.ts"), `export const go = (u: string) => Promise.resolve().then(() => fetch(u).catch(() => {}));\n`);
       const log = join(d, "attempts.jsonl");
-      const r = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "a.test.ts", "b.test.ts"], { cwd: d, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
+      const r = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "overlap.test.ts"], { cwd: d, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
       expect(r.status).toBe(0);
       const parsed = parseAttempts(readFileSync(log, "utf8"));
       expect(parsed.ok).toBe(true);
@@ -694,7 +692,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       expect(attempts.map((a) => [a.host, a.file]).sort()).toEqual([
         ["a-owned.invalid", "a.test.ts"],
         ["b-owned.invalid", "b.test.ts"],
-        ["b-unowned.invalid", ""],
+        ["unowned.invalid", ""],
       ]);
       // a declared a.test.ts for github-api only: b's reads stay undeclared
       const declared = [{ file: "a.test.ts", name: FILE_LOAD_NAME, source: "github-api" as const, where: "release" as const, why: "planted" }];
