@@ -1,4 +1,4 @@
-# generated-sha: 8d0391531fd78712
+# generated-sha: 2f7eacc8d3e0dc8f
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # A closing keyword GitHub cannot see, and a pull request that closes no issue
@@ -79,4 +79,4 @@ jobs:
             -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" \
             --jq '.data.repository.pullRequest | {number, title, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount}' \
             | jq -cs '.[0] + {files: (map(.files // []) | add)}' \
-            | bunx rungate@0.8.58 audit-closing-references --repo "$GITHUB_REPOSITORY"
+            | bunx rungate@0.8.59-rc.0 audit-closing-references --repo "$GITHUB_REPOSITORY"

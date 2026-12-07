@@ -645,7 +645,7 @@ describe("the run proof recorder (ADR-046)", () => {
     // version to RELEASE_REACHED_CI below, in one edit. A pin in neither place fails.
     // "0.8.57" is the candidates 0.8.57-rc.1 and 0.8.57-rc.2 as well as its final: the pattern above reads the version before the suffix.
     // 0.8.56 never published (v0.8.56 failed release.yml's Preflight, #3768), so no release carried the check and its row is gone.
-    const AWAITING_START = new Set<string>(["0.8.57", "0.8.58"]);
+    const AWAITING_START = new Set<string>(["0.8.57", "0.8.58", "0.8.59"]);
     const awaiting = AWAITING_START.has(pinned!);
     expect(RUN_PROOF_WINDOW_START === null).toBe(predates || awaiting);
     // A released pin is a deliberate pair: the version and the instant that release reached CI, written here by
