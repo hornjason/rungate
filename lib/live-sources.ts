@@ -10,8 +10,9 @@
  * the job is the check that the declaration is complete for the cases it can
  * see: a case that reads outside the tree, is not listed, and FAILS with the
  * network gone is named there. A case that catches the refusal, skips or passes
- * offline gives the job nothing to see and reads GREEN; observing the attempt
- * (a preload on fetch and net connect) would close that and is not built here.
+ * offline has no failure in the junit report; the job's preload
+ * (lib/no-network-preload.ts, #3977) records the attempt itself, and
+ * {@link undeclaredAttempts} names the case that made it.
  *
  * What the job reads: the `test-no-network` job of `.github/workflows/ci.yml`
  * runs the suite inside a network namespace that has no route out and writes a
@@ -133,6 +134,42 @@ export interface SuiteCase {
   name: string;
   classname: string;
   failed: boolean;
+  /** `line=` of the `<testcase>`: where the case starts in its file; 0 when the report gives none. */
+  line?: number;
+}
+
+/**
+ * One attempt to reach a host outside the machine, recorded by
+ * lib/no-network-preload.ts. `file` is repo-relative, "" when no test frame was
+ * on the stack; `line` is the line of the innermost test-file frame.
+ */
+export interface Attempt {
+  host: string;
+  file: string;
+  line: number;
+}
+
+/** What the attempts log of one run says: the attempts, or why there are none to read. */
+export type AttemptsLog = { ok: true; attempts: Attempt[] } | { ok: false; why: string };
+
+/** Parse the preload's JSONL. A line that is not an attempt makes the whole log unreadable, never skipped. */
+export function parseAttempts(text: string): AttemptsLog {
+  const attempts: Attempt[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    if (raw.trim() === "") continue;
+    let v: unknown;
+    try {
+      v = JSON.parse(raw);
+    } catch {
+      return { ok: false, why: `a line of the attempts log is not JSON: ${raw.slice(0, 80)}` };
+    }
+    const a = v as Partial<Attempt> | null;
+    if (!a || typeof a.host !== "string" || typeof a.file !== "string" || typeof a.line !== "number") {
+      return { ok: false, why: `a line of the attempts log is not an attempt: ${raw.slice(0, 80)}` };
+    }
+    attempts.push({ host: a.host, file: a.file, line: a.line });
+  }
+  return { ok: true, attempts };
 }
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
@@ -165,6 +202,7 @@ export function parseJunitCases(xml: string): SuiteCase[] {
       name: attrs.name ?? "",
       classname: attrs.classname ?? "",
       failed: /<(failure|error)\b/.test(body),
+      line: Number(attrs.line) || 0,
     });
   }
   return cases;
@@ -211,24 +249,83 @@ export interface NoNetworkReading {
 }
 
 /** The job's whole decision, from the junit text: pure, so a test plants the report. */
-export function noNetworkReading(xml: string, declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES, log = ""): NoNetworkReading {
+export function noNetworkReading(
+  xml: string,
+  declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES,
+  log = "",
+  attemptsLog?: AttemptsLog,
+): NoNetworkReading {
   const cases = [...parseJunitCases(xml), ...parseUnhandledFiles(log)];
   if (cases.length === 0) {
     return { verdict: "UNMEASURED", lines: ["UNMEASURED: the junit report holds no case, so nothing was read with the network refused."] };
   }
   const undeclared = undeclaredFailures(cases, declared);
+  const attempts = attemptsLog?.ok ? attemptsLog.attempts : [];
+  const undeclaredTries = undeclaredAttempts(attempts, cases, declared);
   const declaredFailed = cases.filter((c) => c.failed && isDeclared(c, declared)).length;
-  if (undeclared.length === 0) {
-    return { verdict: "GREEN", lines: [`${cases.length} cases read with the network refused; ${declaredFailed} failed and every one is on the declared list (lib/live-sources.ts).`] };
+  if (undeclared.length === 0 && undeclaredTries.length === 0) {
+    if (attemptsLog && !attemptsLog.ok) {
+      return { verdict: "UNMEASURED", lines: [`UNMEASURED: the attempts log could not be read (${attemptsLog.why}), so a case that caught the refusal, skipped or passed is invisible.`] };
+    }
+    const seen = attemptsLog ? `${attempts.length} attempt(s) to reach outside the machine, every one by a declared case` : "attempts not read";
+    return { verdict: "GREEN", lines: [`${cases.length} cases read with the network refused; ${declaredFailed} failed and every one is on the declared list (lib/live-sources.ts); ${seen}.`] };
   }
-  return {
-    verdict: "RED",
-    lines: [
+  const lines: string[] = [];
+  if (undeclared.length > 0) {
+    lines.push(
       `${undeclared.length} case(s) fail with the network refused and are not on the declared list, so their verdict reads a source outside the tree:`,
       ...undeclared.map((c) => `UNDECLARED: ${c.file} :: ${c.classname ? `${c.classname} > ` : ""}${c.name}`),
-      "Add each to LIVE_SOURCE_CASES in lib/live-sources.ts, or make the case read nothing outside the tree (ADR-048, row 2).",
-    ],
-  };
+    );
+  }
+  if (undeclaredTries.length > 0) {
+    lines.push(
+      `${undeclaredTries.length} case(s) tried to reach a host outside the machine and are not on the declared list, whether they failed, passed or skipped afterwards:`,
+      ...undeclaredTries.map((t) => `UNDECLARED ATTEMPT: ${t.label} -> ${t.hosts.join(", ")}`),
+    );
+  }
+  lines.push("Add each to LIVE_SOURCE_CASES in lib/live-sources.ts, or make the case read nothing outside the tree (ADR-048, row 2).");
+  return { verdict: "RED", lines };
+}
+
+/**
+ * The case an attempt belongs to: the case of its file that starts at or above
+ * the attempt's line, nearest first. null when the line is above every case
+ * (a hook or the top level of the file) or the attempt has no file.
+ */
+export function caseOfAttempt(a: Attempt, cases: readonly SuiteCase[]): SuiteCase | null {
+  let best: SuiteCase | null = null;
+  for (const c of cases) {
+    if (c.file !== a.file || !c.line || c.line > a.line) continue;
+    if (!best || c.line > (best.line ?? 0)) best = c;
+  }
+  return best;
+}
+
+/**
+ * The attempts no declared case accounts for, grouped by what they name. An
+ * attempt with no test frame is undeclared by definition. One above every case
+ * of its file (a hook, the top level) is declared when the list names that
+ * file at all: the list is by case and a hook is not one.
+ */
+export function undeclaredAttempts(
+  attempts: readonly Attempt[],
+  cases: readonly SuiteCase[],
+  declared: readonly LiveSourceCase[] = LIVE_SOURCE_CASES,
+): Array<{ label: string; hosts: string[] }> {
+  const byLabel = new Map<string, Set<string>>();
+  for (const a of attempts) {
+    let label: string | null;
+    if (a.file === "") {
+      label = "(no test frame on the stack)";
+    } else {
+      const c = caseOfAttempt(a, cases);
+      if (c) label = isDeclared(c, declared) ? null : `${a.file} :: ${c.classname ? `${c.classname} > ` : ""}${c.name}`;
+      else label = declared.some((d) => d.file === a.file) ? null : `${a.file} (outside any case: a hook or the top level)`;
+    }
+    if (label === null) continue;
+    byLabel.set(label, (byLabel.get(label) ?? new Set()).add(a.host));
+  }
+  return [...byLabel].map(([label, hosts]) => ({ label, hosts: [...hosts].sort() }));
 }
 
 /** The live-board plan items, which the stage ladder's own case reads (ADR-042 Decision 1). */
@@ -239,7 +336,7 @@ export function liveBoardItemIds(): readonly string[] {
 if (import.meta.main) {
   const path = process.argv[2];
   if (!path) {
-    console.error("usage: bun lib/live-sources.ts <junit.xml> [bun-console.log]");
+    console.error("usage: bun lib/live-sources.ts <junit.xml> [bun-console.log [attempts.jsonl]]");
     process.exit(2);
   }
   const logPath = process.argv[3];
@@ -264,7 +361,17 @@ if (import.meta.main) {
       process.exit(1);
     }
   }
-  const reading = noNetworkReading(xml, LIVE_SOURCE_CASES, log);
+  const attemptsPath = process.argv[4];
+  let attemptsLog: AttemptsLog | undefined;
+  if (attemptsPath) {
+    try {
+      attemptsLog = parseAttempts(readFileSync(attemptsPath, "utf8"));
+    } catch (e) {
+      // The preload creates the file when it loads, so a missing one means it never ran.
+      attemptsLog = { ok: false, why: `${attemptsPath} could not be read: ${(e as Error).message}` };
+    }
+  }
+  const reading = noNetworkReading(xml, LIVE_SOURCE_CASES, log, attemptsLog);
   for (const line of reading.lines) console.log(line);
   process.exit(reading.verdict === "GREEN" ? 0 : 1);
 }

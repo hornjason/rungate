@@ -1,0 +1,119 @@
+/**
+ * ADR-048 row 2 (#3977, SC-2851): the `test-no-network` job passes this file to
+ * `bun test --preload`. It records every attempt, by any test, to reach a host
+ * outside the machine, so `noNetworkReading` (lib/live-sources.ts) can name a
+ * case that reads outside the tree and then catches the refusal, skips or
+ * passes. The junit report alone cannot see that case: it has no failure.
+ *
+ * It does nothing unless {@link ATTEMPTS_ENV} names a file, so a stray
+ * `--preload` on a developer's run changes nothing. With the variable set it
+ * creates the file at load (empty when nothing is attempted): a missing file
+ * therefore means the preload never ran, which the reader calls UNMEASURED.
+ *
+ * What it sees: `fetch`, `node:net` sockets, `node:http` / `node:https`
+ * requests and `Bun.connect`, made in this process. A child process (`bun
+ * install` in a temp dir) is not seen; a child that fails is still read from
+ * the junit report. Loopback and unix sockets are not outside the machine and
+ * are not recorded.
+ *
+ * Which test made the attempt: bun gives a preload no current-test name, so the
+ * attempt carries the innermost `*.test.*` frame of the call stack (file and
+ * line), and the reader maps that line to the junit case declared at or above
+ * it (`line=` of each `<testcase>`). Stacks survive an `await` in bun, measured
+ * on bun 1.3.14; a call with no test frame is recorded with an empty file and
+ * is undeclared by definition.
+ */
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { relative } from "node:path";
+import net from "node:net";
+import http from "node:http";
+import https from "node:https";
+import type { Attempt } from "./live-sources";
+
+export const ATTEMPTS_ENV = "NO_NETWORK_ATTEMPTS";
+
+
+const LOOPBACK = /^(localhost|127(\.\d+){3}|::1|\[::1\]|0\.0\.0\.0|::)$/;
+
+export function isOutsideHost(host: string): boolean {
+  return host !== "" && !LOOPBACK.test(host.toLowerCase());
+}
+
+/** The innermost frame of a stack that sits in a test file. */
+export function testFrame(stack: string, cwd: string): { file: string; line: number } {
+  for (const line of stack.split("\n")) {
+    const m = /(\/[^\s()]*\.test\.[cm]?[jt]sx?):(\d+):\d+/.exec(line);
+    if (m) return { file: relative(cwd, m[1]), line: Number(m[2]) };
+  }
+  return { file: "", line: 0 };
+}
+
+function hostOf(arg: unknown): string {
+  try {
+    if (typeof arg === "string") return new URL(arg).hostname;
+    if (arg instanceof URL) return arg.hostname;
+    const url = (arg as { url?: unknown } | null)?.url;
+    if (typeof url === "string") return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function optionHost(opts: unknown): string {
+  const o = opts as { host?: unknown; hostname?: unknown; path?: unknown } | null | undefined;
+  if (o && typeof o === "object") {
+    if (typeof o.hostname === "string") return o.hostname;
+    if (typeof o.host === "string") return o.host;
+  }
+  return "";
+}
+
+export function install(path: string, cwd = process.cwd()): void {
+  if (!existsSync(path)) writeFileSync(path, "");
+  const record = (host: string): void => {
+    if (!isOutsideHost(host)) return;
+    const { file, line } = testFrame(new Error().stack ?? "", cwd);
+    const attempt: Attempt = { host, file, line };
+    appendFileSync(path, JSON.stringify(attempt) + "\n");
+  };
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
+    record(hostOf(args[0]));
+    return realFetch(...args);
+  }) as typeof fetch;
+
+  const realConnect = net.Socket.prototype.connect;
+  (net.Socket.prototype as { connect: unknown }).connect = function (this: net.Socket, ...args: unknown[]) {
+    const first = args[0];
+    // connect(port, host) | connect({ host, port }) | connect(path)
+    record(typeof first === "number" || (typeof first === "string" && /^\d+$/.test(first)) ? String(args[1] ?? "localhost") : optionHost(first));
+    return (realConnect as (...a: unknown[]) => unknown).apply(this, args);
+  };
+
+  for (const mod of [http, https] as Array<{ request: (...a: unknown[]) => unknown; get: (...a: unknown[]) => unknown }>) {
+    const realRequest = mod.request;
+    const wrap = (name: "request" | "get") => {
+      const real = name === "request" ? realRequest : mod.get;
+      return (...args: unknown[]) => {
+        record(hostOf(args[0]) || optionHost(args[0]) || optionHost(args[1]));
+        return real.apply(mod, args);
+      };
+    };
+    mod.request = wrap("request");
+    mod.get = wrap("get");
+  }
+
+  const bun = (globalThis as { Bun?: { connect?: (o: unknown) => unknown } }).Bun;
+  if (bun?.connect) {
+    const realBunConnect = bun.connect.bind(bun);
+    bun.connect = (o: unknown) => {
+      record(optionHost({ host: (o as { hostname?: unknown })?.hostname }) || optionHost(o));
+      return realBunConnect(o);
+    };
+  }
+}
+
+const target = process.env[ATTEMPTS_ENV];
+if (target) install(target);
