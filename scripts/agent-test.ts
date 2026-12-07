@@ -104,7 +104,7 @@ const censusTests = testLine(census.stdout.toString());
 // UNMEASURED (or REFUSED on an unsafe path) and stdout is empty then, so the exit
 // code, not the empty list, is what is read: it is said by name here and again
 // at the end of a run, and never reads as "no text dependents".
-const textArgs = ["bun", flag("text-dependents") ?? join(import.meta.dir, "text-dependents.ts"), "--root", root];
+const textArgs = ["bun", flag("text-dependents") ?? join(import.meta.dir, "text-dependents.ts"), "--root", top];
 if (base) textArgs.push("--base", base);
 const textRun = Bun.spawnSync(textArgs, { stdout: "pipe", stderr: "pipe" });
 process.stderr.write(textRun.stderr.toString());

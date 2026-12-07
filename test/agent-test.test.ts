@@ -182,6 +182,19 @@ describe("#3486: agent-test runs the changed test files plus the census and text
     expect(mutant.out.split(/\s+/), mutant.err).not.toContain("test/b.test.ts");
   });
 
+  test("run from a subdirectory, text-dependents is given the repository top, not the cwd", () => {
+    const dir = textFixture();
+    mkdirSync(join(dir, "sub"));
+    const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-stub-")), "text-dependents.ts");
+    dirs.push(join(stub, ".."));
+    // Only the root the router was handed can make this print the top's path.
+    writeFileSync(stub, 'const i = process.argv.indexOf("--root"); console.log("bun test ROOT=" + process.argv[i + 1]);\n');
+    const r = run(join(dir, "sub"), "HEAD", SCRIPT, withText(stub));
+    const top = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--show-toplevel"]).stdout.toString().trim();
+    expect(r.out, r.err).toContain(`ROOT=${top}`);
+    expect(r.out).not.toContain(`ROOT=${join(dir, "sub")}`);
+  });
+
   test("a text-dependents exit of 2 prints UNMEASURED for that router, distinct from an empty selection", () => {
     const dir = textFixture();
     const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-stub-")), "text-dependents.ts");
