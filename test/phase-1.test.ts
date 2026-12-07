@@ -37,13 +37,10 @@ function runConformitySubprocess(root: string, suiteFilter?: string) {
   }
 }
 
-afterAll(() => {
-  rmSync(OUTPUT, { recursive: true, force: true });
-});
+afterAll(() => rmSync(OUTPUT, { recursive: true, force: true }));
 
 beforeAll(() => {
   OUTPUT = mkdtempSync(join(tmpdir(), "rungate-phase1-"));
-  mkdirSync(OUTPUT, { recursive: true });
   mkdirSync(join(OUTPUT, "src"), { recursive: true });
   mkdirSync(join(OUTPUT, "docs"), { recursive: true });
   mkdirSync(join(OUTPUT, "docs/adr"), { recursive: true });
