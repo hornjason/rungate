@@ -78,7 +78,7 @@
 
 import { execFileSync } from "child_process";
 import { lstatSync, readdirSync, realpathSync, writeFileSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
 import { landedOnMain } from "../lib/worktree-landed";
 import { configuredRebuiltIgnored } from "../lib/config-loader";
 import { regeneratedLiteralPaths } from "../lib/scaffold/owned-files";
@@ -408,6 +408,22 @@ function holdsNoFiles(abs: string): boolean {
 }
 
 /**
+ * The primary checkout of the repository `dir` belongs to (its own root when `dir` is not
+ * a linked worktree). The exemptions are read THERE, never from the tree being judged: a
+ * branch could otherwise exempt its own ignored files by committing a config entry, and a
+ * worktree cut before an entry was added would never see it (#3989). A failed lookup falls
+ * back to `dir`, which can only keep more.
+ */
+function primaryCheckoutOf(dir: string): string {
+  try {
+    const common = censusGit(["--no-optional-locks", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+    return common === "" ? dir : dirname(common);
+  } catch {
+    return dir;
+  }
+}
+
+/**
  * Ignored files that `git status --porcelain` never lists and `git worktree
  * remove` deletes without a word (a `.env.local`, local notes). The short
  * clean reading refuses a worktree holding any, apart from `node_modules`, which an
@@ -418,7 +434,7 @@ function holdsNoFiles(abs: string): boolean {
  */
 export function holdsIgnoredWork(
   dir: string,
-  rebuiltIgnored: () => string[] = () => configuredRebuiltIgnored(dir),
+  rebuiltIgnored: () => string[] = () => configuredRebuiltIgnored(primaryCheckoutOf(dir)),
   regenerated: ReadonlySet<string> = regeneratedLiteralPaths(),
 ): string[] {
   let out: string;
