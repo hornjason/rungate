@@ -36,8 +36,10 @@ day a rate is measured and rises.
 
 ## Decision
 
-`scripts/verify-merge-ref.ts`, before it prints a pin, reads the guardrail
-(`readGuardrail`) and the breaker (`readBreaker`). It refuses to print the
+**Not built yet: this ADR decides it, row 1 of the Decomposition builds it, and
+until that row merges `scripts/verify-merge-ref.ts` prints a pin with no breaker
+read.** `scripts/verify-merge-ref.ts` is to read, before it prints a pin, the guardrail
+(`readGuardrail`) and the breaker (`readBreaker`). It is to refuse to print the
 pin only when **`breaker.state` is `OPEN`** and the pull request has no
 approving review, from an account that is not the PR's author or a `[bot]`
 login, **on the head commit being pinned**. A CLOSED or UNMEASURED breaker
