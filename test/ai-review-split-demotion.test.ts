@@ -215,6 +215,107 @@ describe("#3971: a `carries` id is stamped but selects no thread", () => {
   });
 });
 
+describe("#3979: a `carries` id selects a split thread only where a verifier confirms the same finding", () => {
+  const FIRST = finding();
+  const idOfFirst = findingId(carryKey(FIRST, undefined) as string);
+  const REWORDED = "pagination is missing from the cut list";
+  const reworded = (over: Record<string, unknown> = {}) => finding({ summary: REWORDED, ...over });
+  const OTHER = "SQL built by string concatenation";
+  const other = (over: Record<string, unknown> = {}) => finding({ summary: OTHER, carries: idOfFirst, ...over });
+
+  /** A verifier that knows the two wordings are one defect and the third is not. */
+  const knows = (f: unknown, threadKey: string): boolean =>
+    threadKey === (carryKey(FIRST, undefined) as string) && (f as { summary?: string }).summary === REWORDED;
+
+  function readWith(
+    text: string | null,
+    raised: Record<string, unknown>,
+    verifier: ((f: unknown, threadKey: string) => boolean) | undefined,
+  ) {
+    return readAiReviewFindings(
+      payload(raised),
+      undefined,
+      null,
+      null,
+      undefined,
+      null,
+      splitDemotionFromThreads(text, ACCOUNT, noLineText, verifier),
+    );
+  }
+
+  test("the verifier confirms: the reworded re-raise is held by the thread its id names", () => {
+    const r = readWith(threadsText(), reworded({ carries: idOfFirst }), knows);
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.reported, "demoted, not dropped").toHaveLength(1);
+    expect(r.detail.join("\n")).toContain(idOfFirst);
+  });
+
+  test("the verifier refuses: the same id, the same place, still blocks", () => {
+    expect(readWith(threadsText(), reworded({ carries: idOfFirst }), () => false).outcome).toBe("BLOCKED");
+  });
+
+  test("a different defect at the same file:line copying the id still blocks", () => {
+    expect(readWith(threadsText(), other(), knows).outcome).toBe("BLOCKED");
+  });
+
+  test("no verifier supplied: the id alone selects nothing", () => {
+    expect(readWith(threadsText(), reworded({ carries: idOfFirst }), undefined).outcome).toBe("BLOCKED");
+  });
+
+  test("a verifier that throws decided nothing: the finding keeps blocking", () => {
+    const boom = () => {
+      throw new Error("verifier unreachable");
+    };
+    expect(readWith(threadsText(), reworded({ carries: idOfFirst }), boom).outcome).toBe("BLOCKED");
+  });
+
+  test("a verifier that answers anything but true confirms nothing", () => {
+    const loose = (() => "yes") as unknown as (f: unknown, k: string) => boolean;
+    expect(readWith(threadsText(), reworded({ carries: idOfFirst }), loose).outcome).toBe("BLOCKED");
+  });
+
+  test("the verifier is asked only about the thread the id names", () => {
+    const asked: string[] = [];
+    const wrong = findingId(carryKey(finding({ summary: "a different defect" }), undefined) as string);
+    readWith(threadsText(), reworded({ carries: wrong }), (_f, k) => (asked.push(k), true));
+    expect(asked).toEqual([]);
+    readWith(threadsText(), reworded({ carries: idOfFirst }), (_f, k) => (asked.push(k), true));
+    expect(asked).toEqual([carryKey(FIRST, undefined) as string]);
+  });
+
+  test("an id naming a thread that holds two findings selects nothing", () => {
+    const k1 = carryKey(FIRST, undefined) as string;
+    const k2 = carryKey(other({ carries: undefined }), undefined) as string;
+    const shared = JSON.stringify([
+      {
+        id: "T1",
+        isResolved: false,
+        body: threadBody(FIRST, k1) + "\n\n---\n\n" + threadBody(other({ carries: undefined }), k2),
+        replies: [{ body: "split to #3876", bot: false, login: ACCOUNT }],
+        issues: { "3876": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } },
+      },
+    ]);
+    expect(readWith(shared, reworded({ carries: idOfFirst }), () => true).outcome).toBe("BLOCKED");
+    // Positive control: the same fixture holding the first finding alone demotes.
+    const alone = JSON.stringify([{ ...JSON.parse(shared)[0], body: threadBody(FIRST, k1) }]);
+    expect(readWith(alone, reworded({ carries: idOfFirst }), () => true).outcome).toBe("CLEAN");
+  });
+
+  test("the verifier is never handed the reviewer's `carries` claim", () => {
+    let seen: unknown = "unset";
+    readWith(threadsText(), reworded({ carries: idOfFirst }), f => ((seen = (f as { carries?: unknown }).carries), true));
+    expect(seen).toBeUndefined();
+  });
+
+  test("a confirmed id still needs every other leg of the split", () => {
+    const closed = threadsText({ issue: { state: "closed", author: ACCOUNT, body: `${FILE}:${LINE}` } });
+    expect(readWith(closed, reworded({ carries: idOfFirst }), () => true).outcome).toBe("BLOCKED");
+    expect(readWith(threadsText({ login: "someone-else" }), reworded({ carries: idOfFirst }), () => true).outcome).toBe("BLOCKED");
+    const elsewhere = threadsText({ issue: { state: "open", author: ACCOUNT, body: "nothing quoted" } });
+    expect(readWith(elsewhere, reworded({ carries: idOfFirst }), () => true).outcome).toBe("BLOCKED");
+  });
+});
+
 describe("#3891: helpers", () => {
   test("quotesFileLine reads the line standing alone", () => {
     expect(quotesFileLine("see lib/a.ts:12.", "lib/a.ts", 12)).toBe(true);
