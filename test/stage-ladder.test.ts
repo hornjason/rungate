@@ -36,6 +36,7 @@ import {
   REFUSAL_EXCERPT_CHARS,
   REFUSAL_EXCERPT_LINES,
   refusalExcerpt,
+  measuredOf,
   LIVE_BOARD_REREADS,
   LIVE_BOARD_REREAD_WAIT_MS,
   readsLiveBoard,
@@ -272,6 +273,8 @@ interface LiveShort {
   what: string;
   /** From the LAST take, so a first take that was an API blip does not stand in for the board's own reading. */
   report: string;
+  /** The last take's whole stdout, normalized: what the merge base's take is compared with. */
+  measured?: string;
 }
 
 /**
@@ -298,7 +301,7 @@ function retakeLiveItems(
           // A missing tool (127) never read the board: UNMEASURED, as on the
           // first take. A kill (null) stays short: not a lag that cleared.
           if (r.status === COMMAND_NOT_FOUND) onUnmeasured(i);
-          else if (r.status !== 0) still.push({ ...i, report: refusal(i, r) });
+          else if (r.status !== 0) still.push({ ...i, report: refusal(i, r), measured: measuredOf(r.stdout) });
         }
         return still;
       } finally {
@@ -700,7 +703,7 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     return { asked, mb: { base: "0123456789abcdef", read: (i: LiveShort) => (asked.push(i.id), typeof read === "function" ? read(i) : read) } };
   };
   test("merge base: an item short at the head and short at the merge base is inherited — named with both readings, not failed", () => {
-    const { asked, mb } = baseReads((i) => ({ read: "short", report: i.report }));
+    const { asked, mb } = baseReads((i) => ({ read: "short", report: i.report, measured: i.measured }));
     const r = verifyDoneItems(planted("B1", "echo head says short; exit 1"), run, noWait, undefined, mb);
     expect(r.failed, "main is short too and the pull request was failed for it").toEqual([]);
     expect(asked).toEqual(["B1"]);
@@ -729,7 +732,7 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
 
   test("merge base: only an item still short after the re-reads is read there; no merge base leaves the failure as it was", () => {
     withScratch((scratch) => {
-      const { asked, mb } = baseReads((i) => ({ read: "short", report: i.report }));
+      const { asked, mb } = baseReads((i) => ({ read: "short", report: i.report, measured: i.measured }));
       // B1 clears on its second take; B2 is never short; B4 stays short.
       const stages: Stage[] = [
         ok({

@@ -16,6 +16,8 @@ import {
   BOARD_LIVE_READINGS_ISSUE,
   BOARD_PIPELINE_FILES,
   mergeBaseItemReader,
+  measuredOf,
+  refusalExcerpt,
   mergeBaseReadingOf,
   MEASURED_SHORT_MARKER,
   splitInherited,
@@ -249,10 +251,12 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
 
 
   // ADR-048: a short live item is read again at the merge base; main short too is not the pull request's.
-  const items = [{ id: "B1", report: "B1 exited 1: cmd\n     what\n     criterion-coverage 93 of 94" }, { id: "E2", report: "head: short too" }];
+  // `measured` is the command's whole stdout: the thing two takes are compared on.
+  const boardReading = "SHORT       criterion-coverage   93 of 94\n             [B2]\n               SC-100 names no issue";
+  const items = [{ id: "B1", report: "B1 exited 1: cmd\n     what\n     criterion-coverage 93 of 94", measured: boardReading }, { id: "E2", report: "head: short too", measured: "x" }];
 
   test("SC-2850: an item short at the merge base too is inherited, and one the merge base reads met stays the pull request's", () => {
-    const { own, inherited } = splitInherited(items, (i) => (i.id === "B1" ? { read: "short", report: "B1 exited 1: cmd\n     what\n     criterion-coverage 93 of 94" } : { read: "met", report: "" }), "deadbeefcafe");
+    const { own, inherited } = splitInherited(items, (i) => (i.id === "B1" ? { read: "short", report: "B1 exited 1: cmd\n     what\n     criterion-coverage 93 of 94", measured: boardReading } : { read: "met", report: "" }), "deadbeefcafe");
     expect(inherited.map((i) => i.item.id)).toEqual(["B1"]);
     expect(own.map((o) => o.item.id)).toEqual(["E2"]);
     expect(inherited[0].line).toContain("INHERITED: short on main too");
@@ -262,19 +266,31 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
   });
 
   test("SC-2850: a merge-base short that is not the head's own short, or is UNMEASURED, is not inherited", () => {
-    const head = [{ id: "B2", report: "B2 exited 1: cmd\n     what\n     short on criterion Y" }];
-    const cases: [string, string][] = [
-      ["a different failure than the head's", "B2 exited 1: cmd\n     what\n     short on criterion X"],
-      ["a different exit status", "B2 exited 2: cmd\n     what\n     short on criterion Y"],
-      ["a placeholder-only exit at both ends", "B2 exited 1: cmd\n     what\n     (no output)"],
-      ["a silent exit at both ends", "B2 exited 1: cmd\n     what\n     "],
-      ["an unmeasured board at both ends", "B2 exited 1: cmd\n     what\n     UNMEASURED"],
+    // The same count with a different criterion named is a swap, not an inherited shortfall (the count alone cannot tell them apart).
+    const swapped = boardReading.replace("SC-100", "SC-200");
+    const cases: [string, string | undefined, string | undefined][] = [
+      ["a different criterion at the same count", boardReading, swapped],
+      ["a different count", "SHORT criterion-coverage 92 of 93", boardReading],
+      ["a silent stdout at both ends", "", ""],
+      ["no stdout recorded at both ends", undefined, undefined],
+      ["an unmeasured board at both ends", "UNMEASURED  criterion-coverage", "UNMEASURED  criterion-coverage"],
     ];
-    for (const [why, report] of cases) {
-      const { own, inherited } = splitInherited(why.includes("at both") ? [{ id: "B2", report }] : head, () => ({ read: "short", report }), "deadbeefcafe");
+    for (const [why, head, base] of cases) {
+      const { own, inherited } = splitInherited([{ id: "B2", report: "B2 exited 1: cmd\n     what\n     x", measured: head }], () => ({ read: "short", report: "r", measured: base }), "deadbeefcafe");
       expect(inherited, `${why} was excused as INHERITED`).toEqual([]);
       expect(own.length).toBe(1);
     }
+  });
+
+  test("SC-2850: what two takes are compared on is the whole stdout, not stderr and not the report's last ten lines", () => {
+    // Twelve reading lines: the criterion-coverage block is cut from a ten-line excerpt, and stderr's provenance line differs.
+    const lines = Array.from({ length: 12 }, (_, i) => `boardReading ${i}\n  detail ${i}`).join("\n");
+    const head = measuredOf(`${lines}\nSC-9999 names no issue\n`);
+    const base = measuredOf(`${lines}\n`);
+    expect(head).not.toBe(base);
+    expect(refusalExcerpt(`${lines}\nSC-9999 names no issue`, "").includes("boardReading 0"), "the premise: the excerpt cuts the early lines").toBe(false);
+    expect(measuredOf("a [12.5ms]\n\nb\n"), "durations and blank lines are not part of the reading").toBe(measuredOf("a [3ms]\nb"));
+    expect(mergeBaseReadingOf({ status: 1, stdout: "out", stderr: `provenance DIFFERS\n${MEASURED_SHORT_MARKER}` }, 127, "r")).toEqual({ read: "short", report: "r", measured: "out" });
   });
 
   test("SC-2850: a merge-base reading that cannot be taken fails the item, as before", () => {

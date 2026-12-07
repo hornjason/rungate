@@ -870,6 +870,15 @@ describe("the refusals, each proved against the mutant", () => {
     const reading = takeReading(spec, board);
     expect(reading.status, "a criterion naming issue 9999 counted as covered").toBe("short");
     expect(reading.measured).toBe(2);
+    // SC-2850 compares this reading between a head and a merge base: a count alone cannot tell one uncovered criterion from another.
+    expect(reading.offenders, "the uncovered criterion is not named, so a swap reads like the same shortfall").toEqual([
+      `${board.criteria[1]!.id} names no open issue on the board`,
+    ]);
+    board.criteria[0]!.satisfiedByIssue = 9999;
+    board.criteria[1]!.satisfiedByIssue = completeBoard().criteria[1]!.satisfiedByIssue;
+    const swapped = takeReading(spec, board);
+    expect(swapped.measured, "the swap keeps the count").toBe(2);
+    expect(swapped.offenders, "the swap names a different criterion").not.toEqual(reading.offenders);
   });
 
   test("an absent field never throws, and only an absent IDENTITY field refuses the whole board", () => {

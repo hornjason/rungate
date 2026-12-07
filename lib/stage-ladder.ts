@@ -162,6 +162,7 @@ export const BOARD_PIPELINE_FILES: readonly string[] = [
   "lib/issue-repair.ts",
   "lib/issue-shape.ts",
   "lib/js-top-level-code.ts",
+  "lib/live-board-items.ts",
   "lib/live-issues.ts",
   "lib/markdown-fence.ts",
   "lib/milestone-title.ts",
@@ -314,7 +315,7 @@ export const BOARD_LIVE_READINGS_ISSUE = 3668;
  * nothing about main was learned.
  */
 export type MergeBaseReading =
-  | { read: "met" | "short"; report: string }
+  | { read: "met" | "short"; report: string; measured?: string }
   | { read: "unread"; why: string };
 
 /**
@@ -324,6 +325,21 @@ export type MergeBaseReading =
  */
 export const MEASURED_SHORT_MARKER = "board-conformance: MEASURED SHORT";
 
+/**
+ * What two takes are compared on: the command's WHOLE stdout (the reading lines
+ * `board-conformance` prints, offenders named), not the report's last ten lines,
+ * with blank lines and bracketed durations dropped. stderr is left out: it
+ * carries the checkout's spec-provenance line, which differs between a head and
+ * a merge base that read the same board.
+ */
+export function measuredOf(stdout: string | null | undefined): string {
+  return (stdout ?? "")
+    .split("\n")
+    .map((l) => l.replace(/\[\d+(\.\d+)?m?s\]/g, "").trimEnd())
+    .filter((l) => l.trim() !== "")
+    .join("\n");
+}
+
 /** What one take at the merge base was: a clean exit is met, a refusal carrying the measured-short marker is short, and anything else (a crash, a rate limit, a kill, a missing tool) read nothing about main. */
 export function mergeBaseReadingOf(
   r: { status: number | null; stdout?: string | null; stderr?: string | null },
@@ -331,24 +347,25 @@ export function mergeBaseReadingOf(
   report: string,
 ): MergeBaseReading {
   if (r.status === 0) return { read: "met", report };
+  const measured = measuredOf(r.stdout);
   if (r.status === null || r.status === commandNotFound) {
     return { read: "unread", why: r.status === null ? "the command was killed before it answered" : `the tool is not here (exit ${commandNotFound})` };
   }
   // stderr only: the script prints the marker there, and a command whose stdout merely contains the text (a grep over source) is no measured short.
-  if ((r.stderr ?? "").includes(MEASURED_SHORT_MARKER)) return { read: "short", report };
+  if ((r.stderr ?? "").includes(MEASURED_SHORT_MARKER)) return { read: "short", report, measured };
   return { read: "unread", why: `exit ${r.status} without the measured-short marker: a crash or an unmeasured board says nothing about main` };
 }
 
 /**
  * Whether two refusals are the same short: an exit code is not specific to one
  * cause (an unmeasured board, a crash, a file the diff added and a short board
- * all exit non-zero), so the head's and the merge base's refusals must read
- * identically, and neither may say UNMEASURED.
+ * all exit non-zero), so the head's and the merge base's whole stdout must read
+ * identically, and neither may say UNMEASURED. A reading that names only a count
+ * cannot tell one shortfall from another, so a command whose stdout is empty
+ * (no `measured`) is never the same short.
  */
-export function sameShort(head: string, base: string): boolean {
-  // Line 1 is the exit and command, line 2 the item's own text; a reading is what follows. A silent exit says nothing about the board.
-  const said = head.split("\n").slice(2).some((l) => l.trim() !== "" && l.trim() !== "(no output)");
-  return head === base && said && !/UNMEASURED/.test(head);
+export function sameShort(head: string | undefined, base: string | undefined): boolean {
+  return head !== undefined && head !== "" && head === base && !/UNMEASURED/.test(head);
 }
 
 /**
@@ -358,7 +375,7 @@ export function sameShort(head: string, base: string): boolean {
  * `unread` merge base fails the item as it did before this reading existed —
  * a gate that cannot tell does not excuse. `own` carries why, for the failure.
  */
-export function splitInherited<T extends { id: string; report: string }>(
+export function splitInherited<T extends { id: string; report: string; measured?: string }>(
   still: readonly T[],
   readBase: (item: T) => MergeBaseReading,
   base: string,
@@ -367,7 +384,7 @@ export function splitInherited<T extends { id: string; report: string }>(
   const inherited: { item: T; line: string }[] = [];
   for (const item of still) {
     const m = readBase(item);
-    if (m.read === "short" && !sameShort(item.report, m.report)) {
+    if (m.read === "short" && !sameShort(item.measured, m.measured)) {
       own.push({ item, note: `(the merge base ${base.slice(0, 8)} read ${item.id} short for a different reason than this head, or did not measure the board, so this diff is not excused)` });
     } else if (m.read === "short") {
       inherited.push({
@@ -425,8 +442,8 @@ export type MergeBaseExec = (cmd: string, dir: string) => { status: number | nul
  * (`itemAtBase`): a command, flag or script that only the head has fails at the
  * base for a reason that is not the board, and is `unread`. A `short` is taken
  * twice and holds only when both takes are short, so one blip at the base does
- * not read as a short main. The comparison is per item, not per criterion: an
- * item short on main and made shorter by the pull request is inherited.
+ * not read as a short main. The comparison is per item and exact: a reading that
+ * moved (a count, or a named criterion swapped for another) is the pull request's own.
  */
 export function mergeBaseItemReader(o: {
   git: GitRun;
