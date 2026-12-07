@@ -1,0 +1,20 @@
+{
+  "claims": [
+    {
+      "owner": "w/4027-nuc-w103",
+      "paths": [
+        "test/phase-1.test.ts",
+        "test/agent-brief-template.test.ts",
+        "test/adr-002-regression-guards.test.ts",
+        "test/compliance-report.test.ts",
+        "test/config-loader.test.ts",
+        "test/config-resolution.test.ts",
+        "test/create-brief.test.ts",
+        "test/gate-config-readers.test.ts",
+        "test/scaffold-ci-config.test.ts",
+        "test/phase-0-collection-stability.test.ts"
+      ],
+      "issue": 4027
+    }
+  ]
+}
