@@ -9,13 +9,15 @@
  * the "internal users first" the criterion asks for, held by default, with no
  * pin to set.
  *
- * What this reads, offline: the record is internally consistent (the
- * candidate is a prerelease of the final's version and older than it, the two
- * dist-tags differ in the way the ADR says), the scaffold's one dependency
- * range admits both versions, and the guard that refused a final with no
- * soaked candidate refuses a mutant of this record. When the three commits
- * the record names are in the checkout, it also replays the guard's own
- * reading of 0.8.59 against `main` as it stood at the release.
+ * What this reads. Always: the record is internally consistent (the candidate
+ * is a prerelease of the final's version and older than it; `distTagFor` maps
+ * the two versions to the dist-tags the record states, which the test does not
+ * read from npm), and the scaffold's one dependency range admits both versions.
+ * When the three commits the record names are in the checkout (otherwise that
+ * case is skipped): this repository's own review workflow pinned the candidate
+ * at the candidate's commit and through the soak and the final at the final,
+ * the guard's own reading of 0.8.59 against `main` as it stood at the release
+ * accepts it, and the same final promoted with no soaking merge is refused.
  *
  * What it cannot see is GitHub or npm. The run ids and the commands in the
  * record are the pointers; `gh run view <id> --json conclusion` and
@@ -42,6 +44,15 @@ export const CYCLE = {
   /** npm's publish times, `npm view rungate time`: the candidate first, the final after the soak. */
   publishedAt: { candidate: "2026-12-07T02:20:40.455Z", final: "2026-12-07T08:30:34.935Z" },
 } as const;
+
+const git: Git = (args, okCodes = [0]) => {
+  const r = spawnSync("git", args, { maxBuffer: 64 * 1024 * 1024 });
+  if (r.status === null || !okCodes.includes(r.status)) throw new Error(`git ${args.join(" ")}: ${r.stderr?.toString()}`);
+  return r.stdout;
+};
+const REPLAYABLE = [CYCLE.candidate.commit, CYCLE.final.commit, CYCLE.mainAtFinal].every(
+  sha => spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`]).status === 0,
+);
 
 const prerelease = (v: string) => /^\d+\.\d+\.\d+-/.test(v);
 const baseOf = (v: string) => v.replace(/-.*$/, "");
@@ -76,20 +87,25 @@ describe("CRC-F2: new behaviour ships behind a flag, internal users first", () =
     expect(satisfiesCaret(CYCLE.candidate.version, "^0.8.0")).toBe(false);
   });
 
-  test("CRC-F2: the guard's reading of the record, replayed on its own commits, accepts the final", () => {
-    const git: Git = (args, okCodes = [0]) => {
-      const r = spawnSync("git", args, { maxBuffer: 64 * 1024 * 1024 });
-      if (r.status === null || !okCodes.includes(r.status)) throw new Error(`git ${args.join(" ")}: ${r.stderr?.toString()}`);
-      return r.stdout;
-    };
-    const have = (sha: string) => spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`]).status === 0;
+  // A shallow checkout cannot replay history: the case is then reported as
+  // skipped, never as passed.
+  test.skipIf(!REPLAYABLE)("CRC-F2: the guard's reading of the record, replayed on its own commits, accepts the final", () => {
     const { candidate, final, mainAtFinal } = CYCLE;
-    if (![candidate.commit, final.commit, mainAtFinal].every(have)) {
-      // A shallow checkout cannot replay history. The two cases above still
-      // read the record; this one says so rather than passing for nothing.
-      console.warn("CRC-F2: the record's commits are not in this checkout; the replay was not run");
-      return;
-    }
+
+    // This repository ran the candidate: its own review workflow carried the
+    // candidate's pin at the candidate's commit and while it soaked (on main at the
+    // final's preflight), and the final's commit carries the final's pin.
+    const pins = (ref: string) =>
+      new Set(
+        git(["show", `${ref}:.github/workflows/ai-review.yml`])
+          .toString("utf-8")
+          .match(/rungate@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/g)
+          ?.map(p => p.slice("rungate@".length)),
+      );
+    expect(pins(candidate.commit)).toEqual(new Set([candidate.version]));
+    expect(pins(mainAtFinal)).toEqual(new Set([candidate.version]));
+    expect(pins(final.commit)).toEqual(new Set([final.version]));
+
     // The candidate's tag may not exist in a checkout that fetched no tags:
     // name the commit, and give the guard the tag list it reads.
     const tagged: Git = (args, ok) =>
