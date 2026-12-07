@@ -121,6 +121,24 @@ export const ANCHOR_MIN_LENGTH = 12;
 export const ANCHOR_AMBIGUITY_MAX = 8;
 
 /**
+ * Readers above which a CODE anchor stops tying a reader to a subject on its
+ * own (#4018).
+ *
+ * `ANCHOR_AMBIGUITY_MAX` counts a literal's occurrences in the CHANGED file and
+ * never sees how common it is across READERS, so `"process.exit("` — a call
+ * token every script uses — read as a region lift: one trailing comment on
+ * `scripts/agent-test.ts:62` routed 44 tests, 43 through that one anchor, and
+ * 2 of the 44 name `agent-test` (measured at origin/main, 2026-12-07).
+ *
+ * Above this many readers a code anchor ties a reader only when that reader
+ * also names the subject (its path, its basename, or its stem). A reader that
+ * names the subject keeps its edge, so the five `workflows/ship.js` readers
+ * (#1054) stay routed however common their anchors are. A MARKER is exempt:
+ * it exists to be found. Declined anchors are REPORTED (`declinedCommon`).
+ */
+export const ANCHOR_READERS_MAX = 8;
+
+/**
  * What makes a literal a NAME rather than a word.
  *
  * Measured before this pair existed, on the #1034 diff: length alone admitted
@@ -249,6 +267,12 @@ export interface TextDependentsReading {
   notAnchorable: string[];
   /** Literals present in a target too often to anchor anything, by name. */
   ambiguous: { target: string; anchor: string; occurrences: number }[];
+  /**
+   * Code anchors shared by more than `ANCHOR_READERS_MAX` readers (#4018), by
+   * name: how many readers hold it, and how many edges were dropped because
+   * the reader never names the subject.
+   */
+  declinedCommon: { anchor: string; readers: number; dropped: number }[];
   /** Coverage (#492): how many of the files it could see it actually read. */
   filesSeen: number;
   filesRead: number;
@@ -600,6 +624,7 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     notText,
     notAnchorable,
     ambiguous: [],
+    declinedCommon: [],
     filesSeen,
     filesRead,
     unreadable,
@@ -682,6 +707,11 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
   const ambiguousSeen = new Set<string>();
   const importsOf = new Map<string, string[]>();
   let filesRead = 0;
+  // #4018: how many readers hold each CODE anchor, and which readers name
+  // which target (`reader\0target`). Both are read after the walk, because
+  // how common an anchor is across readers is known only once all are read.
+  const readersByAnchor = new Map<string, Set<string>>();
+  const namesTarget = new Set<string>();
 
   for (const f of files) {
     let source: string;
@@ -705,8 +735,16 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     }
     if (anchors.size === 0) continue;
 
+    for (const a of anchors) {
+      if (MARKER_ANCHOR.test(a)) continue;
+      const s = readersByAnchor.get(a);
+      if (s) s.add(f);
+      else readersByAnchor.set(a, new Set([f]));
+    }
+
     for (const t of targets) {
       if (t.path === f) continue; // a file is not its own dependent
+      if (readerNames(code, t.path)) namesTarget.add(`${f}\u0000${t.path}`);
 
       // Every place any of this reader's anchors lands in this target, in
       // file order. Collected per reader/target rather than per anchor,
@@ -779,6 +817,22 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     }
   }
 
+  // --- decline an anchor that is common across readers (#4018) -------------
+  const dropped = new Map<string, number>();
+  for (let i = edges.length - 1; i >= 0; i--) {
+    const e = edges[i];
+    if (MARKER_ANCHOR.test(e.anchor)) continue;
+    if ((readersByAnchor.get(e.anchor)?.size ?? 0) <= ANCHOR_READERS_MAX) continue;
+    if (namesTarget.has(`${e.reader}\u0000${e.target}`)) continue;
+    edges.splice(i, 1);
+    dropped.set(e.anchor, (dropped.get(e.anchor) ?? 0) + 1);
+  }
+  const declinedCommon = [...dropped].map(([anchor, n]) => ({
+    anchor,
+    readers: readersByAnchor.get(anchor)?.size ?? 0,
+    dropped: n,
+  }));
+
   if (filesRead === 0 && filesSeen > 0) {
     unmeasuredReasons.push(
       `all ${filesSeen} candidate readers were unreadable, so the empty result describes this ` +
@@ -844,10 +898,27 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     notText,
     notAnchorable,
     ambiguous: ambiguous.sort((a, b) => b.occurrences - a.occurrences),
+    declinedCommon: declinedCommon.sort((a, b) => b.dropped - a.dropped),
     filesSeen,
     filesRead,
     unreadable,
   };
+}
+
+/**
+ * Does a reader's code name the subject: its repo path, its basename, or its
+ * stem (`agent-test` for `scripts/agent-test.ts`, as in an import specifier
+ * or a test's own file name). A stem under six characters (`index`, `utils`)
+ * is a word every tree uses, so it counts only through the path or basename.
+ */
+function readerNames(code: string, path: string): boolean {
+  if (code.includes(path)) return true;
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  if (code.includes(base)) return true;
+  const stem = base.replace(/\.[^.]+$/, "");
+  if (stem.length < 6) return false;
+  const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^A-Za-z0-9_-])${esc}(?![A-Za-z0-9_-])`).test(code);
 }
 
 /**

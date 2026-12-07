@@ -140,6 +140,14 @@ if (import.meta.main) {
     );
   }
 
+  for (const d of r.declinedCommon) {
+    console.error(
+      `\ntext-dependents: declined ${JSON.stringify(trim(d.anchor))}: ${d.readers} readers hold it, ` +
+        `so it ties none to a changed file by itself; ${d.dropped} edge(s) dropped from readers ` +
+        "that never name the changed file",
+    );
+  }
+
   const safety = refuseUnsafePaths(r.tests);
   if (!safety.ok) {
     console.error(

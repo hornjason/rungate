@@ -4,7 +4,8 @@
       "owner": "w/4018-rg-w416",
       "paths": [
         "lib/text-dependents.ts",
-        "test/text-dependents.test.ts"
+        "test/text-dependents.test.ts",
+        "scripts/text-dependents.ts"
       ],
       "issue": 4018
     }
