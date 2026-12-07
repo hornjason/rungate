@@ -17,12 +17,9 @@
  * 4. #N's body quotes the finding's `file:line`.
  *
  * "The finding's own thread" is the thread whose only key is this finding's
- * full `carryKey`. Two exceptions to "full key" (#3963): an earlier thread
- * holding one finding alone at the same unique line text also matches a
- * re-raise whose summary shares at least half its content words with the
- * earlier one's (`sameDefectWords`). A re-raise sharing none, or a finding
- * sharing a thread with another at one file:line, is not matched and keeps
- * blocking: a split reply cannot be shown to be about it.
+ * full `carryKey`. A reworded re-raise, or a finding sharing a thread with
+ * another at one file:line, is not matched and keeps blocking: a split reply
+ * cannot be shown to be about it.
  *
  * Anything short of all four, and every way of failing to read one (no thread
  * list, no account configured, an issue the carry step could not fetch),
@@ -37,7 +34,7 @@
  * moves, and only while #N is open.
  */
 
-import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
+import { carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-review-findings";
 
@@ -107,28 +104,6 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
   return threads;
 }
 
-const FILLER_WORDS = new Set(["the", "and", "not", "for", "that", "with", "this", "from", "are", "was", "but", "its", "has", "can"]);
-
-function contentWords(key: string): Set<string> {
-  const summary = key.split("\u0000")[2] ?? "";
-  return new Set(summary.split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !FILLER_WORDS.has(w)));
-}
-
-/**
- * #3963: two summaries at one place read as one defect only when at least
- * half of the shorter one's content words appear in the other. A heuristic,
- * wrong toward blocking: no shared word, or an empty summary, never matches.
- */
-function sameDefectWords(earlierKey: string, key: string): boolean {
-  const a = contentWords(earlierKey);
-  const b = contentWords(key);
-  const smaller = Math.min(a.size, b.size);
-  if (smaller === 0) return false;
-  let shared = 0;
-  for (const w of a) if (b.has(w)) shared++;
-  return shared / smaller >= 0.5;
-}
-
 /**
  * The gate. `pipelineAccount` is `board.pipelineAccount`; `null` (none named)
  * demotes nothing. `lineTextFor` is the one the suppression gate reads, so a
@@ -138,7 +113,6 @@ export function splitDemotionFromThreads(
   text: string | null,
   pipelineAccount: string | null,
   lineTextFor: (finding: never) => string | undefined,
-  anchorUnique?: (finding: never, anchorKey: string) => boolean,
 ): SplitDemotionGate {
   return (finding: unknown): SplitDemotionDecision => {
     if (pipelineAccount === null || pipelineAccount.trim() === "") {
@@ -155,34 +129,9 @@ export function splitDemotionFromThreads(
     // The full key, and only on a thread that holds this finding alone: a thread
     // shared by two findings at one file:line cannot say which one the reply
     // split, so both keep blocking.
-    const exact = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
-    // #3963: the same place raised again in other words. A later round's finding
-    // is on a thread of its own and its reply list is empty, so the split reply
-    // sits on the EARLIER thread, under the earlier wording. A thread that holds
-    // one finding alone, at the place this finding cites (file and the TEXT of
-    // the line, `anchorOnlyKey`, the reading CRC-N8 uses), carries it, provided
-    // the line text names one line of its file: a `}` recurs and is not a place.
-    // Every other condition below is unchanged, so the issue must still be open,
-    // the pipeline account's, and quote this finding's file:line.
-    // A place is not a defect: a different defect at the same line has the same
-    // anchor, so the two summaries must also share most of their content words
-    // (`sameDefectWords`). Wording that shares none is another finding and blocks.
-    const anchor = anchorOnlyKey(key);
-    const sameWords = new Set(exact);
-    const samePlace =
-      anchor !== null && anchorUnique !== undefined && anchorUnique(finding as never, anchor)
-        ? threads.filter(
-            t =>
-              !sameWords.has(t) &&
-              t.keys.length === 1 &&
-              anchorOnlyKey(t.keys[0]!) === anchor &&
-              sameDefectWords(t.keys[0]!, key),
-          )
-        : [];
-    const mine = [...exact, ...samePlace];
+    const mine = threads.filter(t => t.keys.length === 1 && t.keys[0] === key);
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
     for (const thread of mine) {
-      const carried = samePlace.includes(thread);
       for (const n of thread.named) {
         const issue = thread.issues[n];
         if (issue === undefined) continue;
@@ -191,11 +140,7 @@ export function splitDemotionFromThreads(
         if (!quotesFileLine(issue.body, f.file, f.line)) continue;
         return {
           demote: true,
-          reason:
-            `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}` +
-            (carried
-              ? `; the reply is on the earlier thread ${thread.id ?? "(unnamed)"}, which holds this place under other wording (#3963)`
-              : ""),
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)`,
         };
       }
     }

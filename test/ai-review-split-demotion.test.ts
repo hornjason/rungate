@@ -70,21 +70,15 @@ function threadsText(o: ThreadOpts = {}): string {
   ]);
 }
 
-function read(
-  text: string | null,
-  account: string | null = ACCOUNT,
-  lineText: (f: never) => string | undefined = noLineText,
-  anchorUnique?: (finding: never, anchorKey: string) => boolean,
-  body: string = payload(),
-) {
+function read(text: string | null, account: string | null = ACCOUNT, lineText: (f: never) => string | undefined = noLineText) {
   return readAiReviewFindings(
-    body,
+    payload(),
     undefined,
     null,
     null,
     undefined,
     null,
-    splitDemotionFromThreads(text, account, lineText, anchorUnique),
+    splitDemotionFromThreads(text, account, lineText),
   );
 }
 
@@ -102,6 +96,11 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(r.blockingReported).toEqual([]);
     expect(r.reported, "the finding was dropped, not demoted (CRC-N4 needs the re-report)").toHaveLength(1);
     expect(r.detail.join("\n")).toContain("held by an open issue");
+  });
+
+  test("#3963: a carried finding's reason names the thread whose reply holds it", () => {
+    const r = read(threadsText({ issue: { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } }));
+    expect(r.detail.join("\n")).toContain("thread T1");
   });
 
   test("the same issue closed: the finding blocks again", () => {
@@ -136,85 +135,15 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(read(threadsText({ issue: { state: "open", body: `${FILE}:${LINE}` } })).outcome).toBe("BLOCKED");
   });
 
-  test("a reworded finding at the same place: held only when the line text names one line of its file", () => {
+  test("a different finding at the same file and line text is NOT held by an earlier finding's split", () => {
     const text = "const page = list.slice(0, 100);";
     const lineText = () => text;
     const posted = carryKey(finding({ summary: "the cut list silently truncates at 100" }), text);
-    // Same anchor, different wording, and nothing says the line text is
-    // distinctive (no counter plumbed): it may be another defect, so it blocks.
+    // Same anchor, different wording: it may be another defect, so it keeps blocking.
     expect(read(threadsText({ key: posted }), ACCOUNT, lineText).outcome).toBe("BLOCKED");
-    // A `}` that recurs in its file does not name one place.
-    expect(read(threadsText({ key: posted }), ACCOUNT, lineText, () => false).outcome).toBe("BLOCKED");
-    // The verbatim key is what holds without the screen.
+    // The verbatim key is what holds.
     const own = carryKey(finding(), text);
     expect(read(threadsText({ key: own }), ACCOUNT, lineText).outcome).toBe("CLEAN");
-  });
-
-  test("#3963: a finding raised again in other words at a place an earlier thread holds a split for is carried, and names that thread", () => {
-    const text = "const page = list.slice(0, 100);";
-    const lineText = () => text;
-    const unique = () => true;
-    // Round 1's thread holds the split reply under round 1's wording.
-    const round1 = finding({ summary: "the cut list silently truncates at 100" });
-    const held = threadsText({ key: carryKey(round1, text) });
-    // Round 2 raises it on a new thread under different words: `payload()` carries it.
-    const r = read(held, ACCOUNT, lineText, unique);
-    expect(r.outcome).toBe("CLEAN");
-    expect(r.blockingReported).toEqual([]);
-    expect(r.reported, "carried, not dropped").toHaveLength(1);
-    expect(r.detail.join("\n")).toContain("T1");
-    // The fresh thread itself, with no reply, is in the list too and changes nothing:
-    // the reading is of the earlier thread's replies, never the new thread's.
-    const both = JSON.parse(held);
-    both.push({
-      id: "T2",
-      isResolved: false,
-      body: threadBody(finding(), carryKey(finding(), text)),
-      replies: [],
-      issues: {},
-    });
-    expect(read(JSON.stringify(both), ACCOUNT, lineText, unique).outcome).toBe("CLEAN");
-  });
-
-  test("#3963: the carry ends when the issue closes, when the place differs, or when the earlier reply was not the pipeline's", () => {
-    const text = "const page = list.slice(0, 100);";
-    const unique = () => true;
-    const round1Key = carryKey(finding({ summary: "the cut list silently truncates at 100" }), text);
-    const closed = threadsText({ key: round1Key, issue: { state: "closed", author: ACCOUNT, body: `${FILE}:${LINE}` } });
-    expect(read(closed, ACCOUNT, () => text, unique).outcome).toBe("BLOCKED");
-    // Another line's text: a different place.
-    expect(read(threadsText({ key: round1Key }), ACCOUNT, () => "const other = 1;", unique).outcome).toBe("BLOCKED");
-    expect(read(threadsText({ key: round1Key, login: "someone-else" }), ACCOUNT, () => text, unique).outcome).toBe("BLOCKED");
-    // A line anchor (`n:`) is not a place: nothing says the line is the same line.
-    const byNumber = carryKey(finding({ summary: "the cut list silently truncates at 100" }), undefined);
-    expect(read(threadsText({ key: byNumber }), ACCOUNT, noLineText, unique).outcome).toBe("BLOCKED");
-    // The issue must still quote THIS finding's file:line.
-    const noQuote = threadsText({ key: round1Key, issue: { state: "open", author: ACCOUNT, body: "elsewhere.ts:1" } });
-    expect(read(noQuote, ACCOUNT, () => text, unique).outcome).toBe("BLOCKED");
-  });
-
-  test("#3963: a different defect at the same place is not carried: its summary shares no content words with the split one", () => {
-    const text = "const page = list.slice(0, 100);";
-    const round1 = finding({ summary: "the cut list silently truncates at 100" });
-    const held = threadsText({ key: carryKey(round1, text) });
-    const other = finding({ summary: "the slice drops the sort order" });
-    const body = JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [other] });
-    const r = read(held, ACCOUNT, () => text, () => true, body);
-    expect(r.outcome).toBe("BLOCKED");
-    expect(r.blockingReported).toHaveLength(1);
-    // Same body, but reworded to share the split finding's words: carried.
-    const reworded = finding({ summary: "the cut list truncates silently" });
-    const body2 = JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [reworded] });
-    expect(read(held, ACCOUNT, () => text, () => true, body2).outcome).toBe("CLEAN");
-  });
-
-  test("#3963: an earlier thread shared by two findings does not carry a reworded one", () => {
-    const text = "const page = list.slice(0, 100);";
-    const a = finding({ summary: "the cut list silently truncates at 100" });
-    const b = finding({ summary: "a second defect on the same line" });
-    const parsed = JSON.parse(threadsText({ key: carryKey(a, text) }));
-    parsed[0].body = threadBody(a, carryKey(a, text)) + "\n" + threadBody(b, carryKey(b, text));
-    expect(read(JSON.stringify(parsed), ACCOUNT, () => text, () => true).outcome).toBe("BLOCKED");
   });
 
   test("a thread shared by two findings holds neither: the reply cannot be shown to name one", () => {
