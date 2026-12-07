@@ -613,7 +613,6 @@ async function postReviewThreadsBody(
   // CRC-N8: a blocking finding at a place an earlier round's thread holds is
   // a reply on that thread. Only what was answered leaves the plan below, so a
   // refused reply keeps its finding and it opens a thread as it always did.
-
   if (repeats !== undefined && keyFor !== undefined && reading.reported !== null) {
     const blocking = new Set<unknown>(reading.blockingReported ?? []);
     const groups = new Map<HeldThread, Record<string, unknown>[]>();
