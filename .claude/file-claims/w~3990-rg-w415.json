@@ -12,7 +12,8 @@
         "test/phase-1.test.ts",
         "test/scaffold-profile.test.ts",
         "test/structure.test.ts",
-        "test/ai-review-workflow.test.ts"
+        "test/ai-review-workflow.test.ts",
+        "test/typescript-project.test.ts"
       ],
       "issue": 3990
     }

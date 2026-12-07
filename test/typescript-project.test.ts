@@ -283,6 +283,18 @@ describe("SC-1481: one decider produces the CI step, the doc row and dev.typeChe
     expect(md, "the doc kept its own copy of the ladder").not.toContain("bunx tsc --noEmit");
   });
 
+  test("#3990: a comment nested in another is stripped from the README text, not left half-open", () => {
+    const { generateAgentsMdContent } = require("../lib/scaffold/steps");
+    const root = project({
+      "main.py": "print(1)\n",
+      "package.json": JSON.stringify({ name: "p" }),
+      "README.md": "# p\n\nA readable description of this project <!<!-- a -->-- LEAKED-NOTE --> ends here.\n",
+    });
+    const md = generateAgentsMdContent(root, "code", []);
+    expect(md, "the description made it into AGENTS.md, so the next assertion can fail").toContain("A readable description of this project");
+    expect(md).not.toContain("LEAKED-NOTE");
+  });
+
   test("and omits the row entirely when there is nothing to run", () => {
     const { generateAgentsMdContent } = require("../lib/scaffold/steps");
     const root = project({ "main.py": "print(1)\n", "package.json": JSON.stringify({ name: "p" }) });
