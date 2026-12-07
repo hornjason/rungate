@@ -33,6 +33,8 @@ import {
   unreasonedReport,
   unreasonedResolutions,
 } from "../lib/ai-review-threads";
+import { carryKey, heldThreadFor, REPEAT_REPLY_MARKER, type HeldThread } from "../lib/ai-review-rounds";
+import { heldThreadsFromJson, threadKeysFrom } from "../lib/ai-review-threads";
 import type { AiReviewFindingsReading, AiReviewThreadRequest } from "../lib/scaffold/ai-review-findings";
 import { readAiReviewFindings, reviewThreadRequests, threadBody } from "../lib/scaffold/ai-review-findings";
 import { mergeDrafts } from "../lib/ai-review-drafts";
@@ -1442,5 +1444,147 @@ describe("#3707: copies of one finding one line apart post one thread", () => {
     const merged = m.payload!.findings as Record<string, unknown>[];
     expect(merged.length).toBe(1);
     expect(reviewThreadRequests(reading(merged)).map(r => r.line)).toEqual([100]);
+  });
+});
+
+/**
+ * CRC-N8 (ADR-048): a blocking finding raised again at a place an earlier
+ * round's thread holds is a reply on that thread, never a new thread.
+ *
+ * What was broken to watch these fail: with `postReviewThreads` ignoring its
+ * `repeats` argument every case below that expects a reply sees a new thread
+ * instead, and `post` is called once per round, which is the PR #3882 shape.
+ */
+describe("CRC-N8: a repeat at a held place is a reply on its thread", () => {
+  const TEXT = "const n = items.length - 1;";
+  const lineTextFor = () => TEXT;
+  const keyFor = (f: Record<string, unknown>) => carryKey(f, lineTextFor());
+  const first = { severity: "high", file: "src/a.ts", line: 12, summary: "off-by-one at the end", failure_scenario: "n=0" };
+  const reworded = { ...first, summary: "the last element is skipped when the list has one entry" };
+  const elsewhere = { ...first, file: "src/b.ts", summary: "a different defect" };
+  const HEAD = "a".repeat(40);
+  const held = (replies: string[] = []): HeldThread[] => [
+    { id: "T_1", keys: threadKeysFrom(threadBody(first, keyFor(first))), replies },
+  ];
+  const blocking = (...fs: Record<string, unknown>[]): AiReviewFindingsReading =>
+    ({ outcome: "BLOCKED", reported: fs, blockingReported: fs, unlocatableReported: null }) as unknown as AiReviewFindingsReading;
+  const run = async (
+    r: AiReviewFindingsReading,
+    heldThreads: HeldThread[],
+    opts: { unique?: boolean; replyOk?: boolean; head?: string } = {},
+  ) => {
+    const posted: AiReviewThreadRequest[] = [];
+    const replies: { id: string; body: string }[] = [];
+    const result = await postReviewThreads(
+      r,
+      async req => (posted.push(req), { ok: true }),
+      keyFor,
+      false,
+      undefined,
+      undefined,
+      {
+        held: heldThreads,
+        head: opts.head ?? HEAD,
+        unique: () => opts.unique ?? true,
+        reply: async (id, body) => {
+          replies.push({ id, body });
+          return opts.replyOk === false ? { ok: false, status: 500, message: "boom" } : { ok: true };
+        },
+      },
+    );
+    return { posted, replies, result };
+  };
+
+  test("a reworded finding at the held line replies on the thread and opens none", async () => {
+    const { posted, replies, result } = await run(blocking(reworded), held());
+    expect(posted).toHaveLength(0);
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.id).toBe("T_1");
+    expect(replies[0]!.body).toContain("round 2");
+    expect(replies[0]!.body).toContain(HEAD.slice(0, 7));
+    expect(replies[0]!.body).toContain(reworded.summary);
+    expect(result.replied).toBe(1);
+  });
+
+  test("the round counts the replies the thread already holds", async () => {
+    const prior = `<!-- ${REPEAT_REPLY_MARKER} head=${"b".repeat(40)} -->\nround 2`;
+    const { replies } = await run(blocking(reworded), held([prior]));
+    expect(replies[0]!.body).toContain("round 3");
+  });
+
+  test("a finding at a place no thread holds opens one", async () => {
+    const { posted, replies } = await run(blocking(elsewhere), held());
+    expect(posted).toHaveLength(1);
+    expect(replies).toHaveLength(0);
+  });
+
+  test("a refused reply falls back to a new thread, so the finding is never lost", async () => {
+    const { posted, replies, result } = await run(blocking(reworded), held(), { replyOk: false });
+    expect(replies).toHaveLength(1);
+    expect(posted).toHaveLength(1);
+    expect(result.replied ?? 0).toBe(0);
+  });
+
+  test("a rerun at the head already answered replies nothing and opens nothing", async () => {
+    const prior = `<!-- ${REPEAT_REPLY_MARKER} head=${HEAD} -->\nround 2`;
+    const { posted, replies } = await run(blocking(reworded), held([prior]));
+    expect(posted).toHaveLength(0);
+    expect(replies).toHaveLength(0);
+  });
+
+  test("a line text that recurs in its file is not one place: a reworded finding opens a thread", async () => {
+    const { posted, replies } = await run(blocking(reworded), held(), { unique: false });
+    expect(replies).toHaveLength(0);
+    expect(posted).toHaveLength(1);
+  });
+
+  test("the same wording is the same place even when the text recurs", async () => {
+    const { posted, replies } = await run(blocking(first), held(), { unique: false });
+    expect(posted).toHaveLength(0);
+    expect(replies).toHaveLength(1);
+  });
+
+  test("two findings at one held place are one reply", async () => {
+    const other = { ...first, summary: "yet another wording of the same line" };
+    const { posted, replies } = await run(blocking(reworded, other), held());
+    expect(posted).toHaveLength(0);
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.body).toContain(reworded.summary);
+    expect(replies[0]!.body).toContain(other.summary);
+  });
+
+  test("an advisory finding is left to the old path", async () => {
+    const r = { outcome: "CLEAN", reported: [reworded], blockingReported: [], unlocatableReported: null } as unknown as AiReviewFindingsReading;
+    const { posted, replies } = await run(r, held());
+    expect(replies).toHaveLength(0);
+    expect(posted).toHaveLength(1);
+  });
+
+  test("no held threads and no replier leave the old behaviour", async () => {
+    const posted: AiReviewThreadRequest[] = [];
+    await postReviewThreads(blocking(reworded), async req => (posted.push(req), { ok: true }), keyFor);
+    expect(posted).toHaveLength(1);
+  });
+
+  test("the thread list is read with its ids and keys; an unreadable list is null, not empty", () => {
+    const raw = JSON.stringify([
+      { id: "T_1", isResolved: false, body: threadBody(first, keyFor(first)), replies: [{ body: "hi" }] },
+      null,
+      { isResolved: false, body: threadBody(first, keyFor(first)) },
+    ]);
+    const read = heldThreadsFromJson(raw)!;
+    expect(read).toHaveLength(1);
+    expect(read[0]).toMatchObject({ id: "T_1", replies: ["hi"] });
+    expect(heldThreadsFromJson(null)).toBeNull();
+    expect(heldThreadsFromJson("{")).toBeNull();
+    expect(heldThreadsFromJson("{}")).toBeNull();
+  });
+
+  test("the matcher reads the anchor, never the wording", () => {
+    const key = keyFor(reworded);
+    expect(heldThreadFor(key, held(), () => true)?.id).toBe("T_1");
+    expect(heldThreadFor(keyFor(elsewhere), held(), () => true)).toBeNull();
+    expect(heldThreadFor(null, held(), () => true)).toBeNull();
+    expect(heldThreadFor(carryKey(reworded, undefined), held(), () => true)).toBeNull();
   });
 });

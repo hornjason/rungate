@@ -547,6 +547,7 @@ export async function postReviewThreads(
   fork?: boolean | null,
   comment?: AiReviewPullCommenter,
   clearPending?: AiReviewPendingClearer,
+  repeats?: AiReviewRepeatReplies,
 ): Promise<AiReviewThreadsResult> {
   const detail: string[] = [];
 
@@ -555,6 +556,52 @@ export async function postReviewThreads(
       "the review produced no usable reading, so there was nothing to post — this is not a review that found nothing",
     );
     return { outcome: "UNMEASURED", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
+  }
+
+  // CRC-N8: a blocking finding at a place an earlier round's thread holds is
+  // a reply on that thread. Only what was answered leaves the plan below, so a
+  // refused reply keeps its finding and it opens a thread as it always did.
+  let replied = 0;
+  if (repeats !== undefined && keyFor !== undefined && reading.reported !== null) {
+    const blocking = new Set<unknown>(reading.blockingReported ?? []);
+    const groups = new Map<HeldThread, Record<string, unknown>[]>();
+    for (const item of reading.reported) {
+      if (typeof item !== "object" || item === null || !blocking.has(item)) continue;
+      const finding = item as Record<string, unknown>;
+      const key = keyFor(finding);
+      const thread = heldThreadFor(key, repeats.held, () => {
+        const anchor = anchorOnlyKey(key);
+        return anchor !== null && repeats.unique(finding, anchor);
+      });
+      if (thread === null) continue;
+      groups.set(thread, [...(groups.get(thread) ?? []), finding]);
+    }
+    const answered = new Set<unknown>();
+    for (const [thread, findings] of groups) {
+      const said = repeatReply(
+        thread,
+        repeats.head,
+        findings.map(f => ({
+          ...(f.severity === undefined ? {} : { severity: String(f.severity) }),
+          summary: f.summary === undefined ? "(no summary recorded)" : String(f.summary),
+        })),
+      );
+      const where = `${String(findings[0]!.file)}:${String(findings[0]!.line)}`;
+      if (said.already) {
+        for (const f of findings) answered.add(f);
+        detail.push(`${where}: this thread already holds a reply at head ${repeats.head.slice(0, 7)}, so nothing is posted again`);
+        continue;
+      }
+      const answer = await repeats.reply(thread.id, said.body);
+      if (answer.ok) {
+        replied += 1;
+        for (const f of findings) answered.add(f);
+        detail.push(`${where}: raised again, so round ${said.round} is a reply on the thread that holds the line and no thread is opened`);
+      } else {
+        detail.push(`${where}: the reply on the thread that holds the line was refused (${answer.status ?? "no status"}), so the finding opens a thread`);
+      }
+    }
+    if (answered.size > 0) reading = { ...reading, reported: reading.reported.filter(i => !answered.has(i)) };
   }
 
   // #2855: a finding off the diff is placed on the first changed file, so

@@ -687,6 +687,86 @@ export function normaliseLineText(v: unknown): string {
   return normalise(v);
 }
 
+/**
+ * CRC-N8 (ADR-048): a thread an earlier round opened, as the carry step's
+ * list holds it. `keys` are the finding keys its first comment carries
+ * (`threadKeysFrom`), `replies` the bodies of the comments after it.
+ */
+export interface HeldThread {
+  id: string;
+  keys: string[];
+  replies: string[];
+}
+
+/**
+ * The marker a repeat reply opens with. It carries the head the reply was
+ * written at, so a rerun at the same head is recognised and the round of the
+ * next repeat is counted from the replies that hold it. It is not the finding
+ * key marker, so `threadKeysFrom` never reads a reply as a finding.
+ */
+export const REPEAT_REPLY_MARKER = "rungate:repeat-finding:v1";
+
+/**
+ * The thread that already holds the place `key` names, or `null` (CRC-N8).
+ *
+ * A place is the file and the TEXT of the cited line, whatever the reviewer's
+ * wording: `anchorOnlyKey`, the one reading of it. An exact key match needs
+ * nothing more, because the wording agrees too. A match on the anchor alone is
+ * a judgement, so it also needs `unique` to say the line text names one line of
+ * its file: a `}` recurs, and a finding at a second `}` is not a repeat of the
+ * first. No key, or a key with no text anchor, is held by nothing.
+ */
+export function heldThreadFor(
+  key: string | null,
+  held: readonly HeldThread[],
+  unique: () => boolean,
+): HeldThread | null {
+  if (key === null) return null;
+  const exact = held.find(t => t.keys.includes(key));
+  if (exact !== undefined) return exact;
+  const anchor = anchorOnlyKey(key);
+  if (anchor === null) return null;
+  const thread = held.find(t => t.keys.some(k => anchorOnlyKey(k) === anchor));
+  return thread !== undefined && unique() ? thread : null;
+}
+
+/** Heads the thread's replies already answer at (CRC-N8). */
+function repeatHeads(thread: HeldThread): string[] {
+  const opener = `<!-- ${REPEAT_REPLY_MARKER} head=`;
+  const heads: string[] = [];
+  for (const body of thread.replies) {
+    const at = body.indexOf(opener);
+    if (at === -1) continue;
+    const rest = body.slice(at + opener.length);
+    const end = rest.indexOf(" -->");
+    if (end > 0) heads.push(rest.slice(0, end));
+  }
+  return heads;
+}
+
+/**
+ * What a repeat says on its thread: the round it is and the head it was
+ * raised at. The thread's own post is round 1 and each earlier repeat reply
+ * is one more, so a finding that blocks N rounds is one thread with N-1
+ * replies. `already` is true when a reply at this very head exists, which is
+ * a rerun of the same job and must say nothing twice.
+ */
+export function repeatReply(
+  thread: HeldThread,
+  head: string,
+  findings: readonly { severity?: string; summary: string }[],
+): { round: number; already: boolean; body: string } {
+  const heads = repeatHeads(thread);
+  const round = heads.length + 2;
+  const shown = (t: string): string => t.split("<!--").join("&lt;!--");
+  const lines = findings.map(f => `- ${f.severity === undefined ? "" : `**${shown(f.severity)}** — `}${shown(f.summary)}`);
+  const body =
+    `<!-- ${REPEAT_REPLY_MARKER} head=${head} -->\n` +
+    `Raised again in review round ${round} at head \`${head.slice(0, 7)}\`, at the line this thread holds:\n\n` +
+    lines.join("\n");
+  return { round, already: heads.includes(head), body };
+}
+
 export interface SuppressionReading {
   /** Findings this round may report. */
   kept: ReviewFinding[];
