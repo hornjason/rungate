@@ -5,7 +5,7 @@
  * HEALTHY — so a case that cannot fail here is worse than no case at all
  * (`.claude/rules/checks-must-be-able-to-fail.md`).
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -43,6 +43,25 @@ import {
 import { UNREADABLE, successThing } from "../lib/success-doc";
 
 const ROOT = join(import.meta.dir, "..");
+
+/**
+ * The environment of a child that holds no GitHub login, on any machine (#4026).
+ * Deleting GITHUB_TOKEN and GH_TOKEN is not enough: `gh auth token` still finds
+ * the stored login through HOME's gh config. Only an empty HOME and an empty
+ * GH_CONFIG_DIR leave gh nothing to read (measured in #3972; the same two
+ * lines as `credentiallessEnv` in test/board-status-sweep.test.ts, which this
+ * file cannot import without running that suite).
+ */
+const EMPTY_HOME = mkdtempSync(join(tmpdir(), "work-status-empty-gh-"));
+afterAll(() => rmSync(EMPTY_HOME, { recursive: true, force: true }));
+function credentiallessEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  env.HOME = EMPTY_HOME;
+  env.GH_CONFIG_DIR = join(EMPTY_HOME, "gh-config");
+  return env;
+}
 const open = (blockers: { state: string }[] = [], assignees: unknown[] = []) =>
   ({ state: "open", assignees, blockers }) as const;
 
@@ -84,11 +103,9 @@ describe("#1968: --project-root names the tree the report measures", () => {
   // the report from somewhere else, and before this the tree it read was
   // whichever one it happened to start in.
   const run = (cwd: string, args: string[]) => {
-    const env: Record<string, string | undefined> = { ...process.env };
     // No credential, so a run that gets PAST the board read stops at the
     // credential refusal — which names the token, never board.id.
-    delete env.GITHUB_TOKEN;
-    delete env.GH_TOKEN;
+    const env = credentiallessEnv();
     // A repository to read (#2482): the fixture tree has no origin remote.
     env.GITHUB_REPOSITORY = "fixture-owner/fixture-repo";
     const r = spawnSync("bun", [join(ROOT, "scripts", "work-status.ts"), ...args], {
@@ -182,11 +199,9 @@ describe("#2482: the repository is read from --repo, then GITHUB_REPOSITORY, the
     return d;
   };
   const run = (cwd: string, args: string[], repoEnv?: string, entry = [join(ROOT, "scripts", "work-status.ts")]) => {
-    const env: Record<string, string | undefined> = { ...process.env };
     // No credential, so every run that resolves a repository stops at the
     // credential refusal, after printing which repository it would read.
-    delete env.GITHUB_TOKEN;
-    delete env.GH_TOKEN;
+    const env = credentiallessEnv();
     delete env.GITHUB_REPOSITORY;
     if (repoEnv !== undefined) env.GITHUB_REPOSITORY = repoEnv;
     const r = spawnSync("bun", [...entry, ...args], { encoding: "utf-8", env, cwd, timeout: 30_000 });
