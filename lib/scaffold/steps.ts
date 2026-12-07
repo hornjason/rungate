@@ -3118,6 +3118,90 @@ export function suiteReadsTracker(ci: unknown): boolean {
   return (ci as { suiteReadsTracker?: unknown } | null | undefined)?.suiteReadsTracker === true;
 }
 
+/**
+ * Does this project emit the `test-no-network` job? `ci.noNetworkJob`
+ * (ADR-048 row 2, #3942, SC-2851).
+ *
+ * **Off unless the config says the exact boolean `true`**, and it only reaches
+ * the SHARDED body: the job is a second reading of the same suite, one matrix
+ * leg per shard. Rungate sets it for itself because `lib/live-sources.ts` is
+ * rungate's declared list; a consumer has no such list, so a consumer's job
+ * would have nothing to compare against and could only ever read green.
+ */
+export function noNetworkJob(ci: unknown): boolean {
+  return (ci as { noNetworkJob?: unknown } | null | undefined)?.noNetworkJob === true;
+}
+
+/**
+ * The shell the `test-no-network` job runs inside a network namespace with no
+ * route out. Exported so a test can read the shipped text.
+ *
+ * The probe is the proof the namespace refuses: a job that refused nothing
+ * would read every case as declared-or-fine, so it exits
+ * {@link NO_NETWORK_UNREFUSED_EXIT} and the outer step turns that into red.
+ */
+export const NO_NETWORK_UNREFUSED_EXIT = 97;
+
+/** The text of the `test-no-network` job, appended after the `test` aggregate. */
+export function buildNoNetworkJob(parts: {
+  runsOn: string;
+  shards: number;
+  checkoutStep: string;
+  setupBunStep: string;
+  tokenEnv: string;
+}): string {
+  const legs = Array.from({ length: parts.shards }, (_, i) => i + 1).join(", ");
+  return `
+  # ADR-048 row 2 (#3942, SC-2851). NOT required, and not part of the \`test\`
+  # aggregate above: it is the check that lib/live-sources.ts is complete.
+  # The suite runs inside a network namespace with no route out, and the job
+  # goes red naming every failed case that lib/live-sources.ts does not
+  # declare, because that case's verdict reads a source outside the tree.
+  # Emitted by the generator under \`ci.noNetworkJob\`; never added by hand.
+  test-no-network:
+    runs-on: ${parts.runsOn}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [${legs}]
+    steps:
+${parts.checkoutStep}
+${parts.setupBunStep}
+      # Installed WITH the network, before it is taken away.
+      - run: bun install
+      - name: Run the suite with network access refused
+        env:
+          # The same tokens the required job hands the suite, so a case that
+          # skips without one runs here and fails on the missing route.
+${parts.tokenEnv}
+          NO_NETWORK_REPORT: \${{ runner.temp }}/rungate-no-network-\${{ matrix.shard }}.xml
+          NO_NETWORK_SHARD: \${{ matrix.shard }}/${parts.shards}
+        run: |
+          set -uo pipefail
+          rm -f "$NO_NETWORK_REPORT"
+          # \`unshare --net\` leaves only a down loopback. It is brought up so a
+          # case that talks to localhost still can, then the suite drops back
+          # to this user. The probe is the proof the namespace refuses.
+          inner='ip link set lo up
+          if curl -sS --max-time 5 -o /dev/null https://registry.npmjs.org/rungate 2>/dev/null \\
+            || curl -sS --max-time 5 -o /dev/null https://api.github.com/ 2>/dev/null; then
+            echo "::error::the network was NOT refused inside the namespace, so this job read nothing it set out to read (UNMEASURED)."
+            exit ${NO_NETWORK_UNREFUSED_EXIT}
+          fi
+          echo "network refused: the registry and the GitHub API are unreachable here."
+          exec setpriv --reuid "$1" --regid "$2" --init-groups bun test --shard="$NO_NETWORK_SHARD" --reporter=junit --reporter-outfile="$NO_NETWORK_REPORT"'
+          sudo -E env "PATH=$PATH" unshare --net -- bash -c "$inner" _ "$(id -u)" "$(id -g)"
+          status=$?
+          if [ "$status" -eq ${NO_NETWORK_UNREFUSED_EXIT} ]; then exit 1; fi
+          echo "bun test exited $status; the declared list, not the exit code, decides."
+          bun lib/live-sources.ts "$NO_NETWORK_REPORT"
+`;
+}
+
 /** What {@link trackerTokenSecret} returns when the project names nothing. */
 export const DEFAULT_TRACKER_SECRET = "GITHUB_TOKEN";
 
@@ -4198,6 +4282,21 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // with no error anywhere saying why. So the matrix is `test-shard` and a
   // dependent job keeps the name `test`, which is the context protection
   // already names. Do not collapse these two jobs.
+  // ADR-048 row 2 (#3942): `ci.noNetworkJob` adds the `test-no-network` job
+  // after the aggregate, sharded body only (see {@link noNetworkJob}). Empty
+  // text when off, so every other project's ci.yml is unchanged byte for byte.
+  const noNetworkJobText = shards > 1 && noNetworkJob(harness?.ci)
+    ? buildNoNetworkJob({
+        runsOn,
+        shards,
+        checkoutStep,
+        setupBunStep: `      - uses: ${actionRef("oven-sh/setup-bun")}
+        with:
+${bunStep}
+${setupBunEnv("        ")}`,
+        tokenEnv: `          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}`,
+      })
+    : "";
   const ciYml = shards > 1
     ? `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
@@ -4311,7 +4410,7 @@ ${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SHARD_LEG)}${buildShar
           ${SHARD_AGGREGATE_ENV.markerDir}: \${{ runner.temp }}/rungate-shard-markers
         run: |
 ${indentedScript(buildShardAggregateScript(), "          ")}
-`
+${noNetworkJobText}`
     : `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 

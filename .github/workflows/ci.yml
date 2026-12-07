@@ -1,4 +1,4 @@
-# generated-sha: 84dbf5f05e705bab
+# generated-sha: 5597b31f87838761
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -449,3 +449,67 @@ jobs:
           # $passed is the measured count, never the generated one. The sentence on
           # run 39799846607 said "All 4 shards passed" because the generator wrote 4.
           echo "All $passed shards concluded, and all $passed passed."
+
+  # ADR-048 row 2 (#3942, SC-2851). NOT required, and not part of the `test`
+  # aggregate above: it is the check that lib/live-sources.ts is complete.
+  # The suite runs inside a network namespace with no route out, and the job
+  # goes red naming every failed case that lib/live-sources.ts does not
+  # declare, because that case's verdict reads a source outside the tree.
+  # Emitted by the generator under `ci.noNetworkJob`; never added by hand.
+  test-no-network:
+    runs-on: "ubuntu-24.04"
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history. A bounded depth leaves .git/shallow behind, and
+          # lib/failure-intake.ts refuses on that file rather than on a commit
+          # count — so any bounded value here reports UNMEASURED (#987).
+          # Declared once, in lib/ci-history-depth.ts.
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          # Pinned by .bun-version — the project's single declaration (#622).
+          # setup-bun reads that file, so there is no version spelled here to drift from it.
+          bun-version-file: ".bun-version"
+        env:
+          # A per-runner install path, so runners sharing a HOME cannot rewrite
+          # each other's bun mid-exec ("Text file busy").
+          HOME: ${{ runner.tool_cache }}/bun-home
+          USERPROFILE: ${{ runner.tool_cache }}/bun-home
+      # Installed WITH the network, before it is taken away.
+      - run: bun install
+      - name: Run the suite with network access refused
+        env:
+          # The same tokens the required job hands the suite, so a case that
+          # skips without one runs here and fails on the missing route.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUNGATE_BOARD_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          NO_NETWORK_REPORT: ${{ runner.temp }}/rungate-no-network-${{ matrix.shard }}.xml
+          NO_NETWORK_SHARD: ${{ matrix.shard }}/4
+        run: |
+          set -uo pipefail
+          rm -f "$NO_NETWORK_REPORT"
+          # `unshare --net` leaves only a down loopback. It is brought up so a
+          # case that talks to localhost still can, then the suite drops back
+          # to this user. The probe is the proof the namespace refuses.
+          inner='ip link set lo up
+          if curl -sS --max-time 5 -o /dev/null https://registry.npmjs.org/rungate 2>/dev/null \
+            || curl -sS --max-time 5 -o /dev/null https://api.github.com/ 2>/dev/null; then
+            echo "::error::the network was NOT refused inside the namespace, so this job read nothing it set out to read (UNMEASURED)."
+            exit 97
+          fi
+          echo "network refused: the registry and the GitHub API are unreachable here."
+          exec setpriv --reuid "$1" --regid "$2" --init-groups bun test --shard="$NO_NETWORK_SHARD" --reporter=junit --reporter-outfile="$NO_NETWORK_REPORT"'
+          sudo -E env "PATH=$PATH" unshare --net -- bash -c "$inner" _ "$(id -u)" "$(id -g)"
+          status=$?
+          if [ "$status" -eq 97 ]; then exit 1; fi
+          echo "bun test exited $status; the declared list, not the exit code, decides."
+          bun lib/live-sources.ts "$NO_NETWORK_REPORT"

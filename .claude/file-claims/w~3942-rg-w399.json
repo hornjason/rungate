@@ -8,6 +8,8 @@
         "lib/scaffold/managed-workflow.ts",
         "lib/scaffold/steps.ts",
         ".github/workflows/ci.yml",
+        ".claude/rungate/config.json",
+        "CODE-MAP.md",
         "test/live-sources.test.ts",
         "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
       ],
