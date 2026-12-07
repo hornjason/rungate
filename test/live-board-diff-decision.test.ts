@@ -328,7 +328,8 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
       const dir = join(holder, "tree");
       const exec = (cmd: string, cwd: string) => {
         writeFileSync(counter, (existsSync(counter) ? readFileSync(counter, "utf-8") : "") + "x");
-        return spawnSync("bash", ["-c", cmd], { cwd, encoding: "utf-8" });
+        // Stands in for board-conformance: a refusal carries the measured-short marker.
+        return spawnSync("bash", ["-c", `${cmd} || { echo '${MEASURED_SHORT_MARKER}' >&2; exit 1; }`], { cwd, encoding: "utf-8" });
       };
       const reader = mergeBaseItemReader({ git: g, base, dir, exec, describe: (i, r) => `${i.id} exited ${r.status} ${(i as { what?: string }).what ?? "NO-WHAT"}` });
       const short = reader.read({ id: "B1", verify: "grep -qx met v.txt", what: "the item's words" } as { id: string; verify: string });
@@ -349,7 +350,7 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
         git: g,
         base,
         dir: join(holder, "tree2"),
-        exec: (_cmd, cwd) => (existsSync(flaky) ? { status: 0 } : (writeFileSync(flaky, "1"), { status: 1 })),
+        exec: (_cmd, cwd) => (existsSync(flaky) ? { status: 0 } : (writeFileSync(flaky, "1"), { status: 1, stderr: MEASURED_SHORT_MARKER })),
         describe: () => "",
       });
       expect(blip.read({ id: "B1", verify: "grep -qx met v.txt" }).read, "one blip excused the pull request").toBe("met");
