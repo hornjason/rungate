@@ -147,7 +147,7 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
   // #3934: a committed `board.filingsPerRun` above the repository's fixed
   // budget raises it, for THIS checkout's repository alone, as in the gate.
   // This door takes no trailing-day reading, so the floor is the whole raise.
-  const repoCap = origin === reading.repo ? repoFilingsCap(null, repoBudget).cap : REPO_FILINGS_PER_DAY;
+  const repoCap = origin === reading.repo ? repoFilingsCap(null, repoBudget, true).cap : REPO_FILINGS_PER_DAY;
   // No `origin/main` to read is not a corrupt config: there is nothing to
   // parse and nothing that could raise the cap, so the run takes the STRICT
   // cap and says so, as the gate does — a refusal here would block every

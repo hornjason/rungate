@@ -28,6 +28,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { addPaiHarnessDevDep, harnessDevDepRange } from "../lib/scaffold/steps";
 import { NPM_REGISTRY, registryState, satisfiesCaret } from "../lib/release-preflight";
+import { registryCasesRun } from "../lib/live-sources";
 
 const ROOT = join(import.meta.dir, "..");
 const scratch: string[] = [];
@@ -123,7 +124,11 @@ describe("#362 SC-813: the scaffold writes a version range, never a path", () =>
   });
 });
 
-describe("#362 SC-814: the dependency resolves where no harness is reachable", () => {
+// ADR-048, SC-2851 (#3991): all three cases run `bun install` in a temp dir,
+// which reads the npm registry, so a pull request's, a push's and a merge
+// group's `test` skips them and release.yml runs them (`registryCasesRun`,
+// lib/live-sources.ts).
+describe.skipIf(!registryCasesRun(process.env).run)("#362 SC-814: the dependency resolves where no harness is reachable", () => {
   test("bun install succeeds in a temp dir with no sibling harness", async () => {
     // The case the issue asked for. tmpdir() shares no ancestor with this
     // checkout, so a relative file: path from here cannot reach the harness
