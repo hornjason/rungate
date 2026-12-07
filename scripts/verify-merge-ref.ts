@@ -751,6 +751,7 @@ export function main(argv: string[]): number {
           "A reading nobody took is not a breaker that is shut." + (accept ? "" : " `--accept-unreviewed --reason \"<why>\"` waives it."),
       );
       if (!accept) return REFUSE_EXIT;
+      console.error(`WAIVED: the breaker was not read. Waived with --accept-unreviewed: ${reason}`);
     } else if (floor.refuse) {
       if (!accept) {
         console.error(`BREAKER_OPEN: ${floor.detail}`);

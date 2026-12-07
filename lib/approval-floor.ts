@@ -37,6 +37,8 @@ export const BOT_LOGINS: readonly string[] = ["rungate-bot"];
 /** The slice of `gh pr view --json reviews` this reads. */
 export interface PrReview {
   author?: { login?: string } | null;
+  /** GitHub's relation of the reviewer to the repository: an app reads NONE; a person with write access reads OWNER, MEMBER or COLLABORATOR. */
+  authorAssociation?: string;
   state?: string;
   commit?: { oid?: string } | null;
 }
@@ -54,10 +56,18 @@ export interface ApprovalFloorReading {
   detail: string;
 }
 
-export function isHuman(login: string, prAuthor: string): boolean {
+/** Who can approve a merge here. An app's review reads NONE, and `gh` gives no `[bot]` suffix to say it is one. */
+export const APPROVER_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/**
+ * A person, by what `gh pr view --json reviews` actually carries: `gh` writes a
+ * Bot's login with no `[bot]` (`github-actions`), so the suffix proves nothing
+ * and the association does the work. A review with no association is not one.
+ */
+export function isHuman(login: string, prAuthor: string, association?: string): boolean {
   if (login === "" || login === prAuthor) return false;
-  if (login.endsWith("[bot]") || BOT_LOGINS.includes(login)) return false;
-  return true;
+  if (login.endsWith("[bot]") || login.startsWith("app/") || BOT_LOGINS.includes(login)) return false;
+  return association !== undefined && APPROVER_ASSOCIATIONS.includes(association);
 }
 
 /**
@@ -71,7 +81,7 @@ export function humanApprovers(reviews: readonly PrReview[], prAuthor: string, h
   const latest = new Map<string, PrReview>();
   for (const r of reviews) {
     const login = r.author?.login ?? "";
-    if (!isHuman(login, prAuthor)) continue;
+    if (!isHuman(login, prAuthor, r.authorAssociation)) continue;
     if (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED" || r.state === "DISMISSED") latest.set(login, r);
   }
   return [...latest.entries()]

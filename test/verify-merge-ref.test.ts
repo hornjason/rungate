@@ -735,7 +735,9 @@ describe("the script refuses, and the refusal is what each case observed", () =>
     const open = () => plantGuardrail(join(dir, "readings", "open.json"), { revert: "ROSE", incident: "HELD" });
     const both = () => plantGuardrail(join(dir, "readings", "both.json"), { revert: "ROSE", incident: "ROSE" });
     const unmeasured = () => plantGuardrail(join(dir, "readings", "unmeasured.json"), { revert: "HELD", incident: "UNMEASURED" });
-    const approval = (login: string, oid: string, state = "APPROVED") => ({ author: { login }, state, commit: { oid } });
+    const approval = (login: string, oid: string, state = "APPROVED", authorAssociation = "OWNER") => ({
+      author: { login }, authorAssociation, state, commit: { oid },
+    });
     const planted = (name: string, reviews: unknown[], author = "rungate-bot") =>
       plantGh(join(dir, name), {
         state: "OPEN", headRefName: "rg/planted", headRefOid: plantedHead(), mergeCommit: null, author: { login: author }, reviews,
@@ -764,21 +766,25 @@ describe("the script refuses, and the refusal is what each case observed", () =>
     });
 
     test("an approval of an older head does not count", () => {
-      bothHalves(planted("f5-stale", [approval("jason", OPEN_HEAD)]), args(open()));
+      expect(bothHalves(planted("f5-stale", [approval("jason", OPEN_HEAD)]), args(open())).err).toContain("BREAKER_OPEN");
     });
 
     test("a later request for changes replaces the approval", () => {
-      bothHalves(
+      const r = bothHalves(
         planted("f5-changes", [approval("jason", plantedHead()), approval("jason", plantedHead(), "CHANGES_REQUESTED")]),
         args(open()),
       );
+      expect(r.err).toContain("BREAKER_OPEN");
     });
 
     test("the author, rungate-bot and a [bot] login are not the person", () => {
       const h = plantedHead();
-      bothHalves(planted("f5-self", [approval("jason", h)], "jason"), args(open()));
-      bothHalves(planted("f5-bot", [approval("rungate-bot", h)], "jason"), args(open()));
-      bothHalves(planted("f5-gha", [approval("github-actions[bot]", h)]), args(open()));
+      const refused = (r: { err: string }) => expect(r.err).toContain("BREAKER_OPEN");
+      refused(bothHalves(planted("f5-self", [approval("jason", h)], "jason"), args(open())));
+      refused(bothHalves(planted("f5-bot", [approval("rungate-bot", h)], "jason"), args(open())));
+      refused(bothHalves(planted("f5-gha", [approval("github-actions[bot]", h)]), args(open())));
+      // gh writes a bot's login with no [bot]; only its association (NONE) says it is not a person.
+      refused(bothHalves(planted("f5-gha-bare", [approval("github-actions", h, "APPROVED", "NONE")]), args(open())));
     });
 
     test("a CLOSED or UNMEASURED breaker adds nothing", () => {

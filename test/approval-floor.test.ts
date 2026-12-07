@@ -32,17 +32,27 @@ function breakerOf(revert: string, incident: string): BreakerReading {
   } as unknown as GuardrailReading);
 }
 
-const review = (login: string, state: string, oid = HEAD): PrReview => ({ author: { login }, state, commit: { oid } });
+const review = (login: string, state: string, oid = HEAD, authorAssociation = "OWNER"): PrReview => ({
+  author: { login }, authorAssociation, state, commit: { oid },
+});
 
 describe("ADR-049: who is the person the floor asks for", () => {
   test("a human who is not the author", () => {
-    expect(isHuman("jason", "rungate-bot")).toBe(true);
+    expect(isHuman("jason", "rungate-bot", "OWNER")).toBe(true);
+    expect(isHuman("reviewer", "rungate-bot", "COLLABORATOR")).toBe(true);
   });
   test("not the author, not rungate-bot, not a [bot] login, not nobody", () => {
-    expect(isHuman("jason", "jason")).toBe(false);
-    expect(isHuman("rungate-bot", "jason")).toBe(false);
-    expect(isHuman("github-actions[bot]", "jason")).toBe(false);
-    expect(isHuman("", "jason")).toBe(false);
+    expect(isHuman("jason", "jason", "OWNER")).toBe(false);
+    expect(isHuman("rungate-bot", "jason", "COLLABORATOR")).toBe(false);
+    expect(isHuman("github-actions[bot]", "jason", "OWNER")).toBe(false);
+    expect(isHuman("", "jason", "OWNER")).toBe(false);
+  });
+  test("a bot as gh writes it — no [bot] suffix — is not a person: its association is NONE, or it is app/<name>", () => {
+    expect(isHuman("github-actions", "rungate-bot", "NONE")).toBe(false);
+    expect(isHuman("some-review-app", "rungate-bot", "NONE")).toBe(false);
+    expect(isHuman("app/some-review-app", "rungate-bot", "OWNER")).toBe(false);
+    expect(isHuman("jason", "rungate-bot")).toBe(false); // no association read: not counted
+    expect(humanApprovers([review("github-actions", "APPROVED", HEAD, "NONE")], "rungate-bot", HEAD)).toEqual([]);
   });
 });
 
