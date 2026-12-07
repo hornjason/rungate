@@ -4,9 +4,7 @@
       "owner": "w/4047-nuc-w110",
       "paths": [
         "test/distribution-contents-refusal.test.ts",
-        "test/live-sources.test.ts",
-        "lib/live-sources.ts",
-        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
+        "lib/live-sources.ts"
       ],
       "issue": 4047
     }

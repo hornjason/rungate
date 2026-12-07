@@ -180,7 +180,7 @@ describe("the refusal is run by the release, and refuses by name (partial)", () 
     published = tarball(pub);
     // The first `npm pack` of a run, and its own timeout: bun's default hook timeout is 5s, and
     // test-no-network (1) timed out here at 5.0-5.3s on three of the last four main runs, named
-    // UNDECLARED, with the network refused. Every test below carries 60s for the same npm (#4047).
+    // UNDECLARED, with the network refused. The tests that spawn the script carry 60s too (#4047).
   }, 60_000);
   afterAll(() => {
     for (const d of made) rmSync(d, { recursive: true, force: true });
