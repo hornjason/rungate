@@ -2540,6 +2540,18 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       });
     });
 
+    test("the engine population drops the PR-closed issue too, so one run never calls it both closed and open (review of #4024)", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        const { gh } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] });
+        const snap = await emitted(argvFor(dir, at, "--pr", "7"), gh);
+        expect(snap.repoIssues?.map(i => i.number)).toEqual([11]);
+        expect(snap.issues.map(i => i.number)).not.toContain(10);
+        const outside = await emitted(argvFor(dir, at), spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] }).gh);
+        expect(outside.issues.map(i => i.number)).toContain(10);
+      });
+    });
+
     test("a carrier the PR does not close still reads as naming nothing", async () => {
       await withSpecsDir(async (dir, at) => {
         writeBoardConfig(dir, BOARD);

@@ -993,6 +993,31 @@ export async function main(
     return REFUSAL_EXIT;
   }
 
+  // #3998. Inside a pull request, an open issue the PR closes is judged as the
+  // PR leaves it: closed. Read ONCE, here, and handed to `openAfterPr`; the
+  // decider `criterionAnswer` never sees a PR. A list that cannot be read
+  // omits `repoIssues` (UNMEASURED), as an unreadable sweep does: an unread
+  // list is not an empty one, and reading it as empty is today's false red.
+  const running = runningPullRequest(values.pr, env);
+  let closedByPr = new Set<number>();
+  let closingUnread: string | null = "error" in running ? running.error : null;
+  if ("pr" in running && running.pr !== null && gh.readClosingReferences !== undefined) {
+    try {
+      closedByPr = new Set(await gh.readClosingReferences(repo, running.pr));
+    } catch (e) {
+      closingUnread = `could not read what #${running.pr} closes: ${(e as Error).message}`;
+    }
+  }
+  if (closingUnread !== null) {
+    console.error(
+      `board-snapshot: UNMEASURED — ${closingUnread}, so repoIssues is omitted and every reading built on it (criteria-named, and the others that count the open issues) reads UNMEASURED. ` +
+        `That is not a pull request closing nothing.`,
+    );
+  }
+  liveIssues = openAfterPr(liveIssues, closedByPr);
+  // Applied to `liveIssues` itself, once, so the engine, family, plan and placed-files
+  // populations and `repoIssues` all describe the same tree (review of #4024).
+
   // The population: a milestone in this spec's family that carries a phase
   // number. `inMilestoneFamily` is the single binding `plan-deps` also
   // calls — it anchors on `<prefix> Phase `, so a family whose name merely
@@ -1200,31 +1225,7 @@ export async function main(
   // #1903 — the producer had the gate on the other two populations and not on
   // this one.
   const sweep = specCriteriaIn(root);
-  // #3998. Inside a pull request, an open issue the PR closes is judged as the
-  // PR leaves it: closed. Read ONCE, here, and handed to `openAfterPr`; the
-  // decider `criterionAnswer` never sees a PR. A list that cannot be read
-  // omits `repoIssues` (UNMEASURED), as an unreadable sweep does: an unread
-  // list is not an empty one, and reading it as empty is today's false red.
-  const running = runningPullRequest(values.pr, env);
-  let closedByPr = new Set<number>();
-  let closingUnread: string | null = "error" in running ? running.error : null;
-  if ("pr" in running && running.pr !== null && gh.readClosingReferences !== undefined) {
-    try {
-      closedByPr = new Set(await gh.readClosingReferences(repo, running.pr));
-    } catch (e) {
-      closingUnread = `could not read what #${running.pr} closes: ${(e as Error).message}`;
-    }
-  }
-  if (closingUnread !== null) {
-    console.error(
-      `board-snapshot: UNMEASURED — ${closingUnread}, so repoIssues is omitted and every reading built on it (criteria-named, and the others that count the open issues) reads UNMEASURED. ` +
-        `That is not a pull request closing nothing.`,
-    );
-  }
-  const openIssues = openAfterPr(
-    liveIssues.filter(i => i.state === "OPEN"),
-    closedByPr,
-  );
+  const openIssues = liveIssues.filter(i => i.state === "OPEN");
   const ids = answerableIds(sweep);
   const repoIssues =
     sweep.reading === "UNMEASURED" || closingUnread !== null
