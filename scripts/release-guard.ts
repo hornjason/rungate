@@ -166,7 +166,10 @@ async function main(): Promise<void> {
           ? []
           : git(["log", "--format=%H %s", `${mergeBase}..${mainRef}`, "--", ".github/workflows"])
               .toString("utf-8").split("\n").filter(Boolean)
-              .map((l) => `${l.slice(0, 9)} ${l.slice(41)}`);
+              .map((l) => {
+                const sp = l.indexOf(" ");
+                return `${l.slice(0, Math.min(9, sp))}${l.slice(sp)}`;
+              });
         stale = staleBaseRefusal(baseTree, mainTree, mainRef, touching);
       } catch (e) {
         refuse(`could not read the git history to check the candidate's base: ${(e as Error).message}`);

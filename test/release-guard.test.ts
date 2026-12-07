@@ -715,7 +715,7 @@ function candidateRoot(version: string, workflowCommits: number, otherCommits = 
     put(WORKFLOW_REL, `run: changed ${i}\n`);
     git("add", "-A");
     git("commit", "-q", "-m", `workflow change ${i}`);
-    shas.push(git("rev-parse", "--short=9", "HEAD"));
+    shas.push(git("rev-parse", "HEAD").slice(0, 9));
   }
   for (let i = 0; i < otherCommits; i++) {
     put(`other${i}.txt`, "x\n");
@@ -930,7 +930,8 @@ describe("#364 SC-831: every refusal travels through one exit code", () => {
 
     test("the same candidate, brought up to date with main, passes", () => {
       const { root } = candidateRoot("0.3.0-rc.1", 1);
-      spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "rebase", "main"], { encoding: "utf-8" });
+      const rb = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "rebase", "main"], { encoding: "utf-8" });
+      expect(rb.status, rb.stderr).toBe(0);
       const real = run(SCRIPT, argsFor(root));
       expect(real.code, real.out).toBe(0);
       expect(real.out).toContain("preflight OK");
@@ -942,16 +943,40 @@ describe("#364 SC-831: every refusal travels through one exit code", () => {
         "--registry", fakeRegistry(REG),
       ]);
       expect(real.code, real.out).toBe(1);
-      expect(real.out).toContain("could not read the git history");
+      expect(real.out).toContain("could not read the git history to check the candidate's base");
     }, 180_000);
 
     test("a final is unchanged: a stale-base question is not asked of it", () => {
-      // soakedRoot's final has main's workflows ahead of nothing; the soak decides alone.
+      // The final forks from the candidate tag, and main then changes its workflows
+      // AFTER the three soaking merges: the soak still passes on its own terms, and
+      // a stale-base check wrongly run on a final would refuse here.
+      const root = soakedRoot("0.3.0", 3);
+      const g = (...a: string[]) => {
+        const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { encoding: "utf-8" });
+        expect(r.status, `git ${a.join(" ")}: ${r.stderr}`).toBe(0);
+      };
+      g("checkout", "-q", "main");
+      writeFileSync(join(root, WORKFLOW_REL), "uses: changed-after-soak\n");
+      g("add", "-A");
+      g("commit", "-q", "-m", "workflow change after the soak");
+      g("checkout", "-q", "final");
       const real = run(SCRIPT, [
-        "--phase", "preflight", "--root", soakedRoot("0.3.0", 3), "--main-ref", "main",
+        "--phase", "preflight", "--root", root, "--main-ref", "main",
         "--registry", fakeRegistry(REG),
       ]);
       expect(real.code, real.out).toBe(0);
+      expect(real.out).toContain("preflight OK");
+      expect(real.out).not.toContain("soak would freeze at 0");
+    }, 180_000);
+
+    test("only commits that touched the workflows are named", () => {
+      const { root, workflowCommits } = candidateRoot("0.3.0-rc.1", 1, 2);
+      const real = run(SCRIPT, argsFor(root));
+      expect(real.code, real.out).toBe(1);
+      expect(real.out).toContain(workflowCommits[0]);
+      expect(real.out).toContain("workflow change 0");
+      expect(real.out).not.toContain("other 0");
+      expect(real.out).not.toContain("other 1");
     }, 180_000);
 
     test("the decider: equal trees allow, unequal trees refuse naming each commit, unreadable input refuses", () => {
