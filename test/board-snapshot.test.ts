@@ -2547,7 +2547,17 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
         const snap = await emitted(argvFor(dir, at, "--pr", "7"), gh);
         expect(snap.repoIssues?.map(i => i.number)).toEqual([11]);
         expect(snap.issues.map(i => i.number)).not.toContain(10);
-        const outside = await emitted(argvFor(dir, at), spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] }).gh);
+        // An empty env: CI's own GITHUB_EVENT_NAME=pull_request would otherwise make this a PR run.
+        const chunks: string[] = [];
+        const write = process.stdout.write.bind(process.stdout);
+        process.stdout.write = ((c: string) => (chunks.push(c), true)) as typeof process.stdout.write;
+        try {
+          const code = await boardSnapshotMain(argvFor(dir, at), spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] }).gh, undefined, {});
+          expect(code).toBe(0);
+        } finally {
+          process.stdout.write = write;
+        }
+        const outside = JSON.parse(chunks.join("")) as ProducedSnapshot;
         expect(outside.issues.map(i => i.number)).toContain(10);
       });
     });
