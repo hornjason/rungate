@@ -191,9 +191,9 @@ export function citedTextReader(repo: string, pr: number, sha: string): CitedTex
 
   const commitList = (): string[] | null => {
     if (prCommits === undefined) {
-      const r = gh(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/commits?per_page=100`]);
+      const r = gh(["api", "--paginate", `repos/${repo}/pulls/${pr}/commits?per_page=100`]);
       try {
-        prCommits = r.status === 0 ? (JSON.parse(r.stdout) as any[][]).flat().map(c => String(c?.sha)) : null;
+        prCommits = r.status === 0 ? jsonValues(r.stdout).flat(2).map(c => String(c?.sha)) : null;
       } catch {
         prCommits = null;
       }

@@ -364,7 +364,7 @@ function runScript(opts: {
       for (const [sha, body] of Object.entries(opts.head.commits)) writeFileSync(join(dir, `commit-${sha}.json`), JSON.stringify(body));
       headCases = `
   *contents/*) a="\${@: -1}"; p="\${a#*contents/}"; p="\${p%%\\?*}"; f="$D/files/\${p//\\//_}"; if [ -f "$f" ]; then cat "$f"; else echo "404" >&2; exit 1; fi ;;
-  *pulls/*/commits*) cat "$D/prcommits.json" ;;
+  *pulls/*/commits*) ${opts.oldGh ? 'case "$*" in *--slurp*) echo "unknown flag: --slurp" >&2; exit 1 ;; esac; ' : ""}cat "$D/prcommits.json" ;;
   *repos/*/commits/*) a="\${@: -1}"; cat "$D/commit-\${a##*/}.json" ;;`;
     }
     writeFileSync(join(dir, "threads.json"), JSON.stringify(opts.threads));
@@ -916,8 +916,17 @@ describe("CRC-B18: the script reads the head's file and the pull request's commi
     },
     ...over,
   });
-  const run = (head: ReturnType<typeof base>) =>
-    runScript({ threads: graphqlThreads([keyed()]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", head });
+  const run = (head: ReturnType<typeof base>, oldGh = false) =>
+    runScript({ threads: graphqlThreads([keyed()]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", head, oldGh });
+
+  // #4022: the commits read must not ask for `--slurp` either; a gh older than
+  // 2.48 refuses it, and the removed-line path would then never run.
+  test("a gh with no --slurp still lists the pull request's commits: success naming the removing commit", () => {
+    const r = run(base({}), true);
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.status).toMatchObject({ state: "success" });
+    expect(r.status!.description).toContain(COMMIT_FIX.slice(0, 7));
+  });
 
   test("text gone at the head, removed by a commit on the pull request: success naming that commit", () => {
     const r = run(base({}));
