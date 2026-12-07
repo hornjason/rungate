@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/3942-rg-w399",
+      "paths": [
+        "lib/live-sources.ts",
+        "lib/live-board-items.ts",
+        "lib/scaffold/managed-workflow.ts",
+        ".github/workflows/ci.yml",
+        "test/live-sources.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
+      ],
+      "issue": 3942
+    }
+  ]
+}
