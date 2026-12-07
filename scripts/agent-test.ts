@@ -1,7 +1,7 @@
 /**
  * #3486 (Claim 6) — the one command an agent runs before it commits: the test
- * files its diff changes, plus the `bun test` line `scripts/census-routing.ts`
- * prints. AGENTS.md points here through `dev.agentTestCmd`.
+ * files its diff changes, plus the `bun test` lines `scripts/census-routing.ts`
+ * and `scripts/text-dependents.ts` print. AGENTS.md points here through `dev.agentTestCmd`.
  *
  *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>]
  *
@@ -31,7 +31,7 @@
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
  *   - the census cannot read the diff (its own exit code is passed through
  *     as a refusal that names the diff), and
- *   - the diff changed no test file and the census routed none either.
+ *   - the diff changed no test file and neither the census nor text-dependents routed one.
  *
  * The changed paths are read with `git ... -z` (the same three sources the
  * census reads: branch diff, working-tree diff, untracked files), so a path git
@@ -116,14 +116,14 @@ const textTests = textUnmeasured ? [] : testLine(textRun.stdout.toString());
 if (textUnmeasured) console.error(`agent-test: UNMEASURED — ${textUnmeasured}`);
 const known = new Set([...testFiles, ...censusTests]);
 console.error(
-  `agent-test: routers added — diff ${testFiles.length}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)`,
+  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)`,
 );
 
 const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];
 const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - would parse as a bun option
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {
-  console.error("agent-test: ran nothing — the diff changes no test file and the census routes none");
+  console.error(`agent-test: ran nothing — the diff changes no test file and the census${textUnmeasured ? " routes none, and text-dependents was UNMEASURED" : " and text-dependents route none"}`);
   process.exit(REFUSED);
 }
 

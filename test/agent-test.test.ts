@@ -71,7 +71,7 @@ afterEach(() => {
 // Each case spawns the script, which spawns the census walk.
 setDefaultTimeout(60_000);
 
-describe("#3486: agent-test runs the changed test files plus the census line", () => {
+describe("#3486: agent-test runs the changed test files plus the census and text-dependents lines", () => {
   test("a diff touching a test file names it and the census tests", () => {
     const dir = fixture();
     mkdirSync(join(dir, "test"));
@@ -175,6 +175,10 @@ describe("#3486: agent-test runs the changed test files plus the census line", (
     expect(real.out.split(/\s+/), real.err).toContain("test/b.test.ts");
     expect(real.err).toMatch(/routers added — diff 0, census \d+, text-dependents 1 test/);
     const mutant = run(dir, "HEAD", mutantNoTextStep(), withText());
+    // The mutant must have run to a command (not died or "ran nothing"), or the absence says nothing.
+    expect(mutant.code, mutant.err).toBe(0);
+    expect(mutant.out, mutant.err).toMatch(/^bun test /);
+    expect(mutant.err).toContain("routers added");
     expect(mutant.out.split(/\s+/), mutant.err).not.toContain("test/b.test.ts");
   });
 
