@@ -317,7 +317,14 @@ export type MergeBaseReading =
   | { read: "met" | "short"; report: string }
   | { read: "unread"; why: string };
 
-/** What one take at the merge base was: only a clean exit is met, only a refusal is short, and a kill or a missing tool read nothing about main. */
+/**
+ * The line `board-conformance` prints on a refusal only when every counted
+ * reading was measured and short. Copied, not imported, because this file
+ * imports nothing; `test/stage-ladder.test.ts` asserts the two are equal.
+ */
+export const MEASURED_SHORT_MARKER = "board-conformance: MEASURED SHORT";
+
+/** What one take at the merge base was: a clean exit is met, a refusal carrying the measured-short marker is short, and anything else (a crash, a rate limit, a kill, a missing tool) read nothing about main. */
 export function mergeBaseReadingOf(
   r: { status: number | null; stdout?: string | null; stderr?: string | null },
   commandNotFound: number,
@@ -327,7 +334,8 @@ export function mergeBaseReadingOf(
   if (r.status === null || r.status === commandNotFound) {
     return { read: "unread", why: r.status === null ? "the command was killed before it answered" : `the tool is not here (exit ${commandNotFound})` };
   }
-  return { read: "short", report };
+  if (`${r.stdout ?? ""}\n${r.stderr ?? ""}`.includes(MEASURED_SHORT_MARKER)) return { read: "short", report };
+  return { read: "unread", why: `exit ${r.status} without the measured-short marker: a crash or an unmeasured board says nothing about main` };
 }
 
 /**

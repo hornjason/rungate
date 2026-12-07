@@ -17,6 +17,7 @@ import {
   BOARD_PIPELINE_FILES,
   mergeBaseItemReader,
   mergeBaseReadingOf,
+  MEASURED_SHORT_MARKER,
   splitInherited,
   BOARD_PIPELINE_PREFIXES,
   liveBoardDecision,
@@ -284,7 +285,9 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     // A kill and a missing tool are not a short main either.
     expect(mergeBaseReadingOf({ status: null }, 127, "r").read).toBe("unread");
     expect(mergeBaseReadingOf({ status: 127 }, 127, "r").read).toBe("unread");
-    expect(mergeBaseReadingOf({ status: 2 }, 127, "r").read).toBe("short");
+    expect(mergeBaseReadingOf({ status: 2, stderr: MEASURED_SHORT_MARKER }, 127, "r").read).toBe("short");
+    // A crash or rate limit exits non-zero with no marker: nothing was learned about main.
+    expect(mergeBaseReadingOf({ status: 1, stderr: "GraphQL: API rate limit exceeded" }, 127, "r").read).toBe("unread");
     expect(mergeBaseReadingOf({ status: 0 }, 127, "r").read).toBe("met");
   });
 
