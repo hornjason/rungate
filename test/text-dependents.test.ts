@@ -355,6 +355,119 @@ describe("#1054: a region lift is a dependency the import graph has no edge for"
   });
 });
 
+// #4043: `pairedWith` paired only when the FIRST unpaired site opened a pair,
+// so one non-sibling anchor ahead of a START/END pair, or inside it, cancelled
+// that pair and every later one for the reader. Each case fails on that rule
+// and passes when an opener pairs with the next SIBLING site, skipping strays.
+describe("#4043: a stray anchor does not cancel a START/END pair", () => {
+  const strayRoot = (subject: string, reader: string): string => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-stray-"));
+    made.push(root);
+    put(root, "workflows/stray.js", subject);
+    put(
+      root,
+      "test/stray-lift.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("workflows/stray.js", "utf-8");\n' +
+        reader,
+    );
+    return root;
+  };
+  const at = (line: number): ChangedFile[] => [
+    { path: "workflows/stray.js", hunks: [{ start: line, lines: 1 }] },
+  ];
+
+  // The stray (line 2) is not a sibling of the markers, and sits ahead of them.
+  test("a stray anchor before the pair leaves the pair intact", () => {
+    const subject = [
+      "// preamble", // 1
+      "const strayBefore = 1", // 2
+      "", // 3
+      "", // 4
+      "", // 5
+      "// ──── GAP-REGION-START ────", // 6
+      "const inside = 1", // 7
+      "const alsoInside = 2", // 8
+      "const stillInside = 3", // 9
+      "// ──── GAP-REGION-END ────", // 10
+      "// epilogue", // 11
+      "",
+    ].join("\n");
+    const root = strayRoot(
+      subject,
+      'export const a = S.indexOf("const strayBefore = 1");\n' +
+        'export const s = S.indexOf("// ──── GAP-REGION-START ────");\n' +
+        'export const e = S.indexOf("// ──── GAP-REGION-END ────");\n',
+    );
+    const r = textDependents(root, at(8));
+    const edge = r.edges.find(x => x.reader === "test/stray-lift.test.ts" && x.direct);
+
+    expect(r.reading, r.unmeasuredReasons.join("; ")).toBe("MEASURED");
+    expect(edge, "a stray ahead of START/END cancelled the pair").toBeDefined();
+    expect(edge!.scope).toBe("marker-pair");
+    expect(edge!.from).toBe(6);
+    expect(edge!.to).toBe(10);
+  });
+
+  // The stray (line 7) sits between START and END, and line 8 is in the region
+  // and outside the stray's own line.
+  test("a stray anchor between START and END leaves the pair intact", () => {
+    const subject = [
+      "// preamble", // 1
+      "", // 2
+      "", // 3
+      "", // 4
+      "", // 5
+      "// ──── GAP-REGION-START ────", // 6
+      "const strayBetween = 1", // 7
+      "const alsoInside = 2", // 8
+      "const stillInside = 3", // 9
+      "// ──── GAP-REGION-END ────", // 10
+      "// epilogue", // 11
+      "",
+    ].join("\n");
+    const root = strayRoot(
+      subject,
+      'export const s = S.indexOf("// ──── GAP-REGION-START ────");\n' +
+        'export const a = S.indexOf("const strayBetween = 1");\n' +
+        'export const e = S.indexOf("// ──── GAP-REGION-END ────");\n',
+    );
+    const r = textDependents(root, at(9));
+    const edge = r.edges.find(
+      x => x.reader === "test/stray-lift.test.ts" && x.direct && x.scope === "marker-pair",
+    );
+
+    expect(r.reading, r.unmeasuredReasons.join("; ")).toBe("MEASURED");
+    expect(edge, "a stray between START and END cancelled the pair").toBeDefined();
+    expect(edge!.from).toBe(6);
+    expect(edge!.to).toBe(10);
+  });
+
+  // CONTROL: skipping strays must not turn a stray into a region of its own,
+  // nor pair two unrelated anchors. Line 4 is between them and in no block.
+  test("two non-sibling anchors with nothing paired still make no region", () => {
+    const subject = [
+      "// preamble", // 1
+      "const strayOne = 1", // 2
+      "", // 3
+      "// gap", // 4
+      "", // 5
+      "zzzzzz = 2", // 6
+      "",
+    ].join("\n");
+    const root = strayRoot(
+      subject,
+      'export const a = S.indexOf("const strayOne = 1");\n' +
+        'export const b = S.indexOf("zzzzzz = 2");\n',
+    );
+    const r = textDependents(root, at(4));
+    expect(
+      r.edges.some(e => e.direct && e.scope === "marker-pair"),
+      "unrelated anchors were paired",
+    ).toBe(false);
+  });
+});
+
 describe("#1054: UNMEASURED is a refusal, not an empty selection", () => {
   test("a changed path that is not on disk refuses, and names itself", () => {
     const root = project();
