@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/3972-rg-w404",
+      "paths": [
+        "test/board-status-sweep.test.ts"
+      ],
+      "issue": 3972
+    }
+  ]
+}

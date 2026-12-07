@@ -57,6 +57,7 @@
     },
     "shards": 4,
     "suiteReadsTracker": true,
+    "noNetworkJob": true,
     "trackerTokenSecret": "RUNGATE_PROJECT_TOKEN",
     "testSecrets": ["AILS_API_KEY"],
     "persistPaths": [".rungate/reporails-cache.json"],
