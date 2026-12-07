@@ -86,7 +86,7 @@ The constant is in the test file itself unless stated otherwise.
 | a new direct `.claude/rungate.json` path read | `.claude/config-access-ratchet.json` (absent file = zero allowed) |
 | a write site whose target the resolver cannot follow, in `lib`,`scripts`,`gates`,`bin`,`hooks`,`workflows`,`.github` | `.claude/spec-write-opaque-ratchet.json` — the failure prints the line to add; absent file = UNMEASURED, not zero |
 | ticking an SC with no coverage claim — i.e. running `sync-sc-status` | `BANKED`, `test/ticked-sc-cover.test.ts` |
-| ticking a `(behavioral)` SC — same event | `BEHAVIORAL_TICKED_RATCHET`, `test/behavioral-sc-ratchet.test.ts` |
+| ticking a `(behavioral)` SC — same event | add `.claude/behavioral-ratchet/<ID>.json` (issue, date, `unmeasured: true`, reason): the one entry covers both `test/behavioral-sc-ratchet.test.ts` and `test/behavioral-unmeasured-census.test.ts`; no number to raise (#3957). Unticking deletes it |
 | ticking or unticking ANY SC, whether or not a test claims it | `UNCLAIMED_RATCHET` **and** `CLAIMED_UNBINDABLE`, `test/sc-binding-split.test.ts` — both are equalities, so they refuse a fall as well as a rise |
 | an unqualified `SC-N` mention in a test | `CENSUS`, `test/sc-id-namespace.test.ts` |
 | a consumer's NAME in `lib/`,`gates/`,`scripts/` | **remove the name** — `CONSUMERS` in `test/anti.test.ts` only shrinks, so delist a file you cleaned and never add one |

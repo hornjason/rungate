@@ -1,0 +1,7 @@
+{
+  "id": "CRC-N8",
+  "issue": 3945,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/ai-review-threads.test.ts, which runs the real `postReviewThreads` against a recording poster and replier: a blocking repeat at a held place is one reply naming the round and head, a refused reply opens a thread, a rerun at one head says nothing twice; ignoring `repeats`, or dropping it from the command, turns it red (the PR mutation checks)."
+}

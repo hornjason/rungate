@@ -1,0 +1,7 @@
+{
+  "id": "SC-2852",
+  "issue": 3944,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/board-mirror.test.ts, which runs `criterionAnswer` and `nearMissDeclaration` over any letter case, a doubled space, a tab and a longer word (\"Observes\"), and test/closing-reference-audit.test.ts runs the refusal's near-miss line; restoring the case-sensitive `includes` turns both red (mutation shown by the failing run before the change)."
+}

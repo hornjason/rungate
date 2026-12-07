@@ -553,8 +553,6 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
     expect(reviewStep).toContain("`git diff origin/main...`");
     expect(reviewStep).toContain("only the diff and the issue");
     expect(reviewStep).toContain("findings in the PR body");
-    expect(reviewStep, "the diff and the issue are pasted into the reviewer's prompt").toContain("Paste that");
-    expect(reviewStep).toContain("reviewer's prompt");
     expect(reviewStep).toContain("never ask it to run git in your checkout");
     const review = reviewStep.indexOf("fresh-context subagent");
     const open = reviewStep.indexOf("open the PR");
@@ -570,6 +568,33 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
     expect(commit, "step 5 does not say to commit").toBeGreaterThan(-1);
     expect(commit, "the commit must come before the review").toBeLessThan(reviewStep.indexOf("fresh-context subagent"));
     expect(reviewStep).toContain("re-run step 4");
+  });
+
+  // #3968: a pasted 500-line diff sits in the worker's context and the
+  // reviewer's both, so workers broke the rule to finish; and a `$(cat <file>)`
+  // in a prompt reached the subagent as literal text. The route that works is
+  // two files outside the checkout, read by absolute path.
+  test("the diff and the issue reach the reviewer as two files under $TMPDIR, read by path, never pasted (#3968)", () => {
+    expect(reviewStep).toContain('git diff origin/main... > "${TMPDIR:-/tmp}/');
+    expect(reviewStep).toContain('gh issue view <N> --json title,body > "${TMPDIR:-/tmp}/');
+    expect(reviewStep).toContain("outside your checkout");
+    expect(reviewStep).toContain("absolute paths");
+    expect(reviewStep).toContain("Paste neither into its prompt");
+    expect(reviewStep, "a prompt is not a shell").toContain("a prompt is not a shell");
+    // the old instruction, and the reading of it that cost a review round
+    expect(reviewStep).not.toContain("Paste that");
+    expect(reviewStep).not.toContain("into the reviewer's prompt");
+  });
+
+  test("this repository's committed rule carries the same step 5 as the one the generator renders (#3968)", () => {
+    const committed = readFileSync(join(import.meta.dir, "..", ".claude/rules/ship-workflow.md"), "utf8");
+    const committedSteps = structuralCut(committed, "## What to do instead", { endAnchor: "\n## " });
+    expect(fold(structuralCut(committedSteps, "\n5. ", { endAnchor: "\n6. " }))).toBe(reviewStep);
+  });
+
+  test("a Linux consumer's shell has no TMPDIR, so the paths fall back to /tmp rather than the filesystem root (#3968)", () => {
+    expect(reviewStep).toContain('> "${TMPDIR:-/tmp}/pre-pr-<N>.diff"');
+    expect(reviewStep).not.toContain('"$TMPDIR/');
   });
 
   test("the close step keeps its number, and the harness rule carries none of this", () => {

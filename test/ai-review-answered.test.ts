@@ -854,6 +854,25 @@ describe("CRC-B18: the script reads the head's file and the pull request's commi
     expect(r.status).toMatchObject({ state: "failure" });
   });
 
+  test("a thread whose commit is not among the pull request's commits is unanswered, not searched from the first commit", () => {
+    const r = run(base({ prCommits: [COMMIT_FIX, HEAD] }));
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
+  test("a finding cited in one file but placed on another is not answered by a removal in the placed file", () => {
+    const key = `other/b.ts\u0000t:${CITED.toLowerCase()}\u0000the cache read is stale`;
+    const t: AnsweredThread = {
+      body: `**blocking** — The cache read is stale\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(key).toString("base64")} -->`,
+      replies: [],
+      commitOid: OLD,
+      path: "a.ts",
+    } as AnsweredThread;
+    const r = runScript({
+      threads: graphqlThreads([t]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", head: base({}),
+    });
+    expect(r.status).toMatchObject({ state: "failure" });
+  });
+
   test("a removed line that itself begins with -- (a SQL comment) is found", () => {
     const sql = "-- drop the cache";
     // The patch line for a removed `-- drop the cache` is `--- drop the cache`: no space after the sign.
@@ -865,7 +884,7 @@ describe("CRC-B18: the script reads the head's file and the pull request's commi
   });
 
   test("the file is read at the thread's own path, not at the key's lowercased file part", () => {
-    const key = `wrong/a.ts\u0000t:${CITED.toLowerCase()}\u0000the cache read is stale`;
+    const key = `A.TS\u0000t:${CITED.toLowerCase()}\u0000the cache read is stale`;
     const t: AnsweredThread = {
       body: `**blocking** — The cache read is stale\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(key).toString("base64")} -->`,
       replies: [],

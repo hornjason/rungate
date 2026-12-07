@@ -2488,7 +2488,7 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
       write: true,
       state: "success",
       description: cutDescription(
-        `Answered: ${removed.length} by the commit that removed the cited line (${commits}), the rest by a reply.`,
+        `Answered: ${removed.length} by the commit that removed the cited line (${commits}); no finding thread owes a reply.`,
       ),
     };
   }

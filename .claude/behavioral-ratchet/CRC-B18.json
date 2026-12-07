@@ -1,0 +1,7 @@
+{
+  "id": "CRC-B18",
+  "issue": 3946,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/ai-review-answered.test.ts, which runs the real `ai-review-answered` script against stubbed contents and commit calls and reads the status it writes: a removed cited line is success naming the commit, a standing or unreadable one is failure."
+}

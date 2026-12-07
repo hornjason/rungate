@@ -32,7 +32,7 @@ import {
   owingLine,
   populationDeclared,
 } from "../lib/scaffold/ai-review-findings";
-import { readThreads } from "./ai-review-answered";
+import { citedTextReader, readThreads } from "./ai-review-answered";
 
 /** The one exit code for every refusal. */
 export const REPLY_REFUSED = 1;
@@ -133,7 +133,13 @@ export function main(argv: string[]): number {
 
   const read = readThreads(args.repo, args.pr);
   if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
-  const before = owedReplies(read.threads);
+  // CRC-B18: the same reader the status uses, so --list and the status read one decision.
+  const headSha = gh(["api", `repos/${args.repo}/pulls/${args.pr}`, "--jq", ".head.sha"]);
+  const citedText =
+    headSha.status === 0 && /^[0-9a-f]{40}$/.test(headSha.stdout.trim())
+      ? citedTextReader(args.repo, args.pr, headSha.stdout.trim())
+      : undefined;
+  const before = owedReplies(read.threads, citedText);
   if (before.status === "UNMEASURED") return refuse(`replies not read: ${before.reason}`);
 
   if (args.mode === "list") {
@@ -170,7 +176,7 @@ export function main(argv: string[]): number {
 
   const reread = readThreads(args.repo, args.pr);
   if (!("threads" in reread)) return refuse(`reply posted, but the threads could not be read again: ${reread.reason}`);
-  const after = owedReplies(reread.threads);
+  const after = owedReplies(reread.threads, citedText);
   if (after.status === "UNMEASURED") return refuse(`reply posted, but replies were not read: ${after.reason}`);
   const still = after.owing.find(o => reread.threads[o.index]!.id === args.thread);
   if (still !== undefined) {

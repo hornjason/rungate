@@ -1,0 +1,7 @@
+{
+  "id": "SC-2839",
+  "issue": 3664,
+  "date": "2026-12-04",
+  "unmeasured": true,
+  "reason": "is ticked by test/live-board-diff-decision.test.ts, which reads the diff of a real git repository and decides run or skip both ways, including a diff that cannot be read; removing the prefix match or flipping the unreadable case's `run` turns it red (the PR's mutation check, and the second row of the file's tests re-run it)."
+}

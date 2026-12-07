@@ -1,0 +1,7 @@
+{
+  "id": "SC-2845",
+  "issue": 3902,
+  "date": "2026-12-07",
+  "unmeasured": true,
+  "reason": "SC-2845 (#3902) is ticked by test/board-init.test.ts, which runs `--keys-and-labels` against an in-memory board and label API and reads the written config; dropping the default holdLabels reddens two cases, and a second run that rewrites a key or recreates a label reddens the idempotence case. test/setup-board-flags.test.ts has no reading in the unmeasured census yet."
+}

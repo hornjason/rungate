@@ -12,11 +12,12 @@ import { basename } from "path";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
-import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/human-steps";
+import { acknowledgeCommand, applyAiReviewFlag, applySetupFlags, LIVE_SETUP_PROBES, parseSetupFlags, printOwedSteps } from "../lib/scaffold/setup-steps";
 import { parseBotFlag } from "../lib/scaffold/setup-bot";
-import { acknowledgeCommand, applyAiReviewFlag, applySetupFlags, evaluateSteps, LIVE_SETUP_PROBES, parseSetupFlags, readSetup, setupReport } from "../lib/scaffold/setup-steps";
 import { parseAiReviewFlags, reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
+import { parseBoardFlags } from "../lib/board-init";
+import { scaffoldBoardStep } from "../lib/scaffold/board-step";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
 import type { ProjectType } from "../lib/generators/types";
 import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile } from "../lib/scaffold/profiles";
@@ -26,7 +27,10 @@ import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile }
 const args = process.argv.slice(2);
 // ADR-047, SC-2842. `--acknowledge <step>` takes a value, which is not the project path.
 const { setup, acknowledge, valueAt } = parseSetupFlags(args);
-const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && i !== parseBotFlag(args, false).valueAt && !parseAiReviewFlags(args).valueAts.includes(i)); // SC-2846: `--ai-review` and `--vertex-*` take values too
+// ADR-047, SC-2845: `--board new|<id>` takes a value; `--hold-labels` takes one only as `=a,b`.
+const boardFlags = parseBoardFlags(args, { audit: !args.includes('--fix') });
+const boardValueAts = boardFlags.kind === "on" ? boardFlags.valueAts : [];
+const projectPath = args.find((arg, i) => !arg.startsWith('--') && i !== valueAt && i !== parseBotFlag(args, false).valueAt && !boardValueAts.includes(i) && !parseAiReviewFlags(args).valueAts.includes(i)); // SC-2846: `--ai-review` and `--vertex-*` take values too
 const typeFlag = args.find(arg => arg.startsWith('--type='))?.split('=')[1] ||
                  (args.indexOf('--type') !== -1 ? args[args.indexOf('--type') + 1] : null);
 const fix = args.includes('--fix');
@@ -44,7 +48,11 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]");
+  process.exit(1);
+}
+if (boardFlags.kind === "refused") {
+  console.error(`ERROR: ${boardFlags.why}`);
   process.exit(1);
 }
 
@@ -180,21 +188,10 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 // ADR-047, #3900: the flags write to GitHub with or without --fix (an audit says so); UNMEASURED exits 1. The table below only reads.
 const repoSettingFlags = await applySetupFlags(projectPath, args, !fix);
 for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(line);
-// #2051, SC-2749: what the scaffold cannot do. Read, never written, and
-// printed after the report so it is the last thing a reader sees. Each line is
-// one command, or UNMEASURED with why — never "done". It ends with the project
-// board's row: board.id, and whether the project token can write it (#2485).
-if (setup) {
-  // ADR-047, SC-2842: the one table of setup steps replaces the three-step list
-  // below, which it subsumes, and ends on one closing line. The table reads only.
-  console.log("\nSetup:");
-  for (const line of setupReport(evaluateSteps(await readSetup(projectPath, LIVE_SETUP_PROBES, {}, repoSettingFlags.bot)))) console.log(`  ${line}`);
-} else {
-console.log("\nHuman steps owed on GitHub:");
-// #3115, SC-2823: the Renovate App first, so the board's row stays the last line.
-const humanReadings = await readHumanSteps(projectPath);
-// Only where this run wrote the config: `minimal` skips createCiWorkflows, which writes it.
-if (isStepIncluded("createCiWorkflows", profile)) console.log(`  ${renovateAppStep(humanReadings.slug)}`);
-for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
-}
-if (refusals > 0 || repoSettingFlags.unmeasured > 0 || aiReview.unmeasured > 0) process.exit(1);
+// ADR-047, SC-2845: the board, its config keys and the labels, through board-init (the one writer of board.id).
+const boardExit = boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags, !fix) : 0;
+// #2051, SC-2749: what the scaffold cannot do, printed last. `minimal` skips createCiWorkflows, which writes the config the Renovate step reads.
+await printOwedSteps(projectPath, setup, isStepIncluded("createCiWorkflows", profile), repoSettingFlags.bot);
+
+if (refusals > 0 || repoSettingFlags.unmeasured > 0 || aiReview.unmeasured > 0 || boardExit !== 0) process.exit(1);
+

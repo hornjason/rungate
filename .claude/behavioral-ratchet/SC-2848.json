@@ -1,0 +1,7 @@
+{
+  "id": "SC-2848",
+  "issue": 3905,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/setup-trust.test.ts, which reads a real Claude Code record file in a scratch home and builds the step's state from it; making any entry count as accepted, or dropping the \"no other machine was read\" caveat from a MET reading, turns it red (the PR's mutation check)."
+}

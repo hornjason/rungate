@@ -110,57 +110,41 @@ import {
   type BehavioralCache,
 } from "../lib/behavioral-cache";
 import { extractSCs, isBehavioralSC } from "../lib/conformity";
+import { BEHAVIORAL_RATCHET_DIR, ratchetVerdict, readRatchetEntries, unmeasuredIds } from "../lib/behavioral-ratchet";
 import { collectSpecFiles } from "../lib/spec-files";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * How many ticked `(behavioral)` criteria this repository cannot measure.
+ * Which ticked `(behavioral)` criteria this repository cannot measure (#758):
+ * the entries in `.claude/behavioral-ratchet/` whose `unmeasured` is true.
  *
- * **40, raised from 39 on 2026-12-03 by #3479: SC-2838 is ticked by
- * `test/package-board.test.ts` and, like the other 39 (the last, SC-2836,
- * raised from 38 by #3478; the rest measured on 2026-10-19 at `824f0cae`,
- * #758), has no committed reading.** Every one of
- * the 40 ticked behavioral criteria in `specs/` is in the `absent` state:
- * `.rungate/behavioral-results.json` is not committed and is not written by
- * `bun test`, so the number is a property of the repository and reads the
- * same on every machine and in CI.
+ * Each entry says when and by which issue its criterion joined the unread
+ * (`lib/behavioral-ratchet.ts` refuses an entry without an issue, a date and a
+ * reason). Every one of the ticked behavioral criteria in `specs/` is in the
+ * `absent` state: `.rungate/behavioral-results.json` is not committed and is
+ * not written by `bun test`, so the set is a property of the repository and
+ * reads the same on every machine and in CI.
  *
- * Both ways. Over it means a new behavioral criterion arrived with nothing
- * able to measure it; under it means the project gained a measurement source
- * and the progress has to be banked in the commit that earned it, or the
- * number becomes one nobody can interpret.
+ * Both ways. A criterion with no entry arrived with nothing able to measure
+ * it; an entry whose criterion has a reading is progress that has to be banked
+ * in the commit that earned it (set its `unmeasured` to false and say why in
+ * its reason), or the set becomes one nobody can interpret.
  *
- * **Why this is not `BEHAVIORAL_TICKED_RATCHET` wearing a second hat.** That
- * constant bounds how many ticked behavioral criteria EXIST; this one bounds
- * how many of them go unread. They are 40 and 40 today because the answer to
- * the second question is currently "all of them", and two numbers that cannot
- * differ are one number. `AC-4c` is the case that holds them apart: it
- * asserts the relationship rather than the value, so the day a criterion
- * gains a reading the two diverge and the case says which one moved.
+ * Since #3957 this is a set of entries, not a number (the old shared constant,
+ * 53 on 2026-12-07, was written by every pull request that ticked a
+ * behavioral criterion, so two open at once collided on merge).
  *
- * 37 -> 38 on 2026-12-03 (#3517, #3539, with #758's rule): SC-2833 is a ticked
- * `(behavioral)` criterion, and the census still reads the results cache as
- * `absent`, so it joins the unread. `BEHAVIORAL_TICKED_RATCHET` rose with it.
+ * **Why this is not the ticked-population ratchet wearing a second hat.**
+ * `test/behavioral-sc-ratchet.test.ts` bounds which ticked behavioral criteria
+ * EXIST; this bounds which of them go unread. Both sets are equal today
+ * because the answer to the second question is currently "all of them".
+ * `AC-4c` holds them apart: it asserts the relationship rather than the
+ * value, so the day a criterion gains a reading the two diverge and the case
+ * says which one moved.
  */
-// 37: SC-2835 (#3477) is ticked by test/package-worktrees.test.ts, which has no reading in this census yet.
-// 39: SC-2836 (#3478) is ticked by test/package-review.test.ts, which has no reading in this census yet.
-// 40: SC-2838 (#3479) is ticked by test/package-board.test.ts, which has no reading in this census yet.
-// 41: SC-2839 (#3664) is ticked by test/live-board-diff-decision.test.ts, which has no reading in this census yet.
-// 43: SC-2840 (#3665) is ticked by test/board-live-readings.test.ts, which has no reading in this census yet.
-// 42: SC-2841 (#3666) is ticked by test/live-board-items.test.ts, which has no reading in this census yet.
-// 44: SC-2842 (#3899) is ticked by test/setup-steps.test.ts, which has no reading in this census yet.
-// 45: SC-2848 (#3905) is ticked by test/setup-trust.test.ts, which has no reading in this census yet.
-// 46: SC-2849 (#3906) is ticked by test/setup-steps.test.ts, which has no reading in this census yet.
-// 47: SC-2844 (#3933) is ticked by test/setup-repo-settings.test.ts, which has no reading in this census yet.
-// 48: SC-2847 (#3904) is ticked by test/setup-token-reach.test.ts, which has no reading in this census yet.
-// 49: SC-2843 (#3901) is ticked by test/setup-bot.test.ts, which has no reading in this census yet.
-// 51: SC-2854 (#3948) is ticked by test/board-ready-rule.test.ts, which has no reading in this census yet (2026-12-06).
-// 50: SC-2846 (#3903) is ticked by test/setup-ai-review.test.ts, which has no reading in this census yet.
-// 52: CRC-N8 (#3945) is ticked by test/ai-review-threads.test.ts, which has no reading in this census yet.
-// 53: SC-2852 (#3944) is ticked by test/board-mirror.test.ts, which has no reading in this census yet (2026-12-07).
-// 54: CRC-B18 (#3946) is ticked by test/ai-review-answered.test.ts, which has no reading in this census yet (2026-12-06).
-const UNMEASURED_RATCHET = 54;
+const ENTRIES = readRatchetEntries(join(import.meta.dir, "..", BEHAVIORAL_RATCHET_DIR));
+const UNMEASURED = unmeasuredIds(ENTRIES);
 
 const SPECS = join(import.meta.dir, "..", "specs");
 
@@ -349,30 +333,40 @@ describe("#758 AC-4: the unmeasured population is bounded both ways", () => {
   test("AC-4a: it may fall but never rise", () => {
     const c = shippedCensus();
     expect(c.total, "no ticked behavioral criteria were collected at all").toBeGreaterThan(0);
+    const { unlisted } = ratchetVerdict(c.unmeasured, UNMEASURED);
+    const flippedOff = unlisted.filter(id => ENTRIES.some(e => e.id === id));
+    const missing = unlisted.filter(id => !flippedOff.includes(id));
     expect(
-      c.unmeasured.length,
-      `${c.unmeasured.length} ticked (behavioral) criteria have no reading, ratchet is ` +
-        `${UNMEASURED_RATCHET}. A new behavioral criterion with nothing able to measure ` +
-        `it is a criterion that is green because nobody looked. Either give it a reading, ` +
-        `or raise UNMEASURED_RATCHET in this file with the date and the reason.\n  ` +
-        c.unmeasured.join("\n  "),
-    ).toBeLessThanOrEqual(UNMEASURED_RATCHET);
+      unlisted,
+      `${unlisted.length} ticked (behavioral) criteria have no reading and no entry marked unmeasured in ` +
+        `${BEHAVIORAL_RATCHET_DIR}/. A new behavioral criterion with nothing able to measure it is a ` +
+        `criterion that is green because nobody looked. Either give it a reading, or ` +
+        `${missing.length ? `add ${BEHAVIORAL_RATCHET_DIR}/<ID>.json for ${missing.join(", ")} with "unmeasured": true, the issue, the date and the reason` : "(no id needs a new entry)"}` +
+        `${flippedOff.length ? `; ${flippedOff.join(", ")} already has an entry saying it is measured, but the census reads no reading for it: set its "unmeasured" back to true` : ""}. ` +
+        `That entry is the whole change: edit no number.`,
+    ).toEqual([]);
   });
 
   test("AC-4b: progress is banked in the commit that earns it", () => {
     const c = shippedCensus();
+    const { stale } = ratchetVerdict(c.unmeasured, UNMEASURED);
+    const ticked = new Set(tickedBehavioralIds());
+    const unticked = stale.filter(id => !ticked.has(id));
+    const measured = stale.filter(id => ticked.has(id));
     expect(
-      UNMEASURED_RATCHET - c.unmeasured.length,
-      `the unmeasured population is now ${c.unmeasured.length}; lower UNMEASURED_RATCHET ` +
-        `to ${c.unmeasured.length} in this file, with the date, so the next rise is caught ` +
-        `from the number you earned rather than from the one before it.`,
-    ).toBe(0);
+      stale,
+      `${stale.length} entr(ies) in ${BEHAVIORAL_RATCHET_DIR}/ are marked unmeasured but the census does not ` +
+        `count them as unread. ` +
+        `${unticked.length ? `${unticked.join(", ")}: no longer a ticked (behavioral) criterion, so delete the entry (the same instruction behavioral-sc-ratchet gives). ` : ""}` +
+        `${measured.length ? `${measured.join(", ")}: now has a reading, so set "unmeasured" to false in the entry and say in its reason what started measuring it. ` : ""}` +
+        `Either way the next rise is caught from the set you earned.`,
+    ).toEqual([]);
   });
 
   test("AC-4c: this ratchet and the ticked-population ratchet are held apart", () => {
-    // Both are 40 today, and two numbers that cannot differ are one number.
-    // The relationship is what is asserted, so the day a criterion gains a
-    // reading they diverge and this case names which one moved.
+    // Both sets are equal today. The relationship is what is asserted, so the
+    // day a criterion gains a reading they diverge and this case names which
+    // one moved.
     const c = shippedCensus();
     const ticked = tickedBehavioralIds().length;
     expect(
@@ -383,7 +377,7 @@ describe("#758 AC-4: the unmeasured population is bounded both ways", () => {
       c.unmeasured.length,
       `${ticked - c.unmeasured.length} ticked behavioral criteria now have a reading in ` +
         `the repository as it ships. That is the thing #758 is about and it is good news: ` +
-        `lower UNMEASURED_RATCHET and say in the comment what started measuring them.`,
+        `set "unmeasured" false in their entries and say in the reason what started measuring them.`,
     ).toBe(ticked);
   });
 
@@ -394,32 +388,6 @@ describe("#758 AC-4: the unmeasured population is bounded both ways", () => {
     const c = behavioralCensus(tickedBehavioralIds(), join(import.meta.dir, "..", ".rungate", "behavioral-results.json"));
     expect(["absent", "unreadable", "present"]).toContain(c.cacheState);
     console.log(`#758 live tree — ${behavioralCensusLine(c)}`);
-  });
-});
-
-describe("#758 AC-6: the number is justified where it is declared", () => {
-  test("the ratchet carries a date and an issue in the comment above it", () => {
-    // Search the slice, not the document: this file names #758 and a date in
-    // its header, so a whole-file search would be satisfied by prose about
-    // the rule rather than by the justification the rule demands.
-    const src = readFileSync(import.meta.path, "utf-8");
-    const at = src.indexOf("const UNMEASURED_RATCHET =");
-    expect(at, "the ratchet declaration moved or was renamed").toBeGreaterThan(-1);
-
-    const open = src.lastIndexOf("/**", at);
-    expect(open, "the ratchet carries no docblock at all").toBeGreaterThan(-1);
-    const justification = src.slice(open, at);
-    expect(justification.length, "the slice between the docblock and the constant is empty").toBeGreaterThan(0);
-
-    expect(justification, "the justification names no issue").toContain("#758");
-    expect(
-      /\b20\d\d-\d\d-\d\d\b/.test(justification),
-      `the justification carries no date, so nobody can tell when ${UNMEASURED_RATCHET} was true:\n${justification}`,
-    ).toBe(true);
-    expect(
-      justification,
-      "the justification does not state the number it is justifying",
-    ).toContain(String(UNMEASURED_RATCHET));
   });
 });
 
@@ -436,5 +404,28 @@ describe("#758: the one decider", () => {
       behavioralReading({ passed: true, evidence: "", timestamp: "not a date" }),
       "an undateable reading read as brand new",
     ).toBe("absent");
+  });
+});
+
+describe("#758 AC-6: each unmeasured criterion is justified where it is declared", () => {
+  test("every entry carries an issue, a date and a reason, and the reader refuses one that does not", () => {
+    // The justification used to be a docblock above one number. It is now a
+    // field of each entry, and `readRatchetEntries` (already run at import)
+    // throws on a blank one; assert the refusal itself so a reader that stops
+    // checking cannot leave this case green.
+    expect(ENTRIES.length, "no entries read").toBeGreaterThan(0);
+    for (const e of ENTRIES) {
+      expect(e.issue, `${e.id} names no issue`).toBeGreaterThan(0);
+      expect(/^20\d\d-\d\d-\d\d$/.test(e.date), `${e.id} carries no date`).toBe(true);
+      expect(e.reason.trim(), `${e.id} carries no reason`).not.toBe("");
+    }
+    const dir = mkdtempSync(join(tmpdir(), "unmeasured-entry-"));
+    try {
+      const bare = { id: "SC-1", issue: 758, unmeasured: true, reason: "x" };
+      writeFileSync(join(dir, "SC-1.json"), JSON.stringify(bare));
+      expect(() => readRatchetEntries(dir), "an entry with no date was read").toThrow("date");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

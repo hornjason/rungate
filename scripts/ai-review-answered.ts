@@ -218,8 +218,10 @@ export function citedTextReader(repo: string, pr: number, sha: string): CitedTex
   return (key, thread) => {
     const text = anchorTextOf(anchorOnlyKey(key));
     // The key's file part is lowercased by carryKey; the contents API is case-sensitive, so prefer the thread's own path.
-    const path = thread.path || (key.split("\u0000")[0] ?? "");
-    if (text === null || path === "") return null;
+    const keyFile = key.split("\u0000")[0] ?? "";
+    const path = thread.path || keyFile;
+    // A finding off the diff is placed on another changed file, so the thread's path is not the file the text was cited in: read nothing.
+    if (text === null || path === "" || normaliseLineText(path).toLowerCase() !== normaliseLineText(keyFile).toLowerCase()) return null;
     const lines = fileAtHead(path);
     if (lines === null) return { kind: "unreadable", why: `${path} could not be read at the head` };
     if (lines.includes(text)) return { kind: "stands" };
@@ -227,6 +229,7 @@ export function citedTextReader(repo: string, pr: number, sha: string): CitedTex
     const all = commitList();
     if (all === null) return { kind: "unreadable", why: "the pull request's commits could not be listed" };
     const from = thread.commitOid ? all.indexOf(thread.commitOid) : -1;
+    if (from === -1) return { kind: "unreadable", why: "the thread's commit is not among the pull request's commits" };
     const candidates = all.slice(from + 1, from + 1 + MAX_REMOVAL_COMMITS);
     for (const commit of candidates) {
       const changed = commitFiles(commit);
