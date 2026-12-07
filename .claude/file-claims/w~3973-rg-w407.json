@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3973-rg-w407",
+      "paths": [
+        ".claude/rules/specs-routing.md",
+        "lib/sc-guard.ts",
+        "lib/new-sc-rules.ts",
+        "lib/generators/agents-md.ts",
+        "test/sc-guard.test.ts"
+      ],
+      "issue": 3973
+    }
+  ]
+}
