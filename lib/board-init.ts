@@ -482,7 +482,8 @@ export function boardSetupKeys(
     out.holdLabels = [...DEFAULT_HOLD_LABELS];
   }
   const fill = (key: string, value: string | null) => {
-    if (value !== null && (board[key] === undefined || board[key] === null || (typeof board[key] === "string" && (board[key] as string).trim() === ""))) out[key] = value;
+    // Anything but a non-blank string reads as unset, the same reading step 5 takes (missingBoardKeys).
+    if (value !== null && (typeof board[key] !== "string" || (board[key] as string).trim() === "")) out[key] = value;
   };
   fill("expediteLabel", DEFAULT_EXPEDITE_LABEL);
   fill("queueLabel", DEFAULT_QUEUE_LABEL);

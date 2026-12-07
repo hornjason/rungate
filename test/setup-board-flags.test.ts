@@ -47,6 +47,9 @@ describe("SC-2845: the board row reads the keys --board writes", () => {
     expect(missingBoardKeys(stuck)).toEqual(["engineSpec"]);
     expect(boardSetupKeys(stuck, ask)).toEqual({ engineSpec: "specs/P.md" });
     expect(boardSetupKeys(FULL, ask)).toEqual({});
+    // A non-string key (a number) reads missing in step 5, so the writer replaces it too.
+    expect(missingBoardKeys({ ...FULL, queueLabel: 3 })).toEqual(["queueLabel"]);
+    expect(boardSetupKeys({ ...FULL, queueLabel: 3 }, ask)).toEqual({ queueLabel: expect.any(String) });
     // A holdLabels that is no list of names (a string, a blank entry) reads missing and is replaced, so step 5 cannot stay OWED under a writer that writes nothing.
     for (const bad of ["helm-hold", ["  "], ["ok", 3]]) {
       const b = { ...FULL, holdLabels: bad };
