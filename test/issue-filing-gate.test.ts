@@ -9158,7 +9158,7 @@ describe("#3984: the repository budget is a relaxed guard of 100, and 24 only wh
   // #3984: a committed `board.filingsPerRun` takes the gate out of direct-ship
   // mode (`filingsPerRunFor` returns `direct: false`), so `netGrowthCeiling`
   // takes NO trailing-day reading and the repository budget is the relaxed
-  // guard, above every legal override. The floor is therefore only ever read
+  // guard, at or above every legal override (#4001: equal to the ceiling). The floor is therefore only ever read
   // by `repoFilingsCap` over a tightened reading, bound in
   // test/filing-cap-override.test.ts; these rows bind what the GATE does with
   // an override. The growing reading is supplied and must not matter.

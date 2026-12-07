@@ -750,10 +750,14 @@ const UNCLAIMED_RATCHET = 149;
 // workflows' published pins against the first release that refuses a finding held in no
 // thread; no registered pattern expresses it; the describe in
 // test/ai-review-every-finding-answered.test.ts names it (2026-12-05).
-// 260: CRC-F5 (#3469) ticked by `sync-sc-status --only CRC-F5` — the breaker's decision
+// 261: CRC-F5 (#3469) ticked by `sync-sc-status --only CRC-F5` — the breaker's decision
 // over hand-built guardrail readings; no registered pattern expresses it; the describe in
 // test/review-circuit-breaker.test.ts names it (2026-12-07).
-const CLAIMED_UNBINDABLE = 260;
+// 260: CRC-F2 (#3139) ticked by `sync-sc-status --only CRC-F2` — the record of one
+// release that went candidate, soak, final (0.8.59), a reading of a recorded cycle
+// and the guard's replay of it that no registered pattern expresses; the describe in
+// test/crc-f2-release-candidate-cycle.test.ts names it (2026-12-07).
+const CLAIMED_UNBINDABLE = 261;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
