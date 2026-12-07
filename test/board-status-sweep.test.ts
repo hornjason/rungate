@@ -1940,16 +1940,62 @@ afterAll(() => {
   if (SANDBOX) rmSync(SANDBOX, { recursive: true, force: true });
 });
 
-/** Run a copy with NO credential in the environment, whatever this machine has. */
-function runWithoutCredential(script: string): { code: number; out: string } {
+/**
+ * The environment of a child with NO credential, whatever this machine has
+ * (#3972). Removing GITHUB_TOKEN and GH_TOKEN is not enough: `resolveGitHubToken`
+ * falls back to `gh auth token`, which reads gh's stored login (hosts.yml or
+ * the keychain, found through the config dir), so on a logged-in machine the
+ * "absent credential" run read the live board. `GH_CONFIG_DIR` pointed at an
+ * empty folder takes away hosts.yml, but it is NOT enough on macOS: measured
+ * 2026-12-07 on the laptop, `GH_CONFIG_DIR=<empty> gh auth token` still printed
+ * the keychain's token, because gh keeps it under `gh:github.com` in the user's
+ * default keychain, which `security` finds through HOME. So HOME is moved too
+ * (measured: `HOME=<empty> GH_CONFIG_DIR=<empty>/c gh auth token` exits 1,
+ * "no oauth token found"). The caller removes the folder.
+ */
+function credentiallessEnv(home: string): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;
-  const r = spawnSync("bun", [script], { encoding: "utf-8", env, cwd: SANDBOX });
-  return { code: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  env.HOME = home;
+  env.GH_CONFIG_DIR = join(home, "gh-config");
+  return env;
+}
+
+/** Run a copy with NO credential in the environment, whatever this machine has. */
+function runWithoutCredential(script: string): { code: number; out: string } {
+  const configDir = mkdtempSync(join(tmpdir(), "board-sweep-empty-gh-"));
+  try {
+    const r = spawnSync("bun", [script], { encoding: "utf-8", env: credentiallessEnv(configDir), cwd: SANDBOX });
+    return { code: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  } finally {
+    rmSync(configDir, { recursive: true, force: true });
+  }
 }
 
 describe("BS-28: DRIFT_EXIT is the refusal, and the mutant proves it", () => {
+  test("the credentialless child holds no gh login, on any machine (#3972)", () => {
+    const configDir = mkdtempSync(join(tmpdir(), "board-sweep-empty-gh-"));
+    try {
+      const env = credentiallessEnv(configDir);
+      // The mechanism the sweep falls back to, asked directly: with a stored
+      // login reachable this prints a token and exits 0.
+      const token = spawnSync("gh", ["auth", "token", "--hostname", "github.com"], { encoding: "utf-8", env, timeout: 15_000 });
+      // A machine with no gh at all (ENOENT) holds no login either; that is the
+      // state this case asserts, so it is not a failure.
+      const noGh = (r: { error?: Error }) => (r.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+      if (!noGh(token)) {
+        expect(token.error, `could not run gh: ${token.error}`).toBeUndefined();
+        expect(token.status, `gh auth token found a login with an empty config dir:\n${token.stdout}${token.stderr}`).not.toBe(0);
+        expect(`${token.stdout}`.trim(), "gh auth token printed a token").toBe("");
+        const status = spawnSync("gh", ["auth", "status"], { encoding: "utf-8", env, timeout: 15_000 });
+        expect(status.status, `gh auth status reported a login:\n${status.stdout}${status.stderr}`).not.toBe(0);
+      }
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
   test("the real script refuses an absent credential, and says so", () => {
     const r = runWithoutCredential(REAL);
     // The DECISION first. A non-zero exit on its own is also what a crash,
