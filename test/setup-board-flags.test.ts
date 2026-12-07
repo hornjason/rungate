@@ -36,14 +36,16 @@ describe("SC-2845: the board row reads the keys --board writes", () => {
     expect((s as { command: string }).command).toContain("bunx rungate scaffold . --board new");
     expect((s as { command: string }).command).toContain("board.queueLabel");
     expect(missingBoardKeys(undefined)).toEqual(["holdLabels", "engineSpec", "milestonePrefix", "expediteLabel", "queueLabel"]);
-    expect(missingBoardKeys({ ...FULL, holdLabels: [] })).toEqual(["holdLabels"]);
+    // An empty list is a decision (it holds nothing), so it is set.
+    expect(missingBoardKeys({ ...FULL, holdLabels: [] })).toEqual([]);
+    expect(boardSetupKeys({ ...FULL, holdLabels: [] }, { holdLabels: null, engineSpec: null, milestonePrefix: null })).toEqual({});
   });
 
-  test("SC-2845: what the row calls missing, the writer fills (an empty holdLabels, a blank key)", () => {
+  test("SC-2845: what the row calls missing, the writer fills (a blank key, a holdLabels that is no list of names)", () => {
     const ask = { holdLabels: null, engineSpec: "specs/P.md", milestonePrefix: "Engine" };
-    const stuck = { ...FULL, holdLabels: [], engineSpec: "  " };
-    expect(missingBoardKeys(stuck)).toEqual(["holdLabels", "engineSpec"]);
-    expect(boardSetupKeys(stuck, ask)).toEqual({ holdLabels: [...DEFAULT_HOLD_LABELS], engineSpec: "specs/P.md" });
+    const stuck = { ...FULL, engineSpec: "  " };
+    expect(missingBoardKeys(stuck)).toEqual(["engineSpec"]);
+    expect(boardSetupKeys(stuck, ask)).toEqual({ engineSpec: "specs/P.md" });
     expect(boardSetupKeys(FULL, ask)).toEqual({});
     // A holdLabels that is no list of names (a string, a blank entry) reads missing and is replaced, so step 5 cannot stay OWED under a writer that writes nothing.
     for (const bad of ["helm-hold", ["  "], ["ok", 3]]) {
