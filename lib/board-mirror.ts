@@ -463,7 +463,7 @@ export function answerableIds(sweep: SpecSweep): string[] {
  * {@link criterionAnswer} decides with it, and {@link nearMissDeclaration}
  * is exactly what it rejects among the looser spellings.
  */
-const DECLARATION = new RegExp(`\\b${NAMES_NONE}\\b`, "i");
+const DECLARATION = new RegExp(`(?<![A-Za-z])${NAMES_NONE}(?![A-Za-z])`, "i");
 
 /**
  * #3847, SC-2852: the first match of `NAMES_NONE` in `text`, with any run of
@@ -473,7 +473,7 @@ const DECLARATION = new RegExp(`\\b${NAMES_NONE}\\b`, "i");
  * only words a refusal.
  */
 export function nearMissDeclaration(text: string): string | null {
-  const re = new RegExp(`\\b${NAMES_NONE.replace(/ /g, "[ \\t]+")}\\b`, "gi");
+  const re = new RegExp(`(?<![A-Za-z])${NAMES_NONE.replace(/ /g, "[ \\t]+")}(?![A-Za-z])`, "gi");
   for (const m of text.matchAll(re)) {
     if (!DECLARATION.test(m[0])) return m[0];
   }
