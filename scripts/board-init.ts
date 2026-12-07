@@ -247,6 +247,7 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
   const asked = parseBoardFlags(argv, { audit: false });
   if (asked.kind === "refused") return refuse(asked.why);
   const holdLabels = asked.kind === "on" ? asked.holdLabels : null;
+  if (holdLabels !== null && !setupKeys) return refuse("--hold-labels is written only with --keys-and-labels; add it, or the list is dropped");
   const idReading = readBoardIdReading(projectRoot);
   // A bad `board.id` (blank, non-string) is refused here; a `board` that is no block keeps the refusal below.
   if (idReading.status === "unreadable" && idReading.why.startsWith("board.id")) return refuse(`board.id cannot be read (${idReading.why}); board-init will not make a second board over it`);

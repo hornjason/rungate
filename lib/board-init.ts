@@ -465,8 +465,9 @@ const isSetKey = (v: unknown): v is string => typeof v === "string" && v.trim() 
  * The `board` keys setup writes, and only the ones that change (SC-2845).
  * `holdLabels` is replaced only when the person asked for a list (`--hold-labels
  * a,b`); every other key is written into an UNSET key only, because a value
- * somebody set is a decision (`.claude/rules/config-access.md`). A key that is
- * set but of the wrong type is left alone, never replaced.
+ * somebody set is a decision (`.claude/rules/config-access.md`), an empty
+ * `holdLabels` list included. Only a `holdLabels` that is not a list of names is
+ * replaced by the default: it is unusable, so it is no decision.
  */
 export function boardSetupKeys(
   current: Record<string, unknown> | undefined,
@@ -476,8 +477,8 @@ export function boardSetupKeys(
   const out: Record<string, unknown> = {};
   if (ask.holdLabels !== null) {
     if (JSON.stringify(board.holdLabels) !== JSON.stringify(ask.holdLabels)) out.holdLabels = [...ask.holdLabels];
-  } else if (!Array.isArray(board.holdLabels) || board.holdLabels.length === 0 || !board.holdLabels.every(l => typeof l === "string" && l.trim() !== "")) {
-    // Anything but a list of names reads as unset, the same reading step 5 takes (missingBoardKeys).
+  } else if (!Array.isArray(board.holdLabels) || !board.holdLabels.every(l => typeof l === "string" && l.trim() !== "")) {
+    // An empty list is a decision (it holds nothing) and stays. Anything that is not a list of names is unusable, not a decision: the Ready filler refuses it, so it reads as unset, as step 5 does (missingBoardKeys).
     out.holdLabels = [...DEFAULT_HOLD_LABELS];
   }
   const fill = (key: string, value: string | null) => {
@@ -562,6 +563,7 @@ export function parseBoardFlags(args: string[], opts: { audit: boolean }): Board
       // `--hold-labels a,b`: a value only when it holds a comma, so a bare path after the flag stays the project path.
       else if (args[i + 1] !== undefined && !args[i + 1].startsWith("--") && args[i + 1].includes(",")) {
         holdLabels = args[i + 1].split(",").map(s => s.trim()).filter(s => s !== "");
+        if (holdLabels.length === 0) return { kind: "refused", why: "--hold-labels needs at least one label" };
         valueAts.push(i + 1);
       }
     }
