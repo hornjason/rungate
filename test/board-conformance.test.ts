@@ -40,6 +40,7 @@ import {
   READINGS,
   READING_NAMES,
   REFUSE_EXIT,
+  MEASURED_SHORT_MARKER,
   PRODUCE_TIMEOUT_MS,
   conformant,
   declaredWorkUnaccounted,
@@ -869,6 +870,15 @@ describe("the refusals, each proved against the mutant", () => {
     const reading = takeReading(spec, board);
     expect(reading.status, "a criterion naming issue 9999 counted as covered").toBe("short");
     expect(reading.measured).toBe(2);
+    // SC-2850 compares this reading between a head and a merge base: a count alone cannot tell one uncovered criterion from another.
+    expect(reading.offenders, "the uncovered criterion is not named, so a swap reads like the same shortfall").toEqual([
+      `${board.criteria[1]!.id} names no open issue on the board`,
+    ]);
+    board.criteria[0]!.satisfiedByIssue = 9999;
+    board.criteria[1]!.satisfiedByIssue = completeBoard().criteria[1]!.satisfiedByIssue;
+    const swapped = takeReading(spec, board);
+    expect(swapped.measured, "the swap keeps the count").toBe(2);
+    expect(swapped.offenders, "the swap names a different criterion").not.toEqual(reading.offenders);
   });
 
   test("an absent field never throws, and only an absent IDENTITY field refuses the whole board", () => {
@@ -2940,5 +2950,41 @@ describe("#2951: files-drift reads a placed issue's file list against its ADR ro
     const bad = JSON.parse(JSON.stringify(b)) as { placedFiles: unknown[] };
     bad.placedFiles = [{ issue: "two", outcome: "x", adr: "a", rowFiles: [], issueFiles: [] }];
     expect(readSnapshotText(JSON.stringify(bad)).board?.placedFiles, "a malformed row shortened the population").toBeUndefined();
+  });
+});
+
+// #3952 (a prerequisite of the merge-base criterion, not that criterion): a consumer that reads a refusal against the merge base must tell
+// "the board is short" from "the tool failed". The exit code is the same for both;
+// the marker on stderr is the only thing that differs.
+describe("a measured-short refusal prints MEASURED SHORT; a failure to measure does not", () => {
+  test("a reading planted short prints the marker, whole board and one reading alike", () => {
+    const b = completeBoard();
+    b.issues[1]!.labels = ["bug"];
+    const at = plant("marker-short", b);
+    for (const args of [["--snapshot", at, "--reading", "queue-label"], ["--snapshot", at]]) {
+      const r = run(SCRIPT, args);
+      expect(r.code).toBe(REFUSE_EXIT);
+      expect(r.err, `[${args.join(" ")}] refused short without the marker`).toContain(MEASURED_SHORT_MARKER);
+    }
+  });
+
+  test("a board that is met prints no marker", () => {
+    const r = run(SCRIPT, ["--snapshot", plant("marker-met", completeBoard()), "--reading", "queue-label"]);
+    expect(r.code).toBe(0);
+    expect(r.err).not.toContain(MEASURED_SHORT_MARKER);
+  });
+
+  test("an unreadable snapshot refuses the same code with no marker", () => {
+    const junk = join(SCRATCH, "marker-junk.json");
+    writeFileSync(junk, "{ not a board");
+    for (const args of [["--snapshot", junk], ["--snapshot", join(SCRATCH, "does-not-exist.json")]]) {
+      const r = run(SCRIPT, args);
+      expect(r.code, `[${args.join(" ")}]`).toBe(REFUSE_EXIT);
+      expect(r.err, `[${args.join(" ")}] a failure to measure carried the measured-short marker`).not.toContain(MEASURED_SHORT_MARKER);
+    }
+  });
+
+  test("the marker is a distinct, stable string", () => {
+    expect(MEASURED_SHORT_MARKER).toBe("board-conformance: MEASURED SHORT");
   });
 });

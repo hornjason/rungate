@@ -1584,7 +1584,7 @@ export function runScaffoldConformity(root: string, opts?: { extraSpecDirs?: str
           // that cannot fail, because only one of them is counted as evidence.
           console.log(
             `Behavioral SCs in ${specFile} — NOT VERIFIED HERE, bounded by ` +
-              `BEHAVIORAL_TICKED_RATCHET (#328):\n  ${behavioral.join("\n  ")}`,
+              `the entries in .claude/behavioral-ratchet/ (#328, #3957):\n  ${behavioral.join("\n  ")}`,
           );
         }
         if (unmatched.length > 0) {

@@ -704,7 +704,7 @@ export function writeRoleConfig(
  */
 export function writeBoardConfig(
   projectRoot: string,
-  board: { id: string; fields: Record<string, string> },
+  board: { id: string; fields: Record<string, string>; keys?: Record<string, unknown> },
 ): { path: string; changed: boolean } {
   const resolution = resolveConfig(projectRoot);
   if (resolution.status === "absent") {
@@ -722,7 +722,8 @@ export function writeBoardConfig(
   if (typeof fields !== "object" || fields === null || Array.isArray(fields)) {
     throw new Error(`${configPath}: board.fields is not a block, so board-init will not write into it`);
   }
-  existing.board = { ...block, id: board.id, fields: { ...(fields as Record<string, unknown>), ...board.fields } };
+  // `keys` (SC-2845): the other `board` keys setup decided, already limited to the ones that change.
+  existing.board = { ...block, ...(board.keys ?? {}), id: board.id, fields: { ...(fields as Record<string, unknown>), ...board.fields } };
   const after = JSON.stringify(existing, null, 2) + "\n";
   if (JSON.stringify(JSON.parse(before)) === JSON.stringify(existing)) return { path: configPath, changed: false };
   writeFileSync(configPath, after);

@@ -50,6 +50,16 @@ import { parseArgs } from "util";
  */
 export const REFUSE_EXIT = 1;
 
+/**
+ * Printed on stderr with a refusal, only when every reading
+ * the exit counts that is not met was MEASURED and short (met readings may sit
+ * beside the short one; none unmeasured, no source failure).
+ * A crash, a rate limit or an unreadable board exits the same code without it,
+ * so a consumer that must tell "the board is short" from "the tool failed"
+ * (SC-2850: a merge-base take) reads this marker, never the exit code.
+ */
+export const MEASURED_SHORT_MARKER = "board-conformance: MEASURED SHORT";
+
 /** A snapshot of the board, as the readings need to see it. */
 export interface BoardIssue {
   number: number;
@@ -801,15 +811,13 @@ export const READINGS: readonly ReadingSpec[] = [
     // A criterion declared outside every phase leaves BOTH sides — so an
     // issue that happens to name it is never counted as covering it.
     measure: b => {
-      const present = onBoard(b);
       const counted = b.criteria.filter(c => c.outside === undefined);
-      return {
-        measured: counted.filter(
-          c => (typeof c.satisfiedByIssue === "number" && present.has(c.satisfiedByIssue)) || c.recordedTrue === true,
-        ).length,
-        target: counted.length,
-      };
+      return { measured: counted.length - uncoveredCriteria(b).length, target: counted.length };
     },
+    // Named, because a count alone cannot tell a shortfall main already has from
+    // one criterion swapped for another: SC-2850 compares this output between a
+    // pull request's head and its merge base, and needs the names to do it.
+    offenders: b => uncoveredCriteria(b).map(c => `${c.id} names no open issue on the board`),
     declared: b => b.criteria.filter(c => c.outside !== undefined).map(c => `${c.id} — ${c.outside}`),
   },
   {
@@ -1283,6 +1291,16 @@ export function conformant(readings: readonly Reading[]): boolean {
  * reader is never told a truncated list is the whole one.
  */
 export const OFFENDERS_SHOWN = 10;
+
+/** The counted criteria no board issue covers and none is recorded true: one decider for `criterion-coverage`'s measure and its offenders. */
+function uncoveredCriteria(b: BoardSnapshot): BoardSnapshot["criteria"] {
+  const present = onBoard(b);
+  return b.criteria.filter(
+    c =>
+      c.outside === undefined &&
+      !((typeof c.satisfiedByIssue === "number" && present.has(c.satisfiedByIssue)) || c.recordedTrue === true),
+  );
+}
 
 export function formatReading(r: Reading): string {
   const mark = r.status === "met" ? "MET        " : r.status === "short" ? "SHORT      " : "UNMEASURED ";
@@ -2228,6 +2246,7 @@ export function main(argv: readonly string[]): number {
     console.log(formatReading(reading));
     // Report-only is uncounted in the full battery; a NAMED reading that could
     // not be read is still not a clean one (UNMEASURED exits non-zero).
+    if (reading.status === "short" && reading.reportOnly !== true) console.error(MEASURED_SHORT_MARKER);
     return reading.status === "met" || (reading.reportOnly === true && reading.status !== "unmeasured") ? 0 : REFUSE_EXIT;
   }
 
@@ -2252,6 +2271,7 @@ export function main(argv: readonly string[]): number {
   const outstanding = readings.filter(r => r.status !== "met" && r.reportOnly !== true);
   const reported = readings.filter(r => r.status !== "met" && r.reportOnly === true);
   if (outstanding.length > 0) {
+    if (outstanding.every(r => r.status === "short")) console.error(MEASURED_SHORT_MARKER);
     console.error(
       `\nboard-conformance: ${outstanding.length} of ${readings.length} reading(s) are not met — ` +
         `${outstanding.map(r => `${r.name} (${r.status})`).join(", ")}.`,

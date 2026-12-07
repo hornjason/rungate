@@ -1,0 +1,7 @@
+{
+  "id": "SC-2841",
+  "issue": 3666,
+  "date": "2026-12-04",
+  "unmeasured": true,
+  "reason": "is ticked by test/live-board-items.test.ts (ticked by main in #3666, not by this PR: `git diff origin/main` leaves SC-2841 untouched; main left this ladder line out)."
+}
