@@ -293,12 +293,20 @@ export function noNetworkReading(
  * (a hook or the top level of the file) or the attempt has no file.
  */
 export function caseOfAttempt(a: Attempt, cases: readonly SuiteCase[]): SuiteCase | null {
-  let best: SuiteCase | null = null;
+  return casesOfAttempt(a, cases)[0] ?? null;
+}
+
+/**
+ * Every case that starts on the nearest line at or above the attempt: cases
+ * built by `test.each` or a loop share one `line=`, and the log cannot tell
+ * which of them made the attempt, so all of them are charged.
+ */
+export function casesOfAttempt(a: Attempt, cases: readonly SuiteCase[]): SuiteCase[] {
+  let bestLine = 0;
   for (const c of cases) {
-    if (c.file !== a.file || !c.line || c.line > a.line) continue;
-    if (!best || c.line > (best.line ?? 0)) best = c;
+    if (c.file === a.file && c.line && c.line <= a.line && c.line > bestLine) bestLine = c.line;
   }
-  return best;
+  return bestLine === 0 ? [] : cases.filter((c) => c.file === a.file && c.line === bestLine);
 }
 
 /**
@@ -318,9 +326,16 @@ export function undeclaredAttempts(
     if (a.file === "") {
       label = "(no test frame on the stack)";
     } else {
-      const c = caseOfAttempt(a, cases);
-      if (c) label = isDeclared(c, declared) ? null : `${a.file} :: ${c.classname ? `${c.classname} > ` : ""}${c.name}`;
-      else label = declared.some((d) => d.file === a.file) ? null : `${a.file} (outside any case: a hook or the top level)`;
+      const owners = casesOfAttempt(a, cases);
+      if (owners.length > 0) {
+        const bad = owners.filter((c) => !isDeclared(c, declared));
+        for (const c of bad) {
+          const l = `${a.file} :: ${c.classname ? `${c.classname} > ` : ""}${c.name}`;
+          byLabel.set(l, (byLabel.get(l) ?? new Set()).add(a.host));
+        }
+        continue;
+      }
+      label = declared.some((d) => d.file === a.file) ? null : `${a.file} (outside any case: a hook or the top level)`;
     }
     if (label === null) continue;
     byLabel.set(label, (byLabel.get(label) ?? new Set()).add(a.host));

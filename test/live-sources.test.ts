@@ -9,7 +9,7 @@
  * is the list, the job, and that move.
  */
 import { describe, test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -397,6 +397,18 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     expect(r.lines.join("\n")).toContain(`${FILE} :: skipper -> registry.npmjs.org`);
   });
 
+  test("cases that share one line (test.each) are all charged: a declared sibling does not excuse an undeclared one", () => {
+    const shared =
+      `<testsuites><testsuite name="f">` +
+      `<testcase name="declared reader" classname="" file="${FILE}" line="10" />` +
+      `<testcase name="each row two" classname="" file="${FILE}" line="10" />` +
+      `</testsuite></testsuites>`;
+    const r = noNetworkReading(shared, DECLARED, "", log([{ host: "api.github.com", file: FILE, line: 11 }]));
+    expect(r.verdict).toBe("RED");
+    expect(r.lines.join("\n")).toContain(`${FILE} :: each row two -> api.github.com`);
+    expect(r.lines.join("\n")).not.toContain("declared reader ->");
+  });
+
   test("an attempt by a declared case is the list working: GREEN, and the line says how many", () => {
     const r = noNetworkReading(xml(), DECLARED, "", log([{ host: "api.github.com", file: FILE, line: 12 }]));
     expect(r.verdict).toBe("GREEN");
@@ -435,6 +447,11 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       `  await new Promise<void>((done) => { const q = http.get("http://http-catcher.invalid/x", () => done()); q.on("error", () => done()); });`,
       `});`,
       `test("declared reader", async () => { await fetch("http://declared.invalid/x").catch(() => {}); });`,
+      // A helper below a DECLARED case, called by an undeclared one: charged to the caller, not the case above the helper.
+      `async function viaHelper() {`,
+      `  await fetch("http://helper-catcher.invalid/x").catch(() => {});`,
+      `}`,
+      `test("calls a helper", async () => { await viaHelper(); });`,
       `test("loopback only", async () => { await fetch("http://127.0.0.1:1/x").catch(() => {}); });`,
       ``,
     ].join("\n");
@@ -459,11 +476,11 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       const parsed = parseAttempts(readFileSync(attemptsPath, "utf8"));
       expect(parsed.ok).toBe(true);
       const attempts = parsed.ok ? parsed.attempts : [];
-      expect(attempts.map((a) => a.host).sort()).toEqual(["declared.invalid", "fetch-catcher.invalid", "http-catcher.invalid"]);
+      expect(attempts.map((a) => a.host).sort()).toEqual(["declared.invalid", "fetch-catcher.invalid", "helper-catcher.invalid", "http-catcher.invalid"]);
       expect(attempts.every((a) => a.file === "fixture.test.ts" && a.line > 0)).toBe(true);
     });
 
-    test("the reader names exactly the two undeclared catchers, each PASSED in the report", () => {
+    test("the reader names exactly the three undeclared catchers, each PASSED in the report", () => {
       const xmlText = readFileSync(reportPath, "utf8");
       expect(parseJunitCases(xmlText).every((c) => !c.failed)).toBe(true);
       const attempts = parseAttempts(readFileSync(attemptsPath, "utf8"));
@@ -472,6 +489,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       const text = r.lines.join("\n");
       expect(text).toContain("fixture.test.ts :: catches a fetch -> fetch-catcher.invalid");
       expect(text).toContain("fixture.test.ts :: catches an http request -> http-catcher.invalid");
+      expect(text).toContain("fixture.test.ts :: calls a helper -> helper-catcher.invalid");
       expect(text).not.toContain("declared reader ->");
       expect(text).not.toContain("loopback only");
       expect(noNetworkReading(xmlText, fixtureDeclared).verdict).toBe("GREEN");
@@ -488,14 +506,14 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     });
 
     test("without the variable the preload changes nothing and writes nothing", () => {
-      // The variable is absent, so the only file it could write is the earlier log: it must be untouched.
-      const before = readFileSync(attemptsPath, "utf8");
+      // A fresh directory: nothing may appear in it, and the run must still pass.
+      const clean = mkdtempSync(join(tmpdir(), "rungate-no-network-off-"));
+      writeFileSync(join(clean, "fixture.test.ts"), fixture);
       const env = { ...process.env };
       delete env.NO_NETWORK_ATTEMPTS;
-      const r = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "fixture.test.ts"], { cwd: dir, encoding: "utf8", env });
+      const r = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "fixture.test.ts"], { cwd: clean, encoding: "utf8", env });
       expect(r.status).toBe(0);
-      expect(readFileSync(attemptsPath, "utf8")).toBe(before);
-      expect(before.length).toBeGreaterThan(0);
+      expect(readdirSync(clean)).toEqual(["fixture.test.ts"]);
     });
   });
 });

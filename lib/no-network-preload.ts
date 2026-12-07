@@ -11,17 +11,22 @@
  * therefore means the preload never ran, which the reader calls UNMEASURED.
  *
  * What it sees: `fetch`, `node:net` sockets, `node:http` / `node:https`
- * requests and `Bun.connect`, made in this process. A child process (`bun
- * install` in a temp dir) is not seen; a child that fails is still read from
- * the junit report. Loopback and unix sockets are not outside the machine and
- * are not recorded.
+ * requests called through the module object and `Bun.connect`, made in this
+ * process. What it does NOT see: a child process (`bun install` in a temp dir;
+ * a child that fails is still read from the junit report), `Bun.fetch` (a
+ * read-only property in bun 1.3.14), a named import of `request`/`get` that
+ * bound the original, `WebSocket`, and `tls` sockets that bypass
+ * `net.Socket.prototype.connect`. A GREEN does not cover those. Loopback and unix sockets are not outside the machine and are not
+ * recorded.
  *
  * Which test made the attempt: bun gives a preload no current-test name, so the
- * attempt carries the innermost `*.test.*` frame of the call stack (file and
+ * attempt carries the outermost `*.test.*` frame of the call stack (file and
  * line), and the reader maps that line to the junit case declared at or above
- * it (`line=` of each `<testcase>`). Stacks survive an `await` in bun, measured
- * on bun 1.3.14; a call with no test frame is recorded with an empty file and
- * is undeclared by definition.
+ * it (`line=` of each `<testcase>`); cases sharing a line (`test.each`) are all
+ * charged. A hook written below an earlier case is charged to that case. Stacks
+ * survive an `await` in bun, measured on bun 1.3.14; a call with no test frame
+ * (a timer callback) is recorded with an empty file and is undeclared by
+ * definition: loud RED, never GREEN.
  */
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { relative } from "node:path";
@@ -39,13 +44,19 @@ export function isOutsideHost(host: string): boolean {
   return host !== "" && !LOOPBACK.test(host.toLowerCase());
 }
 
-/** The innermost frame of a stack that sits in a test file. */
+/**
+ * The OUTERMOST frame of a stack that sits in a test file: the case's own
+ * callback (or hook), not a helper it called. A helper defined between two
+ * cases would otherwise charge its caller's attempt to whichever case sits
+ * above the helper, and a declared one above an undeclared caller reads GREEN.
+ */
 export function testFrame(stack: string, cwd: string): { file: string; line: number } {
+  let found = { file: "", line: 0 };
   for (const line of stack.split("\n")) {
     const m = /(\/[^\s()]*\.test\.[cm]?[jt]sx?):(\d+):\d+/.exec(line);
-    if (m) return { file: relative(cwd, m[1]), line: Number(m[2]) };
+    if (m) found = { file: relative(cwd, m[1]), line: Number(m[2]) };
   }
-  return { file: "", line: 0 };
+  return found;
 }
 
 function hostOf(arg: unknown): string {
@@ -73,7 +84,12 @@ export function install(path: string, cwd = process.cwd()): void {
   if (!existsSync(path)) writeFileSync(path, "");
   const record = (host: string): void => {
     if (!isOutsideHost(host)) return;
-    const { file, line } = testFrame(new Error().stack ?? "", cwd);
+    // The default limit of 10 frames can cut the case's own callback off a deep stack.
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = Infinity;
+    const stack = new Error().stack ?? "";
+    Error.stackTraceLimit = limit;
+    const { file, line } = testFrame(stack, cwd);
     const attempt: Attempt = { host, file, line };
     appendFileSync(path, JSON.stringify(attempt) + "\n");
   };
