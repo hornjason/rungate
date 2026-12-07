@@ -33,7 +33,8 @@ import {
   unreasonedReport,
   unreasonedResolutions,
 } from "../lib/ai-review-threads";
-import { carryKey, heldThreadFor, REPEAT_REPLY_MARKER, type HeldThread } from "../lib/ai-review-rounds";
+import { anchorOnlyKey, carryKey, heldThreadFor, REPEAT_REPLY_MARKER, type HeldThread } from "../lib/ai-review-rounds";
+import { anchorIsUnique } from "../lib/ai-review-suppression";
 import { heldThreadsFromJson, threadKeysFrom } from "../lib/ai-review-threads";
 import type { AiReviewFindingsReading, AiReviewThreadRequest } from "../lib/scaffold/ai-review-findings";
 import { readAiReviewFindings, reviewThreadRequests, threadBody } from "../lib/scaffold/ai-review-findings";
@@ -1586,5 +1587,27 @@ describe("CRC-N8: a repeat at a held place is a reply on its thread", () => {
     expect(heldThreadFor(keyFor(elsewhere), held(), () => true)).toBeNull();
     expect(heldThreadFor(null, held(), () => true)).toBeNull();
     expect(heldThreadFor(carryKey(reworded, undefined), held(), () => true)).toBeNull();
+  });
+});
+
+describe("CRC-N8: the posting command wires the replier from the carry step's thread list", () => {
+  const script = () => Bun.file(new URL("../scripts/ai-review-threads.ts", import.meta.url)).text();
+
+  test("postReviewThreads is handed repeats, built from the list the carry step wrote", async () => {
+    const src = await script();
+    expect(src).toMatch(/postReviewThreads\(reading, post, [^\n]*clearPending, repeats\)/);
+    expect(src).toContain("heldThreadsFromJson(readOrNull(process.env[AI_REVIEW_THREADS_PATH_VAR]))");
+    // An unreadable list is no replier at all, not a replier that holds nothing.
+    expect(src).toMatch(/held === null\s*\?\s*undefined/);
+  });
+
+  test("the uniqueness the replier asks is the suppression gate's own rule", () => {
+    const finding = { file: "a.ts" };
+    const key = carryKey({ file: "a.ts", line: 3, summary: "x" }, "const a = 1;")!;
+    const anchor = anchorOnlyKey(key)!;
+    expect(anchorIsUnique(() => 1, finding, anchor)).toBe(true);
+    expect(anchorIsUnique(() => 2, finding, anchor)).toBe(false);
+    expect(anchorIsUnique(() => undefined, finding, anchor)).toBe(false);
+    expect(anchorIsUnique(undefined, finding, anchor)).toBe(false);
   });
 });

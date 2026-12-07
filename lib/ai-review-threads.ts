@@ -23,7 +23,8 @@
  * therefore reachable from a test over a recorded response, including the
  * two that only a live fork or a line outside a hunk would otherwise produce.
  */
-import type { ThreadReading } from "./ai-review-rounds";
+import { anchorOnlyKey, heldThreadFor, repeatReply } from "./ai-review-rounds";
+import type { HeldThread, ThreadReading } from "./ai-review-rounds";
 import { REPLY_CONVENTION } from "./finding-reply-disposition";
 import { nextCursor } from "./graphql-cursor";
 import { escapeAnnotation, repoPathSpelling, reviewThreadPlan, threadKeyFrom } from "./scaffold/ai-review-findings";
@@ -427,8 +428,58 @@ export type AiReviewThreadPoster = (
   request: AiReviewThreadRequest,
 ) => Promise<AiReviewThreadResponse>;
 
+/** Sends one reply on an existing review thread (CRC-N8). */
+export type AiReviewReplyPoster = (threadId: string, body: string) => Promise<AiReviewThreadResponse>;
+
+/**
+ * What a repeat needs to be answered on the thread that holds it (CRC-N8):
+ * the threads earlier rounds opened, the head this round ran at, whether a
+ * line's text names one line of its file, and how to reply.
+ */
+export interface AiReviewRepeatReplies {
+  held: HeldThread[];
+  head: string;
+  unique: (finding: Record<string, unknown>, anchorKey: string) => boolean;
+  reply: AiReviewReplyPoster;
+}
+
+/**
+ * The carry step's thread list as `HeldThread`s, or `null` when it is absent,
+ * unparseable or not a list: no list is not "no thread holds anything", so the
+ * caller opens threads as before and does not guess.
+ */
+export function heldThreadsFromJson(text: string | null | undefined): HeldThread[] | null {
+  if (text === null || text === undefined) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const held: HeldThread[] = [];
+  for (const node of parsed) {
+    if (typeof node !== "object" || node === null) continue;
+    const n = node as Record<string, unknown>;
+    if (typeof n.id !== "string") continue;
+    const replies = Array.isArray(n.replies) ? n.replies : [];
+    held.push({
+      id: n.id,
+      keys: threadKeysFrom(n.body),
+      replies: replies.flatMap(r =>
+        typeof r === "object" && r !== null && typeof (r as Record<string, unknown>).body === "string"
+          ? [(r as Record<string, string>).body]
+          : [],
+      ),
+    });
+  }
+  return held;
+}
+
 export interface AiReviewThreadsResult {
   outcome: AiReviewThreadOutcome;
+  /** Repeats answered as a reply on the thread that holds their line (CRC-N8); absent when none were. */
+  replied?: number;
   /** Comments this round meant to create. */
   attempted: number;
   /** Comments the API accepted. */
@@ -540,14 +591,15 @@ function isPendingReviewRefusal(answer: AiReviewThreadResponse): boolean {
  * a broken producer hiding behind a fork is the fail-open this whole module
  * exists to prevent.
  */
-export async function postReviewThreads(
+async function postReviewThreadsBody(
   reading: AiReviewFindingsReading,
   post: AiReviewThreadPoster,
-  keyFor?: (finding: Record<string, unknown>) => string | null,
-  fork?: boolean | null,
-  comment?: AiReviewPullCommenter,
-  clearPending?: AiReviewPendingClearer,
-  repeats?: AiReviewRepeatReplies,
+  keyFor: ((finding: Record<string, unknown>) => string | null) | undefined,
+  fork: boolean | null | undefined,
+  comment: AiReviewPullCommenter | undefined,
+  clearPending: AiReviewPendingClearer | undefined,
+  repeats: AiReviewRepeatReplies | undefined,
+  tally: { replied: number },
 ): Promise<AiReviewThreadsResult> {
   const detail: string[] = [];
 
@@ -561,7 +613,7 @@ export async function postReviewThreads(
   // CRC-N8: a blocking finding at a place an earlier round's thread holds is
   // a reply on that thread. Only what was answered leaves the plan below, so a
   // refused reply keeps its finding and it opens a thread as it always did.
-  let replied = 0;
+
   if (repeats !== undefined && keyFor !== undefined && reading.reported !== null) {
     const blocking = new Set<unknown>(reading.blockingReported ?? []);
     const groups = new Map<HeldThread, Record<string, unknown>[]>();
@@ -594,7 +646,7 @@ export async function postReviewThreads(
       }
       const answer = await repeats.reply(thread.id, said.body);
       if (answer.ok) {
-        replied += 1;
+        tally.replied += 1;
         for (const f of findings) answered.add(f);
         detail.push(`${where}: raised again, so round ${said.round} is a reply on the thread that holds the line and no thread is opened`);
       } else {
@@ -894,6 +946,27 @@ export async function postReviewThreads(
       (together === 0 ? "" : `, ${together} findings posted together as ${shared} ${shared === 1 ? "thread" : "threads"} because they share a file and line`),
   );
   return { outcome: "POSTED", attempted: threads.length, posted, demoted, pullComments, together, detail };
+}
+
+/**
+ * Posts a round's findings (the contract is the block above). `repeats`, when
+ * given, answers a blocking finding at a line an earlier thread holds as a
+ * reply on that thread (CRC-N8); `replied` says how many it answered, and is
+ * absent when none were, so a result without a repeat is byte-for-byte what it
+ * was.
+ */
+export async function postReviewThreads(
+  reading: AiReviewFindingsReading,
+  post: AiReviewThreadPoster,
+  keyFor?: (finding: Record<string, unknown>) => string | null,
+  fork?: boolean | null,
+  comment?: AiReviewPullCommenter,
+  clearPending?: AiReviewPendingClearer,
+  repeats?: AiReviewRepeatReplies,
+): Promise<AiReviewThreadsResult> {
+  const tally = { replied: 0 };
+  const result = await postReviewThreadsBody(reading, post, keyFor, fork, comment, clearPending, repeats, tally);
+  return tally.replied === 0 ? result : { ...result, replied: tally.replied };
 }
 
 /**

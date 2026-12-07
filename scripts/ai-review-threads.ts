@@ -38,12 +38,14 @@ import {
   aiReviewThreadsExitCode,
   postReviewThreads,
   clearPendingReviews,
+  heldThreadsFromJson,
   prIsForkReading,
   refusalFrom,
   threadsDetailLines,
   threadsLandedPhrase,
   unreasonedReport,
   unreasonedResolutions,
+  type AiReviewRepeatReplies,
   type AiReviewThreadPoster,
   type AiReviewPendingClearer,
   type AiReviewPullCommenter,
@@ -55,7 +57,7 @@ import {
   readAiReviewFindingsFile,
 } from "../lib/scaffold/ai-review-findings";
 import { carryKey } from "../lib/ai-review-rounds";
-import { productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
+import { productionSuppression, readOrNull, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { verifierDemotionGate } from "../lib/ai-review-jury";
 import { AI_REVIEW_BALLOT_DIR_ENV, AI_REVIEW_THREADS_PATH_VAR } from "../lib/scaffold/ai-review-step";
 import { threadsSummaryLine } from "../lib/ai-review-unmeasured";
@@ -158,7 +160,10 @@ if (!parsed.ok) {
 // generated step is moving out of the checkout (#2664), and from any other
 // directory the working directory holds no cited line, so a restated finding
 // would be posted again.
-const { gate: suppress, lineTextFor, linesOf } = productionSuppression(
+const REPLY_MUTATION =
+  "mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}";
+
+const { gate: suppress, lineTextFor, linesOf, anchorUnique } = productionSuppression(
   process.env[AI_REVIEW_THREADS_PATH_VAR],
   suppressionCheckoutRoot(),
 );
@@ -257,7 +262,27 @@ const clearPending: AiReviewPendingClearer = async () => {
   const r = await clearPendingReviews(client.rest.pulls, { owner: parsed.owner, repo: parsed.repo, pr: parsed.pr });
   return r.message === undefined ? r : { ...r, message: escapeAnnotation(r.message) };
 };
-const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment, clearPending);
+// CRC-N8: the threads an earlier round opened, from the list the carry step
+// wrote. No list (`null`) means no repeat is answered as a reply and every
+// finding opens a thread as before; it never means "nothing is held".
+const held = heldThreadsFromJson(readOrNull(process.env[AI_REVIEW_THREADS_PATH_VAR]));
+const repeats: AiReviewRepeatReplies | undefined =
+  held === null
+    ? undefined
+    : {
+        held,
+        head: parsed.commit,
+        unique: (finding, anchorKey) => anchorUnique(finding, anchorKey),
+        reply: async (threadId, body): Promise<AiReviewThreadResponse> => {
+          try {
+            await client.graphql(REPLY_MUTATION, { id: threadId, body });
+            return { ok: true };
+          } catch (e) {
+            return refusalFrom(e);
+          }
+        },
+      };
+const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment, clearPending, repeats);
 for (const line of threadsDetailLines(result, COMMAND)) console.log(line);
 // One format, shared with the recorder that reads it back out of the job log
 // (#3131, CRC-M12), so the two cannot drift apart.
