@@ -293,8 +293,36 @@ export function reposToSweep(launchDir: string): string[] {
 
 /** `owner/name` from a GitHub remote URL, or null for anything else. */
 export function originSlug(url: string): string | null {
-  const m = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url.trim());
-  return m ? `${m[1]}/${m[2]}` : null;
+  // String steps, no backtracking regex: a long adversarial URL is linear (#3990, js/polynomial-redos).
+  // Every failed start skips the work it did, so the whole scan stays linear.
+  const t = url.trim();
+  const s = t.endsWith("/") ? t.slice(0, -1) : t;
+  const host = "github.com";
+  let at = s.indexOf(host);
+  let slash = -1; // the slash, its name and the name's verdict depend on no start before it
+  let name = "";
+  let badName = false;
+  while (at >= 0) {
+    const from = at + host.length + 1;
+    const sep = s[at + host.length];
+    if (sep !== ":" && sep !== "/") { at = s.indexOf(host, at + 1); continue; }
+    if (slash < from) {
+      slash = s.indexOf("/", from);
+      if (slash < 0) return null; // no later start can find a slash either
+      name = s.slice(slash + 1);
+      if (name.endsWith(".git") && name.length > 4) name = name.slice(0, -4);
+      badName = name === "" || /[/\s]/.test(name);
+    }
+    const owner = s.slice(from, slash);
+    const wsAt = owner.search(/\s/);
+    if (!badName && owner !== "" && wsAt < 0) return `${owner}/${name}`;
+    // A bad name fails every start sharing this slash, so resume at the first
+    // start whose owner begins after it; whitespace in the owner fails every
+    // start up to it; an empty owner fails only this start.
+    const resume = badName ? slash - host.length : owner === "" ? at + 1 : from + wsAt;
+    at = s.indexOf(host, resume);
+  }
+  return null;
 }
 
 /** How long one read of a repository's pull requests is reused, in minutes (#3588). */

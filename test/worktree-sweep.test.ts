@@ -314,6 +314,33 @@ describe("#2022: the pull requests are read for the repository being swept", () 
     expect(originSlug("https://gitlab.com/a/b.git")).toBeNull();
     expect(originSlug("")).toBeNull();
   });
+
+  test("#3990: trailing slash, .git and odd shapes keep their old readings", () => {
+    expect(originSlug("https://github.com/a/b.git/")).toBe("a/b");
+    expect(originSlug("https://github.com/a/b/")).toBe("a/b");
+    expect(originSlug("  git@github.com:a/b.git  ")).toBe("a/b");
+    expect(originSlug("https://github.com/a/b/c")).toBeNull();
+    expect(originSlug("https://github.com/a/")).toBeNull();
+    expect(originSlug("https://github.com//b")).toBeNull();
+    expect(originSlug("https://github.com/a b/c")).toBeNull();
+    // a later `github.com` still gets its turn, as it did under the unanchored regex
+    expect(originSlug("https://github.com/github.com/a/b")).toBe("a/b");
+    expect(originSlug("github.com:github.com/a/b")).toBe("a/b");
+  });
+
+  test("#3990: a long adversarial URL returns in under 100 ms", () => {
+    // The first shape took the old regex ~225 ms at 5000 repeats and grew with the square (3.9 s at 20000).
+    const hostile = [
+      "github.com:".repeat(20000) + " x",
+      "github.com: ".repeat(20000) + "/b",
+      "github.com:a ".repeat(20000) + "/b c",
+    ];
+    for (const url of hostile) {
+      const t0 = performance.now();
+      expect(originSlug(url)).toBeNull();
+      expect(performance.now() - t0).toBeLessThan(100);
+    }
+  });
 });
 
 describe("#2022, amended by #3407: the unattended default is the census's own, and one short grace sits beside it", () => {
