@@ -91,7 +91,7 @@ export const LIVE_SOURCE_CASES: readonly LiveSourceCase[] = [
   { file: "test/instruction-compliance.test.ts", name: "#755: agent briefs are read by at least one tool", source: "npm-registry", where: "release", why: "reads the beforeAll's report, whose reporails tool is fetched by npx from the registry" },
   { file: "test/instruction-compliance.test.ts", name: "#755: AGENTS.md is read by at least one tool", source: "npm-registry", where: "release", why: "reads the beforeAll's report, whose reporails tool is fetched by npx from the registry" },
   // PROTECT-1 reads the repo's branch protection when the file loads; a top-level read has no case.
-  { file: "test/scaffold-conformity.test.ts", name: FILE_LOAD_NAME, source: "github-api", where: "release", why: "runBranchProtectionValidation reads the repository's branch protection from the GitHub API at the top of the file" },
+  { file: "test/scaffold-conformity.test.ts", name: FILE_LOAD_NAME, source: "github-api", where: "merge-base", why: "runBranchProtectionValidation reads the repository's branch protection from the GitHub API at the top of the file" },
   { file: "test/publish-window.test.ts", name: "it resolves the package this repo publishes", source: "npm-registry", where: "release", why: "resolves this repo's package name against the registry" },
   // Cases that build a package in a temp dir and run `bun install` or the
   // package's own scripts, which reach the registry or GitHub from there.

@@ -53,6 +53,7 @@ import {
   type RegistryReading,
 } from "../lib/distribution-standing";
 import { currencyRefusal, distributionCurrency } from "../lib/distribution-currency";
+import { registryCasesRun } from "../lib/live-sources";
 import {
   artifactStanding,
   contentDifference,
@@ -360,7 +361,9 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     return { status: r.status, output: readFileSync(out, "utf8") };
   }
 
-  test("the step's own shell: STALE raises mismatch and the version; UNMEASURED raises only the version", () => {
+  // SC-2851: with no registry `npm dist-tag add` retries until the timeout, so a pull request's,
+  // a push's and a merge group's run skips this and release.yml runs it (#3977).
+  test.skipIf(!registryCasesRun(process.env).run)("the step's own shell: STALE raises mismatch and the version; UNMEASURED raises only the version", () => {
     const stale = runContents("STALE");
     expect(stale.status).toBe(1);
     expect(stale.output).toContain("mismatch=true");
