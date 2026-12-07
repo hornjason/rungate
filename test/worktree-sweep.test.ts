@@ -326,10 +326,17 @@ describe("#2022: the pull requests are read for the repository being swept", () 
   });
 
   test("#3990: a long adversarial URL returns in under 100 ms", () => {
-    const hostile = "github.com/".repeat(20000) + "a".repeat(20000) + " x";
-    const t0 = performance.now();
-    expect(originSlug(hostile)).toBeNull();
-    expect(performance.now() - t0).toBeLessThan(100);
+    // The first shape took the old regex ~225 ms at 5000 repeats and grew with the square (3.9 s at 20000).
+    const hostile = [
+      "github.com:".repeat(20000) + " x",
+      "github.com: ".repeat(20000) + "/b",
+      "github.com:a ".repeat(20000) + "/b c",
+    ];
+    for (const url of hostile) {
+      const t0 = performance.now();
+      expect(originSlug(url)).toBeNull();
+      expect(performance.now() - t0).toBeLessThan(100);
+    }
   });
 });
 

@@ -294,20 +294,32 @@ export function reposToSweep(launchDir: string): string[] {
 /** `owner/name` from a GitHub remote URL, or null for anything else. */
 export function originSlug(url: string): string | null {
   // String steps, no backtracking regex: a long adversarial URL is linear (#3990, js/polynomial-redos).
-  const s = url.trim();
+  // Every failed start skips the work it did, so the whole scan stays linear.
+  const t = url.trim();
+  const s = t.endsWith("/") ? t.slice(0, -1) : t;
   const host = "github.com";
-  for (let at = s.indexOf(host); at >= 0; at = s.indexOf(host, at + 1)) {
+  let at = s.indexOf(host);
+  let slash = -1; // the slash, its name and the name's verdict depend on no start before it
+  let name = "";
+  let badName = false;
+  while (at >= 0) {
+    const from = at + host.length + 1;
     const sep = s[at + host.length];
-    if (sep !== ":" && sep !== "/") continue;
-    let rest = s.slice(at + host.length + 1);
-    if (rest.endsWith("/")) rest = rest.slice(0, -1);
-    const slash = rest.indexOf("/");
-    if (slash < 1) continue;
-    const owner = rest.slice(0, slash);
-    let name = rest.slice(slash + 1);
-    if (name.endsWith(".git") && name.length > 4) name = name.slice(0, -4);
-    if (name === "" || /[/\s]/.test(owner + name)) continue;
-    return `${owner}/${name}`;
+    if (sep !== ":" && sep !== "/") { at = s.indexOf(host, at + 1); continue; }
+    if (slash < from) {
+      slash = s.indexOf("/", from);
+      if (slash < 0) return null; // no later start can find a slash either
+      name = s.slice(slash + 1);
+      if (name.endsWith(".git") && name.length > 4) name = name.slice(0, -4);
+      badName = name === "" || /[/\s]/.test(name);
+    }
+    const owner = s.slice(from, slash);
+    const wsAt = owner.search(/\s/);
+    if (!badName && owner !== "" && wsAt < 0) return `${owner}/${name}`;
+    // A bad name fails every start sharing this slash; whitespace in the owner
+    // fails every start up to it; an empty owner fails only this start.
+    const resume = badName ? slash : owner === "" ? at + 1 : from + wsAt;
+    at = s.indexOf(host, resume);
   }
   return null;
 }
