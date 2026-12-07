@@ -1143,9 +1143,9 @@ function isMeasuredGrowth(v: unknown): v is Extract<NetGrowthReading, { reading:
  * would admit up to the relaxed guard's 76 filings over the tightened budget
  * for the rest of the window, so it is never reused: a relaxed reading is read
  * afresh every time. A kept reading with *opened > closed* can only hold the
- * budget at 24, the lower number, so it is reused. Only a MEASURED reading is kept: an UNMEASURED one is the
- * absence of a reading, and keeping it would hide a recovered token for the
- * whole window.
+ * budget at 24, the lower number, so it is reused. Only a MEASURED reading is
+ * kept: an UNMEASURED one is the absence of a reading, and keeping it would
+ * hide a recovered token for the whole window.
  */
 export async function cachedNetGrowth(
   projectRoot: string,
