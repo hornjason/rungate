@@ -193,6 +193,21 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(read(noQuote, ACCOUNT, () => text, unique).outcome).toBe("BLOCKED");
   });
 
+  test("#3963: a different defect at the same place is not carried: its summary shares no content words with the split one", () => {
+    const text = "const page = list.slice(0, 100);";
+    const round1 = finding({ summary: "the cut list silently truncates at 100" });
+    const held = threadsText({ key: carryKey(round1, text) });
+    const other = finding({ summary: "the slice drops the sort order" });
+    const body = JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [other] });
+    const r = read(held, ACCOUNT, () => text, () => true, body);
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.blockingReported).toHaveLength(1);
+    // Same body, but reworded to share the split finding's words: carried.
+    const reworded = finding({ summary: "the cut list truncates silently" });
+    const body2 = JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [reworded] });
+    expect(read(held, ACCOUNT, () => text, () => true, body2).outcome).toBe("CLEAN");
+  });
+
   test("#3963: an earlier thread shared by two findings does not carry a reworded one", () => {
     const text = "const page = list.slice(0, 100);";
     const a = finding({ summary: "the cut list silently truncates at 100" });
