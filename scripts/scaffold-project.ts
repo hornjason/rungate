@@ -3,9 +3,7 @@
  * scaffold-project.ts — Bootstrap any project to scaffold conformity.
  *
  * Usage: bun ~/Projects/rungate/scripts/scaffold-project.ts /path/to/project [--fix]
- *
- * Without --fix, scaffold rehearses against a discarded copy and writes nothing;
- * --fix writes.
+ * Without --fix, scaffold rehearses against a discarded copy and writes nothing; --fix writes.
  *
  * Orchestrator-only: calls scanner, passes data to generators, writes output.
  * All logic lives in lib/scaffold/steps.ts and lib/validators/spec-validators.ts.
@@ -195,8 +193,6 @@ for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(l
 const boardExit = boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags, !fix) : 0;
 // #2051, SC-2749: what the scaffold cannot do, printed last. `minimal` skips createCiWorkflows, which writes the config the Renovate step reads.
 await printOwedSteps(projectPath, setup, isStepIncluded("createCiWorkflows", profile), repoSettingFlags.bot);
-// #3997: the notice above printed at the top; a `| tail` never sees it, so an audit also ends on it.
-if (!fix) console.log(`\n${REHEARSAL_SENTENCE}`);
-
+if (!fix) console.log(`\n${REHEARSAL_SENTENCE}`); // #3997: the top notice is lost to a `| tail`
 if (refusals > 0 || repoSettingFlags.unmeasured > 0 || aiReview.unmeasured > 0 || boardExit !== 0) process.exit(1);
 
