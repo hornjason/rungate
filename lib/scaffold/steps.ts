@@ -3195,8 +3195,11 @@ ${parts.tokenEnv}
           fi
           echo "network refused: the registry and the GitHub API are unreachable here."
           setpriv --reuid "$1" --regid "$2" --init-groups bun test --shard="$NO_NETWORK_SHARD" --reporter=junit --reporter-outfile="$NO_NETWORK_REPORT" 2> "$NO_NETWORK_LOG"'
-          sudo -E env "PATH=$PATH" unshare --net -- bash -c "$inner" _ "$(id -u)" "$(id -g)"
-          status=$?
+          # The runner runs this block under \`bash -e\`: a failing suite is the
+          # normal state of the declared list, so its status is captured with
+          # \`||\` and never ends the step before the reader runs.
+          status=0
+          sudo -E env "PATH=$PATH" unshare --net -- bash -c "$inner" _ "$(id -u)" "$(id -g)" || status=$?
           if [ "$status" -eq ${NO_NETWORK_UNREFUSED_EXIT} ]; then exit 1; fi
           echo "bun test exited $status; the declared list, not the exit code, decides."
           # bun's console log is read too: a file whose top level throws writes

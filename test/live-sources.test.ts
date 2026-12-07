@@ -241,6 +241,16 @@ describe("the CI job that enforces the list", () => {
     expect(job).toContain("--reporter=junit");
   });
 
+  test("the suite's status is captured with ||, because the runner's bash -e would end the step", () => {
+    // Removing the `|| status=$?` leaves a bare failing command under errexit:
+    // the substrings above survive, the reader is never reached.
+    const lines = job.split("\n");
+    const at = lines.findIndex((l) => l.includes("unshare --net -- bash -c"));
+    expect(at).toBeGreaterThan(-1);
+    expect(lines[at]).toMatch(/\|\| status=\$\?\s*$/);
+    expect(lines[at - 1]).toMatch(/^\s*status=0\s*$/);
+  });
+
   test("installs before the network is taken away", () => {
     expect(job.indexOf("bun install")).toBeGreaterThan(-1);
     expect(job.indexOf("bun install")).toBeLessThan(job.indexOf("unshare --net"));
