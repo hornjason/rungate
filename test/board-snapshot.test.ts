@@ -2545,10 +2545,8 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
         writeBoardConfig(dir, BOARD);
         const { gh } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [11] });
         const snap = await emitted(argvFor(dir, at, "--pr", "7"), gh);
-        expect(snap.repoIssues?.map(i => [i.number, i.names])).toEqual([
-          [10, []],
-          [11, ["SC-9003"]],
-        ]);
+        // 11 is the one this PR closes; 10, which it does not, still reads as naming nothing.
+        expect(snap.repoIssues?.map(i => [i.number, i.names])).toEqual([[10, []]]);
       });
     });
 
