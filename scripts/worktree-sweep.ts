@@ -316,9 +316,10 @@ export function originSlug(url: string): string | null {
     const owner = s.slice(from, slash);
     const wsAt = owner.search(/\s/);
     if (!badName && owner !== "" && wsAt < 0) return `${owner}/${name}`;
-    // A bad name fails every start sharing this slash; whitespace in the owner
-    // fails every start up to it; an empty owner fails only this start.
-    const resume = badName ? slash : owner === "" ? at + 1 : from + wsAt;
+    // A bad name fails every start sharing this slash, so resume at the first
+    // start whose owner begins after it; whitespace in the owner fails every
+    // start up to it; an empty owner fails only this start.
+    const resume = badName ? slash - host.length : owner === "" ? at + 1 : from + wsAt;
     at = s.indexOf(host, resume);
   }
   return null;
