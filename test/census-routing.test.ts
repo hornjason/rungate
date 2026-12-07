@@ -2303,8 +2303,20 @@ describe("#2150: an edit that adds a criterion id or a write site routes the cen
   // longer one whatever order the list is in.
   test("every write primitive the sweep counts routes the chokepoint", () => {
     expect(WRITE_PRIMITIVES.length, "no primitives read, so the loop is over nothing").toBeGreaterThan(3);
+    // #3981: one tree for the whole loop. Each call otherwise built its own
+    // and re-walked the generated-workflow suites, 5.2 s on a loaded CI
+    // runner against bun's 5 s default. The tree's memo is per object, so
+    // sharing it pays the walk once; the routing answer is unchanged.
+    const root = join(import.meta.dir, "..");
+    const tree = censusTree(root);
     const missed = WRITE_PRIMITIVES.filter(
-      n => !censusTestsFor([change({ path: "lib/x.ts", added: [`  ${n}(target, body);`] })]).tests.includes(CHOKEPOINT),
+      n =>
+        !censusTestsFor(
+          [change({ path: "lib/x.ts", added: [`  ${n}(target, body);`] })],
+          root,
+          undefined,
+          tree,
+        ).tests.includes(CHOKEPOINT),
     );
     expect(missed, "these write calls did not route spec-write-chokepoint").toEqual([]);
   });

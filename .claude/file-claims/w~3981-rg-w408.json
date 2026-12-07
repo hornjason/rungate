@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3981-rg-w408",
+      "paths": [
+        "test/census-routing.test.ts",
+        "scripts/census-routing.ts"
+      ],
+      "issue": 3981
+    }
+  ]
+}
