@@ -856,9 +856,23 @@ describe("CRC-B18: the script reads the head's file and the pull request's commi
 
   test("a removed line that itself begins with -- (a SQL comment) is found", () => {
     const sql = "-- drop the cache";
+    // The patch line for a removed `-- drop the cache` is `--- drop the cache`: no space after the sign.
     const r = runScript({
       threads: graphqlThreads([keyed(sql)]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review",
-      head: { ...base({}), commits: { [COMMIT_FIX]: { files: [{ filename: "a.ts", patch: patch(sql) }] }, [HEAD]: { files: [] } } },
+      head: { ...base({}), commits: { [COMMIT_FIX]: { files: [{ filename: "a.ts", patch: `@@ -1,2 +1,1 @@\n-${sql}\n context` }] }, [HEAD]: { files: [] } } },
+    });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("the file is read at the thread's own path, not at the key's lowercased file part", () => {
+    const key = `wrong/a.ts\u0000t:${CITED.toLowerCase()}\u0000the cache read is stale`;
+    const t: AnsweredThread = {
+      body: `**blocking** — The cache read is stale\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(key).toString("base64")} -->`,
+      replies: [],
+      commitOid: OLD,
+    };
+    const r = runScript({
+      threads: graphqlThreads([t]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", head: base({}),
     });
     expect(r.status).toMatchObject({ state: "success" });
   });
