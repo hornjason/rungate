@@ -258,7 +258,7 @@ describe("SpecSCGuard hook file", () => {
 
 // ── #3973: every rule a new SC line must pass is listed in specs-routing.md ──
 
-import { readFileSync as readRuleFile, existsSync, mkdtempSync, rmSync } from "fs";
+import { readFileSync as readRuleFile, existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join as joinRulePath } from "path";
 import {
@@ -343,11 +343,17 @@ describe("specs-routing.md names every rule a new SC line must pass (#3973)", ()
   test("a refusal in a project whose specs-routing.md has no list does not point at one", () => {
     const dir = mkdtempSync(joinRulePath(tmpdir(), "sc-guard-consumer-"));
     try {
+      mkdirSync(joinRulePath(dir, ".claude/rules"), { recursive: true });
+      // The file EXISTS but holds no list: only the heading check can tell it from a project that has one.
+      writeFileSync(joinRulePath(dir, ".claude/rules/specs-routing.md"), "| Spec | Governs |\n");
       for (const mode of ["strict", "permissive"] as const) {
         const [r] = validateNewSCs([{ id: "SC-9101", statement: "unmatchable stuff" }], mode, dir);
         expect(r.message).toContain(r.rule);
         expect(r.message).not.toContain("specs-routing.md");
       }
+      writeFileSync(joinRulePath(dir, ".claude/rules/specs-routing.md"), `## ${NEW_SC_RULES_HEADING}\n`);
+      const [withList] = validateNewSCs([{ id: "SC-9101", statement: "unmatchable stuff" }], "strict", dir);
+      expect(withList.message).toContain("specs-routing.md");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
