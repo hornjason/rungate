@@ -763,9 +763,11 @@ Phase 7's setup rows (ADR-021 Decision 7; ADR-048 Decision 4).
       placement: Phase 7
       proved-by: test/setup-steps.test.ts "SC-2849: the fleet half is named as the fleet manager's and read by nothing here"
       fingerprint: cd7d8555
-- [ ] SC-2850: When a live-board done item reads short in a pull request's required `test`, the run reads the same item again against the merge base's tree in the same job, and the pull request fails only when the merge base reads met; an item short at both is printed `INHERITED: short on main too` with both readings and the board-live-readings issue named, and does not fail the case; a merge-base reading that cannot be taken fails the case as today (ADR-048) (behavioral)
+- [x] SC-2850: When a live-board done item reads short in a pull request's required `test`, the run reads the same item again against the merge base's tree in the same job, and the pull request fails only when the merge base reads met; an item short at both is printed `INHERITED: short on main too` with both readings and the board-live-readings issue named, and does not fail the case; a merge-base reading that cannot be taken fails the case as today (ADR-048) (behavioral)
       needs: test
       placement: Phase 11
+      proved-by: test/live-board-diff-decision.test.ts "SC-2850: an item short at the merge base too is inherited, and one the merge base reads met stays the pull request's"
+      fingerprint: 7a385dbf
 - [ ] SC-2851: Every case in the required `test` whose verdict reads a source outside the tree (the GitHub API, the npm registry) is named in one declared list; a pull request's or push's required `test` runs a declared case only under SC-2850's merge-base rule, and otherwise it runs in `release.yml` or as a reading on main; the SC-823 registry cases are on the list; and a non-required CI job runs the suite with network access refused and goes red naming every case whose verdict changes that the list does not name (ADR-048) (behavioral)
       needs: test
       placement: Phase 11
