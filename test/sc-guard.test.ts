@@ -258,7 +258,8 @@ describe("SpecSCGuard hook file", () => {
 
 // ── #3973: every rule a new SC line must pass is listed in specs-routing.md ──
 
-import { readFileSync as readRuleFile, existsSync } from "fs";
+import { readFileSync as readRuleFile, existsSync, mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
 import { join as joinRulePath } from "path";
 import {
   NEW_SC_RULES,
@@ -336,6 +337,19 @@ describe("specs-routing.md names every rule a new SC line must pass (#3973)", ()
       expect(r.message).toContain(r.rule);
       expect(r.message).toContain(".claude/rules/specs-routing.md");
       expect(r.message).toContain(NEW_SC_RULES_HEADING);
+    }
+  });
+
+  test("a refusal in a project whose specs-routing.md has no list does not point at one", () => {
+    const dir = mkdtempSync(joinRulePath(tmpdir(), "sc-guard-consumer-"));
+    try {
+      for (const mode of ["strict", "permissive"] as const) {
+        const [r] = validateNewSCs([{ id: "SC-9101", statement: "unmatchable stuff" }], mode, dir);
+        expect(r.message).toContain(r.rule);
+        expect(r.message).not.toContain("specs-routing.md");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
