@@ -65,7 +65,8 @@ final's PR is not read by this check, and merges as step 9 says.
 **The final.** Cut from the last candidate's commit, not from `main`. Step 2's
 worktree line for it is
 `git worktree add -b "$BRANCH" "$WT" vX.Y.Z-rc.N`, and a lane worker's is
-step 2's worker block with `BASE=vX.Y.Z-rc.N`.
+step 2's worker block with `BASE=vX.Y.Z-rc.N`: a new branch on the tag, never
+its own `w/` branch reset to the tag's tree.
 The final's tree must equal the candidate's with every occurrence of the candidate's version
 replaced by the final's. That is every file that holds the candidate's version
 string, `package.json` and the workflow pins among them: after step 3,
@@ -106,9 +107,12 @@ branch and worktree a cut uses are two names, `BRANCH` and `WT`, set once in
 step 1b and read by every later step, which stops when either is unset. Cutting
 alone, they are `rg/release-<XYZ>` and `~/Projects/rg-wt-rel-<XYZ>` (`XYZ` is the
 version without its punctuation, with `rcN` added for a candidate). A lane
-worker dispatched on the release issue already has a worktree and a
-`w/<N>-<worker>` branch, and uses them: step 1b reads both, and step 2's
-worker block puts that branch on the right tree. The `bun` scripts read their own token, in this order:
+worker dispatched on the release issue already has a worktree, and its
+`w/<N>-<worker>` branch is cut off `main` at some later commit than the
+candidate's tag, so a final cut on it would revert what merged between the two.
+It keeps its worktree, sets `BRANCH` as written and `WT` to that worktree's
+absolute path (step 1b), and step 2's worker block cuts `BRANCH` in it from
+the right base. The `bun` scripts read their own token, in this order:
 `GITHUB_TOKEN`, `GH_TOKEN`, then the login `gh` holds, read in the script and
 never passed on a command line (#3883). With none of the three they come back
 UNMEASURED and name the missing login: run `gh auth login`. Never put
@@ -143,10 +147,13 @@ npm view rungate version
 # 1b. Name the branch and the worktree, once. Every later step reads these two
 #    names and stops when either is unset, so set them in the terminal that
 #    runs the steps, and again at the top of each step when your tool starts a
-#    fresh shell per command. Cutting alone, the names are made in step 2:
+#    fresh shell per command. Cutting alone, step 2 makes both:
 BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
-#    A lane worker uses its own branch and worktree: set these two instead.
-#      BRANCH=$(git branch --show-current); WT=$(git rev-parse --show-toplevel); export BRANCH WT
+#    A lane worker keeps BRANCH and sets WT to the absolute path of the
+#    worktree it was dispatched in, written out, never read from the current
+#    directory: a fresh shell starts in the launch directory, which may be the
+#    shared checkout, and `${WT:?}` refuses an empty value, not a wrong one.
+#      WT=/absolute/path/of/your/worktree; export WT
 
 # 2. Branch off main in a worktree (never the primary checkout), and install.
 #    This is where the two cuts part. A candidate branches off origin/main. A
@@ -159,19 +166,20 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
   git -C ~/Projects/rungate fetch -q origin --tags
   git -C ~/Projects/rungate worktree add -b "$BRANCH" "$WT" "$BASE"
   cd "$WT" && bun install --frozen-lockfile )
-#    A lane worker has its worktree and branch already, and the shared checkout
-#    is not its to run git in, so instead of the block above it runs this in
-#    its own worktree (the branch is on origin, so no rebase and no force-push:
-#    both only add commits). A candidate merges main in; a final's tree must
-#    be the candidate's exactly, so it takes that tree whole, which also drops
-#    the worker's own claim file:
+#    A lane worker has its worktree already, and the shared checkout is not its
+#    to run git in, so instead of the block above it cuts the release branch
+#    in its own worktree. The branch starts at BASE, the same commit the
+#    block above starts at, so a final's merge-base with main is the
+#    candidate's tag and its squash reverts nothing. The worker's own `w/`
+#    branch stays where it is:
 #      ( set -euo pipefail
 #        : "${BRANCH:?}" "${WT:?}"
-#        cd "$WT" && git fetch -q origin --tags
-#        # candidate:
-#        git merge --no-edit origin/main
-#        # final: BASE=vX.Y.Z-rc.N, then
-#        git read-tree -u --reset "$BASE" && git commit -m "release: vX.Y.Z-rc.N tree"
+#        BASE=origin/main                # a candidate; a final: BASE=vX.Y.Z-rc.N
+#        cd "$WT"
+#        [ "$(git rev-parse --show-toplevel)" = "$WT" ]   # WT is a worktree root, not a subfolder
+#        [ "$(git branch --show-current)" != main ]       # and not the shared checkout
+#        git fetch -q origin --tags
+#        git switch --no-track -c "$BRANCH" "$BASE"
 #        bun install --frozen-lockfile )
 
 # 2b. The pre-flight, IN that worktree: the red that costs a version number

@@ -33,9 +33,19 @@ export function literalOutsideNaming(guide: string): string[] {
   const lines = sequenceBlock(guide);
   const start = lines.findIndex((l) => l.startsWith(NAMING_MARKER));
   if (start === -1) throw new Error(`RELEASING.md has no "${NAMING_MARKER}" step`);
-  let end = lines.findIndex((l, i) => i > start && /^# \d/.test(l));
+  let end = lines.findIndex((l, i) => i > start && /^# \d+[a-z]?\./.test(l));
   if (end === -1) end = lines.length;
   return lines.filter((l, i) => LITERAL.test(l) && (i < start || i >= end));
+}
+
+/** The text of one numbered step of the sequence, up to the next numbered step. */
+function stepText(id: string): string {
+  const lines = sequenceBlock(GUIDE);
+  const start = lines.findIndex((l) => l.startsWith(`# ${id}.`));
+  if (start === -1) throw new Error(`RELEASING.md has no step ${id}`);
+  let end = lines.findIndex((l, i) => i > start && /^# \d+[a-z]?\./.test(l));
+  if (end === -1) end = lines.length;
+  return lines.slice(start, end).join("\n");
 }
 
 /** Steps (by number) that read `$BRANCH`/`$WT`, split by whether they carry a `:?` guard. */
@@ -49,13 +59,14 @@ export function unguardedSteps(guide: string): { guarded: string[]; unguarded: s
     if (id && reads) (guard ? guarded : unguarded).push(id);
   };
   for (const l of sequenceBlock(guide)) {
-    const m = /^# (\d+b?)\./.exec(l);
+    const m = /^# (\d+[a-z]?)\./.exec(l);
     if (m) {
       flush();
       id = m[1];
       reads = false;
       guard = false;
     }
+    if (l.trimStart().startsWith("#")) continue; // prose and the commented worker form do not run
     if (/\$\{(BRANCH|WT):\?/.test(l)) guard = true;
     if (/\$\{?(BRANCH|WT)\b/.test(l)) reads = true;
   }
@@ -65,15 +76,21 @@ export function unguardedSteps(guide: string): { guarded: string[]; unguarded: s
 
 describe("RELEASING.md: BRANCH and WT are set once", () => {
   test("the sequence has a naming step that assigns both", () => {
-    const lines = sequenceBlock(GUIDE);
-    const start = lines.findIndex((l) => l.startsWith(NAMING_MARKER));
-    expect(start).toBeGreaterThan(-1);
-    const body = lines.slice(start, start + 40).join("\n");
-    expect(body).toMatch(/BRANCH=/);
-    expect(body).toMatch(/WT=/);
-    // The lane-worker form reads the worker's own branch and worktree.
-    expect(body).toContain("git branch --show-current");
-    expect(body).toContain("git rev-parse --show-toplevel");
+    const body = stepText("1b");
+    expect(body).toMatch(/^BRANCH=/m);
+    expect(body).toMatch(/WT=~/);
+    // The lane-worker form writes its worktree out; it never reads one from
+    // the current directory, which a fresh shell may have reset to the shared checkout.
+    expect(body).toContain("WT=/absolute/path/of/your/worktree");
+    expect(body).not.toMatch(/(WT|BRANCH)=\$\(git/);
+  });
+
+  test("step 2 has a lane-worker form that cuts BRANCH on BASE in the worker's own worktree", () => {
+    const body = stepText("2");
+    expect(body).toContain('git switch --no-track -c "$BRANCH" "$BASE"');
+    // Never the worker's own `w/` branch reset to the tag's tree: a final's squash would revert main.
+    expect(body).not.toContain("read-tree");
+    expect(body).toContain('[ "$(git branch --show-current)" != main ]');
   });
 
   test("no command outside the naming step spells rg/release-XYZ or rg-wt-rel-XYZ", () => {
