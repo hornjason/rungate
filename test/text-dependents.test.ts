@@ -502,6 +502,32 @@ describe("#4043: a stray anchor does not cancel a START/END pair", () => {
     ).toBe(false);
   });
 
+  // A CODE anchor does not skip a stray: `function shellQuote(` and
+  // `function shellQuoteAll(` with an unrelated anchor between them make no region.
+  test("code anchors do not pair across a stray", () => {
+    const subject = [
+      "function shellQuote(s) {", // 1
+      "  return s", // 2
+      "}", // 3
+      "const unrelatedValue = 1", // 4
+      "function shellQuoteAll(s) {", // 5
+      "  return s", // 6
+      "}",
+      "",
+    ].join("\n");
+    const root = strayRoot(
+      subject,
+      'export const a = S.indexOf("function shellQuote(s) {");\n' +
+        'export const b = S.indexOf("const unrelatedValue = 1");\n' +
+        'export const c = S.indexOf("function shellQuoteAll(s) {");\n',
+    );
+    const r = textDependents(root, at(4));
+    expect(
+      r.edges.some(e => e.direct && e.scope === "marker-pair"),
+      "a code anchor paired across a stray",
+    ).toBe(false);
+  });
+
   // Interleaved pairs: BETA-REGION-START sits between ALPHA's opener and closer, and
   // must still open its own pair. Line 5 is inside BETA only.
   test("an opener between another pair's opener and closer still opens its pair", () => {

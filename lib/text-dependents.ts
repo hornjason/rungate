@@ -549,8 +549,8 @@ const pairingCache = new WeakMap<object, Map<number, number>>();
 /**
  * Opener index → closer index, for every START/END pair in `sites`.
  *
- * An opener pairs with the next SIBLING site after it, and a site that is
- * not a sibling of the opener is a stray: it is skipped, whether it sits
+ * A MARKER opener pairs with the next SIBLING site after it, and a site that
+ * is not a sibling of the opener is a stray: it is skipped, whether it sits
  * ahead of the pair (`[stray, START, END]`) or inside it (`[START, helper,
  * END]`). The earlier rule paired only when the first unpaired site opened
  * a pair, so one stray cancelled that pair and every later one (#4043). A
@@ -565,7 +565,16 @@ function pairSites(sites: { anchor: string; start: number; end: number }[]): Map
   for (let k = 0; k < sites.length; k++) {
     if (closed.has(k)) continue;
     let j = k + 1;
-    while (j < sites.length && (closed.has(j) || !pairs(sites[k], sites[j]))) j++;
+    // Only a MARKER opener may skip a stray: a code anchor pairs with the next
+    // untaken site or nothing, so `function shellQuote(` never reaches a
+    // sibling-named anchor thousands of lines on (the ship.js 497-7000 reading).
+    const skips = MARKER_ANCHOR.test(sites[k].anchor);
+    while (j < sites.length && closed.has(j)) j++;
+    while (j < sites.length && skips && !pairs(sites[k], sites[j])) {
+      j++;
+      while (j < sites.length && closed.has(j)) j++;
+    }
+    if (j < sites.length && !pairs(sites[k], sites[j])) j = sites.length;
     if (j < sites.length) {
       out.set(k, j);
       closed.add(j);
