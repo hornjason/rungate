@@ -107,7 +107,7 @@ complete, signed, unexpired waiver.
 | Criterion | What it says | Needs | Test naming it | Issues | Merged PRs |
 |---|---|---|---|---|---|
 | **CRC-A8** | **Fix at the source.** When the reviewer keeps flagging the same thing, the repair goes into the skill, a lint rule, or an instruction file — not into another finding. | test | — | — | #1627 |
-| **CRC-B2** | On a bug fix, the reviewer looks for the root cause. | test | — | #1507 | #1508 |
+| **CRC-B2** | *Removed 2026-12-07 (#3986, Jason's decision).* On a bug fix, the reviewer looks for the root cause. | test | — | #1507 | #1508 |
 | **CRC-B3** | **Several agents look for bugs at the same time** (parallel generation). … | measurement | — | **#1481** #1524 #1509 #1507 (+1 closed) | #1630* #1508 #1360 |
 | **CRC-B6** | The filters are **A/B tested** against real PRs before being kept, **with variance bounded**. … | measurement | — | **#1591** **#1481** #1509 #1476 | #1630* #1516 #1480 #1298 |
 | **CRC-C1** | Security review is a separate automated pass. | test | — | — | #1340 |
@@ -151,5 +151,5 @@ complete, signed, unexpired waiver.
 | **CRC-M10** | **Revert and incident rates are the guardrail.** If they rise, human time was moved, not saved. | measurement | — | — | — |
 | **CRC-M13** | **Whether the reviewer READ anything is recorded, separately from whether it WROTE anything.** `lib/review-execution-reading.ts` already computes `toolCallsByName` and `N … | test | — | — | — |
 | **CRC-M14** | **Every reading names the published version it was taken under.** CI pins `bunx rungate@<version>`, so a merged change to `lib/` is dormant until a release while a merged … | test | — | — | — |
-| **CRC-H2** | Risky code — billing, auto-updater, CI workflows. | review | — | — | — |
+| **CRC-H2** | *Removed 2026-12-07 (#3986, Jason's decision).* Risky code — billing, auto-updater, CI workflows. | review | — | — | — |
 
