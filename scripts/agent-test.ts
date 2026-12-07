@@ -162,7 +162,22 @@ function endSuite() {
   suite = undefined;
 }
 
+// #4030: after the last file, a long run prints `N tests failed:` and each
+// `(fail) <title> [<ms>]` again, with no `path:` header. Those lines are a
+// recap of failures already counted under their own suite, so none is counted
+// again; N is kept to be compared with what was counted.
+const RECAP = /^(\d+) tests? failed:\s*$/;
+let recapN: number | undefined;
+
 function onLine(line: string) {
+  const recap = RECAP.exec(line);
+  if (recap) {
+    endSuite();
+    recapN = Number(recap[1]);
+    lastFail = undefined;
+    return;
+  }
+  if (recapN !== undefined) return;
   const header = SUITE_HEADER.exec(line);
   if (header) {
     endSuite();
@@ -208,6 +223,9 @@ const run = await runSuites();
 console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
+if (recapN !== undefined && recapN !== failedTitles.length) {
+  console.log(`agent-test: UNMEASURED — bun's recap names ${recapN} failures, the suites counted ${failedTitles.length}`);
+}
 if (run.exitCode !== 0) {
   failedTitles.forEach((t, i) => console.log(`agent-test: failed ${t}${timedOut.has(i) ? ` — timed out after ${timeoutMs} ms` : ""}`));
   if (timedOut.size) console.log(`agent-test: ${timedOut.size} timed out of ${failedTitles.length} failed — a timeout is the budget, not an assertion; rerun with --timeout <ms> to see whether it passes`);

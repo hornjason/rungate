@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { callerFrame, OWNER_KEY } from "../lib/no-network-preload";
+import { withReadOwner } from "../lib/branch-protection";
 import { generateConformityTest } from "../lib/scaffold/steps";
 import {
   FILE_LOAD_NAME,
@@ -593,6 +594,64 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       const attempts = parsed.ok ? parsed.attempts : [];
       expect(attempts.map((a) => [a.host, a.file === "" ? "" : "owned"]).sort()).toEqual([["other.invalid", ""], ["owned.invalid", "owned"]]);
       expect(attempts.find((a) => a.host === "owned.invalid")?.file).toBe("a.test.ts");
+    });
+
+    // #4017: the owner is the probe's own doing, so EVERY caller's read is attributed, not only the generated conformity test's.
+    const runProbeCallers = (body: string) => {
+      const d = mkdtempSync(join(tmpdir(), "rungate-no-network-probe-"));
+      writeFileSync(join(d, "caller.test.ts"), [
+        `import { test } from "bun:test";`,
+        `import { githubProtectionProbe } from ${JSON.stringify(join(ROOT, "lib/branch-protection"))};`,
+        `import { LIVE_PROBES, readHumanSteps } from ${JSON.stringify(join(ROOT, "lib/scaffold/human-steps"))};`,
+        body,
+        `test("waits", async () => { await new Promise((r) => setTimeout(r, 50)); });`,
+        ``,
+      ].join("\n"));
+      const log = join(d, "attempts.jsonl");
+      spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "caller.test.ts"], {
+        cwd: d,
+        encoding: "utf8",
+        env: { ...process.env, NO_NETWORK_ATTEMPTS: log, GITHUB_TOKEN: "x", GH_TOKEN: "x", GITHUB_API_URL: "" },
+      });
+      const parsed = parseAttempts(readFileSync(log, "utf8"));
+      return parsed.ok ? parsed.attempts : [];
+    };
+    const viaHumanSteps = [
+      `const none = { kind: "UNMEASURED", why: "stub" } as const;`,
+      `const probes = { ...LIVE_PROBES, slug: () => ({ kind: "READ", value: "o/r" }), boardId: () => none, secret: async () => none, variable: async () => none };`,
+      `await readHumanSteps(".", probes as never);`,
+    ].join("\n");
+
+    test("a frameless githubProtectionProbe read is charged to the test file that called it, for the probe called directly and through readHumanSteps", () => {
+      for (const [how, body] of [["directly", `await githubProtectionProbe("o/r");`], ["through readHumanSteps", viaHumanSteps]] as const) {
+        const attempts = runProbeCallers(body);
+        expect(attempts.length, `${how}: the probe read nothing outside the tree, so this proves nothing`).toBeGreaterThan(0);
+        expect(attempts.filter((a) => a.file !== "caller.test.ts").map((a) => [a.host, a.file, a.via]), `${how}: a read charged to no file`).toEqual([]);
+      }
+    }, 60000);
+
+    test("the probe leaves no owner behind, and never overwrites one a file set", () => {
+      const attempts = runProbeCallers([
+        `await githubProtectionProbe("o/r");`,
+        `if (Reflect.has(globalThis, ${JSON.stringify(OWNER_KEY)})) throw new Error("owner leaked");`,
+        `Reflect.set(globalThis, ${JSON.stringify(OWNER_KEY)}, "claimed.test.ts");`,
+        `await githubProtectionProbe("o/r");`,
+        `if (Reflect.get(globalThis, ${JSON.stringify(OWNER_KEY)}) !== "claimed.test.ts") throw new Error("owner overwritten");`,
+        `Reflect.deleteProperty(globalThis, ${JSON.stringify(OWNER_KEY)});`,
+      ].join("\n"));
+      expect(new Set(attempts.map((a) => a.file))).toEqual(new Set(["caller.test.ts", "claimed.test.ts"]));
+    }, 60000);
+
+    test("a probe still running keeps the owner key when another that started with it finishes first, and the last one clears it", async () => {
+      const key = () => Reflect.get(globalThis, OWNER_KEY);
+      const seen: unknown[] = [];
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      await Promise.all([
+        withReadOwner(async () => { await sleep(5); }),
+        withReadOwner(async () => { await sleep(60); seen.push(key()); }),
+      ]);
+      expect(seen).toEqual(["test/live-sources.test.ts"]);
+      expect(Reflect.has(globalThis, OWNER_KEY), "the last probe to finish clears the key").toBe(false);
     });
 
     test("a file declared for one source does not declare a frameless read of another", () => {
