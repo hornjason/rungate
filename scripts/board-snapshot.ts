@@ -1217,7 +1217,7 @@ export async function main(
   }
   if (closingUnread !== null) {
     console.error(
-      `board-snapshot: UNMEASURED — ${closingUnread}, so repoIssues is omitted and criteria-named reads UNMEASURED. ` +
+      `board-snapshot: UNMEASURED — ${closingUnread}, so repoIssues is omitted and every reading built on it (criteria-named, and the others that count the open issues) reads UNMEASURED. ` +
         `That is not a pull request closing nothing.`,
     );
   }
