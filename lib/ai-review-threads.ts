@@ -462,6 +462,9 @@ export function heldThreadsFromJson(text: string | null | undefined): HeldThread
     if (typeof node !== "object" || node === null) continue;
     const n = node as Record<string, unknown>;
     if (typeof n.id !== "string") continue;
+    // A resolved thread holds no place: a reply there reopens nothing, so the
+    // finding would leave the plan and no open thread would hold the merge.
+    if (n.isResolved === true) continue;
     const replies = Array.isArray(n.replies) ? n.replies : [];
     held.push({
       id: n.id,
@@ -599,7 +602,7 @@ async function postReviewThreadsBody(
   comment: AiReviewPullCommenter | undefined,
   clearPending: AiReviewPendingClearer | undefined,
   repeats: AiReviewRepeatReplies | undefined,
-  tally: { replied: number },
+  tally: { replied: number; answered: number },
 ): Promise<AiReviewThreadsResult> {
   const detail: string[] = [];
 
@@ -652,6 +655,7 @@ async function postReviewThreadsBody(
         detail.push(`${where}: the reply on the thread that holds the line was refused (${answer.status ?? "no status"}), so the finding opens a thread`);
       }
     }
+    tally.answered = answered.size;
     if (answered.size > 0) reading = { ...reading, reported: reading.reported.filter(i => !answered.has(i)) };
   }
 
@@ -666,7 +670,11 @@ async function postReviewThreadsBody(
     return { outcome: "FAILED", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
   }
   if (requests.length === 0) {
-    detail.push("the reading located no finding that could be anchored to a path in this diff");
+    detail.push(
+      tally.answered > 0
+        ? `${tally.answered} ${tally.answered === 1 ? "finding was" : "findings were"} answered as a reply on the thread that holds the line, and the rest located nothing to anchor in this diff`
+        : "the reading located no finding that could be anchored to a path in this diff",
+    );
     return { outcome: "NOTHING_TO_POST", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
   }
 
@@ -963,7 +971,7 @@ export async function postReviewThreads(
   clearPending?: AiReviewPendingClearer,
   repeats?: AiReviewRepeatReplies,
 ): Promise<AiReviewThreadsResult> {
-  const tally = { replied: 0 };
+  const tally = { replied: 0, answered: 0 };
   const result = await postReviewThreadsBody(reading, post, keyFor, fork, comment, clearPending, repeats, tally);
   return tally.replied === 0 ? result : { ...result, replied: tally.replied };
 }

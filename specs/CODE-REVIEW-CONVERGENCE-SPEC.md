@@ -2083,9 +2083,9 @@ that thread, naming the round and the head, instead of opening a thread. An
 exact key match needs nothing more; an anchor-only match also needs the line
 text to name one line of its file (`anchorIsUnique`, the suppression gate's own
 rule). A refused reply keeps its finding, which opens a thread as before; no
-thread list means no reply. Limits: a reply on a resolved thread does not
-reopen it, and a repeat at a line whose text recurs in its file still opens a
-thread.
+thread list means no reply. A resolved thread holds no place, because a reply
+on it reopens nothing: a repeat at its line opens a thread. Limit: a repeat at
+a line whose text recurs in its file still opens a thread.
 
 ### Phase 2 — stop the false findings
 

@@ -1611,3 +1611,36 @@ describe("CRC-N8: the posting command wires the replier from the carry step's th
     expect(anchorIsUnique(undefined, finding, anchor)).toBe(false);
   });
 });
+
+describe("CRC-N8: only an open thread holds a place", () => {
+  const first = { severity: "high", file: "src/a.ts", line: 12, summary: "off-by-one at the end", failure_scenario: "n=0" };
+  const TEXT = "const n = items.length - 1;";
+  const keyFor = (f: Record<string, unknown>) => carryKey(f, TEXT);
+  const body = threadBody(first, keyFor(first));
+
+  test("a resolved thread is not held: the carry list reads it as nothing, so the finding opens a thread", () => {
+    const raw = JSON.stringify([
+      { id: "T_open", isResolved: false, body, replies: [] },
+      { id: "T_done", isResolved: true, body, replies: [] },
+    ]);
+    expect(heldThreadsFromJson(raw)!.map(t => t.id)).toEqual(["T_open"]);
+  });
+
+  test("an answered round says so, and does not say the reading located no finding", async () => {
+    const reading = {
+      outcome: "BLOCKED",
+      reported: [first],
+      blockingReported: [first],
+      unlocatableReported: null,
+    } as unknown as AiReviewFindingsReading;
+    const result = await postReviewThreads(reading, async () => ({ ok: true }), keyFor, false, undefined, undefined, {
+      held: [{ id: "T_1", keys: threadKeysFrom(body), replies: [] }],
+      head: "c".repeat(40),
+      unique: () => true,
+      reply: async () => ({ ok: true }),
+    });
+    expect(result.replied).toBe(1);
+    expect(result.detail.join("\n")).not.toContain("located no finding");
+    expect(result.detail.join("\n")).toContain("answered as a reply");
+  });
+});
