@@ -1,6 +1,9 @@
 /**
- * Builds toward the circuit-breaker criterion of specs/CODE-REVIEW-CONVERGENCE-SPEC.md, which stays open: circuit breakers
- * tighten approval when revert/incident rates move (#3142).
+ * CRC-F5: circuit breakers tighten approval when revert/incident rates move
+ * (specs/CODE-REVIEW-CONVERGENCE-SPEC.md; decision built in #3142, claimed in #3469).
+ * The claim is the single test titled "CRC-F5: ..." at the end of this file.
+ * It covers the decision only: Jason dropped the second-reviewer half on
+ * 2026-12-07 (#3986), and nothing calls the breaker from a live approval path.
  *
  * The breaker is a pure function of the guardrail reading (`lib/guardrail-rates`)
  * and the risk reading (`lib/risk-tier`). Each test builds a guardrail reading
@@ -13,6 +16,7 @@ import { classifyChange, type RiskReading } from "../lib/risk-tier";
 import {
   BREAKER_FLOOR_BOTH_RATES_ROSE,
   BREAKER_FLOOR_ONE_RATE_ROSE,
+  type BreakerState,
   readBreaker,
   tightenApproval,
 } from "../lib/review-circuit-breaker";
@@ -133,5 +137,27 @@ describe("the tightened detail does not tell a reader to arm auto-merge", () => 
     const out = tightenApproval(low, rose);
     expect(out.humansRequired).toBe(1);
     expect(out.detail.join(" ")).not.toContain("Arm auto-merge");
+  });
+});
+
+describe("CRC-F5: the breaker's decision across the whole reading", () => {
+  test("CRC-F5: circuit breakers tighten approval when revert/incident rates move", () => {
+    const rows: Array<[RateTrend, RateTrend, BreakerState, 0 | 1 | 2]> = [
+      ["HELD", "HELD", "CLOSED", 0],
+      ["ROSE", "HELD", "OPEN", 1],
+      ["HELD", "ROSE", "OPEN", 1],
+      ["ROSE", "ROSE", "OPEN", 2],
+      ["HELD", "UNMEASURED", "UNMEASURED", 0],
+    ];
+    for (const [revert, incident, state, required] of rows) {
+      const breaker = readBreaker(guardrail(revert, incident));
+      expect([revert, incident, breaker.state]).toEqual([revert, incident, state]);
+      // A LOW change needs nobody on its own; the tightened count is the breaker's alone.
+      expect(tightenApproval(lowChange(), breaker).humansRequired).toBe(required);
+    }
+    // Moving the rate is the only difference between the first two rows.
+    expect(tightenApproval(lowChange(), readBreaker(guardrail("HELD", "HELD"))).humansRequired).not.toBe(
+      tightenApproval(lowChange(), readBreaker(guardrail("ROSE", "HELD"))).humansRequired,
+    );
   });
 });
