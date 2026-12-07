@@ -52,7 +52,8 @@ export const REFUSE_EXIT = 1;
 
 /**
  * Printed on stderr with a refusal, only when every reading
- * the exit counts was MEASURED and short (none unmeasured, no source failure).
+ * the exit counts that is not met was MEASURED and short (met readings may sit
+ * beside the short one; none unmeasured, no source failure).
  * A crash, a rate limit or an unreadable board exits the same code without it,
  * so a consumer that must tell "the board is short" from "the tool failed"
  * (SC-2850: a merge-base take) reads this marker, never the exit code.
