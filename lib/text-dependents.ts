@@ -922,9 +922,9 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
 
 /**
  * Does a reader's code name the subject: its repo path, its basename, or its
- * stem (`agent-test` for `scripts/agent-test.ts`, as in an import specifier
- * or a test's own file name). A stem under six characters (`index`, `utils`)
- * is a word every tree uses, so it counts only through the path or basename.
+ * stem as the tail of an import specifier (`../scripts/agent-test`). A bare
+ * word equal to the stem is a word every tree uses, so it counts only
+ * through the path, the basename or an import specifier.
  */
 function readerNames(code: string, path: string): boolean {
   if (code.includes(path)) return true;
@@ -933,11 +933,11 @@ function readerNames(code: string, path: string): boolean {
   let re = stemPatterns.get(path);
   if (!re) {
     const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // Basename, on a word boundary (`git.ts` is not in `digit.ts`); a stem of
-    // six or more characters, on one; any stem as the tail of an import
-    // specifier (`'../lib/ship'`), where its leading `/` is the boundary.
+    // Basename, on a word boundary (`git.ts` is not in `digit.ts`); a stem
+    // only as the tail of an import specifier (`'../lib/ship'`), where its
+    // leading `/` is the boundary. A bare word equal to the stem (`const
+    // report = …`) does not name the file (#4018 review round 6).
     const parts = [`(?:^|[^A-Za-z0-9_-])${esc(base)}(?![A-Za-z0-9_-])`];
-    if (stem.length >= 6) parts.push(`(?:^|[^A-Za-z0-9_-])${esc(stem)}(?![A-Za-z0-9_-])`);
     parts.push(`/${esc(stem)}(?:\\.[jt]sx?)?["'\`]`);
     re = new RegExp(parts.join("|"));
     stemPatterns.set(path, re);

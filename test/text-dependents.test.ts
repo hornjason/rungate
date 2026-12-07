@@ -529,6 +529,17 @@ describe("#4018: an anchor common across readers does not tie a reader that neve
     expect(readersOf(r)).toEqual(["test/names-subject.test.ts", "test/stem-only.test.ts"]);
   });
 
+  test("a reader holding the stem only as a bare word does not name the subject", () => {
+    const root = tree();
+    put(
+      root,
+      "test/bare-word.test.ts",
+      'const subject = build();\nexport const at = "process.exit(";\nexport const r = subject;\n',
+    );
+    const r = textDependents(root, changeLine4);
+    expect(readersOf(r)).toEqual(["test/names-subject.test.ts"]);
+  });
+
   test("a marker anchor is never declined for being common", () => {
     const root = mkdtempSync(join(tmpdir(), "text-dependents-4018-"));
     made.push(root);
