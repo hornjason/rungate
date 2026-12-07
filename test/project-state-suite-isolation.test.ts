@@ -191,7 +191,13 @@ describe("#1135: the project-state suites leave the measured tree alone", () => 
           `const c = spawn("bun", [${JSON.stringify(samplerSrc)}, String(process.pid), ` +
           `${JSON.stringify(log)}, ${JSON.stringify(target)}], ` +
           `{ stdio: "ignore", detached: true, cwd: ${JSON.stringify(dir)} });\n` +
-          `c.unref();\n`,
+          `c.unref();\n` +
+          // Do not die until the sampler is inside its loop, which it proves by
+          // logging the target's resting state. Exiting first makes its very
+          // first parent check fail, and a one-time check at startup would pass
+          // this case while a mid-run orphan (a killed test) still leaked.
+          `import { readFileSync } from "fs";\n` +
+          `for (let i = 0; i < 100 && !readFileSync(${JSON.stringify(log)}, "utf-8").includes("\\t"); i++) Bun.sleepSync(50);\n`,
       );
       const r = spawnSync("bun", [launcher], { encoding: "utf-8" });
       expect(r.status, r.stderr ?? "").toBe(0);
@@ -201,20 +207,13 @@ describe("#1135: the project-state suites leave the measured tree alone", () => 
           .stdout.split("\n")
           .filter(l => l.includes(samplerSrc));
 
-      // Instrument check: the sampler did start. A sampler that died at launch
-      // would also leave nothing behind and this case would pass for nothing.
-      let seen: string[] = [];
-      for (let i = 0; i < 20 && seen.length === 0; i++) {
-        seen = alive();
-        if (seen.length === 0) spawnSync("sleep", ["0.1"]);
-      }
-      // It may legitimately be gone already if it exited fast; the log is the
-      // proof it ran, because it records the target's resting state first.
-      const logged = readFileSync(log, "utf-8");
+      // Instrument check: the sampler was running its loop when the launcher
+      // exited. The launcher waited for this line, so a missing line means the
+      // sampler never started and its absence below would prove nothing.
       expect(
-        seen.length > 0 || logged.includes(target),
-        "the sampler never started, so its exit proves nothing",
-      ).toBe(true);
+        readFileSync(log, "utf-8"),
+        "the sampler never logged, so its exit proves nothing",
+      ).toContain(target + "\t");
 
       let left: string[] = alive();
       for (let i = 0; i < 50 && left.length > 0; i++) {
