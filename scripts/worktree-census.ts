@@ -411,15 +411,15 @@ function holdsNoFiles(abs: string): boolean {
  * The primary checkout of the repository `dir` belongs to (its own root when `dir` is not
  * a linked worktree). The exemptions are read THERE, never from the tree being judged: a
  * branch could otherwise exempt its own ignored files by committing a config entry, and a
- * worktree cut before an entry was added would never see it (#3989). A failed lookup falls
- * back to `dir`, which can only keep more.
+ * worktree cut before an entry was added would never see it (#3989). A failed lookup is
+ * `null`: no exemptions at all, never the judged tree, so it can only keep more.
  */
-function primaryCheckoutOf(dir: string): string {
+function primaryCheckoutOf(dir: string): string | null {
   try {
     const common = censusGit(["--no-optional-locks", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
-    return common === "" ? dir : dirname(common);
+    return common === "" ? null : dirname(common);
   } catch {
-    return dir;
+    return null;
   }
 }
 
@@ -434,7 +434,10 @@ function primaryCheckoutOf(dir: string): string {
  */
 export function holdsIgnoredWork(
   dir: string,
-  rebuiltIgnored: () => string[] = () => configuredRebuiltIgnored(primaryCheckoutOf(dir)),
+  rebuiltIgnored: () => string[] = () => {
+    const primary = primaryCheckoutOf(dir);
+    return primary === null ? [] : configuredRebuiltIgnored(primary);
+  },
   regenerated: ReadonlySet<string> = regeneratedLiteralPaths(),
 ): string[] {
   let out: string;
