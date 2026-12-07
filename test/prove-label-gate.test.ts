@@ -28,9 +28,9 @@
  * exist. `test/ticked-sc-cover.test.ts` keeps the absence scan; this keeps
  * the behaviour.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
@@ -315,10 +315,11 @@ describe("SC-1490: a token-less environment is UNMEASURED, which is not clean", 
  * stderr never reaches it.
  */
 describe("SC-1491: the gate check, spawned over planted state", () => {
-  const PLANT = join(tmpdir(), "rungate-405-gate-check");
+  let PLANT = "";
+  beforeAll(() => { PLANT = mkdtempSync(join(tmpdir(), "rungate-405-gate-check-")); });
+  afterAll(() => { rmSync(PLANT, { recursive: true, force: true }); });
 
   function runCheck(env: Record<string, string>) {
-    mkdirSync(PLANT, { recursive: true });
     writeFileSync(
       join(PLANT, "workflow-state.json"),
       // `test/repo` does not exist, which is the point: no token means the
