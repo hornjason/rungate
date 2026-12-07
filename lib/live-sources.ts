@@ -77,6 +77,9 @@ export const LIVE_SOURCE_CASES: readonly LiveSourceCase[] = [
   { file: "test/distribution-standing.test.ts", name: "the live tree's version is one a consumer can obtain, or is being published now", source: "npm-registry", where: "release", why: "asks the registry whether a consumer can obtain the tree's version" },
   { file: "test/distribution-standing.test.ts", name: "the registry read is real — it resolves the package this repo publishes", source: "npm-registry", where: "release", why: "asserts the registry returned a usable version for this package" },
   { file: "test/distribution-currency.test.ts", name: "the live reading was TAKEN — a registry nobody could reach reds here", source: "npm-registry", where: "release", why: "asserts a registry reading happened; UNMEASURED without the registry" },
+  // The next describe's beforeAll reads the registry; a hook has no `line=`, so the
+  // preload charges its attempts to the case nearest above it (#3977).
+  { file: "test/distribution-currency.test.ts", name: "the constant is declared exactly once in the module", source: "npm-registry", where: "release", why: "carries the attempts of the beforeAll right below it, which reads the registry: a hook has no line of its own" },
   { file: "test/published-artifact.test.ts", name: "the live standing is MEASURED — a registry nobody could reach reds here", source: "npm-registry", where: "release", why: "asserts the tarball standing was measured against the registry" },
   { file: "test/published-artifact.test.ts", name: "the live reading is RECORDED, and whether it gates is a release decision", source: "npm-registry", where: "release", why: "records the live registry reading" },
   { file: "test/publish-window.test.ts", name: "it resolves the package this repo publishes", source: "npm-registry", where: "release", why: "resolves this repo's package name against the registry" },
