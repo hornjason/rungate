@@ -869,7 +869,12 @@ describe("#1225: the harmful-change count, and the field it is read from", () =>
     // `citedIdentifiers` (#3446) was judged on 2026-12-02 and is NOT a remedy:
     // it names the identifiers the finding is about, so the pre-check can read
     // them at the head. It carries no replacement code to run.
+    //
+    // `carries` (#3971) was judged on 2026-12-07 and is NOT a remedy: it is the
+    // id of an earlier finding the reviewer copies so the split gate can find
+    // that finding's thread. It carries no code to write over the candidate.
     expect(Object.keys(AI_REVIEW_FINDING_FIELDS).sort()).toEqual([
+      "carries",
       "citedIdentifiers",
       "defectClass",
       "existenceClaim",
