@@ -2160,7 +2160,7 @@ person*. Its exit condition in the phase exit table is unchanged.
 CRC-F3, CRC-F4, CRC-F5, CRC-N5. Last because none of them moves
 rounds-to-pass. CRC-F5 is a gap the source admits on its own side. It was
 placed *Blocked — needs a second person* by ADR-040 and returns here on
-2026-12-07, when that half was dropped (see its entry). CRC-H2 (risky code
+2026-12-07, when that half was dropped (see its entry), and is now ticked (#3469) for the breaker's decision only: it is not wired into an approval path. CRC-H2 (risky code
 requires a human) was removed on 2026-12-07 and is no longer placed.
 
 **Four more join them, by that same test.** CRC-F2 (new behaviour ships
