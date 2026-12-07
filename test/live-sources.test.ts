@@ -13,6 +13,8 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { callerFrame, OWNER_KEY } from "../lib/no-network-preload";
+import { generateConformityTest } from "../lib/scaffold/steps";
 import {
   FILE_LOAD_NAME,
   LIVE_SOURCE_CASES,
@@ -22,6 +24,7 @@ import {
   parseAttempts,
   parseJunitCases,
   parseUnhandledFiles,
+  sourceOfHost,
   undeclaredAttempts,
   registryCasesRun,
   REGISTRY_READING_ENV,
@@ -418,12 +421,44 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
   test("an attempt with no test frame is undeclared; one above every case is declared only when the list names its file", () => {
     const cases = parseJunitCases(xml());
     expect(undeclaredAttempts([{ host: "h", file: "", line: 0 }], cases, DECLARED).map((u) => u.label)).toEqual(["(no test frame on the stack)"]);
-    const hook = { host: "h", file: FILE, line: 3 };
+    const hook = { host: "api.github.com", file: FILE, line: 3 };
     // A declared case does not excuse a hook; only an entry naming a hook does.
     expect(undeclaredAttempts([hook], cases, DECLARED)).toHaveLength(1);
     const withHook: LiveSourceCase[] = [...DECLARED, { file: FILE, name: "(unnamed)", source: "github-api", where: "merge-base", why: "planted hook" }];
     expect(undeclaredAttempts([hook], cases, withHook)).toEqual([]);
     expect(undeclaredAttempts([hook], cases, [])).toHaveLength(1);
+  });
+
+  test("an attempt with no test frame names the repo code that made it, when the log says (#3977)", () => {
+    const cases = parseJunitCases(xml());
+    const parsed = parseAttempts('{"host":"api.github.com","file":"","line":0,"via":"lib/github.ts:41"}\n');
+    expect(parsed.ok && parsed.attempts[0].via).toBe("lib/github.ts:41");
+    const labels = undeclaredAttempts(parsed.ok ? parsed.attempts : [], cases, DECLARED).map((u) => u.label);
+    expect(labels).toEqual(["(no test frame on the stack; called from lib/github.ts:41)"]);
+    // the preload side: skips its own frame and node_modules, takes the innermost repo frame
+    const stack = ["Error", "    at record (/w/lib/no-network-preload.ts:90:5)", "    at x (/w/node_modules/p/i.js:1:1)", "    at fetchIt (/w/lib/github.ts:41:9)", "    at y (/w/lib/z.ts:2:2)"].join("\n");
+    expect(callerFrame(stack, "/w")).toBe("lib/github.ts:41");
+    expect(callerFrame("Error\n    at native", "/w")).toBe("");
+  });
+
+  // The cases the first run of the job named on main (PR #3987, 2026-12-07 14:00Z). Each is a case whose
+  // verdict reads the registry; leaving one off the list is what turned shards 2 and 4 red.
+  test("the cases the no-network job named on main are on the declared list (#3977)", () => {
+    const named: Array<[string, string]> = [
+      ["test/instruction-compliance.test.ts", "at least one external tool is available"],
+      ["test/instruction-compliance.test.ts", "#755: agent briefs are read by at least one tool"],
+      ["test/instruction-compliance.test.ts", "#755: AGENTS.md is read by at least one tool"],
+      ["test/distribution-contents-refusal.test.ts", "the step's own shell: STALE raises mismatch and the version; UNMEASURED raises only the version"],
+      ["test/published-artifact.test.ts", FILE_LOAD_NAME],
+    ];
+    for (const [file, name] of named) {
+      expect(LIVE_SOURCE_CASES.some((d) => d.file === file && d.name === name), `${file} :: ${name}`).toBe(true);
+    }
+    // and the registry reading by that file's top level is excused by the file-level entry, not by a case entry
+    const top = { host: "registry.npmjs.org", file: "test/published-artifact.test.ts", line: 66 };
+    const cases = [{ file: "test/published-artifact.test.ts", classname: "", name: "later case", line: 200, failed: false }];
+    expect(undeclaredAttempts([top], cases, LIVE_SOURCE_CASES)).toEqual([]);
+    expect(undeclaredAttempts([top], cases, LIVE_SOURCE_CASES.filter((d) => !(d.file === top.file && d.name === FILE_LOAD_NAME)))).toHaveLength(1);
   });
 
   test("an unreadable attempts log is UNMEASURED, never GREEN", () => {
@@ -499,6 +534,82 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       const missing = spawnSync("bun", [script, reportPath, "", join(dir, "never-written.jsonl")], { encoding: "utf8" });
       expect(missing.status).toBe(1);
       expect(missing.stdout).toContain("UNMEASURED");
+    });
+
+    // The attempt scaffold-conformity's top level makes: after an await no frame of the file remains (#3977).
+    const frameless = (owner: string | null): string => [
+      `import { test } from "bun:test";`,
+      ...(owner ? [`Reflect.set(globalThis, ${JSON.stringify(OWNER_KEY)}, ${JSON.stringify(owner)});`] : []),
+      // the continuation runs from a promise the helper made, so no frame of this file is left on the stack
+      `import { go } from "./helper";`,
+      `void go();`,
+      `test("waits", async () => { await new Promise((r) => setTimeout(r, 200)); });`,
+      ``,
+    ].join("\n");
+    const runFrameless = (owner: string | null) => {
+      const d = mkdtempSync(join(tmpdir(), "rungate-no-network-owner-"));
+      writeFileSync(join(d, "fixture.test.ts"), frameless(owner));
+      writeFileSync(join(d, "helper.ts"), `export const go = () => Promise.resolve().then(() => fetch("http://top-level.invalid.github.com/x").catch(() => {}));\n`);
+      const log = join(d, "attempts.jsonl");
+      spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "fixture.test.ts"], { cwd: d, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
+      const parsed = parseAttempts(readFileSync(log, "utf8"));
+      return parsed.ok ? parsed.attempts : [];
+    };
+
+    test("a top-level read that lost its frames is charged to the file that names itself, and to nobody otherwise", () => {
+      const owned = runFrameless("fixture.test.ts");
+      expect(owned.map((a) => [a.host, a.file])).toEqual([["top-level.invalid.github.com", "fixture.test.ts"]]);
+      const unowned = runFrameless(null);
+      expect(unowned.map((a) => [a.host, a.file])).toEqual([["top-level.invalid.github.com", ""]]);
+      // the declared FILE_LOAD_NAME entry excuses the owned attempt and only that one
+      const file = [{ file: "fixture.test.ts", name: FILE_LOAD_NAME, source: "github-api" as const, where: "release" as const, why: "planted" }];
+      expect(undeclaredAttempts(owned, [], file)).toEqual([]);
+      expect(undeclaredAttempts(unowned, [], file)).toHaveLength(1);
+    });
+
+    test("an owner scoped to one file's probe is not inherited by a frameless read in the next file of the same process", () => {
+      const d = mkdtempSync(join(tmpdir(), "rungate-no-network-leak-"));
+      // a.test.ts is the shape the generator emits: set while the read runs, cleared after
+      writeFileSync(join(d, "a.test.ts"), [
+        `import { test } from "bun:test";`,
+        `import { go } from "./helper";`,
+        `const probe = async () => { Reflect.set(globalThis, ${JSON.stringify(OWNER_KEY)}, "a.test.ts"); try { return await go("http://owned.invalid/x"); } finally { Reflect.deleteProperty(globalThis, ${JSON.stringify(OWNER_KEY)}); } };`,
+        `test("a", async () => { await probe(); });`,
+        ``,
+      ].join("\n"));
+      // b.test.ts never sets the key and reads after a promise hop, so it has no frame either
+      writeFileSync(join(d, "b.test.ts"), [
+        `import { test } from "bun:test";`,
+        `import { go } from "./helper";`,
+        `test("b", async () => { await go("http://other.invalid/x"); });`,
+        ``,
+      ].join("\n"));
+      writeFileSync(join(d, "helper.ts"), `export const go = (u: string) => Promise.resolve().then(() => fetch(u).catch(() => {}));\n`);
+      const log = join(d, "attempts.jsonl");
+      const run = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "a.test.ts", "b.test.ts"], { cwd: d, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
+      expect(run.status).toBe(0);
+      const parsed = parseAttempts(readFileSync(log, "utf8"));
+      expect(parsed.ok).toBe(true);
+      const attempts = parsed.ok ? parsed.attempts : [];
+      expect(attempts.map((a) => [a.host, a.file === "" ? "" : "owned"]).sort()).toEqual([["other.invalid", ""], ["owned.invalid", "owned"]]);
+      expect(attempts.find((a) => a.host === "owned.invalid")?.file).toBe("a.test.ts");
+    });
+
+    test("a file declared for one source does not declare a frameless read of another", () => {
+      const declared = [{ file: "x.test.ts", name: FILE_LOAD_NAME, source: "github-api" as const, where: "release" as const, why: "planted" }];
+      const at = (host: string) => [{ host, file: "x.test.ts", line: 0 }];
+      expect(undeclaredAttempts(at("api.github.com"), [], declared)).toEqual([]);
+      expect(undeclaredAttempts(at("registry.npmjs.org"), [], declared)).toHaveLength(1);
+      expect(undeclaredAttempts(at("unknown.invalid"), [], declared)).toHaveLength(1);
+      expect([sourceOfHost("api.github.com"), sourceOfHost("registry.npmjs.org:443"), sourceOfHost("example.com")]).toEqual(["github-api", "npm-registry", null]);
+    });
+
+    test("the generated conformity test sets the key only while the probe runs and clears it, and the declared list names that file", () => {
+      const generated = generateConformityTest(ROOT);
+      expect(generated).toContain(`Reflect.set(globalThis, "${OWNER_KEY}", "test/scaffold-conformity.test.ts");`);
+      expect(generated).toContain(`Reflect.deleteProperty(globalThis, "${OWNER_KEY}");`);
+      expect(generated).toContain("return await githubProtectionProbe(slug);");
+      expect(LIVE_SOURCE_CASES.some((d) => d.file === "test/scaffold-conformity.test.ts" && d.name === FILE_LOAD_NAME && d.source === "github-api")).toBe(true);
     });
 
     test("without the variable the preload changes nothing and writes nothing", () => {
