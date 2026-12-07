@@ -105,7 +105,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -186,5 +186,47 @@ describe("#799: phase-0 collects from a fixture it built, not one a previous run
     // `.claude/rules/checks-must-be-able-to-fail.md`.
     expect(fixedFixturePaths('const OUTPUT = "/tmp/rungate-phase0-test";')).toEqual(['"/tmp/rungate-phase0-test"']);
     expect(fixedFixturePaths("const OUTPUT = mkdtempSync(join(tmpdir(), 'rungate-phase0-'));")).toEqual([]);
+  });
+});
+
+/**
+ * #4027 — a fixed `/tmp/rungate-*` folder a test creates or removes is
+ * shared by every account and every concurrent run on the machine. A folder
+ * left by another uid (nuc01, uid 1003, 2026-12-03) failed `rm -rf` and `cp`
+ * in `beforeAll` for every later run, and two runs at once write into one
+ * folder. A string that is only compared or passed, never created, is not
+ * the defect and is not counted.
+ *
+ * The signature is the declaration: `const X = "/tmp/rungate-..."`. Every
+ * folder the tests built was named that way; the strings left alone are
+ * object properties and call arguments.
+ */
+const DECLARED_FIXED_SCRATCH = /\b(?:const|let|var)\s+\w+(?:\s*:\s*string)?\s*=\s*["'`]\/tmp\/rungate-[^"'`]*["'`]/;
+
+export function fixedScratchFolders(source: string): { line: number; text: string }[] {
+  return source.split("\n").flatMap((text, i) => (DECLARED_FIXED_SCRATCH.test(text) ? [{ line: i + 1, text: text.trim() }] : []));
+}
+
+describe("#4027: tests build their scratch folders under their own mkdtemp, not a fixed /tmp/rungate-* path", () => {
+  test("AC-1: no test file declares a fixed /tmp/rungate- folder", () => {
+    const TEST_DIR = join(REPO_ROOT, "test");
+    const files = (readdirSync(TEST_DIR, { recursive: true }) as string[])
+      .filter(f => f.endsWith(".ts"))
+      // This file quotes the pattern in AC-2's control; it creates nothing.
+      .filter(f => f !== "phase-0-collection-stability.test.ts");
+    expect(files.length, "the scan read no test files, so an empty list means nothing").toBeGreaterThan(100);
+    const hits = files.flatMap(f =>
+      fixedScratchFolders(readFileSync(join(TEST_DIR, f), "utf-8")).map(h => `test/${f}:${h.line}: ${h.text}`),
+    );
+    expect(hits, "a fixed scratch folder fails for the next account or run that finds it left over. Use mkdtempSync(join(tmpdir(), 'rungate-<name>-')) in beforeAll and rmSync it in afterAll (#4027)").toEqual([]);
+  });
+
+  test("AC-2: the scan sees a declaration and passes a string that is never created", () => {
+    // The control: `[].toEqual([])` also passes over a scanner that matches nothing.
+    expect(fixedScratchFolders('const TMP = "/tmp/rungate-x-test";\n')).toEqual([{ line: 1, text: 'const TMP = "/tmp/rungate-x-test";' }]);
+    expect(fixedScratchFolders("    const dest: string = '/tmp/rungate-y';")).toHaveLength(1);
+    expect(fixedScratchFolders('projectRoot: "/tmp/rungate-harness-contract",')).toEqual([]);
+    expect(fixedScratchFolders('expect(repoMatches("/tmp/rungate-430-abc/fixture.git", "r")).toBe(false);')).toEqual([]);
+    expect(fixedScratchFolders("const TMP = mkdtempSync(join(tmpdir(), 'rungate-x-'));")).toEqual([]);
   });
 });

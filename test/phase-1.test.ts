@@ -1,5 +1,6 @@
-import { test, expect, describe, beforeAll } from "bun:test";
-import { existsSync, readFileSync, mkdirSync, writeFileSync, rmSync } from "fs";
+import { test, expect, describe, beforeAll, afterAll } from "bun:test";
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
 import { execSync, execFileSync, spawnSync } from "child_process";
 import { join, resolve } from "path";
 import { extractConstraints } from "../scripts/extract-constraints";
@@ -7,7 +8,7 @@ import { runScaffoldConformity } from "../lib/conformity";
 import { initFixtureRepo, commitFixture } from "./helpers/git-fixture";
 
 const TEST_PLAN_HASH = "7f28706ac35e58e4";
-const OUTPUT = "/tmp/rungate-phase1-test";
+let OUTPUT = "";
 const HARNESS = resolve(import.meta.dir, "..");
 const SCAFFOLD = join(HARNESS, "scripts", "scaffold-project.ts");
 
@@ -36,8 +37,12 @@ function runConformitySubprocess(root: string, suiteFilter?: string) {
   }
 }
 
+afterAll(() => {
+  rmSync(OUTPUT, { recursive: true, force: true });
+});
+
 beforeAll(() => {
-  execSync(`rm -rf ${OUTPUT}`);
+  OUTPUT = mkdtempSync(join(tmpdir(), "rungate-phase1-"));
   mkdirSync(OUTPUT, { recursive: true });
   mkdirSync(join(OUTPUT, "src"), { recursive: true });
   mkdirSync(join(OUTPUT, "docs"), { recursive: true });
