@@ -477,6 +477,17 @@ export function holdLabelsProblem(board: Record<string, unknown> | undefined): s
   return "board.holdLabels is set but is not a list of non-blank names; fix it by hand (or pass --hold-labels=a,b to replace it), then run again";
 }
 
+const STRING_BOARD_KEYS = ["expediteLabel", "queueLabel", "engineSpec", "milestonePrefix"] as const;
+
+/** Why a set string board key cannot be used, or null: absent, or a string (a blank one included, which reads unset), is fine. A value of another type is corrupt, never a missing one (round 8). */
+export function boardKeyProblem(board: Record<string, unknown> | undefined): string | null {
+  for (const k of STRING_BOARD_KEYS) {
+    const v = board?.[k];
+    if (v !== undefined && v !== null && typeof v !== "string") return `board.${k} is set but is not a string; fix it by hand, then run again`;
+  }
+  return null;
+}
+
 export function boardSetupKeys(
   current: Record<string, unknown> | undefined,
   ask: { holdLabels: readonly string[] | null; engineSpec: string | null; milestonePrefix: string | null },
@@ -490,8 +501,9 @@ export function boardSetupKeys(
     out.holdLabels = [...DEFAULT_HOLD_LABELS];
   }
   const fill = (key: string, value: string | null) => {
-    // Anything but a non-blank string reads as unset, the same reading step 5 takes (missingBoardKeys).
-    if (value !== null && (typeof board[key] !== "string" || (board[key] as string).trim() === "")) out[key] = value;
+    // Absent, null or a blank string reads as unset. A value of another type is corrupt: `boardKeyProblem` refuses it before this runs, and it is never overwritten here.
+    const v = board[key];
+    if (value !== null && (v === undefined || v === null || (typeof v === "string" && v.trim() === ""))) out[key] = value;
   };
   fill("expediteLabel", DEFAULT_EXPEDITE_LABEL);
   fill("queueLabel", DEFAULT_QUEUE_LABEL);

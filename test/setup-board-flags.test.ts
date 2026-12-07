@@ -11,7 +11,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { missingBoardKeys, readBoardBlock, readLabelNames, SETUP_STEPS, type SetupContext } from "../lib/scaffold/setup-steps";
-import { boardSetupKeys, holdLabelsProblem, DEFAULT_HOLD_LABELS } from "../lib/board-init";
+import { boardKeyProblem, boardSetupKeys, holdLabelsProblem, DEFAULT_HOLD_LABELS } from "../lib/board-init";
 import { boardInitArgs } from "../lib/scaffold/board-step";
 import type { Reading } from "../lib/scaffold/human-steps";
 
@@ -47,9 +47,15 @@ describe("SC-2845: the board row reads the keys --board writes", () => {
     expect(missingBoardKeys(stuck)).toEqual(["engineSpec"]);
     expect(boardSetupKeys(stuck, ask)).toEqual({ engineSpec: "specs/P.md" });
     expect(boardSetupKeys(FULL, ask)).toEqual({});
-    // A non-string key (a number) reads missing in step 5, so the writer replaces it too.
+    // A non-string key (a number) is corrupt: step 5 reads it missing, the writer never overwrites it, and board-init refuses it (round 8).
     expect(missingBoardKeys({ ...FULL, queueLabel: 3 })).toEqual(["queueLabel"]);
-    expect(boardSetupKeys({ ...FULL, queueLabel: 3 }, ask)).toEqual({ queueLabel: expect.any(String) });
+    expect(boardSetupKeys({ ...FULL, queueLabel: 3 }, ask)).toEqual({});
+    for (const k of ["expediteLabel", "queueLabel", "engineSpec", "milestonePrefix"]) {
+      expect(boardKeyProblem({ ...FULL, [k]: 42 })).toContain(`board.${k}`);
+      expect(boardSetupKeys({ ...FULL, [k]: 42 }, ask)[k]).toBeUndefined();
+    }
+    expect(boardKeyProblem(FULL)).toBeNull();
+    expect(boardKeyProblem({ ...FULL, queueLabel: "  " })).toBeNull();
     // A holdLabels that is no list of names (a string, a blank entry) reads missing and is replaced, so step 5 cannot stay OWED under a writer that writes nothing.
     // A set holdLabels that is no list of names is refused before the writer runs, never rewritten.
     for (const bad of ["helm-hold", ["  "], ["mine", ""], [3]]) {
