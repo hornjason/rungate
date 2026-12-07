@@ -38,6 +38,9 @@ const REPO = join(import.meta.dir, "..");
 /** The records the DA owns (#296). A test may read them; nothing here may write them. */
 const DA_OWNED = ["project-state.json", "PROJECT-STATE.md"];
 
+/** Hard cap on a sampler's life: above the suite's own 180 s and 300 s spawnSync timeouts. */
+const SAMPLER_MAX_MS = 10 * 60 * 1000;
+
 /**
  * A sampler that runs in its OWN process.
  *
@@ -48,11 +51,16 @@ const DA_OWNED = ["project-state.json", "PROJECT-STATE.md"];
  */
 const SAMPLER = `
 import { existsSync, readFileSync, appendFileSync } from "fs";
-const [, , out, ...targets] = process.argv;
+const [, , owner, out, ...targets] = process.argv;
 const seen = new Set();
+const deadline = Date.now() + ${SAMPLER_MAX_MS};
 // No SIGTERM handler on purpose. Registering one defers the kill to an event
 // loop this busy wait never yields to, and the sampler would outlive the test.
-for (;;) {
+// It ends itself instead (#4019): the test's \`finally\` never runs when the test
+// process is killed, so the sampler leaves when its parent is no longer the
+// pid that spawned it (the owner comes on argv; reading ppid at start would
+// race a parent that is already gone), or at the hard cap.
+while (process.ppid === Number(owner) && Date.now() < deadline) {
   for (const t of targets) {
     let obs;
     try {
@@ -77,7 +85,7 @@ function statesDuring(targets: string[], work: () => void): Map<string, Set<stri
   writeFileSync(samplerSrc, SAMPLER);
   writeFileSync(log, "");
 
-  const sampler = spawn("bun", [samplerSrc, log, ...targets], { stdio: "ignore" });
+  const sampler = spawn("bun", [samplerSrc, String(process.pid), log, ...targets], { stdio: "ignore" });
   try {
     // Let the sampler record the resting state before anything moves,
     // otherwise a fast write could be the FIRST state seen and read as "never
