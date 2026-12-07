@@ -212,7 +212,7 @@ describe("#3934: a committed board.filingsPerRun above the repository budget rai
     expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 5 } })).repoBudget).toBeUndefined();
     expect(filingsPerRunFor(() => ({ ship: DIRECT })).repoBudget, "ship mode alone never raises it").toBeUndefined();
     // An unusable value is the strict cap and raises nothing.
-    expect(filingsPerRunFor(() => ({ board: { filingsPerRun: 37 } })).repoBudget).toBeUndefined();
+    expect(filingsPerRunFor(() => ({ board: { filingsPerRun: FILING_CAP_OVERRIDE_MAX + 1 } })).repoBudget).toBeUndefined();
   });
 
   test("the repository refusal names the raised budget and the config line", () => {
