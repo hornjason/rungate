@@ -838,6 +838,9 @@ runConfigAccessValidation(ROOT);
 runPromptConfigAccessValidation(ROOT);
 runSuccessDocValidation(ROOT);
 runAiReviewValidation(ROOT);
+// PROTECT-1 reads the branch protection from api.github.com after an await inside octokit, so
+// the no-network job sees no frame of this file on the call: this says whose read it is (#3977).
+Reflect.set(globalThis, "__noNetworkAttemptOwner", "test/scaffold-conformity.test.ts");
 runBranchProtectionValidation(ROOT);
 runWorkflowDriftValidation(ROOT);
 runBoardKeysValidation(ROOT);

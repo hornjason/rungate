@@ -13,7 +13,8 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { callerFrame } from "../lib/no-network-preload";
+import { callerFrame, OWNER_KEY } from "../lib/no-network-preload";
+import { generateConformityTest } from "../lib/scaffold/steps";
 import {
   FILE_LOAD_NAME,
   LIVE_SOURCE_CASES,
@@ -254,6 +255,7 @@ const NOT_YET_GATED = [
   "test/scaffold-installable.test.ts",
   "test/distribution-contents-refusal.test.ts",
   "test/instruction-compliance.test.ts",
+  "test/scaffold-conformity.test.ts",
 ];
 
 describe("#3943: the registry readings of distribution-standing leave pull request and push runs and run in release.yml", () => {
@@ -548,6 +550,42 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       const missing = spawnSync("bun", [script, reportPath, "", join(dir, "never-written.jsonl")], { encoding: "utf8" });
       expect(missing.status).toBe(1);
       expect(missing.stdout).toContain("UNMEASURED");
+    });
+
+    // The attempt scaffold-conformity's top level makes: after an await no frame of the file remains (#3977).
+    const frameless = (owner: string | null): string => [
+      `import { test } from "bun:test";`,
+      ...(owner ? [`Reflect.set(globalThis, ${JSON.stringify(OWNER_KEY)}, ${JSON.stringify(owner)});`] : []),
+      // the continuation runs from a promise the helper made, so no frame of this file is left on the stack
+      `import { go } from "./helper";`,
+      `void go();`,
+      `test("waits", async () => { await new Promise((r) => setTimeout(r, 200)); });`,
+      ``,
+    ].join("\n");
+    const runFrameless = (owner: string | null) => {
+      const d = mkdtempSync(join(tmpdir(), "rungate-no-network-owner-"));
+      writeFileSync(join(d, "fixture.test.ts"), frameless(owner));
+      writeFileSync(join(d, "helper.ts"), `export const go = () => Promise.resolve().then(() => fetch("http://top-level.invalid/x").catch(() => {}));\n`);
+      const log = join(d, "attempts.jsonl");
+      spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "fixture.test.ts"], { cwd: d, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
+      const parsed = parseAttempts(readFileSync(log, "utf8"));
+      return parsed.ok ? parsed.attempts : [];
+    };
+
+    test("a top-level read that lost its frames is charged to the file that names itself, and to nobody otherwise", () => {
+      const owned = runFrameless("fixture.test.ts");
+      expect(owned.map((a) => [a.host, a.file])).toEqual([["top-level.invalid", "fixture.test.ts"]]);
+      const unowned = runFrameless(null);
+      expect(unowned.map((a) => [a.host, a.file])).toEqual([["top-level.invalid", ""]]);
+      // the declared FILE_LOAD_NAME entry excuses the owned attempt and only that one
+      const file = [{ file: "fixture.test.ts", name: FILE_LOAD_NAME, source: "github-api" as const, where: "release" as const, why: "planted" }];
+      expect(undeclaredAttempts(owned, [], file)).toEqual([]);
+      expect(undeclaredAttempts(unowned, [], file)).toHaveLength(1);
+    });
+
+    test("the generated conformity test sets the key the preload reads, and the declared list names that file", () => {
+      expect(generateConformityTest(ROOT)).toContain(`Reflect.set(globalThis, "${OWNER_KEY}", "test/scaffold-conformity.test.ts");`);
+      expect(LIVE_SOURCE_CASES.some((d) => d.file === "test/scaffold-conformity.test.ts" && d.name === FILE_LOAD_NAME && d.source === "github-api")).toBe(true);
     });
 
     test("without the variable the preload changes nothing and writes nothing", () => {

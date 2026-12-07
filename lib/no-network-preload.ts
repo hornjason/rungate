@@ -72,6 +72,29 @@ export function callerFrame(stack: string, cwd: string): string {
   return "";
 }
 
+/**
+ * The global a test file sets to its own path when its top level calls something that
+ * reads outside the tree after an `await` inside a library (octokit's hooks): the
+ * attempt then has no frame of the file left, and is charged to the file named here.
+ * The generated test/scaffold-conformity.test.ts sets it (lib/scaffold/steps.ts spells
+ * the key as a literal, since a consumer's copy imports nothing from here). The last
+ * file to set it owns every frameless attempt after it.
+ */
+export const OWNER_KEY = "__noNetworkAttemptOwner";
+
+/**
+ * A stack with no test file and no repo file (an attempt from a timer or a promise
+ * continuation inside node_modules) still has frames: the first few, outside this
+ * preload, are the only trace of who made the call.
+ */
+export function stackHead(stack: string): string {
+  const frames = stack
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("at ") && !l.includes("no-network-preload"));
+  return frames.slice(0, 5).join(" < ");
+}
+
 function hostOf(arg: unknown): string {
   try {
     if (typeof arg === "string") return new URL(arg).hostname;
@@ -102,11 +125,16 @@ export function install(path: string, cwd = process.cwd()): void {
     Error.stackTraceLimit = Infinity;
     const stack = new Error().stack ?? "";
     Error.stackTraceLimit = limit;
-    const { file, line } = testFrame(stack, cwd);
+    const framed = testFrame(stack, cwd);
+    // A top-level call whose read happens after an `await` inside a library (octokit's
+    // hooks) has no test frame left at all: a file that says so owns it (#3977).
+    const claimed = (globalThis as Record<string, unknown>)[OWNER_KEY];
+    const owner = framed.file === "" && typeof claimed === "string" ? claimed : "";
+    const { file, line } = owner ? { file: owner, line: 0 } : framed;
     const attempt: Attempt = { host, file, line };
     // With no test frame (an attempt after an `await` loses the case's frames) the
     // log still names the repo code that made the call, so the reader can say who (#3977).
-    if (file === "") attempt.via = callerFrame(stack, cwd);
+    if (file === "") attempt.via = callerFrame(stack, cwd) || stackHead(stack);
     appendFileSync(path, JSON.stringify(attempt) + "\n");
   };
 
