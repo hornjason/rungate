@@ -11,7 +11,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { missingBoardKeys, readBoardBlock, readLabelNames, SETUP_STEPS, type SetupContext } from "../lib/scaffold/setup-steps";
-import { boardSetupKeys, DEFAULT_HOLD_LABELS } from "../lib/board-init";
+import { boardSetupKeys, holdLabelsProblem, DEFAULT_HOLD_LABELS } from "../lib/board-init";
 import { boardInitArgs } from "../lib/scaffold/board-step";
 import type { Reading } from "../lib/scaffold/human-steps";
 
@@ -51,12 +51,12 @@ describe("SC-2845: the board row reads the keys --board writes", () => {
     expect(missingBoardKeys({ ...FULL, queueLabel: 3 })).toEqual(["queueLabel"]);
     expect(boardSetupKeys({ ...FULL, queueLabel: 3 }, ask)).toEqual({ queueLabel: expect.any(String) });
     // A holdLabels that is no list of names (a string, a blank entry) reads missing and is replaced, so step 5 cannot stay OWED under a writer that writes nothing.
-    // A list with a blank entry keeps the names it has.
-    expect(boardSetupKeys({ ...FULL, holdLabels: ["mine", ""] }, ask)).toEqual({ holdLabels: ["mine"] });
-    for (const bad of ["helm-hold", ["  "], [3]]) {
+    // A set holdLabels that is no list of names is refused before the writer runs, never rewritten.
+    for (const bad of ["helm-hold", ["  "], ["mine", ""], [3]]) {
       const b = { ...FULL, holdLabels: bad };
       expect(missingBoardKeys(b)).toEqual(["holdLabels"]);
-      expect(boardSetupKeys(b, ask)).toEqual({ holdLabels: [...DEFAULT_HOLD_LABELS] });
+      expect(holdLabelsProblem(b)).not.toBeNull();
+      expect(boardSetupKeys(b, ask)).toEqual({});
     }
   });
 

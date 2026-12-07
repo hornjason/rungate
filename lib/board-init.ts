@@ -40,7 +40,6 @@
  * changed keeps them, like any adopted board.
  */
 
-import { existsSync } from "node:fs";
 import { type PullRequestAuthor, updateBotAuthored } from "./closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "./github";
 import setupLabelData from "../config/board-setup-labels.json";
@@ -467,9 +466,17 @@ const isSetKey = (v: unknown): v is string => typeof v === "string" && v.trim() 
  * `holdLabels` is replaced only when the person asked for a list (`--hold-labels
  * a,b`); every other key is written into an UNSET key only, because a value
  * somebody set is a decision (`.claude/rules/config-access.md`), an empty
- * `holdLabels` list included. Only a `holdLabels` that is not a list of names is
- * repaired: it keeps its valid names, or takes the default when it has none.
+ * `holdLabels` list included. One that is no list of names is refused by
+ * `holdLabelsProblem` before this runs, never rewritten.
  */
+/** Why a set `board.holdLabels` cannot be used, or null: absent, or a list of non-blank names (an empty list included), is fine. A corrupt value is never read as a missing one. */
+export function holdLabelsProblem(board: Record<string, unknown> | undefined): string | null {
+  const v = board?.holdLabels;
+  if (v === undefined || v === null) return null;
+  if (Array.isArray(v) && v.every(l => typeof l === "string" && l.trim() !== "")) return null;
+  return "board.holdLabels is set but is not a list of non-blank names; fix it by hand (or pass --hold-labels=a,b to replace it), then run again";
+}
+
 export function boardSetupKeys(
   current: Record<string, unknown> | undefined,
   ask: { holdLabels: readonly string[] | null; engineSpec: string | null; milestonePrefix: string | null },
@@ -478,10 +485,9 @@ export function boardSetupKeys(
   const out: Record<string, unknown> = {};
   if (ask.holdLabels !== null) {
     if (JSON.stringify(board.holdLabels) !== JSON.stringify(ask.holdLabels)) out.holdLabels = [...ask.holdLabels];
-  } else if (!Array.isArray(board.holdLabels) || !board.holdLabels.every(l => typeof l === "string" && l.trim() !== "")) {
-    // An empty list is a decision and stays. A list with a blank or non-string entry keeps its valid names; anything else unusable (no list, or no valid name) reads as unset, as step 5 does (missingBoardKeys).
-    const kept = Array.isArray(board.holdLabels) ? board.holdLabels.filter((l): l is string => typeof l === "string" && l.trim() !== "").map(l => l.trim()) : [];
-    out.holdLabels = kept.length > 0 ? kept : [...DEFAULT_HOLD_LABELS];
+  } else if (board.holdLabels === undefined || board.holdLabels === null) {
+    // Only an absent key takes the default. A set one, an empty list included, is a decision; one that is no list of names is refused by `holdLabelsProblem`, never rewritten.
+    out.holdLabels = [...DEFAULT_HOLD_LABELS];
   }
   const fill = (key: string, value: string | null) => {
     // Anything but a non-blank string reads as unset, the same reading step 5 takes (missingBoardKeys).
@@ -540,8 +546,7 @@ export type BoardFlags =
  * Whether scaffold is asked to make the board. `--setup` turns it on as `new`
  * (an adopted board when `board.id` is set), except in an audit, where a bare
  * `--setup` only reads (#3900). `--hold-labels` alone also turns it on. The
- * value of `--hold-labels` is `=`-attached (`--hold-labels=a,b`); the bare flag
- * takes none and means the default list.
+ * list of `--hold-labels` is `=`-attached (`--hold-labels=a,b`); a bare flag is refused. Without the flag, the default list is written into an absent key.
  */
 export function parseBoardFlags(args: string[], opts: { audit: boolean }): BoardFlags {
   const valueAts: number[] = [];
@@ -563,10 +568,8 @@ export function parseBoardFlags(args: string[], opts: { audit: boolean }): Board
         holdLabels = raw.split(",").map(s => s.trim()).filter(s => s !== "");
         if (holdLabels.length === 0) return { kind: "refused", why: "--hold-labels= needs at least one label" };
       }
-      // The bare flag takes no value: a value is only ever `=`-attached. A following word that is no existing path is a value somebody meant, so it is refused, never read as the path nor dropped.
-      else if (args[i + 1] !== undefined && !args[i + 1].startsWith("--") && !existsSync(args[i + 1])) {
-        return { kind: "refused", why: `--hold-labels takes its list after an =, as --hold-labels=${args[i + 1]}` };
-      }
+      // No token is guessed at: the list is `=`-attached or there is none.
+      else return { kind: "refused", why: "--hold-labels needs its list after an =, as --hold-labels=a,b" };
     }
   }
   if (!asked) return opts.audit || !args.includes("--setup") ? { kind: "off" } : { kind: "on", board: "new", holdLabels: null, valueAts };

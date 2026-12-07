@@ -30,7 +30,7 @@
 import { resolve } from "path";
 
 import {
-  boardInit, boardSetupKeys, describeLeftOff, ensureLabels, parseBoardFlags, setupLabelsFor,
+  boardInit, boardSetupKeys, holdLabelsProblem, describeLeftOff, ensureLabels, parseBoardFlags, setupLabelsFor,
   type BoardApi, type LabelApi, type ProjectReading,
 } from "../lib/board-init";
 import { readBoardIdReading } from "../lib/config-readers";
@@ -275,6 +275,8 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
     const raw = resolved.status === "resolved" ? (resolved.config as Record<string, unknown>).board : undefined;
     if (raw !== undefined && (raw === null || typeof raw !== "object" || Array.isArray(raw))) return refuse("board in the config is not a block, so its keys cannot be written");
     const current = raw as Record<string, unknown> | undefined;
+    const problem = holdLabelsProblem(current);
+    if (problem !== null && holdLabels === null) return refuse(problem);
     const spec = expectedBoardKeys(projectRoot);
     keys = boardSetupKeys(current, { holdLabels, engineSpec: spec.engineSpec, milestonePrefix: spec.milestonePrefix });
     wantedLabels = setupLabelsFor({ ...(current ?? {}), ...keys });
