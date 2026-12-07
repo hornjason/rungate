@@ -324,6 +324,14 @@ export function casesOfAttempt(a: Attempt, cases: readonly SuiteCase[]): SuiteCa
   return bestLine === 0 ? [] : cases.filter((c) => c.file === a.file && c.line === bestLine);
 }
 
+/** The live source a host belongs to, or null for a host the list has no source for. */
+export function sourceOfHost(host: string): LiveSource | null {
+  const h = host.toLowerCase().replace(/:\d+$/, "");
+  if (h === "github.com" || h.endsWith(".github.com") || h.endsWith(".githubusercontent.com")) return "github-api";
+  if (h === "npmjs.org" || h.endsWith(".npmjs.org") || h === "npmjs.com" || h.endsWith(".npmjs.com")) return "npm-registry";
+  return null;
+}
+
 /**
  * The attempts no declared case accounts for, grouped by what they name. An
  * attempt with no test frame is undeclared by definition. One above every case
@@ -352,7 +360,10 @@ export function undeclaredAttempts(
       }
       // Excused only by an entry that names a hook or the load itself: a file that
       // declares one reading case does not thereby declare every hook in it.
-      label = declared.some((d) => d.file === a.file && (d.name === "(unnamed)" || d.name === FILE_LOAD_NAME)) ? null : `${a.file} (outside any case: a hook or the top level)`;
+      // And only for the source its host belongs to: a file declared for the GitHub API
+      // does not thereby declare a read of the npm registry (an unknown host is declared by none).
+      const source = sourceOfHost(a.host);
+      label = declared.some((d) => d.file === a.file && d.source === source && (d.name === "(unnamed)" || d.name === FILE_LOAD_NAME)) ? null : `${a.file} (outside any case: a hook or the top level)`;
     }
     if (label === null) continue;
     byLabel.set(label, (byLabel.get(label) ?? new Set()).add(a.host));

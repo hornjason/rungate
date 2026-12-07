@@ -5,7 +5,9 @@
       "paths": [
         "lib/live-sources.ts",
         "lib/no-network-preload.ts",
-        "test/live-sources.test.ts"
+        "test/live-sources.test.ts",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-conformity.test.ts"
       ],
       "issue": 3977
     }
