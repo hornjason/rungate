@@ -1,4 +1,6 @@
 /**
+ * Covers CRC-M1 (CODE-REVIEW-CONVERGENCE-SPEC.md), #3125.
+ *
  * #1658: the incident case set, its reader, and the candidate finder.
  *
  * Two halves, one file. `lib/incident-cases.ts` reads
@@ -165,6 +167,18 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
       expect(r.rows.length).toBe(2);
       expect(r.confirmed.map(c => c.fixedBy)).toEqual([140]);
     }
+  });
+
+  test("CRC-M1: incidents are an eval — the committed set holds a case a person confirmed, so it is MEASURED", () => {
+    // Jason confirmed case 2991 in a comment on #3125
+    // (https://github.com/hornjason/rungate/issues/3125#issuecomment-7483611626).
+    const r = readIncidentCases(ROOT);
+    expect(r.reading, "evals/incident-cases/cases.json").toBe("MEASURED");
+    if (r.reading === "REFUSED") return;
+    const row = r.confirmed.find(c => c.causedBy === 2991);
+    expect(row?.fixedBy).toBe(3255);
+    expect(row?.fixKind).toBe("fix-forward");
+    expect(row?.confirmedBy).toBe("hornjason");
   });
 
   test("the committed set is readable", () => {
