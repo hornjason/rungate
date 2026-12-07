@@ -666,7 +666,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       const run = `const run = Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T;`;
       // Bun runs test files one after another and drops a finished file's pending timers, so two FILES
       // cannot be made to overlap in a fixture. What overlaps is the two owned reads, in one process:
-      // a's starts first and is still in flight (200 ms) when b's runs inside it. A key set while a's
+      // a's starts first and is still in flight (200 ms) when b's starts alongside it. A key set while a's
       // read runs, or overwritten by b's, charges b's read (and a's) to the wrong file. The reads
       // are frameless (made after an await in helper.ts), so the owner is the only thing naming a file.
       writeFileSync(join(d, "overlap.test.ts"), [
@@ -694,9 +694,13 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
         ["b-owned.invalid", "b.test.ts"],
         ["unowned.invalid", ""],
       ]);
-      // a declared a.test.ts for github-api only: b's reads stay undeclared
+      // a declared a.test.ts for github-api only: the same three reads, as github reads, excuse a's and not b's
       const declared = [{ file: "a.test.ts", name: FILE_LOAD_NAME, source: "github-api" as const, where: "release" as const, why: "planted" }];
-      expect(undeclaredAttempts(attempts.filter((a) => a.host !== "a-owned.invalid"), [], declared)).toHaveLength(2);
+      const asGithub = attempts.map((a) => ({ ...a, host: "api.github.com" }));
+      expect(undeclaredAttempts(asGithub, [], declared).map((u) => u.label).sort()).toEqual([
+        "(no test frame on the stack; called from helper.ts:1)",
+        "b.test.ts (outside any case: a hook or the top level)",
+      ]);
     });
 
     test("the generated conformity test runs the probe through the preload's owner function, and the declared list names that file", () => {
