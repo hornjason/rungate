@@ -238,6 +238,7 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
       AI_REVIEW_FINDING_FIELDS.defectClass,
       AI_REVIEW_FINDING_FIELDS.citedIdentifiers,
       AI_REVIEW_FINDING_FIELDS.existenceClaim,
+      AI_REVIEW_FINDING_FIELDS.carries,
     ]);
     expect(AI_REVIEW_BLOCKING_REQUIRED_FIELDS).not.toContain(
       AI_REVIEW_FINDING_FIELDS.population,

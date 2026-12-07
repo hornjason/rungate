@@ -624,7 +624,7 @@ function runCarry(rig: CarryRig = {}) {
       .split("\n")
       .map(l => /^ {2}- \[round (.+?)\] (.*?):(.*?) \[(.*?)\] — (.*)$/.exec(l))
       .filter((m): m is RegExpExecArray => m !== null)
-      .map(m => ({ round: m[1]!, file: m[2]!, line: m[3]!, severity: m[4]!, summary: m[5]! }));
+      .map(m => ({ round: m[1]!, file: m[2]!, line: m[3]!, severity: m[4]!, summary: m[5]!.replace(/ \[finding id [0-9a-f]{12}\]$/, "") }));
     return {
       status: r.status,
       stdout: r.stdout ?? "",
