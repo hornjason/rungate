@@ -687,6 +687,120 @@ export function normaliseLineText(v: unknown): string {
   return normalise(v);
 }
 
+/**
+ * CRC-N8 (ADR-048): a thread an earlier round opened, as the carry step's
+ * list holds it. `keys` are the finding keys its first comment carries
+ * (`threadKeysFrom`), `replies` the bodies of the comments after it.
+ */
+export interface HeldThread {
+  id: string;
+  keys: string[];
+  replies: string[];
+}
+
+/**
+ * The marker a repeat reply opens with. It carries the head, the round and
+ * the finding keys the reply answered, so a rerun is recognised per finding
+ * and the next round is read from the marker, never counted from replies. It is not the finding
+ * key marker, so `threadKeysFrom` never reads a reply as a finding.
+ */
+export const REPEAT_REPLY_MARKER = "rungate:repeat-finding:v1";
+
+/**
+ * The thread that already holds the place `key` names, or `null` (CRC-N8).
+ *
+ * A place is the file and the TEXT of the cited line, whatever the reviewer's
+ * wording: `anchorOnlyKey`, the one reading of it. An exact key match needs
+ * nothing more, because the wording agrees too. A match on the anchor alone is
+ * a judgement, so it also needs `unique` to say the line text names one line of
+ * its file: a `}` recurs, and a finding at a second `}` is not a repeat of the
+ * first. No key, or a key with no text anchor, is held by nothing.
+ */
+export function heldThreadFor(
+  key: string | null,
+  held: readonly HeldThread[],
+  unique: () => boolean,
+): HeldThread | null {
+  if (key === null) return null;
+  const exact = held.find(t => t.keys.includes(key));
+  if (exact !== undefined) return exact;
+  const anchor = anchorOnlyKey(key);
+  if (anchor === null) return null;
+  const thread = held.find(t => t.keys.some(k => anchorOnlyKey(k) === anchor));
+  return thread !== undefined && unique() ? thread : null;
+}
+
+/** One repeat reply's marker, as `repeatReply` writes it (CRC-N8). */
+interface RepeatMarker {
+  head: string;
+  round: number | null;
+  keys: string[];
+}
+
+/**
+ * The markers the thread's replies carry. The marker is the record: the head
+ * and round the reply was written at and the finding keys it answered (base64,
+ * as a key holds NUL). Nothing is inferred from how many replies there are or
+ * from what they say. A marker that does not parse is not read as one.
+ */
+function repeatMarkers(thread: HeldThread): RepeatMarker[] {
+  const opener = `<!-- ${REPEAT_REPLY_MARKER} `;
+  const out: RepeatMarker[] = [];
+  for (const body of thread.replies) {
+    const at = body.indexOf(opener);
+    if (at === -1) continue;
+    const rest = body.slice(at + opener.length);
+    const end = rest.indexOf(" -->");
+    if (end <= 0) continue;
+    const attrs = new Map<string, string>();
+    for (const part of rest.slice(0, end).split(" ")) {
+      const eq = part.indexOf("=");
+      if (eq > 0) attrs.set(part.slice(0, eq), part.slice(eq + 1));
+    }
+    const head = attrs.get("head");
+    if (head === undefined || head === "") continue;
+    const round = Number(attrs.get("round"));
+    const keys = (attrs.get("keys") ?? "")
+      .split(",")
+      .filter(k => k !== "")
+      .map(k => Buffer.from(k, "base64").toString("utf8"));
+    out.push({ head, round: Number.isInteger(round) && round >= 2 ? round : null, keys });
+  }
+  return out;
+}
+
+/**
+ * What a repeat says on its thread. The marker it writes records the head, the
+ * round and the keys of the findings it names, and `pending` is decided per
+ * finding key against the markers already on the thread, never per head: a
+ * second finding at a place whose earlier reply did not name it is still owed
+ * its own reply. The thread's own post is round 1; a reply at a head that
+ * already has one keeps that round, and a new head is the greatest recorded
+ * round plus one. `body` is null when every finding is already answered at
+ * this head, which is a rerun of the same job and must say nothing twice.
+ */
+export function repeatReply(
+  thread: HeldThread,
+  head: string,
+  findings: readonly { key: string; severity?: string; summary: string }[],
+): { round: number; pending: readonly { key: string; severity?: string; summary: string }[]; body: string | null } {
+  const markers = repeatMarkers(thread);
+  const answered = new Set(markers.filter(m => m.head === head).flatMap(m => m.keys));
+  const pending = findings.filter(f => !answered.has(f.key));
+  const here = markers.find(m => m.head === head && m.round !== null);
+  const recorded = markers.map((m, i) => m.round ?? i + 2);
+  const round = here?.round ?? (recorded.length === 0 ? 2 : Math.max(...recorded) + 1);
+  if (pending.length === 0) return { round, pending, body: null };
+  const shown = (t: string): string => t.split("<!--").join("&lt;!--");
+  const lines = pending.map(f => `- ${f.severity === undefined ? "" : `**${shown(f.severity)}** — `}${shown(f.summary)}`);
+  const keys = pending.map(f => Buffer.from(f.key, "utf8").toString("base64")).join(",");
+  const body =
+    `<!-- ${REPEAT_REPLY_MARKER} head=${head} round=${round} keys=${keys} -->\n` +
+    `Raised again in review round ${round} at head \`${head.slice(0, 7)}\`, at the line this thread holds:\n\n` +
+    lines.join("\n");
+  return { round, pending, body };
+}
+
 export interface SuppressionReading {
   /** Findings this round may report. */
   kept: ReviewFinding[];
