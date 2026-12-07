@@ -22,6 +22,7 @@ import { resolveShipPolicy, shipWorkflowRule } from "../ship-mode";
 import { CONSUMER_LABEL } from "../consumer-triage";
 import { readPreservedSection } from "../agents-md-sections";
 import { NON_GOALS_SECTION } from "../claude-md-contract";
+import { renderNewSCRules } from "../new-sc-rules";
 
 /**
  * The command a consumer files a rungate report with (#3062). The
@@ -426,7 +427,8 @@ Read the governing spec BEFORE making changes in that area.
 | Spec | Governs | Testable |
 |------|---------|----------|
 ${specsTable}
-`,
+
+${renderNewSCRules()}`,
     });
   }
 

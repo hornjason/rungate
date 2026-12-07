@@ -17,6 +17,7 @@ import { spawnSync } from "child_process";
 import { parseFrontmatter, isMatchablePattern, isBehavioralSC } from "./conformity";
 import { SC_ID_SOURCE } from "./sc-ids";
 import type { ParsedSC } from "./conformity";
+import type { GuardRuleId } from "./new-sc-rules";
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -31,6 +32,8 @@ export interface SCValidationResult {
   blocked: boolean;
   reason: string;
   message: string;
+  /** Which entry of `NEW_SC_RULES` refused; a new id must be listed there and in specs-routing.md (#3973). */
+  rule: GuardRuleId;
 }
 
 // ── SC Detection ───────────────────────────────────────────
@@ -115,10 +118,13 @@ export function validateNewSCs(
       ? `${sc.id}: Blocked — no matching pattern found. ` +
         `Either rewrite the SC to match a pattern from config/matcher-registry.json ` +
         `(use \`bun scripts/create-sc.ts --list\` to see available patterns), ` +
-        `or add the (behavioral) suffix if this SC requires runtime verification.`
+        `or add the (behavioral) suffix if this SC requires runtime verification. ` +
+        `Rule matchable-or-behavioral; every rule a new SC line must pass is listed in ` +
+        `.claude/rules/specs-routing.md under "New SC lines must".`
       : `${sc.id}: Warning (permissive) — no matching pattern found. ` +
         `Consider rewriting to match a pattern from config/matcher-registry.json ` +
-        `or adding the (behavioral) suffix.`;
+        `or adding the (behavioral) suffix. ` +
+        `Rule matchable-or-behavioral, in .claude/rules/specs-routing.md under "New SC lines must".`;
 
     results.push({
       scId: sc.id,
@@ -126,6 +132,7 @@ export function validateNewSCs(
       blocked,
       reason,
       message,
+      rule: "matchable-or-behavioral",
     });
   }
 
