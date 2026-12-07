@@ -23,7 +23,7 @@
  * caught (`.claude/rules/checks-must-be-able-to-fail.md`).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, symlinkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import {
@@ -536,6 +536,7 @@ describe("prHostReading reads the host off the pull request's own URL (#1911)", 
 
 let dir = "";
 let mutant = "";
+let CLOSED_READING = "";
 let remote = "";
 let elsewhere = "";
 
@@ -564,6 +565,8 @@ function plantGh(at: string, payload: Record<string, unknown>): string {
     headRepository: { name: "rungate" },
     url: "file:///hornjason/rungate/pull/1",
     labels: [], // what `gh pr view --json labels` answers for none (#1571)
+    author: { login: "rungate-bot" },
+    reviews: [], // what `gh pr view --json reviews` answers for none (CRC-F5)
     ...payload,
   };
   writeFileSync(file, `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify(full)}\nJSON\n`);
@@ -571,8 +574,30 @@ function plantGh(at: string, payload: Record<string, unknown>): string {
   return bin;
 }
 
+/**
+ * A guardrail reading that says what `rungate guardrail-rates --json` would
+ * if the revert rate (and, with `incident`, the incident rate) ROSE. Only the
+ * fields `readBreaker` reads are meaningful; the rest is the shape.
+ */
+function plantGuardrail(file: string, trends: { revert: string; incident: string }): string {
+  const window = { since: "2026-11-01T00:00:00.000Z", until: "2026-12-01T00:00:00.000Z" };
+  const verdict = trends.revert === "ROSE" || trends.incident === "ROSE" ? "TRIPPED"
+    : trends.revert === "HELD" && trends.incident === "HELD" ? "HELD" : "UNMEASURED";
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({
+    verdict, unmeasuredReasons: [], commands: [], ref: "HEAD", sha: OPEN_HEAD,
+    previous: window, current: window,
+    revert: { trend: trends.revert }, incident: { trend: trends.incident },
+  }));
+  return file;
+}
+
 function runScript(path: string, ghBin: string, args: string[]) {
-  const r = Bun.spawnSync(["bun", path, ...args], {
+  // Hermetic by default: the live breaker moves with this repository's history,
+  // and a case about the head must not turn red when a rate rises. A case about
+  // the breaker passes its own `--guardrail-file`.
+  const withReading = args.includes("--guardrail-file") ? args : [...args, "--guardrail-file", CLOSED_READING];
+  const r = Bun.spawnSync(["bun", path, ...withReading], {
     cwd: REPO,
     env: { ...process.env, PATH: `${ghBin}:${process.env.PATH}` },
     stdout: "pipe",
@@ -639,6 +664,12 @@ beforeAll(() => {
   }
   mutant = join(dir, "mutant", "verify-merge-ref.ts");
   mkdirSync(dirname(mutant), { recursive: true });
+  // The script spawns lib/approval-floor.ts beside it (it stays import-free).
+  // The mutant lives one level down, so give it the same neighbour: without
+  // it the mutant would fail to find the breaker and read as a refusal.
+  symlinkSync(join(REPO, "lib"), join(dir, "lib"));
+  symlinkSync(join(REPO, "scripts"), join(dir, "scripts"));
+  CLOSED_READING = plantGuardrail(join(dir, "readings", "closed.json"), { revert: "HELD", incident: "HELD" });
   writeFileSync(mutant, SOURCE.replace(decl, "export const REFUSE_EXIT = 0;"));
 });
 
@@ -697,6 +728,99 @@ describe("the script refuses, and the refusal is what each case observed", () =>
     const r = bothHalves(gh, ["--pr", "1", "--remote", remote]);
     expect(r.err).toContain("WAIVED_REVIEW");
     expect(r.out, "a refused arm printed a SHA anyway").toBe("");
+  });
+
+  // CRC-F5 (ADR-049): the breaker is read where a merge is pinned.
+  describe("CRC-F5: an OPEN breaker needs a person's approval of the pinned head", () => {
+    const open = () => plantGuardrail(join(dir, "readings", "open.json"), { revert: "ROSE", incident: "HELD" });
+    const both = () => plantGuardrail(join(dir, "readings", "both.json"), { revert: "ROSE", incident: "ROSE" });
+    const unmeasured = () => plantGuardrail(join(dir, "readings", "unmeasured.json"), { revert: "HELD", incident: "UNMEASURED" });
+    const approval = (login: string, oid: string, state = "APPROVED") => ({ author: { login }, state, commit: { oid } });
+    const planted = (name: string, reviews: unknown[], author = "rungate-bot") =>
+      plantGh(join(dir, name), {
+        state: "OPEN", headRefName: "rg/planted", headRefOid: plantedHead(), mergeCommit: null, author: { login: author }, reviews,
+      });
+    const args = (reading: string, ...more: string[]) => ["--pr", "1", "--remote", remote, "--guardrail-file", reading, ...more];
+
+    test("refuses with no review at all, names the rate that rose, and prints no SHA", () => {
+      const r = bothHalves(planted("f5-none", []), args(open()));
+      expect(r.err).toContain("circuit breaker is OPEN");
+      expect(r.err, "the refusal does not name the rate that rose").toContain("revert rate rose");
+      expect(r.err, "the refusal does not name the way out").toContain("--accept-unreviewed");
+      expect(r.out, "a refused pin printed a SHA anyway").toBe("");
+    });
+
+    test("an approval by a person, on the pinned head, clears it", () => {
+      const r = runScript(SCRIPT, planted("f5-ok", [approval("jason", plantedHead())]), args(open()));
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toBe(plantedHead());
+    });
+
+    test("the floor is capped at one person when both rates rose, and says so", () => {
+      const refused = bothHalves(planted("f5-both-none", []), args(both()));
+      expect(refused.err, "the cap is not mentioned").toContain("one person is the most this project can ask");
+      const ok = runScript(SCRIPT, planted("f5-both-one", [approval("jason", plantedHead())]), args(both()));
+      expect(ok.code, `a floor of two was enforced with one human approver:\n${ok.err}`).toBe(0);
+    });
+
+    test("an approval of an older head does not count", () => {
+      bothHalves(planted("f5-stale", [approval("jason", OPEN_HEAD)]), args(open()));
+    });
+
+    test("a later request for changes replaces the approval", () => {
+      bothHalves(
+        planted("f5-changes", [approval("jason", plantedHead()), approval("jason", plantedHead(), "CHANGES_REQUESTED")]),
+        args(open()),
+      );
+    });
+
+    test("the author, rungate-bot and a [bot] login are not the person", () => {
+      const h = plantedHead();
+      bothHalves(planted("f5-self", [approval("jason", h)], "jason"), args(open()));
+      bothHalves(planted("f5-bot", [approval("rungate-bot", h)], "jason"), args(open()));
+      bothHalves(planted("f5-gha", [approval("github-actions[bot]", h)]), args(open()));
+    });
+
+    test("a CLOSED or UNMEASURED breaker adds nothing", () => {
+      const gh = planted("f5-closed", []);
+      expect(runScript(SCRIPT, gh, args(CLOSED_READING)).code).toBe(0);
+      expect(runScript(SCRIPT, gh, args(unmeasured())).code).toBe(0);
+    });
+
+    test("--accept-unreviewed with a reason waives it, and the reason is printed; without one it refuses", () => {
+      const gh = planted("f5-waive", []);
+      const ok = runScript(SCRIPT, gh, args(open(), "--accept-unreviewed", "--reason", "solo hotfix, Jason is away"));
+      expect(ok.code, ok.err).toBe(0);
+      expect(ok.out, "the waiver changed what stdout carries").toBe(plantedHead());
+      expect(ok.err, "the waiver's reason is not recorded in the output").toContain("solo hotfix, Jason is away");
+      const bare = runScript(SCRIPT, gh, args(open(), "--accept-unreviewed"));
+      expect(bare.code, "a waiver with no reason was accepted").toBe(REFUSE_EXIT);
+      expect(bare.err).toContain("--reason");
+    });
+
+    test("a reading that cannot be taken refuses, never passes", () => {
+      const r = bothHalves(planted("f5-unread", []), args(join(dir, "readings", "does-not-exist.json")));
+      expect(r.err).toContain("UNMEASURED");
+      expect(r.err).toContain("the breaker was not read");
+    });
+
+    test("a reply with no reviews list is a reply nobody read", () => {
+      const gh = plantGh(join(dir, "f5-noreviews"), {
+        state: "OPEN", headRefName: "rg/planted", headRefOid: plantedHead(), mergeCommit: null, reviews: null,
+      });
+      const r = bothHalves(gh, args(CLOSED_READING));
+      expect(r.err).toContain("no reviews list");
+    });
+
+    test("--after-merge does not ask: the merge is done", () => {
+      // An OPEN breaker must not turn the post-merge check into a second refusal.
+      const gh = plantGh(join(dir, "f5-after"), {
+        state: "MERGED", headRefName: "rg/planted", headRefOid: plantedHead(), mergeCommit: { oid: MERGE }, reviews: [],
+      });
+      const r = runScript(SCRIPT, gh, ["--pr", "1", "--remote", remote, "--after-merge", "--guardrail-file", open()]);
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toBe(MERGE);
+    });
   });
 
   test("--by-hand: the same pull request pins its head for a person to merge", () => {
