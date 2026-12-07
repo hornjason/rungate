@@ -23,7 +23,8 @@ import { heldLabelsOf } from "../lib/board-ready-fanout";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { holdLabelsIn } from "../lib/config-readers";
 import { noGhLogin } from "./helpers/no-gh-login";
-import { decideCloses, planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
+import { DEFAULT_HOLD_LABELS } from "../lib/board-init";
+import { NEEDS_RUN_LABEL, decideCloses, planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
 import { REFUSAL_EXIT, main, type SuccessorGitHub } from "../scripts/criterion-successor";
 import { main as planIssuesMain, type DecomposeGitHub } from "../scripts/plan-issues";
 
@@ -1032,6 +1033,19 @@ describe("#3911: a needs: run successor is filed with the needs-run hold label",
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  // SC-2853: both halves in one place. The label a `needs: run` successor is filed with, rungate's
+  // own config and scaffold's default hold list are one name; a successor of any other kind has none.
+  test("SC-2853: the successor's label is in rungate's config and in scaffold's default hold labels", () => {
+    const label = plan(withNeeds("run")).labels![0]!;
+    expect(label).toBe(NEEDS_RUN_LABEL);
+    const config = JSON.parse(readFileSync(join(import.meta.dir, "..", ".claude", "rungate", "config.json"), "utf8"));
+    expect(holdLabelsIn(config)).toContain(label);
+    expect(DEFAULT_HOLD_LABELS).toEqual(["helm-hold", "ready-for-human", "needs-info", "needs-run"]);
+    // The default keeps such a card out of Ready, and a non-run successor carries no label to hold.
+    expect(heldLabelsOf(["engine", label], [...DEFAULT_HOLD_LABELS])).toEqual([label]);
+    expect(plan(withNeeds("test")).labels).toEqual([]);
   });
 
   test("board-ready holds a needs-run card when the config names it, and this repo's config does", () => {
