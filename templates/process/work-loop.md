@@ -49,7 +49,7 @@ remote.
    ask it to run git in your checkout: an isolated reviewer is refused there and reviews blind. A reviewer that must
    run tests does so in its own isolated worktree, at your head (push the branch, then
    `git fetch` it there), never by changing into yours. Fix what it finds that is real, commit, and
-   run the same tests again{{CENSUS_AGAIN}}, so the body shows the last run's output.
+   run the same tests again{{REVIEW_RERUN}}, so the body shows the last run's output.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says

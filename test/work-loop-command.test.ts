@@ -312,18 +312,43 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
     }
   });
 
-  test("this repository's loop also names the census tests census-routing selects for the diff", () => {
-    expect(stepOf(render(true), "4. **Test first:**", 5)).toContain("`bun scripts/census-routing.ts` names for your diff");
+  // #3995: agent-test already runs the census line (scripts/agent-test.ts), so
+  // a loop that names agent-test and census-routing runs every routed suite twice.
+  test("#3995: this repository's loop names agent-test alone in step 4, with no second census run", () => {
+    const testStep = stepOf(render(true), "4. **Test first:**", 5);
+    expect(testStep).toContain("run `bun scripts/agent-test.ts`");
+    expect(testStep).not.toContain("census-routing.ts");
+    expect(testStep).not.toContain("census tests");
   });
 
-  test("this repository's loop names the census tests again once the change exists, in step 4 and step 5", () => {
+  test("#3995: step 5 re-runs agent-test from the commit the last green run measured, and the body carries both outputs", () => {
     const loop = render(true);
-    expect(stepOf(loop, "4. **Test first:**", 5)).toContain("run the census tests it names too");
-    expect(stepOf(loop, "5. **Fresh-context review:**", 6)).toContain("run the census tests it names too");
+    const review = stepOf(loop, "5. **Fresh-context review:**", 6);
+    expect(review).toContain("`bun scripts/agent-test.ts --base <the commit your last green run measured>`");
+    expect(review).toContain("both outputs");
+    expect(review).toContain("the full run with its commit");
+    expect(review).toContain("the re-run with its base");
+    expect(review).not.toContain("census-routing.ts");
   });
 
-  test("a consumer's loop names no census routing, which does not ship (ADR-023)", () => {
+  test("#3995: a harness loop whose config names no agentTestCmd still carries the census clauses", () => {
+    const loop = processFiles(true, undefined, "bun test").find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    expect(stepOf(loop, "4. **Test first:**", 5)).toContain("`bun scripts/census-routing.ts` names for your diff");
+    expect(stepOf(loop, "4. **Test first:**", 5)).toContain("run the census tests it names too");
+    const review = stepOf(loop, "5. **Fresh-context review:**", 6);
+    expect(review).toContain("run the census tests it names too");
+    expect(review).not.toContain("--base");
+  });
+
+  test("#3995: a prose agentTestCmd is not agent-test, so a harness loop keeps the census clauses", () => {
+    const loop = processFiles(true, undefined, "bun test", "prose: the tests near your change").find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    expect(stepOf(loop, "4. **Test first:**", 5)).toContain("census-routing.ts");
+    expect(loop).not.toContain("--base");
+  });
+
+  test("a consumer's loop names no census routing, which does not ship (ADR-023), and no --base (#3995)", () => {
     expect(render(false)).not.toContain("census");
+    expect(render(false)).not.toContain("--base");
   });
 
 });
