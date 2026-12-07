@@ -197,7 +197,15 @@ function uniqueAnchor(
   finding: ReviewFinding,
   anchorKey: string,
 ): boolean {
-  const count = inputs.anchorOccurrences;
+  return anchorIsUnique(inputs.anchorOccurrences, finding, anchorKey);
+}
+
+/** `uniqueAnchor` over the counter alone, so CRC-N8's poster asks the one question the suppression gate asks. */
+export function anchorIsUnique(
+  count: SuppressionInputs["anchorOccurrences"],
+  finding: ReviewFinding,
+  anchorKey: string,
+): boolean {
   if (count === undefined) return false;
   const text = anchorTextOf(anchorKey);
   if (text === null || text === "") return false;
@@ -425,6 +433,8 @@ export function productionSuppression(
   recurrence: AiReviewRecurrenceGate | null;
   /** #3891 (CRC-N4): a blocking finding held by an open split issue, from the same list; `null` when none is plumbed. */
   splitDemotion: SplitDemotionGate | null;
+  /** CRC-N8: does this anchor name ONE line of its file; the same counter and rule the suppression gate uses. */
+  anchorUnique: (finding: ReviewFinding, anchorKey: string) => boolean;
 } {
   const reader = checkoutLineReader(root);
   // CRC-B4 (#3546): the base read, from the ref the restore step fetched. The
@@ -468,6 +478,7 @@ export function productionSuppression(
     findingsUnanswered: unanswered,
     recurrence,
     splitDemotion,
+    anchorUnique: (finding, anchorKey) => anchorIsUnique(reader.occurrencesOf, finding, anchorKey),
   };
 }
 
