@@ -41,9 +41,9 @@ remote.
    that did not write the change review the diff `git diff origin/HEAD...`
    prints (committed work only), given only that diff and the issue, not your
    notes or reasoning. Write the output of `git diff origin/HEAD...` and the issue body to two
-   files outside your checkout, under `$TMPDIR` (`git diff origin/HEAD... > "$TMPDIR/pre-pr-<N>.diff"`,
-   `gh issue view <N> --json title,body > "$TMPDIR/pre-pr-<N>-issue.json"`), and give the reviewer
-   their two absolute paths to read, expanded (`echo "$TMPDIR/pre-pr-<N>.diff"`), not the variable.
+   files outside your checkout, under `$TMPDIR` (`git diff origin/HEAD... > "${TMPDIR:-/tmp}/pre-pr-<N>.diff"`,
+   `gh issue view <N> --json title,body > "${TMPDIR:-/tmp}/pre-pr-<N>-issue.json"`), and give the reviewer
+   their two absolute paths to read, expanded (`echo "${TMPDIR:-/tmp}/pre-pr-<N>.diff"`), not the variable.
    Paste neither into its prompt, so a large diff never fills both contexts, and write no `$(cat …)`
    in it: a prompt is not a shell, and the reviewer receives that text literally; and never
    ask it to run git in your checkout: an isolated reviewer is refused there and reviews blind. A reviewer that must

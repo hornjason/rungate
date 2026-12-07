@@ -252,8 +252,9 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
   // worker writes the diff and the issue to files and gives the reviewer paths.
   test("the worker writes the diff and the issue to files outside the checkout, hands the reviewer the paths, and never sends it into the worker's checkout (#3921, #3968)", () => {
     const review = step("5. **Fresh-context review:**", 6);
-    expect(review).toContain('git diff origin/HEAD... > "$TMPDIR/');
-    expect(review).toContain('gh issue view <N> --json title,body > "$TMPDIR/');
+    // `${TMPDIR:-/tmp}`: a Linux consumer's shell often has no TMPDIR, and `"$TMPDIR/x"` then writes to /x
+    expect(review).toContain('git diff origin/HEAD... > "${TMPDIR:-/tmp}/');
+    expect(review).toContain('gh issue view <N> --json title,body > "${TMPDIR:-/tmp}/');
     expect(review).toContain("outside your checkout");
     expect(review).toContain("absolute paths");
     expect(review).toContain("Paste neither into its prompt");

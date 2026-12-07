@@ -575,8 +575,8 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
   // in a prompt reached the subagent as literal text. The route that works is
   // two files outside the checkout, read by absolute path.
   test("the diff and the issue reach the reviewer as two files under $TMPDIR, read by path, never pasted (#3968)", () => {
-    expect(reviewStep).toContain('git diff origin/main... > "$TMPDIR/');
-    expect(reviewStep).toContain("gh issue view <N> --json title,body > \"$TMPDIR/");
+    expect(reviewStep).toContain('git diff origin/main... > "${TMPDIR:-/tmp}/');
+    expect(reviewStep).toContain('gh issue view <N> --json title,body > "${TMPDIR:-/tmp}/');
     expect(reviewStep).toContain("outside your checkout");
     expect(reviewStep).toContain("absolute paths");
     expect(reviewStep).toContain("Paste neither into its prompt");
@@ -586,10 +586,15 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
     expect(reviewStep).not.toContain("into the reviewer's prompt");
   });
 
-  test("the rendered rule, the committed rule and the scaffold's own text agree on step 5's route (#3968)", () => {
+  test("this repository's committed rule carries the same step 5 as the one the generator renders (#3968)", () => {
     const committed = readFileSync(join(import.meta.dir, "..", ".claude/rules/ship-workflow.md"), "utf8");
-    expect(committed).not.toContain("into the reviewer's prompt");
-    expect(committed.replace(/\s+/g, " ")).toContain("Paste neither into its prompt");
+    const committedSteps = structuralCut(committed, "## What to do instead", { endAnchor: "\n## " });
+    expect(fold(structuralCut(committedSteps, "\n5. ", { endAnchor: "\n6. " }))).toBe(reviewStep);
+  });
+
+  test("a Linux consumer's shell has no TMPDIR, so the paths fall back to /tmp rather than the filesystem root (#3968)", () => {
+    expect(reviewStep).toContain('> "${TMPDIR:-/tmp}/pre-pr-<N>.diff"');
+    expect(reviewStep).not.toContain('"$TMPDIR/');
   });
 
   test("the close step keeps its number, and the harness rule carries none of this", () => {
