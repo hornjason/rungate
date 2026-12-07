@@ -42,6 +42,7 @@ import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-rev
 const SPLIT_TO = /split to #(\d+)/gi;
 
 interface SplitThread {
+  id: string | null;
   keys: string[];
   /** Issue numbers named by a pipeline-account reply. */
   named: string[];
@@ -82,7 +83,7 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
   const threads: SplitThread[] = [];
   for (const t of parsed) {
     if (t === null || typeof t !== "object") continue;
-    const node = t as { body?: unknown; replies?: unknown; issues?: unknown };
+    const node = t as { id?: unknown; body?: unknown; replies?: unknown; issues?: unknown };
     const keys = threadKeysFrom(node.body);
     if (keys.length === 0) continue;
     const named: string[] = [];
@@ -98,7 +99,7 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
       node.issues !== null && typeof node.issues === "object" && !Array.isArray(node.issues)
         ? (node.issues as SplitThread["issues"])
         : {};
-    threads.push({ keys, named, issues });
+    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, named, issues });
   }
   return threads;
 }
@@ -139,7 +140,7 @@ export function splitDemotionFromThreads(
         if (!quotesFileLine(issue.body, f.file, f.line)) continue;
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)`,
         };
       }
     }
