@@ -255,3 +255,107 @@ describe("SpecSCGuard hook file", () => {
     expect(content).toMatch(/specs.*\.md|specs\//);
   });
 });
+
+// ── #3973: every rule a new SC line must pass is listed in specs-routing.md ──
+
+import { readFileSync as readRuleFile, existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join as joinRulePath } from "path";
+import {
+  NEW_SC_RULES,
+  NEW_SC_RULES_HEADING,
+  renderNewSCRules,
+} from "../lib/new-sc-rules";
+
+const SC_GUARD_ROOT = joinRulePath(import.meta.dir, "..");
+
+/**
+ * The `rule: "<id>"` literals in the body of validateNewSCs.
+ *
+ * Limit: a text reading. A refusal built outside this slice, or with a
+ * non-literal `rule`, is not seen here; the `GuardRuleId` type (typecheck)
+ * is what catches a literal that is not in the registry.
+ */
+function refusalRuleLiterals(source: string): string[] {
+  const start = source.indexOf("export function validateNewSCs(");
+  const end = source.indexOf("// ── Git diff helper");
+  expect(start, "validateNewSCs was not found in lib/sc-guard.ts").toBeGreaterThan(-1);
+  expect(end, "the anchor after validateNewSCs was not found").toBeGreaterThan(start);
+  return [...source.slice(start, end).matchAll(/\brule: "([a-z-]+)"/g)].map(m => m[1]);
+}
+
+describe("specs-routing.md names every rule a new SC line must pass (#3973)", () => {
+  const routing = readRuleFile(joinRulePath(SC_GUARD_ROOT, ".claude/rules/specs-routing.md"), "utf-8");
+  const guardSource = readRuleFile(joinRulePath(SC_GUARD_ROOT, "lib/sc-guard.ts"), "utf-8");
+  const guardIds = NEW_SC_RULES.filter(r => r.guard).map(r => r.id as string);
+
+  test("the committed rule file carries the generated list, heading and all", () => {
+    expect(routing).toContain(`## ${NEW_SC_RULES_HEADING}`);
+    expect(
+      routing,
+      "specs-routing.md does not hold the list as the generator renders it: run `bun bin/rungate.ts scaffold .`, never hand-edit",
+    ).toContain(renderNewSCRules(["CODE-REVIEW-CONVERGENCE-SPEC.md"]));
+  });
+
+  test("every rule names the check that enforces it, and each path it names exists", () => {
+    for (const r of NEW_SC_RULES) {
+      const paths = [...r.enforcedBy.matchAll(/`([\w./-]+\/[\w./-]+)`/g)].map(m => m[1]);
+      expect(paths.length, `${r.id} names no file as its enforcing check`).toBeGreaterThan(0);
+      for (const p of paths) {
+        expect(existsSync(joinRulePath(SC_GUARD_ROOT, p)), `${r.id} names ${p}, which is not in the tree`).toBe(true);
+      }
+      expect(routing).toContain(`**${r.id}**`);
+    }
+  });
+
+  test("a project without rungate's CRC spec is told none of the rules: each names a rungate-only path", () => {
+    expect(renderNewSCRules([])).toBe("");
+    expect(renderNewSCRules(["SOME-OTHER-SPEC.md"])).toBe("");
+    const own = renderNewSCRules(["CODE-REVIEW-CONVERGENCE-SPEC.md"]);
+    for (const r of NEW_SC_RULES) expect(own).toContain(`**${r.id}**`);
+  });
+
+  test("each rule validateNewSCs refuses on is in the registry, and each registry guard rule is refused on", () => {
+    const literals = refusalRuleLiterals(guardSource);
+    expect(literals.length, "no refusal rule literal parsed, so the comparison is over nothing").toBeGreaterThan(0);
+    expect([...new Set(literals)].sort()).toEqual([...guardIds].sort());
+  });
+
+  test("CONTROL: a rule added to validateNewSCs without a registry entry is seen", () => {
+    const fake = guardSource.replace(
+      /rule: "matchable-or-behavioral",\n(\s*)\}\);/,
+      'rule: "matchable-or-behavioral",\n$1});\n$1results.push({ rule: "brand-new-rule" });',
+    );
+    expect(fake).not.toBe(guardSource);
+    expect([...new Set(refusalRuleLiterals(fake))].sort()).not.toEqual([...guardIds].sort());
+  });
+
+  test("a refusal carries its rule and points at the specs-routing.md list", () => {
+    for (const mode of ["strict", "permissive"] as const) {
+      const [r] = validateNewSCs([{ id: "SC-9101", statement: "unmatchable stuff" }], mode);
+      expect(guardIds).toContain(r.rule);
+      expect(r.message).toContain(r.rule);
+      expect(r.message).toContain(".claude/rules/specs-routing.md");
+      expect(r.message).toContain(NEW_SC_RULES_HEADING);
+    }
+  });
+
+  test("a refusal in a project whose specs-routing.md has no list does not point at one", () => {
+    const dir = mkdtempSync(joinRulePath(tmpdir(), "sc-guard-consumer-"));
+    try {
+      mkdirSync(joinRulePath(dir, ".claude/rules"), { recursive: true });
+      // The file EXISTS but holds no list: only the heading check can tell it from a project that has one.
+      writeFileSync(joinRulePath(dir, ".claude/rules/specs-routing.md"), "| Spec | Governs |\n");
+      for (const mode of ["strict", "permissive"] as const) {
+        const [r] = validateNewSCs([{ id: "SC-9101", statement: "unmatchable stuff" }], mode, dir);
+        expect(r.message).toContain(r.rule);
+        expect(r.message).not.toContain("specs-routing.md");
+      }
+      writeFileSync(joinRulePath(dir, ".claude/rules/specs-routing.md"), `## ${NEW_SC_RULES_HEADING}\n`);
+      const [withList] = validateNewSCs([{ id: "SC-9101", statement: "unmatchable stuff" }], "strict", dir);
+      expect(withList.message).toContain("specs-routing.md");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
