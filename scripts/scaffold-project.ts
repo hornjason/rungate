@@ -197,5 +197,4 @@ const humanReadings = await readHumanSteps(projectPath);
 if (isStepIncluded("createCiWorkflows", profile)) console.log(`  ${renovateAppStep(humanReadings.slug)}`);
 for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
 }
-
 if (refusals > 0 || repoSettingFlags.unmeasured > 0 || aiReview.unmeasured > 0) process.exit(1);
