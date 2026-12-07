@@ -1,0 +1,7 @@
+{
+  "id": "SC-2838",
+  "issue": 3479,
+  "date": "2026-12-03",
+  "unmeasured": true,
+  "reason": "is ticked by test/package-board.test.ts, which builds the package, installs its manifest's dependencies and runs five of its commands in a repository with no other rungate package; the case that deletes a reached file and watches board-id stop is its mutation check."
+}

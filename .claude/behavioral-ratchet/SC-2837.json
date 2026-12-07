@@ -1,0 +1,7 @@
+{
+  "id": "SC-2837",
+  "issue": 3475,
+  "date": "2026-12-03",
+  "unmeasured": true,
+  "reason": "is ticked by test/package-core-closure.test.ts, which binds it to refusal fixtures; its mutation check is the PR's, not a test's."
+}

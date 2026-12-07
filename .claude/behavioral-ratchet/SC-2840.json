@@ -1,0 +1,7 @@
+{
+  "id": "SC-2840",
+  "issue": 3665,
+  "date": "2026-12-04",
+  "unmeasured": true,
+  "reason": "is ticked by test/board-live-readings.test.ts, which runs the real script against a fake `gh` and a mutant lib whose exit constants are 0; the box waited for the workflow's first reading on main, which is issue #3668 reading MET at 2026-12-04T10:17Z (run 47314317453)."
+}

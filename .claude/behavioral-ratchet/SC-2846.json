@@ -1,0 +1,7 @@
+{
+  "id": "SC-2846",
+  "issue": 3903,
+  "date": "2026-12-06",
+  "unmeasured": true,
+  "reason": "is ticked by test/setup-ai-review.test.ts, which runs `--ai-review` against a scratch project and reads the block back through the job's own `vertexCiConfig`; skipping that check, or offering Bedrock, turns it red (mutated both ways)."
+}
