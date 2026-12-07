@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3963-rg-w400",
+      "paths": [
+        "lib/ai-review-split.ts",
+        "lib/ai-review-suppression.ts",
+        "test/ai-review-split-demotion.test.ts"
+      ],
+      "issue": 3963
+    }
+  ]
+}
