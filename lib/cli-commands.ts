@@ -106,7 +106,7 @@ export const UNKNOWN_COMMAND_EXIT = 64;
 export const CLI_COMMANDS: Record<string, CliCommand> = {
   scaffold: {
     script: "scripts/scaffold-project.ts",
-    summary: "Generate or refresh a project's agent files, rules and conformity suite",
+    summary: "Generate or refresh a project's agent files, rules and conformity suite. Without --fix, scaffold rehearses against a discarded copy and writes nothing; --fix writes.",
     usage: "rungate scaffold <path> [--type code|workflow] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers]",
   },
   "create-spec": {

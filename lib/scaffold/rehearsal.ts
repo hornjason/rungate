@@ -482,8 +482,9 @@ export function discardRehearsal(r: Rehearsal): string | null {
  */
 export function rehearsalNotice(r: Rehearsal): string {
   const skipped = [...STEPS_NOT_REHEARSED.keys()].join(", ");
-  return `Mode: audit — rehearsed against a ${r.method} of the tree, which was then discarded. ` +
+  return `Rehearsal: nothing was written; re-run with --fix to apply. ` +
+    `Mode: audit — rehearsed against a ${r.method} of the tree, which was then discarded. ` +
     `Not rehearsed: ${skipped}. ` +
     `Root SUBSTITUTED: the steps ran against ${r.dir}, not ${r.source} — anything that depends ` +
-    `on the form of that argument is UNMEASURED by this audit. Pass --fix to apply.`;
+    `on the form of that argument is UNMEASURED by this audit.`;
 }

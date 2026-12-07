@@ -23,6 +23,7 @@ import { spawnSync } from "child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { rehearsalNotice, type Rehearsal } from "../lib/scaffold/rehearsal";
 import {
   CLI_COMMANDS,
   bunxInvocations,
@@ -630,5 +631,48 @@ describe("#2834: <command> --help runs nothing, for every registered command", (
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * #3997: `rungate scaffold --help` says the default writes nothing. Without
+ * `--fix`, scaffold rehearses against a discarded copy; two workers learned it
+ * at run time (rg-w402, rg-w407) because the help never said so.
+ */
+describe("#3997: scaffold's help and its rehearsal notice say that only --fix writes", () => {
+  const WRITES_NOTHING = /without --fix[^.]*rehears[^.]*writes nothing/i;
+
+  test("`rungate scaffold --help` stdout says the default writes nothing and --fix writes", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "rungate-scaffold-help-"));
+    try {
+      const r = spawnSync("bun", [join(ROOT, "bin", "rungate.ts"), "scaffold", "--help"], { encoding: "utf-8", cwd: scratch, timeout: 60_000 });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout).toContain("--fix");
+      expect(r.stdout).toMatch(WRITES_NOTHING);
+      expect(r.stdout).toMatch(/--fix writes/);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("the check can fail — the old registry summary does not satisfy it", () => {
+    const old = "Generate or refresh a project's agent files, rules and conformity suite";
+    expect(`rungate scaffold — ${old}\n\nUsage: ${CLI_COMMANDS.scaffold!.usage}`).not.toMatch(WRITES_NOTHING);
+  });
+
+  test("the direct script's usage line and header say the same", () => {
+    const src = readFileSync(join(ROOT, "scripts", "scaffold-project.ts"), "utf-8");
+    const header = src.slice(0, src.indexOf("*/"));
+    expect(header).toMatch(WRITES_NOTHING);
+    const usage = src.split("\n").find(l => l.includes('console.error("Usage: scaffold-project.ts'))!;
+    expect(usage).toBeDefined();
+    expect(usage).toMatch(WRITES_NOTHING);
+  });
+
+  test("rehearsalNotice leads with the rehearsal and --fix, so a tail of the output shows it", () => {
+    const notice = rehearsalNotice({ dir: "/tmp/x-clone", parent: "/tmp/x", method: "clone", source: "/proj" } as Rehearsal);
+    const first = notice.split(/(?<=\.)\s/)[0]!;
+    expect(first).toBe("Rehearsal: nothing was written; re-run with --fix to apply.");
+    expect(notice.startsWith("Rehearsal: nothing was written; re-run with --fix to apply")).toBe(true);
   });
 });

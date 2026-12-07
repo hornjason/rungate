@@ -2,7 +2,10 @@
 /**
  * scaffold-project.ts — Bootstrap any project to scaffold conformity.
  *
- * Usage: bun ~/Projects/rungate/scripts/scaffold-project.ts /path/to/project
+ * Usage: bun ~/Projects/rungate/scripts/scaffold-project.ts /path/to/project [--fix]
+ *
+ * Without --fix, scaffold rehearses against a discarded copy and writes nothing;
+ * --fix writes.
  *
  * Orchestrator-only: calls scanner, passes data to generators, writes output.
  * All logic lives in lib/scaffold/steps.ts and lib/validators/spec-validators.ts.
@@ -48,7 +51,7 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]\nWithout --fix, scaffold rehearses against a discarded copy and writes nothing; --fix writes.");
   process.exit(1);
 }
 if (boardFlags.kind === "refused") {
