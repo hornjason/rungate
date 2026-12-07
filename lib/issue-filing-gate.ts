@@ -576,21 +576,9 @@ export type FilingCapReading = {
   direct: boolean;
 };
 
-/**
- * The highest per-run cap `board.filingsPerRun` may set (#2070 review, #3934).
- *
- * `NET_GROWTH_CEILING`, the most a draining repository's run already gets, so
- * a consumer still being stabilised can raise its own cap to it in committed
- * config and no further (it was the direct-ship 12 until #3934). #1595's swarm
- * filed 57 in a day and 36 stays under it; an override with no ceiling walked
- * straight past that (#2070). A literal because `NET_GROWTH_CEILING` is declared
- * further down and a `const` read before it is a TDZ error; the override test
- * asserts the two are equal, so raising one is raising both. A value above it is refused, not
- * clamped: a silent clamp is a cap nobody chose, reported as if somebody had.
- * In code, never config: the config picks a number up to this, a raise of the
- * ceiling is a reviewed commit (SC-2753).
- */
-export const FILING_CAP_OVERRIDE_MAX = 36;
+// `FILING_CAP_OVERRIDE_MAX`, the highest `board.filingsPerRun` may set, is declared
+// below `REPO_FILINGS_PER_DAY_RELAXED`, which it reads (a `const` read before its
+// declaration is a TDZ error).
 
 /** The per-run cap override's config path, as the note names it (#2070). */
 export const FILING_CAP_OVERRIDE_SOURCE = "`board.filingsPerRun`";
@@ -864,6 +852,23 @@ export const NET_GROWTH_CEILING = 36;
  * against. **In code, never config**, for #1595's reason.
  */
 export const REPO_FILINGS_PER_DAY_RELAXED = 100;
+
+/**
+ * The highest per-run cap `board.filingsPerRun` may set (#2070 review, #3934,
+ * #4001).
+ *
+ * `REPO_FILINGS_PER_DAY_RELAXED`, read rather than copied so the two cannot
+ * drift: a consumer that commits its own budget must never get less than the
+ * relaxed default it would get by setting nothing (it was
+ * `NET_GROWTH_CEILING`'s 36 until #4001, so a committed 100 was cut to 36).
+ * #1595's swarm filed 57 in a day; an override with no ceiling walked straight
+ * past the bound (#2070), so the ceiling is the relaxed runaway guard, not
+ * unbounded. A value above it is refused, not clamped: a silent clamp is a cap
+ * nobody chose, reported as if somebody had. In code, never config: the config
+ * picks a number up to this, a raise of the ceiling is a reviewed commit
+ * (SC-2753).
+ */
+export const FILING_CAP_OVERRIDE_MAX = REPO_FILINGS_PER_DAY_RELAXED;
 
 /**
  * The repository's trailing-day issue counts, or why they could not be read.
@@ -1253,8 +1258,9 @@ export function repoFilingsCap(
   basis: NetGrowthBasis | null | undefined,
   /**
    * The committed `board.filingsPerRun`, when it is above the budget (#3934):
-   * a FLOOR under the tightened 24 (#3984: the relaxed guard is already above
-   * every legal override, so it only ever binds while tightened). A run cap of
+   * a FLOOR under the tightened 24 (#3984: the relaxed guard is at or above
+   * every legal override since #4001 made the ceiling equal it, so it only ever
+   * binds while tightened). A run cap of
    * 36 under a repository budget of 24 would refuse the 25th filing of a
    * consumer that chose 36. It never lowers the budget, and it is read from committed config
    * only (`FilingCapReading.repoBudget`), so a session cannot raise its own.
@@ -1271,7 +1277,7 @@ export function repoFilingsCap(
     ? { cap: REPO_FILINGS_PER_DAY, why: "the committed config could not be read, or this door takes no reading, so the budget stays strict" }
     : repoFilingsCapByReading(basis);
   if (typeof floor === "number" && floor > REPO_FILINGS_PER_DAY && floor >= base.cap) {
-    return { cap: floor, why: `${FILING_CAP_OVERRIDE_SOURCE} sets ${floor} in the committed config, above ${base.cap} (${base.why})` };
+    return { cap: floor, why: `${FILING_CAP_OVERRIDE_SOURCE} sets ${floor} in the committed config, at or above ${base.cap} (${base.why})` };
   }
   return base;
 }

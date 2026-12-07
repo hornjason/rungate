@@ -37,6 +37,7 @@ import { tmpdir } from "os";
 import { dirname, join, relative, resolve } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { relativeImports } from "../lib/text-path-scan";
+import { registryCasesRun } from "../lib/live-sources";
 import {
   PUBLISH_WINDOW_MS,
   candidateOnNext,
@@ -515,7 +516,9 @@ describe("#1237 the registry read is real and refuses rather than falling back",
     await expect(readPackument("rungate", empty)).rejects.toThrow("no versions");
   });
 
-  test("it resolves the package this repo publishes", async () => {
+  // ADR-048, SC-2851 (#3991): the one case here that reads the registry runs in
+  // release.yml, not in a pull request's, a push's or a merge group's `test`.
+  test.skipIf(!registryCasesRun(process.env).run)("it resolves the package this repo publishes", async () => {
     // The positive control on the network call. Every case above would pass
     // against a stubbed constant; agreement with what `bun add -d rungate`
     // would fetch is the one thing that cannot be stubbed.

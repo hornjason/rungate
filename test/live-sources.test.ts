@@ -2,11 +2,11 @@
  * ADR-048 row 2 (#3942): the declared list of cases whose verdict reads outside
  * the tree, and the reading the no-network CI job takes of it.
  *
- * This file does not claim the criterion the rows serve: SC-2851 asks that EVERY
- * declared `release` case leave a pull request's and a push's run, and #3943
- * moved only the SC-823 cases of distribution-standing. The rest are named in
- * NOT_YET_GATED below, so a tick here would say they had moved. What it proves
- * is the list, the job, and that move.
+ * This file does not claim the criterion the rows serve: SC-2851 also asks that
+ * the no-network job go red naming what the list misses, and that job is red on
+ * main until #3977's fix-forward lands, so a tick here would say it held. What
+ * it proves is the list, the job's reader, and (#3943, #3991) that every file
+ * holding a declared `release` case gates it on `registryCasesRun`.
  */
 import { describe, test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
@@ -239,34 +239,17 @@ describe("the declared list itself", () => {
   });
 });
 
-/**
- * The files holding a declared `release` case that do not yet call
- * `registryCasesRun`: the part of SC-2851 still owed. A file leaves this set in
- * the commit that gates it, and the test below refuses both a gated file left
- * here and an ungated one not named.
- */
-const NOT_YET_GATED = [
-  "test/distribution-currency.test.ts",
-  "test/published-artifact.test.ts",
-  "test/publish-window.test.ts",
-  "test/package-board.test.ts",
-  "test/installed-brief.test.ts",
-  "test/package-review.test.ts",
-  "test/board-live-readings.test.ts",
-  "test/scaffold-installable.test.ts",
-  "test/distribution-contents-refusal.test.ts",
-  "test/instruction-compliance.test.ts",
-  "test/scaffold-conformity.test.ts",
-];
-
-describe("#3943: the registry readings of distribution-standing leave pull request and push runs and run in release.yml", () => {
-  test("every file with a declared release case calls registryCasesRun, or is named in NOT_YET_GATED, and not both", () => {
+describe("#3943, #3991: the registry readings leave pull request and push runs and run in release.yml", () => {
+  // SC-2851: no exemption list. A file holding a declared `release` case calls
+  // `registryCasesRun` and reads its `.run`, or it is not on the list.
+  test("every file with a declared release case calls registryCasesRun and reads its answer", () => {
     const files = [...new Set(LIVE_SOURCE_CASES.filter((c) => c.where === "release").map((c) => c.file))];
+    expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
-      const gated = /registryCasesRun\(/.test(readFileSync(join(ROOT, file), "utf8"));
-      expect(gated, `${file} calls registryCasesRun and is still in NOT_YET_GATED`).toBe(!NOT_YET_GATED.includes(file));
+      const src = readFileSync(join(ROOT, file), "utf8");
+      expect(/registryCasesRun\(/.test(src), `${file} holds a declared release case and never calls registryCasesRun`).toBe(true);
+      expect(/\.run\b/.test(src), `${file} calls registryCasesRun and never reads its .run`).toBe(true);
     }
-    for (const file of NOT_YET_GATED) expect(files, `${file} is in NOT_YET_GATED with no release case declared`).toContain(file);
   });
 
   const at = (env: Record<string, string>) => registryCasesRun(env);

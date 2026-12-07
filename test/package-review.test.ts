@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs
 import { tmpdir } from "os";
 import { dirname, join, relative, resolve } from "path";
 import { assembledFiles, readBoundaryTable } from "../lib/package-boundaries";
+import { registryCasesRun } from "../lib/live-sources";
 import { buildPackageFromTable } from "../lib/package-build";
 import { AI_REVIEW_FINDING_FIELDS, AI_REVIEW_FINDINGS_KEY, AI_REVIEW_REQUIRED_EXIT, AI_REVIEW_VERDICT_KEY } from "../lib/scaffold/ai-review-step";
 
@@ -85,8 +86,15 @@ describe("the review package is built from the table", () => {
   });
 });
 
+// ADR-048, SC-2851 (#3991): the three cases that run the packaged scripts from a
+// temp copy resolve their dependencies from the npm registry, so a pull
+// request's, a push's and a merge group's `test` skips them and release.yml runs
+// them (`registryCasesRun`, lib/live-sources.ts). The refusal and the
+// removed-file cases below name no dependency and run everywhere.
+const registryCase = test.skipIf(!registryCasesRun(process.env).run);
+
 describe("it runs ai-review-findings, ai-review-threads and ai-review-merge-drafts on its own", () => {
-  test("ai-review-findings blocks a blocking payload and names the finding, and passes a clean one", () => {
+  registryCase("ai-review-findings blocks a blocking payload and names the finding, and passes a clean one", () => {
     const blocked = run(["ai-review-findings", put("blocking.json", BLOCKING)]);
     expect(blocked.out).toContain("ai-review findings outcome: BLOCKED");
     expect(blocked.err).toContain("lib/thing.ts");
@@ -96,7 +104,7 @@ describe("it runs ai-review-findings, ai-review-threads and ai-review-merge-draf
     expect(clean.code).toBe(0);
   });
 
-  test("ai-review-merge-drafts writes the union of two drafts, keeping the blocking finding once", () => {
+  registryCase("ai-review-merge-drafts writes the union of two drafts, keeping the blocking finding once", () => {
     const out = join(scratch, "merged.json");
     const r = run(["ai-review-merge-drafts", "--out", out, put("d1.json", BLOCKING), put("d2.json", BLOCKING)]);
     expect(r.code).toBe(0);
@@ -106,7 +114,7 @@ describe("it runs ai-review-findings, ai-review-threads and ai-review-merge-draf
     expect(merged[AI_REVIEW_VERDICT_KEY]).toBe("BLOCK");
   });
 
-  test("ai-review-threads reaches its own GitHub read, which only its script makes", async () => {
+  registryCase("ai-review-threads reaches its own GitHub read, which only its script makes", async () => {
     // A loopback GitHub that answers 404 and records what it was asked: the script must run, load its client and ask.
     const asked: string[] = [];
     const server = Bun.serve({
