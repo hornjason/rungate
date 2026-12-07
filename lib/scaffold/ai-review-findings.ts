@@ -2232,7 +2232,11 @@ export type CitedTextReading =
  * key, so the one parser of a key's anchor stays in `anchorOnlyKey` and is not
  * restated here, and returns `null` when the key carries no text anchor.
  */
-export type CitedTextReader = (key: string, thread: PopulationThread, index: number) => CitedTextReading | null;
+export type CitedTextReader = (
+  key: string,
+  thread: PopulationThread & { commitOid?: string | null },
+  index: number,
+) => CitedTextReading | null;
 
 /** A finding thread answered by the commit that removed its cited line (CRC-B18). */
 export interface RemovedThread {
