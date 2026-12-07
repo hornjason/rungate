@@ -26,7 +26,10 @@
  * charged. A hook written below an earlier case is charged to that case. Stacks
  * survive an `await` in bun, measured on bun 1.3.14; a call with no test frame
  * (a timer callback) is recorded with an empty file and is undeclared by
- * definition: loud RED, never GREEN.
+ * definition: loud RED, never GREEN. The one exception is a file that sets
+ * `__noNetworkAttemptOwner` around a read it owns (#3977): that attempt is
+ * charged to the file, line 0. Any other frameless read, from any other caller,
+ * stays unattributed and RED by design: attribution is opt-in, per file.
  */
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { relative } from "node:path";
