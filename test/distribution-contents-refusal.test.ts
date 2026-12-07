@@ -178,7 +178,10 @@ describe("the refusal is run by the release, and refuses by name (partial)", () 
     const pub = fixture("pub", "export const a = 1;\n");
     made.push(pub);
     published = tarball(pub);
-  });
+    // The first `npm pack` of a run, and its own timeout: bun's default hook timeout is 5s, and
+    // test-no-network (1) timed out here at 5.0-5.3s on three of the last four main runs, named
+    // UNDECLARED, with the network refused. Every test below carries 60s for the same npm (#4047).
+  }, 60_000);
   afterAll(() => {
     for (const d of made) rmSync(d, { recursive: true, force: true });
   });
@@ -639,5 +642,19 @@ describe("CRC-M15: the staleness check reads contents, not a version string", ()
     expect(step).toContain('--version "$VERSION"');
     expect(step).not.toContain("continue-on-error");
     expect(step).not.toContain("|| true");
+  });
+});
+
+// #4047: the no-network job named this file's first hook UNDECLARED on three of four main runs,
+// because it timed out at bun's 5s default. A hook that runs `npm pack` carries its own timeout.
+describe("a hook that runs npm pack carries its own timeout", () => {
+  test("every beforeAll that calls tarball( closes with an explicit timeout of at least 30s", () => {
+    const src = readFileSync(join(import.meta.dir, "distribution-contents-refusal.test.ts"), "utf8");
+    const hooks = [...src.matchAll(/beforeAll\(\(\) => \{([\s\S]*?)\n  \}(, (\d[\d_]*))?\);/g)].filter((m) => m[1].includes("tarball("));
+    expect(hooks.length, "no beforeAll calls tarball( any more: the guard reads nothing").toBeGreaterThan(0);
+    for (const m of hooks) {
+      expect(m[3], "a beforeAll that runs npm pack has only bun's 5s default").toBeDefined();
+      expect(Number(m[3].replace(/_/g, ""))).toBeGreaterThanOrEqual(30_000);
+    }
   });
 });

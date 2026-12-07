@@ -30,9 +30,10 @@
  * pull request's `test` runs only under SC-2850's merge-base rule
  * (`mergeBaseReadApplies`, lib/live-board-items.ts); `release` is a registry
  * reading, which belongs in `release.yml` ({@link registryCasesRun}, #3943).
- * The SC-823 cases of `distribution-standing` read it through that function;
- * the other `release` entries are still declared only, and move when their
- * own issue does.
+ * Every file holding a `release` entry reads it through that function
+ * (test/live-sources.test.ts checks that). A `merge-base` entry that is not a
+ * live-board item (scaffold-conformity's PROTECT-1, a branch-protection read)
+ * is declared but not yet gated by the merge-base rule: SC-2851 stays open on it.
  */
 import { readFileSync } from "node:fs";
 import { LIVE_BOARD_ITEM_IDS, isReleaseRun } from "./live-board-items";
