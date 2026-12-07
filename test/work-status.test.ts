@@ -54,8 +54,8 @@ const ROOT = join(import.meta.dir, "..");
  */
 const EMPTY_HOME = mkdtempSync(join(tmpdir(), "work-status-empty-gh-"));
 afterAll(() => rmSync(EMPTY_HOME, { recursive: true, force: true }));
-function credentiallessEnv(): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env };
+function credentiallessEnv(base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...base };
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;
   env.HOME = EMPTY_HOME;
@@ -102,10 +102,10 @@ describe("#1968: --project-root names the tree the report measures", () => {
   // Claim 2. A wrapper, a cron job or a CI step with a working-directory runs
   // the report from somewhere else, and before this the tree it read was
   // whichever one it happened to start in.
-  const run = (cwd: string, args: string[]) => {
+  const run = (cwd: string, args: string[], base?: Record<string, string | undefined>) => {
     // No credential, so a run that gets PAST the board read stops at the
     // credential refusal — which names the token, never board.id.
-    const env = credentiallessEnv();
+    const env = credentiallessEnv(base);
     // A repository to read (#2482): the fixture tree has no origin remote.
     env.GITHUB_REPOSITORY = "fixture-owner/fixture-repo";
     const r = spawnSync("bun", [join(ROOT, "scripts", "work-status.ts"), ...args], {
@@ -140,7 +140,6 @@ describe("#1968: --project-root names the tree the report measures", () => {
   test("#4026: a gh login under the parent's HOME and GH_CONFIG_DIR does not reach the child", () => {
     const parentHome = mkdtempSync(join(tmpdir(), "work-status-parent-home-"));
     const tree = mkdtempSync(join(tmpdir(), "work-status-tree-"));
-    const saved = { HOME: process.env.HOME, GH_CONFIG_DIR: process.env.GH_CONFIG_DIR };
     try {
       mkdirSync(join(tree, ".claude", "rungate"), { recursive: true });
       writeFileSync(
@@ -155,15 +154,12 @@ describe("#1968: --project-root names the tree the report measures", () => {
         join(ghDir, "hosts.yml"),
         "github.com:\n    user: planted\n    oauth_token: ghp_plantedplantedplantedplantedplanted00\n    git_protocol: https\n",
       );
-      process.env.HOME = parentHome;
-      process.env.GH_CONFIG_DIR = ghDir;
-      const r = run(tree, ["--project-root", tree]);
+      // The parent's environment, as a logged-in machine has it; passed as the
+      // helper's base so this test writes no process.env of its own.
+      const parent = { ...process.env, HOME: parentHome, GH_CONFIG_DIR: ghDir };
+      const r = run(tree, ["--project-root", tree], parent);
       expect(r.out, `the child found the parent's stored gh login:\n${r.out}`).toContain("no GitHub credential");
     } finally {
-      for (const k of ["HOME", "GH_CONFIG_DIR"] as const) {
-        if (saved[k] === undefined) delete process.env[k];
-        else process.env[k] = saved[k];
-      }
       rmSync(parentHome, { recursive: true, force: true });
       rmSync(tree, { recursive: true, force: true });
     }
