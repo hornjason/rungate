@@ -1,0 +1,21 @@
+{
+  "claims": [
+    {
+      "owner": "w/3990-rg-w415",
+      "paths": [
+        "hooks/TeamInit.hook.ts",
+        "scripts/check-instruction-surface.ts",
+        "lib/scaffold/steps.ts",
+        "scripts/precompute-goal.ts",
+        "scripts/worktree-sweep.ts",
+        "test/worktree-sweep.test.ts",
+        "test/phase-1.test.ts",
+        "test/scaffold-profile.test.ts",
+        "test/structure.test.ts",
+        "test/ai-review-workflow.test.ts",
+        "test/typescript-project.test.ts"
+      ],
+      "issue": 3990
+    }
+  ]
+}
