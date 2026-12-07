@@ -34,7 +34,7 @@ export const COMMENT_BODY =
   `This issue names no success criterion, and does not say it serves none, so it carries ` +
   `\`${NEEDS_CRITERION_LABEL}\`.\n\n` +
   `To clear it, edit the body to name the criterion it serves (\`SC-<N>\`, as the spec writes ` +
-  `it), or, if it is cleanup, write the words \`${NAMES_NONE}\` exactly as shown, in lower case, ` +
+  `it), or, if it is cleanup, write the words \`${NAMES_NONE}\` single-spaced, in any letter case, ` +
   `and say why. The label comes off by itself on the next edit. A pull request closing an ` +
   `issue that does neither is refused by \`closing-references\` (ADR-013, rule 9).`;
 

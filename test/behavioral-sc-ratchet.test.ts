@@ -97,8 +97,9 @@ const SPECS = join(ROOT, "specs");
 // 51: SC-2854 (#3948) is ticked by test/board-ready-rule.test.ts, whose #3912 cases run `readyDepth` with the floor above and below throughput and unset, and `readyFloorUnsetLine` with and without the key, and test/board-ready-fanout.test.ts runs the real script with the key unset and set and counts the `UNSET: board.readyFloor` lines (removing the print turns it red); replacing `max` with the throughput cap or the floor alone reddens them.
 // 50: SC-2846 (#3903) is ticked by test/setup-ai-review.test.ts, which runs `--ai-review` against a scratch project and reads the block back through the job's own `vertexCiConfig`; skipping that check, or offering Bedrock, turns it red (mutated both ways).
 // 52: CRC-N8 (#3945) is ticked by test/ai-review-threads.test.ts, which runs the real `postReviewThreads` against a recording poster and replier: a blocking repeat at a held place is one reply naming the round and head, a refused reply opens a thread, a rerun at one head says nothing twice; ignoring `repeats`, or dropping it from the command, turns it red (the PR mutation checks).
-// 53: CRC-B18 (#3946) is ticked by test/ai-review-answered.test.ts, which runs the real `ai-review-answered` script against stubbed contents and commit calls and reads the status it writes: a removed cited line is success naming the commit, a standing or unreadable one is failure.
-const BEHAVIORAL_TICKED_RATCHET = 53;
+// 53: SC-2852 (#3944) is ticked by test/board-mirror.test.ts, which runs `criterionAnswer` and `nearMissDeclaration` over any letter case, a doubled space, a tab and a longer word ("Observes"), and test/closing-reference-audit.test.ts runs the refusal's near-miss line; restoring the case-sensitive `includes` turns both red (mutation shown by the failing run before the change).
+// 54: CRC-B18 (#3946) is ticked by test/ai-review-answered.test.ts, which runs the real `ai-review-answered` script against stubbed contents and commit calls and reads the status it writes: a removed cited line is success naming the commit, a standing or unreadable one is failure.
+const BEHAVIORAL_TICKED_RATCHET = 54;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];

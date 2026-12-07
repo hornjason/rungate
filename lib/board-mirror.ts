@@ -438,10 +438,11 @@ export const NEEDS_CRITERION_LABEL = "needs-criterion";
  * reading cannot disagree. Two copies would be two deciders, and a mutation
  * of either would leave the other holding the case up.
  *
- * The declaration is the literal {@link NAMES_NONE}, case and all — the one
- * way this repository spells it (SC-2609). Matching anything looser would
- * let an issue opt out by accident, and *has not said* versus *says none*
- * is the whole of SC-2616.
+ * The declaration is the phrase {@link NAMES_NONE}, single-spaced, in any
+ * letter case (SC-2852, which amends SC-2609's exact-literal rule). Any other
+ * spelling is a near miss and answers nothing, so an issue still cannot opt
+ * out by accident, and *has not said* versus *says none* stays the whole of
+ * SC-2616.
  */
 /**
  * Every id an issue can answer the criterion question with: the sweep's
@@ -456,23 +457,32 @@ export function answerableIds(sweep: SpecSweep): string[] {
 }
 
 /**
- * #3847: the first case-insensitive match of `NAMES_NONE` in `text` that is
- * not the exact literal, or `null`. `Serves no criterion: x` is a near miss —
- * `criterionAnswer` still does not count it (the exact spelling is deliberate,
- * so nobody opts out by accident), but a refusal can now say why. Pure, and
- * read by no decider: it only words a refusal.
+ * SC-2852 (ADR-048, amends SC-2609): the words {@link NAMES_NONE}, single
+ * spaced, in any letter case, as a whole phrase (`Observes No Criterion` is
+ * not it). The ONE reading of "declares it serves no criterion":
+ * {@link criterionAnswer} decides with it, and {@link nearMissDeclaration}
+ * is exactly what it rejects among the looser spellings.
+ */
+const DECLARATION = new RegExp(`(?<![A-Za-z])${NAMES_NONE}(?![A-Za-z])`, "i");
+
+/**
+ * #3847, SC-2852: the first match of `NAMES_NONE` in `text`, with any run of
+ * spaces or tabs between the words, that {@link criterionAnswer} does NOT
+ * count — `Serves  no criterion` (two spaces), or a tab — or `null`. Letter
+ * case is no longer a near miss: it answers. Pure, and read by no decider: it
+ * only words a refusal.
  */
 export function nearMissDeclaration(text: string): string | null {
-  const re = new RegExp(`\\b${NAMES_NONE.replace(/ /g, "[ \\t]+")}\\b`, "gi");
+  const re = new RegExp(`(?<![A-Za-z])${NAMES_NONE.replace(/ /g, "[ \\t]+")}(?![A-Za-z])`, "gi");
   for (const m of text.matchAll(re)) {
-    if (m[0] !== NAMES_NONE) return m[0];
+    if (!DECLARATION.test(m[0])) return m[0];
   }
   return null;
 }
 
 /** The one added line a refusal carries when the issue has a near miss (#3847). */
 export function nearMissLine(match: string): string {
-  return `Found "${match}" — the declaration is lowercase: "${NAMES_NONE}"`;
+  return `Found "${match}" — the declaration is "${NAMES_NONE}" with single spaces, in any letter case`;
 }
 
 export function criterionAnswer(
@@ -480,7 +490,7 @@ export function criterionAnswer(
   criterionIds: readonly string[],
 ): { names: string[]; servesNone: boolean; answered: boolean } {
   const names = criteriaNamedBy(issue, criterionIds);
-  const servesNone = `${issue.title}\n${issue.body ?? ""}`.includes(NAMES_NONE);
+  const servesNone = DECLARATION.test(`${issue.title}\n${issue.body ?? ""}`);
   return { names, servesNone, answered: names.length > 0 || servesNone };
 }
 
