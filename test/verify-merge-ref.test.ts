@@ -566,7 +566,7 @@ function plantGh(at: string, payload: Record<string, unknown>): string {
     url: "file:///hornjason/rungate/pull/1",
     labels: [], // what `gh pr view --json labels` answers for none (#1571)
     author: { login: "rungate-bot" },
-    reviews: [], // what `gh pr view --json reviews` answers for none (CRC-F5)
+    reviews: [], // what `gh pr view --json reviews` answers for none (ADR-049)
     ...payload,
   };
   writeFileSync(file, `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify(full)}\nJSON\n`);
@@ -730,8 +730,8 @@ describe("the script refuses, and the refusal is what each case observed", () =>
     expect(r.out, "a refused arm printed a SHA anyway").toBe("");
   });
 
-  // CRC-F5 (ADR-049): the breaker is read where a merge is pinned.
-  describe("CRC-F5: an OPEN breaker needs a person's approval of the pinned head", () => {
+  // ADR-049, the criterion this serves: the breaker is read where a merge is pinned.
+  describe("ADR-049: an OPEN breaker needs a person's approval of the pinned head", () => {
     const open = () => plantGuardrail(join(dir, "readings", "open.json"), { revert: "ROSE", incident: "HELD" });
     const both = () => plantGuardrail(join(dir, "readings", "both.json"), { revert: "ROSE", incident: "ROSE" });
     const unmeasured = () => plantGuardrail(join(dir, "readings", "unmeasured.json"), { revert: "HELD", incident: "UNMEASURED" });

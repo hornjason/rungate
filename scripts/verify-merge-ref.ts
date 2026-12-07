@@ -572,10 +572,37 @@ function arg(name: string, argv: string[]): string | undefined {
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
 }
 
+/**
+ * CRC-F5: ask `lib/approval-floor.ts` whether the breaker needs a person for
+ * this head. Spawned rather than imported, because this file stays import-free
+ * for its mutant; the decision it prints is `ApprovalFloorReading`, tested in
+ * `test/approval-floor.test.ts`. `null` is a reading that could not be taken.
+ */
+function breakerFloor(
+  author: string,
+  head: string,
+  reviews: unknown[],
+  guardrailFile: string | undefined,
+  timeoutMs: number,
+): { refuse: boolean; detail: string } | null {
+  const lib = new URL("../lib/approval-floor.ts", import.meta.url).pathname;
+  const r = run([
+    "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
+    ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile] : []),
+  ], Math.max(timeoutMs, 120_000));
+  if (!r.ok) return null;
+  try {
+    const f = JSON.parse(r.out) as { refuse?: unknown; detail?: unknown };
+    return typeof f.refuse === "boolean" ? { refuse: f.refuse, detail: String(f.detail ?? "") } : null;
+  } catch {
+    return null;
+  }
+}
+
 export function main(argv: string[]): number {
   const pr = arg("pr", argv);
   if (!pr) {
-    console.error("usage: rungate verify-merge-ref --pr <N> [--after-merge | --by-hand] [--repo owner/name] [--remote <name|path>]");
+    console.error("usage: rungate verify-merge-ref --pr <N> [--after-merge | --by-hand] [--repo owner/name] [--remote <name|path>] [--accept-unreviewed --reason <why>]");
     return REFUSE_EXIT;
   }
   if (argv.includes("--after-merge") && argv.includes("--by-hand")) {
@@ -603,7 +630,7 @@ export function main(argv: string[]): number {
   const view = run([
     "gh", "pr", "view", pr,
     ...(repo ? ["--repo", repo] : []),
-    "--json", "state,headRefName,headRefOid,mergeCommit,headRepository,headRepositoryOwner,url,labels",
+    "--json", "state,headRefName,headRefOid,mergeCommit,headRepository,headRepositoryOwner,url,labels,author,reviews",
   ], timeoutMs);
   if (!view.ok || view.out === "") {
     console.error(
@@ -622,6 +649,8 @@ export function main(argv: string[]): number {
     headRepositoryOwner?: { login?: string };
     url?: string | null;
     labels?: Array<{ name?: string }>;
+    author?: { login?: string } | null;
+    reviews?: unknown;
   };
   try {
     pj = JSON.parse(view.out);
@@ -637,6 +666,11 @@ export function main(argv: string[]): number {
     return REFUSE_EXIT;
   }
   const labels = pj.labels.map((l) => l?.name ?? "");
+  // CRC-F5: same discipline for the reviews, which the breaker's floor reads.
+  if (!Array.isArray(pj.reviews)) {
+    console.error(`UNMEASURED: \`gh pr view ${pr}\` returned no reviews list, so whether a person approved was not read.`);
+    return REFUSE_EXIT;
+  }
 
   // Before reading the remote, establish it IS the pull request's remote.
   // Otherwise every comparison below is made confidently against the wrong
@@ -687,6 +721,31 @@ export function main(argv: string[]): number {
         `\`--after-merge\` asks. Merge it first, or drop the flag.`;
     console.error(`${verdict.reading}: ${why}`);
     return REFUSE_EXIT;
+  }
+  // CRC-F5 (ADR-049): the breaker is read where a merge is pinned. Only when a
+  // pin is about to be printed — after a merge the question is what landed.
+  // A reading that cannot be taken refuses, like every other one in this file.
+  if (mode !== "after-merge") {
+    const accept = argv.includes("--accept-unreviewed");
+    const reason = arg("reason", argv);
+    if (accept && (reason === undefined || reason.trim() === "" || reason.startsWith("--"))) {
+      console.error("UNMEASURED: --accept-unreviewed needs --reason \"<why>\": a waiver nobody has to justify is a warning nobody reads.");
+      return REFUSE_EXIT;
+    }
+    const floor = breakerFloor(pj.author?.login ?? "", pj.headRefOid ?? "", pj.reviews as unknown[], arg("guardrail-file", argv), timeoutMs);
+    if (floor === null) {
+      console.error(
+        "UNMEASURED: the breaker was not read (lib/approval-floor.ts failed), so whether this merge needs a person's approval is unknown. " +
+          "A reading nobody took is not a breaker that is shut." + (accept ? "" : " `--accept-unreviewed --reason \"<why>\"` waives it."),
+      );
+      if (!accept) return REFUSE_EXIT;
+    } else if (floor.refuse) {
+      if (!accept) {
+        console.error(`BREAKER_OPEN: ${floor.detail}`);
+        return REFUSE_EXIT;
+      }
+      console.error(`WAIVED: ${floor.detail} Waived with --accept-unreviewed: ${reason}`);
+    }
   }
   // Exit zero never happens without a SHA on stdout. Arming prints the head
   // to pin; after a merge it prints the commit to hand `verify-merge-content
