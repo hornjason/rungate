@@ -517,8 +517,9 @@ function spansFor(
 /**
  * The site that closes the region site `i` opens, under a START/END reading.
  *
- * Sites are paired greedily and WITHOUT OVERLAP in file order: 0 with 1, 2
- * with 3, and so on. A site that closes a pair does not open the next one.
+ * Sites are paired greedily and WITHOUT OVERLAP in file order, each opener
+ * with the next sibling site (`pairSites`). A site that closes a pair does
+ * not open the next one.
  *
  * That one clause is what makes the pairing a region rule rather than a
  * sliding window, and it was measured into existence. Pairing every site
@@ -526,16 +527,60 @@ function spansFor(
  * `ship.js` 2413–8776 — the END marker of the region it lifts, joined to
  * the next unrelated anchor nine thousand lines later — and 55 direct
  * readers on a one-file diff. A reader that quotes a START and an END
- * quotes them in that order, so the even sites are the openers.
+ * quotes them in that order, so the first site of a sibling pair is the opener.
  */
 function pairedWith(
   sites: { anchor: string; start: number; end: number }[],
   i: number,
 ): { start: number; end: number } | undefined {
-  let open = 0;
-  for (let k = 0; k < i; k++) if (open === k && pairs(sites[k], sites[k + 1])) open = k + 2;
-  if (open !== i) return undefined;
-  return pairs(sites[i], sites[i + 1]) ? sites[i + 1] : undefined;
+  // Cached per sites array: `spansFor` asks once per site, and the walk is
+  // quadratic in the reader's sites for a target.
+  let partners = pairingCache.get(sites);
+  if (!partners) {
+    partners = pairSites(sites);
+    pairingCache.set(sites, partners);
+  }
+  const j = partners.get(i);
+  return j === undefined ? undefined : sites[j];
+}
+
+const pairingCache = new WeakMap<object, Map<number, number>>();
+
+/**
+ * Opener index → closer index, for every START/END pair in `sites`.
+ *
+ * A MARKER opener pairs with the next SIBLING site after it, and a site that
+ * is not a sibling of the opener is a stray: it is skipped, whether it sits
+ * ahead of the pair (`[stray, START, END]`) or inside it (`[START, helper,
+ * END]`). The earlier rule paired only when the first unpaired site opened
+ * a pair, so one stray cancelled that pair and every later one (#4043). A
+ * site that opens nothing — no sibling after it — is a stray too, and the
+ * walk moves on from it. Pairs still do not overlap: a site already taken as a
+ * closer never opens the next pair, but an opener lying between another
+ * pair's opener and closer still opens its own (interleaved pairs).
+ */
+function pairSites(sites: { anchor: string; start: number; end: number }[]): Map<number, number> {
+  const out = new Map<number, number>();
+  const closed = new Set<number>();
+  for (let k = 0; k < sites.length; k++) {
+    if (closed.has(k)) continue;
+    let j = k + 1;
+    // Only a MARKER opener may skip a stray: a code anchor pairs with the next
+    // untaken site or nothing, so `function shellQuote(` never reaches a
+    // sibling-named anchor thousands of lines on (the ship.js 497-7000 reading).
+    const skips = MARKER_ANCHOR.test(sites[k].anchor);
+    while (j < sites.length && closed.has(j)) j++;
+    while (j < sites.length && skips && !pairs(sites[k], sites[j])) {
+      j++;
+      while (j < sites.length && closed.has(j)) j++;
+    }
+    if (j < sites.length && !pairs(sites[k], sites[j])) j = sites.length;
+    if (j < sites.length) {
+      out.set(k, j);
+      closed.add(j);
+    }
+  }
+  return out;
 }
 
 /**
@@ -543,7 +588,7 @@ function pairedWith(
  *
  * Disjoint, and SIBLING NAMES — the two anchors agree on at least half of
  * the shorter one. `// ──── SECURITY-DECISION-START ────` and
- * `// ──── SECURITY-DECISION-END ────` agree on thirty characters; `function
+ * `// ──── SECURITY-DECISION-END ────` agree on twenty-six characters; `function
  * shellQuote(` and whatever a reader quotes six thousand lines later agree
  * on nothing, and joining them produced a `ship.js` 497–7000 "region" and
  * 39 direct readers on a one-file diff.
