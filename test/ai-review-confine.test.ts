@@ -11,14 +11,18 @@
  * write NO refusal, so the step cannot pass by denying everything.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AI_REVIEW_CARRY_PATH_VAR,
   AI_REVIEW_CHANGED_FILES_PATH_VAR,
+  AI_REVIEW_CITED_FILES_BASENAME,
   AI_REVIEW_CONFINE_DENY_OUTPUT,
   AI_REVIEW_CONFINE_STEP_ID,
+  AI_REVIEW_INTENT_BASENAME,
+  AI_REVIEW_INTENT_PATH_VAR,
+  AI_REVIEW_INTENT_UNMEASURED,
   aiReviewClaudeArgs,
   buildConfineScript,
   confineLines,
@@ -44,7 +48,9 @@ function runConfine(opts: {
   carried?: string[];
   files?: string[];
   script?: string;
-}): Run {
+  /** The intent file's text; null or absent writes no file. */
+  intent?: string | null;
+}): Run & { cited: string | null } {
   const root = mkdtempSync(join(tmpdir(), "confine-"));
   try {
     const repo = join(root, "repo");
@@ -70,6 +76,12 @@ function runConfine(opts: {
       writeFileSync(cf, opts.changed.join("\n") + (opts.changed.length ? "\n" : ""));
       env[AI_REVIEW_CHANGED_FILES_PATH_VAR] = cf;
     }
+    if (opts.intent != null) {
+      const it = join(root, AI_REVIEW_INTENT_BASENAME);
+      writeFileSync(it, opts.intent);
+      env[AI_REVIEW_INTENT_PATH_VAR] = it;
+    }
+    const citedPath = join(root, AI_REVIEW_CITED_FILES_BASENAME);
     // GitHub runs every step as `bash -e {0}`: drive the same shell, so a pipeline
     // that exits 1 on an empty match (grep) aborts here as it would there.
     const r = Bun.spawnSync(["bash", "-e", "-c", opts.script ?? buildConfineScript()], { cwd: repo, env });
@@ -80,6 +92,7 @@ function runConfine(opts: {
       stderr: r.stderr.toString(),
       stdout: r.stdout.toString(),
       code: r.exitCode,
+      cited: existsSync(citedPath) ? readFileSync(citedPath, "utf8") : null,
     };
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -147,6 +160,56 @@ describe("CRC-N2 confine step: a diff round's reads", () => {
       expect(d, `spelling ${file}`).not.toContain("Read(./dir/**)");
       expect(d, `spelling ${file}`).toContain("Read(./dir/d.ts)");
     }
+  });
+
+  // #4138: the description's cited files are in scope.
+  const intentOf = (body: string): string =>
+    `The lines between the two markers are written by the pull request author.\nBEGIN AI_REVIEW_INTENT_BODY-1-1\ntitle: t\nbody:\n${body}\nEND AI_REVIEW_INTENT_BODY-1-1\n`;
+
+  test("a file the description cites with a :N suffix is readable, and its neighbours are still refused", () => {
+    const r = runConfine({
+      scope: "diff",
+      changed: ["a.ts"],
+      intent: intentOf("The premise is at `dir/c.ts:4278`, and (other/e.ts:3-9) agrees."),
+    });
+    const d = rules(r.deny);
+    expect(d).not.toContain("Read(./dir/c.ts)");
+    expect(d).not.toContain("Read(./dir/**)");
+    expect(d).not.toContain("Read(./other/**)");
+    expect(d).toContain("Read(./dir/d.ts)");
+    expect(d).toContain("Read(./b.ts)");
+    expect(r.cited?.split("\n").filter(Boolean).sort()).toEqual(["dir/c.ts", "other/e.ts"]);
+  });
+
+  test("a cited path that is not tracked adds nothing", () => {
+    const r = runConfine({ scope: "diff", changed: ["a.ts"], intent: intentOf("see nowhere/missing.ts:1 and ../escape.ts") });
+    expect(r.cited).toBeNull();
+    expect(rules(r.deny)).toContain("Read(./dir/**)");
+    expect(r.deny).toBe(runConfine({ scope: "diff", changed: ["a.ts"] }).deny);
+  });
+
+  test("an absent intent, an unmeasured intent and a full round cite nothing", () => {
+    const base = runConfine({ scope: "diff", changed: ["a.ts"] });
+    const unmeasured = runConfine({ scope: "diff", changed: ["a.ts"], intent: `${AI_REVIEW_INTENT_UNMEASURED}\n` });
+    expect(unmeasured.deny).toBe(base.deny);
+    expect(unmeasured.cited).toBeNull();
+    // even an unmeasured file that happens to spell a tracked path is not read as a citation
+    const spelled = runConfine({ scope: "diff", changed: ["a.ts"], intent: `${AI_REVIEW_INTENT_UNMEASURED}\ndir/c.ts\n` });
+    expect(spelled.cited).toBeNull();
+    const full = runConfine({ scope: "full", changed: ["a.ts"], intent: intentOf("dir/c.ts:1") });
+    expect(full.deny).toBe("");
+    expect(full.cited).toBeNull();
+  });
+
+  test("a mutant that ignores the intent leaves the cited file refused", () => {
+    const real = buildConfineScript();
+    const mutant = real.replace(/\[ -n "\$AI_REVIEW_INTENT_PATH" \]/, "false");
+    expect(mutant).not.toBe(real);
+    const opts = { scope: "diff", changed: ["a.ts"], intent: intentOf("dir/c.ts:7") };
+    expect(rules(runConfine(opts).deny)).not.toContain("Read(./dir/c.ts)");
+    const m = runConfine({ ...opts, script: mutant });
+    expect(rules(m.deny)).toContain("Read(./dir/**)");
+    expect(m.cited).toBeNull();
   });
 
   test("a carried finding with no file ((no file)) names nothing and breaks nothing", () => {
