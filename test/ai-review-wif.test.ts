@@ -122,6 +122,7 @@ import {
   AI_REVIEW_VERTEX_AUTH_STEP_ID,
   AI_REVIEW_WORKFLOW_FILE,
   modelAliasViolations,
+  vertexCiConfig,
 } from "../lib/scaffold/ai-review-step";
 import {
   GOOGLE_AUTH_ACTION,
@@ -605,3 +606,58 @@ async function runAuthScript(
   const m = /^mode=(.*)$/m.exec(readFileSync(output, "utf-8"));
   return { mode: m ? m[1] : "", stdout: r.stdout ?? "", stderr: r.stderr ?? "", code: r.status ?? -1 };
 }
+
+// ── #4127: ci.vertex accepts repository-variable references ─────────────────
+
+describe("#4127: ci.vertex project and provider accept a repository-variable reference", () => {
+  const REF_PROJECT = "${{ vars.RG_VERTEX_PROJECT }}";
+  const REF_PROVIDER = "${{ vars.RG_VERTEX_WIF_PROVIDER }}";
+  const REF_CI = { ...BASE_CI, vertex: { project: REF_PROJECT, workloadIdentityProvider: REF_PROVIDER, region: FIXTURE_REGION, model: FIXTURE_MODEL } };
+
+  let REF = "";
+  beforeAll(() => {
+    REF = generateInto(REF_CI);
+  });
+
+  test("the auth step and the env carry the references and no literal, the header included", () => {
+    const text = workflowOf(REF);
+    const auth = authStepOf(text);
+    expect(auth, "two references produced no auth step").toBeDefined();
+    expect(auth.with.project_id).toBe(REF_PROJECT);
+    expect(auth.with.workload_identity_provider).toBe(REF_PROVIDER);
+    const run = stepsOf(text).find(s => s?.env?.ANTHROPIC_VERTEX_PROJECT_ID !== undefined);
+    expect(run, "no step carries ANTHROPIC_VERTEX_PROJECT_ID").toBeDefined();
+    expect(run.env.ANTHROPIC_VERTEX_PROJECT_ID).toBe(REF_PROJECT);
+    expect(text).not.toMatch(/projects\/\d/);
+    expect(text).not.toContain(FIXTURE_PROJECT);
+    expect(text, "the header names the variable").toContain("RG_VERTEX_PROJECT");
+  });
+
+  test("vertexCiConfig reads a reference, and its reason names the variable and never a value", () => {
+    const d = vertexCiConfig(REF_CI);
+    expect(d.config?.project).toBe(REF_PROJECT);
+    expect(d.config?.workloadIdentityProvider).toBe(REF_PROVIDER);
+    expect(d.reason).toContain("vars.RG_VERTEX_PROJECT");
+  });
+
+  test("a literal still reads as it did, and its reason names the project", () => {
+    const d = vertexCiConfig({ vertex: { project: FIXTURE_PROJECT, workloadIdentityProvider: FIXTURE_PROVIDER } });
+    expect(d.config?.project).toBe(FIXTURE_PROJECT);
+    expect(d.reason).toContain(`project ${FIXTURE_PROJECT}`);
+  });
+
+  test.each([
+    ["a lowercase name", "${{ vars.lower }}"],
+    ["a space in the name", "${{ vars.A B }}"],
+    ["a second }}", "${{ vars.A }} }}"],
+    ["a secrets reference", "${{ secrets.A }}"],
+    ["a trailing literal", "${{ vars.A }}x"],
+  ])("a reference with %s is refused by field name", (_label, bad) => {
+    for (const field of ["project", "workloadIdentityProvider"] as const) {
+      const vertex = { project: REF_PROJECT, workloadIdentityProvider: REF_PROVIDER, [field]: bad };
+      const d = vertexCiConfig({ vertex });
+      expect(d.config, `${field}=${bad} was accepted`).toBeNull();
+      expect(d.reason).toContain(`ci.vertex.${field}`);
+    }
+  });
+});

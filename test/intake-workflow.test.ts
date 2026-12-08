@@ -216,6 +216,19 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
     expect(ids.indexOf("ai-review-creds-relocate"), "relocated before the reader runs").toBeLessThan(ids.indexOf("dependency-reader"));
   });
 
+  test("#4127: a ci.vertex of two variable references reaches the intake reader unchanged, with no literal anywhere", () => {
+    const ref = "${{ vars.RG_VERTEX_PROJECT }}";
+    const text = generated({
+      vertex: { project: ref, workloadIdentityProvider: "${{ vars.RG_VERTEX_WIF_PROVIDER }}", model: "claude-opus-5-5" },
+    });
+    const v = Bun.YAML.parse(text) as any;
+    const reader = v.jobs[DEPENDENCY_READ_JOB].steps.find((s: any) => s.id === "dependency-reader");
+    expect(reader.env.ANTHROPIC_VERTEX_PROJECT_ID).toBe(ref);
+    const auth = v.jobs[DEPENDENCY_READ_JOB].steps.find((s: any) => String(s.uses ?? "").startsWith("google-github-actions/auth@"));
+    expect(auth.with.workload_identity_provider).toBe("${{ vars.RG_VERTEX_WIF_PROVIDER }}");
+    expect(text).not.toMatch(/projects\/\d/);
+  });
+
   describe("SC-2826: the reader and the issues token never share a runner", () => {
     const modelSteps = (j: any): any[] => j.steps.filter((s: any) => String(s.uses ?? "").startsWith("anthropics/"));
 
