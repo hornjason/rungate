@@ -129,6 +129,10 @@ function withTotal(payload: string): string {
         author: HUMAN,
         // #3888: an ordinary title; the one case about an ABSENT title uses RAW.
         title: "fix: a thing",
+        // #4134: a branch that names no issue, so the stray reading is not
+        // taken unless a case supplies `headRefName`; the case about an ABSENT
+        // one uses RAW.
+        headRefName: "chore/no-issue-branch",
         // #2921: the changed-file total, honest by the same rule.
         ...(Array.isArray(p.files) ? { filesTotal: p.files.length } : {}),
         ...p,
@@ -893,6 +897,101 @@ describe("#1979: a closing keyword in a commit message is checked, backticks or 
     const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "closing-references.yml"), "utf-8");
     expect(yml).toMatch(/commits\(first: \d+\) \{ totalCount\s*nodes \{ commit \{ oid message \} \} \}/);
     expect(yml).toContain("commitsTotal: .commits.totalCount");
+  });
+});
+
+/**
+ * #4134: PR #4063 (branch `w/4061-x`) carried "#4054 closes #4050" in its body,
+ * so GitHub linked #4050 beside #4061 and the check passed on both runs. The
+ * linked set is compared with the issue the branch names; GitHub's set is the
+ * input, not a second parse of the body.
+ */
+describe("#4134: a pull request that also closes an issue its branch does not name is refused", () => {
+  const STRAY_BODY = "Fixes #4061\n\n#4054 closes #4050\n";
+  const pr = (over: Record<string, unknown>) =>
+    JSON.stringify({
+      number: 4063,
+      headRefName: "w/4061-x",
+      body: STRAY_BODY,
+      closingIssuesReferences: [closes(4061), closes(4050)],
+      files: CODE,
+      ...over,
+    });
+
+  test("the stray fixture is refused naming `closes #4050` and Refs, with the switch OFF too, and the mutant does not refuse", () => {
+    const p = pr({});
+    for (const env of [ON, {}]) {
+      const real = run(SCRIPT, p, THIS_REPO, env);
+      expect(real.code, real.out).toBe(REFUSE_EXIT);
+      expect(real.err).toContain("closes #4050");
+      expect(real.err).toContain("Refs #4050");
+      expect(real.err).not.toContain("#4061 closes");
+    }
+    const mutant = run(buildMutant(), p, THIS_REPO, ON);
+    expect(mutant.code).toBe(0);
+    expect(mutant.err, "the mutant reached the refusal and printed it").toContain("CLOSING-REFERENCE REFUSED");
+  });
+
+  test("the same pull request reworded to Refs #4050, linking only #4061, passes", () => {
+    const r = run(
+      SCRIPT,
+      pr({ body: "Fixes #4061\n\n#4054 refs #4050 (Refs #4050)\n", closingIssuesReferences: [closes(4061)] }),
+      THIS_REPO,
+      ON,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("closing references OK");
+  });
+
+  test("a stray link no body text explains is refused, and the message points at the Development panel", () => {
+    const r = run(SCRIPT, pr({ body: "Fixes #4061\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("#4050");
+    expect(r.err).toContain("Development");
+  });
+
+  test("a branch that names no issue is not checked for strays, and the OK line says so", () => {
+    const r = run(
+      SCRIPT,
+      pr({ headRefName: "release/v1.2.3", body: "Fixes #12\nFixes #13\n", closingIssuesReferences: [closes(12), closes(13)] }),
+      THIS_REPO,
+      ON,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("branch names no issue");
+  });
+
+  test("a payload with no headRefName is UNMEASURED, and the mutant does not refuse", () => {
+    const payload = {
+      [RAW]: JSON.stringify({
+        number: 4063,
+        title: "fix: a thing",
+        body: "Fixes #4061\n",
+        author: HUMAN,
+        closingIssuesReferences: [closes(4061)],
+        closingIssuesTotal: 1,
+        commits: [],
+        commitsTotal: 0,
+        files: CODE,
+        filesTotal: 1,
+      }),
+    };
+    const real = run(SCRIPT, payload, THIS_REPO, ON);
+    expect(real.code).toBe(REFUSE_EXIT);
+    expect(real.err).toContain("headRefName");
+    const mutant = run(buildMutant(), payload, THIS_REPO, ON);
+    expect(mutant.code).toBe(0);
+    expect(mutant.err, "the mutant reached the refusal and printed it").toContain("CLOSING-REFERENCE REFUSED");
+  });
+
+  test("another repository's #4050 in the linked set is not a stray", () => {
+    const r = run(
+      SCRIPT,
+      pr({ body: "Fixes #4061\n", closingIssuesReferences: [closes(4061), closes(4050, "other-org/other-repo")] }),
+      THIS_REPO,
+      ON,
+    );
+    expect(r.code, r.err).toBe(0);
   });
 });
 
