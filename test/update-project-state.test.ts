@@ -1309,7 +1309,10 @@ describe("update-project-state: --new-session (#4092)", () => {
   const B_AT = () => midnight + 10 * MIN; // the first merge of today
   const C_AT = () => midnight + 90 * MIN;
   const yesterday = () => projectStateDay(new Date(midnight - 1));
-  /** `2026-12-08 05:10Z = 2026-12-08 00:10 America/New_York`, spelled out here so the script's formatter is not the oracle. */
+  /**
+   * `2026-12-08 05:10Z = 2026-12-08 00:10 America/New_York`, spelled out here so the script's formatter is not the oracle.
+   * UTC-INTENTIONAL: the UTC half of the pair is the point, the New York half is passed in.
+   */
   const pair = (at: number, nyDay: string, nyClock: string) => `${new Date(at).toISOString().slice(0, 10)} ${new Date(at).toISOString().slice(11, 16)}Z = ${nyDay} ${nyClock} America/New_York`;
   const aPair = () => pair(A_AT(), yesterday(), "23:30");
   const bPair = () => pair(B_AT(), today, "00:10");
@@ -1386,7 +1389,8 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(merged).toContain(`#103 ${cPair()}`);
     const first: string = entry.items.find((i: string) => i.startsWith("FIRST MERGE:"));
     expect(first, "a FIRST MERGE item").toBeDefined();
-    expect(first).toContain(`the first merge of ${today} is PR #102 (Fix b) at ${bPair()}`);
+    expect(first).toContain(`the first merge of ${today} is PR #102 at ${bPair()}`);
+    expect(first, "the PR subject is free text that countViolations would read as a session count").not.toContain("Fix b");
     expect(first).toContain(`the last merge of ${yesterday()} is PR #101 at ${aPair()}`);
     expect(readFileSync(join(t.root, "PROJECT-STATE.md"), "utf-8"), "the markdown is rendered with the entry").toContain(`session 11 (${SESSION_PLACEHOLDER})`);
   });
@@ -1401,6 +1405,20 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(first).toContain(`no merge on ${today} yet`);
     expect(first).toContain(`the last merge of ${yesterday()} is PR #101 at ${aPair()}`);
     expect(first).not.toContain("the first merge of");
+  });
+
+  it("a PR subject holding a count phrase, or two commits for one PR, still leave a record the next run accepts", () => {
+    const head = g.git("rev-parse", "HEAD");
+    g.git("reset", "-q", "--hard", origin);
+    commitAt("Triage 2 issues closed as duplicates (#102)", B_AT() + MIN);
+    origin = commitAt("Handle 2 PRs merged out of order (#103)", C_AT() + MIN);
+    g.setOriginMain(origin);
+    g.git("reset", "-q", "--hard", head);
+    expect(run("--new-session").status).toBe(0);
+    const s = read();
+    expect(s.session.prs_merged, "#102 and #103 each appear once").toEqual([101, 102, 103]);
+    const again = run("--check");
+    expect(again.out, "no count phrase from a subject reaches the record").not.toContain("states a session count");
   });
 
   it("--check refuses the placeholder heading and passes once the writer has written it", () => {

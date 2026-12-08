@@ -530,7 +530,9 @@ function startNewSession(state: ProjectState, today: string): string | null {
         subject: subject.replace(/\s*\(#\d+\)\s*$/, ""),
       };
     });
-  const merges = commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number })[];
+  // One entry per PR number: two first-parent commits ending "(#N)" must not write N twice into prs_merged.
+  const seenPrs = new Set<number>();
+  const merges = (commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number })[]).filter(c => !seenPrs.has(c.pr) && !!seenPrs.add(c.pr));
   if (merges.length === 0) return `no pull request merged on origin/main after ${prev.base.slice(0, 8)}, session ${prev.number}'s base`;
   // An empty repository name: only a bare `#N` is this repository's, as `owner/other#N` is not.
   const closed = [...new Set(commitClosingReferences(commits, "").map(r => r.issue))];
@@ -543,7 +545,7 @@ function startNewSession(state: ProjectState, today: string): string | null {
     ? `the last merge of ${day(last)} is PR #${last.pr} at ${bothZones(last.at)}`
     : `no merge before ${today} is in this session's span`;
   const firstClause = first
-    ? `the first merge of ${today} is PR #${first.pr} (${first.subject}) at ${bothZones(first.at)}`
+    ? `the first merge of ${today} is PR #${first.pr} at ${bothZones(first.at)}`
     : `no merge on ${today} yet`;
   const items = [
     `MERGED: every pull request in prs_merged, the first-parent commits on main after session ${prev.number}'s base (${prev.base.slice(0, 8)}), oldest first: ` +
