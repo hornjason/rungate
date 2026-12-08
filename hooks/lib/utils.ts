@@ -408,11 +408,14 @@ function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
 }
 
 /** `github-op.ts issue-update --flag value ...`, which is strictly `--flag value`. */
+/** A `$` or backtick left in a word's text: even inside double quotes the shell expands it, and the guard sees only the spelling. */
+const EXPANDS = /[$`]/;
+
 function readOpClose(words: ShellWord[], at: number): CommandRead {
   const flags = new Map<string, string>();
   for (let i = at + 2; i < words.length; i++) {
     const w = words[i];
-    if (w.meta) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
+    if (w.meta || EXPANDS.test(w.text)) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
     if (!w.text.startsWith("--") || w.text.length < 3) {
       return { kind: "ambiguous", reason: `the argument ${w.text} is not a --flag value pair — run the close on its own` };
     }
@@ -421,7 +424,7 @@ function readOpClose(words: ShellWord[], at: number): CommandRead {
     if (eq >= 0) { flags.set(w.text.slice(2, eq), w.text.slice(eq + 1)); continue; }
     i++;
     if (i >= words.length) return { kind: "ambiguous", reason: `the flag ${w.text} has no value` };
-    if (words[i].meta) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
+    if (words[i].meta || EXPANDS.test(words[i].text)) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
     flags.set(w.text.slice(2), words[i].text);
   }
   if (flags.get("state") !== "closed") return { kind: "other" };
@@ -456,7 +459,13 @@ function wordsMentionClose(src: string, depth: number): boolean {
 function commandMentionsClose(words: ShellWord[]): boolean {
   if (CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
   const texts = words.map(w => w.text);
-  return words.some(w => w.meta) && texts.includes("issue") && texts.includes("close");
+  if (words.some(w => w.meta) && texts.includes("issue") && texts.includes("close")) return true;
+  // The verb slot itself an expansion: `gh issue $V 23`, `$G issue $V 23`.
+  const at = texts.indexOf("issue");
+  const headIsGh = (texts[0] ?? "").split("/").pop() === "gh" || words[0]?.meta;
+  if (at >= 0 && headIsGh && words[at + 1] && (words[at + 1].meta || EXPANDS.test(words[at + 1].text))) return true;
+  // github-op's --state (or any value) supplied by an expansion, quoted or not.
+  return texts.some(t => t.endsWith("github-op.ts")) && texts.includes("issue-update") && words.some(w => w.meta || EXPANDS.test(w.text));
 }
 
 /** Every word of the command and of every string argument inside it, joined: what an assignment could be spelled in. */
@@ -593,7 +602,7 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   // (`export GH_REPO=x && gh issue close 23` splits on `&&`), and only when the
   // close names no repository of its own: an explicit --repo beats GH_REPO in
   // gh too, so there is no differential left to refuse.
-  if ((/\bGH_REPO=/.test(command) || /\bGH_REPO=/.test(allWordsText(command))) && !only.explicitRepo) {
+  if ((/\bGH_REPO\b/.test(command) || /\bGH_REPO\b/.test(allWordsText(command))) && !only.explicitRepo) {
     return ambiguous("GH_REPO is being set inside the command, which the guard cannot follow — pass --repo owner/name instead");
   }
   return { kind: "one", issue: only.issue, repo: only.repo };

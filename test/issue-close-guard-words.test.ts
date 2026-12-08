@@ -168,3 +168,23 @@ describe("#4121 round 2: spellings the first reader still stepped past", () => {
     expect(["ambiguous"]).toContain(parseCloseTarget(command, env).kind);
   });
 });
+
+describe("#4121 round 3: an expansion the guard sees only as spelling", () => {
+  const V = CLOSE.slice(9);
+  const OP = "bun scripts/github-op.ts issue-update";
+  test.each([
+    ["a variable in the verb slot", `V=${V.slice(6)}; gh issue $V 5 --repo protected/y`],
+    ["a quoted variable in the verb slot", `gh issue "$V" 5 --repo protected/y`],
+    ["a variable standing for gh and the verb", `$G issue $V 23 --repo protected/y`],
+    ["a quoted state variable beside a literal close", `${CLOSE} 1 --repo a/b && S=closed && ${OP} --issue 23 --repo protected/x --state "$S"`],
+    ["an unquoted state variable", `S=closed && ${OP} --issue 23 --repo protected/x --state $S`],
+    ["unset GH_REPO before a close naming no repo", `unset GH_REPO; ${CLOSE} 23`],
+    ["env -u GH_REPO before a close naming no repo", `env -u GH_REPO ${CLOSE} 23`],
+  ])("%s is refused", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+
+  test("an ordinary read with a variable is still not a close", () => {
+    expect(parseCloseTarget(`gh issue view $N --repo a/b`, env).kind).toBe("none");
+  });
+});
