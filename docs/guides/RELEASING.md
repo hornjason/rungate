@@ -186,6 +186,8 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #        cd "$WT"
 #        [ "$(git rev-parse --show-toplevel)" = "$WT" ]   # WT is a worktree root, not a subfolder
 #        [ "$(git branch --show-current)" = "$BRANCH" ]   # on the w/ branch BRANCH names
+#        [ "$(git branch --show-current)" != main ]       # and not on main
+#        [ "$(git rev-parse --absolute-git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]   # a linked worktree, never the shared checkout
 #        [ -z "$(git status --porcelain)" ]               # clean
 #        git fetch -q origin
 #        [ "$(git merge-base HEAD origin/main)" = "$(git rev-parse origin/main)" ]   # nothing merged since dispatch

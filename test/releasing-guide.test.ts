@@ -128,6 +128,11 @@ describe("RELEASING.md: a candidate uses the worker's own w/ branch, a final the
     // The worker is on the branch BRANCH names, and the tree installs.
     expect(form).toContain('[ "$(git branch --show-current)" = "$BRANCH" ]');
     expect(form).toContain("bun install --frozen-lockfile");
+    // Inside a subshell that stops on the first failure, so the check can refuse; and never the shared checkout.
+    expect(form).toContain("( set -euo pipefail");
+    expect(form).toContain('[ "$(git branch --show-current)" != main ]');
+    expect(form).toContain("--absolute-git-dir");
+    expect(form).toContain("--git-common-dir");
   });
 
   test("a final's worker form still cuts BRANCH at the candidate's tag", () => {
