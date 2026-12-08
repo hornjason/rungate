@@ -1,0 +1,7 @@
+{
+  "id": "CRC-B19",
+  "issue": 4078,
+  "date": "2026-12-08",
+  "unmeasured": true,
+  "reason": "is ticked by test/ai-review-answered.test.ts, which runs the real `ai-review-answered` script against a stubbed gh serving a ledger shaped like fleetglass PR #222's and reads the status it writes on a reply event: replied threads are success, an owed one failure, a head with no measured round (or an unread ledger) error naming which, and an info-severity thread is never error."
+}
