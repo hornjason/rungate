@@ -56,9 +56,12 @@
  *  6. **A stray closing reference (#4134):** GitHub's linked set holds an
  *     issue other than the one the branch names (`w/<N>-<worker>` gives N),
  *     as when "#4054 closes #4050" in a body closed #4050 beside #4061. The
- *     refusal quotes the body text that linked it. Only a `w/<N>-<worker>`
- *     branch is checked; every other shape is not, and the OK line says so
- *     (#4134). No `headRefName` is UNMEASURED.
+ *     refusal quotes the body text that linked it. A `w/<N>-<worker>` branch
+ *     names N from the name alone; any other shape (#4137) names the numbers in
+ *     it that the TRACKER says are open issues (`gh api`, so a date or topic
+ *     number is not one unless it is), and a branch naming none is not
+ *     checked, which the OK line says. A tracker that cannot be read, and no
+ *     `headRefName`, are UNMEASURED.
  *
  * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
  * just before refusals 4 and 5 are decided: a body that does not show the
@@ -82,9 +85,11 @@
  * through REFUSE_EXIT, declared exactly once.
  */
 
+import { spawnSync } from "child_process";
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { join } from "path";
 import {
+  branchIssueCandidates,
   type ClosedIssue,
   type ClosingCriteria,
   closingCriteria,
@@ -131,6 +136,35 @@ function arg(name: string): string | null {
 function refuse(message: string): never {
   console.error(`CLOSING-REFERENCE REFUSED: ${message}`);
   process.exit(REFUSE_EXIT);
+}
+
+/**
+ * Is `issue` an open issue (not a pull request) in this repository, per the
+ * tracker (#4137)? A 404 is a plain no: the number names nothing. Any other
+ * failure is UNMEASURED and refuses: a tracker that could not be read is not a
+ * branch that names nothing.
+ */
+function openIssueInTracker(repo: string, issue: number, fail: (message: string) => never): boolean {
+  const r = spawnSync("gh", ["api", `repos/${repo}/issues/${issue}`], { encoding: "utf-8" });
+  if (r.status !== 0) {
+    const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
+    if (r.status !== null && /\b404\b|Not Found/.test(said)) return false;
+    fail(
+      `the tracker could not be asked whether #${issue}, a number in the branch name, is an open issue in ` +
+        `${repo}, so whether this pull request closes an issue its branch does not name was never read ` +
+        `(${said || `exit ${r.status}`}). UNMEASURED, not clean.`,
+    );
+  }
+  let node: { state?: unknown; pull_request?: unknown };
+  try {
+    node = JSON.parse(String(r.stdout));
+  } catch {
+    return fail(`the tracker's answer for #${issue} in ${repo} is not JSON. UNMEASURED, not clean.`);
+  }
+  if (typeof node.state !== "string") {
+    return fail(`the tracker's answer for #${issue} in ${repo} carries no state string. UNMEASURED, not clean.`);
+  }
+  return node.state === "open" && node.pull_request === undefined;
 }
 
 async function readPayload(): Promise<string> {
@@ -300,15 +334,22 @@ async function main(): Promise<void> {
         "workflow). UNMEASURED, not clean.",
     );
   }
-  // #4134, ruled at round 5 (rule 5): only a worker branch `w/<N>-<worker>`, the
-  // dispatcher's own form, certainly names an issue. Any other shape (a date, a
-  // topic number, two issues, `rg/<N>`) is read exactly as on main: no new
-  // refusal. The successor issue carries those shapes, which need the tracker.
+  // #4134, ruled at round 5 (rule 5): a worker branch `w/<N>-<worker>`, the
+  // dispatcher's own form, certainly names issue N, from the name alone.
+  // #4137: any other shape (`rg/<N>-x`, a topic number, two issues) cannot be
+  // decided from the name, since a date, a topic and an issue number look
+  // alike, so the tracker decides: a number in the branch names an issue when
+  // that issue exists, is open and is not a pull request. A branch naming no
+  // such issue is read exactly as on main.
   const workerMatch = /^w\/(\d{1,6})-/.exec(headRefName);
-  const branchIssue = workerMatch ? Number(workerMatch[1]) : null;
-  if (branchIssue !== null) {
-    const strays = strayClosingReferences(linkedIssues, branchIssue, pr.body, repoNameWithOwner);
-    if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssue, headRefName));
+  let branchIssues: number[] = workerMatch ? [Number(workerMatch[1])] : [];
+  // Nothing linked, nothing to refuse, so the tracker is not asked.
+  if (!workerMatch && linkedIssues.size > 0) {
+    branchIssues = branchIssueCandidates(headRefName).filter(n => openIssueInTracker(repoNameWithOwner, n, refuse));
+  }
+  if (branchIssues.length > 0) {
+    const strays = strayClosingReferences(linkedIssues, branchIssues, pr.body, repoNameWithOwner);
+    if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssues, headRefName));
   }
 
   // SC-2820, ADR-030 decision 1: an ADR with a plan that still says
@@ -605,7 +646,10 @@ async function main(): Promise<void> {
   // doing the thing round 2 found it was not doing.
   const links =
     linkedIssues.size > 0 ? `links ${linkedIssues.size} issue(s)` : "links none and claims none";
-  const strayNote = branchIssue === null ? ` Its branch is not a worker branch w/<N>-<worker>, so it was not checked for strays (#4134).` : "";
+  const strayNote =
+    branchIssues.length === 0
+      ? ` Its branch names no open issue (not w/<N>-<worker>, and no number in it is an open issue in the tracker), so it was not checked for strays (#4134, #4137).`
+      : "";
   console.log(`closing references OK: PR #${prNumber} ${links}.${strayNote}`);
 }
 

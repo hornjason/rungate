@@ -3,9 +3,7 @@
     {
       "owner": "w/4137-nuc-w138",
       "paths": [
-        "scripts/audit-closing-references.ts",
-        "test/audit-closing-references.test.ts",
-        "lib/scaffold/closing-references-workflow.ts"
+        "lib/closing-reference-audit.ts"
       ],
       "issue": 4137
     }
