@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4098-rg-w432",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "test/ai-review-population-declared.test.ts"
+      ],
+      "issue": 4098
+    }
+  ]
+}
