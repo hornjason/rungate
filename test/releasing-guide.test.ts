@@ -76,8 +76,8 @@ export function unguardedSteps(guide: string): { guarded: string[]; unguarded: s
 
 /** The merge-base check a candidate cut on the worker's own `w/` branch runs (#4097). */
 const MERGE_BASE_CHECK = '[ "$(git merge-base HEAD origin/main)" = "$(git rev-parse origin/main)" ]';
-const CANDIDATE_MARKER = "#    A lane worker cutting a candidate";
-const FINAL_MARKER = "#    A lane worker cutting a final";
+const CANDIDATE_MARKER = "#    A lane worker cutting a candidate cuts no second branch";
+const FINAL_MARKER = "#    A lane worker cutting a final cuts the release branch";
 
 /** Step 2's commented worker form for one cut, from its marker to the next marker or the step's end. */
 export function workerForm(guide: string, which: "candidate" | "final"): string {
