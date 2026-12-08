@@ -419,3 +419,88 @@ describe("#3891: the carry step in the generated workflow", () => {
     expect(yml).toContain('threads_split=$(threads_split_issues "${threads_acc}")');
   });
 });
+
+describe("#4089: a shared thread or an earlier round's thread holds a finding only beside a same-finding check", () => {
+  const CLASS = "unpaginated-list";
+  const LINE_TEXT = "const page = list.slice(0, 100);";
+  const lineText = () => LINE_TEXT;
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const classed = (over: Record<string, unknown> = {}) => finding({ [F.defectClass]: CLASS, ...over });
+  const EARLIER = classed({ summary: "the cut list silently truncates at 100" });
+  const RERAISED = classed({ summary: "pagination is missing from the cut list" });
+  const earlierKey = carryKey(EARLIER, LINE_TEXT) as string;
+  const issues = { "3876": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } };
+
+  function thread(bodies: Array<[Record<string, unknown>, string]>): string {
+    return JSON.stringify([
+      {
+        id: "T1",
+        isResolved: false,
+        body: bodies.map(([f, k]) => threadBody(f, k)).join("\n\n---\n\n"),
+        replies: [{ body: "split to #3876", bot: false, login: ACCOUNT }],
+        issues,
+      },
+    ]);
+  }
+  const earlierRound = () => thread([[EARLIER, earlierKey]]);
+  const sharedWithMine = () => {
+    const second = classed({ summary: "a second defect on the same line", [F.defectClass]: "other-class" });
+    return thread([
+      [second, carryKey(second, LINE_TEXT) as string],
+      [RERAISED, carryKey(RERAISED, LINE_TEXT) as string],
+    ]);
+  };
+
+  function readWith(text: string, raised: Record<string, unknown>, verifier?: (f: unknown, k: string) => boolean) {
+    return readAiReviewFindings(
+      payload(raised),
+      undefined,
+      null,
+      null,
+      undefined,
+      null,
+      splitDemotionFromThreads(text, ACCOUNT, lineText, verifier),
+    );
+  }
+
+  test("earlier round, verifier confirms: the reworded re-raise is demoted, still reported", () => {
+    const r = readWith(earlierRound(), RERAISED, () => true);
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.reported).toHaveLength(1);
+    expect(r.detail.join("\n")).toContain("same-finding check");
+  });
+
+  test("earlier round, verifier denies / throws / answers non-true / absent: blocks", () => {
+    expect(readWith(earlierRound(), RERAISED, () => false).outcome).toBe("BLOCKED");
+    expect(readWith(earlierRound(), RERAISED, () => { throw new Error("down"); }).outcome).toBe("BLOCKED");
+    expect(readWith(earlierRound(), RERAISED, (() => "yes") as never).outcome).toBe("BLOCKED");
+    expect(readWith(earlierRound(), RERAISED, undefined).outcome).toBe("BLOCKED");
+  });
+
+  test("shared thread: never selected by a verifier, even one that confirms (#4089 ruling)", () => {
+    const asked: string[] = [];
+    const r = readWith(sharedWithMine(), RERAISED, (_f, k) => (asked.push(k), true));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(asked).toEqual([]);
+  });
+
+  test("shared thread, verifier denies / throws / absent: blocks", () => {
+    expect(readWith(sharedWithMine(), RERAISED, () => false).outcome).toBe("BLOCKED");
+    expect(readWith(sharedWithMine(), RERAISED, () => { throw new Error("down"); }).outcome).toBe("BLOCKED");
+    expect(readWith(sharedWithMine(), RERAISED, undefined).outcome).toBe("BLOCKED");
+  });
+
+  test("a thread at another line text is never put to the verifier", () => {
+    const asked: string[] = [];
+    const elsewhere = thread([[EARLIER, carryKey(EARLIER, "return other();") as string]]);
+    expect(readWith(elsewhere, RERAISED, (_f, k) => (asked.push(k), true)).outcome).toBe("BLOCKED");
+    expect(asked).toEqual([]);
+  });
+
+  test("the verifier is handed the finding without a `carries` claim", () => {
+    let seen: Record<string, unknown> | undefined;
+    readWith(earlierRound(), { ...RERAISED, carries: "0123456789ab" }, f => ((seen = f as Record<string, unknown>), false));
+    expect(seen).toBeDefined();
+    expect("carries" in (seen as object)).toBe(false);
+  });
+});
