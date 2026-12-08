@@ -7,7 +7,9 @@
         "lib/scaffold/ai-review-step.ts",
         "lib/ai-review-split.ts",
         "test/ai-review-split.test.ts",
-        "test/ai-review-unchanged-diff.test.ts"
+        "test/ai-review-split-demotion.test.ts",
+        "test/ai-review-unchanged-diff.test.ts",
+        "scripts/ai-review-findings.ts"
       ],
       "issue": 4062
     }
