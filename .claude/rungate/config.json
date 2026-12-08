@@ -8,6 +8,7 @@
   "board": {
     "holdLabels": ["board-reading", "helm-hold", "needs-run"],
     "readyFloor": 5,
+    "filingsPerRun": 36,
     "owner": "hornjason",
     "number": 3,
     "id": "PVT_kwHOAZTQCM4BpMuR",
