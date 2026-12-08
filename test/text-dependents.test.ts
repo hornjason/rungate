@@ -104,6 +104,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 
 import {
+  ANCHOR_READERS_MAX,
   literalRuns,
   regexAnchors,
   stringLiterals,
@@ -632,5 +633,304 @@ describe("#1054: the anchor extractors", () => {
 
   test("a division is not a regex", () => {
     expect(regexAnchors("const r = total / countOfThings / 2")).toEqual([]);
+  });
+});
+
+// #4018: a call token every script uses is not a name. Measured at origin/main
+// 2026-12-07: one trailing comment on `scripts/agent-test.ts:62` routed 44 test
+// files, 43 through the one anchor `"process.exit(1);"`, and only 2 of the 44
+// name `agent-test` at all.
+describe("#4018: an anchor common across readers does not tie a reader that never names the subject", () => {
+  const SUBJECT_TS =
+    'import { x } from "./y";\n' + // 1
+    "export function run(code: number) {\n" + // 2
+    "  if (code > 1) {\n" + // 3
+    "    process.exit(1);\n" + // 4
+    "  }\n" + // 5
+    "  return code;\n" + // 6
+    "}\n"; // 7
+
+  const NOISE = 10;
+  const changeLine4: ChangedFile[] = [
+    { path: "scripts/subject.ts", hunks: [{ start: 4, lines: 1 }] },
+  ];
+
+  function tree(): string {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018-"));
+    made.push(root);
+    put(root, "scripts/subject.ts", SUBJECT_TS);
+    // Names the subject AND holds the same call token as its anchor.
+    put(
+      root,
+      "test/names-subject.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("scripts/subject.ts", "utf-8");\n' +
+        'export const at = S.indexOf("process.exit(1);");\n',
+    );
+    for (let i = 0; i < NOISE; i++) {
+      put(
+        root,
+        `test/noise-${i}.test.ts`,
+        `export const needle${i} = "process.exit(1);";\n` + `export const other${i} = ${i};\n`,
+      );
+    }
+    return root;
+  }
+
+  test("a change to the subject's process.exit line routes the reader that names it, not the noise", () => {
+    const r = textDependents(tree(), changeLine4);
+
+    expect(r.reading, r.unmeasuredReasons.join("; ")).toBe("MEASURED");
+    expect(readersOf(r), "the reader that names the subject was dropped").toEqual([
+      "test/names-subject.test.ts",
+    ]);
+    expect(r.tests).toEqual(["test/names-subject.test.ts"]);
+  });
+
+  test("the declined anchor is named, with how many readers shared it and how many edges it cost", () => {
+    const r = textDependents(tree(), changeLine4);
+
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual(["process.exit(1);"]);
+    expect(r.declinedCommon[0].readers, "readers sharing the anchor").toBe(NOISE + 1);
+    expect(r.declinedCommon[0].dropped, "edges removed by the decline").toBe(NOISE);
+  });
+
+  test("an anchor shared by few readers still routes them, naming the subject or not", () => {
+    const root = tree();
+    for (let i = 0; i < NOISE; i++) rmSync(join(root, `test/noise-${i}.test.ts`));
+    put(root, "test/few.test.ts", 'export const needle = "process.exit(1);";\n');
+    const r = textDependents(root, changeLine4);
+
+    expect(readersOf(r)).toEqual(["test/few.test.ts", "test/names-subject.test.ts"]);
+    expect(r.declinedCommon).toEqual([]);
+  });
+
+  // Boundary: ANCHOR_READERS_MAX readers keep their edges, one more declines.
+  test("the decline starts above ANCHOR_READERS_MAX readers, not at it", () => {
+    const withNoise = (n: number) => {
+      const root = tree();
+      for (let i = n; i < NOISE; i++) rmSync(join(root, `test/noise-${i}.test.ts`));
+      return textDependents(root, changeLine4);
+    };
+    const atMax = withNoise(ANCHOR_READERS_MAX - 1); // + the naming reader = MAX
+    expect(readersOf(atMax)).toHaveLength(ANCHOR_READERS_MAX);
+    expect(atMax.declinedCommon).toEqual([]);
+
+    const over = withNoise(ANCHOR_READERS_MAX); // MAX + 1 readers
+    expect(readersOf(over)).toEqual(["test/names-subject.test.ts"]);
+    expect(over.declinedCommon.map(d => d.readers)).toEqual([ANCHOR_READERS_MAX + 1]);
+  });
+
+  test("a reader that names the subject only by its stem keeps its edge", () => {
+    const root = tree();
+    put(
+      root,
+      "test/stem-only.test.ts",
+      'import { run } from "../scripts/subject";\nexport const at = "process.exit(1);";\nexport const r = run;\n',
+    );
+    const r = textDependents(root, changeLine4);
+    expect(readersOf(r)).toEqual(["test/names-subject.test.ts", "test/stem-only.test.ts"]);
+  });
+
+  test("a reader holding the stem only as a bare word does not name the subject", () => {
+    const root = tree();
+    put(
+      root,
+      "test/bare-word.test.ts",
+      'const subject = build();\nexport const at = "process.exit(1);";\nexport const r = subject;\n',
+    );
+    const r = textDependents(root, changeLine4);
+    expect(readersOf(r)).toEqual(["test/names-subject.test.ts"]);
+  });
+
+  test("a marker anchor is never declined for being common", () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018-"));
+    made.push(root);
+    put(
+      root,
+      "scripts/subject.ts",
+      "// ──── SHARED-REGION-START ────\nexport const a = 1;\n// ──── SHARED-REGION-END ────\n",
+    );
+    for (let i = 0; i < NOISE; i++) {
+      put(root, `test/m-${i}.test.ts`, 'export const s = "// ──── SHARED-REGION-START ────";\n');
+    }
+    const r = textDependents(root, [{ path: "scripts/subject.ts", hunks: [{ start: 1, lines: 1 }] }]);
+
+    expect(readersOf(r)).toHaveLength(NOISE);
+    expect(r.declinedCommon).toEqual([]);
+  });
+});
+
+// #4018 review round 1: the decline's three deciders each had a defect.
+describe("#4018: the decline's exemptions and counts are exact", () => {
+  const sub = (anchorLine: string) =>
+    `export function f() {\n  ${anchorLine}\n}\n`;
+  const change: ChangedFile[] = [{ path: "scripts/ship.ts", hunks: [{ start: 2, lines: 1 }] }];
+  const noise = (root: string, n: number, lit: string) => {
+    for (let i = 0; i < n; i++) put(root, `test/n-${i}.test.ts`, `export const a${i} = ${JSON.stringify(lit)};\n`);
+  };
+  const fresh = () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018b-"));
+    made.push(root);
+    return root;
+  };
+
+  test("a code anchor holding a capitalised run is declined, not exempted as a marker", () => {
+    const lit = "process.env.SOME_SECRET_KEY";
+    const root = fresh();
+    put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, 12, lit);
+    const r = textDependents(root, change);
+    expect(readersOf(r)).toEqual([]);
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual([lit]);
+  });
+
+  test("the subject quoting its own anchor does not count as a reader", () => {
+    const lit = "process.exit(1);";
+    const root = fresh();
+    put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, ANCHOR_READERS_MAX, lit); // MAX readers besides the subject
+    const r = textDependents(root, change);
+    expect(readersOf(r)).toHaveLength(ANCHOR_READERS_MAX);
+    expect(r.declinedCommon).toEqual([]);
+  });
+
+  test("a short stem named through an import specifier keeps its edge", () => {
+    const lit = "process.exit(1);";
+    const root = fresh();
+    put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, 10, lit);
+    put(root, "test/imp.test.ts", `import { f } from "../scripts/ship";\nexport const a = ${JSON.stringify(lit)};\n`);
+    expect(readersOf(textDependents(root, change))).toEqual(["test/imp.test.ts"]);
+  });
+
+  test("a basename inside a longer name is not naming the subject", () => {
+    const lit = "process.exit(1);";
+    const root = fresh();
+    put(root, "scripts/git.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, 10, lit);
+    put(root, "test/digit.test.ts", `export const f = "digit.ts";\nexport const a = ${JSON.stringify(lit)};\n`);
+    const r = textDependents(root, [{ path: "scripts/git.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    expect(readersOf(r)).toEqual([]);
+  });
+});
+
+describe("#4018 review round 2: an all-caps code literal is not a marker", () => {
+  test("a literal like MAX_BYTES = 4096; is declined when many readers hold it", () => {
+    const lit = "MAX_BYTES = 4096;";
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018c-"));
+    made.push(root);
+    put(root, "scripts/ship.ts", `export function f() {\n  ${lit}\n}\n`);
+    for (let i = 0; i < 12; i++) put(root, `test/c-${i}.test.ts`, `export const a${i} = ${JSON.stringify(lit)};\n`);
+    const r = textDependents(root, [{ path: "scripts/ship.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    expect(readersOf(r)).toEqual([]);
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual([lit]);
+  });
+});
+
+// #4051: `CODE_ANCHOR` admitted any literal holding one bracket, so a bare
+// call token such as `console.error(` was an anchor and matched every reader
+// that shared nothing with the source but the call. A name followed only by
+// `(` is admitted only when the TARGET declares that name.
+describe("#4051: a bare call token is not an anchor", () => {
+  const bareRoot = (reader: string): string => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-bare-"));
+    made.push(root);
+    put(
+      root,
+      "lib/bare.ts",
+      [
+        "export function runContainerVerify(x: number) {", // 1
+        "  console.error(x);", // 2
+        "  const result = x + offset;", // 3
+        "}", // 4
+        "",
+      ].join("\n"),
+    );
+    put(
+      root,
+      "test/bare-reader.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/bare.ts", "utf-8");\n' +
+        reader,
+    );
+    return root;
+  };
+  const at = (line: number): ChangedFile[] => [
+    { path: "lib/bare.ts", hunks: [{ start: line, lines: 1 }] },
+  ];
+  const routed = (root: string, line: number): boolean =>
+    textDependents(root, at(line)).edges.some(e => e.reader === "test/bare-reader.test.ts");
+
+  test("a reader whose only shared text is `console.error(` is not routed", () => {
+    const root = bareRoot('export const a = S.indexOf("console.error(");\n');
+    expect(routed(root, 2), "`console.error(` was admitted as an anchor").toBe(false);
+  });
+
+  test("a bare call to a name the target declares still routes", () => {
+    const root = bareRoot('export const a = S.indexOf("runContainerVerify(");\n');
+    expect(routed(root, 1), "a bare call to a target-declared name lost its edge").toBe(true);
+  });
+
+  test("a line that names a target-defined identifier still routes", () => {
+    const root = bareRoot('export const a = S.indexOf("  const result = x + offset;");\n');
+    expect(routed(root, 3), "a line of source lost its edge").toBe(true);
+  });
+
+  test("a bare call to a class method the target declares still routes", () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-bare-method-"));
+    made.push(root);
+    put(root, "lib/klass.ts", "export class Holder {\n  recordOutcome(x: number) {\n    return x;\n  }\n}\n");
+    put(
+      root,
+      "test/bare-reader.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/klass.ts", "utf-8");\n' +
+        'export const a = S.indexOf("recordOutcome(");\n',
+    );
+    const r = textDependents(root, [{ path: "lib/klass.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    expect(r.edges.some(e => e.reader === "test/bare-reader.test.ts"), "a method head lost its edge").toBe(true);
+  });
+
+  const targetRouted = (targetSource: string, anchor: string): boolean => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-bare-form-"));
+    made.push(root);
+    put(root, "lib/klass.ts", targetSource);
+    put(
+      root,
+      "test/bare-reader.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/klass.ts", "utf-8");\n' +
+        `export const a = S.indexOf(${JSON.stringify(anchor)});\n`,
+    );
+    const r = textDependents(root, [{ path: "lib/klass.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    return r.edges.some(e => e.reader === "test/bare-reader.test.ts");
+  };
+
+  test.each([
+    ["a parameter list holding a bracket", "export class H {\n  recordOutcome(h: (x: number) => void) {\n    return 1;\n  }\n}\n"],
+    ["an override modifier", "export class H {\n  public override recordOutcome(x: number) {\n    return x;\n  }\n}\n"],
+    ["an object-literal return type", "export class H {\n  recordOutcome(x: number): { ok: boolean } {\n    return { ok: true };\n  }\n}\n"],
+    ["a one-line body", "export class H {\n  recordOutcome(x: number) { return x; }\n}\n"],
+    ["a multi-line parameter list", "export class H {\n  async recordOutcome(\n    x: number,\n  ): Promise<void> {\n    return;\n  }\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
+    ["a generic method", "export class H {\n  recordOutcome<T>(x: T) {\n    return x;\n  }\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
+    ["a class-property arrow", "export class H {\n  private recordOutcome = (x: number) => {\n    return x;\n  };\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
+    ["an exports assignment", "exports.recordOutcome = (x) => x;\nfunction other() {\n  return recordOutcome(1);\n}\n"],
+  ])("a declared name still routes: %s", (_label, src) => {
+    expect(targetRouted(src, "recordOutcome("), `${_label} lost its edge`).toBe(true);
+  });
+
+  test("an imported-only name, a call statement and a space before the bracket do not route", () => {
+    const callOnly = 'import { recordOutcome } from "./x";\nexport function g() {\n  recordOutcome(1);\n}\n';
+    expect(targetRouted(callOnly, "recordOutcome(")).toBe(false);
+    expect(targetRouted("export function g() {\n  console.error (1);\n}\n", "console.error (")).toBe(false);
+    expect(targetRouted("describe(\"s\", function () {\n  return 1;\n});\n", "describe(")).toBe(false);
+    expect(targetRouted("export class H {\n  serializeRecord(x) {\n    return x;\n  }\n  run() {\n    this.serializeRecord(1);\n  }\n}\n", ".serializeRecord(")).toBe(false);
+    expect(targetRouted("export async function g() {\n  await console.error(1);\n}\n", "await console.error(")).toBe(false);
+  });
+
+  test("a bare call with a long uppercase run is gated like any other", () => {
+    const src = 'import { parseHTTPSRESPONSE } from "./x";\nexport function g() {\n  parseHTTPSRESPONSE(1);\n}\n';
+    expect(targetRouted(src, "parseHTTPSRESPONSE(")).toBe(false);
   });
 });

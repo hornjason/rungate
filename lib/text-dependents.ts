@@ -67,8 +67,10 @@
  * is a raw text scan with the limits `lib/source-slice.ts` states, the diff's
  * line numbers are the new side only, and a span computed slightly wrong
  * narrows a run — which is the one direction a test selector may never be
- * wrong in. So an anchor match is an edge, full stop, and the span only sets
- * `direct`. A narrow answer that is sometimes wrong is worse than a wide one
+ * wrong in. So an anchor match is an edge, and the span only sets `direct`;
+ * the one removal is the common-anchor decline (`ANCHOR_READERS_MAX`, #4018),
+ * which drops only a code anchor held by many readers that do not name the
+ * subject, and reports what it dropped (`declinedCommon`). A narrow answer that is sometimes wrong is worse than a wide one
  * that is never wrong; the narrowing here is in the REPORT.
  *
  * ## UNMEASURED fails, it does not empty
@@ -121,6 +123,24 @@ export const ANCHOR_MIN_LENGTH = 12;
 export const ANCHOR_AMBIGUITY_MAX = 8;
 
 /**
+ * Readers above which a CODE anchor stops tying a reader to a subject on its
+ * own (#4018).
+ *
+ * `ANCHOR_AMBIGUITY_MAX` counts a literal's occurrences in the CHANGED file and
+ * never sees how common it is across READERS, so `"process.exit("` — a call
+ * token every script uses — read as a region lift: one trailing comment on
+ * `scripts/agent-test.ts:62` routed 44 tests, 43 through that one anchor, and
+ * 2 of the 44 name `agent-test` (measured at origin/main, 2026-12-07).
+ *
+ * Above this many readers a code anchor ties a reader only when that reader
+ * also names the subject (its path, its basename, or its stem). A reader that
+ * names the subject keeps its edge, so the five `workflows/ship.js` readers
+ * (#1054) stay routed however common their anchors are. A MARKER is exempt:
+ * it exists to be found. Declined anchors are REPORTED (`declinedCommon`).
+ */
+export const ANCHOR_READERS_MAX = 8;
+
+/**
  * What makes a literal a NAME rather than a word.
  *
  * Measured before this pair existed, on the #1034 diff: length alone admitted
@@ -145,6 +165,48 @@ export const ANCHOR_AMBIGUITY_MAX = 8;
  */
 const MARKER_ANCHOR = /[A-Z][A-Z0-9_-]{5,}/;
 const CODE_ANCHOR = /[=(){}[\];<>]/;
+
+/**
+ * A literal that IS a marker label, for the #4018 decline's exemption: it
+ * matches MARKER_ANCHOR and holds no lowercase letter and no code punctuation. `process.env.SOME_SECRET_KEY`
+ * and `process.exit(EXIT_CODE);` contain a capitalised run but are code, and
+ * they must count as readers like any other code anchor.
+ */
+function isMarkerLabel(l: string): boolean {
+  return MARKER_ANCHOR.test(l) && !/[a-z]/.test(l) && !CODE_ANCHOR.test(l);
+}
+
+/**
+ * A bare call token: a name, or a dotted chain, followed by nothing but `(`.
+ *
+ * `console.error(` clears CODE_ANCHOR on its one bracket and ANCHOR_MIN_*
+ * on its length, and then matches every reader that shares nothing with the
+ * source but the call (#4051, ai-review on #4025). Such a token is not an
+ * anchor on its own. It is admitted for a target only when that target
+ * DECLARES the name (`bareCallDeclared`), because then it names a place.
+ */
+const BARE_CALL = /^\s*(?:(?:await|new|return|void)\s+)?(\.?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(\s*$/;
+
+/**
+ * Whether `source` declares the plain name `name`: a function, class or
+ * binding declaration, a class or object method head (`name(args) {`), or
+ * `exports.name =`. A dotted chain (`this.foo(`) is never admitted: it names
+ * a call on something, not a place, and the target is JS/TS only
+ * (ANCHORABLE_TARGET), so no other language's declaration forms apply.
+ */
+function bareCallDeclared(source: string, name: string): boolean {
+  if (name.includes(".")) return false;
+  const id = name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+  const declaration = `\\b(?:function\\*?|class|const|let|var)\\s+${id}(?![\\w$])`;
+  const mods = "(?:(?:static|async|get|set|public|private|protected|override|readonly)\\s+)*";
+  // A head: modifiers, name, optional generics, a parameter list that may hold
+  // brackets of its own, an optional return type, then the body's `{`.
+  const method = `^\\s*${mods}\\*?\\s*${id}\\s*(?:<[^>\\n]*>)?\\s*\\((?:(?!\\bfunction\\b)[^"'\`;]){0,400}?\\)\\s*(?::[^;={]*)?\\{`;
+  // A class property holding a function: `name = (x) =>`, `name: T = async x =>`.
+  const property = `^\\s*${mods}${id}\\s*(?::[^=\\n]+)?=\\s*(?:async\\s+)?(?:\\(|[\\w$]+\\s*=>|function\\b)`;
+  const exported = `\\bexports\\.${id}\\s*=`;
+  return new RegExp(`${declaration}|${method}|${property}|${exported}`, "m").test(source);
+}
 
 /**
  * How much of an anchor has to be letters and digits.
@@ -249,6 +311,12 @@ export interface TextDependentsReading {
   notAnchorable: string[];
   /** Literals present in a target too often to anchor anything, by name. */
   ambiguous: { target: string; anchor: string; occurrences: number }[];
+  /**
+   * Code anchors shared by more than `ANCHOR_READERS_MAX` readers (#4018), by
+   * name: how many readers hold it, and how many edges were dropped because
+   * the reader never names the subject.
+   */
+  declinedCommon: { anchor: string; readers: number; dropped: number }[];
   /** Coverage (#492): how many of the files it could see it actually read. */
   filesSeen: number;
   filesRead: number;
@@ -645,6 +713,7 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     notText,
     notAnchorable,
     ambiguous: [],
+    declinedCommon: [],
     filesSeen,
     filesRead,
     unreadable,
@@ -727,6 +796,11 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
   const ambiguousSeen = new Set<string>();
   const importsOf = new Map<string, string[]>();
   let filesRead = 0;
+  // #4018: how many readers hold each CODE anchor, and which readers name
+  // which target (`reader\0target`). Both are read after the walk, because
+  // how common an anchor is across readers is known only once all are read.
+  const readersByAnchor = new Map<string, Set<string>>();
+  const namesTarget = new Set<string>();
 
   for (const f of files) {
     let source: string;
@@ -742,16 +816,29 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     if (targets.length === 0) continue;
     const code = stripJsComments(source);
     const anchors = new Set<string>();
+    const bareCalls = new Map<string, string>();
     for (const l of [...stringLiterals(code), ...regexAnchors(code)]) {
       if (l.length < ANCHOR_MIN_LENGTH) continue;
       if ((l.match(/[A-Za-z0-9]/g) ?? []).length < ANCHOR_MIN_ALNUM) continue;
       if (!MARKER_ANCHOR.test(l) && !CODE_ANCHOR.test(l)) continue;
+      const bare = BARE_CALL.exec(l);
+      if (bare) bareCalls.set(l, bare[1]);
       anchors.add(l);
     }
     if (anchors.size === 0) continue;
 
+    // The subject is not its own reader: it must not count toward the limit.
+    const isSubject = targets.some(t => t.path === f);
+    for (const a of anchors) {
+      if (isSubject || isMarkerLabel(a)) continue;
+      const s = readersByAnchor.get(a);
+      if (s) s.add(f);
+      else readersByAnchor.set(a, new Set([f]));
+    }
+
     for (const t of targets) {
       if (t.path === f) continue; // a file is not its own dependent
+      if (readerNames(code, t.path)) namesTarget.add(`${f}\u0000${t.path}`);
 
       // Every place any of this reader's anchors lands in this target, in
       // file order. Collected per reader/target rather than per anchor,
@@ -759,6 +846,8 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
       // and by nothing else — see `spanFor`.
       const sites: { anchor: string; start: number; end: number }[] = [];
       for (const anchor of anchors) {
+        const bareName = bareCalls.get(anchor);
+        if (bareName !== undefined && !bareCallDeclared(t.source, bareName)) continue;
         const hits = occurrences(t.source, anchor);
         if (hits.length === 0) continue;
         if (hits.length > ANCHOR_AMBIGUITY_MAX) {
@@ -823,6 +912,23 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
       }
     }
   }
+
+  // --- decline an anchor that is common across readers (#4018) -------------
+  const dropped = new Map<string, number>();
+  for (let i = edges.length - 1; i >= 0; i--) {
+    const e = edges[i];
+    // A marker was never counted into `readersByAnchor`, so it reads 0 here
+    // and is kept: one decider for the marker exemption, not two.
+    if ((readersByAnchor.get(e.anchor)?.size ?? 0) <= ANCHOR_READERS_MAX) continue;
+    if (namesTarget.has(`${e.reader}\u0000${e.target}`)) continue;
+    edges.splice(i, 1);
+    dropped.set(e.anchor, (dropped.get(e.anchor) ?? 0) + 1);
+  }
+  const declinedCommon = [...dropped].map(([anchor, n]) => ({
+    anchor,
+    readers: readersByAnchor.get(anchor)?.size ?? 0,
+    dropped: n,
+  }));
 
   if (filesRead === 0 && filesSeen > 0) {
     unmeasuredReasons.push(
@@ -889,11 +995,40 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     notText,
     notAnchorable,
     ambiguous: ambiguous.sort((a, b) => b.occurrences - a.occurrences),
+    declinedCommon: declinedCommon.sort((a, b) => b.dropped - a.dropped),
     filesSeen,
     filesRead,
     unreadable,
   };
 }
+
+/**
+ * Does a reader's code name the subject: its repo path, its basename, or its
+ * stem as the tail of an import specifier (`../scripts/agent-test`). A bare
+ * word equal to the stem is a word every tree uses, so it counts only
+ * through the path, the basename or an import specifier.
+ */
+function readerNames(code: string, path: string): boolean {
+  if (code.includes(path)) return true;
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  const stem = base.replace(/\.[^.]+$/, "");
+  let re = stemPatterns.get(path);
+  if (!re) {
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // Basename, on a word boundary (`git.ts` is not in `digit.ts`); a stem
+    // only as the tail of an import specifier (`'../lib/ship'`), where its
+    // leading `/` is the boundary. A bare word equal to the stem (`const
+    // report = …`) does not name the file (#4018 review round 6).
+    const parts = [`(?:^|[^A-Za-z0-9_-])${esc(base)}(?![A-Za-z0-9_-])`];
+    parts.push(`/${esc(stem)}(?:\\.[jt]sx?)?["'\`]`);
+    re = new RegExp(parts.join("|"));
+    stemPatterns.set(path, re);
+  }
+  return re.test(code);
+}
+
+/** One compiled pattern per stem, not one per reader/target pair. */
+const stemPatterns = new Map<string, RegExp>();
 
 /**
  * Resolve a relative specifier written in `from` against `known`.
