@@ -104,6 +104,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 
 import {
+  ANCHOR_READERS_MAX,
   literalRuns,
   regexAnchors,
   stringLiterals,
@@ -632,6 +633,198 @@ describe("#1054: the anchor extractors", () => {
 
   test("a division is not a regex", () => {
     expect(regexAnchors("const r = total / countOfThings / 2")).toEqual([]);
+  });
+});
+
+// #4018: a call token every script uses is not a name. Measured at origin/main
+// 2026-12-07: one trailing comment on `scripts/agent-test.ts:62` routed 44 test
+// files, 43 through the one anchor `"process.exit(1);"`, and only 2 of the 44
+// name `agent-test` at all.
+describe("#4018: an anchor common across readers does not tie a reader that never names the subject", () => {
+  const SUBJECT_TS =
+    'import { x } from "./y";\n' + // 1
+    "export function run(code: number) {\n" + // 2
+    "  if (code > 1) {\n" + // 3
+    "    process.exit(1);\n" + // 4
+    "  }\n" + // 5
+    "  return code;\n" + // 6
+    "}\n"; // 7
+
+  const NOISE = 10;
+  const changeLine4: ChangedFile[] = [
+    { path: "scripts/subject.ts", hunks: [{ start: 4, lines: 1 }] },
+  ];
+
+  function tree(): string {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018-"));
+    made.push(root);
+    put(root, "scripts/subject.ts", SUBJECT_TS);
+    // Names the subject AND holds the same call token as its anchor.
+    put(
+      root,
+      "test/names-subject.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("scripts/subject.ts", "utf-8");\n' +
+        'export const at = S.indexOf("process.exit(1);");\n',
+    );
+    for (let i = 0; i < NOISE; i++) {
+      put(
+        root,
+        `test/noise-${i}.test.ts`,
+        `export const needle${i} = "process.exit(1);";\n` + `export const other${i} = ${i};\n`,
+      );
+    }
+    return root;
+  }
+
+  test("a change to the subject's process.exit line routes the reader that names it, not the noise", () => {
+    const r = textDependents(tree(), changeLine4);
+
+    expect(r.reading, r.unmeasuredReasons.join("; ")).toBe("MEASURED");
+    expect(readersOf(r), "the reader that names the subject was dropped").toEqual([
+      "test/names-subject.test.ts",
+    ]);
+    expect(r.tests).toEqual(["test/names-subject.test.ts"]);
+  });
+
+  test("the declined anchor is named, with how many readers shared it and how many edges it cost", () => {
+    const r = textDependents(tree(), changeLine4);
+
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual(["process.exit(1);"]);
+    expect(r.declinedCommon[0].readers, "readers sharing the anchor").toBe(NOISE + 1);
+    expect(r.declinedCommon[0].dropped, "edges removed by the decline").toBe(NOISE);
+  });
+
+  test("an anchor shared by few readers still routes them, naming the subject or not", () => {
+    const root = tree();
+    for (let i = 0; i < NOISE; i++) rmSync(join(root, `test/noise-${i}.test.ts`));
+    put(root, "test/few.test.ts", 'export const needle = "process.exit(1);";\n');
+    const r = textDependents(root, changeLine4);
+
+    expect(readersOf(r)).toEqual(["test/few.test.ts", "test/names-subject.test.ts"]);
+    expect(r.declinedCommon).toEqual([]);
+  });
+
+  // Boundary: ANCHOR_READERS_MAX readers keep their edges, one more declines.
+  test("the decline starts above ANCHOR_READERS_MAX readers, not at it", () => {
+    const withNoise = (n: number) => {
+      const root = tree();
+      for (let i = n; i < NOISE; i++) rmSync(join(root, `test/noise-${i}.test.ts`));
+      return textDependents(root, changeLine4);
+    };
+    const atMax = withNoise(ANCHOR_READERS_MAX - 1); // + the naming reader = MAX
+    expect(readersOf(atMax)).toHaveLength(ANCHOR_READERS_MAX);
+    expect(atMax.declinedCommon).toEqual([]);
+
+    const over = withNoise(ANCHOR_READERS_MAX); // MAX + 1 readers
+    expect(readersOf(over)).toEqual(["test/names-subject.test.ts"]);
+    expect(over.declinedCommon.map(d => d.readers)).toEqual([ANCHOR_READERS_MAX + 1]);
+  });
+
+  test("a reader that names the subject only by its stem keeps its edge", () => {
+    const root = tree();
+    put(
+      root,
+      "test/stem-only.test.ts",
+      'import { run } from "../scripts/subject";\nexport const at = "process.exit(1);";\nexport const r = run;\n',
+    );
+    const r = textDependents(root, changeLine4);
+    expect(readersOf(r)).toEqual(["test/names-subject.test.ts", "test/stem-only.test.ts"]);
+  });
+
+  test("a reader holding the stem only as a bare word does not name the subject", () => {
+    const root = tree();
+    put(
+      root,
+      "test/bare-word.test.ts",
+      'const subject = build();\nexport const at = "process.exit(1);";\nexport const r = subject;\n',
+    );
+    const r = textDependents(root, changeLine4);
+    expect(readersOf(r)).toEqual(["test/names-subject.test.ts"]);
+  });
+
+  test("a marker anchor is never declined for being common", () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018-"));
+    made.push(root);
+    put(
+      root,
+      "scripts/subject.ts",
+      "// ──── SHARED-REGION-START ────\nexport const a = 1;\n// ──── SHARED-REGION-END ────\n",
+    );
+    for (let i = 0; i < NOISE; i++) {
+      put(root, `test/m-${i}.test.ts`, 'export const s = "// ──── SHARED-REGION-START ────";\n');
+    }
+    const r = textDependents(root, [{ path: "scripts/subject.ts", hunks: [{ start: 1, lines: 1 }] }]);
+
+    expect(readersOf(r)).toHaveLength(NOISE);
+    expect(r.declinedCommon).toEqual([]);
+  });
+});
+
+// #4018 review round 1: the decline's three deciders each had a defect.
+describe("#4018: the decline's exemptions and counts are exact", () => {
+  const sub = (anchorLine: string) =>
+    `export function f() {\n  ${anchorLine}\n}\n`;
+  const change: ChangedFile[] = [{ path: "scripts/ship.ts", hunks: [{ start: 2, lines: 1 }] }];
+  const noise = (root: string, n: number, lit: string) => {
+    for (let i = 0; i < n; i++) put(root, `test/n-${i}.test.ts`, `export const a${i} = ${JSON.stringify(lit)};\n`);
+  };
+  const fresh = () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018b-"));
+    made.push(root);
+    return root;
+  };
+
+  test("a code anchor holding a capitalised run is declined, not exempted as a marker", () => {
+    const lit = "process.env.SOME_SECRET_KEY";
+    const root = fresh();
+    put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, 12, lit);
+    const r = textDependents(root, change);
+    expect(readersOf(r)).toEqual([]);
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual([lit]);
+  });
+
+  test("the subject quoting its own anchor does not count as a reader", () => {
+    const lit = "process.exit(1);";
+    const root = fresh();
+    put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, ANCHOR_READERS_MAX, lit); // MAX readers besides the subject
+    const r = textDependents(root, change);
+    expect(readersOf(r)).toHaveLength(ANCHOR_READERS_MAX);
+    expect(r.declinedCommon).toEqual([]);
+  });
+
+  test("a short stem named through an import specifier keeps its edge", () => {
+    const lit = "process.exit(1);";
+    const root = fresh();
+    put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, 10, lit);
+    put(root, "test/imp.test.ts", `import { f } from "../scripts/ship";\nexport const a = ${JSON.stringify(lit)};\n`);
+    expect(readersOf(textDependents(root, change))).toEqual(["test/imp.test.ts"]);
+  });
+
+  test("a basename inside a longer name is not naming the subject", () => {
+    const lit = "process.exit(1);";
+    const root = fresh();
+    put(root, "scripts/git.ts", sub(`const t = ${JSON.stringify(lit)};`));
+    noise(root, 10, lit);
+    put(root, "test/digit.test.ts", `export const f = "digit.ts";\nexport const a = ${JSON.stringify(lit)};\n`);
+    const r = textDependents(root, [{ path: "scripts/git.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    expect(readersOf(r)).toEqual([]);
+  });
+});
+
+describe("#4018 review round 2: an all-caps code literal is not a marker", () => {
+  test("a literal like MAX_BYTES = 4096; is declined when many readers hold it", () => {
+    const lit = "MAX_BYTES = 4096;";
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4018c-"));
+    made.push(root);
+    put(root, "scripts/ship.ts", `export function f() {\n  ${lit}\n}\n`);
+    for (let i = 0; i < 12; i++) put(root, `test/c-${i}.test.ts`, `export const a${i} = ${JSON.stringify(lit)};\n`);
+    const r = textDependents(root, [{ path: "scripts/ship.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    expect(readersOf(r)).toEqual([]);
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual([lit]);
   });
 });
 
