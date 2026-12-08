@@ -2714,7 +2714,7 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
  * credential instead (`ghForBoard`). Driven through a fake `gh` that answers only
  * the board token, the way GitHub answers the built-in one. Broken to prove it:
  * reverting the live reader to `ghWithoutGhToken` alone (which keeps the job's
- * `GITHUB_TOKEN`) makes the first case read "Resource not accessible"; dropping the fallback fails the fourth.
+ * `GITHUB_TOKEN`) makes the first case read "Resource not accessible"; dropping the fallback fails the second and third.
  */
 describe("#4069: the live closing-references read uses the board credential, not the job's built-in token", () => {
   const withFakeGh = async <T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> => {
