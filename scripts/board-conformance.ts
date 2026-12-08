@@ -2204,6 +2204,7 @@ export function main(argv: readonly string[]): number {
   }
 
   let board: BoardSnapshot | null = null;
+  let producerUnmeasured: string[] = [];
   let sourceFailed: string | null = null;
   if (flags.produce && flags.snapshotGiven) {
     console.error("board-conformance: --produce and --snapshot are two sources. Pass one.");
@@ -2229,6 +2230,10 @@ export function main(argv: readonly string[]): number {
     // config rather than typed — both captured and discarded until
     // 2026-11-08, on the success path and only on the success path.
     if (produced.notes !== "") console.error(produced.notes);
+    // #4069: the producer's UNMEASURED lines are the CAUSE of an unmeasured reading, and they
+    // come early; a refusal excerpt (`refusalExcerpt`) keeps only the last lines of stderr.
+    // Kept so they can be said again beside the verdict.
+    producerUnmeasured = produced.notes.split("\n").filter(l => /^board-snapshot: UNMEASURED/.test(l));
     if (produced.error !== null) sourceFailed = produced.error;
     else board = produced.board;
   } else if (snapshotPath !== undefined) {
@@ -2271,6 +2276,8 @@ export function main(argv: readonly string[]): number {
   const outstanding = readings.filter(r => r.status !== "met" && r.reportOnly !== true);
   const reported = readings.filter(r => r.status !== "met" && r.reportOnly === true);
   if (outstanding.length > 0) {
+    // #4069: the producer's own reason for an unmeasured reading, once more, at the end.
+    for (const l of producerUnmeasured) console.error(l);
     if (outstanding.every(r => r.status === "short")) console.error(MEASURED_SHORT_MARKER);
     console.error(
       `\nboard-conformance: ${outstanding.length} of ${readings.length} reading(s) are not met — ` +

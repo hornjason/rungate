@@ -2666,12 +2666,11 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       });
     });
 
-    test("closing references that cannot be read omit `repoIssues` — an unread list is not an empty one", async () => {
+    test("closing references that cannot be read refuse the snapshot — an unread list is not an empty one", async () => {
       await withSpecsDir(async (dir, at) => {
         writeBoardConfig(dir, BOARD);
         const { gh } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closingThrow: new Error("gh down") });
-        const snap = await emitted(argvFor(dir, at, "--pr", "7"), gh);
-        expect(snap.repoIssues).toBeUndefined();
+        expect(await boardSnapshotMain(argvFor(dir, at, "--pr", "7"), gh)).toBe(REFUSAL_EXIT);
       });
     });
   });
@@ -2767,6 +2766,96 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       expect(unlabelled.offenders.join("\n")).toContain("#60");
     });
   });
+
+/**
+ * #4069: in a `pull_request` job `GITHUB_TOKEN` is the job's built-in token, which
+ * cannot read a pull request, so the live closing-references read (#3998) failed
+ * and every reading built on `repoIssues` read UNMEASURED. The read takes the board
+ * credential instead (`ghForBoard`). Driven through a fake `gh` that answers only
+ * the board token, the way GitHub answers the built-in one. Broken to prove it:
+ * reverting the live reader to `ghWithoutGhToken` alone (which keeps the job's
+ * `GITHUB_TOKEN`) makes the first case read "Resource not accessible"; dropping the fallback fails the second and third.
+ */
+describe("#4069: the live closing-references read uses the board credential, not the job's built-in token", () => {
+  const withFakeGh = async <T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> => {
+    const dir = mkdtempSync(join(tmpdir(), "fake-gh-"));
+    const saved: Record<string, string | undefined> = {};
+    const keys = ["PATH", "GITHUB_ACTIONS", "GITHUB_TOKEN", "GH_TOKEN", "RUNGATE_BOARD_TOKEN"];
+    try {
+      writeFileSync(
+        join(dir, "gh"),
+        '#!/bin/sh\nif [ "$GITHUB_TOKEN" = "board-tok" ] || [ "$GITHUB_TOKEN" = "builtin-ok" ]; then\n' +
+          `  echo '{"closingIssuesReferences":[{"number":10,"repository":{"name":"n","owner":{"login":"o"}}}]}'\n  exit 0\nfi\n` +
+          'echo "Resource not accessible by integration" >&2\nexit 1\n',
+        { mode: 0o755 },
+      );
+      for (const k of keys) saved[k] = process.env[k];
+      for (const k of keys) delete process.env[k];
+      Object.assign(process.env, { PATH: `${dir}:${saved.PATH ?? ""}`, GITHUB_ACTIONS: "true", ...env });
+      return await fn();
+    } finally {
+      for (const k of keys) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("the job's built-in token alone cannot read it; with the board token the read answers", async () => {
+    const { LIVE_GITHUB } = await import("../scripts/board-snapshot");
+    await withFakeGh({ GITHUB_TOKEN: "builtin-tok", RUNGATE_BOARD_TOKEN: "board-tok" }, async () => {
+      expect(await LIVE_GITHUB.readClosingReferences!("o/n", 7)).toEqual([10]);
+    });
+  });
+
+  test("with no board token and a job token that cannot read it, both refusals are named", async () => {
+    const { LIVE_GITHUB } = await import("../scripts/board-snapshot");
+    await withFakeGh({ GITHUB_TOKEN: "builtin-tok" }, async () => {
+      const err = await LIVE_GITHUB.readClosingReferences!("o/n", 7).then(() => "", e => (e as Error).message);
+      expect(err).toContain("RUNGATE_BOARD_TOKEN is not set");
+      expect(err).toContain("Resource not accessible");
+    });
+  });
+
+  test("with no board token, a job token that can read it still answers — no regression for a run without a board", async () => {
+    const { LIVE_GITHUB } = await import("../scripts/board-snapshot");
+    await withFakeGh({ GITHUB_TOKEN: "builtin-ok" }, async () => {
+      expect(await LIVE_GITHUB.readClosingReferences!("o/n", 7)).toEqual([10]);
+    });
+  });
+
+  test("a pull_request run whose read is refused names the cause and reads UNMEASURED, never 0 of 0", async () => {
+    await withSpecsDir(async (dir, at) => {
+      writeBoardConfig(dir, BOARD);
+      const carrier = iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9999" });
+      const { gh } = spy(CONFORMANT_LIVE, {
+        issues: [carrier],
+        closingThrow: new Error("Resource not accessible by integration"),
+      });
+      const errs: string[] = [];
+      const writeErr = console.error;
+      console.error = (...a: unknown[]) => void errs.push(a.join(" "));
+      const chunks: string[] = [];
+      let code = -1;
+      const write = process.stdout.write.bind(process.stdout);
+      process.stdout.write = ((c: string) => (chunks.push(c), true)) as typeof process.stdout.write;
+      try {
+        const eventPath = join(dir, "event.json");
+        writeFileSync(eventPath, JSON.stringify({ number: 7 }));
+        code =await boardSnapshotMain(
+          [at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir],
+          gh,
+          undefined,
+          { GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: eventPath },
+        );
+      } finally {
+        process.stdout.write = write;
+        console.error = writeErr;
+      }
+      expect(errs.join("\n")).toContain("could not read what #7 closes: Resource not accessible by integration");
+      expect(code, "an unread closing list still emitted populations built from the closing issues").toBe(REFUSAL_EXIT);
+      expect(chunks.join(""), "a refused snapshot printed a measured population").toBe("");
+    });
+  });
+});
 });
 
 /**
