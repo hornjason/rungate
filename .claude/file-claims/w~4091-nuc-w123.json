@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4091-nuc-w123",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "test/filing-cap-override.test.ts",
+        "test/issue-filing-gate.test.ts"
+      ],
+      "issue": 4091
+    }
+  ]
+}
