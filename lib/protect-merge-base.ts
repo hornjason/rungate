@@ -15,10 +15,11 @@
  * reading on main that SC-2851 names: it runs the case unchanged and fails on
  * FAIL, so a refusal the pull request inherited is still red where main is read.
  *
- * Accepted resolution, the same as SC-2850's "short at both": the two readings
- * are compared on the verdict, not on which branch of the classification made
- * it. A diff that adds a second reason to a FAIL main already has is inherited;
- * the merge-base reason is printed in the INHERITED line so it stays visible.
+ * The two readings are compared on the contexts short, not only the verdict: a
+ * head FAIL is inherited only when every context it leaves short (missing or
+ * cannotRunOnPush) is short at the merge base too. A diff that leaves one more
+ * context short is its own. A merge base whose push-CI could not be read is
+ * "unread", never an inheritable FAIL.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -35,7 +36,7 @@ import { mergeBaseReadApplies } from "./live-board-items";
 import { checkoutMergeBase, removeMergeBase, type GitRun } from "./stage-ladder";
 
 /** What the merge base read: `unread` learned nothing about main. */
-export type ProtectBaseReading = { read: "PASS" | "FAIL"; reason: string } | { read: "unread"; why: string };
+export type ProtectBaseReading = { read: "PASS"; reason: string } | { read: "FAIL"; reason: string; short: string[] } | { read: "unread"; why: string };
 
 export type ProtectOneDecision =
   | { kind: "inherited"; line: string }
@@ -45,8 +46,12 @@ export type ProtectOneDecision =
  * Pure: given that this head reads FAIL, whose is the refusal? Inherited only
  * when the merge base was measured and reads FAIL as well.
  */
-export function decideProtectOne(base: string, atBase: ProtectBaseReading): ProtectOneDecision {
+export function decideProtectOne(base: string, atBase: ProtectBaseReading, headShort: string[] = []): ProtectOneDecision {
   if (atBase.read === "FAIL") {
+    const extra = headShort.filter((c) => !atBase.short.includes(c));
+    if (extra.length > 0) {
+      return { kind: "own", note: `(the merge base ${base.slice(0, 8)} also reads FAIL, but this diff leaves ${extra.join(", ")} short that main has covered, so the refusal is this diff's)` };
+    }
     return {
       kind: "inherited",
       line:
@@ -80,9 +85,10 @@ export function readProtectOneAtMergeBase(root: string, facts: ProtectionFacts, 
     const pushCi = facts.branch
       ? readPushCi(dir, facts.contexts, facts.branch)
       : unmeasuredPushCi("the default branch is unknown, so no trigger could be matched against it");
+    if (pushCi.unmeasured) return { base, atBase: { read: "unread", why: `the merge base's push-CI could not be read: ${pushCi.unmeasured}` } };
     const reading: ProtectionReading = readMergeSerialisation(facts, pushCi);
     if (reading.verdict === "UNMEASURED") return { base, atBase: { read: "unread", why: reading.reason } };
-    return { base, atBase: { read: reading.verdict, reason: reading.reason } };
+    return { base, atBase: reading.verdict === "PASS" ? { read: "PASS", reason: reading.reason } : { read: "FAIL", reason: reading.reason, short: [...pushCi.missing, ...pushCi.cannotRunOnPush] } };
   } finally {
     removeMergeBase(git, dir);
     rmSync(join(dir, ".."), { recursive: true, force: true });
@@ -98,8 +104,9 @@ export function protectOneMergeBaseDecision(
   facts: ProtectionFacts,
   env: Record<string, string | undefined> = process.env,
   git?: GitRun,
+  headShort: string[] = [],
 ): ProtectOneDecision | null {
   if (!mergeBaseReadApplies(env)) return null;
   const { base, atBase } = readProtectOneAtMergeBase(root, facts, git);
-  return decideProtectOne(base, atBase);
+  return decideProtectOne(base, atBase, headShort);
 }

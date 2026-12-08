@@ -111,13 +111,16 @@ describe("SC-2851: PROTECT-1 is read under the merge-base rule", () => {
   });
 
   test("SC-2851: a FAIL at the merge base too is inherited, and names both readings; any other base reading stays the pull request's", () => {
-    const inh = decideProtectOne("abcdef0123456789", { read: "FAIL", reason: "main serialises every PR" });
+    const inh = decideProtectOne("abcdef0123456789", { read: "FAIL", reason: "main serialises every PR", short: ["gates"] }, ["gates"]);
     expect(inh.kind).toBe("inherited");
     if (inh.kind === "inherited") {
       expect(inh.line).toContain("INHERITED: short on main too");
       expect(inh.line).toContain("abcdef01");
       expect(inh.line).toContain("main serialises every PR");
     }
+    const worse = decideProtectOne("abcdef0123456789", { read: "FAIL", reason: "r", short: ["gates"] }, ["gates", "test"]);
+    expect(worse.kind).toBe("own");
+    if (worse.kind === "own") expect(worse.note).toContain("test");
     expect(decideProtectOne("abcdef0123456789", { read: "PASS", reason: "ok" }).kind).toBe("own");
     expect(decideProtectOne("abcdef0123456789", { read: "unread", why: "no tree" }).kind).toBe("own");
   });
@@ -127,6 +130,8 @@ describe("SC-2851: PROTECT-1 is read under the merge-base rule", () => {
     expect(withBase.atBase.read).toBe("FAIL");
     const noBase = readProtectOneAtMergeBase(repo(false), FACTS);
     expect(noBase.atBase.read).toBe("unread");
+    const unreadable = readProtectOneAtMergeBase(repo(true), { ...FACTS, branch: null });
+    expect(unreadable.atBase.read).toBe("unread");
     expect(readProtectOneAtMergeBase(repo(true), { ...FACTS, strict: false }).atBase.read).toBe("PASS");
   });
 
