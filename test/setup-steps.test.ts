@@ -76,6 +76,7 @@ const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   boardBlock: read({ holdLabels: ["helm-hold"], engineSpec: "specs/X.md", milestonePrefix: "Phase", expediteLabel: "work-this-next", queueLabel: "engine" }),
   labels: read(["work-this-next", "helm-hold", "needs-criterion", "engine"]),
   bot: { login: "rungate-bot", repo: read("write"), board: unmeasured("a read-only table cannot") },
+  upgrade: { workflow: read(false), secrets: read([]), slug: "o/n" },
   ...over,
 });
 const step = (key: string): SetupStep => SETUP_STEPS.find(s => s.key === key)!;
@@ -546,7 +547,7 @@ describe("SC-2858: the upgrade token row — OWED while rungate-upgrade.yml woul
 
   test("an unreadable workflow tree is UNMEASURED; no reading at all is UNMEASURED too", () => {
     expect(stateOf("upgrade-token", ctx({ upgrade: { workflow: unmeasured("EACCES"), secrets: read([]), slug: "o/n" } })).kind).toBe("UNMEASURED");
-    expect(stateOf("upgrade-token", ctx()).kind).toBe("UNMEASURED");
+    expect(stateOf("upgrade-token", ctx({ upgrade: undefined })).kind).toBe("UNMEASURED");
   });
 
   test("readSetup: a tree with rungate-upgrade.yml and no stored token reads OWED end to end; the list is asked once", async () => {
