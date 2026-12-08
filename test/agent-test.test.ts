@@ -469,13 +469,23 @@ describe("#3924: agent-test gives a local run a per-test timeout and CI keeps bu
     expect(suites.some(l => /--timeout|60000/.test(l)), suites.join("\n")).toBe(false);
   }, 30_000);
 
-  test("a census line's --timeout does not override the run's own --timeout", () => {
+  test("the run's own --timeout is the budget the spawn carries, not the census line's", async () => {
+    // b.test.ts sleeps 1.5 s: it passes under the census line's 60000 and times out under the run's 300.
     const dir = fixture();
     writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    writeFileSync(join(dir, "b.test.ts"), 'import { test } from "bun:test";\ntest("slow b", async () => { await Bun.sleep(1500); });\n');
+    git(dir, "add", "b.test.ts");
+    git(dir, "commit", "-qm", "b");
     const census = budgetCensus("bun test --timeout 60000 b.test.ts");
-    const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", census, "--print", "--timeout", "300"], { stdout: "pipe", stderr: "pipe" });
-    expect(r.stdout.toString()).not.toMatch(/--timeout|\b60000\b|\b300\b/);
-  });
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", census, "--log", join(dir, "run.log"), "--timeout", "300"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code, out.join("\n")).toBe(1);
+    expect(out[0]).toContain("per-test timeout 300 ms");
+    expect(out.find(l => /^agent-test: failed .*slow b/.test(l)) ?? "", out.join("\n")).toMatch(/timed out after 300 ?ms/);
+  }, 30_000);
 
   test("--print still prints the bare `bun test` line, and CI's command is unchanged", () => {
     const dir = fixture();

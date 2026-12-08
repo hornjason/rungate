@@ -223,7 +223,7 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
                                         # `git checkout --` anything else (CODE-MAP.md churns)
 
 # 4. Census
-(cd "${WT:?}" && bun scripts/census-routing.ts)   # prints a `bun test …` line; run it as (cd "$WT" && <that line>)
+(cd "${WT:?}" && bun scripts/census-routing.ts)   # prints a `bun test --timeout <local budget> …` line (the budget is already on it, #4093); run it as (cd "$WT" && <that line>)
 #    EXPECTED: test/distribution-standing.test.ts fails 2 cases ("no release
 #    run for it in flight"). They clear once the tag's release.yml run starts
 #    (#1266). ANY OTHER red: stop and fix it before tagging.
