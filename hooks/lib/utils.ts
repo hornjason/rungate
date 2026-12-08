@@ -388,13 +388,13 @@ function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
     };
   }
   const arg = positionals[2];
-  const url = arg.match(new RegExp(`^${ISSUE_URL.source}$`));
-  if (url) {
-    const urlRepo = `${url[1]}/${url[2]}`;
+  const positionalUrl = arg.match(new RegExp(`^${ISSUE_URL.source}$`));
+  if (positionalUrl) {
+    const urlRepo = `${positionalUrl[1]}/${positionalUrl[2]}`;
     if (sawRepoFlag && repoFlag !== urlRepo) {
       return { kind: "ambiguous", reason: "the issue URL and --repo name different repositories — pass one of them" };
     }
-    return { kind: "close", issue: url[3], repo: urlRepo, explicitRepo: sawRepoFlag };
+    return { kind: "close", issue: positionalUrl[3], repo: urlRepo, explicitRepo: sawRepoFlag };
   }
   // A stray URL is refused rather than ignored (#143), kept as it was: reading
   // words would place it correctly, but the refusal is the pinned contract.
