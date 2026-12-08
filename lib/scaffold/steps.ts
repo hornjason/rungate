@@ -4255,9 +4255,13 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // narrows the blast radius without narrowing the guard. Review of #1712.
   const tokenSecretName = tracker ? trackerTokenSecret(harness?.ci) : DEFAULT_TRACKER_SECRET;
   // #4085: RUNGATE_BOARD_TOKEN is emitted for the default secret too, as the
-  // job's own token. The closing-reference read prefers the board credential
-  // and falls back to the job token; with the name unset in a pull_request
-  // run the reading went UNMEASURED. Same value as GITHUB_TOKEN, so no scope grows.
+  // job's own token. This is the input #4081's reader-side change needs (board
+  // credential first, job-token fallback for the closing-reference read); that
+  // reader is NOT on this branch. Until #4081 lands, a ProjectV2 board read
+  // (boardGhEnv, lib/live-issues.ts) for a default-secret consumer runs gh
+  // with the job token, which cannot see a board, and reports UNMEASURED with
+  // gh's own first stderr line instead of the named "not set" refusal. Same
+  // value as GITHUB_TOKEN, so no scope grows.
   const boardTokenLine = `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`;
   const trackerTokenNote =
     tokenSecretName === DEFAULT_TRACKER_SECRET
