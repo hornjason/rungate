@@ -57,7 +57,7 @@ import {
   readSecurityPass,
   unmeasuredPushCi,
 } from "./branch-protection";
-import { protectOneMergeBaseDecision } from "./protect-merge-base";
+import { protectOneMergeBaseDecision, shortContexts } from "./protect-merge-base";
 import { stripJsComments } from "./strip-js-comments";
 import { remedyMessage } from "./check-remedy";
 import { governsOf, isValidGoverns } from "./spec-registry";
@@ -5173,7 +5173,9 @@ export function runBranchProtectionValidation(
       // ADR-048, SC-2851: PROTECT-1 reads the GitHub API, so on a pull request it
       // fails only when the merge base's tree reads PASS with the same facts.
       // A FAIL at both is main's own, printed INHERITED and not failed here.
-      const atBase = protectOneMergeBaseDecision(root, facts, process.env, undefined, [...pushCi.missing, ...pushCi.cannotRunOnPush]);
+      const atBase = pushCi.unmeasured
+        ? null
+        : protectOneMergeBaseDecision(root, facts, process.env, undefined, shortContexts(pushCi));
       if (atBase?.kind === "inherited") {
         addFinding({ ruleId: "PROTECT-1", severity: "WARN", file: "", message: atBase.line });
         return;

@@ -35,6 +35,11 @@ import {
 import { mergeBaseReadApplies } from "./live-board-items";
 import { checkoutMergeBase, removeMergeBase, type GitRun } from "./stage-ladder";
 
+/** Each context a push-CI reading leaves short, tagged with WHY (missing a trigger, or a trigger that cannot run). */
+export function shortContexts(p: { missing: string[]; cannotRunOnPush: string[] }): string[] {
+  return [...p.missing.map((c) => `${c} (no push trigger)`), ...p.cannotRunOnPush.map((c) => `${c} (trigger cannot run)`)];
+}
+
 /** What the merge base read: `unread` learned nothing about main. */
 export type ProtectBaseReading = { read: "PASS"; reason: string } | { read: "FAIL"; reason: string; short: string[] } | { read: "unread"; why: string };
 
@@ -88,7 +93,7 @@ export function readProtectOneAtMergeBase(root: string, facts: ProtectionFacts, 
     if (pushCi.unmeasured) return { base, atBase: { read: "unread", why: `the merge base's push-CI could not be read: ${pushCi.unmeasured}` } };
     const reading: ProtectionReading = readMergeSerialisation(facts, pushCi);
     if (reading.verdict === "UNMEASURED") return { base, atBase: { read: "unread", why: reading.reason } };
-    return { base, atBase: reading.verdict === "PASS" ? { read: "PASS", reason: reading.reason } : { read: "FAIL", reason: reading.reason, short: [...pushCi.missing, ...pushCi.cannotRunOnPush] } };
+    return { base, atBase: reading.verdict === "PASS" ? { read: "PASS", reason: reading.reason } : { read: "FAIL", reason: reading.reason, short: shortContexts(pushCi) } };
   } finally {
     removeMergeBase(git, dir);
     rmSync(join(dir, ".."), { recursive: true, force: true });
