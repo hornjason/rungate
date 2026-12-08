@@ -22,7 +22,10 @@ import {
   REPO_FILINGS_PER_DAY,
   REPO_FILINGS_PER_DAY_RELAXED,
   type NetGrowthBasis,
+  type NetGrowthReading,
   filingsPerRunFor,
+  netGrowthCeiling,
+  netGrowthSentence,
   overCapReason,
   repoFilingsCap,
   unreadableShipPolicyNote,
@@ -226,5 +229,93 @@ describe("#3934: a committed board.filingsPerRun above the repository budget rai
     // A strict decision is named strict even when no unreadConfig sentence rides along.
     const strict = overCapReason("run", 24, target, 12, null, undefined, "repository", undefined, true);
     expect(strict).toContain("repository cap 24");
+  });
+});
+
+/**
+ * #4091 (SC-2753, SC-2785) — a committed `board.filingsPerRun` keeps the
+ * trailing-day reading for the repository budget.
+ *
+ * Before, an override made `netGrowthCeiling` return before reading, so
+ * `repoFilingsCap` saw no reading and answered the relaxed 100: a 36 override
+ * acted as a 100-a-day allowance. Every row holds the override at 36 and varies
+ * the reading; the CONTROL rows take the override away and must read nothing.
+ */
+describe("#4091: an override keeps the trailing-day reading for the repository budget", () => {
+  const override = filingsPerRunFor(() => ({ board: { filingsPerRun: 36 } }));
+  const harness = filingsPerRunFor(() => ({ project: "x" }));
+  const reader = (r: NetGrowthReading) => {
+    const calls = { n: 0 };
+    return { calls, read: async () => { calls.n++; return r; } };
+  };
+  const budget = async (r: NetGrowthReading) => {
+    const { calls, read } = reader(r);
+    const g = await netGrowthCeiling(override, read);
+    return { g, calls, repo: repoFilingsCap(g.basis, override.repoBudget, override.unreadable) };
+  };
+
+  test("opened > closed reads a repository budget of 36, and the per-run cap stays 36", async () => {
+    const { g, calls, repo } = await budget({ reading: "MEASURED", opened: 40, closed: 31 });
+    expect(calls.n, "an override consumer's trailing day was never read").toBe(1);
+    expect(g.cap, "the count changed the per-run cap").toBe(36);
+    expect(repo.cap, "the override switched the tightening off: the budget reads the relaxed 100").toBe(36);
+    expect(repo.why).toContain("`board.filingsPerRun`");
+    expect(repo.why).toContain("opened 40 > closed 31");
+  });
+
+  test("closed >= opened reads 100", async () => {
+    for (const [o, c] of [[31, 40], [40, 40]]) {
+      const { g, repo } = await budget({ reading: "MEASURED", opened: o, closed: c });
+      expect(g.cap).toBe(36);
+      expect(repo.cap).toBe(REPO_FILINGS_PER_DAY_RELAXED);
+    }
+  });
+
+  test("an UNMEASURED read gives 36 (the floor over the strict 24), never 100", async () => {
+    const { g, repo } = await budget({ reading: "UNMEASURED", why: "gh timed out" });
+    expect(g.cap).toBe(36);
+    expect(repo.cap).toBe(36);
+    expect(repo.why).toContain("UNMEASURED");
+  });
+
+  test("a reader that throws is UNMEASURED, so the budget is 36 and the cap unchanged", async () => {
+    const g = await netGrowthCeiling(override, () => { throw new Error("no token"); });
+    expect(g.cap).toBe(36);
+    expect(g.basis).toMatchObject({ reading: "UNMEASURED" });
+    expect(repoFilingsCap(g.basis, override.repoBudget).cap).toBe(36);
+  });
+
+  test("CONTROL: with no override the reader is never called, and the cap is the ship-mode one (SC-2785)", async () => {
+    const { calls, read } = reader({ reading: "MEASURED", opened: 40, closed: 31 });
+    const g = await netGrowthCeiling(harness, read);
+    expect(calls.n, "a harness consumer paid for a read").toBe(0);
+    expect(g).toEqual({ cap: FILINGS_PER_RUN, basis: null });
+  });
+
+  test("CONTROL: an override at or under the budget has no floor, so it reads nothing", async () => {
+    const small = filingsPerRunFor(() => ({ board: { filingsPerRun: 12 } }));
+    const { calls, read } = reader({ reading: "MEASURED", opened: 40, closed: 31 });
+    expect(await netGrowthCeiling(small, read)).toEqual({ cap: 12, basis: null });
+    expect(calls.n).toBe(0);
+  });
+
+  test("CONTROL: the direct-ship ceiling is still NET_GROWTH_CEILING whatever the count says", async () => {
+    const direct = filingsPerRunFor(() => ({ ship: DIRECT }));
+    for (const r of [{ reading: "MEASURED", opened: 40, closed: 31 }, { reading: "MEASURED", opened: 1, closed: 9 }] as NetGrowthReading[]) {
+      expect((await netGrowthCeiling(direct, async () => r)).cap).toBe(NET_GROWTH_CEILING);
+    }
+  });
+
+  test("the refusal sentence prints the counts and names the override as the floor, not the ceiling or ADR-016", async () => {
+    const { g } = await budget({ reading: "MEASURED", opened: 40, closed: 31 });
+    const s = netGrowthSentence(g.basis) ?? "";
+    expect(s).toContain("opened 40 and closed 31");
+    expect(s).toContain("`board.filingsPerRun`");
+    expect(s).not.toContain("ADR-016");
+    expect(s).not.toContain("ceiling of");
+    const u = netGrowthSentence((await budget({ reading: "UNMEASURED", why: "gh timed out" })).g.basis) ?? "";
+    expect(u).toContain("UNMEASURED (gh timed out)");
+    expect(u).toContain("`board.filingsPerRun`");
+    expect(u).not.toContain("direct-ship mode");
   });
 });

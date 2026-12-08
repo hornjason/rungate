@@ -56,6 +56,7 @@ import {
   QUEUE_FILINGS_PER_RUN,
   committedFilingCap,
   netGrowthCeiling,
+  repoFilingsCap,
   readNetGrowth,
 } from "../lib/issue-filing-gate";
 import { gitCommittedFiles, readCommittedConfig } from "../lib/config-loader";
@@ -1076,6 +1077,7 @@ console.log(
     queueCap: QUEUE_FILINGS_PER_RUN,
     unreadable: filingAllowance.unreadable ? (filingAllowance.unreadableSource ?? "the `ship` block") : null,
     committedUnmeasured: filingAllowance.committedUnmeasured ?? null,
+    repository: repoFilingsCap(filingCap.basis, filingAllowance.repoBudget, filingAllowance.unreadable),
   })}`,
 );
 
