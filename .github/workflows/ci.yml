@@ -1,4 +1,4 @@
-# generated-sha: 77f44ee39cc836f8
+# generated-sha: 62d3b8a3a15121ac
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -205,20 +205,21 @@ jobs:
       # every branch and never changes the job's result.
       - name: Name the failing cases
         if: failure()
+        timeout-minutes: 2
         env:
           JUNIT_REPORT: ${{ runner.temp }}/rungate-junit-${{ matrix.shard }}.xml
         run: |
           set -uo pipefail
           report="${JUNIT_REPORT:-}"
           summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
-          err="$(mktemp)"
+          err="$(mktemp)" || err=/dev/null
           code=0
           out="$(bunx rungate@0.8.61 junit-failures "$report" --annotate --summary-file "$summary" 2>"$err")" || code=$?
           if [ "$code" -ne 0 ]; then
             why="$(head -c 300 "$err" | tr '\n' ' ')"
             msg="UNMEASURED: 'bunx rungate@0.8.61 junit-failures' exited $code, so this shard's failing cases were not read (a release older than the command prints unknown command): $why"
             echo "$msg"
-            printf '%s\n' "### Failing cases" "" "$msg" >> "$summary"
+            printf '%s\n' "### Failing cases" "" "$msg" >> "$summary" || true
             echo "::warning title=Failing cases UNMEASURED::$msg"
           else
             printf '%s\n' "$out"

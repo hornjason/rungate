@@ -91,6 +91,23 @@ describe("#4128: rungate junit-failures", () => {
     expect(out.split("\n").filter(l => l.startsWith("::error"))).toHaveLength(1);
   });
 
+  test("annotation properties escape ':' and ',', and a newline in data becomes %0A", () => {
+    const f = plant(
+      "props.xml",
+      `<testsuites><testsuite name="a:b,c.test.ts"><testcase name="line1&#10;line2" file="a:b,c.test.ts"><failure type="X"/></testcase></testsuite></testsuites>`,
+    );
+    const reading = junitFailuresReading(f);
+    const out = renderAnnotations(reading);
+    expect(out).toContain("file=a%3Ab%2Cc.test.ts,");
+    expect(out.split("\n")).toHaveLength(1);
+    expect(renderText(reading).split("\n")).toHaveLength(2);
+  });
+
+  test("a report with no testcase at all gets the named no-failing-case line", () => {
+    const f = plant("empty.xml", `<testsuites name="bun test" tests="0"></testsuites>`);
+    expect(renderText(junitFailuresReading(f))).toContain("no failing case in the report");
+  });
+
   test("the command is registered and its script exists", () => {
     expect(CLI_COMMANDS["junit-failures"]?.script).toBe("scripts/junit-failures.ts");
     expect(existsSync(join(import.meta.dir, "..", "scripts/junit-failures.ts"))).toBe(true);

@@ -52,7 +52,9 @@ export function renderText(reading: JunitFailuresReading): string {
   if (reading.kind === "unmeasured") return `UNMEASURED: ${reading.reason}`;
   if (reading.kind === "none") return NONE_LINE(reading.ran);
   const lines = [`FAILED ${reading.cases.length} failing case${reading.cases.length === 1 ? "" : "s"} of ${reading.ran}:`];
-  for (const c of reading.cases) lines.push(`${c.file} :: ${c.name}`);
+  // A newline in a name would start a new stdout line, which GitHub reads for
+  // workflow commands; keep each case on its own line.
+  for (const c of reading.cases) lines.push(`${c.file} :: ${c.name.replace(/\r?\n|\r/g, " ")}`);
   return lines.join("\n");
 }
 
@@ -76,7 +78,7 @@ export function renderAnnotations(reading: JunitFailuresReading): string {
   }
   const shown = reading.cases.slice(0, ANNOTATION_CAP);
   const lines = shown.map(
-    c => `::error file=${escProp(c.file)},title=${escProp("Failing case")}::${escData(c.name)}`,
+    c => `::error ${c.file === "" ? "" : `file=${escProp(c.file)},`}title=${escProp("Failing case")}::${escData(c.name)}`,
   );
   const more = reading.cases.length - shown.length;
   if (more > 0) lines.push(`::notice title=${escProp("More failing cases")}::${escData(`… and ${more} more`)}`);

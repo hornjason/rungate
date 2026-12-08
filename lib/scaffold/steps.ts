@@ -3811,14 +3811,14 @@ export function buildJunitFailuresScript(version: string): string {
   return `set -uo pipefail
 report="\${JUNIT_REPORT:-}"
 summary="\${GITHUB_STEP_SUMMARY:-/dev/null}"
-err="$(mktemp)"
+err="$(mktemp)" || err=/dev/null
 code=0
 out="$(${cli} "$report" --annotate --summary-file "$summary" 2>"$err")" || code=$?
 if [ "$code" -ne 0 ]; then
   why="$(head -c 300 "$err" | tr '\\n' ' ')"
   msg="UNMEASURED: '${cli}' exited $code, so this shard's failing cases were not read (a release older than the command prints unknown command): $why"
   echo "$msg"
-  printf '%s\\n' "### Failing cases" "" "$msg" >> "$summary"
+  printf '%s\\n' "### Failing cases" "" "$msg" >> "$summary" || true
   echo "::warning title=Failing cases UNMEASURED::$msg"
 else
   printf '%s\\n' "$out"
@@ -3846,6 +3846,7 @@ export function buildJunitFailuresStep(indent: string, testCommand: string, leg:
     `# every branch and never changes the job's result.`,
     `- name: Name the failing cases`,
     `  if: failure()`,
+    `  timeout-minutes: 2`,
     `  env:`,
     `    JUNIT_REPORT: ${ciJunitOutfile(leg)}`,
     `  run: |`,
