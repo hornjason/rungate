@@ -477,25 +477,17 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
     expect(readWith(earlierRound(), RERAISED, undefined).outcome).toBe("BLOCKED");
   });
 
-  test("shared thread, verifier confirms: demoted, still reported", () => {
-    const r = readWith(sharedWithMine(), RERAISED, () => true);
-    expect(r.outcome).toBe("CLEAN");
-    expect(r.reported).toHaveLength(1);
+  test("shared thread: never selected by a verifier, even one that confirms (#4089 ruling)", () => {
+    const asked: string[] = [];
+    const r = readWith(sharedWithMine(), RERAISED, (_f, k) => (asked.push(k), true));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(asked).toEqual([]);
   });
 
   test("shared thread, verifier denies / throws / absent: blocks", () => {
     expect(readWith(sharedWithMine(), RERAISED, () => false).outcome).toBe("BLOCKED");
     expect(readWith(sharedWithMine(), RERAISED, () => { throw new Error("down"); }).outcome).toBe("BLOCKED");
     expect(readWith(sharedWithMine(), RERAISED, undefined).outcome).toBe("BLOCKED");
-  });
-
-  test("shared thread: the finding's own key is never put to the verifier, so a check true only for it blocks", () => {
-    const own = carryKey(RERAISED, LINE_TEXT) as string;
-    const asked: string[] = [];
-    const r = readWith(sharedWithMine(), RERAISED, (_f, k) => (asked.push(k), k === own));
-    expect(r.outcome).toBe("BLOCKED");
-    expect(asked.length).toBeGreaterThan(0);
-    expect(asked).not.toContain(own);
   });
 
   test("a thread at another line text is never put to the verifier", () => {

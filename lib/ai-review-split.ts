@@ -189,12 +189,12 @@ export function splitDemotionFromThreads(
       const { carries: _claim, ...unclaimed } = finding as Record<string, unknown>;
       for (const thread of threads) {
         if (mine.some(m => m.thread === thread)) continue;
-        const shared = thread.keys.length > 1 && thread.keys.includes(key);
+        if (thread.keys.length !== 1) continue; // a shared thread is never selected by a verifier (#4089 ruling)
         // Never the finding's OWN key: it is trivially the same finding, so a
         // verifier would vouch for the thread against a reply that may have
         // split a different finding in it (as the `carries` path below also
         // excludes `held === key`).
-        const heldKeys = thread.keys.filter(k => k !== key && (shared || (anchor !== null && anchorOnlyKey(k) === anchor)));
+        const heldKeys = thread.keys.filter(k => k !== key && anchor !== null && anchorOnlyKey(k) === anchor);
         if (heldKeys.length === 0) continue;
         let confirmed = false;
         for (const held of heldKeys) {
