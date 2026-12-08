@@ -258,6 +258,14 @@ function splitShellSegments(command: string): ShellSegment[] | null {
       i = j;
       continue;
     }
+    if (c === "#" && !inWord && !/\d/.test(command[i + 1] ?? "")) {
+      // A comment runs to the newline and holds no command. Without this a
+      // quote inside one (`# it's`) opens a span that hides a later close.
+      // `#23` stays a word: #140 pins it as vetted, though bash would read
+      // it as a comment, and treating it as a word can only refuse more.
+      while (i + 1 < command.length && command[i + 1] !== "\n") i++;
+      continue;
+    }
     if (c === "<" && command[i + 1] === "<") return null;
     if (c === "$" && command[i + 1] === '"') { inWord = true; continue; } // `$"..."` quotes like `"..."`
     if (c === "$" && command[i + 1] === "'") {
@@ -265,9 +273,22 @@ function splitShellSegments(command: string): ShellSegment[] | null {
       // spell a different character, so the word is marked dynamic.
       let j = i + 2;
       let text = "";
+      const simple: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", f: "\f", v: "\v", "\\": "\\", "'": "'", '"': '"' };
       for (; j < command.length && command[j] !== "'"; j++) {
         if (command[j] === "\\" && j + 1 < command.length) {
-          if (command[j + 1] !== "'" && command[j + 1] !== "\\") dynamic = true;
+          const rest = command.slice(j + 1);
+          const hex = rest.match(/^(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8}))/);
+          const oct = rest.match(/^[0-7]{1,3}/);
+          if (hex) {
+            const digits = hex[1] ?? hex[2] ?? hex[3];
+            const code = parseInt(digits, 16);
+            text += code <= 0x10ffff ? String.fromCodePoint(code) : "";
+            j += hex[0].length;
+            continue;
+          }
+          if (oct) { text += String.fromCharCode(parseInt(oct[0], 8) & 0xff); j += oct[0].length; continue; }
+          if (simple[rest[0]] !== undefined) { text += simple[rest[0]]; j++; continue; }
+          dynamic = true; // an escape this does not decode: the text is not what bash builds
           j++;
         }
         text += command[j];
@@ -387,11 +408,24 @@ function segmentCloses(seg: ShellSegment, depth = 0): boolean {
   if (ghCloseAt(seg) >= 0) return true;
   // Only a `gh` in command position runs its arguments as prose; after
   // `echo gh` or `X=/bin/gh` a later argument can still be a command.
+  // `gh codespace/alias/extension` run their arguments as commands, so those
+  // read as no gh at all.
   let ghCommand = false;
   let prefixOnly = true;
-  for (const w of seg.words) {
-    if (isGhWord(w) && prefixOnly) { ghCommand = true; break; }
-    if (!(isAssignment(w.value) || WRAPPERS.has(w.value) || w.value.startsWith("-"))) prefixOnly = false;
+  let prevFlag = false;
+  let sawWrapper = false;
+  for (let i = 0; i < seg.words.length; i++) {
+    const w = seg.words[i];
+    if (isGhWord(w) && prefixOnly) {
+      const sub = seg.words.slice(i + 1).find(x => !x.value.startsWith("-"));
+      ghCommand = !(sub && ["codespace", "cs", "alias", "extension", "ext"].includes(sub.value));
+      break;
+    }
+    // A wrapper's flag takes a value (`timeout 30`, `xargs -n 1`, `sudo -u bob`).
+    const isValue = prevFlag && sawWrapper && !/\s/.test(w.value);
+    if (!(isAssignment(w.value) || WRAPPERS.has(w.value) || w.value.startsWith("-") || isValue)) prefixOnly = false;
+    if (WRAPPERS.has(w.value)) sawWrapper = true;
+    prevFlag = w.value.startsWith("-") || w.value === "timeout" || w.value === "nice";
   }
   for (const w of seg.words) {
     // A substitution written inside a quoted argument runs whatever `gh` is.

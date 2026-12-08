@@ -266,6 +266,31 @@ describe("#4105: only the subcommand words make a close", () => {
     }
   });
 
+  test("a comment's quote, an escaped space and a gh that runs commands do not hide a close", () => {
+    const C = `${ISSUE} ${CLS} 5 -R a/b`;
+    expect(parseCloseTarget(`gh pr create --body "x" # it's\ngh ${C}\necho ok's`, env()).kind).not.toBe("none");
+    for (const cmd of [
+      `bash -c $'gh ${ISSUE}\\t${CLS} 5 -R a/b'`,
+      `bash -c $'gh\\x20${ISSUE}\\x20${CLS}\\x205 -R a/b'`,
+      `bash -c $'gh\\040${ISSUE} ${CLS} 5 -R a/b'`,
+      `sh -c "gh ${ISSUE}"$'\\x20'"${CLS} 5 -R a/b"`,
+      `gh codespace ssh -- 'gh ${C}'`,
+      `gh alias set ic --shell 'gh ${C}'`,
+    ]) {
+      expect(parseCloseTarget(cmd, env()).kind, cmd).not.toBe("none");
+    }
+    // A comment is inert: the words in it are not a close.
+    expect(parseCloseTarget(`gh pr view 5 # gh ${ISSUE} ${CLS} 5`, env())).toEqual({ kind: "none" });
+    // Wrapper flag values no longer end the command-position run.
+    for (const cmd of [
+      `timeout 30 gh pr create --body "see gh ${ISSUE} ${CLS}"`,
+      `xargs -n 1 gh pr create --body "see gh ${ISSUE} ${CLS}"`,
+      `sudo -u bob gh pr create --body "see gh ${ISSUE} ${CLS}"`,
+    ]) {
+      expect(parseCloseTarget(cmd, env()), cmd).toEqual({ kind: "none" });
+    }
+  });
+
   test("the fail-closed reading does not refuse ordinary commands", () => {
     // Positive controls for the cases above: a stand-in that refuses
     // everything dynamic would pass the loop before it.
