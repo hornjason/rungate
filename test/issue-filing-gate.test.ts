@@ -8291,6 +8291,8 @@ describe("FG-266..FG-278: the filing cap in direct-ship mode is the ceiling what
     expect(n, "an override with a repository floor did not read the trailing day").toBe(1);
     expect(withOverride.cap, "the count changed the per-run cap").toBe(36);
     expect(withOverride.basis).toMatchObject({ reading: "MEASURED", opened: 2, closed: 1 });
+    // `dierct` is a deliberate typo: an unreadable ship block is strict with no
+    // repository floor, so it must not read either.
     for (const cfg of [{}, { board: { filingsPerRun: 12 } }, { ship: { mode: "dierct" } }]) {
       await netGrowthCeiling(filingsPerRunFor(() => cfg), read);
     }

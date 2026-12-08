@@ -12,6 +12,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import ts from "typescript";
 import { boardStatusReading, laneHealth, type LaneHealth, type LaneReading } from "../lib/board-lane-health";
+import { repoFilingsCap } from "../lib/issue-filing-gate";
 import { structuralCut } from "../lib/source-slice";
 import {
   NO_MILESTONE,
@@ -1936,6 +1937,26 @@ describe("SC-2764: the filing cap line names the counts and the cap they set", (
     );
     expect(line).toContain("24 for an engine-labelled filing");
     expect(line).toContain("ceiling applies");
+  });
+
+  // #4091: a committed override reads the day for the repository budget; the
+  // line prints the counts and that budget, not a ceiling or ship-mode cap.
+  test("FG-4091: an override's line prints the counts and the repository budget, not the ceiling", () => {
+    const measured = { reading: "MEASURED", opened: 40, closed: 31, ceiling: false, forBudget: true } as const;
+    const line = netGrowthLine(
+      { cap: 36, basis: measured },
+      { ...caps, shipCap: 36, repository: repoFilingsCap(measured, 36) },
+    );
+    expect(line).toContain("opened 40 and closed 31");
+    expect(line).toContain("repository budget is 36");
+    expect(line).toContain("board.filingsPerRun");
+    expect(line).not.toContain("ship-mode");
+    expect(line).not.toContain("ADR-016");
+    const unmeasured = { reading: "UNMEASURED", why: "no token", forBudget: true } as const;
+    const u = netGrowthLine({ cap: 36, basis: unmeasured }, { ...caps, shipCap: 36, repository: repoFilingsCap(unmeasured, 36) });
+    expect(u).toContain("UNMEASURED (no token)");
+    expect(u).toContain("repository budget is 36");
+    expect(u).not.toContain("does not apply");
   });
 
   test("a cap the ceiling cannot reach says the ceiling does not apply", () => {
