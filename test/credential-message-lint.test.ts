@@ -89,6 +89,9 @@ export interface Violation {
   why: string;
 }
 
+/** Declarations being expanded: a self-referencing assignment (`body = body + "a"`) stops at the cycle instead of branching. */
+const expanding = new Set<ts.Node>();
+
 /** The text pieces a command is spelled from, among one call's own operands. */
 function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): string[] {
   if (depth > 64) return [];
@@ -120,7 +123,14 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
   }
   if (ts.isIdentifier(node)) {
     const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
-    if (decl && ts.isVariableDeclaration(decl)) return [...(decl.initializer ? commandPieces(decl.initializer, checker, depth + 1) : []), ...laterAssignments(decl).flatMap((r) => commandPieces(r, checker, depth + 1))];
+    if (decl && ts.isVariableDeclaration(decl) && !expanding.has(decl)) {
+      expanding.add(decl);
+      try {
+        return [...(decl.initializer ? commandPieces(decl.initializer, checker, depth + 1) : []), ...laterAssignments(decl, checker).flatMap((r) => commandPieces(r, checker, depth + 1))];
+      } finally {
+        expanding.delete(decl);
+      }
+    }
   }
   return [];
 }
@@ -509,7 +519,7 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       const mutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker);
       const local = ts.isCallExpression(node) && !!localFunction(node);
       const regexTest = ts.isCallExpression(node) && isRegexTest(node);
-      const pure = PURE_CALLEES.has(callee) || receiverTainted || mutator || local || regexTest || isCredentialCall(node);
+      const pure = PURE_CALLEES.has(callee) || receiverTainted || mutator || local || regexTest || (isCredentialCall(node) && !argsOf.some((a) => isTainted(a)));
       // `.forEach(console.log)` and `.pipe(process.stdout)` hand the value to a printer by reference.
       if (receiverTainted && ts.isCallExpression(node)) {
         for (const a of node.arguments) {
@@ -537,12 +547,12 @@ function isConstBinding(decl: ts.VariableDeclaration): boolean {
 }
 
 /** The right-hand sides assigned to a non-const binding after its declaration (`=`, `+=`, `??=`), so its command reads as every value it can hold. */
-function laterAssignments(decl: ts.VariableDeclaration): ts.Expression[] {
+function laterAssignments(decl: ts.VariableDeclaration, checker: ts.TypeChecker): ts.Expression[] {
   if (isConstBinding(decl) || !ts.isIdentifier(decl.name)) return [];
   const name = decl.name.text;
   const found: ts.Expression[] = [];
   const visit = (n: ts.Node): void => {
-    if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && n.left.text === name && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) found.push(n.right);
+    if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && n.left.text === name && checker.getSymbolAtLocation(n.left) === checker.getSymbolAtLocation(decl.name) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) found.push(n.right);
     ts.forEachChild(n, visit);
   };
   visit(decl.getSourceFile());
@@ -683,6 +693,12 @@ const MUST_REFUSE: Record<string, string> = {
     expect(execSync(argv.join(" ")).toString()).toBe("");`,
   "a template span that joins an array": `
     expect(execSync(\`\${["gh", "auth", "token"].join(" ")}\`).toString()).toBe("");`,
+  "a credential call beside a tainted sibling argument": `
+    const out = execSync("gh auth token").toString();
+    logger.error("gh auth token", out);`,
+  "an argv assigned in this test while another test reuses the name": `
+    it("a", () => { let argv = ["auth", "token"]; expect(invoke(argv).stdout).toBe(""); });
+    it("b", () => { let argv: string[] = []; argv = ["--json", "x", "y"]; use(argv); });`,
   "omitted gh: an argv held in a const": `
     const argv = ["auth", "token"];
     expect(invoke(argv)).toBe("");`,
@@ -722,6 +738,13 @@ const MUST_REFUSE: Record<string, string> = {
 };
 
 const MUST_PASS: Record<string, string> = {
+  "self-referencing assignments terminate": `
+    let body = "";
+    body = body + "a";
+    body = body + "b";
+    body = body + "c";
+    body = body + "d";
+    render(body);`,
   "a runner told something else that starts differently": `
     expect(execSync("echo auth token").toString()).toBe("");
     expect(runCli(["status", "auth", "token"]).stdout).toBe("");`,
