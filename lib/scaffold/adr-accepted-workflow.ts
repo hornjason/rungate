@@ -3,7 +3,9 @@
  * SC-2744.
  *
  * Merging an ADR whose status changes to accepted places its plan on the board
- * with no command typed by hand (SC-2738, ADR-013 rule 9 step 3). The file was
+ * with no command typed by hand (SC-2738, ADR-013 rule 9 step 3); a merged
+ * `docs/plans/*.md` holding a decomposition table is filed the same way
+ * (#4102). The file was
  * hand-written and caller-owned, and it ran `bun scripts/…` — paths a consumer
  * does not have. Rule 9 is every consumer's process, so the scaffold now
  * writes it, and this repository's copy is the generated one (ADR-014
@@ -391,6 +393,41 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
           else
             ${cli} plan-issues --accepted-since "$BEFORE" > accepted.txt
           fi`;
+  // #4102 (Claim 7): a decomposition plan under docs/plans/ is filed like an
+  // accepted ADR's table. `plan-issues --accepted-since` lists ADRs only, so
+  // this adds each `docs/plans/*.md` the push added or changed that holds a
+  // `| Criterion | Outcome |` table to the same accepted.txt, and every later
+  // step runs unchanged. Filing is idempotent (plan-issues matches a row by
+  // title), so listing a plan again files nothing twice. A base the clone does
+  // not hold (a new branch's all-zero sha, or no earlier run) lists every plan:
+  // the safe direction, for the same reason. `[|]`, not `\|`: this is a
+  // template literal.
+  const plansBase =
+    mergeName === null
+      ? `base="$BEFORE"`
+      : `base="$BEFORE"
+          if [ "$EVENT" = "workflow_run" ]; then
+            # The base the --accepted-since-last-run read above started from.
+            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${ADR_ACCEPTED_WORKFLOW_FILE}/runs?status=success&branch=$GITHUB_REF_NAME&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || base=""
+          fi`;
+  const plansRead = `
+          # #4102: the decomposition plans this push added or changed.
+          ${plansBase}
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git diff -z --name-only --diff-filter=AM "$base" HEAD -- 'docs/plans/*.md' > plans.txt
+          else
+            git ls-files -z 'docs/plans/*.md' > plans.txt
+          fi
+          # NUL-delimited (-z), so no path is quoted by git. A plan is listed when
+          # a line outside a code fence opens a table whose first cell is
+          # Criterion: a header the parser cannot read is then refused by name
+          # (the ADR path's convention), never skipped silently. A header shown
+          # inside a fence is an example, and the parser skips it too.
+          while IFS= read -r -d '' plan; do
+            if [ -f "$plan" ] && awk '/^ ? ? ?([\`][\`][\`]|~~~)/ { fence = !fence; next } !fence && /^ ? ? ?[|][[:space:]]*Criterion[[:space:]]*[|]/ { found = 1 } END { exit !found }' "$plan"; then
+              echo "$plan" >> accepted.txt
+            fi
+          done < plans.txt`;
   // ADR-022 (SC-2788, #2497): a merge made with GITHUB_TOKEN runs none of
   // GitHub's closing keywords, so the issues it declared stay open. A
   // merge-triggered run closes each one still open, over every pull request
@@ -515,7 +552,7 @@ name: ADR accepted — place its plan on the board
 on:
   push:
     branches: [main]
-    paths: ["docs/adr/**"]${mergeTrigger}
+    paths: ["docs/adr/**", "docs/plans/**"]${mergeTrigger}
 
 permissions:
   contents: read${writesComment}
@@ -544,10 +581,10 @@ jobs:
 ${opts.setupBunWith}
 ${opts.setupBunEnv}${fetchStep}
       - id: accepted
-        name: Which ADRs did this push accept?${stepIf}
+        name: Which ADRs or plans did this push accept?${stepIf}
         env:${acceptedEnv}
         run: |${mergeWarning}
-          ${acceptedRead}
+          ${acceptedRead}${plansRead}
           echo "Accepted by this push:"
           cat accepted.txt
           if [ ! -s accepted.txt ]; then
@@ -564,7 +601,7 @@ ${opts.setupBunEnv}${fetchStep}
 
       # One ADR at a time; \`bash -e\` stops at the first refusal, so a plan the
       # filing tool refuses is a red run naming the ADR.
-      - name: Issues and blocked-by edges from each accepted ADR
+      - name: Issues and blocked-by edges from each accepted ADR or merged plan
         if: steps.accepted.outputs.any == 'true'
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
