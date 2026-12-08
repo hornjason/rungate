@@ -441,7 +441,7 @@ function verifyDoneItems(
     failed.push(
       `${still.report}\n     (still short after ${LIVE_BOARD_REREADS} re-reads, ${LIVE_BOARD_REREAD_WAIT_MS / 1000}s apart, ` +
         `each on a board produced afresh; the output above says whether the last take read a short board or was refused — #3246)\n` +
-        `     ${shortReadDetail({ ageMs: still.ageMs, measured: still.measured })}` +
+        `     ${shortReadDetail({ ageMs: still.ageMs, measured: still.measured, keptAgeMs: snapshotAgeOf(BOARD_KEPT_FOR_THIS_RUN) })}` +
         (note ? `\n     ${note}` : ""),
     );
   }
@@ -925,7 +925,11 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     expect(withLoadTolerantTimeout("true")).toBe("true");
     expect(withLoadTolerantTimeout(withLoadTolerantTimeout("bun test a"))).toBe(withLoadTolerantTimeout("bun test a"));
     // Every `bun test` item the plan carries is rewritten, so none keeps bun's 5s default under load.
-    const bunItems = stages.flatMap((s) => s.items).filter((i) => i.done && i.verify && /(^\s*|\$\(\s*)bun test /.test(i.verify));
+    // Selected by the plain words, not by the rewriter's own pattern, so a shape it misses is caught here.
+    expect(withLoadTolerantTimeout("cd x && bun test a"), "&& shape").toBe(`cd x && bun test ${T} a`);
+    expect(withLoadTolerantTimeout("false || bun test a; bun test b"), "|| and ; shapes").toBe(`false || bun test ${T} a; bun test ${T} b`);
+    expect(withLoadTolerantTimeout("echo hi\nbun test a"), "a later line").toBe(`echo hi\nbun test ${T} a`);
+    const bunItems = stages.flatMap((s) => s.items).filter((i) => i.done && i.verify && i.verify.includes("bun test "));
     expect(bunItems.length, "the plan has no bun test item, so this witnessed nothing").toBeGreaterThan(0);
     for (const i of bunItems) expect(withLoadTolerantTimeout(i.verify!), `${i.id} keeps bun's default timeout`).toContain(T);
   });
