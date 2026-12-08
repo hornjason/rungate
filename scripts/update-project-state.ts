@@ -5,6 +5,9 @@
  * Usage:
  *   bun scripts/update-project-state.ts              # Sync SC status from specs + render
  *   bun scripts/update-project-state.ts --skip-tests # Same but skip test count update
+ *   bun scripts/update-project-state.ts --new-session # Append session N+1 (#4092): number, date, merged list and first
+ *                                                    # merge from git; its summary, suite and narrative are left to
+ *                                                    # the writer, and `--check` refuses until they are written
  */
 
 import { existsSync, readFileSync, writeFileSync } from "fs";
@@ -14,6 +17,8 @@ import { execSync, spawnSync } from "child_process";
 /** How many sessions the handoff shows. One site, so the count can be mutated. */
 const RENDERED_SESSIONS = 3;
 import {
+  PROJECT_STATE_ZONE,
+  SESSION_PLACEHOLDER,
   boundedPriorities,
   issueNumber,
   missingStateVerdict,
@@ -22,7 +27,10 @@ import {
   readSession,
   selectRecentSessions,
   sessionDatingViolations,
+  sessionPlaceholderViolations,
 } from "../lib/project-state-shape";
+import { commitClosingReferences } from "../lib/closing-reference-audit";
+import { localCalendarDay } from "../lib/local-calendar-day";
 import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { openImprovements, stageLadderViolations, type Stage } from "../lib/stage-ladder";
 
@@ -38,6 +46,8 @@ const STATE_JSON = join(ROOT, "project-state.json");
 const STATE_MD = join(ROOT, "PROJECT-STATE.md");
 /** `--check`: compare the markdown with a render of the record, and write nothing (#2818). */
 const CHECK = process.argv.slice(2).includes("--check");
+/** `--new-session`: append session N+1, its mechanical parts read from git (#4092). */
+const NEW_SESSION = process.argv.slice(2).includes("--new-session");
 const SPECS_DIR = join(ROOT, "specs");
 
 interface SC { id: string; what: string; done: boolean }
@@ -441,6 +451,110 @@ function render(state: ProjectState): string {
   return lines.join("\n");
 }
 
+/** The record is a few hundred KB and grows; a 1 MiB default buffer would truncate it to an unreadable error. */
+const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024, env: withoutAmbientGitOverrides() });
+
+/**
+ * The zone a merge's calendar day is read in: the state file's own, which is
+ * the zone `projectStateDay()` dates a session in. One site, so a test can
+ * read the day in another zone and see the first merge move (#4092).
+ */
+const MERGE_DAY_ZONE = PROJECT_STATE_ZONE;
+
+/** `HH:MM` of `at` in `zone`. */
+function clockIn(at: Date, zone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone, calendar: "gregory", numberingSystem: "latn", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+  }).formatToParts(at);
+  const of = (type: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === type)?.value ?? "??";
+  return `${of("hour")}:${of("minute")}`;
+}
+
+/**
+ * An instant spelled in UTC and in the state file's zone, each with its own
+ * day: `2026-12-08 05:10Z = 2026-12-08 00:10 America/New_York`. A time in
+ * one zone beside a day boundary in the other read as later than it was in
+ * session 121's review (#4070), so neither is left to be inferred.
+ */
+function bothZones(at: Date): string {
+  const iso = at.toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)}Z = ${localCalendarDay(at, PROJECT_STATE_ZONE)} ${clockIn(at, PROJECT_STATE_ZONE)} ${PROJECT_STATE_ZONE}`;
+}
+
+/**
+ * `--new-session` (#4092): append session N+1 to `state`, or return why it
+ * cannot, with `state` untouched.
+ *
+ * Written from git: the number, the date, `prs_merged` (the `(#N)` in each
+ * first-parent subject on origin/main after the previous session's `base`,
+ * oldest first), `issues_closed` (those commits' closing keywords) and two
+ * items, MERGED and FIRST MERGE. Left to the writer, as
+ * {@link SESSION_PLACEHOLDER}: the heading's summary clause, `summary` and
+ * `suite`, and every narrative item. `--check` refuses while any remains.
+ * `base` and `written_at` are not set here: {@link stampNewSession} stamps
+ * the new number the same way it stamps one typed by hand.
+ */
+function startNewSession(state: ProjectState, today: string): string | null {
+  const prev = state.session;
+  if (prev === undefined || prev === null) return "the record has no session to follow";
+  const prevDay = readSession(prev).day;
+  if (prevDay === null) return `session ${prev.number}'s date ${JSON.stringify(prev.date)} starts with no calendar day`;
+  const number = prev.number + 1;
+  if (prevDay >= today) return `a session dated ${prevDay} is already recorded, and today in ${PROJECT_STATE_ZONE} is ${today}: session ${number} would not be newer`;
+  const recorded = state.sessions.find(s => {
+    const r = readSession(s);
+    return r.day === today || r.number === number;
+  });
+  if (recorded !== undefined) return `${JSON.stringify(recorded.date)} is already recorded for today or as session ${number}`;
+  if (typeof prev.base !== "string" || !/^[0-9a-f]{40}$/.test(prev.base)) {
+    return `session ${prev.number} carries no base commit to start the merged list from`;
+  }
+  const origin = git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}");
+  if (origin.status !== 0 || origin.error) return "origin/main does not resolve, so there is nothing to list merges from";
+  // %x1f between fields and %x1e after each commit: a message may hold any other character.
+  const log = git("log", "--first-parent", "--reverse", "--format=%H%x1f%cI%x1f%B%x1e", `${prev.base}..refs/remotes/origin/main`);
+  if (log.status !== 0 || log.error) return `git could not list the commits after ${prev.base.slice(0, 8)}: ${(log.stderr ?? "").trim() || log.error?.message}`;
+  const commits = log.stdout
+    .split("\x1e")
+    .map(r => r.replace(/^\n/, ""))
+    .filter(r => r.trim() !== "")
+    .map(r => {
+      const [sha, at, message] = r.split("\x1f");
+      const subject = (message ?? "").split("\n")[0]!;
+      const pr = /\(#(\d+)\)\s*$/.exec(subject);
+      return {
+        sha: sha!,
+        message: message ?? "",
+        at: new Date(at!),
+        pr: pr ? Number(pr[1]) : null,
+        subject: subject.replace(/\s*\(#\d+\)\s*$/, ""),
+      };
+    });
+  const merges = commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number })[];
+  if (merges.length === 0) return `no pull request merged on origin/main after ${prev.base.slice(0, 8)}, session ${prev.number}'s base`;
+  // An empty repository name: only a bare `#N` is this repository's, as `owner/other#N` is not.
+  const closed = [...new Set(commitClosingReferences(commits, "").map(r => r.issue))];
+
+  const day = (c: { at: Date }) => localCalendarDay(c.at, MERGE_DAY_ZONE);
+  const first = merges.find(c => day(c) === today);
+  const earlier = merges.filter(c => day(c) < today);
+  const last = earlier[earlier.length - 1];
+  const lastClause = last
+    ? `the last merge of ${day(last)} is PR #${last.pr} at ${bothZones(last.at)}`
+    : `no merge before ${today} is in this session's span`;
+  const firstClause = first
+    ? `the first merge of ${today} is PR #${first.pr} (${first.subject}) at ${bothZones(first.at)}`
+    : `no merge on ${today} yet`;
+  const items = [
+    `MERGED: every pull request in prs_merged, the first-parent commits on main after session ${prev.number}'s base (${prev.base.slice(0, 8)}), oldest first: ` +
+      `${merges.map(c => `#${c.pr} ${bothZones(c.at)}`).join("; ")}; ${merges.length} PR${merges.length === 1 ? "" : "s"}.`,
+    `FIRST MERGE: ${firstClause}; ${lastClause}.`,
+  ];
+  state.session = { number, date: today, summary: SESSION_PLACEHOLDER, suite: SESSION_PLACEHOLDER, issues_closed: closed, prs_merged: merges.map(c => c.pr) };
+  state.sessions.unshift({ date: `${today} session ${number} (${SESSION_PLACEHOLDER})`, items });
+  return null;
+}
+
 // --- Main ---
 const missing = missingStateVerdict({
   jsonExists: existsSync(STATE_JSON),
@@ -551,6 +665,13 @@ if (CHECK) {
     console.error(`project-state: render it with \`bun scripts/update-project-state.ts\` from the primary checkout. Nothing was written.`);
     process.exit(PROJECT_STATE_REFUSE_EXIT);
   }
+  // #4092: an entry `--new-session` made and nobody wrote is not the day's session.
+  const placeholderProblems = sessionPlaceholderViolations(parsed as ProjectState);
+  if (placeholderProblems.length > 0) {
+    for (const p of placeholderProblems) console.error(`project-state: ${p}`);
+    console.error(`project-state: a session entry still holds the placeholder \`--new-session\` wrote. Nothing was written.`);
+    process.exit(PROJECT_STATE_REFUSE_EXIT);
+  }
   const committed = readFileSync(STATE_MD, "utf-8");
   const rendered = render(parsed as ProjectState) + "\n";
   if (committed === rendered) {
@@ -575,6 +696,20 @@ const state: ProjectState = parsed as ProjectState;
 // #2785: then the process zone, which is the currency test's zone only on a
 // machine set to it. Now the zone itself, whatever machine runs this.
 state.updated = projectStateDay();
+
+// #4092: before the dating check, which holds the session to today and would refuse the one this replaces.
+let newSessionNote: string | null = null;
+if (NEW_SESSION) {
+  const refusal = startNewSession(state, state.updated);
+  if (refusal !== null) {
+    console.error(`project-state: --new-session refused: ${refusal}.`);
+    console.error(`project-state: nothing was written.`);
+    process.exit(PROJECT_STATE_REFUSE_EXIT);
+  }
+  newSessionNote =
+    `project-state: --new-session wrote session ${state.session?.number} (${state.session?.prs_merged?.length ?? 0} PRs, ${state.session?.issues_closed?.length ?? 0} issues closed). ` +
+    `Write its heading's summary clause, summary, suite and narrative items: \`--check\` refuses while "${SESSION_PLACEHOLDER}" remains.`;
+}
 
 // #2809: a session's date is typed by hand, so the writer holds the session it
 // writes to the day it runs, and refuses an archived entry dated ahead, before
@@ -615,7 +750,6 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
     console.warn("project-state: session stamp UNMEASURED — the session's base and written_at are not a commit and an instant, so they were not kept (HEAD's stamp is put back where HEAD has one, else the session is stamped afresh if new).");
   }
   // The record is a few hundred KB and grows; a 1 MiB default buffer would truncate it to an unreadable error.
-  const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024, env: withoutAmbientGitOverrides() });
   // `./` resolves against ROOT, not the repository's top level, so a root inside a larger repository reads its own record.
   const committed = git("show", "HEAD:./project-state.json");
   // Bun reports ENOBUFS with status 0 and the output intact, Node with status null: `error` is the signal in both.
@@ -733,6 +867,7 @@ if (changed.length === 0) {
 } else {
   console.log(`✅ project-state: rewrote ${changed.join(" + ")} — latest recorded session ${latest} (${done}/${total} Phase 0+1 SCs)`);
 }
+if (newSessionNote !== null) console.log(newSessionNote);
 console.log(
   `project-state: rendered ${selection.rendered.length} of ${state.sessions.length} session(s) — ` +
     `${selection.rendered.map(s => readSession(s).day ?? s.date).join(", ") || "none"}`,
