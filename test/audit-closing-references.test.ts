@@ -972,7 +972,16 @@ describe("#4134: a pull request that also closes an issue its branch does not na
     }
   });
 
-  test("a branch that names no issue is not checked for strays, and the OK line says so", () => {
+  test("round 5 ruling: only w/<N>-<worker> is checked; rg/<N> and date branches read as on main, a w/N branch closing its own issue plus another is refused", () => {
+    for (const branch of ["rg/4134-fix", "chore/2026-roadmap"]) {
+      const r = run(SCRIPT, pr({ headRefName: branch, body: "Fixes #2026\nFixes #50\n", closingIssuesReferences: [closes(2026), closes(50)] }), THIS_REPO, ON);
+      expect(r.code, `${branch}: ${r.err}`).toBe(0);
+    }
+    const w = run(SCRIPT, pr({ headRefName: "w/4061-nuc-w1", body: "Fixes #4061\nFixes #4050\n", closingIssuesReferences: [closes(4061), closes(4050)] }), THIS_REPO, ON);
+    expect(w.code, w.out).toBe(REFUSE_EXIT);
+  });
+
+  test("a branch that is not w/<N>-<worker> is not checked for strays, and the OK line says so", () => {
     const r = run(
       SCRIPT,
       pr({ headRefName: "release/v1.2.3", body: "Fixes #12\nFixes #13\n", closingIssuesReferences: [closes(12), closes(13)] }),
@@ -980,7 +989,7 @@ describe("#4134: a pull request that also closes an issue its branch does not na
       ON,
     );
     expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain("branch names no issue");
+    expect(r.out).toContain("not a worker branch");
   });
 
   test("a payload with no headRefName is UNMEASURED, and the mutant does not refuse", () => {

@@ -56,8 +56,7 @@
  *  6. **A stray closing reference (#4134):** GitHub's linked set holds an
  *     issue other than the one the branch names (`w/<N>-<worker>` gives N),
  *     as when "#4054 closes #4050" in a body closed #4050 beside #4061. The
- *     refusal quotes the body text that linked it. A branch naming no issue
- *     is not checked and the OK line says so; no `headRefName` is UNMEASURED.
+ *     refusal quotes the body text that linked it.  *     is not checked, and only a `w/<N>-<worker>` branch is (#4134); no `headRefName` is UNMEASURED.
  *
  * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
  * just before refusals 4 and 5 are decided: a body that does not show the
@@ -100,7 +99,6 @@ import {
   strayClosingMessage,
   strayClosingReferences,
 } from "../lib/closing-reference-audit";
-import { issueFromBranch } from "../lib/local-work";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
 import { specFilesIn } from "../lib/board-mirror";
@@ -300,18 +298,13 @@ async function main(): Promise<void> {
         "workflow). UNMEASURED, not clean.",
     );
   }
-  const branchIssue = issueFromBranch(headRefName);
-  // issueFromBranch reads any leading digit run, so a date (`chore/2026-roadmap`)
-  // or a topic number reads as an issue, and a two-issue branch
-  // (`fix/640-644-x`) keeps only the first. Both are skipped here: a misread
-  // would hard-refuse a pull request that closes only what it should. The
-  // branch's issue must itself be among the linked ones to count as named.
-  const lastSegment = headRefName.slice(headRefName.lastIndexOf("/") + 1);
-  const twoIssues = /^(?:run-)?\d{1,6}-\d{1,6}(?:-|$)/.test(lastSegment);
-  // A worker branch `w/<N>-<worker>` is written by the dispatcher, so its number
-  // is an issue; any other shape must have its number linked to count as named.
-  const namedByWorkerBranch = /^w\/\d{1,6}-/.test(headRefName);
-  if (branchIssue !== null && !twoIssues && (namedByWorkerBranch || linkedIssues.has(branchIssue))) {
+  // #4134, ruled at round 5 (rule 5): only a worker branch `w/<N>-<worker>`, the
+  // dispatcher's own form, certainly names an issue. Any other shape (a date, a
+  // topic number, two issues, `rg/<N>`) is read exactly as on main: no new
+  // refusal. The successor issue carries those shapes, which need the tracker.
+  const workerMatch = /^w\/(\d{1,6})-/.exec(headRefName);
+  const branchIssue = workerMatch ? Number(workerMatch[1]) : null;
+  if (branchIssue !== null) {
     const strays = strayClosingReferences(linkedIssues, branchIssue, pr.body, repoNameWithOwner);
     if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssue, headRefName));
   }
@@ -610,7 +603,7 @@ async function main(): Promise<void> {
   // doing the thing round 2 found it was not doing.
   const links =
     linkedIssues.size > 0 ? `links ${linkedIssues.size} issue(s)` : "links none and claims none";
-  const strayNote = branchIssue === null ? ` Its branch names no issue, so it was not checked for strays (#4134).` : "";
+  const strayNote = branchIssue === null ? ` Its branch is not a worker branch w/<N>-<worker>, so it was not checked for strays (#4134).` : "";
   console.log(`closing references OK: PR #${prNumber} ${links}.${strayNote}`);
 }
 
