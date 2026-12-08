@@ -91,6 +91,36 @@ export interface Violation {
 /** Declarations being expanded: a self-referencing assignment (`body = body + "a"`) stops at the cycle instead of branching. */
 const expanding = new Set<ts.Node>();
 
+/** The branch each conditional is read as taking, while `anyBranchChoice` enumerates; absent means both. */
+const branchChoice = new Map<ts.ConditionalExpression, boolean>();
+let seenConditionals: Set<ts.ConditionalExpression> | undefined;
+const MAX_CONDITIONALS = 8;
+
+/** Does `reads` hold for some choice of branch at every conditional the operands spell their command from? A command is one branch or the other, never both joined. */
+function anyBranchChoice(operands: readonly ts.Node[], checker: ts.TypeChecker, reads: () => boolean): boolean {
+  // The first read, with no choice made, also finds the conditionals; with none, its answer is exact.
+  const found = new Set<ts.ConditionalExpression>();
+  seenConditionals = found;
+  let first: boolean;
+  try {
+    first = reads();
+  } finally {
+    seenConditionals = undefined;
+  }
+  if (found.size === 0) return first;
+  const conds = [...found].slice(0, MAX_CONDITIONALS);
+  try {
+    for (let mask = 0; mask < 1 << conds.length; mask++) {
+      branchChoice.clear();
+      conds.forEach((c, i) => branchChoice.set(c, ((mask >> i) & 1) === 1));
+      if (reads()) return true;
+    }
+    return false;
+  } finally {
+    branchChoice.clear();
+  }
+}
+
 /** The text pieces a command is spelled from, among one call's own operands. */
 function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): string[] {
   if (depth > 64) return [];
@@ -110,8 +140,12 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
   if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
     return [...commandPieces(node.left, checker, depth + 1), ...commandPieces(node.right, checker, depth + 1)];
   }
-  // `execSync(cond ? "gh auth token" : "true")`: either branch may be the command that runs.
+  // `execSync(cond ? "gh auth token" : "true")`: one branch runs. `anyBranchChoice` reads each choice on its own; read
+  // with none made, as by a caller that does not enumerate, both branches' pieces are given.
   if (ts.isConditionalExpression(node)) {
+    seenConditionals?.add(node);
+    const chosen = branchChoice.get(node);
+    if (chosen !== undefined) return commandPieces(chosen ? node.whenTrue : node.whenFalse, checker, depth + 1);
     return [...commandPieces(node.whenTrue, checker, depth + 1), ...commandPieces(node.whenFalse, checker, depth + 1)];
   }
   if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((e) => commandPieces(e, checker, depth + 1));
@@ -140,6 +174,10 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
 
 /** The call spells `gh` itself, beside a command. A runner whose arguments omit `gh` is read by `isBareCredentialCommand` (#4060). */
 function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
+  return anyBranchChoice(operands, checker, () => spellsOnce(operands, checker));
+}
+
+function spellsOnce(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
   const pieces = operands.flatMap((o) => commandPieces(o, checker));
   const text = pieces.join(" ").replace(/\s+/g, " ");
   if (TOKEN_CMD.test(text)) return true;
@@ -155,6 +193,10 @@ function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeC
  * (`... gh auth token ...`) or on both sides.
  */
 function isBareCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
+  return anyBranchChoice(operands, checker, () => isBareOnce(operands, checker));
+}
+
+function isBareOnce(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
   const whole = operands.flatMap((o) => commandPieces(o, checker)).join(" ").replace(/\s+/g, " ").trim();
   const each = operands.map((o) => commandPieces(o, checker).join(" ").replace(/\s+/g, " ").trim());
   return [whole, ...each].some((text) => bareCommand(text));
@@ -523,7 +565,8 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       const local = ts.isCallExpression(node) && !!localFunction(node);
       const regexTest = ts.isCallExpression(node) && isRegexTest(node);
       // `logger.add(secret)` taints `logger` (above), which would make the call "a method on a tainted receiver" and pure.
-      // When the receiver is not a built-in collection its method may print, so the tainted argument is checked as a sink as well.
+      // When the receiver is not KNOWN to be a built-in collection (`isBuiltinValue`) its method may print, so the tainted argument is checked as a sink as well.
+      // That reads fail-closed: a built-in the file does not declare plainly (`g["a"].push(x)`, `st.lines.push(x)`, an untyped parameter) is reported too.
       const namedMutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker);
       const mutatorSink = namedMutator && !mutator;
       const pure = !mutatorSink && (PURE_CALLEES.has(callee) || receiverTainted || mutator || local || regexTest || (isCredentialCall(node) && !argsOf.some((a) => isTainted(a))));
@@ -748,6 +791,12 @@ const MUST_REFUSE: Record<string, string> = {
   "a credential command in the false branch of a conditional, through a variable (#4068)": `
     const cmd = cond ? "true" : "gh auth token";
     expect(execSync(cmd).toString()).toBe("");`,
+  "a conditional between a bare credential command and another bare command (#4068)": `
+    expect(runCli(c ? "auth token" : "version").stdout.toString()).toBe("");`,
+  "a conditional between two credential commands (#4068)": `
+    expect(runCli(c ? "auth token" : "auth status").stdout.toString()).toBe("");`,
+  "a conditional inside a template that spells the command (#4068)": `
+    expect(execSync(\`gh auth \${c ? "status" : "token"}\`).toString()).toBe("");`,
   "a tainted argument to a mutator-named method on a local receiver that is not a built-in (#4068)": `
     const logger = makeLogger();
     logger.add(execSync("gh auth token").toString());`,
@@ -834,6 +883,8 @@ const MUST_PASS: Record<string, string> = {
     expect(out.length).toBe(40);
     function inner() { const out = "x"; return out; }
     expect(inner()).toBe("x");`,
+  "a conditional whose branches only make a credential command when joined (#4068)": `
+    expect(execSync(c ? "gh auth" : "token").toString()).toBe("");`,
   "a value pushed into a built-in array that nothing reads (#4068)": `
     const seen: string[] = [];
     seen.push(execSync("gh auth token").toString());
