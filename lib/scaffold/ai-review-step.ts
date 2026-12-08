@@ -1615,9 +1615,9 @@ export const AI_REVIEW_DEFAULT_REGION = "global";
  * (`.claude/rules/config-access.md`: *Silent Default Substitution*).
  */
 export interface VertexCiConfig {
-  /** The GCP project billed for the review. */
+  /** The GCP project billed for the review, or a `vars.NAME` repository-variable reference kept as its literal text (#4127). */
   project: string;
-  /** The full `projects/N/locations/global/workloadIdentityPools/…` path. */
+  /** The full `projects/N/locations/global/workloadIdentityPools/…` path, or a `vars.NAME` repository-variable reference kept as its literal text (#4127). */
   workloadIdentityProvider: string;
   /** The Vertex location. Defaults to `AI_REVIEW_DEFAULT_REGION`. */
   region: string;
@@ -1719,13 +1719,13 @@ export function vertexCiConfig(ci: unknown): VertexCiDecision {
   const projectVar = referencedVariable(project);
   const providerVar = referencedVariable(provider);
   if (projectVar === null && !PROJECT_ID.test(project)) {
-    return refuse(`ci.vertex.project is not a GCP project id or a \${{ vars.NAME }} repository-variable reference`);
+    return refuse(`ci.vertex.project is not a GCP project id or a vars.NAME repository-variable reference (written with double braces)`);
   }
   if (provider === "") return refuse(`ci.vertex.workloadIdentityProvider is missing`);
   if (providerVar === null && !WIF_PROVIDER.test(provider)) {
     return refuse(
       `ci.vertex.workloadIdentityProvider is not a provider resource path ` +
-        `(projects/N/locations/L/workloadIdentityPools/P/providers/R) or a \${{ vars.NAME }} repository-variable reference`,
+        `(projects/N/locations/L/workloadIdentityPools/P/providers/R) or a vars.NAME repository-variable reference (written with double braces)`,
     );
   }
   // Review of #2947: a region or model that is present and not a string is

@@ -672,6 +672,7 @@ describe("#4127: ci.vertex project and provider accept a repository-variable ref
       const d = vertexCiConfig({ vertex });
       expect(d.config, `${field}=${bad} was accepted`).toBeNull();
       expect(d.reason).toContain(`ci.vertex.${field}`);
+      expect(d.reason, "a refusal reason is emitted into a run: block and must carry no expression").not.toContain("${{");
     }
   });
 });
