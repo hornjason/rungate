@@ -244,6 +244,62 @@ describe("CRC-C5: a job this diff added or changed must be green on its head", (
     expect(real.code).toBe(0);
     expect(real.out).toContain("not a pull request");
   });
+
+  // #4114: on a merge_group run the generator hands the step the queue
+  // commit's base_sha and head_sha, so the step reads the same diff the queue
+  // is about to merge.
+  test("CRC-C5: a merge_group run whose changed job is red refuses, and the mutant does not", () => {
+    const repo = plant({ jobs: CHANGED_NO_NETWORK });
+    const over = { [CHANGED_JOB_ENV.event]: "merge_group" };
+    const results = { ...ALL_GREEN, "test-no-network": "failure" };
+    const real = run(REAL, repo, results, over);
+    expect(real.code).toBe(1);
+    expect(real.out).toContain("job 'test-no-network' was added or changed by this diff");
+    expect(real.out).toContain("it is red");
+    expect(real.out).not.toContain("not a pull request");
+    expect(run(MUTANT, repo, results, over).code).toBe(0);
+  });
+
+  test("CRC-C5: a merge_group run whose changed job is green passes, and says it read the job", () => {
+    const repo = plant({ jobs: CHANGED_NO_NETWORK });
+    const real = run(REAL, repo, ALL_GREEN, { [CHANGED_JOB_ENV.event]: "merge_group" });
+    expect(real.code).toBe(0);
+    expect(real.out).toContain("job 'test-no-network' was added or changed by this diff and concluded success");
+  });
+
+  test("CRC-C5: a merge_group run with an empty head or base is UNMEASURED and refuses, never 'not a pull request'", () => {
+    const repo = plant({ jobs: CHANGED_NO_NETWORK });
+    for (const empty of [CHANGED_JOB_ENV.head, CHANGED_JOB_ENV.base]) {
+      const over = { [CHANGED_JOB_ENV.event]: "merge_group", [empty]: "" };
+      const real = run(REAL, repo, ALL_GREEN, over);
+      expect(real.code).toBe(1);
+      expect(real.out).toContain("UNMEASURED");
+      expect(real.out).not.toContain("not a pull request");
+      expect(run(MUTANT, repo, ALL_GREEN, over).code).toBe(0);
+    }
+  });
+
+  test("CRC-C5: a push or a schedule with no base or head still reads nothing and passes", () => {
+    const repo = plant({ jobs: CHANGED_NO_NETWORK });
+    for (const event of ["push", "schedule", "workflow_dispatch", ""]) {
+      const real = run(REAL, repo, { ...ALL_GREEN, "test-no-network": "failure" }, {
+        [CHANGED_JOB_ENV.event]: event,
+        [CHANGED_JOB_ENV.base]: "",
+        [CHANGED_JOB_ENV.head]: "",
+      });
+      expect(real.code).toBe(0);
+      expect(real.out).toContain("not a pull request");
+    }
+  });
+
+  test("CRC-C5: a pull_request run is unchanged by the event name", () => {
+    const repo = plant({ jobs: CHANGED_NO_NETWORK });
+    const real = run(REAL, repo, { ...ALL_GREEN, "test-no-network": "failure" }, {
+      [CHANGED_JOB_ENV.event]: "pull_request",
+    });
+    expect(real.code).toBe(1);
+    expect(real.out).toContain("it is red");
+  });
 });
 
 describe("CRC-C5: the refusal has one site, and what ships is what is tested", () => {
@@ -278,6 +334,15 @@ describe("CRC-C5: the refusal has one site, and what ships is what is tested", (
       `${CHANGED_JOB_ENV.results}: "${changedJobResultsValue(["test-shard", "test-no-network"])}"`,
     );
     expect(aggregate).toContain("actions/checkout@");
+    // #4114: the step's env names both event forms, so a merge-queue run reads
+    // the queue commit and its base rather than nothing.
+    expect(aggregate).toContain(
+      `${CHANGED_JOB_ENV.base}: \${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}`,
+    );
+    expect(aggregate).toContain(
+      `${CHANGED_JOB_ENV.head}: \${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}`,
+    );
+    expect(aggregate).toContain(`${CHANGED_JOB_ENV.event}: \${{ github.event_name }}`);
     // The shipped script is in the file as one block, byte for byte once the
     // step's indentation is removed: not line by line, where a repeated `fi`
     // is found anywhere after the last one.
