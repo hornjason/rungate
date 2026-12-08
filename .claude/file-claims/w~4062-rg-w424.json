@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4062-rg-w424",
+      "paths": [
+        ".github/workflows/ai-review.yml",
+        "lib/scaffold/ai-review-step.ts",
+        "lib/ai-review-split.ts",
+        "test/ai-review-split.test.ts",
+        "test/ai-review-unchanged-diff.test.ts"
+      ],
+      "issue": 4062
+    }
+  ]
+}
