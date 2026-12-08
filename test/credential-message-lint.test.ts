@@ -24,7 +24,10 @@
  * Scope: output that reaches an assertion, a message, a throw or a return. NOT
  * covered, so a reader does not take the check for more than it is: a command's
  * `stdio: "inherit"`; a value stored on `this` or a class field; a runner whose arguments omit `gh` (`runGh(["auth", "token"])`, `runCli("auth token")`, an in-file
- * wrapper that supplies it), and a printer passed by member reference (`forEach(sink.show)`): both
+ * wrapper that supplies it); a call that spells `gh ... auth token` through an imported or
+ * otherwise unlisted-name helper (`invoke("gh auth token")` where `invoke` matches no runner
+ * pattern and is no in-file function: a call is recognised only when its callee name says
+ * exec/spawn/run/gh and the like); and a printer passed by member reference (`forEach(sink.show)`): all
  * are the successor issue, which tries a name-free rule (#4058 decision, split); the command
  * aliased (`const x = execSync; x("gh auth token")`) or named by a function
  * parameter; a `yield`; a helper in another file that returns the output (only a
