@@ -84,7 +84,7 @@ describe("SC-2787: with a merge workflow named, adr-accepted also runs when it c
   const accepted = steps.find(s => s.id === "accepted");
 
   test("SC-2787: the trigger is that workflow's completion, on any branch, beside the push trigger", () => {
-    expect(doc.on.push.paths).toEqual(["docs/adr/**"]);
+    expect(doc.on.push.paths).toEqual(["docs/adr/**", "docs/plans/**"]);
     // No branches filter: a merge workflow runs on pull request events, so its
     // head branch is the pull request's, and a filter on main would match none.
     expect(doc.on.workflow_run).toEqual({ workflows: ["approve-on-green"], types: ["completed"] });
