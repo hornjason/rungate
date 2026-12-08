@@ -346,7 +346,7 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildPrepareScript", script: buildPrepareScript() },
     ...(vertex.config === null ? [] : [{ name: "buildCredsRelocateScript", script: buildCredsRelocateScript() }]),
     { name: "buildRestoreScript", script: buildRestoreScript() },
-    { name: "buildUnchangedScript", script: buildUnchangedScript() },
+    { name: "buildUnchangedScript", script: buildUnchangedScript("0.0.0") },
     { name: "buildRoundsScript", script: buildRoundsScript() },
     { name: "buildChangedFilesScript", script: buildChangedFilesScript() },
     { name: "buildRestoredDiffScript", script: buildRestoredDiffScript() },

@@ -97,6 +97,7 @@ import { main, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings
 import {
   AI_REVIEW_BALLOT_DIR_ENV,
   AI_REVIEW_LINE_COUNTS_PATH_VAR,
+  AI_REVIEW_SPLIT_REPLAY_VAR,
   AI_REVIEW_THREADS_PATH_VAR,
 } from "../lib/scaffold/ai-review-step";
 
@@ -142,4 +143,15 @@ const {
 // NOT_SUPPLIED and nothing is judged on its line.
 const lineCounts = readAiReviewLineCounts(process.env[AI_REVIEW_LINE_COUNTS_PATH_VAR]);
 
-process.exit(main(process.argv.slice(2), jury, suppress, citedLines, lineCounts, populationOwed, findingsUnanswered, recurrence, recordIdentifierDemotions, verifierDemotion, splitDemotion));
+// #4062: a REPLAY of a round the unchanged-diff step repeats re-reads that round's
+// findings against today's threads for ONE question, whether a split has since
+// taken every blocking finding. Every other gate is dropped: the suppression
+// gate would suppress each replayed finding (each has its own thread by now) and
+// turn a red round green, and `recordIdentifierDemotions` appends ledger rows,
+// which a replay must not write. `citedLines` stays, for the split gate's reading.
+const replay = process.env[AI_REVIEW_SPLIT_REPLAY_VAR] === "1";
+const gates = replay
+  ? { jury: null, suppress: null, owed: null, unanswered: null, recurrence: null, onDemotion: null, verifier: null }
+  : { jury, suppress, owed: populationOwed, unanswered: findingsUnanswered, recurrence, onDemotion: recordIdentifierDemotions, verifier: verifierDemotion };
+
+process.exit(main(process.argv.slice(2), gates.jury, gates.suppress, citedLines, lineCounts, gates.owed, gates.unanswered, gates.recurrence, gates.onDemotion, gates.verifier, splitDemotion));
