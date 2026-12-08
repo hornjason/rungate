@@ -190,6 +190,313 @@ const CLOSE_INVOCATION = new RegExp(`${GH_CLOSE.source}|${OP_CLOSE.source}`);
 // the only things allowed before the host.
 const ISSUE_URL = /https?:\/\/(?:[^/@\s]*@)?(?:www\.)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/issues\/(\d+)/;
 
+/** One word of a shell command as the shell would hand it to the program. */
+interface ShellWord {
+  /** The word with its quotes and backslashes removed. */
+  text: string;
+  /** An unquoted character the shell would expand or reinterpret (`$ * ? [ { ( ) ~`, a leading `#`). */
+  meta: boolean;
+  /** Any quote or backslash took part in the word. */
+  quoted: boolean;
+}
+
+/**
+ * Split a command into simple commands of words, the way a POSIX shell does:
+ * `;`, `|`, `&` and newline end a command outside quotes, and quotes only
+ * group. Null when a quote is left open, because then the source is not a
+ * command and nothing can be read from it. `lenient` keeps an open quote's
+ * text to the end instead, for the callers that only want a best reading.
+ *
+ * The earlier parse (#4121) read flags out of the JOINED text with regexes, so
+ * a quoted `--comment` value was read as a flag, `-c--repo=evil/x` as a repo,
+ * and a nested `bash -c "..."` as one string. Reading words removes the whole
+ * class: what is inside one word is never a flag of its own.
+ */
+function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
+  const commands: ShellWord[][] = [[]];
+  let text = "";
+  let has = false;
+  let meta = false;
+  let quoted = false;
+  const endWord = () => {
+    // `#23` is what an operator types for an issue; any other leading `#` would
+    // start a shell comment the guard does not model.
+    if (has) commands[commands.length - 1].push({ text, meta: meta && !(!quoted && /^#\d+$/.test(text)), quoted });
+    text = "";
+    has = false;
+    meta = false;
+    quoted = false;
+  };
+  const endCommand = () => {
+    endWord();
+    if (commands[commands.length - 1].length) commands.push([]);
+  };
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === " " || c === "\t" || c === "\r") { endWord(); continue; }
+    if (c === "\n" || c === ";" || c === "|") { endCommand(); continue; }
+    if (c === "&") {
+      // `2>&1`, `>&2` and `&>file` are redirections, not command separators.
+      if ((has && !quoted && /[<>]$/.test(text)) || (!has && src[i + 1] === ">")) {
+        text += c;
+        has = true;
+        continue;
+      }
+      endCommand();
+      continue;
+    }
+    if (c === "'") {
+      const j = src.indexOf("'", i + 1);
+      if (j < 0) {
+        if (!lenient) return null;
+        text += src.slice(i + 1);
+        has = true;
+        quoted = true;
+        break;
+      }
+      text += src.slice(i + 1, j);
+      i = j;
+      has = true;
+      quoted = true;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      let buf = "";
+      while (j < src.length && src[j] !== '"') {
+        if (src[j] === "\\" && j + 1 < src.length && '"\\$`'.includes(src[j + 1])) {
+          buf += src[j + 1];
+          j += 2;
+        } else if (src[j] === "\\" && src[j + 1] === "\n") {
+          j += 2;
+        } else {
+          buf += src[j];
+          j++;
+        }
+      }
+      if (j >= src.length && !lenient) return null;
+      text += buf;
+      i = j;
+      has = true;
+      quoted = true;
+      continue;
+    }
+    if (c === "\\") {
+      if (src[i + 1] === "\n") { i++; continue; }
+      if (i + 1 < src.length) {
+        text += src[i + 1];
+        i++;
+      } else {
+        text += c;
+      }
+      has = true;
+      quoted = true;
+      continue;
+    }
+    if (/[$*?[{()]/.test(c) || (!has && (c === "~" || c === "#"))) meta = true;
+    text += c;
+    has = true;
+  }
+  endCommand();
+  return commands.filter(words => words.length > 0);
+}
+
+const REDIRECT = /^(?:\d+|&)?(?:>>?|<<?<?)/;
+const REDIRECT_NEEDS_TARGET = /^(?:\d+|&)?(?:>>?|<<?<?)&?$/;
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+const TRANSPARENT = new Set(["command", "exec", "time", "nohup", "builtin"]);
+const GH_VALUE_FLAGS = new Set(["repo", "comment", "reason", "duplicate-of"]);
+const GH_SHORT_VALUE_FLAGS: Record<string, string> = { R: "repo", c: "comment", r: "reason" };
+const UNQUOTED_EXPANSION = "an unquoted expansion makes the arguments unreadable — quote it or write it out literally";
+
+type CloseRead = { kind: "close"; issue: string; repo?: string; explicitRepo: boolean };
+/** What one simple command turned out to be. */
+type CommandRead = CloseRead | { kind: "other" } | { kind: "ambiguous"; reason: string };
+
+function validSlug(slug: string | undefined): string | undefined {
+  if (!slug) return undefined;
+  // `[A-Za-z0-9._-]+` admits `.` and `..`, so `--repo ../..` parsed as a slug
+  // and reached Octokit, which built `/repos/../../issues/N` and issued it —
+  // the request normalises to a different endpoint entirely. Observed: the
+  // guard answering "Not Found - https://docs.github.com/rest" for a crafted
+  // `--repo`. A GET with the operator's own token is a small prize, but a
+  // relative segment is never part of a real `owner/name`, so refuse it.
+  const parts = slug.split("/");
+  if (parts.length !== 2) return undefined;
+  if (parts.some(seg => !seg || seg === "." || seg === ".." || !/^[A-Za-z0-9._-]+$/.test(seg))) {
+    return undefined;
+  }
+  return slug;
+}
+
+/** The flag name and value one gh word carries, consuming the next word when the value is separate. */
+function readGhFlag(words: ShellWord[], i: number): { name: string; value?: string; next: number } | "help" | { bad: string } | null {
+  const w = words[i];
+  let name: string | undefined;
+  let inline: string | undefined;
+  if (w.text.startsWith("--") && w.text.length > 2) {
+    const eq = w.text.indexOf("=");
+    name = eq < 0 ? w.text.slice(2) : w.text.slice(2, eq);
+    if (name === "help") return "help";
+    if (!GH_VALUE_FLAGS.has(name)) return { bad: `the flag --${name} is not one this guard can read — drop it, or run the close on its own` };
+    inline = eq < 0 ? undefined : w.text.slice(eq + 1);
+  } else if (w.text.startsWith("-") && w.text.length > 1 && !w.quoted) {
+    if (w.text === "-h") return "help";
+    name = GH_SHORT_VALUE_FLAGS[w.text[1]];
+    if (!name) return { bad: `the flag ${w.text} is not one this guard can read — drop it, or run the close on its own` };
+    const rest = w.text.slice(2).replace(/^=/, "");
+    inline = rest === "" ? undefined : rest;
+  } else {
+    return null;
+  }
+  if (inline !== undefined) return { name, value: inline, next: i };
+  return i + 1 < words.length ? { name, value: words[i + 1].text, next: i + 1 } : { name, next: i };
+}
+
+/** `gh ... issue close ...` read from its words; flags are read only where gh reads them. */
+function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
+  const positionals: string[] = [];
+  let repoFlag: string | undefined;
+  let sawRepoFlag = false;
+  for (let i = 1; i < words.length; i++) {
+    if (words[i].meta) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
+    const flag = readGhFlag(words, i);
+    if (flag === null) { positionals.push(words[i].text); continue; }
+    if (flag === "help") continue;
+    if ("bad" in flag) return { kind: "ambiguous", reason: flag.bad };
+    i = flag.next;
+    if (flag.value === undefined) return { kind: "ambiguous", reason: `the flag ${words[i].text} has no value` };
+    // The value word is consumed here, so it is checked here: an unquoted
+    // `$VAR` can split into several words and shift what follows.
+    if (words[i].meta) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
+    if (flag.name === "repo") {
+      // The last one wins, as in gh. A value that is not a literal slug is
+      // refused rather than skipped: skipping it vets a different repository.
+      sawRepoFlag = true;
+      repoFlag = validSlug(flag.value);
+      if (!repoFlag) return { kind: "ambiguous", reason: "the --repo value is not a literal owner/name — pass it literally so it can be checked" };
+    }
+  }
+  if (positionals[0] !== "issue" || positionals[1] !== "close") return { kind: "other" };
+  if (positionals.length !== 3) {
+    return {
+      kind: "ambiguous",
+      reason: positionals.length < 3
+        ? "no issue number could be read from the command — pass it directly after `close`"
+        : `several arguments follow close (${positionals.slice(2).join(", ")}) — close one issue per command`,
+    };
+  }
+  const arg = positionals[2];
+  const url = arg.match(new RegExp(`^${ISSUE_URL.source}$`));
+  if (url) {
+    const urlRepo = `${url[1]}/${url[2]}`;
+    if (sawRepoFlag && repoFlag !== urlRepo) {
+      return { kind: "ambiguous", reason: "the issue URL and --repo name different repositories — pass one of them" };
+    }
+    return { kind: "close", issue: url[3], repo: urlRepo, explicitRepo: sawRepoFlag };
+  }
+  // A stray URL is refused rather than ignored (#143), kept as it was: reading
+  // words would place it correctly, but the refusal is the pinned contract.
+  if (words.some(w => ISSUE_URL.test(w.text))) {
+    return { kind: "ambiguous", reason: "an issue URL appears but is not the issue being closed — pass the issue number right after `close`, or the URL as the only argument" };
+  }
+  const num = arg.match(/^#?(\d+)$/);
+  if (!num) return { kind: "ambiguous", reason: "the issue to close is not a literal number — pass it literally so it can be checked" };
+  return { kind: "close", issue: num[1], repo: repoFlag ?? validSlug(env.GH_REPO?.trim()), explicitRepo: sawRepoFlag };
+}
+
+/** `github-op.ts issue-update --flag value ...`, which is strictly `--flag value`. */
+function readOpClose(words: ShellWord[], at: number): CommandRead {
+  const flags = new Map<string, string>();
+  for (let i = at + 2; i < words.length; i++) {
+    const w = words[i];
+    if (w.meta) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
+    if (!w.text.startsWith("--") || w.text.length < 3) {
+      return { kind: "ambiguous", reason: `the argument ${w.text} is not a --flag value pair — run the close on its own` };
+    }
+    const eq = w.text.indexOf("=");
+    // Last wins, matching the script's own flag parsing, where a repeated flag overwrites.
+    if (eq >= 0) { flags.set(w.text.slice(2, eq), w.text.slice(eq + 1)); continue; }
+    i++;
+    if (i >= words.length) return { kind: "ambiguous", reason: `the flag ${w.text} has no value` };
+    if (words[i].meta) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
+    flags.set(w.text.slice(2), words[i].text);
+  }
+  if (flags.get("state") !== "closed") return { kind: "other" };
+  // No GH_REPO fallback: scripts/github-op.ts requires --repo and does not
+  // read the environment, so inheriting one here would vet a repository the
+  // command is not going to touch.
+  const repo = validSlug(flags.get("repo"));
+  if (!repo) return { kind: "ambiguous", reason: "github-op needs a literal --repo owner/name so the close can be checked" };
+  const issue = flags.get("issue");
+  if (!issue || !/^\d+$/.test(issue)) {
+    return { kind: "ambiguous", reason: "the --issue value is not a literal number — pass it literally so it can be checked" };
+  }
+  return { kind: "close", issue, repo, explicitRepo: true };
+}
+
+/** Every close the command makes, and how many commands mention one this reader cannot place. */
+function collectCloses(
+  src: string,
+  env: NodeJS.ProcessEnv,
+  depth: number,
+): { closes: CloseRead[]; unresolved: number; problem?: string } {
+  const out = { closes: [] as CloseRead[], unresolved: 0 };
+  const commands = tokenizeShell(src);
+  if (!commands) return { ...out, problem: "its quoting could not be read — run the close on its own" };
+  for (const raw of commands) {
+    // Leading assignments and redirections are not the command.
+    const words: ShellWord[] = [];
+    let atHead = true;
+    for (let i = 0; i < raw.length; i++) {
+      const w = raw[i];
+      if (!w.quoted && REDIRECT.test(w.text)) {
+        if (w.meta) return { ...out, problem: "a redirection target is an expansion the guard cannot read — run the close on its own" };
+        if (REDIRECT_NEEDS_TARGET.test(w.text)) i++;
+        continue;
+      }
+      if (atHead && !w.quoted && ASSIGNMENT.test(w.text)) continue;
+      atHead = false;
+      words.push(w);
+    }
+    while (words.length > 1 && TRANSPARENT.has(words[0].text) && !words[1].text.startsWith("-")) words.shift();
+    // `env [-i] [-u NAME] [-C dir] [NAME=value ...] command`, the same grammar
+    // close-account.ts reads to pick the account (#3548): it is the command's
+    // own prefix, not a wrapper that hides what runs.
+    if (words[0]?.text === "env") {
+      let i = 1;
+      for (; i < words.length && (words[i].text.startsWith("-") || words[i].text.includes("=")); i++) {
+        if (["-C", "--chdir", "-P", "--path", "-u", "--unset"].includes(words[i].text)) i++;
+      }
+      words.splice(0, i);
+    }
+    if (!words.length) continue;
+    const base = words[0].text.split("/").pop() ?? "";
+    let read: CommandRead = { kind: "other" };
+    if (base === "gh") {
+      read = readGhClose(words, env);
+    } else if (SHELLS.has(base)) {
+      const c = words.findIndex((w, i) => i > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text));
+      if (c > 0 && c + 1 < words.length) {
+        if (depth >= 3) return { ...out, problem: "shells nested more than three deep — run the close on its own" };
+        const inner = collectCloses(words[c + 1].text, env, depth + 1);
+        if (inner.problem) return { ...out, problem: inner.problem };
+        out.closes.push(...inner.closes);
+        out.unresolved += inner.unresolved;
+        continue;
+      }
+    } else {
+      const op = words.findIndex(w => w.text.endsWith("github-op.ts"));
+      if (op >= 0 && words[op + 1]?.text === "issue-update") read = readOpClose(words, op);
+    }
+    if (read.kind === "ambiguous") return { ...out, problem: read.reason };
+    if (read.kind === "close") { out.closes.push(read); continue; }
+    if (CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) out.unresolved++;
+  }
+  return out;
+}
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env): CloseTarget {
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
@@ -215,132 +522,64 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   if (closing.length !== 1) {
     return ambiguous(`${closing.length} issue closes in one command — run them separately so each can be checked`);
   }
-  const segment = closing[0];
-
-  // The github-op form is parsed on its own terms rather than squeezed
-  // through the gh rules below. Its grammar is strictly `--flag value`, with
-  // no positional issue number and no URL form, so none of the ambiguity the
-  // gh path has to reason about exists here — and reusing those rules would
-  // have been a fourth parser differential waiting to happen.
-  if (OP_CLOSE.test(segment)) {
-    // No GH_REPO fallback: scripts/github-op.ts requires --repo and does not
-    // read the environment, so inheriting one here would vet a repository the
-    // command is not going to touch.
-    const repo = parseRepoSlug(segment, {} as NodeJS.ProcessEnv);
-    if (!repo) {
-      return ambiguous("github-op needs a literal --repo owner/name so the close can be checked");
-    }
-    // Last wins, matching the script's own flag parsing, where a repeated
-    // flag overwrites the earlier value.
-    const issues = [...segment.matchAll(/--issue[\s=]+['"]?([^\s'"]+)/g)];
-    const last = issues.length ? issues[issues.length - 1][1] : undefined;
-    if (!last || !/^\d+$/.test(last)) {
-      return ambiguous("the --issue value is not a literal number — pass it literally so it can be checked");
-    }
-    return { kind: "one", issue: last, repo };
+  // The textual split above stays as a second, deliberately blunt layer: a
+  // quoted separator before a second close still refuses. What follows reads
+  // the WORDS (tokenizeShell), so flags, the issue number and the repository
+  // come only from where gh reads them (#4121). Anything it cannot place is
+  // refused, never guessed.
+  const found = collectCloses(command, env, 0);
+  if (found.problem) return ambiguous(`${found.problem}`);
+  if (found.closes.length !== 1 || found.unresolved > 0) {
+    return ambiguous(
+      found.closes.length > 1
+        ? `${found.closes.length} issue closes in one command — run them separately so each can be checked`
+        : "a close appears here in a form this guard cannot place — run the close on its own, spelled `gh issue close <number> --repo owner/name`",
+    );
   }
+  const only = found.closes[0];
 
-  // An inline or exported GH_REPO is honoured by gh and invisible to the
-  // regex below, which matches only --repo/-R. Measured: with the session's
-  // GH_REPO set to this repo, `GH_REPO=unprotected/x gh issue close 23`
-  // resolved to this repo while gh would have closed it in unprotected/x.
-  // Reading the assignment properly means tracking shell variable scope, so
-  // refuse instead — the operator can pass --repo.
+  // An inline or exported GH_REPO is honoured by gh and invisible to the words
+  // above. Measured: with the session's GH_REPO set to this repo,
+  // `GH_REPO=unprotected/x gh issue close 23` resolved to this repo while gh
+  // would have closed it in unprotected/x. Reading the assignment properly
+  // means tracking shell variable scope, so refuse instead.
   //
-  // Tested against the WHOLE command, not the closing segment. The first
-  // version checked the segment and so caught the inline-prefix form while
-  // missing the natural one: `export GH_REPO=unprotected/x && gh issue close
-  // 23` splits on `&&`, and the closing segment contains no assignment at
-  // all. A control that only covers the awkward spelling is not a control.
-  //
-  // Only when the close names no repository of its own. An explicit
-  // --repo/-R beats GH_REPO in gh too, so there is no differential left to
-  // refuse, and refusing anyway would block an ordinary command that happens
-  // to set the variable for an earlier step. Deliberately NOT parseRepoSlug's
-  // env-aware form — the environment is exactly what is in question here.
-  if (/\bGH_REPO=/.test(command) && !parseRepoSlug(segment, {} as NodeJS.ProcessEnv)) {
+  // Tested against the WHOLE command, not the closing segment
+  // (`export GH_REPO=x && gh issue close 23` splits on `&&`), and only when the
+  // close names no repository of its own: an explicit --repo beats GH_REPO in
+  // gh too, so there is no differential left to refuse.
+  if (/\bGH_REPO=/.test(command) && !only.explicitRepo) {
     return ambiguous("GH_REPO is being set inside the command, which the guard cannot follow — pass --repo owner/name instead");
   }
-
-  // A URL carries its own owner/name, which overrides --repo. If both are
-  // present and disagree, we cannot tell which gh will use.
-  //
-  // It counts only when it IS the thing being closed. Matching it anywhere in
-  // the segment meant a URL in a `--comment` body took over the whole target:
-  //
-  //   gh issue close 99 --comment "see https://github.com/unprotected/x/issues/1"
-  //   => { issue: '1', repo: 'unprotected/x' }
-  //
-  // The guard then read #1's labels in a repository nobody named while gh
-  // closed #99 here, and an unlabelled decoy was enough to permit the close
-  // of a protected issue. It needed no attacker: an ordinary dedup close
-  // links the duplicate. The `direct` branch below already says the
-  // positional number "is unambiguous even when other digits appear in a
-  // comment body" — the intent was written down and the match order defeated
-  // it.
-  //
-  // A stray URL is refused rather than ignored. Ignoring handles the comment
-  // case but not `gh issue close --repo a/b https://github.com/c/d/issues/5`,
-  // where the URL is the real target, is not positional because a flag comes
-  // first, and the number heuristic would then pair issue 5 with repo a/b.
-  const flagRepo = parseRepoSlug(segment, env);
-  const positional = segment.match(/\bclose\b\s+['"]?([^\s'"]+)/)?.[1];
-  const positionalUrl = positional ? positional.match(ISSUE_URL) : null;
-  if (positionalUrl) {
-    const urlRepo = `${positionalUrl[1]}/${positionalUrl[2]}`;
-    if (flagRepo && flagRepo !== urlRepo) {
-      return ambiguous("the issue URL and --repo name different repositories — pass one of them");
-    }
-    return { kind: "one", issue: positionalUrl[3], repo: urlRepo };
-  }
-  if (ISSUE_URL.test(segment)) {
-    return ambiguous("an issue URL appears but is not the issue being closed — pass the issue number right after `close`, or the URL as the only argument");
-  }
-
-  // A flag is present but its value is not a literal slug (`--repo "$REPO"`).
-  // Defaulting here would vet an entirely different repository.
-  if (/(?:--repo|-R)[\s=]/.test(segment) && !flagRepo) {
-    return ambiguous("the --repo value is not a literal owner/name — pass it literally so it can be checked");
-  }
-
-  // Prefer the number immediately after `close`, which is the ordinary form
-  // and is unambiguous even when other digits appear in a comment body.
-  const direct = segment.match(/\bclose\b\s+['"]?#?(\d+)\b/);
-  if (direct) return { kind: "one", issue: direct[1], repo: flagRepo };
-
-  // Otherwise gh is taking the number from somewhere later in the line. Only
-  // act when exactly one candidate exists; guessing between several is how
-  // the wrong issue gets vetted.
-  const after = segment.slice(segment.search(/\bclose\b/));
-  const numbers = [...new Set((after.match(/(?<![\w/.-])#?(\d+)\b/g) || []).map(n => n.replace("#", "")))];
-  if (numbers.length === 1) return { kind: "one", issue: numbers[0], repo: flagRepo };
-  return ambiguous(
-    numbers.length === 0
-      ? "no issue number could be read from the command — pass it directly after `close`"
-      : `several numbers could be the issue (${numbers.join(", ")}) — put the issue number directly after \`close\``,
-  );
+  return { kind: "one", issue: only.issue, repo: only.repo };
 }
 
 export function parseRepoSlug(command: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  // Global, and keep the last — `gh` lets a later flag override an earlier one.
-  const matches = [...command.matchAll(/(?:--repo|-R)[\s=]+['"]?([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)/g)];
-  const explicit = matches.length ? matches[matches.length - 1][1] : undefined;
   // `gh` falls back to GH_REPO when no flag is given.
-  const slug = explicit ?? env.GH_REPO?.trim();
-  if (!slug) return undefined;
-
-  // `[A-Za-z0-9._-]+` admits `.` and `..`, so `--repo ../..` parsed as a slug
-  // and reached Octokit, which built `/repos/../../issues/N` and issued it —
-  // the request normalises to a different endpoint entirely. Observed: the
-  // guard answering "Not Found - https://docs.github.com/rest" for a crafted
-  // `--repo`. A GET with the operator's own token is a small prize, but a
-  // relative segment is never part of a real `owner/name`, so refuse it.
-  const parts = slug.split("/");
-  if (parts.length !== 2) return undefined;
-  if (parts.some(seg => !seg || seg === "." || seg === ".." || !/^[A-Za-z0-9._-]+$/.test(seg))) {
-    return undefined;
+  const fallback = () => validSlug(env.GH_REPO?.trim());
+  const commands = tokenizeShell(command);
+  if (!commands) {
+    // An open quote: a close nested inside another shell string, handed over
+    // as a fragment. Best reading, last --repo wins.
+    const matches = [...command.matchAll(/(?:--repo|-R)[\s=]+['"]?([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)/g)];
+    return matches.length ? validSlug(matches[matches.length - 1][1]) : fallback();
   }
-  return slug;
+  // Global, and keep the last — `gh` lets a later flag override an earlier one.
+  // Only words gh reads as flags count: the value of --comment is skipped.
+  let seen = false;
+  let explicit: string | undefined;
+  for (const words of commands) {
+    for (let i = 0; i < words.length; i++) {
+      const flag = readGhFlag(words, i);
+      if (flag === null || flag === "help" || "bad" in flag) continue;
+      i = flag.next;
+      if (flag.name === "repo") {
+        seen = true;
+        explicit = validSlug(flag.value);
+      }
+    }
+  }
+  return seen ? explicit : fallback();
 }
 
 /**

@@ -1,0 +1,133 @@
+/**
+ * #4121: a close hidden by spelling is still vetted.
+ *
+ * `parseCloseTarget` used to read the issue number and the repository out of
+ * the JOINED command text with regexes, so every spelling the regexes did not
+ * model was read differently from the shell: the last `--repo` anywhere, the
+ * first `close N` anywhere, a flag inside a quoted `--comment`. Each round of
+ * review found the next spelling (#4105, PR #4117). It now reads words.
+ *
+ * Every case here either returns the target gh really acts on, or refuses.
+ * None may return a different target.
+ */
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { parseCloseTarget } from "../hooks/lib/utils";
+
+setDefaultTimeout(30_000);
+
+const CLOSE = `gh issue ${["clos", "e"].join("")}`;
+const env = {} as NodeJS.ProcessEnv;
+const one = (issue: string, repo: string) => ({ kind: "one", issue, repo });
+
+describe("#4121: a flag value is never read as a flag", () => {
+  test.each([
+    ["the short comment flag glued to a --repo spelling", `${CLOSE} 23 --repo a/b -c--repo=evil/x`],
+    ["a quoted comment holding --repo", `${CLOSE} 23 --repo a/b --comment "see --repo evil/x"`],
+    ["a single-quoted comment holding -R", `${CLOSE} 23 --repo a/b -c '-R evil/x'`],
+    ["a comment before the repo flag", `${CLOSE} 23 --comment "--repo evil/x" --repo a/b`],
+  ])("%s: the repo is a/b", (_label, command) => {
+    expect(parseCloseTarget(command, env)).toEqual(one("23", "a/b"));
+  });
+
+  test("a comment holding `close N` does not displace the positional number", () => {
+    expect(parseCloseTarget(`${CLOSE} --comment "close 5" 23 --repo a/b`, env)).toEqual(one("23", "a/b"));
+    expect(parseCloseTarget(`${CLOSE} --repo a/b --reason duplicate --comment "see close 7" 23`, env)).toEqual(one("23", "a/b"));
+  });
+
+  test("the LAST real --repo still wins, as in gh", () => {
+    expect(parseCloseTarget(`${CLOSE} 23 --repo unprotected/x --repo protected/y`, env)).toEqual(one("23", "protected/y"));
+  });
+
+  test("a flag between `issue` and the verb is read", () => {
+    expect(parseCloseTarget(`gh issue --repo a/b ${CLOSE.slice(9)} 23`, env)).toEqual(one("23", "a/b"));
+  });
+
+  test.each([
+    ["an unknown flag", `${CLOSE} 23 --repo a/b --weird`],
+    ["a repo flag with no value", `${CLOSE} 23 --repo`],
+    ["two numbers", `${CLOSE} 23 24 --repo a/b`],
+    ["an unquoted variable anywhere", `${CLOSE} 23 --repo a/b --comment $NOTE`],
+    ["a brace expansion in the number", `${CLOSE} 2{3,4} --repo a/b`],
+    ["a glob in the repo", `${CLOSE} 23 --repo a/*`],
+    ["a shell comment that hides a real flag", `${CLOSE} 23 --repo a/b # --repo evil/x`],
+  ])("refuses %s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+});
+
+describe("#4121: the github-op form reads --flag value pairs, not text", () => {
+  const OP = "bun scripts/github-op.ts issue-update";
+  test("a --issue inside a quoted --body is not the issue", () => {
+    expect(parseCloseTarget(`${OP} --repo a/b --issue 23 --state closed --body "also --issue 99"`, env)).toEqual(one("23", "a/b"));
+  });
+  test("a --repo inside a quoted --body is not the repo", () => {
+    expect(parseCloseTarget(`${OP} --repo a/b --issue 23 --state closed --body "--repo evil/x"`, env)).toEqual(one("23", "a/b"));
+  });
+  test("a --state closed inside a body does not make an open update a close that is vetted, and is still refused", () => {
+    expect(parseCloseTarget(`${OP} --repo a/b --issue 23 --state open --body "--state closed"`, env).kind).toBe("ambiguous");
+  });
+});
+
+describe("#4121: redirections and prefixes are not the command", () => {
+  test.each([
+    [`gh >/dev/null issue ${CLOSE.slice(9)} 23 --repo a/b`],
+    [`gh 2>/dev/null issue ${CLOSE.slice(9)} 23 --repo a/b`],
+    [`${CLOSE} 23 --repo a/b >/dev/null 2>&1`],
+    [`${CLOSE} 23 --repo a/b > /tmp/out`],
+    [`${CLOSE} 23 --repo a/b &>/dev/null`],
+    [`FOO=1 ${CLOSE} 23 --repo a/b`],
+  ])("%s is vetted as 23 in a/b", command => {
+    expect(parseCloseTarget(command, env)).toEqual(one("23", "a/b"));
+  });
+
+  test.each([
+    ["an IFS spelling", "gh${IFS}issue${IFS}close${IFS}23${IFS}--repo${IFS}a/b"],
+    ["a redirect target that is an expansion", `${CLOSE} 23 --repo a/b >$OUT`],
+    ["a wrapper that hides gh", `xargs ${CLOSE} --repo a/b 23`],
+    ["a subshell", `(${CLOSE} 23 --repo a/b)`],
+    ["sudo in front", `sudo ${CLOSE} 23 --repo a/b`],
+  ])("refuses %s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+});
+
+describe("#4121: a shell string is read, not skimmed", () => {
+  test("a close inside bash -c is vetted with its own words", () => {
+    expect(parseCloseTarget(`bash -c "${CLOSE} 23 --repo a/b"`, env)).toEqual(one("23", "a/b"));
+  });
+
+  test("a quoted --comment inside the nested string holding --repo or close N is still a comment", () => {
+    expect(parseCloseTarget(`bash -c "${CLOSE} 23 --repo a/b --comment 'see --repo evil/x'"`, env)).toEqual(one("23", "a/b"));
+    expect(parseCloseTarget(`bash -c "${CLOSE} --comment 'close 5' 23 --repo a/b"`, env)).toEqual(one("23", "a/b"));
+    expect(parseCloseTarget(`sh -lc '${CLOSE} 23 --repo a/b'`, env)).toEqual(one("23", "a/b"));
+  });
+
+  test("two closes in one quoted argument are two closes", () => {
+    expect(parseCloseTarget(`bash -c "${CLOSE} 1 --repo a/b && ${CLOSE} 2 --repo c/d"`, env).kind).toBe("ambiguous");
+    expect(parseCloseTarget(`bash -c '${CLOSE} 1 --repo a/b; ${CLOSE} 2 --repo c/d'`, env).kind).toBe("ambiguous");
+  });
+
+  test("a close in a nested string plus one outside is refused", () => {
+    expect(parseCloseTarget(`${CLOSE} 1 --repo a/b && bash -c "${CLOSE} 2 --repo c/d"`, env).kind).toBe("ambiguous");
+  });
+
+  test("an unterminated quote is refused, not read", () => {
+    expect(parseCloseTarget(`${CLOSE} 23 --repo a/b --comment "oops`, env).kind).toBe("ambiguous");
+  });
+
+  test("a nest deeper than the reader follows is refused", () => {
+    const inner = `${CLOSE} 23 --repo a/b`;
+    const deep = `bash -c "bash -c 'bash -c \\"bash -c ${JSON.stringify(inner).replace(/"/g, "'")}\\"'"`;
+    expect(parseCloseTarget(deep, env).kind).toBe("ambiguous");
+  });
+});
+
+describe("#4121: a flag value in front of a subcommand is not a close", () => {
+  test.each([
+    ["codespace", `gh codespace create --repo a/b --display-name "issue ${CLOSE.slice(9)}"`],
+    ["alias", `gh alias set --shell x "issue ${CLOSE.slice(9)}"`],
+    ["extension", `gh extension install a/b --pin "issue ${CLOSE.slice(9)}"`],
+  ])("%s that only mentions a close is refused, as main refuses it", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+});
