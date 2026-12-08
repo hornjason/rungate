@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4079-nuc-w122",
+      "paths": [
+        "lib/changed-job-reading.ts",
+        "lib/scaffold/managed-workflow.ts",
+        ".github/workflows/ci.yml",
+        "test/changed-job-reading.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 4079
+    }
+  ]
+}
