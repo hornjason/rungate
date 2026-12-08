@@ -526,7 +526,7 @@ function startNewSession(state: ProjectState, today: string): string | null {
         sha: sha!,
         message: message ?? "",
         at: new Date(at!),
-        pr: pr ? Number(pr[1]) : null,
+        pr: pr && Number(pr[1]) > 0 ? Number(pr[1]) : null, // "(#0)" is no pull request number
         subject: subject.replace(/\s*\(#\d+\)\s*$/, ""),
       };
     });
@@ -535,7 +535,7 @@ function startNewSession(state: ProjectState, today: string): string | null {
   const merges = (commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number })[]).filter(c => !seenPrs.has(c.pr) && !!seenPrs.add(c.pr));
   if (merges.length === 0) return `no pull request merged on origin/main after ${prev.base.slice(0, 8)}, session ${prev.number}'s base`;
   // An empty repository name: only a bare `#N` is this repository's, as `owner/other#N` is not.
-  const closed = [...new Set(commitClosingReferences(commits, "").map(r => r.issue))];
+  const closed = [...new Set(commitClosingReferences(commits, "").map(r => r.issue))].filter(n => n > 0); // "Fixes #0" is no issue
 
   const day = (c: { at: Date }) => localCalendarDay(c.at, MERGE_DAY_ZONE);
   const first = merges.find(c => day(c) === today);

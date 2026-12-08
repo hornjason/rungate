@@ -1421,6 +1421,18 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(again.out, "no count phrase from a subject reaches the record").not.toContain("states a session count");
   });
 
+  it("a (#0) subject and a `Fixes #0` body are no PR and no issue, so the record passes the writer's own shape check", () => {
+    const head = g.git("rev-parse", "HEAD");
+    g.git("reset", "-q", "--hard", origin);
+    origin = commitAt("Tidy docs (#0)\n\nFixes #0", C_AT() + MIN);
+    g.setOriginMain(origin);
+    g.git("reset", "-q", "--hard", head);
+    expect(run("--new-session").status).toBe(0);
+    const s = read();
+    expect(s.session.prs_merged).toEqual([101, 102, 103]);
+    expect(s.session.issues_closed).toEqual([55, 56]);
+  });
+
   it("--check refuses the placeholder heading and passes once the writer has written it", () => {
     expect(run("--new-session").status).toBe(0);
     const refused = run("--check");
