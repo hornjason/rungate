@@ -147,6 +147,38 @@ const MARKER_ANCHOR = /[A-Z][A-Z0-9_-]{5,}/;
 const CODE_ANCHOR = /[=(){}[\];<>]/;
 
 /**
+ * A bare call token: a name, or a dotted chain, followed by nothing but `(`.
+ *
+ * `console.error(` clears CODE_ANCHOR on its one bracket and ANCHOR_MIN_*
+ * on its length, and then matches every reader that shares nothing with the
+ * source but the call (#4051, ai-review on #4025). Such a token is not an
+ * anchor on its own. It is admitted for a target only when that target
+ * DECLARES the name (`bareCallDeclared`), because then it names a place.
+ */
+const BARE_CALL = /^\s*(?:(?:await|new|return|void)\s+)?(\.?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(\s*$/;
+
+/**
+ * Whether `source` declares the plain name `name`: a function, class or
+ * binding declaration, a class or object method head (`name(args) {`), or
+ * `exports.name =`. A dotted chain (`this.foo(`) is never admitted: it names
+ * a call on something, not a place, and the target is JS/TS only
+ * (ANCHORABLE_TARGET), so no other language's declaration forms apply.
+ */
+function bareCallDeclared(source: string, name: string): boolean {
+  if (name.includes(".")) return false;
+  const id = name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+  const declaration = `\\b(?:function\\*?|class|const|let|var)\\s+${id}(?![\\w$])`;
+  const mods = "(?:(?:static|async|get|set|public|private|protected|override|readonly)\\s+)*";
+  // A head: modifiers, name, optional generics, a parameter list that may hold
+  // brackets of its own, an optional return type, then the body's `{`.
+  const method = `^\\s*${mods}\\*?\\s*${id}\\s*(?:<[^>\\n]*>)?\\s*\\((?:(?!\\bfunction\\b)[^"'\`;]){0,400}?\\)\\s*(?::[^;={]*)?\\{`;
+  // A class property holding a function: `name = (x) =>`, `name: T = async x =>`.
+  const property = `^\\s*${mods}${id}\\s*(?::[^=\\n]+)?=\\s*(?:async\\s+)?(?:\\(|[\\w$]+\\s*=>|function\\b)`;
+  const exported = `\\bexports\\.${id}\\s*=`;
+  return new RegExp(`${declaration}|${method}|${property}|${exported}`, "m").test(source);
+}
+
+/**
  * How much of an anchor has to be letters and digits.
  *
  * Length alone counts punctuation and newlines, so a fixture holding
@@ -742,10 +774,13 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     if (targets.length === 0) continue;
     const code = stripJsComments(source);
     const anchors = new Set<string>();
+    const bareCalls = new Map<string, string>();
     for (const l of [...stringLiterals(code), ...regexAnchors(code)]) {
       if (l.length < ANCHOR_MIN_LENGTH) continue;
       if ((l.match(/[A-Za-z0-9]/g) ?? []).length < ANCHOR_MIN_ALNUM) continue;
       if (!MARKER_ANCHOR.test(l) && !CODE_ANCHOR.test(l)) continue;
+      const bare = BARE_CALL.exec(l);
+      if (bare) bareCalls.set(l, bare[1]);
       anchors.add(l);
     }
     if (anchors.size === 0) continue;
@@ -759,6 +794,8 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
       // and by nothing else — see `spanFor`.
       const sites: { anchor: string; start: number; end: number }[] = [];
       for (const anchor of anchors) {
+        const bareName = bareCalls.get(anchor);
+        if (bareName !== undefined && !bareCallDeclared(t.source, bareName)) continue;
         const hits = occurrences(t.source, anchor);
         if (hits.length === 0) continue;
         if (hits.length > ANCHOR_AMBIGUITY_MAX) {
