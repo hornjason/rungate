@@ -4452,8 +4452,12 @@ ${indentedScript(buildShardAggregateScript(), "          ")}
       # in. A job it cannot read is UNMEASURED and holds the merge as red does.
       - name: Every job this diff added or changed passed
         env:
-          ${CHANGED_JOB_ENV.base}: \${{ github.event.pull_request.base.sha }}
-          ${CHANGED_JOB_ENV.head}: \${{ github.event.pull_request.head.sha }}
+          # pull_request carries the PR's own base and head; merge_group carries
+          # the queue commit and its base, and the other fields are empty there
+          # (#4114). A run with neither (push, schedule) reads nothing.
+          ${CHANGED_JOB_ENV.base}: \${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          ${CHANGED_JOB_ENV.head}: \${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          ${CHANGED_JOB_ENV.event}: \${{ github.event_name }}
           ${CHANGED_JOB_ENV.workflow}: ${CHANGED_JOB_WORKFLOW_PATH}
           ${CHANGED_JOB_ENV.self}: test
           ${CHANGED_JOB_ENV.results}: "${changedJobResultsValue(aggregateNeeds)}"
