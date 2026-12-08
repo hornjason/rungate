@@ -35,8 +35,10 @@
  *
  * The changed paths are read with `git ... -z` (the same three sources the
  * census reads: branch diff, working-tree diff, untracked files), so a path git
- * would quote is read whole. This file imports nothing relative, so a mutant
- * copy of it loads from a temp directory (checks-must-be-able-to-fail.md).
+ * would quote is read whole. This file's one relative import is
+ * ../lib/local-test-budget; a mutant copy of it loads from a temp directory
+ * only because the test rewrites that import to an absolute path (`carried()`
+ * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
 import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
