@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { findingId, splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
+import { classAnchorVerifier, findingId, splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
+import { productionSuppression } from "../lib/ai-review-suppression";
 import { carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -417,5 +418,149 @@ describe("#3891: the carry step in the generated workflow", () => {
     expect(yml).toContain("login:(.author.login // null)");
     expect(yml).toContain("threads_split_issues()");
     expect(yml).toContain('threads_split=$(threads_split_issues "${threads_acc}")');
+  });
+});
+
+describe("#4089: a shared thread or an earlier round's thread holds a finding only beside a same-finding check", () => {
+  const CLASS = "unpaginated-list";
+  const LINE_TEXT = "const page = list.slice(0, 100);";
+  const lineText = () => LINE_TEXT;
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const classed = (over: Record<string, unknown> = {}) => finding({ [F.defectClass]: CLASS, ...over });
+  const EARLIER = classed({ summary: "the cut list silently truncates at 100" });
+  const RERAISED = classed({ summary: "pagination is missing from the cut list" });
+  const earlierKey = carryKey(EARLIER, LINE_TEXT) as string;
+  const issues = { "3876": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } };
+
+  function thread(bodies: Array<[Record<string, unknown>, string]>): string {
+    return JSON.stringify([
+      {
+        id: "T1",
+        isResolved: false,
+        body: bodies.map(([f, k]) => threadBody(f, k)).join("\n\n---\n\n"),
+        replies: [{ body: "split to #3876", bot: false, login: ACCOUNT }],
+        issues,
+      },
+    ]);
+  }
+  const earlierRound = () => thread([[EARLIER, earlierKey]]);
+  const sharedWithMine = () => {
+    const second = classed({ summary: "a second defect on the same line", [F.defectClass]: "other-class" });
+    return thread([
+      [second, carryKey(second, LINE_TEXT) as string],
+      [RERAISED, carryKey(RERAISED, LINE_TEXT) as string],
+    ]);
+  };
+
+  function readWith(text: string, raised: Record<string, unknown>, verifier?: (f: unknown, k: string) => boolean) {
+    return readAiReviewFindings(
+      payload(raised),
+      undefined,
+      null,
+      null,
+      undefined,
+      null,
+      splitDemotionFromThreads(text, ACCOUNT, lineText, verifier),
+    );
+  }
+
+  test("earlier round, verifier confirms: the reworded re-raise is demoted, still reported", () => {
+    const r = readWith(earlierRound(), RERAISED, () => true);
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.reported).toHaveLength(1);
+    expect(r.detail.join("\n")).toContain("same-finding check");
+  });
+
+  test("earlier round, verifier denies / throws / answers non-true / absent: blocks", () => {
+    expect(readWith(earlierRound(), RERAISED, () => false).outcome).toBe("BLOCKED");
+    expect(readWith(earlierRound(), RERAISED, () => { throw new Error("down"); }).outcome).toBe("BLOCKED");
+    expect(readWith(earlierRound(), RERAISED, (() => "yes") as never).outcome).toBe("BLOCKED");
+    expect(readWith(earlierRound(), RERAISED, undefined).outcome).toBe("BLOCKED");
+  });
+
+  test("shared thread, verifier confirms: demoted, still reported", () => {
+    const r = readWith(sharedWithMine(), RERAISED, () => true);
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.reported).toHaveLength(1);
+  });
+
+  test("shared thread, verifier denies / throws / absent: blocks", () => {
+    expect(readWith(sharedWithMine(), RERAISED, () => false).outcome).toBe("BLOCKED");
+    expect(readWith(sharedWithMine(), RERAISED, () => { throw new Error("down"); }).outcome).toBe("BLOCKED");
+    expect(readWith(sharedWithMine(), RERAISED, undefined).outcome).toBe("BLOCKED");
+  });
+
+  test("a thread at another line text is never put to the verifier", () => {
+    const asked: string[] = [];
+    const elsewhere = thread([[EARLIER, carryKey(EARLIER, "return other();") as string]]);
+    expect(readWith(elsewhere, RERAISED, (_f, k) => (asked.push(k), true)).outcome).toBe("BLOCKED");
+    expect(asked).toEqual([]);
+  });
+
+  test("the verifier is handed the finding without a `carries` claim", () => {
+    let seen: Record<string, unknown> | undefined;
+    readWith(earlierRound(), { ...RERAISED, carries: "0123456789ab" }, f => ((seen = f as Record<string, unknown>), false));
+    expect(seen).toBeDefined();
+    expect("carries" in (seen as object)).toBe(false);
+  });
+
+  describe("classAnchorVerifier, the deterministic check production wires", () => {
+    const verify = (text: string, raised: Record<string, unknown>, lt: (f: never) => string | undefined = lineText) =>
+      readWith(text, raised, classAnchorVerifier(text, lt));
+
+    test("same file, same line text, same class: held by the earlier round's split", () => {
+      expect(verify(earlierRound(), RERAISED).outcome).toBe("CLEAN");
+    });
+
+    test("a different class at the same line is not held", () => {
+      expect(verify(earlierRound(), classed({ summary: "reworded", [F.defectClass]: "sql-injection" })).outcome).toBe("BLOCKED");
+    });
+
+    test("a finding or a thread naming no class is not held", () => {
+      const bare = finding({ summary: "reworded" });
+      expect(verify(earlierRound(), bare).outcome).toBe("BLOCKED");
+      const unclassed = thread([[finding({ summary: "old wording" }), carryKey(finding({ summary: "old wording" }), LINE_TEXT) as string]]);
+      expect(verify(unclassed, RERAISED).outcome).toBe("BLOCKED");
+    });
+
+    test("another line text, or an unreadable line, is not held", () => {
+      expect(verify(earlierRound(), RERAISED, () => "return other();").outcome).toBe("BLOCKED");
+      expect(verify(earlierRound(), RERAISED, () => undefined).outcome).toBe("BLOCKED");
+    });
+
+    test("a shared thread: the class is read per key, from that key's own section", () => {
+      // The re-raise's class matches its own section's class, though the thread's last section has another.
+      expect(verify(sharedWithMine(), RERAISED).outcome).toBe("CLEAN");
+      // A class held only by a section that is not at this anchor holds nothing.
+      expect(verify(sharedWithMine(), classed({ summary: "third", [F.defectClass]: "yet-another" })).outcome).toBe("BLOCKED");
+    });
+
+    test("an unreadable or empty thread list answers false", () => {
+      for (const text of [null, "", "not json", "{}"]) {
+        const v = classAnchorVerifier(text, lineText);
+        expect(v(RERAISED, earlierKey)).toBe(false);
+      }
+    });
+
+    test("end to end: productionSuppression wires it, so a reworded re-raise clears in use", () => {
+      const root = mkdtempSync(join(tmpdir(), "split-4089-"));
+      try {
+        mkdirSync(join(root, "lib"), { recursive: true });
+        mkdirSync(join(root, ".claude"), { recursive: true });
+        const lines = Array.from({ length: 30 }, (_, i) => (i + 1 === LINE ? LINE_TEXT : `// line ${i + 1}`));
+        writeFileSync(join(root, FILE), lines.join("\n") + "\n");
+        writeFileSync(join(root, ".claude", "rungate.json"), JSON.stringify({ board: { pipelineAccount: ACCOUNT } }));
+        const threadsPath = join(root, "threads.json");
+        writeFileSync(threadsPath, earlierRound());
+        const gate = productionSuppression(threadsPath, root, {}).splitDemotion;
+        expect(gate).not.toBeNull();
+        const same = (gate as NonNullable<typeof gate>)(RERAISED);
+        expect(same.demote, same.reason).toBe(true);
+        const other = (gate as NonNullable<typeof gate>)(classed({ summary: "reworded", [F.defectClass]: "sql-injection" }));
+        expect(other.demote).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 });

@@ -40,9 +40,17 @@
 
 import { createHash } from "node:crypto";
 
-import { carryKey } from "./ai-review-rounds";
+import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
-import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-review-findings";
+import {
+  AI_REVIEW_FINDING_FIELDS,
+  defectClassSlug,
+  threadClassFrom,
+  threadKeyFrom,
+  type SplitDemotionDecision,
+  type SplitDemotionGate,
+} from "./scaffold/ai-review-findings";
+import { AI_REVIEW_THREAD_KEY_MARKER } from "./scaffold/ai-review-step";
 
 /** `split to #N`, as the carry step's jq reads it. */
 const SPLIT_TO = /split to #(\d+)/gi;
@@ -78,6 +86,67 @@ const FINDING_ID = /^[0-9a-f]{12}$/;
  * still selects nothing; a caller that supplies one is what turns id selection on.
  */
 export type SameFindingVerifier = (finding: unknown, threadKey: string) => boolean;
+
+/**
+ * #4089: the defect class each finding key's thread section was posted under,
+ * read from the same bytes the gate reads. A shared thread holds one section per
+ * finding (each ends in its own key marker, its class marker just before), so a
+ * key's class is read from the text between the previous marker and its own.
+ * A key whose section names no class maps to `null`.
+ */
+function classesByKey(body: unknown): Map<string, string | null> {
+  const out = new Map<string, string | null>();
+  if (typeof body !== "string") return out;
+  const opener = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `;
+  let from = 0;
+  for (let at = body.indexOf(opener); at !== -1; at = body.indexOf(opener, at + opener.length)) {
+    const end = body.indexOf("-->", at);
+    if (end === -1) break;
+    const key = threadKeyFrom(body.slice(0, end + 3));
+    if (key !== null && !out.has(key)) out.set(key, threadClassFrom(body.slice(from, at)));
+    from = end + 3;
+  }
+  return out;
+}
+
+/**
+ * #4089: the deterministic `SameFindingVerifier` the production caller wires.
+ * It answers `true` only when ALL of: the thread held under `threadKey` names a
+ * defect class; the finding names the SAME class; and the finding's file and
+ * the TEXT of its cited line are the thread's (`anchorOnlyKey` equal, which
+ * carries the file). Two defects at one line are told apart by their class: a
+ * finding with no class, a thread with none, or two different classes confirm
+ * nothing. That is a coarser identity than a verifier's ballot (#3979), and it
+ * errs toward blocking: two defects of one class at one line are read as one.
+ * The line RANGE is the gate's own: the issue the reply names must quote the
+ * finding's file:line (`quotesFileLine`). Total: an unreadable thread list or a
+ * finding with no key answers `false`.
+ */
+export function classAnchorVerifier(
+  text: string | null,
+  lineTextFor: (finding: never) => string | undefined,
+): SameFindingVerifier {
+  const classes = new Map<string, string | null>();
+  try {
+    const parsed: unknown = text === null || text === "" ? null : JSON.parse(text);
+    if (Array.isArray(parsed)) {
+      for (const t of parsed) {
+        if (t === null || typeof t !== "object") continue;
+        for (const [k, c] of classesByKey((t as { body?: unknown }).body)) if (!classes.has(k)) classes.set(k, c);
+      }
+    }
+  } catch {
+    classes.clear();
+  }
+  return (finding: unknown, threadKey: string): boolean => {
+    const held = classes.get(threadKey);
+    if (held === undefined || held === null) return false;
+    const mine = defectClassSlug((finding as Record<string, unknown> | null)?.[AI_REVIEW_FINDING_FIELDS.defectClass]);
+    if (mine === null || mine !== held) return false;
+    const anchor = anchorOnlyKey(carryKey(finding, lineTextFor(finding as never)));
+    return anchor !== null && anchor === anchorOnlyKey(threadKey);
+  };
+}
 
 function sameLogin(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -171,9 +240,37 @@ export function splitDemotionFromThreads(
     // shared by two findings at one file:line cannot say which one the reply
     // split, so both keep blocking. A `carries` id is added below only where a
     // verifier confirms it (#3979).
-    const mine: Array<{ thread: SplitThread; byId: string | null }> = threads
+    const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true }> = threads
       .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));
+    // #4089: a thread SHARED with other finding keys, or an earlier round's
+    // thread at this finding's file and line text (`anchorOnlyKey` equal), is
+    // selected only where the verifier answers exactly `true` for one of the
+    // keys it holds there. A reply on such a thread cannot be shown to name
+    // this finding without that check (#4062 rulings); with no verifier, a
+    // verifier that throws, or any other answer, nothing is selected.
+    const anchor = anchorOnlyKey(key);
+    if (verifier !== undefined) {
+      const { carries: _claim, ...unclaimed } = finding as Record<string, unknown>;
+      for (const thread of threads) {
+        if (mine.some(m => m.thread === thread)) continue;
+        const shared = thread.keys.length > 1 && thread.keys.includes(key);
+        const heldKeys = thread.keys.filter(k => shared || (anchor !== null && anchorOnlyKey(k) === anchor));
+        if (heldKeys.length === 0) continue;
+        let confirmed = false;
+        for (const held of heldKeys) {
+          try {
+            if (verifier(unclaimed, held) === true) {
+              confirmed = true;
+              break;
+            }
+          } catch {
+            // a check that throws confirms nothing
+          }
+        }
+        if (confirmed) mine.push({ thread, byId: null, byCheck: true });
+      }
+    }
     // #3979: a `carries` id selects a thread only beside a verifier, and only
     // one that answers exactly `true` for THIS thread's key. The id alone is
     // the reviewer's assertion; no verifier supplied, or one that throws,
@@ -182,7 +279,7 @@ export function splitDemotionFromThreads(
     if (verifier !== undefined && typeof carries === "string" && FINDING_ID.test(carries)) {
       for (const thread of threads) {
         const held = thread.keys[0];
-        if (thread.keys.length !== 1 || held === undefined || held === key) continue;
+        if (thread.keys.length !== 1 || held === undefined || held === key || mine.some(m => m.thread === thread)) continue;
         if (findingId(held) !== carries) continue;
         let confirmed = false;
         try {
@@ -197,7 +294,7 @@ export function splitDemotionFromThreads(
       }
     }
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
-    for (const { thread, byId } of mine) {
+    for (const { thread, byId, byCheck } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
         if (issue === undefined) continue;
@@ -206,7 +303,7 @@ export function splitDemotionFromThreads(
         if (!quotesFileLine(issue.body, f.file, f.line)) continue;
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
         };
       }
     }
