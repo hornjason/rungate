@@ -395,17 +395,27 @@ function substitutionBodies(v: string): string[] {
   return out;
 }
 
-/** Whether `text`, read as a command of its own, closes an issue. */
-function textCloses(text: string, depth: number): boolean {
-  if (depth >= MAX_NESTED_WORD_DEPTH) return CLOSE_INVOCATION.test(text);
+/** How many issue closes `text`, read as a command of its own, holds. */
+function textCloseCount(text: string, depth: number): number {
+  if (depth >= MAX_NESTED_WORD_DEPTH) return CLOSE_INVOCATION.test(text) ? 1 : 0;
   const inner = splitShellSegments(text);
-  if (!inner) return CLOSE_INVOCATION.test(text);
-  return inner.some(s => segmentCloses(s, depth + 1));
+  if (!inner) return CLOSE_INVOCATION.test(text) ? 1 : 0;
+  return inner.reduce((n, s) => n + segmentCloseCount(s, depth + 1), 0);
 }
 
-function segmentCloses(seg: ShellSegment, depth = 0): boolean {
-  if (OP_CLOSE.test(seg.raw)) return true;
-  if (ghCloseAt(seg) >= 0) return true;
+/**
+ * `gh issue close` spelled with punctuation between the words (`!gh issue close`
+ * in a git alias, a python list `['gh','issue','close']`): split on anything
+ * that is not part of a word and read the pieces as the words of a command.
+ */
+function looseCloses(text: string): boolean {
+  const tokens: ShellWord[] = text.split(/[^A-Za-z0-9_./-]+/).filter(Boolean).map(value => ({ value, dynamic: false }));
+  return tokens.some((t, i) => isGhWord(t) && ghWordsClose(tokens.slice(i + 1)));
+}
+
+function segmentCloseCount(seg: ShellSegment, depth = 0): number {
+  if (OP_CLOSE.test(seg.raw)) return 1;
+  if (ghCloseAt(seg) >= 0) return 1;
   // Only a `gh` in command position runs its arguments as prose; after
   // `echo gh` or `X=/bin/gh` a later argument can still be a command.
   // `gh codespace/alias/extension` run their arguments as commands, so those
@@ -417,8 +427,9 @@ function segmentCloses(seg: ShellSegment, depth = 0): boolean {
   for (let i = 0; i < seg.words.length; i++) {
     const w = seg.words[i];
     if (isGhWord(w) && prefixOnly) {
-      const sub = seg.words.slice(i + 1).find(x => !x.value.startsWith("-"));
-      ghCommand = !(sub && ["codespace", "cs", "alias", "extension", "ext"].includes(sub.value));
+      // Any such word after `gh` counts: a flag's value may sit before it
+      // (`gh -R a/b codespace ssh -- '...'`).
+      ghCommand = !seg.words.slice(i + 1).some(x => !x.dynamic && ["codespace", "cs", "alias", "extension", "ext"].includes(x.value));
       break;
     }
     // A wrapper's flag takes a value (`timeout 30`, `xargs -n 1`, `sudo -u bob`).
@@ -427,14 +438,16 @@ function segmentCloses(seg: ShellSegment, depth = 0): boolean {
     if (WRAPPERS.has(w.value)) sawWrapper = true;
     prevFlag = w.value.startsWith("-") || w.value === "timeout" || w.value === "nice";
   }
+  let count = 0;
   for (const w of seg.words) {
     // A substitution written inside a quoted argument runs whatever `gh` is.
-    if (w.dynamic && substitutionBodies(w.value).some(b => textCloses(b, depth))) return true;
+    if (w.dynamic) for (const b of substitutionBodies(w.value)) count += textCloseCount(b, depth);
     if (ghCommand || !/\s/.test(w.value)) continue;
     // A multi-word argument of some other command (`bash -c "..."`).
-    if (textCloses(w.value, depth)) return true;
+    const n = textCloseCount(w.value, depth);
+    count += n || (looseCloses(w.value) ? 1 : 0);
   }
-  return false;
+  return count;
 }
 
 /**
@@ -450,12 +463,25 @@ function closingSegments(command: string): string[] | null {
   if (!parsed) return null;
   const out: string[] = [];
   for (const seg of parsed) {
-    if (!segmentCloses(seg)) continue;
-    const text = seg.words.map(w => w.value).join(" ");
-    out.push(text);
-    // Only a close the `gh` word itself makes quotes another one; a
-    // `bash -c "<close>"` is the one close, found inside its argument.
+    const count = segmentCloseCount(seg);
+    if (count === 0) continue;
     const at = ghCloseAt(seg);
+    // The regexes that read the repository and the number run over this text,
+    // so a flag value that only carries prose must not reach them: the value
+    // after -c/--comment/-r/--reason, and any argument holding whitespace
+    // (`--comment "--repo a/b"`, `--comment "close 2"`) are kept but lose their `--repo`, `-R` and `close` words.
+    let skip = false;
+    const text = seg.words
+      .map((w, i) => {
+        if (at < 0 || i <= at || OP_CLOSE.test(seg.raw)) return w.value;
+        const prose = skip || /\s/.test(w.value) || /^--(?:comment|reason)=/.test(w.value);
+        skip = !skip && /^(?:-c|-r|--comment|--reason)$/.test(w.value);
+        return prose ? w.value.replace(/--repo|-R\b/g, "_").replace(/\bclose\b/g, "_") : w.value;
+      })
+      .join(" ");
+    for (let k = 0; k < Math.max(1, count); k++) out.push(text);
+    // Only a close the `gh` word itself makes quotes another one; a
+    // `bash -c "<close>"` is counted from its argument above.
     for (const w of at < 0 ? [] : seg.words.slice(at + 1)) {
       // Only an argument holding a separator can carry a second command, and
       // only then does it count: #140 pins `--comment "done; <close>"` as

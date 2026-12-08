@@ -310,6 +310,22 @@ describe("#4105: only the subcommand words make a close", () => {
     expect(parseCloseTarget(`gh ${ISSUE} ${CLS} 1 -R a/b; gh ${ISSUE} ${CLS} 99 -R c/d`, env()).kind).toBe("ambiguous");
   });
 
+  test("a --repo, a close N or two closes written as prose or inside a wrapper do not steer the target (#4117 review)", () => {
+    const g = `gh ${ISSUE} ${CLS}`;
+    expect(parseCloseTarget(`${g} 23 --repo protected/y --comment "--repo unprotected/x"`, env()))
+      .toEqual({ kind: "one", issue: "23", repo: "protected/y" });
+    expect(parseCloseTarget(`${g} 23 --repo protected/y --comment '--repo=unprotected/z'`, env()))
+      .toEqual({ kind: "one", issue: "23", repo: "protected/y" });
+    // Never vets #2 in place of #1: it refuses (two numbers) rather than guess.
+    expect(parseCloseTarget(`${g} --repo a/b 1 --comment "${CLS} 2"`, env()).kind).toBe("ambiguous");
+    expect(parseCloseTarget(`bash -c "${g} 1 --repo a/b; ${g} 2 --repo c/d"`, env()).kind).toBe("ambiguous");
+    expect(parseCloseTarget(`gh -R a/b codespace ssh -- '${g} 23'`, env()).kind).not.toBe("none");
+    expect(parseCloseTarget(`git -c alias.x='!${g} 23 --repo a/b' x`, env()))
+      .toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`python3 -c "import subprocess;subprocess.run(['gh','${ISSUE}','${CLS}','23','--repo','a/b'])"`, env()).kind)
+      .not.toBe("none");
+  });
+
   test("the harness's own close path is unchanged", () => {
     expect(parseCloseTarget(`bun scripts/github-op.ts issue-update --repo a/b --issue 7 --state closed`, env()))
       .toEqual({ kind: "one", issue: "7", repo: "a/b" });
