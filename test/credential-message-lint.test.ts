@@ -23,15 +23,25 @@
  *
  * Scope: output that reaches an assertion, a message, a throw or a return. NOT
  * covered, so a reader does not take the check for more than it is: a command's
- * `stdio: "inherit"`; a value stored on `this` or a class field; a runner whose arguments omit `gh` (`runGh(["auth", "token"])`, `runCli("auth token")`, an in-file
- * wrapper that supplies it); a call that spells `gh ... auth token` through an imported or
- * otherwise unlisted-name helper (`invoke("gh auth token")` where `invoke` matches no runner
- * pattern and is no in-file function: a call is recognised only when its callee name says
- * exec/spawn/run/gh and the like); a printer passed by member reference (`forEach(sink.show)`); a command chosen by a conditional (`execSync(c ? "gh auth token" : "true")`);
- * and a mutator-named method on a local receiver whose tainted argument is not checked as a sink: all are successor issues, #4060 and #4068 (#4058 decision, split); the command
+ * `stdio: "inherit"`; a value stored on `this` or a class field; a printer passed by a member
+ * reference that is not an object literal in this file (`forEach(imported.show)`, a class method); a command chosen by a conditional (`execSync(c ? "gh auth token" : "true")`);
+ * and a mutator-named method on a local receiver whose tainted argument is not checked as a sink: successor issue #4068 (#4058 decision, split); the command
  * aliased (`const x = execSync; x("gh auth token")`) or named by a function
  * parameter; a `yield`; a helper in another file that returns the output (only a
- * helper whose name says `gh`/`run`/`exec` is followed there). It also refuses a
+ * helper whose name says `gh`/`run`/`exec` is followed there).
+ *
+ * Recognition without name lists (#4060). Besides a listed runner, ANY call whose operands are the
+ * command and nothing else is a credential call: `[gh] [-flag [value]]... auth token`, or the same
+ * with `auth status` and `--show-token`/`-t`, as a string, an argv array, a template or a const (so
+ * `runCli("auth token")`, `drive(["--hostname", "h", "auth", "token"])`, `invoke("gh auth token")`).
+ * What tells a runner from a parser handed prose is the operand: prose has other words before or
+ * after the command (`substitutionLines('... gh auth token ...')`), a command does not. Excluded,
+ * because they take text and never run it: the language's own console, string, array and JSON
+ * methods, a matcher or test-runner call, and an in-file function that runs no command. The limit:
+ * an IMPORTED helper that merely formats and is handed exactly the command (`format("gh auth token")`)
+ * is read as a runner, the safe direction; an in-file one is followed and is not. A printer passed
+ * by member reference (`forEach(sink.show)`) is followed when `sink` is an object literal in this
+ * file. It also refuses a
  * few harmless uses, by design: the output passed to a call that is not a pure
  * conversion (`new TextDecoder().decode(r.stdout)`, a `GH_TOKEN` handed to a
  * child's env) is a violation, since a call is where a value gets printed.
@@ -119,6 +129,48 @@ function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeC
   return !!status && SHOW_TOKEN.test(text.slice(status.index));
 }
 
+/**
+ * The operands ARE the command, with no other word among them (#4060): `gh auth token`, `auth token`,
+ * `--hostname h auth token`, `["auth", "status", "--show-token"]`. No callee name is read. What tells a
+ * runner from a parser handed prose is the operand itself: a command is `[gh] [-flag [value]]... auth
+ * token` and ends there, while prose has other words before it (`run gh auth token`), after it
+ * (`... gh auth token ...`) or on both sides.
+ */
+function isBareCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
+  const whole = operands.flatMap((o) => commandPieces(o, checker)).join(" ").replace(/\s+/g, " ").trim();
+  const each = operands.map((o) => commandPieces(o, checker).join(" ").replace(/\s+/g, " ").trim());
+  return [whole, ...each].some((text) => bareCommand(text));
+}
+
+function bareCommand(text: string): boolean {
+  const tokens = text.split(" ").filter(Boolean);
+  const at = tokens.findIndex((t, i) => t === "auth" && (tokens[i + 1] === "token" || tokens[i + 1] === "status"));
+  if (at === -1) return false;
+  const isFlagOrValue = (t: string, i: number, all: string[]): boolean => t.startsWith("-") || (i > 0 && all[i - 1].startsWith("-"));
+  const head = tokens.slice(0, at);
+  if (!head.every((t, i) => (i === 0 && /^(?:\S*\/)?gh(?:\.exe)?$/.test(t)) || isFlagOrValue(t, i, head))) return false;
+  const tail = tokens.slice(at + 2);
+  if (!tail.every((t, i) => isFlagOrValue(t, i, tail))) return false;
+  return tokens[at + 1] === "token" || SHOW_TOKEN.test(` ${tail.join(" ")}`);
+}
+
+/**
+ * The ECMAScript and console API: methods that take text and do not run it. This is the language's own
+ * surface, not a list of test helpers or runners; every other callee is read by its operands.
+ */
+const BUILTIN_METHODS = new Set([
+  ...CLEAN_BOOL_METHODS, ...MUTATORS, ...PREFIX_METHODS,
+  "split", "join", "replace", "replaceAll", "match", "matchAll", "search", "trim", "concat", "padEnd", "padStart", "repeat", "localeCompare", "normalize",
+  "log", "info", "warn", "error", "debug", "write", "from", "of", "assign", "freeze", "fromEntries", "resolve", "reject", "all", "stringify", "parse",
+]);
+const BUILTIN_FUNCTIONS = new Set(["String", "Number", "Boolean", "Symbol", "RegExp", "Array", "Object", "parseInt", "parseFloat", "BigInt", "require", "import"]);
+
+function isLanguageBuiltin(callee: string): boolean {
+  if (/^(?:console|JSON|Math|Object|Array|String|Number|Promise|Reflect|process\.std(?:out|err))\b/.test(callee)) return true;
+  const last = callee.split(".").pop() ?? callee;
+  return callee.includes(".") ? BUILTIN_METHODS.has(last) : BUILTIN_FUNCTIONS.has(last);
+}
+
 function calleeText(node: ts.CallExpression | ts.NewExpression | ts.TaggedTemplateExpression): string {
   const callee = ts.isTaggedTemplateExpression(node) ? node.tag : node.expression;
   return callee.getText();
@@ -168,8 +220,13 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       // A helper written in this file that runs a command, whatever it is called: the caller spells `gh auth token`.
       const fn = localFunction(node);
       if (fn && runsACommandInside(fn) && spellsCredentialCommand(node.arguments, checker)) return true;
-      if (!runsACommand(calleeText(node))) return false;
-      return spellsCredentialCommand(node.arguments, checker);
+      if (runsACommand(calleeText(node)) && spellsCredentialCommand(node.arguments, checker)) return true;
+      // No name list (#4060): whatever the callee is called, operands that are the command and nothing else make
+      // it a runner. An in-file function counts only when it runs a command; the language's own string, array
+      // and console methods are not runners, so a command's text handed to them is prose.
+      const callee = calleeText(node);
+      if (NOT_A_COMMAND.test(callee) || (fn && !runsACommandInside(fn)) || isLanguageBuiltin(callee)) return false;
+      return isBareCredentialCommand(node.arguments, checker);
     }
     return false;
   };
@@ -212,6 +269,15 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
   /** The in-file function a call names, so its parameter carries the value instead of the call being a sink. */
   const functionOf = (expr: ts.Expression): ts.SignatureDeclaration | undefined => {
     if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) return expr;
+    // `forEach(sink.show)` (#4060): a member of an object literal the file declares, written as a method or as a function-valued property.
+    if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.expression)) {
+      const holder = checker.getSymbolAtLocation(expr.expression)?.valueDeclaration;
+      const literal = holder && ts.isVariableDeclaration(holder) && holder.initializer && ts.isObjectLiteralExpression(holder.initializer) ? holder.initializer : undefined;
+      const member = literal?.properties.find((p) => p.name && ts.isIdentifier(p.name) && p.name.text === expr.name.text);
+      if (member && ts.isMethodDeclaration(member)) return member;
+      if (member && ts.isPropertyAssignment(member) && (ts.isArrowFunction(member.initializer) || ts.isFunctionExpression(member.initializer))) return member.initializer;
+      return undefined;
+    }
     if (!ts.isIdentifier(expr)) return undefined;
     const decl = checker.getSymbolAtLocation(expr)?.valueDeclaration;
     if (decl && ts.isFunctionDeclaration(decl)) return decl;
@@ -661,7 +727,7 @@ const MUST_PASS: Record<string, string> = {
     expect(out).toBe("hello");`,
 };
 
-describe("the credential-message check refuses what the regex scanner missed, for listed runners (#4058)", () => {
+describe("the credential-message check refuses what the regex scanner missed, and what a runner omits (#4058, #4060)", () => {
   for (const [name, source] of Object.entries(MUST_REFUSE)) {
     test(`refuses ${name}`, () => {
       expect(findCredentialLeaks(source).length).toBeGreaterThan(0);
