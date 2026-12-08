@@ -69,7 +69,7 @@ import {
   type ReviewFinding,
 } from "./ai-review-rounds";
 import { threadReadingFromJson } from "./ai-review-threads";
-import { classAnchorVerifier, splitDemotionFromThreads } from "./ai-review-split";
+import { splitDemotionFromThreads } from "./ai-review-split";
 import { readPipelineAccount } from "./config-readers";
 import { normaliseRepoPath } from "./repo-path";
 import {
@@ -469,12 +469,7 @@ export function productionSuppression(
   const splitDemotion =
     threadsPath === undefined || threadsPath === ""
       ? null
-      : splitDemotionFromThreads(
-          readOrNull(threadsPath),
-          readPipelineAccount(root),
-          reader.lineTextFor,
-          classAnchorVerifier(readOrNull(threadsPath), reader.lineTextFor),
-        );
+      : splitDemotionFromThreads(readOrNull(threadsPath), readPipelineAccount(root), reader.lineTextFor);
   return {
     gate,
     lineTextFor: reader.lineTextFor,

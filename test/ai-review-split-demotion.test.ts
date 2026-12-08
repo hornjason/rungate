@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { classAnchorVerifier, findingId, splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
-import { productionSuppression } from "../lib/ai-review-suppression";
+import { findingId, splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
 import { carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -502,77 +501,5 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
     readWith(earlierRound(), { ...RERAISED, carries: "0123456789ab" }, f => ((seen = f as Record<string, unknown>), false));
     expect(seen).toBeDefined();
     expect("carries" in (seen as object)).toBe(false);
-  });
-
-  describe("classAnchorVerifier, the deterministic check production wires", () => {
-    const verify = (text: string, raised: Record<string, unknown>, lt: (f: never) => string | undefined = lineText) =>
-      readWith(text, raised, classAnchorVerifier(text, lt));
-
-    test("same file, same line text, same class: held by the earlier round's split", () => {
-      expect(verify(earlierRound(), RERAISED).outcome).toBe("CLEAN");
-    });
-
-    test("a different class at the same line is not held", () => {
-      expect(verify(earlierRound(), classed({ summary: "reworded", [F.defectClass]: "sql-injection" })).outcome).toBe("BLOCKED");
-    });
-
-    test("a finding or a thread naming no class is not held", () => {
-      const bare = finding({ summary: "reworded" });
-      expect(verify(earlierRound(), bare).outcome).toBe("BLOCKED");
-      const unclassed = thread([[finding({ summary: "old wording" }), carryKey(finding({ summary: "old wording" }), LINE_TEXT) as string]]);
-      expect(verify(unclassed, RERAISED).outcome).toBe("BLOCKED");
-    });
-
-    test("another line text, or an unreadable line, is not held", () => {
-      expect(verify(earlierRound(), RERAISED, () => "return other();").outcome).toBe("BLOCKED");
-      expect(verify(earlierRound(), RERAISED, () => undefined).outcome).toBe("BLOCKED");
-    });
-
-    test("a shared thread of differing classes vouches for none of its findings, its own keys included", () => {
-      const second = classed({ summary: "a second defect on the same line", [F.defectClass]: "other-class" });
-      expect(verify(sharedWithMine(), RERAISED).outcome).toBe("BLOCKED");
-      expect(verify(sharedWithMine(), second).outcome).toBe("BLOCKED");
-      const v = classAnchorVerifier(sharedWithMine(), lineText);
-      expect(v(RERAISED, carryKey(RERAISED, LINE_TEXT) as string)).toBe(false);
-      expect(v(second, carryKey(second, LINE_TEXT) as string)).toBe(false);
-    });
-
-    test("a shared thread whose findings all hold one class at one anchor vouches for that class", () => {
-      const sibling = classed({ summary: "the same class, a sibling wording" });
-      const text = thread([
-        [sibling, carryKey(sibling, LINE_TEXT) as string],
-        [RERAISED, carryKey(RERAISED, LINE_TEXT) as string],
-      ]);
-      expect(verify(text, RERAISED).outcome).toBe("CLEAN");
-      expect(verify(text, classed({ summary: "x", [F.defectClass]: "sql-injection" })).outcome).toBe("BLOCKED");
-    });
-
-    test("an unreadable or empty thread list answers false", () => {
-      for (const text of [null, "", "not json", "{}"]) {
-        const v = classAnchorVerifier(text, lineText);
-        expect(v(RERAISED, earlierKey)).toBe(false);
-      }
-    });
-
-    test("end to end: productionSuppression wires it, so a reworded re-raise clears in use", () => {
-      const root = mkdtempSync(join(tmpdir(), "split-4089-"));
-      try {
-        mkdirSync(join(root, "lib"), { recursive: true });
-        mkdirSync(join(root, ".claude"), { recursive: true });
-        const lines = Array.from({ length: 30 }, (_, i) => (i + 1 === LINE ? LINE_TEXT : `// line ${i + 1}`));
-        writeFileSync(join(root, FILE), lines.join("\n") + "\n");
-        writeFileSync(join(root, ".claude", "rungate.json"), JSON.stringify({ board: { pipelineAccount: ACCOUNT } }));
-        const threadsPath = join(root, "threads.json");
-        writeFileSync(threadsPath, earlierRound());
-        const gate = productionSuppression(threadsPath, root, {}).splitDemotion;
-        expect(gate).not.toBeNull();
-        const same = (gate as NonNullable<typeof gate>)(RERAISED);
-        expect(same.demote, same.reason).toBe(true);
-        const other = (gate as NonNullable<typeof gate>)(classed({ summary: "reworded", [F.defectClass]: "sql-injection" }));
-        expect(other.demote).toBe(false);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    });
   });
 });

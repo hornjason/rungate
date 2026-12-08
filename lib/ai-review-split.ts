@@ -43,14 +43,9 @@ import { createHash } from "node:crypto";
 import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import {
-  AI_REVIEW_FINDING_FIELDS,
-  defectClassSlug,
-  threadClassFrom,
-  threadKeyFrom,
   type SplitDemotionDecision,
   type SplitDemotionGate,
 } from "./scaffold/ai-review-findings";
-import { AI_REVIEW_THREAD_KEY_MARKER } from "./scaffold/ai-review-step";
 
 /** `split to #N`, as the carry step's jq reads it. */
 const SPLIT_TO = /split to #(\d+)/gi;
@@ -86,77 +81,6 @@ const FINDING_ID = /^[0-9a-f]{12}$/;
  * still selects nothing; a caller that supplies one is what turns id selection on.
  */
 export type SameFindingVerifier = (finding: unknown, threadKey: string) => boolean;
-
-/**
- * #4089: the defect class each finding key's thread section was posted under,
- * read from the same bytes the gate reads. A shared thread holds one section per
- * finding (each ends in its own key marker, its class marker just before), so a
- * key's class is read from the text between the previous marker and its own.
- * A key whose section names no class maps to `null`.
- */
-function classesByKey(body: unknown): Map<string, string | null> {
-  const out = new Map<string, string | null>();
-  if (typeof body !== "string") return out;
-  const opener = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `;
-  let from = 0;
-  for (let at = body.indexOf(opener); at !== -1; at = body.indexOf(opener, at + opener.length)) {
-    const end = body.indexOf("-->", at);
-    if (end === -1) break;
-    const key = threadKeyFrom(body.slice(0, end + 3));
-    if (key !== null && !out.has(key)) out.set(key, threadClassFrom(body.slice(from, at)));
-    from = end + 3;
-  }
-  return out;
-}
-
-/**
- * #4089: the deterministic `SameFindingVerifier` the production caller wires.
- * It answers `true` only when ALL of: the thread held under `threadKey` names a
- * defect class; the finding names the SAME class; and the finding's file and
- * the TEXT of its cited line are the thread's (`anchorOnlyKey` equal, which
- * carries the file). Two defects at one line are told apart by their class: a
- * finding with no class, a thread with none, or two different classes confirm
- * nothing. That is a coarser identity than a verifier's ballot (#3979), and it
- * errs toward blocking: two defects of one class at one line are read as one.
- * The line RANGE is the gate's own: the issue the reply names must quote the
- * finding's file:line (`quotesFileLine`). A thread shared by several findings
- * vouches for them only when all hold one class at one anchor (a thread of
- * differing classes answers `false` for every key, its own included).
- * Total: an unreadable thread list or a finding with no key answers `false`.
- */
-export function classAnchorVerifier(
-  text: string | null,
-  lineTextFor: (finding: never) => string | undefined,
-): SameFindingVerifier {
-  const classes = new Map<string, string | null>();
-  try {
-    const parsed: unknown = text === null || text === "" ? null : JSON.parse(text);
-    if (Array.isArray(parsed)) {
-      for (const t of parsed) {
-        if (t === null || typeof t !== "object") continue;
-        const section = classesByKey((t as { body?: unknown }).body);
-        // A thread shared by several findings: one reply answers the thread, not
-        // a finding, so a finding's own key being in it proves nothing (it would
-        // read `true` for every finding in the thread). Such a thread vouches
-        // for a key only when EVERY key it holds has one class and one anchor.
-        const anchors = new Set([...section.keys()].map(k => anchorOnlyKey(k)));
-        const held = new Set(section.values());
-        const uniform = section.size <= 1 || (held.size === 1 && !held.has(null) && anchors.size === 1 && !anchors.has(null));
-        for (const [k, c] of section) if (!classes.has(k)) classes.set(k, uniform ? c : null);
-      }
-    }
-  } catch {
-    classes.clear();
-  }
-  return (finding: unknown, threadKey: string): boolean => {
-    const held = classes.get(threadKey);
-    if (held === undefined || held === null) return false;
-    const mine = defectClassSlug((finding as Record<string, unknown> | null)?.[AI_REVIEW_FINDING_FIELDS.defectClass]);
-    if (mine === null || mine !== held) return false;
-    const anchor = anchorOnlyKey(carryKey(finding, lineTextFor(finding as never)));
-    return anchor !== null && anchor === anchorOnlyKey(threadKey);
-  };
-}
 
 function sameLogin(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
