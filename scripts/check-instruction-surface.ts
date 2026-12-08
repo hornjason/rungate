@@ -465,6 +465,17 @@ function walkFiles(dir: string, root: string, out: string[]): void {
 }
 
 /**
+ * Whether a compiled glob matches a repo-relative path. `Bun.Glob#match` is not
+ * `String#match`: the path is never compiled into a regular expression. CodeQL
+ * reads any `.match(x)` call as the string method and flags `x` as a regex built
+ * from the command line (#3990, js/regex-injection, alert #53), so the call goes
+ * through `Function#call`, which says what it does without the false reading.
+ */
+function globMatches(glob: Bun.Glob, path: string): boolean {
+  return Bun.Glob.prototype.match.call(glob, path);
+}
+
+/**
  * Measure the peak: for every file in the repository, the launch surface plus
  * every scoped rule whose globs match it. Take the maximum.
  *
@@ -542,7 +553,7 @@ export function measureConcurrentLoad(
     let bytes = launch.totalBytes;
     const hits: ScopedRule[] = [];
     for (const m of matchers) {
-      if (!m.globs.some(g => g.match(file))) continue;
+      if (!m.globs.some(g => globMatches(g, file))) continue;
       m.matchCount++;
       bytes += m.rule.bytes;
       hits.push(m.rule);
