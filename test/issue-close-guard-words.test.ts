@@ -17,7 +17,7 @@ setDefaultTimeout(30_000);
 
 const CLOSE = `gh issue ${["clos", "e"].join("")}`;
 const env = {} as NodeJS.ProcessEnv;
-const one = (issue: string, repo: string) => ({ kind: "one", issue, repo });
+const one = (issue: string, repo: string) => ({ kind: "one" as const, issue, repo });
 
 describe("#4121: a flag value is never read as a flag", () => {
   test.each([
