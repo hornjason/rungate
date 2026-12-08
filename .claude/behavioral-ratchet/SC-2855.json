@@ -1,0 +1,7 @@
+{
+  "id": "SC-2855",
+  "issue": 4074,
+  "date": "2026-12-08",
+  "unmeasured": true,
+  "reason": "is ticked by test/rungate-upgrade.test.ts, which runs the real `upgrade` function against a real git repository and bare remote with stand-ins for gh, bun install and bunx, and the real command as a process against a local registry that answers 404. It does not run against npm, a real consumer or a live pull request: whether rungate-bot's token pushes and opens the pull request on fleetglass or asaCommandCenter is first observed by SC-2859's run."
+}

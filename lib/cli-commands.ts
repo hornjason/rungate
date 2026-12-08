@@ -355,6 +355,14 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Wait on a PR and print one terminal state: merged, red, closed, blocked or held-by-review",
     usage: "rungate pr-wait --pr <N> [--repo <owner/name>] [--max-min <minutes>]",
   },
+  // SC-2855, ADR-050: the pin pull request a release needs, opened by the
+  // tool. It runs in the consumer's working directory, so no projectRootFlag
+  // (the script defaults its root to the cwd and takes --project-root itself).
+  upgrade: {
+    script: "lib/rungate-upgrade.ts",
+    summary: "Set the rungate pin in package.json and bun.lock, run that version's scaffold --fix, and open one rungate-upgrade pull request",
+    usage: "rungate upgrade <version> [--project-root <dir>] [--registry <url>] [--base <branch>]",
+  },
   // Step 5 of ADR-003, as ADR-021 reworded it: the `blocked by` links an
   // accepted ADR's Decomposition declares, never the order of the milestones
   // (SC-2606). AGENTS.md rule 4 — ordering is data, not prose.
