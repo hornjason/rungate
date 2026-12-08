@@ -151,9 +151,9 @@ export const LIVE_GITHUB: BoardSnapshotGitHub = {
     // while the same head's dispatch run (no PR event, no read) was green. The fallback keeps a
     // run with no board token (a fork, a repo with no board) on the read it made before; when
     // both are refused the error names both, so neither cause is lost.
-    // Limit: a consumer on the default tracker secret gets no RUNGATE_BOARD_TOKEN in a
-    // pull_request run (the scaffold omits it), so this read is still refused there; that
-    // producer change is #4085.
+    // A consumer on the default tracker secret has no RUNGATE_BOARD_TOKEN, so it is read
+    // through the job-token fallback; the generated tracker job grants `pull-requests: read`
+    // (#4085, `trackerPermissions` in lib/scaffold/steps.ts), and the `builtin-ok` test covers it.
     const args = ["pr", "view", String(pr), "-R", repo, "--json", "closingIssuesReferences"];
     let raw: string;
     try {
