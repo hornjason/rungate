@@ -107,6 +107,8 @@ export type SpecSource =
       kind: "ref";
       /** `origin/main`, as given. */
       ref: string;
+      /** True when `ref` is the running pull request's own tree (#4088), not the base branch. */
+      prTree: boolean;
       /** The commit `ref` resolved to, read in the same breath as the content. */
       sha: string;
       /** The path as git spells it — repository-relative, forward slashes. */
@@ -146,6 +148,9 @@ export type SpecSource =
  * it is behind the remote for exactly as long as nobody pulls.
  */
 export const DEFAULT_SPEC_REF = "origin/main";
+
+/** The tree a running pull request's job checked out (#4088): the PR's merge ref in a `pull_request` job. */
+export const PR_TREE_REF = "HEAD";
 
 /**
  * `origin/main` -> `{ remote: "origin", branch: "main" }`, or null when the
@@ -228,8 +233,17 @@ export function resolveSpecSource(opts: {
   ref?: string;
   git: GitRunner;
   realpath?: RealPath;
+  /**
+   * #4088: the run is inside a pull request, so the spec is read as the PR
+   * leaves it — from `HEAD`, the tree the job checked out — and not from
+   * `origin/main`. A PR that ticks a criterion and closes its only issue is
+   * otherwise judged against two trees. Nothing is fetched: `HEAD` is local,
+   * and every failure to read it is UNMEASURED, never a fall back to main.
+   */
+  prTree?: boolean;
 }): SpecSource {
-  const ref = opts.ref ?? DEFAULT_SPEC_REF;
+  const prTree = opts.prTree === true;
+  const ref = prTree ? PR_TREE_REF : (opts.ref ?? DEFAULT_SPEC_REF);
   const realpath = opts.realpath ?? LIVE_REALPATH;
 
   // IS THERE A REPOSITORY AT ALL, FIRST — and is `git` even runnable.
@@ -364,9 +378,11 @@ export function resolveSpecSource(opts: {
     };
   }
 
-  const fetchArgs = fetchArgsFor(ref);
+  const fetchArgs = prTree ? null : fetchArgsFor(ref);
   let staleness: string | null = null;
-  if (fetchArgs === null) {
+  if (prTree) {
+    staleness = null;
+  } else if (fetchArgs === null) {
     staleness = `${ref} does not name a remote and a branch, so nothing was fetched and it is as old as the last one`;
   } else {
     const fetched = opts.git(fetchArgs);
@@ -572,6 +588,7 @@ export function resolveSpecSource(opts: {
   return {
     kind: "ref",
     ref,
+    prTree,
     sha,
     path,
     content: shown.stdout,
@@ -603,7 +620,7 @@ export function describeSpecSource(source: SpecSource): string {
     source.staleness,
   ].filter((s): s is string => s !== null);
   return (
-    `spec read from ${source.ref} at ${source.sha.slice(0, 8)} (${source.path})` +
+    `spec read from ${source.prTree ? `${source.ref} (the PR's tree)` : source.ref} at ${source.sha.slice(0, 8)} (${source.path})` +
     (notes.length > 0 ? ` — ${notes.join("; ")}` : "")
   );
 }

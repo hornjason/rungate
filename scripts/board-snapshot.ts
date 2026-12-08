@@ -917,6 +917,8 @@ export async function main(
   }
 
   // **THE SPEC COMES FROM `origin/main`, AND THE LINE BELOW SAYS SO** — D3.
+  // (Inside a running pull request it comes from `HEAD` instead, and the line
+  // says that: #4088, at the call below.)
   // This was a bare `readFileSync` until 2026-11-08, so every reading it
   // produced was scoped by whichever branch the caller stood on and the
   // output named none of them. A branch mid-edit on a Phase placement table
@@ -930,7 +932,16 @@ export async function main(
   // to disk — that is the working-tree read wearing a repair, and it fires
   // in exactly the case where the two disagree most.
   const specPath = isAbsolute(specArg) ? specArg : join(root, specArg);
-  const source = resolveSpecSource({ root, absPath: specPath, git: git(root) });
+  // #4088. Inside a running pull request the spec is read as the PR leaves it
+  // (`HEAD`, the tree the job checked out), the same condition under which
+  // `openAfterPr` reads the issues as the PR leaves them: a PR that ticks its
+  // criterion and closes its only issue is otherwise judged against two trees.
+  // Outside a PR, everything above stands. A `--pr`/event that names no number
+  // is an error the issue half already says; it is not evidence of a PR, so
+  // the spec stays on D3's `origin/main` there.
+  const running = runningPullRequest(values.pr, env);
+  const inPullRequest = "pr" in running && running.pr !== null;
+  const source = resolveSpecSource({ root, absPath: specPath, git: git(root), prTree: inPullRequest });
   // ALWAYS, never only on the interesting arm. A provenance line that
   // appears when something is odd teaches the reader that silence means
   // origin/main, and silence is also what a broken emitter looks like.
@@ -1003,7 +1014,6 @@ export async function main(
   // decider `criterionAnswer` never sees a PR. A list that cannot be read
   // omits `repoIssues` (UNMEASURED), as an unreadable sweep does: an unread
   // list is not an empty one, and reading it as empty is today's false red.
-  const running = runningPullRequest(values.pr, env);
   let closedByPr = new Set<number>();
   let closingUnread: string | null = "error" in running ? running.error : null;
   if ("pr" in running && running.pr !== null && gh.readClosingReferences !== undefined) {
