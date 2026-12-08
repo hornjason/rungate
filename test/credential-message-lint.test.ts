@@ -9,9 +9,9 @@
  * look. This is a taint analysis over the TypeScript AST instead, with the
  * checker's symbols so a shadowed name is a different variable.
  *
- * What it does, in one paragraph. A CALL is a credential call when the string
- * literals among its own arguments (a command string, an argv array, a const
- * the argument names, a `+` or template of those) spell `gh ... auth token`, or
+ * What it does, in one paragraph. A CALL to a LISTED runner (callee named for
+ * exec/spawn/run/gh, or an in-file helper that runs a command) is a credential call when the string
+ * literals among its arguments (a command string, an argv array, a const it names, a `+` or template) spell `gh ... auth token`, or
  * `gh ... auth status` with `--show-token`/`-t`. Its result is TAINTED. Taint
  * flows through property reads, method calls, concatenation, templates,
  * destructuring, array/object literals, assignments, `push`-style mutation and
