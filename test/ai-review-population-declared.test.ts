@@ -33,6 +33,7 @@ import {
   main,
   populationDeclared,
   populationOwed,
+  populationOwedRefusal,
   populationVerdict,
   threadBody,
   threadKeyFrom,
@@ -185,6 +186,37 @@ describe("#1818: which class threads still owe a population", () => {
     expect(populationOwed([{ body: classBody, replies: [{ body: STATED, bot: false }] }])).toMatchObject({ status: "MEASURED", owed: [] });
     const bot = populationOwed([{ body: classBody, replies: [{ body: STATED, bot: true }] }]);
     expect(bot.status === "MEASURED" ? bot.owed.length : -1).toBe(1);
+  });
+
+  /**
+   * #4098: a person's `population:` reply that misses the form (words between
+   * "defective" and the dash) read exactly like no reply. It still owes, but
+   * the refusal says a reply was there and what form it must take.
+   */
+  test("PD-6b: a population: reply that misses the form still owes, and the refusal names the near miss and the form", () => {
+    const near = "  Population: 3 sites, 0 defective on this branch — search: x";
+    const r = populationOwed([{ body: classBody, replies: [{ body: "ok", bot: false }, { body: near, bot: false }] }]);
+    expect(r.status).toBe("MEASURED");
+    const owed = r.status === "MEASURED" ? r.owed : [];
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain("Five REST reads are unpaginated");
+    expect(owed[0]).toContain(
+      'has a population: reply that doesn\'t match the form "population: N sites, M defective — search: <what>" ' +
+        '(nothing between "defective" and the dash; N at least 1, M at most N)',
+    );
+    expect(populationOwedRefusal(owed)).toContain("doesn't match the form");
+    // A bot's near miss is not a person's reply: it reads as no reply.
+    const bot = populationOwed([{ body: classBody, replies: [{ body: near, bot: true }] }]);
+    expect(bot.status === "MEASURED" ? bot.owed[0] : "").not.toContain("doesn't match the form");
+    // A counted-wrong reply (M above N) is a near miss too.
+    const wrong = populationOwed([{ body: classBody, replies: [{ body: "population: 1 sites, 2 defective — search: x", bot: false }] }]);
+    expect(wrong.status === "MEASURED" ? wrong.owed[0] : "").toContain("doesn't match the form");
+  });
+
+  test("PD-6c: a thread with no population: reply reads as before, with no near-miss words", () => {
+    const r = populationOwed([{ body: classBody, replies: [{ body: "fixed in abc123, the other sites population is fine", bot: false }] }]);
+    expect(r.status === "MEASURED" ? r.owed[0] : "").not.toContain("doesn't match the form");
+    expect(r.status === "MEASURED" ? r.owed[0] : "").toContain("(declared population");
   });
 
   test("PD-8: a thread that names no class owes nothing", () => {
