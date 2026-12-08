@@ -113,7 +113,7 @@ describe("SC-2845: scaffold-project hands --board and --hold-labels to board-ini
   test("SC-2845: --board with no value is refused before anything is written", () => {
     const d = mkdtempSync(join(tmpdir(), "setup-board-flags-"));
     try {
-      const r = spawnSync("bun", [join(import.meta.dir, "..", "scripts", "scaffold-project.ts"), d, "--board", "--fix"],{ encoding: "utf8" });
+      const r = spawnSync("bun", [join(import.meta.dir, "..", "scripts", "scaffold-project.ts"), d, "--board", "--fix"], { encoding: "utf8" });
       expect(r.status).toBe(1);
       expect(r.stderr).toContain("--board needs `new` or a project id");
     } finally {
