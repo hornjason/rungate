@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4050-nuc-w111",
+      "paths": [
+        "CODE-MAP.md"
+      ],
+      "issue": 4050
+    }
+  ]
+}

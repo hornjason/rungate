@@ -355,10 +355,6 @@ const BARE_SYNC_BANKED: readonly string[] = [
   // until a check proves a person wrote case 2991's confirmedBy. Delete this line in the
   // change that ticks it.
   "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-M1",
-  // Claimed by the registry-gating tests (#3991), but deliberately unticked until
-  // the no-network job is green on main (#3977 fix-forward). Delete this line
-  // in the change that ticks it.
-  "SPEC-TO-BOARD-PIPELINE-SPEC.md::SC-2851",
   // Built and claimed by a dedicated test; the tick was never run.
   "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2131",
   "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2132",

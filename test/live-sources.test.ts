@@ -2,11 +2,11 @@
  * ADR-048 row 2 (#3942): the declared list of cases whose verdict reads outside
  * the tree, and the reading the no-network CI job takes of it.
  *
- * This file does not claim the criterion the rows serve: SC-2851 also asks that
- * the no-network job go red naming what the list misses, and that job is red on
- * main until #3977's fix-forward lands, so a tick here would say it held. What
- * it proves is the list, the job's reader, and (#3943, #3991) that every file
- * holding a declared `release` case gates it on `registryCasesRun`.
+ * This file does not claim the criterion the rows serve; test/protect-merge-base.test.ts
+ * does, once the no-network job was green on main (#3977's fix-forward landed) and
+ * PROTECT-1 was gated by the merge-base rule (#4050). What this file proves is the
+ * list, the job's reader, and (#3943, #3991) that every file holding a declared
+ * `release` case gates it on `registryCasesRun`.
  */
 import { describe, test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
