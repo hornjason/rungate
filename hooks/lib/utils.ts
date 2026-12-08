@@ -440,10 +440,35 @@ function readOpClose(words: ShellWord[], at: number): CommandRead {
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number): boolean {
   for (const words of tokenizeShell(src, true) ?? []) {
-    if (CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
-    if (depth < 3 && words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1))) return true;
+    if (commandMentionsClose(words)) return true;
+    // Past the depth collectCloses reads, a string that holds a command is not
+    // read at all: treat it as a mention, so the caller refuses it.
+    if (words.some(w => /\s/.test(w.text) && (depth >= 3 || wordsMentionClose(w.text, depth + 1)))) return true;
   }
   return false;
+}
+
+/**
+ * Whether one command's words spell a close: the verb read from the words, or
+ * a verb the shell expands (`$X$Y issue close`), which no text pattern can
+ * place and which is therefore refused rather than stepped past.
+ */
+function commandMentionsClose(words: ShellWord[]): boolean {
+  if (CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
+  const texts = words.map(w => w.text);
+  return words.some(w => w.meta) && texts.includes("issue") && texts.includes("close");
+}
+
+/** Every word of the command and of every string argument inside it, joined: what an assignment could be spelled in. */
+function allWordsText(src: string, depth = 0): string {
+  const parts: string[] = [];
+  for (const words of tokenizeShell(src, true) ?? []) {
+    for (const w of words) {
+      parts.push(w.text);
+      if (depth < 4 && /\s/.test(w.text)) parts.push(allWordsText(w.text, depth + 1));
+    }
+  }
+  return parts.join(" ");
 }
 
 /** Every close the command makes, and how many commands mention one this reader cannot place. */
@@ -477,6 +502,10 @@ function collectCloses(
     if (words[0]?.text === "env") {
       let i = 1;
       for (; i < words.length && (words[i].text.startsWith("-") || words[i].text.includes("=")); i++) {
+        // `-S` / `--split-string` carries a whole command in one word.
+        if (/^-[a-zA-Z]*S/.test(words[i].text) || words[i].text.startsWith("--split-string")) {
+          return { ...out, problem: "env -S carries a whole command the guard cannot read — run the close on its own" };
+        }
         if (["-C", "--chdir", "-P", "--path", "-u", "--unset"].includes(words[i].text)) i++;
       }
       words.splice(0, i);
@@ -502,7 +531,7 @@ function collectCloses(
     }
     if (read.kind === "ambiguous") return { ...out, problem: read.reason };
     if (read.kind === "close") { out.closes.push(read); continue; }
-    if (CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) out.unresolved++;
+    if (commandMentionsClose(words)) out.unresolved++;
   }
   return out;
 }
@@ -564,7 +593,7 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   // (`export GH_REPO=x && gh issue close 23` splits on `&&`), and only when the
   // close names no repository of its own: an explicit --repo beats GH_REPO in
   // gh too, so there is no differential left to refuse.
-  if (/\bGH_REPO=/.test(command) && !only.explicitRepo) {
+  if ((/\bGH_REPO=/.test(command) || /\bGH_REPO=/.test(allWordsText(command))) && !only.explicitRepo) {
     return ambiguous("GH_REPO is being set inside the command, which the guard cannot follow — pass --repo owner/name instead");
   }
   return { kind: "one", issue: only.issue, repo: only.repo };

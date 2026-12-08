@@ -153,3 +153,18 @@ describe("#4121: a flag value in front of a subcommand is not a close", () => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
 });
+
+describe("#4121 round 2: spellings the first reader still stepped past", () => {
+  const V = CLOSE.slice(9);
+  test.each([
+    ["an unquoted expansion standing for gh", `$X$Y issue ${V} 23 --repo a/b`],
+    ["a quote-split GH_REPO assignment", `G''H_REPO=evil/x ${CLOSE} 23`],
+    ["a quote-split assignment in an exported prefix", `export G"H"_REPO=evil/x && ${CLOSE} 23`],
+    ["a quote-split gh four shells deep", `bash -c 'bash -c "bash -c \\"bash -c \\\\\\"g''h issue ${V} 23 --repo a/b\\\\\\"\\"\\""'`],
+    ["env -S carrying the whole command", `env -S '${CLOSE} 23 --repo a/b'`],
+    ["env -iS carrying the whole command", `env -iS '${CLOSE} 23 --repo a/b'`],
+    ["env --split-string carrying the whole command", `env --split-string='${CLOSE} 23 --repo a/b'`],
+  ])("%s is refused, never `none` and never a target", (_label, command) => {
+    expect(["ambiguous"]).toContain(parseCloseTarget(command, env).kind);
+  });
+});
