@@ -433,6 +433,19 @@ describe("#1700: ci.suiteReadsTracker", () => {
         expect(handsOverToken(job), `the ${b.what} job lost the built-in GITHUB_TOKEN`).toBe(true);
       });
 
+      test(`${b.what}: a default-secret consumer's suite step carries RUNGATE_BOARD_TOKEN too (#4085)`, () => {
+        // The closing-reference read prefers the board credential and falls
+        // back to the job token (#4081); a consumer on the built-in secret
+        // got no RUNGATE_BOARD_TOKEN, so the reading went UNMEASURED.
+        const job = suiteJob(emitWith({ ...b.ci, suiteReadsTracker: true }), b.job);
+        expect(job.length, `the ${b.what} suite job was not found, so this case read nothing`).toBeGreaterThan(0);
+        expect(
+          /^ {10}RUNGATE_BOARD_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m.test(job),
+          `the ${b.what} default-secret job was not handed RUNGATE_BOARD_TOKEN`,
+        ).toBe(true);
+        expect(handsOverToken(job), `the ${b.what} job lost the built-in GITHUB_TOKEN`).toBe(true);
+      });
+
       test(`${b.what}: naming the built-in explicitly is byte-identical to naming nothing`, () => {
         // Otherwise the default path has two spellings that drift apart,
         // and a consumer who writes the obvious thing gets a diff in their

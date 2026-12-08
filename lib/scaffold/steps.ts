@@ -4254,6 +4254,11 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // below, which `tracker` already gates: moving the call inside the gate
   // narrows the blast radius without narrowing the guard. Review of #1712.
   const tokenSecretName = tracker ? trackerTokenSecret(harness?.ci) : DEFAULT_TRACKER_SECRET;
+  // #4085: RUNGATE_BOARD_TOKEN is emitted for the default secret too, as the
+  // job's own token. The closing-reference read prefers the board credential
+  // and falls back to the job token; with the name unset in a pull_request
+  // run the reading went UNMEASURED. Same value as GITHUB_TOKEN, so no scope grows.
+  const boardTokenLine = `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`;
   const trackerTokenNote =
     tokenSecretName === DEFAULT_TRACKER_SECRET
       ? `\n          # ci.suiteReadsTracker. Read-only, and paired with \`issues: read\`\n          # on the job above — the workflow declares \`contents: read\` and nothing else,\n          # so every other scope on this token is \`none\` and a tracker read\n          # is a 403 whatever this line says.`
@@ -4266,7 +4271,7 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
     : `\n          # ci.testSecrets — each named secret, handed to the suite under its own\n          # name (#2594). Unset is empty, and the reader that needs it says so.` +
       secretNames.map((n) => `\n          ${n}: \${{ secrets.${n} }}`).join("");
   const trackerTokenEnv = tracker || secretNames.length > 0
-    ? `\n        env:${tracker ? `${trackerTokenNote}\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}` : ""}${secretEnv}`
+    ? `\n        env:${tracker ? `${trackerTokenNote}\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${boardTokenLine}` : ""}${secretEnv}`
     : "";
   const trackerPermissions = tracker
     ? `\n    # ci.suiteReadsTracker. The step below reads milestones and issues;\n    # without this the token it is handed has no scope for either.\n    permissions:\n      contents: read\n      issues: read`
@@ -4319,7 +4324,7 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
         with:
 ${bunStep}
 ${setupBunEnv("        ")}`,
-        tokenEnv: `          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}${secretEnv}`,
+        tokenEnv: `          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${boardTokenLine}${secretEnv}`,
       })
     : "";
   const ciYml = shards > 1
