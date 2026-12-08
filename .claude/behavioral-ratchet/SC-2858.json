@@ -1,0 +1,7 @@
+{
+  "id": "SC-2858",
+  "issue": 4077,
+  "date": "2026-12-08",
+  "unmeasured": true,
+  "reason": "is ticked by test/setup-steps.test.ts, which builds a tree with and without rungate-upgrade.yml, feeds readSetup a stubbed secret list, and reads the upgrade-token row and the closing line: workflow present with no stored RUNGATE_UPGRADE_TOKEN is OWED and never 'SETUP: nothing owed', a stored one (any case) is MET with its scope unread, an unlistable one is UNMEASURED."
+}

@@ -323,11 +323,18 @@ describe("the CI job that enforces the list", () => {
   const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
   const job = ci.slice(ci.indexOf("\n  test-no-network:"));
 
-  test("exists, is not the required `test`, and is not a dependency of it", () => {
+  test("exists, is not the required `test`, and its result does not decide the suite verdict", () => {
     expect(ci).toContain("\n  test-no-network:");
     const aggregate = ci.slice(ci.indexOf("\n  test:"), ci.indexOf("\n  test-no-network:"));
-    expect(aggregate).toContain("needs: test-shard");
-    expect(aggregate).not.toContain("test-no-network");
+    // CRC-C5 (#4079, ADR-050): the aggregate now waits on the job so the step that
+    // reads "a job this diff added or changed" has its result. That is a reading,
+    // not a verdict: the shard rollup still reads test-shard alone, and the job's
+    // result appears only in the changed-job step's CHANGED_JOB_RESULTS.
+    expect(aggregate).toContain("needs: [test-shard, test-no-network]");
+    expect(aggregate).toContain("SHARD_ROLLUP: ${{ needs.test-shard.result }}");
+    const mentions = aggregate.split("\n").filter(l => l.includes("needs.test-no-network"));
+    expect(mentions).toHaveLength(1);
+    expect(mentions[0]).toContain("CHANGED_JOB_RESULTS:");
   });
 
   test("refuses the network with a namespace, proves it refused, and decides with the declared list", () => {
@@ -538,12 +545,19 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     });
 
     // The attempt scaffold-conformity's top level makes: after an await no frame of the file remains (#3977).
+    // The owner reaches the generated source as hex, which cannot close a string or a statement:
+    // JSON.stringify is not a code sanitiser (#3990, js/bad-code-sanitization).
+    const ownerHex = (owner: string): string => {
+      const hex = Buffer.from(owner).toString("hex");
+      if (!/^[0-9a-f]*$/.test(hex)) throw new Error("hex encoding produced a non-hex digit");
+      return hex;
+    };
     const frameless = (owner: string | null): string => [
       `import { test } from "bun:test";`,
       // the continuation runs from a promise the helper made, so no frame of this file is left on the stack
       `import { go } from "./helper";`,
       owner
-        ? `void (Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T)(${JSON.stringify(owner)}, () => go());`
+        ? `void (Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T)(Buffer.from("${ownerHex(owner)}", "hex").toString(), () => go());`
         : `void go();`,
       `test("waits", async () => { await new Promise((r) => setTimeout(r, 200)); });`,
       ``,

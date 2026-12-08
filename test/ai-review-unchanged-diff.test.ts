@@ -32,6 +32,9 @@ import {
   AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
   AI_REVIEW_REQUIRED_EXIT,
   AI_REVIEW_ROUNDS_STEP_ID,
+  AI_REVIEW_OUTCOME_LINE,
+  AI_REVIEW_SPLIT_REPLAY_MARKER,
+  AI_REVIEW_SPLIT_REPLAY_VAR,
   AI_REVIEW_UNCHANGED_STEP_ID,
   buildMergeDraftsScript,
   buildPersistScript,
@@ -43,6 +46,8 @@ import {
   buildUnchangedScript,
   buildVerifierPrompt,
 } from "../lib/scaffold/ai-review-step.ts";
+import { carryKey } from "../lib/ai-review-rounds.ts";
+import { AI_REVIEW_FINDING_FIELDS, AI_REVIEW_SEVERITIES, threadBody } from "../lib/scaffold/ai-review-findings.ts";
 import { commitFixture, configureFixtureIdentity, initFixtureRepo } from "./helpers/git-fixture.ts";
 
 // Each case builds a real git repository with three merge refs.
@@ -50,6 +55,8 @@ setDefaultTimeout(60_000);
 
 const WORKFLOW = join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml");
 const RUN_ID = "9001";
+/** The release the generated step pins; any value does, the rig's `bunx` ignores it. */
+const PINNED = "0.0.0-test";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, stdio: "pipe", encoding: "utf8" }).trim();
@@ -119,11 +126,24 @@ case "$*" in
   *"/actions/runs/"*) [ -f "$dir/conclusion.txt" ] || exit 22; printf '{"conclusion":"%s"}' "$(cat "$dir/conclusion.txt")" ;;
   *"/compare/"*) [ -f "$dir/compare.json" ] || exit 22; cat "$dir/compare.json" ;;
   *"/comments"*) [ -f "$dir/comments.json" ] || exit 22; cat "$dir/comments.json" ;;
+  *"/graphql"*) [ -f "$dir/graphql.json" ] || exit 22; cat "$dir/graphql.json" ;;
+  *"/issues/"[0-9]*) all="$*"; n="\${all##*/issues/}"; n="\${n%% *}"; [ -f "$dir/issue-$n.json" ] || exit 22; cat "$dir/issue-$n.json" ;;
   *) exit 22 ;;
 esac
 `,
   );
   chmodSync(join(bin, "curl"), 0o755);
+  // #4062: the replay runs the published reader. The rig runs this checkout's own
+  // script in its place, with the arguments `bunx rungate@<v> ai-review-findings <payload>` carries.
+  writeFileSync(
+    join(bin, "bunx"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${JSON.stringify(join(dir, "bunx-argv.txt"))}
+shift 2
+exec bun ${JSON.stringify(join(import.meta.dir, "..", "scripts", "ai-review-findings.ts"))} "$@"
+`,
+  );
+  chmodSync(join(bin, "bunx"), 0o755);
   return { dir, repo, bin, base0, base1, merge0, merge1, mergeChanged };
 }
 
@@ -171,7 +191,7 @@ const decideEnv = (rig: Rig, builtOn: string, over: Record<string, string> = {})
 function digestAt(rig: Rig, merge: string, builtOn: string): string {
   git(rig.repo, "checkout", "-q", merge);
   rmSync(join(rig.dir, "comments.json"), { force: true });
-  const r = run(buildUnchangedScript(), rig, decideEnv(rig, builtOn));
+  const r = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, builtOn));
   return r.outputs.digest ?? "";
 }
 
@@ -197,7 +217,7 @@ describe("UD: the decide step", () => {
 
       // The base moved and was merged in: head B, same diff.
       git(rig.repo, "checkout", "-q", rig.merge1);
-      const same = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1));
+      const same = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1));
       expect(same.code).toBe(0);
       expect(same.outputs).toMatchObject({ unchanged: "yes", of_round: "1", conclusion: "failure", digest: d0, skipped: "0" });
       // UD-3: written onto round 1, as this run's id, in the same ledger comment.
@@ -211,14 +231,14 @@ describe("UD: the decide step", () => {
       // One changed line in the PR's own file: reviewed in full.
       rmSync(join(rig.dir, "patch.json"), { force: true });
       git(rig.repo, "checkout", "-q", rig.mergeChanged);
-      const changed = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1));
+      const changed = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1));
       expect(changed.outputs.unchanged).toBe("no");
       expect(changed.outputs.digest).toMatch(/^[0-9a-f]{40}$/);
       expect(changed.outputs.digest).not.toBe(d0);
       expect(existsSync(join(rig.dir, "patch.json"))).toBe(false);
 
       // The mutant: without the digest comparison it reviews nothing at the changed head.
-      const real = buildUnchangedScript();
+      const real = buildUnchangedScript(PINNED);
       const clause = "$last.digest == $d";
       expect(real.split(clause).length - 1).toBe(1);
       const mutant = real.replace(clause, "true");
@@ -236,7 +256,7 @@ describe("UD: the decide step", () => {
       ledger(rig.dir, [entry(d0, { unchanged: [RUN_ID] })]);
       writeFileSync(join(rig.dir, "conclusion.txt"), "success");
       git(rig.repo, "checkout", "-q", rig.merge1);
-      const r = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1));
+      const r = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1));
       expect(r.outputs).toMatchObject({ unchanged: "yes", skipped: "1", conclusion: "success" });
       const patch = JSON.parse(readFileSync(join(rig.dir, "patch.json"), "utf8")) as { body: string };
       const doc = JSON.parse(patch.body.split("```json\n")[1]!.split("\n```")[0]!) as { rounds: any[] };
@@ -266,7 +286,7 @@ describe("UD: the decide step", () => {
       for (const [name, plant, over] of readings) {
         rmSync(join(rig.dir, "patch.json"), { force: true });
         plant();
-        const r = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1, over));
+        const r = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, over));
         expect({ name, code: r.code, unchanged: r.outputs.unchanged }).toEqual({ name, code: 0, unchanged: "no" });
         expect({ name, patched: existsSync(join(rig.dir, "patch.json")) }).toEqual({ name, patched: false });
       }
@@ -280,10 +300,10 @@ describe("UD: the decide step", () => {
     try {
       git(rig.repo, "checkout", "-q", rig.merge1);
       rmSync(join(rig.dir, "comments.json"), { force: true });
-      expect(run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1)).outputs.skipped).toBe("");
+      expect(run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1)).outputs.skipped).toBe("");
       writeFileSync(join(rig.dir, "comments.json"), "[]");
-      expect(run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1)).outputs.skipped).toBe("0");
-      expect(run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1, { AI_REVIEW_BUILT_ON: "" })).outputs.skipped).toBe("");
+      expect(run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1)).outputs.skipped).toBe("0");
+      expect(run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { AI_REVIEW_BUILT_ON: "" })).outputs.skipped).toBe("");
     } finally {
       rmSync(join(rig.dir, "patch.json"), { force: true });
     }
@@ -296,7 +316,7 @@ describe("UD: the decide step", () => {
       ledger(rig.dir, [entry(d0, { unchanged: ["1", "2"] })], "array");
       writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
       git(rig.repo, "checkout", "-q", rig.merge1);
-      const r = run(buildUnchangedScript(), rig, decideEnv(rig, rig.base1, { AI_REVIEW_EVENT_ACTION: "reopened" }));
+      const r = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { AI_REVIEW_EVENT_ACTION: "reopened" }));
       expect(r.outputs).toMatchObject({ unchanged: "no", digest: d0, skipped: "2" });
     } finally {
       rmSync(join(rig.dir, "patch.json"), { force: true });
@@ -309,7 +329,7 @@ describe("UD: the decide step", () => {
     const finding = (file: string, severity = "high") => ({ severity, file, line: 1, summary: "s" });
     const compare = (...files: string[]) =>
       writeFileSync(join(rig.dir, "compare.json"), JSON.stringify({ files: files.map(filename => ({ filename })) }));
-    const decide = (script = buildUnchangedScript()) => {
+    const decide = (script = buildUnchangedScript(PINNED)) => {
       rmSync(join(rig.dir, "patch.json"), { force: true });
       git(rig.repo, "checkout", "-q", rig.merge1);
       return run(script, rig, decideEnv(rig, rig.base1));
@@ -344,7 +364,7 @@ describe("UD: the decide step", () => {
       expect(decide().outputs.unchanged).toBe("yes");
 
       // The mutant: without the early return the moved file is repeated like any other.
-      const real = buildUnchangedScript();
+      const real = buildUnchangedScript(PINNED);
       const clause = 'if [ -n "${hit}" ]; then finish';
       expect(real.split(clause).length - 1).toBe(1);
       compare("other.txt");
@@ -513,5 +533,189 @@ describe("UD-10 (#3887): the persist step records the base the round was built o
     expect(String(persist.env?.AI_REVIEW_BUILT_ON ?? "")).toContain("steps.ai-review-restore-untrusted.outputs.built_on");
     expect(String(persist.run)).toContain('--arg base "${AI_REVIEW_BUILT_ON:-}"');
     expect(String(persist.run)).toContain("base:(if $base == \"\" then null else $base end)");
+  });
+});
+
+/**
+ * #4062: an unchanged-diff round that would repeat a BLOCKED conclusion is first
+ * replayed against today's review threads, so a finding the shepherd has split to
+ * an open issue (#3891) stops holding the required check red. Serves no
+ * criterion (the issue says so); it moves SUCCESS.md claim 2, a number a run
+ * reports describes the committed tree.
+ */
+describe("#4062: the repeated blocked round is replayed against the split replies", () => {
+  const ACCOUNT = "rungate-bot";
+  const FILE = "src/app.ts";
+  const LINE = 2;
+  const LINE_TEXT = "const cutList = items.slice(0, 100);";
+  const f = AI_REVIEW_FINDING_FIELDS;
+  const blocking = Object.keys(AI_REVIEW_SEVERITIES).filter(s => AI_REVIEW_SEVERITIES[s])[0]!;
+  const raised = {
+    [f.severity]: blocking,
+    [f.file]: FILE,
+    [f.line]: LINE,
+    [f.summary]: "the cut list is not paginated",
+    [f.failureScenario]: "a repository with 200 items loses the last hundred",
+  };
+
+  /** The checkout the replay reads cited lines and the pipeline account from. */
+  function workspace(rig: Rig): string {
+    const ws = join(rig.dir, "ws");
+    mkdirSync(join(ws, "src"), { recursive: true });
+    mkdirSync(join(ws, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(ws, FILE), `const a = 1;\n${LINE_TEXT}\nconst c = 3;\n`);
+    writeFileSync(join(ws, ".claude", "rungate", "config.json"), JSON.stringify({ board: { pipelineAccount: ACCOUNT } }));
+    return ws;
+  }
+
+  interface Plant {
+    reply?: string | null;
+    replyBy?: string;
+    issue?: { state?: string; body?: string; user?: { login: string } } | null;
+    graphql?: "ok" | "errors";
+  }
+
+  /** A blocked round 1 at this diff, the threads and the issue a fresh round would read. */
+  function plant(rig: Rig, p: Plant = {}) {
+    const d0 = digestAt(rig, rig.merge0, rig.base0);
+    ledger(rig.dir, [entry(d0, { findings: [raised] })]);
+    writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
+    const comments = [{ body: threadBody(raised, carryKey(raised, LINE_TEXT)), author: { __typename: "Bot", login: "github-actions[bot]" } }];
+    if (p.reply !== null) comments.push({ body: p.reply ?? "split to #99", author: { __typename: "User", login: p.replyBy ?? ACCOUNT } });
+    const nodes = [{ id: "T1", isResolved: false, comments: { nodes: comments } }];
+    writeFileSync(
+      join(rig.dir, "graphql.json"),
+      JSON.stringify(
+        p.graphql === "errors"
+          ? { errors: [{ message: "boom" }] }
+          : { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } } },
+      ),
+    );
+    rmSync(join(rig.dir, "issue-99.json"), { force: true });
+    if (p.issue !== null) {
+      writeFileSync(
+        join(rig.dir, "issue-99.json"),
+        JSON.stringify({ state: "open", body: `Cut-list pagination, ${FILE}:${LINE}.`, user: { login: ACCOUNT }, ...p.issue }),
+      );
+    }
+    rmSync(join(rig.dir, "patch.json"), { force: true });
+    rmSync(join(rig.dir, "bunx-argv.txt"), { force: true });
+    git(rig.repo, "checkout", "-q", rig.merge1);
+  }
+
+  const decide = (rig: Rig, script = buildUnchangedScript(PINNED)) =>
+    run(script, rig, {
+      ...decideEnv(rig, rig.base1),
+      AI_REVIEW_GRAPHQL_URL: "https://api.example.invalid/graphql",
+      GITHUB_WORKSPACE: workspace(rig),
+      RUNNER_TEMP: rig.dir,
+    });
+
+  test("the only blocking finding has a pipeline `split to #N` reply naming an open issue that quotes its file:line: the repeat is not BLOCKED", () => {
+    const rig = makeRig();
+    plant(rig);
+    const r = decide(rig);
+    expect(r.outputs).toMatchObject({ unchanged: "yes", of_round: "1", conclusion: "success" });
+    expect(r.stdout).toContain("every blocking finding is now held by a split");
+    // The replay ran the published reader, pinned, on round 1's own findings; the step wrote the push onto round 1 as before.
+    const argv = readFileSync(join(rig.dir, "bunx-argv.txt"), "utf8");
+    expect(argv).toContain(`rungate@${PINNED} ai-review-findings `);
+    expect(existsSync(join(rig.dir, "patch.json"))).toBe(true);
+  });
+
+  test("without the reply the same round stays BLOCKED", () => {
+    const rig = makeRig();
+    plant(rig, { reply: null });
+    const r = decide(rig);
+    expect(r.outputs).toMatchObject({ unchanged: "yes", conclusion: "failure" });
+    expect(existsSync(join(rig.dir, "bunx-argv.txt"))).toBe(true); // it was replayed, and said BLOCKED
+  });
+
+  test("every leg of the split still has to hold: a reply by another login, a closed issue, an issue that quotes another line, an unfetched issue", () => {
+    const rig = makeRig();
+    const cases: Array<[string, Plant]> = [
+      ["another login", { replyBy: "someone-else" }],
+      ["issue closed", { issue: { state: "closed" } }],
+      ["issue quotes another line", { issue: { body: `Cut-list pagination, ${FILE}:3.` } }],
+      ["issue unfetched", { issue: null }],
+    ];
+    for (const [name, p] of cases) {
+      plant(rig, p);
+      const r = decide(rig);
+      expect({ name, conclusion: r.outputs.conclusion }).toEqual({ name, conclusion: "failure" });
+    }
+  });
+
+  test("a range the issue quotes holds the finding: `src/app.ts:1-3` covers line 2", () => {
+    const rig = makeRig();
+    plant(rig, { issue: { body: `Cut-list pagination, ${FILE}:1-3.` } });
+    expect(decide(rig).outputs.conclusion).toBe("success");
+  });
+
+  test("threads that cannot be read keep the red, with a notice naming it, and never run the reader", () => {
+    const rig = makeRig();
+    plant(rig, { graphql: "errors" });
+    const r = decide(rig);
+    expect(r.outputs).toMatchObject({ unchanged: "yes", conclusion: "failure" });
+    expect(r.stdout).toContain("could not be read to replay round 1");
+    expect(existsSync(join(rig.dir, "bunx-argv.txt"))).toBe(false);
+  });
+
+  /** A `bunx` that stands in front of the rig's: `body` is its script. */
+  function withBunx(rig: Rig, name: string, body: string) {
+    const dir = join(rig.dir, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "bunx"), `#!/usr/bin/env bash\n${body}\n`);
+    chmodSync(join(dir, "bunx"), 0o755);
+    return run(buildUnchangedScript(PINNED), rig, {
+      ...decideEnv(rig, rig.base1),
+      AI_REVIEW_GRAPHQL_URL: "https://api.example.invalid/graphql",
+      GITHUB_WORKSPACE: workspace(rig),
+      RUNNER_TEMP: rig.dir,
+      // The rig's own bin stays behind the stub: it holds the curl the step reads threads through.
+      PATH: `${dir}:${rig.bin}:${process.env.PATH}`,
+    });
+  }
+
+  test("a runner whose bunx fails keeps the red", () => {
+    const rig = makeRig();
+    plant(rig);
+    expect(withBunx(rig, "bunx-fails", "exit 127").outputs.conclusion).toBe("failure");
+  });
+
+  test("a pinned release from before the replay mode keeps the red: CLEAN with no replay marker is not read", () => {
+    const rig = makeRig();
+    plant(rig);
+    // Ignores the variable, as 0.8.61 does, and says CLEAN about the full gates.
+    const r = withBunx(rig, "bunx-old", `echo "${AI_REVIEW_OUTCOME_LINE} CLEAN"; exit 0`);
+    expect(r.outputs.conclusion).toBe("failure");
+    expect(r.stdout).toContain("still reads blocked");
+    // The same words WITH the marker are what the step reads.
+    expect(withBunx(rig, "bunx-new", `echo "${AI_REVIEW_SPLIT_REPLAY_MARKER}"; echo "${AI_REVIEW_OUTCOME_LINE} CLEAN"; exit 0`).outputs.conclusion).toBe("success");
+  });
+
+  test("a round that passed is repeated as passing, and the replay is not run for it", () => {
+    const rig = makeRig();
+    plant(rig);
+    writeFileSync(join(rig.dir, "conclusion.txt"), "success");
+    expect(decide(rig).outputs.conclusion).toBe("success");
+    expect(existsSync(join(rig.dir, "bunx-argv.txt"))).toBe(false);
+  });
+
+  test("proof it can fail: the step without the replay's verdict arm, or without the replay call, repeats BLOCKED", () => {
+    const rig = makeRig();
+    const real = buildUnchangedScript(PINNED);
+    // What was broken: the arm that turns a CLEAN replay into a passing repeat.
+    const arm = "prior=success; replay_note=";
+    expect(real.split(arm).length - 1).toBe(1);
+    plant(rig);
+    expect(decide(rig, real.replace(arm, "replay_note=")).outputs.conclusion).toBe("failure");
+    // What was broken: the replay call itself (the mutant in the handoff of #4062: drop it).
+    const call = `bunx rungate@${PINNED} ai-review-findings `;
+    expect(real.split(call).length - 1).toBe(1);
+    plant(rig);
+    expect(decide(rig, real.replace(call, "false ")).outputs.conclusion).toBe("failure");
+    // The reader runs in replay mode, set on that one command.
+    expect(real).toContain(`${AI_REVIEW_SPLIT_REPLAY_VAR}=1 bunx`);
   });
 });

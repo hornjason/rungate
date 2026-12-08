@@ -119,7 +119,8 @@ bun scripts/census-routing.ts --all    # every row, and what it routes to
 ```
 
 It reads the diff, not the file list: a spec edit and a tick are different
-events (#990).
+events (#990). The printed line already carries `--timeout` with the local
+budget (#4093), so add none by hand; `bun scripts/agent-test.ts` reads it and passes its own once.
 
 | what you did | what to run |
 |---|---|

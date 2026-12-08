@@ -98,7 +98,7 @@ describe("SC-2749: every human step still owed is one command", () => {
     const plan = planProtection(h);
     if (plan.kind !== "WRITE") throw new Error("expected a WRITE plan");
     expect(protectionLines(plan)).toEqual([
-      `OWED: bunx rungate scaffold . --protect   # ${plan.summary}`,
+      `OWED: bunx rungate scaffold . --protect --fix   # ${plan.summary}`,
       `UNMEASURED: branch protection — ${plan.unknown}`,
     ]);
     const lines = humanSteps(h);
@@ -401,7 +401,7 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
         processChecks: ["CodeQL"],
         protection: read({ branch: "main", contexts: ["test"], statusChecks: "required-checks", conversationResolution: true }),
       });
-      expect(owed.join("\n")).toContain("--protect   # require CodeQL on main");
+      expect(owed.join("\n")).toContain("--protect --fix   # require CodeQL on main");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

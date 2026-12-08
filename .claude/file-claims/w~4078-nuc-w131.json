@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4078-nuc-w131",
+      "paths": [
+        "scripts/ai-review-answered.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "test/ai-review-answered.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 4078
+    }
+  ]
+}

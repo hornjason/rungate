@@ -555,14 +555,30 @@ describe("#2239: the board steps run whether or not an earlier step refused", ()
     for (const s of board) expect(s.if, `${s.name} is skipped by an earlier refusal`).toBe(BOARD_STEP_IF);
   });
 
-  test("#2239: the planning steps keep the implicit success() — a refused plan stops the next plan step", () => {
+  test("#2239: the filing steps keep the implicit success() — a refused plan-spec stops plan-issues", () => {
     // The pair: without it the case above passes against a workflow that put
-    // `!cancelled()` on every step, where a refused plan-spec would hand
+    // `!cancelled()` on every step, where a refused engine plan-spec would hand
     // plan-issues milestones that do not exist.
-    const plan = steps.filter(s => /plan-spec |plan-issues --decompose|plan-issues --place|plan-deps /.test(runOf(s)));
-    // plan-spec twice (engine spec, then each family, #2895), decompose, place, plan-deps twice (engine prefix, then each family).
-    expect(plan).toHaveLength(6);
-    for (const s of plan) expect(s.if).toBe("steps.accepted.outputs.any == 'true'");
+    const filing = steps.filter(s => /plan-spec "\$SPEC"|plan-issues --decompose/.test(runOf(s)));
+    expect(filing.map(s => s.name)).toEqual(["Milestones from the engine spec's placement table", "Issues and blocked-by edges from each accepted ADR or merged plan"]);
+    for (const s of filing) expect(s.if).toBe("steps.accepted.outputs.any == 'true'");
+    // And neither swallows its own failure: a continue-on-error on decompose
+    // would let placement run AND turn the job green (#4064).
+    for (const s of filing) expect(s["continue-on-error"], s.name).toBeUndefined();
+  });
+
+  test("#4064: the placement steps run after a refused decompose, so a board-add refusal under GITHUB_TOKEN does not lose the milestones", () => {
+    // Run 47921301478 (2026-12-07): plan-issues filed #4036 and #4037, its own
+    // board add was refused under GITHUB_TOKEN, and every step below it was
+    // skipped — the issues were never placed in a phase. --place and the
+    // links read the whole tracker and write what is missing, so they depend on
+    // no earlier step succeeding; the run is still red when decompose failed.
+    const placement = steps.filter(s => /families\.tsv|plan-issues --place|plan-deps /.test(runOf(s)));
+    // families read, per-family milestones, --place, links (engine prefix), links (each family).
+    expect(placement).toHaveLength(5);
+    for (const s of placement) expect(s.if, `${s.name} is skipped by a refused decompose`).toBe(BOARD_STEP_IF);
+    // None of them swallows the failure with continue-on-error: the run stays red.
+    for (const s of placement) expect(s["continue-on-error"], s.name).toBeUndefined();
   });
 });
 
@@ -583,10 +599,10 @@ describe("SC-2738: the generated workflow runs the six steps in order", () => {
   const steps: any[] = job.steps;
   const runOf = (s: any) => String(s.run ?? "");
 
-  test("SC-2738: it fires on a push to main that touches docs/adr, and on nothing else", () => {
+  test("SC-2738: it fires on a push to main that touches docs/adr or docs/plans, and on nothing else", () => {
     expect(Object.keys(doc.on)).toEqual(["push"]);
     expect(doc.on.push.branches).toEqual(["main"]);
-    expect(doc.on.push.paths).toEqual(["docs/adr/**"]);
+    expect(doc.on.push.paths).toEqual(["docs/adr/**", "docs/plans/**"]);
   });
 
   test("SC-2738: the earlier commit is fetched, or the acceptance read refuses on every run", () => {
@@ -608,10 +624,11 @@ describe("SC-2738: the generated workflow runs the six steps in order", () => {
     expect(at.every(i => i >= 0), `every command is present: ${JSON.stringify(at)}`).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     // Every step after the read is gated on it, so an edit to an accepted ADR
-    // runs nothing. The three board steps are ALSO not gated on the steps
-    // before them (#2239, below), so their condition carries `!cancelled()`.
-    for (const i of at.slice(1, 4)) expect(steps[i].if).toBe("steps.accepted.outputs.any == 'true'");
-    for (const i of at.slice(4)) expect(steps[i].if).toBe(BOARD_STEP_IF);
+    // runs nothing. The placement and board steps are ALSO not gated on the
+    // filing steps before them (#4064 and #2239, below), so their condition
+    // carries `!cancelled()`; only plan-spec and decompose keep success().
+    for (const i of at.slice(1, 3)) expect(steps[i].if).toBe("steps.accepted.outputs.any == 'true'");
+    for (const i of at.slice(3)) expect(steps[i].if).toBe(BOARD_STEP_IF);
     // #3202: membership comes first, so the Criteria column and the top-up see
     // the issues this run filed.
     expect(runOf(steps[at[4]])).toContain("--write");
@@ -701,6 +718,8 @@ describe("SC-2738: an engine input that would read as something else is never wr
   const execute = (run: string, env: Record<string, string>) => {
     const dir = mkdtempSync(join(tmpdir(), "rg-adr-accepted-step-"));
     try {
+      // #4102: the step now reads git for changed plans, as it always runs inside a checkout.
+      spawnSync("git", ["init", "-q"], { cwd: dir });
       writeFileSync(join(dir, "bunx"), "#!/bin/sh\necho docs/adr/ADR-099.md\n", { mode: 0o755 });
       const out = join(dir, "output");
       writeFileSync(out, "");
@@ -1425,7 +1444,9 @@ describe("#2895: adr-accepted places what it files, in every spec family", () =>
     expect([decompose, place, deps].every(i => i >= 0), JSON.stringify([decompose, place, deps])).toBe(true);
     expect(decompose).toBeLessThan(place);
     expect(place).toBeLessThan(deps);
-    expect(steps[place].if).toBe(steps[decompose].if);
+    // #4064: --place does NOT share decompose's if: — it runs after a refused decompose.
+    expect(steps[decompose].if).toBe("steps.accepted.outputs.any == 'true'");
+    expect(steps[place].if).toBe(BOARD_STEP_IF);
     expect(runOf(steps[place])).toContain("--write");
     expect(steps[place].env.GITHUB_TOKEN).toBe("${{ secrets.GITHUB_TOKEN }}");
   });
@@ -1438,7 +1459,7 @@ describe("#2895: adr-accepted places what it files, in every spec family", () =>
     expect(perFamily).toBeLessThan(at("plan-issues --place"));
     expect(JSON.stringify(steps[families].env ?? {}), "the families read holds no token").not.toContain("secrets.");
     expect(steps[perFamily].env.GITHUB_TOKEN).toBe("${{ secrets.GITHUB_TOKEN }}");
-    expect(steps[perFamily].if).toBe("steps.accepted.outputs.any == 'true'");
+    expect(steps[perFamily].if).toBe(BOARD_STEP_IF);
   });
 
   /**
@@ -1573,5 +1594,203 @@ describe("SC-2738 (#3814): the generated acceptance step is red when it would pl
     const r = runStep(BOARD, adr("accepted", false));
     expect(r.status).toBe(0);
     expect(r.output).toBe("any=false\n");
+  });
+});
+
+/**
+ * #4102 (Claim 7): a merged `docs/plans/*.md` decomposition plan files its rows
+ * as an accepted ADR's table does. fleetglass #214 merged `docs/plans/aw-moves.md`
+ * (13 rows) and nothing filed them for ~7 hours: this workflow ran on `docs/adr/**`
+ * only. The acceptance step now also lists each plan the push added or changed
+ * that holds a `| Criterion | Outcome | Files |` table, and the decompose loop
+ * files each one — a plan already filed matches by title, so a re-touch files nothing.
+ */
+describe("#4102: a merged docs/plans decomposition plan is filed like an accepted ADR", () => {
+  const PLAN_TABLE = "| Criterion | Outcome | Files | Milestone | Blocked by |\n|---|---|---|---|---|\n| X-1 | does a thing | a.ts | — | — |\n";
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const acceptStep = (board?: Record<string, unknown>) => {
+    const steps: any[] = (Bun.YAML.parse(generated(board)) as any).jobs[ADR_ACCEPTED_JOB].steps;
+    return steps.find(s => s.id === "accepted");
+  };
+
+  test("the push trigger holds docs/plans/** beside docs/adr/**", () => {
+    const doc = Bun.YAML.parse(generated()) as any;
+    expect(doc.on.push.paths).toEqual(["docs/adr/**", "docs/plans/**"]);
+  });
+
+  test("the decompose loop is named for ADRs and plans, and still carries the implicit success()", () => {
+    const steps: any[] = (Bun.YAML.parse(generated()) as any).jobs[ADR_ACCEPTED_JOB].steps;
+    const decompose = steps.find(s => /plan-issues --decompose/.test(String(s.run ?? "")));
+    expect(decompose.name).toBe("Issues and blocked-by edges from each accepted ADR or merged plan");
+    expect(decompose.if).toBe("steps.accepted.outputs.any == 'true'");
+  });
+
+  // Run the generated acceptance step for real, in a git history, with `bunx`
+  // stubbed to list no ADR: what is left in accepted.txt is the plans read.
+  function runAccept(board: Record<string, unknown> | undefined, setup: (dir: string) => string, env: Record<string, string> = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4102-"));
+    try {
+      git(dir, "init", "-q", "-b", "main");
+      git(dir, "config", "user.email", "t@example.com");
+      git(dir, "config", "user.name", "t");
+      mkdirSync(join(dir, "docs", "plans"), { recursive: true });
+      mkdirSync(join(dir, "bin"));
+      writeFileSync(join(dir, "bin", "bunx"), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(dir, "bin", "bunx"), 0o755);
+      const before = setup(dir);
+      const script = String(acceptStep(board).run);
+      writeFileSync(join(dir, "acceptstep.sh"), script);
+      const r = spawnSync("bash", ["-e", join(dir, "acceptstep.sh")], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, HOME: dir, GITHUB_OUTPUT: join(dir, "out.txt"), BEFORE: before, ...env },
+      });
+      return {
+        status: r.status,
+        err: r.stderr,
+        accepted: existsSync(join(dir, "accepted.txt")) ? readFileSync(join(dir, "accepted.txt"), "utf-8").split("\n").filter(Boolean) : null,
+        out: existsSync(join(dir, "out.txt")) ? readFileSync(join(dir, "out.txt"), "utf-8") : "",
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const commit = (dir: string, msg: string) => {
+    git(dir, "add", "-A", ".");
+    git(dir, "commit", "-q", "-m", msg);
+    return git(dir, "rev-parse", "HEAD");
+  };
+
+  test("a plan whose table has the Criterion header but no Files column is listed, so plan-issues refuses it by name instead of the run skipping it", () => {
+    const r = runAccept(undefined, dir => {
+      const base = commit(dir, "base");
+      writeFileSync(
+        join(dir, "docs/plans/status.md"),
+        "| Criterion | Outcome | Status |\n|---|---|---|\n| C1 | x | done |\n",
+      );
+      writeFileSync(join(dir, "docs/plans/ok.md"), PLAN_TABLE);
+      commit(dir, "add plans");
+      return base;
+    });
+    expect(r.err).toBe("");
+    expect(r.accepted).toEqual(["docs/plans/ok.md", "docs/plans/status.md"]);
+  });
+
+  test("a plan that shows the header only inside a code fence is not listed", () => {
+    const r = runAccept(undefined, dir => {
+      const base = commit(dir, "base");
+      writeFileSync(join(dir, "docs/plans/guide.md"), "# Format\n\n```md\n| Criterion | Outcome | Files |\n```\n");
+      commit(dir, "add guide");
+      return base;
+    });
+    expect(r.err).toBe("");
+    expect(r.accepted).toEqual([]);
+  });
+
+  test("a plan whose file name holds a non-ASCII character or a double quote is listed on the diff path and on the no-base fallback", () => {
+    const names = ["pläne.md", 'a"b.md'];
+    for (const useFallback of [false, true]) {
+      const r = runAccept(undefined, dir => {
+        const base = commit(dir, "base");
+        for (const n of names) writeFileSync(join(dir, "docs/plans", n), PLAN_TABLE);
+        commit(dir, "add plans");
+        return useFallback ? "0000000000000000000000000000000000000000" : base;
+      });
+      expect(r.err).toBe("");
+      expect(r.accepted?.slice().sort()).toEqual(names.map(n => `docs/plans/${n}`).sort());
+    }
+  });
+
+  test("a push that adds a plan with the table lists it; a plan with no table and an untouched plan are not listed", () => {
+    const r = runAccept(undefined, dir => {
+      writeFileSync(join(dir, "docs/plans/old.md"), PLAN_TABLE);
+      const base = commit(dir, "base");
+      writeFileSync(join(dir, "docs/plans/new.md"), PLAN_TABLE);
+      writeFileSync(join(dir, "docs/plans/notes.md"), "# Notes\n\nNo table here.\n");
+      commit(dir, "add plans");
+      return base;
+    });
+    expect(r.err).toBe("");
+    expect(r.status).toBe(0);
+    expect(r.accepted).toEqual(["docs/plans/new.md"]);
+    expect(r.out).toContain("any=true");
+  });
+
+  test("a push that touches no plan lists nothing and says any=false", () => {
+    const r = runAccept(undefined, dir => {
+      writeFileSync(join(dir, "docs/plans/old.md"), PLAN_TABLE);
+      const base = commit(dir, "base");
+      writeFileSync(join(dir, "README.md"), "x\n");
+      commit(dir, "unrelated");
+      return base;
+    });
+    expect(r.status).toBe(0);
+    expect(r.accepted).toEqual([]);
+    expect(r.out).toContain("any=false");
+  });
+
+  test("a plan edited in place is listed again: the re-run is plan-issues' match by title, not a skip here", () => {
+    const r = runAccept(undefined, dir => {
+      writeFileSync(join(dir, "docs/plans/p.md"), PLAN_TABLE);
+      const base = commit(dir, "base");
+      writeFileSync(join(dir, "docs/plans/p.md"), PLAN_TABLE + "\nA later paragraph.\n");
+      commit(dir, "touch");
+      return base;
+    });
+    expect(r.accepted).toEqual(["docs/plans/p.md"]);
+  });
+
+  test("a push whose before sha is not in the clone (a new branch's all-zero sha) lists every plan with the table", () => {
+    const r = runAccept(undefined, dir => {
+      writeFileSync(join(dir, "docs/plans/a.md"), PLAN_TABLE);
+      writeFileSync(join(dir, "docs/plans/b.md"), "# b\n");
+      commit(dir, "first");
+      return "0000000000000000000000000000000000000000";
+    });
+    expect(r.status).toBe(0);
+    expect(r.accepted).toEqual(["docs/plans/a.md"]);
+  });
+
+  test("a merge-triggered run reads the range from this workflow's last successful run, and lists every plan when there is none", () => {
+    const BOARD = { engineSpec: "specs/ENGINE.md", milestonePrefix: "Engine", mergeWorkflow: "approve-on-green" };
+    const script = String(acceptStep(BOARD).run);
+    expect(script).toContain("actions/workflows/adr-accepted.yml/runs?status=success");
+    // With `gh` stubbed to name a base sha, only plans changed since it are listed.
+    const r = runAccept(
+      BOARD,
+      dir => {
+        writeFileSync(join(dir, "docs/plans/old.md"), PLAN_TABLE);
+        const base = commit(dir, "base");
+        writeFileSync(join(dir, "docs/plans/new.md"), PLAN_TABLE);
+        commit(dir, "add");
+        writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\necho ${base}\n`);
+        chmodSync(join(dir, "bin", "gh"), 0o755);
+        return "0000000000000000000000000000000000000000";
+      },
+      { EVENT: "workflow_run", GITHUB_REPOSITORY: "o/r", GITHUB_REF_NAME: "main", GITHUB_TOKEN: "t" },
+    );
+    expect(r.err).toBe("");
+    expect(r.accepted).toEqual(["docs/plans/new.md"]);
+    const none = runAccept(
+      BOARD,
+      dir => {
+        writeFileSync(join(dir, "docs/plans/old.md"), PLAN_TABLE);
+        commit(dir, "base");
+        writeFileSync(join(dir, "bin", "gh"), "#!/bin/sh\nexit 1\n");
+        chmodSync(join(dir, "bin", "gh"), 0o755);
+        return "0000000000000000000000000000000000000000";
+      },
+      { EVENT: "workflow_run", GITHUB_REPOSITORY: "o/r", GITHUB_REF_NAME: "main", GITHUB_TOKEN: "t" },
+    );
+    expect(none.accepted).toEqual(["docs/plans/old.md"]);
+  });
+
+  test("the committed copy of the workflow is the generated one", () => {
+    const committed = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "adr-accepted.yml"), "utf-8");
+    expect(committed).toContain('paths: ["docs/adr/**", "docs/plans/**"]');
   });
 });

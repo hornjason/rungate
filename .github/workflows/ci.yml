@@ -1,4 +1,4 @@
-# generated-sha: fdaa5d0e8f90b55c
+# generated-sha: 046976c5ec0f3352
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -77,11 +77,13 @@ permissions:
 jobs:
   test-shard:
     runs-on: "ubuntu-24.04"
-    # ci.suiteReadsTracker. The step below reads milestones and issues;
-    # without this the token it is handed has no scope for either.
+    # ci.suiteReadsTracker. The step below reads milestones, issues and pull
+    # requests (the closing-reference read, #4085); without this the token it
+    # is handed has no scope for them.
     permissions:
       contents: read
       issues: read
+      pull-requests: read
     strategy:
       # One red shard must not cancel the others: the whole point is to see
       # every failure in one run rather than re-running to find the next.
@@ -229,7 +231,7 @@ jobs:
   # requires; it exists to turn N shard results into the one verdict.
   test:
     runs-on: "ubuntu-24.04"
-    needs: test-shard
+    needs: [test-shard, test-no-network]
     # always() so a failed or cancelled shard reaches this job instead of
     # skipping it. A skipped required check is not a failed one, and some
     # protection configurations read a skip as satisfied — which would make
@@ -245,6 +247,13 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history. A bounded depth leaves .git/shallow behind, and
+          # lib/failure-intake.ts refuses on that file rather than on a commit
+          # count — so any bounded value here reports UNMEASURED (#987).
+          # Declared once, in lib/ci-history-depth.ts.
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         # continue-on-error so the REFUSAL is the script's and carries a
         # sentence. A download that fails here is still red either way, but
@@ -449,6 +458,138 @@ jobs:
           # $passed is the measured count, never the generated one. The sentence on
           # run 39799846607 said "All 4 shards passed" because the generator wrote 4.
           echo "All $passed shards concluded, and all $passed passed."
+      # CRC-C5 (#4079, lib/changed-job-reading.ts). A job this pull request adds
+      # or changes in this workflow must be green on its head: `test-no-network`
+      # merged red on its own head because nothing read the job the diff brought
+      # in. A job it cannot read is UNMEASURED and holds the merge as red does.
+      - name: Every job this diff added or changed passed
+        env:
+          # pull_request carries the PR's own base and head; merge_group carries
+          # the queue commit and its base, and the other fields are empty there
+          # (#4114). A run with neither (push, schedule) reads nothing.
+          CHANGED_JOB_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          CHANGED_JOB_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          CHANGED_JOB_EVENT: ${{ github.event_name }}
+          CHANGED_JOB_WORKFLOW: .github/workflows/ci.yml
+          CHANGED_JOB_SELF: test
+          CHANGED_JOB_RESULTS: "test-shard=${{ needs.test-shard.result }} test-no-network=${{ needs.test-no-network.result }}"
+          CHANGED_JOB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+
+          base="${CHANGED_JOB_BASE:-}"
+          head="${CHANGED_JOB_HEAD:-}"
+          event="${CHANGED_JOB_EVENT:-}"
+          workflow="${CHANGED_JOB_WORKFLOW:-}"
+          self="${CHANGED_JOB_SELF:-test}"
+          results="${CHANGED_JOB_RESULTS:-}"
+          run_url="${CHANGED_JOB_RUN_URL:-this run}"
+          bad=0
+
+          # The one place a refusal is recorded. The step exits once, at the end.
+          refuse() {
+            echo "::error::$1"
+            bad=1
+          }
+
+          # A merge-queue run always carries a base and a head: without them it read
+          # nothing, and nothing read is UNMEASURED, not a pass (#4114).
+          if [ "$event" = "merge_group" ] && { [ -z "$base" ] || [ -z "$head" ]; }; then
+            refuse "a merge_group run carries no base or head sha. UNMEASURED, so refusing."
+          # Neither a pull request nor a queue run (push, schedule): there is no diff to
+          # read, so nothing here is UNMEASURED.
+          elif [ -z "$base" ] || [ -z "$head" ]; then
+            echo "::notice::not a pull request, so no job was added or changed by a diff."
+          elif [ -z "$workflow" ]; then
+            refuse "CHANGED_JOB_WORKFLOW is empty. UNMEASURED, so refusing."
+          else
+            work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rungate-changed-jobs-$$"
+            rm -rf "$work"
+            mkdir -p "$work/base" "$work/head"
+
+            # One file per job holding its lines minus comments and blanks, so a changed
+            # comment is not a changed job. Jobs are the 2-space keys under `jobs:`.
+            split_jobs() {
+              awk -v dir="$2" '
+                /^jobs:[[:space:]]*$/ { injobs = 1; cur = ""; next }
+                injobs && /^[^[:space:]#]/ { injobs = 0; cur = "" }
+                injobs && /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ {
+                  name = $1; sub(/:$/, "", name); cur = dir "/" name; printf "" > cur; next
+                }
+                injobs && cur != "" && !/^[[:space:]]*(#.*)?$/ { print >> cur }
+              ' "$1"
+            }
+
+            mb="$(git merge-base "$base" "$head" 2>/dev/null)" || mb=""
+            if [ -z "$mb" ]; then
+              refuse "no merge-base between $base and $head in this checkout. UNMEASURED, so refusing."
+            elif ! files="$(git diff --name-only --no-renames "$mb" "$head" 2>/dev/null)"; then
+              refuse "could not list the files $mb..$head changed. UNMEASURED, so refusing."
+            else
+              git show "$mb:$workflow" > "$work/base.yml" 2>/dev/null || : > "$work/base.yml"
+              head_read=1
+              git show "$head:$workflow" > "$work/head.yml" 2>/dev/null || head_read=0
+              split_jobs "$work/base.yml" "$work/base"
+              split_jobs "$work/head.yml" "$work/head"
+              heads=0
+              for f in "$work"/head/*; do
+                [ -e "$f" ] && heads=$((heads + 1))
+              done
+              # A head workflow that cannot be read, or that holds no job, is not a
+              # diff with nothing changed: failing open here is the defect this step exists for.
+              if [ "$head_read" -eq 0 ] || [ "$heads" -eq 0 ]; then
+                refuse "could not read any job of $workflow at $head. UNMEASURED, so refusing."
+              fi
+
+              changed=""
+              for f in "$work"/head/*; do
+                [ -e "$f" ] || continue
+                job="$(basename "$f")"
+                if [ ! -e "$work/base/$job" ] || ! cmp -s "$f" "$work/base/$job"; then
+                  changed="$changed $job"
+                fi
+              done
+
+              if grep -Eq '^(lib/scaffold/|lib/changed-job-reading\.ts$)' <<< "$files"; then
+                echo "the generator changed in this diff, so every job this run waits on is read."
+                for pair in $results; do
+                  changed="$changed ${pair%%=*}"
+                done
+              fi
+
+              checked=0
+              for job in $(printf '%s\n' $changed | sort -u); do
+                [ "$job" = "$self" ] && continue
+                result=""
+                for pair in $results; do
+                  [ "${pair%%=*}" = "$job" ] && result="${pair#*=}"
+                done
+                checked=$((checked + 1))
+                case "$result" in
+                  success)
+                    echo "job '$job' was added or changed by this diff and concluded success."
+                    ;;
+                  failure | cancelled)
+                    refuse "job '$job' was added or changed by this diff and concluded '$result' on $head: it is red. $run_url"
+                    ;;
+                  "")
+                    refuse "job '$job' was added or changed by this diff and this run cannot read it. UNMEASURED, so refusing. $run_url"
+                    ;;
+                  *)
+                    refuse "job '$job' was added or changed by this diff and concluded '$result', which is not a pass. UNMEASURED, so refusing. $run_url"
+                    ;;
+                esac
+              done
+              if [ "$checked" -eq 0 ]; then
+                echo "no job other than $self was added or changed by this diff."
+              fi
+            fi
+            rm -rf "$work"
+          fi
+
+          if [ "$bad" -ne 0 ]; then
+            exit 1
+          fi
 
   # ADR-048 row 2 (#3942, SC-2851). NOT required, and not part of the `test`
   # aggregate above: it is the check that lib/live-sources.ts is complete.
@@ -462,6 +603,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:

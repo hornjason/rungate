@@ -265,7 +265,11 @@ describe("behavioral-cache: lookup table structure", () => {
     // and stay unticked until a test names them), and the ceiling stays what
     // is left. Decided by
     // default; reply on #3913 to reverse (drop the tag instead, as #2898 did).
-    expect(untestable).toBeLessThanOrEqual(43);
+    // 43 → 50 with ADR-050 (#4038): SC-2855..SC-2859, CRC-B19 and CRC-C5 are
+    // Engine Phase 12's behavioural claims, each proved by the row the ADR's
+    // plan names, and the ceiling stays what is left. Decided by default;
+    // reply on #4038 to reverse (drop the tag instead, as #2898 did).
+    expect(untestable).toBeLessThanOrEqual(50);
   });
 });
 

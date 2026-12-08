@@ -710,3 +710,127 @@ describe("#3588: the sweep reads open plus recently closed pull requests, once p
     expect(f.asked().length).toBeGreaterThan(before);
   });
 });
+
+describe("#4100: --path reads only its own branch's pull requests", () => {
+  /**
+   * One repo, three linked worktrees: `feature/merged` (a merged PR), `feature/open`
+   * (an open PR) and `feature/none` (no PR), and a `gh` that logs every call and answers
+   * from one fixed pull request set whichever way it is asked: the open list, the closed
+   * list, or one head branch with `state=all`.
+   */
+  function fixture(tag: string) {
+    const box = realpathSync(mkdtempSync(join(tmpdir(), `rg-4100-${tag}-`)));
+    scratch.push(box);
+    const repo = join(box, "repo");
+    mkdirSync(repo);
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, "a.ts"), "export const a = 1;\n");
+    git(repo, "add", "-A");
+    commit(repo, "base");
+    git(repo, "remote", "add", "origin", "https://github.com/o/r.git");
+    const trees: Record<string, { dir: string; head: string }> = {};
+    for (const name of ["merged", "open", "none"]) {
+      const dir = join(box, `wt-${name}`);
+      git(repo, "worktree", "add", "-q", "-b", `feature/${name}`, dir);
+      trees[name] = { dir, head: git(dir, "rev-parse", "HEAD") };
+    }
+    const merged = `[1,"2026-01-01T00:00:00Z"]\n[7,"feature/merged","${trees.merged.head}","closed","2026-01-01T00:00:00Z"]`;
+    const open = `[1,"2026-01-01T00:00:00Z"]\n[8,"feature/open","${trees.open.head}","open",null]`;
+    const empty = `[0,null]`;
+    const bin = join(box, "bin");
+    mkdirSync(bin);
+    const calls = join(box, "gh-calls.txt");
+    for (const [name, body] of Object.entries({ merged, open, empty })) writeFileSync(join(box, `${name}.out`), `${body}\n`);
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh
+echo "$@" >> "${calls}"
+case "$2" in
+  *state=all*head=o%3Afeature%2Fmerged*) cat "${box}/merged.out";;
+  *state=all*head=o%3Afeature%2Fopen*) cat "${box}/open.out";;
+  *state=all*head=o%3Afeature%2Fnone*) cat "${box}/empty.out";;
+  *state=all*) echo "an unscoped state=all read" >&2; exit 1;;
+  *state=open*) cat "${box}/open.out";;
+  *state=closed*) cat "${box}/merged.out";;
+  *) exit 1;;
+esac
+`,
+    );
+    writeFileSync(join(bin, "claude"), "#!/bin/sh\necho '[]'\n");
+    chmodSync(join(bin, "gh"), 0o755);
+    chmodSync(join(bin, "claude"), 0o755);
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNGATE_SWEEP_CACHE_DIR: join(box, "cache") };
+    const asked = () => (existsSync(calls) ? readFileSync(calls, "utf-8").split("\n").filter(Boolean) : []);
+    return { box, repo, trees, env, asked };
+  }
+
+  /**
+   * The merge reading `pullsFor` gives each tree. A child process, not this one: Bun resolves
+   * `gh` from the PATH it started with, so a PATH set here is not the one `gh` is found by.
+   */
+  function verdicts(f: ReturnType<typeof fixture>, scoped: boolean) {
+    const script = join(f.box, `read-${scoped ? "scoped" : "whole"}.ts`);
+    writeFileSync(
+      script,
+      `import { pullsFor, sweepRepo } from ${JSON.stringify(SCRIPT)};
+import { took } from ${JSON.stringify(join(ROOT, "scripts", "worktree-census.ts"))};
+const [repo, scoped, ...dirs] = process.argv.slice(2);
+const out: Record<string, unknown> = {};
+for (const dir of dirs) {
+  const read = scoped === "1" ? pullsFor(repo, Date.now(), dir) : pullsFor(repo, Date.now() + 1);
+  const { census } = sweepRepo(repo, { olderThanMs: 1e12, nowMs: Date.now(), maxEntries: 20000, pulls: read.pulls, lsof: took("") }, dir);
+  out[dir] = { merge: census.rows[0].readings.merge, calls: read.calls };
+}
+console.log(JSON.stringify(out));
+`,
+    );
+    const r = spawnSync(
+      "bun",
+      [script, f.repo, scoped ? "1" : "0", ...Object.values(f.trees).map(t => t.dir)],
+      { cwd: f.box, encoding: "utf-8", env: f.env },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    const raw = JSON.parse(r.stdout.trim().split("\n").pop() as string) as Record<string, { merge: { value?: { state: string } }; calls: number }>;
+    const byName: Record<string, { merge: unknown; state: string | undefined; calls: number }> = {};
+    for (const [name, t] of Object.entries(f.trees)) {
+      byName[name] = { merge: raw[t.dir].merge, state: raw[t.dir].merge.value?.state, calls: raw[t.dir].calls };
+    }
+    return byName;
+  }
+
+  test("a merged, an open and a branch with no PR each cost one pulls call, and read MERGED, OPEN, NO_PR", () => {
+    const f = fixture("scoped");
+    const v = verdicts(f, true);
+    expect([v.merged.state, v.open.state, v.none.state]).toEqual(["MERGED", "OPEN", "NO_PR"]);
+    expect(Object.values(v).map(x => x.calls)).toEqual([1, 1, 1]);
+    const urls = f.asked().map(l => l.split(" ")[1]);
+    expect(urls).toHaveLength(3);
+    expect(urls.every(u => u.includes("state=all&head=o%3Afeature%2F"))).toBe(true);
+  });
+
+  test("the whole-repository read gives the same three readings", () => {
+    const f = fixture("whole");
+    const scoped = verdicts(f, true);
+    const whole = verdicts(f, false);
+    expect(whole.merged.merge).toEqual(scoped.merged.merge);
+    expect(whole.open.merge).toEqual(scoped.open.merge);
+    expect(whole.none.merge).toEqual(scoped.none.merge);
+    expect([whole.merged.state, whole.open.state, whole.none.state]).toEqual(["MERGED", "OPEN", "NO_PR"]);
+    const wholeCalls = [whole.merged.calls, whole.open.calls, whole.none.calls];
+    expect(Math.max(...wholeCalls), "the whole read must not be the scoped one").toBeGreaterThan(1);
+  });
+
+  test("the command: --path on a merged branch spends one call, and without --path nothing changes", () => {
+    const f = fixture("cli");
+    const first = spawnSync("bun", [SCRIPT, "--path", f.trees.merged.dir, "--older-than", "0m"], { cwd: f.box, encoding: "utf-8", env: f.env });
+    expect(first.status, first.stderr).toBe(0);
+    const urls = f.asked().map(l => l.split(" ")[1]);
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain("head=o%3Afeature%2Fmerged");
+    const r = spawnSync("bun", [SCRIPT, "--under", f.repo, "--older-than", "7d"], { cwd: f.box, encoding: "utf-8", env: f.env });
+    expect(r.status).toBe(0);
+    const after = f.asked().map(l => l.split(" ")[1]).slice(1);
+    expect(after[0]).toContain("state=open");
+    expect(after.some(u => u.includes("head="))).toBe(false);
+  });
+});
