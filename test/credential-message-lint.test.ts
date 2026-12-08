@@ -162,6 +162,9 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       return runsACommand(node.tag.getText()) && spellsCredentialCommand([node.template], checker);
     }
     if (ts.isCallExpression(node)) {
+      // A helper written in this file that runs a command, whatever it is called: the caller spells `gh auth token`.
+      const fn = localFunction(node);
+      if (fn && runsACommandInside(fn) && spellsCredentialCommand(node.arguments, checker)) return true;
       if (!runsACommand(calleeText(node))) return false;
       return spellsCredentialCommand(node.arguments, checker);
     }
@@ -433,6 +436,10 @@ const MUST_REFUSE: Record<string, string> = {
     expect(lines[2]).toBe("");`,
   "a slice of an array is whole lines": `
     expect(execSync("gh auth token").toString().split("\\n").slice(0, 1)).toEqual([]);`,
+  "a helper in the file whose name is on no list": `
+    const ask = (argv: string[]) => spawnSync("gh", argv);
+    const r = ask(["gh", "auth", "token"]);
+    expect(r.stdout.toString()).toBe("");`,
   "an options-object spawn": `
     expect(Bun.spawnSync({ cmd: ["gh", "auth", "token"] }).stdout.toString()).toBe("");`,
   "the callback form": `
