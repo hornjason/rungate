@@ -347,7 +347,7 @@ export function excusesCriterion(prBody: string, id: string): boolean {
  */
 export type ClosingRequirementFailure =
   | { kind: "NO_ISSUE"; rawReferenceCount: number; repoNameWithOwner: string; rerun: string }
-  | { kind: "RELEASE_CLOSES_CARRIER"; carriers: { issue: number; ids: string[]; /** #4104: this carrier is the release issue itself (title `Release <semver>`). */ isReleaseIssue: boolean }[]; /** `#77 (SC-12)`, one per carrier: what the message names. */ named: string; /** #4104: the command that re-runs this check after an issue edit. */ rerun: string }
+  | { kind: "RELEASE_CLOSES_CARRIER"; carriers: { issue: number; ids: string[]; /** #4104: this carrier is the release issue itself (title `Release <semver>`). */ isReleaseIssue: boolean }[]; /** `#77 (SC-12)`, one per carrier: what the message names. */ named: string; /** #4104: the remedy for each carrier, against its own issue number (`releaseCarrierRemedy`). */ remedy: string }
   | { kind: "NO_CRITERION"; issues: number[]; rerun: string; nearMisses: string }
   | {
       kind: "UNTICKED";
@@ -393,6 +393,36 @@ export function releaseCarriers(
 }
 
 /**
+ * #4104: the remedy for each carrier, against its own issue number. The release issue itself
+ * (RELEASING.md step 0) is the one the release must close, so its remedy is to reword its body;
+ * "Refs" is only right for a different issue. Built here, not in the message, because
+ * `closingRequirementMessage` may only interpolate fields of the failure.
+ */
+export function releaseCarrierRemedy(carriers: ReturnType<typeof releaseCarriers>, rerun: string): string {
+  const own = carriers.filter(c => c.isReleaseIssue);
+  const others = carriers.filter(c => !c.isReleaseIssue);
+  const fmt = (cs: typeof own) => cs.map(c => `#${c.issue} (${c.ids.join(", ")})`).join(", ");
+  const remedies: string[] = [];
+  if (others.length > 0) {
+    remedies.push(
+      `For ${fmt(others)}: it is a criterion's carrier, not the release's issue. Change its closing keyword ` +
+        `in the body to "Refs"` +
+        (own.length > 0 ? `; the release issue #${own.map(c => c.issue).join(", #")} stays closed by "Fixes".` : ` and say "Fixes #<release issue>".`) +
+        (own.length === 0 ? ` Editing the body re-runs this check by itself.` : ``),
+    );
+  }
+  if (own.length > 0) {
+    remedies.push(
+      `For ${fmt(own)}: this is the release issue itself, and the release must close it, so it must not become a "Refs" reference. ` +
+        `Its own body names ${own.flatMap(c => c.ids).join(", ")}; reword that issue's body to drop the ` +
+        `id(s), so its criterion answer reads "${NAMES_NONE}: a release." Editing the issue ` +
+        `fires no pull-request event, so re-run this check after: ${rerun}`,
+    );
+  }
+  return remedies.join("\n");
+}
+
+/**
  * Third, after an issue is closed and has answered the criterion question
  * (#2005): every criterion it names is ticked in this tree, or this pull
  * request says it does not complete it. A merge that removes a criterion's
@@ -416,7 +446,7 @@ export function closingRequirement(
     return { kind: "NO_ISSUE", rawReferenceCount, repoNameWithOwner, rerun };
   }
   const carriers = releaseCarriers(prTitle, linkedIssues, criteria);
-  if (carriers.length > 0) return { kind: "RELEASE_CLOSES_CARRIER", carriers, named: carriers.map(c => `#${c.issue} (${c.ids.join(", ")})`).join(", "), rerun };
+  if (carriers.length > 0) return { kind: "RELEASE_CLOSES_CARRIER", carriers, named: carriers.map(c => `#${c.issue} (${c.ids.join(", ")})`).join(", "), remedy: releaseCarrierRemedy(carriers, rerun) };
   const ordered = [...linkedIssues].sort(([a], [b]) => a - b);
   const issues = ordered
     .filter(([, issue]) => !criterionAnswer(issue, criteria.ids).answered)
@@ -469,33 +499,13 @@ export function closingRequirementMessage(f: ClosingRequirementFailure, prNumber
     );
   }
   if (f.kind === "RELEASE_CLOSES_CARRIER") {
-    const own = f.carriers.filter(c => c.isReleaseIssue);
-    const others = f.carriers.filter(c => !c.isReleaseIssue);
-    const fmt = (cs: typeof own) => cs.map(c => `#${c.issue} (${c.ids.join(", ")})`).join(", ");
-    const remedies: string[] = [];
-    if (others.length > 0) {
-      remedies.push(
-        `For ${fmt(others)}: it is a criterion's carrier, not the release's issue. Change its closing keyword ` +
-          `in the body to "Refs"` +
-          (own.length > 0 ? `; the release issue #${own.map(c => c.issue).join(", #")} stays closed by "Fixes".` : ` and say "Fixes #<release issue>".`),
-      );
-    }
-    if (own.length > 0) {
-      remedies.push(
-        `For ${fmt(own)}: this is the release issue itself, and the release must close it, so it must not become a "Refs" reference` +
-          `. Its own body names ${own.flatMap(c => c.ids).join(", ")}; reword that issue's body to drop the ` +
-          `id(s), so its criterion answer reads "${NAMES_NONE}: a release." Editing the issue ` +
-          `fires no pull-request event, so re-run this check after: ${f.rerun}`,
-      );
-    }
     return (
       `PR #${prNumber} is a release and closes issue(s) that carry an unticked criterion: ${f.named}. Merging ` +
       `may close the criterion's only open issue, and board-conformance would then read it as naming no ` +
       `open issue until somebody reopens the carrier by hand (#3888).\n\n` +
       `A release closes the issue filed for it (RELEASING.md step 0), whose body says ` +
       `"${NAMES_NONE}: a release."\n\n` +
-      remedies.join("\n") +
-      (others.length > 0 && own.length === 0 ? ` Editing the body re-runs this check by itself.` : ``)
+      `${f.remedy}`
     );
   }
   if (f.kind === "UNTICKED") {
