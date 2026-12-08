@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: 0519854a4a263a0d
+generated-sha: 1a8b410aa7d84b67
 ---
 
 ## Command Routing
@@ -15,7 +15,7 @@ Generated from the CLI's command registry. Run one as
 
 | Command | What it does |
 |---------|--------------|
-| `scaffold` | Generate or refresh a project's agent files, rules and conformity suite |
+| `scaffold` | Generate or refresh a project's agent files, rules and conformity suite. Without --fix, scaffold rehearses against a discarded copy and writes nothing to the tree; --fix writes. --board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config either way. |
 | `create-spec` | Create a spec file with the required frontmatter |
 | `create-success` | Seed SUCCESS.md — what this project is for, and the claims that prove it |
 | `prompt-audit` | Lint what this project's agents load; draft rungate's findings as upstream reports |
