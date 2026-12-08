@@ -396,12 +396,20 @@ export interface PullsRead {
  * `PULLS_CACHE_MINUTES` (#3588). Only a MEASURED read is kept: a rate-limited
  * read must not stay UNMEASURED for ten minutes after the limit lifts.
  *
+ * With `onlyWorktree` (the `--path` contract, #4100) it reads that one
+ * tree's branch, `pulls?head=<owner>:<branch>&state=all`, one call, and
+ * neither reads nor writes the cache: the fleet calls it fresh on purpose. That
+ * read also sees a pull request older than the oldest linked worktree on a
+ * reused branch name, which the whole-repository read stops short of and calls
+ * NO_PR; the scoped answer is the more exact one, and `mergeReading` still
+ * requires the tree's HEAD to be the merged head.
+ *
  * A cached read can be up to ten minutes behind. That cannot remove a
  * worktree early on its own: a PR opened for a merged branch in that window
  * leaves a worktree whose files changed after the merge, and the clean, held
  * and age readings still have to agree.
  */
-export function pullsFor(repo: string, nowMs: number = Date.now()): PullsRead {
+export function pullsFor(repo: string, nowMs: number = Date.now(), onlyWorktree?: string): PullsRead {
   let url = "";
   try {
     url = sweepGit(["-C", repo, "remote", "get-url", "origin"]);
@@ -410,7 +418,21 @@ export function pullsFor(repo: string, nowMs: number = Date.now()): PullsRead {
   }
   const slug = originSlug(url);
   if (!slug) return { pulls: couldNotRead<PullRequest[]>(`origin ${url} is not a GitHub remote`), calls: 0 };
-  const since = oldestWorktreeMs(parseWorktreeList(readWorktreeList(repo)), nowMs);
+  const records = parseWorktreeList(readWorktreeList(repo));
+  if (onlyWorktree !== undefined) {
+    const mine = records.find(r => canonicalPath(r.path) === onlyWorktree);
+    // A detached tree never consults the list (`mergeReading`), so it costs no call.
+    if (mine && mine.branch === null) return { pulls: took<PullRequest[]>([]), calls: 0 };
+    if (mine && mine.branch !== null) {
+      // One tree, one branch, one call (#4100). Never cached: the fleet calls
+      // this fresh after a merge on purpose, a cached OPEN once kept merged trees.
+      const tally = { calls: 0 };
+      const pulls = readPullRequests(slug, undefined, { head: { owner: slug.split("/")[0], branch: mine.branch }, tally });
+      return { pulls, calls: tally.calls };
+    }
+    // Not a registered worktree: the census says so itself; read as a whole.
+  }
+  const since = oldestWorktreeMs(records, nowMs);
   const file = join(pullsCacheDir(), `${slug.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
   const cached = readPullsCache(file, since, nowMs);
   if (cached) return { pulls: took(cached.pulls), calls: 0 };
@@ -484,7 +506,7 @@ export function main(argv: string[]): number {
     try {
       swept = sweepRepo(
         repo,
-        { olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo).pulls, lsof, grace },
+        { olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo, Date.now(), target).pulls, lsof, grace },
         target,
       );
     } catch (e) {
