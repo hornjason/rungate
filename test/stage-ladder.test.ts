@@ -21,7 +21,7 @@
  * suite went red naming it, green again on restore.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
@@ -37,6 +37,12 @@ import {
   REFUSAL_EXCERPT_LINES,
   refusalExcerpt,
   measuredOf,
+  withLoadTolerantTimeout,
+  NESTED_TEST_TIMEOUT_MS,
+  shortReadDetail,
+  snapshotAgeMs,
+  timedOutTake,
+  timeoutLine,
   LIVE_BOARD_REREADS,
   LIVE_BOARD_REREAD_WAIT_MS,
   readsLiveBoard,
@@ -251,7 +257,7 @@ const COMPLETE_STAGES = 8;
  * same string would have been fail-closed here and fail-open in CI.
  */
 const run = (cmd: string, timeoutMs?: number, boardDir: string = BOARD_KEPT_FOR_THIS_RUN, cwd: string = ROOT) =>
-  spawnSync("bash", ["-o", "pipefail", "-c", cmd], {
+  spawnSync("bash", ["-o", "pipefail", "-c", withLoadTolerantTimeout(cmd)], {
     cwd,
     encoding: "utf-8",
     timeout: timeoutMs,
@@ -275,6 +281,19 @@ interface LiveShort {
   report: string;
   /** The last take's whole stdout, normalized: what the merge base's take is compared with. */
   measured?: string;
+  /** #4061: set when the LAST take was killed rather than read: the item is then UNMEASURED, never a red. */
+  timedOut?: string;
+  /** #4061: how old the last take's board snapshot was when it was read; null when that take wrote none. */
+  ageMs?: number | null;
+}
+
+/** The newest mtime in a board snapshot directory, as an age (#4061). */
+function snapshotAgeOf(dir: string): number | null {
+  try {
+    return snapshotAgeMs(readdirSync(dir).map((f) => statSync(join(dir, f)).mtimeMs), Date.now());
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -299,9 +318,14 @@ function retakeLiveItems(
         for (const i of items) {
           const r = exec(i.verify, REREAD_COMMAND_BUDGET_MS, fresh);
           // A missing tool (127) never read the board: UNMEASURED, as on the
-          // first take. A kill (null) stays short: not a lag that cleared.
+          // first take. A kill (null) is UNMEASURED too, but stays pending: a
+          // slow read may finish on the next round, which is not a cleared lag
+          // and not a red either (#4061).
           if (r.status === COMMAND_NOT_FOUND) onUnmeasured(i);
-          else if (r.status !== 0) still.push({ ...i, report: refusal(i, r), measured: measuredOf(r.stdout) });
+          else if (timedOutTake(r)) still.push({ ...i, report: "", measured: undefined, ageMs: null, timedOut: timeoutLine(i, REREAD_COMMAND_BUDGET_MS) });
+          else if (r.status !== 0) {
+            still.push({ ...i, report: refusal(i, r), measured: measuredOf(r.stdout), ageMs: snapshotAgeOf(fresh), timedOut: undefined });
+          }
         }
         return still;
       } finally {
@@ -336,6 +360,10 @@ function verifyDoneItems(
   const deferred: string[] = [];
   const credentialed: string[] = [];
   const unmeasured: string[] = [];
+  // #4061: takes that were killed, counted apart from the reds in `failed`.
+  const timedOut: string[] = [];
+  // #4061: each first take's wall time, so a run says which cases are slow rather than only which were killed.
+  const elapsed: { id: string; ms: number }[] = [];
   const skippedLive: string[] = [];
   const liveShort: LiveShort[] = [];
   const inherited: string[] = [];
@@ -366,11 +394,20 @@ function verifyDoneItems(
       checked.push(item.id);
       // A live-board read gets the same budget a re-read has, so a hung API
       // call is killed (null, short, re-read) rather than blocking the case.
-      const r = isLiveBoardItem(item.id) ? exec(item.verify!, REREAD_COMMAND_BUDGET_MS) : exec(item.verify!);
+      const live = isLiveBoardItem(item.id);
+      const t0 = performance.now();
+      const r = live ? exec(item.verify!, REREAD_COMMAND_BUDGET_MS) : exec(item.verify!);
+      elapsed.push({ id: item.id, ms: Math.round(performance.now() - t0) });
       // 127 is "the tool is not here", which is not evidence the item
       // regressed. Counted apart so it can never read as a pass either.
       if (r.status === COMMAND_NOT_FOUND) {
         unmeasured.push(`${item.id}: ${item.verify}`);
+      } else if (timedOutTake(r)) {
+        // #4061: a killed take read nothing. A live-board item is re-read (a slow
+        // read may finish); any other is UNMEASURED at once. Neither is a red.
+        const line = timeoutLine({ id: item.id, verify: item.verify! }, live ? REREAD_COMMAND_BUDGET_MS : undefined);
+        if (live) liveShort.push({ id: item.id, verify: item.verify!, what: item.what, report: "", ageMs: null, timedOut: line });
+        else timedOut.push(line);
       } else if (r.status !== 0) {
         const entry = { id: item.id, verify: item.verify!, what: item.what, report: "" };
         entry.report = refusal(entry, r);
@@ -391,20 +428,25 @@ function verifyDoneItems(
     () => wait(LIVE_BOARD_REREAD_WAIT_MS),
     i => unmeasured.push(`${i.id}: ${i.verify} (could not run on a re-read)`),
   );
+  // #4061: an item whose last take was killed read nothing: UNMEASURED with its name and limit,
+  // counted apart from the reds, and never read at the merge base as if the head had measured it short.
+  for (const i of stillShort) if (i.timedOut !== undefined) timedOut.push(`${i.timedOut} (still killed after ${LIVE_BOARD_REREADS} re-reads)`);
+  const measuredShort = stillShort.filter((i) => i.timedOut === undefined);
   // ADR-048: only what is still short is read at the merge base, and only the merge base's
   // own `short` excuses it. Without a merge base to read, every item fails as before.
   const split = mergeBase
-    ? splitInherited(stillShort, mergeBase.read, mergeBase.base)
-    : { own: stillShort.map((item) => ({ item, note: "" })), inherited: [] };
+    ? splitInherited(measuredShort, mergeBase.read, mergeBase.base)
+    : { own: measuredShort.map((item) => ({ item, note: "" })), inherited: [] };
   for (const { item: still, note } of split.own) {
     failed.push(
       `${still.report}\n     (still short after ${LIVE_BOARD_REREADS} re-reads, ${LIVE_BOARD_REREAD_WAIT_MS / 1000}s apart, ` +
-        `each on a board produced afresh; the output above says whether the last take read a short board, was refused, or was killed — #3246)` +
+        `each on a board produced afresh; the output above says whether the last take read a short board or was refused — #3246)\n` +
+        `     ${shortReadDetail({ ageMs: still.ageMs, measured: still.measured })}` +
         (note ? `\n     ${note}` : ""),
     );
   }
   for (const { line } of split.inherited) inherited.push(line);
-  return { checked, failed, deferred, credentialed, unmeasured, skippedLive, inherited };
+  return { checked, failed, deferred, credentialed, unmeasured, timedOut, elapsed, skippedLive, inherited };
 }
 
 /** The pull request's diff, read the way ADR-042 Decision 4 names: `git diff --name-only origin/main...HEAD`. */
@@ -803,6 +845,116 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     expect(r5.failed, "a re-read that never read the board was reported as the board being short").toEqual([]);
     expect(r5.unmeasured.length, "a re-read that could not run vanished instead of reading UNMEASURED").toBe(1);
   });
+
+  // #4061: a killed take is a timeout, never a board red. `hang` is what spawnSync hands back
+  // when its budget runs out: status null, nothing printed.
+  const hang: Exec = () => ({ status: null, stdout: "", stderr: "" });
+
+  test("#4061: a live-board take that times out reads UNMEASURED with its name and limit, apart from the reds", () => {
+    let limit: number | undefined;
+    const seen: Exec = (...a) => ((limit = a[1]), hang(...a));
+    const r = verifyDoneItems(planted("B1", "exit 1"), seen, noWait);
+    expect(r.failed, "a kill read as a board red").toEqual([]);
+    expect(r.timedOut.length, "the timeout was not counted").toBe(1);
+    expect(r.timedOut[0]).toContain("B1");
+    expect(r.timedOut[0]).toContain("UNMEASURED");
+    expect(r.timedOut[0], "the limit it ran under is not named").toContain(`${limit}ms limit`);
+    expect(limit, "a live-board take must run under a budget, or there is nothing to name").toBeGreaterThan(0);
+    // The anti-vacuity half: a real refusal of the same item is still a red, and no timeout.
+    const red = verifyDoneItems(planted("B1", "exit 1"), run, noWait);
+    expect(red.failed.length).toBe(1);
+    expect(red.timedOut).toEqual([]);
+  });
+
+  test("#4061: a timeout that clears on a re-read is not reported; one that never clears is, after every re-read", () => {
+    let takes = 0;
+    const slowOnce: Exec = (cmd, t, d) => (takes++ === 0 ? hang(cmd, t, d) : run("true", t, d));
+    const cleared = verifyDoneItems(planted("B2", "exit 1"), slowOnce, noWait);
+    expect(cleared.timedOut, "a slow first take that the re-read measured was still reported").toEqual([]);
+    expect(cleared.failed).toEqual([]);
+    takes = 0;
+    const counting: Exec = (...a) => (takes++, hang(...a));
+    const stuck = verifyDoneItems(planted("B3", "exit 1"), counting, noWait);
+    expect(takes, "a timeout was not re-read").toBe(1 + LIVE_BOARD_REREADS);
+    expect(stuck.timedOut.length).toBe(1);
+    expect(stuck.failed).toEqual([]);
+  });
+
+  test("#4061: a take killed after short reads is not the last short read's red", () => {
+    let takes = 0;
+    const shortThenHang: Exec = (cmd, t, d) => (takes++ === 0 ? run("exit 1", t, d) : hang(cmd, t, d));
+    const r = verifyDoneItems(planted("B4", "exit 1"), shortThenHang, noWait);
+    expect(r.failed, "a re-read that was killed was reported as the board being short").toEqual([]);
+    expect(r.timedOut.length).toBe(1);
+  });
+
+  test("#4061: a killed tree-only item is a timeout too, and names that it had no budget of its own", () => {
+    const tree: Stage[] = [ok({ items: [{ id: "A9", what: "tree only", done: true, verify: "true" }] })];
+    const r = verifyDoneItems(tree, hang, noWait);
+    expect(r.failed).toEqual([]);
+    expect(r.timedOut[0]).toContain("A9");
+    expect(r.timedOut[0]).toContain("no budget of its own");
+  });
+
+  test("#4061: a live-board item still short prints its snapshot's age and its measured line", () => {
+    // Plants a board file in the directory each take is handed, ten minutes old, then reads short.
+    const old = new Date(Date.now() - 600_000);
+    const withBoard: Exec = (cmd, t, d) => {
+      const f = join(d ?? BOARD_KEPT_FOR_THIS_RUN, "board.json");
+      writeFileSync(f, "{}");
+      utimesSync(f, old, old);
+      return run(`echo "SHORT        criteria-field       3 of 5 — 2 short"; exit 1`, t, d);
+    };
+    const r = verifyDoneItems(planted("B4", "exit 1"), withBoard, noWait);
+    expect(r.failed.length).toBe(1);
+    expect(r.failed[0], "the snapshot's age is missing").toMatch(/board snapshot: 6\d\ds old when the last take read it/);
+    expect(r.failed[0], "the measured line is missing").toContain("measured: SHORT");
+    expect(r.failed[0]).toContain("criteria-field");
+    // No board written: says so, rather than printing an age of zero.
+    const none = verifyDoneItems(planted("B6", `echo "UNMEASURED  queue-label  the board carries nothing"; exit 1`), run, noWait);
+    expect(none.failed[0]).toContain("board snapshot: none written");
+    expect(none.failed[0]).toContain("measured: UNMEASURED");
+  });
+
+  test("#4061: a verify command's nested `bun test` gets a load-tolerant --timeout, once, and only where it is a command", () => {
+    const T = `--timeout ${NESTED_TEST_TIMEOUT_MS}`;
+    expect(withLoadTolerantTimeout("bun test test/x.test.ts -t 'a' 2>&1 | grep -q pass")).toBe(`bun test ${T} test/x.test.ts -t 'a' 2>&1 | grep -q pass`);
+    expect(withLoadTolerantTimeout(`out=$(bun test test/x.test.ts 2>&1) && echo "$out"`)).toBe(`out=$(bun test ${T} test/x.test.ts 2>&1) && echo "$out"`);
+    expect(withLoadTolerantTimeout("bun test --timeout 90000 test/x.test.ts"), "a command that names its own budget was overridden").toBe("bun test --timeout 90000 test/x.test.ts");
+    expect(withLoadTolerantTimeout("grep -q 'bun test ' SUCCESS.md"), "a quoted bun test is not a command").toBe("grep -q 'bun test ' SUCCESS.md");
+    expect(withLoadTolerantTimeout("true")).toBe("true");
+    expect(withLoadTolerantTimeout(withLoadTolerantTimeout("bun test a"))).toBe(withLoadTolerantTimeout("bun test a"));
+    // Every `bun test` item the plan carries is rewritten, so none keeps bun's 5s default under load.
+    const bunItems = stages.flatMap((s) => s.items).filter((i) => i.done && i.verify && /(^\s*|\$\(\s*)bun test /.test(i.verify));
+    expect(bunItems.length, "the plan has no bun test item, so this witnessed nothing").toBeGreaterThan(0);
+    for (const i of bunItems) expect(withLoadTolerantTimeout(i.verify!), `${i.id} keeps bun's default timeout`).toContain(T);
+  });
+
+  test(
+    "#4061: a nested test slower than bun's 5s default passes through run(); the same command unwrapped is killed at 5s",
+    () => {
+      withScratch((scratch) => {
+        const file = join(scratch, "slow.test.ts");
+        writeFileSync(file, `import { test } from "bun:test";\ntest("slow under load", async () => { await Bun.sleep(6000); });\n`);
+        const cmd = `bun test ${file} 2>&1 | /usr/bin/grep -qE '^ 1 pass'`;
+        expect(run(cmd).status, "a test only slow under load read as a red").toBe(0);
+        const raw = spawnSync("bash", ["-o", "pipefail", "-c", cmd], { cwd: ROOT, encoding: "utf-8" });
+        expect(raw.status, "the control passed too, so the 6s test proves nothing about the timeout").not.toBe(0);
+      });
+    },
+    60_000,
+  );
+
+  test("#4061: the age and the measured-line helpers, on their own", () => {
+    expect(snapshotAgeMs([], 1000), "no file has no age").toBeNull();
+    expect(snapshotAgeMs([100, 400], 1000), "the NEWEST file is the snapshot's age").toBe(600);
+    expect(snapshotAgeMs([2000], 1000), "a clock skew must not print a negative age").toBe(0);
+    expect(shortReadDetail({ ageMs: 90_000, measured: "x\nSHORT a 1 of 2\ny" })).toBe("board snapshot: 90s old when the last take read it; measured: SHORT a 1 of 2");
+    expect(shortReadDetail({ ageMs: null })).toContain("(the last take printed no reading line)");
+    expect(timedOutTake({ status: null })).toBe(true);
+    expect(timedOutTake({ status: 1 }), "a refusal is not a timeout").toBe(false);
+    expect(timedOutTake({ status: 0 })).toBe(false);
+  });
 });
 
 describe("the live plan", () => {
@@ -902,8 +1054,13 @@ describe("the live plan", () => {
     } finally {
       mergeBase?.cleanup();
     }
-    const { checked, failed, deferred, credentialed, unmeasured, skippedLive, inherited } = verdict;
+    const { checked, failed, deferred, credentialed, unmeasured, timedOut, elapsed, skippedLive, inherited } = verdict;
     for (const line of inherited) console.log(line);
+    console.log(
+      `live plan, slowest first takes: ${[...elapsed].sort((a, b) => b.ms - a.ms).slice(0, 6).map((e) => `${e.id} ${e.ms}ms`).join(", ")}`,
+    );
+    // #4061: the summary counts what was killed apart from what was refused.
+    console.log(`live plan: ${checked.length} item(s) run — ${failed.length} red, ${timedOut.length} timed out (UNMEASURED), ${unmeasured.length} tool missing`);
     expect(skippedLive.length > 0, "the output said the live-board items ran, and some did not").toBe(!liveBoard.run);
 
     // A run that checked nothing is not a run that passed.
@@ -914,6 +1071,13 @@ describe("the live plan", () => {
       `a verify command's program does not exist on this machine (exit ${COMMAND_NOT_FOUND}). That is not a ` +
         `regression and it is not a pass — the item is UNMEASURED. Install the tool or write the check with ` +
         `something the runner has.`,
+    ).toEqual([]);
+
+    expect(
+      timedOut,
+      `a verify command was KILLED before it answered (the limit is in each line). That is a slow read, not a ` +
+        `board red and not a pass: the item is UNMEASURED. Re-run when the machine is quieter; raise ` +
+        `REREAD_COMMAND_BUDGET_MS only if it is slow quiet too.`,
     ).toEqual([]);
 
     expect(
@@ -936,9 +1100,9 @@ describe("the live plan", () => {
     expect(
       failed,
       `a stage item is marked done and its own verify command refuses. Either the work regressed or the item ` +
-        `was ticked without the command being run. Do not weaken the command to make this pass. An item ` +
-        `reported as "exited null" was KILLED, not refused — raise LIVE_VERIFY_BUDGET_MS rather than ` +
-        `unticking the item.`,
+        `was ticked without the command being run. Do not weaken the command to make this pass. A killed ` +
+        `command is no red: it is listed apart as UNMEASURED (#4061). Each live-board refusal prints its ` +
+        `board snapshot's age and measured line, so a stale or empty read can be told from a real red.`,
     ).toEqual([]);
   }, LIVE_PLAN_WORST_CASE_MS);
 
