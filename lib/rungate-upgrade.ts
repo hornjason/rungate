@@ -36,7 +36,7 @@
  *
  * `--check` (SC-2856) is not this row's.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -153,11 +153,16 @@ export function setPin(root: string, version: string): { old: string[]; changed:
   }
   if (old.length === 0) return null;
   const changed = old.some(v => v !== version);
-  if (changed) writeFileSync(path, JSON.stringify(pkg, null, detectIndent(text)) + (text.endsWith("\n") ? "\n" : ""));
+  if (changed) {
+    let next = JSON.stringify(pkg, null, detectIndent(text)) + (text.endsWith("\n") ? "\n" : "");
+    // A CRLF file keeps its line endings, so the diff is the pin and nothing else.
+    if (text.includes("\r\n")) next = next.replace(/\r?\n/g, "\r\n");
+    writeFileSync(path, next);
+  }
   return { old, changed };
 }
 
-const AUTH_FAILURE = /authentication failed|could not read username|permission denied|403|denied to|terminal prompts disabled|bad credentials|requires authentication|not logged in|HTTP 401/i;
+const AUTH_FAILURE = /authentication failed|could not read username|permission denied|\b403\b|denied to|terminal prompts disabled|bad credentials|requires authentication|not logged in|HTTP 401/i;
 
 export function parseArgs(argv: string[]): { version?: string; root?: string; registry?: string; base?: string; error?: string } {
   const out: { version?: string; root?: string; registry?: string; base?: string; error?: string } = {};
@@ -222,12 +227,16 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     out("REFUSED — the working tree has uncommitted changes; the upgrade commit must carry the pin and the re-scaffold and nothing else.");
     return EXIT_REFUSED;
   }
-  const head = git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim();
-  const base = opts.base ?? head;
-  if (!base || base === "HEAD") {
+  const headRef = git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim();
+  const headSha = git("rev-parse", "HEAD").stdout.trim();
+  const detached = !headRef || headRef === "HEAD";
+  const base = opts.base ?? (detached ? "" : headRef);
+  if (!base) {
     out("REFUSED — HEAD is detached; pass --base <branch>.");
     return EXIT_REFUSED;
   }
+  /** Back to where the run started: the branch, or the commit when HEAD was detached. */
+  const goHome = () => (detached ? git("checkout", "-q", "--detach", headSha) : git("checkout", "-q", headRef));
 
   // One pull request per version: an open one is the answer.
   const existing = exec("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url"], { cwd: root });
@@ -236,15 +245,37 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     return 0;
   }
 
-  const cut = git("checkout", "-q", "-B", branch);
+  // The branch is this run's alone: one that exists, here or on origin, is somebody's earlier work, and is never reset, deleted or pushed over.
+  const onRemote = git("ls-remote", "--exit-code", "--heads", "origin", branch);
+  if (git("rev-parse", "--verify", "-q", `refs/heads/${branch}`).code === 0 || onRemote.code === 0) {
+    out(`REFUSED — the branch ${branch} already exists (here or on origin) and no pull request from it is open; open one from it, or delete the branch and run again.`);
+    return EXIT_REFUSED;
+  }
+  if (onRemote.code !== 2) {
+    const why = onRemote.stderr.trim();
+    if (AUTH_FAILURE.test(why)) {
+      out(`UNMEASURED — origin could not be read for want of a credential: ${MISSING_CREDENTIAL}. git said: ${why.slice(0, 300)}`);
+      return EXIT_UNMEASURED;
+    }
+    out(`FAILED — git ls-remote origin exited ${onRemote.code}: ${why.slice(0, 400)}`);
+    return EXIT_REFUSED;
+  }
+
+  // Cut from origin's base, never from whatever HEAD carries, so the pull request holds this change and no other.
+  const fetched = git("fetch", "-q", "origin", base);
+  if (fetched.code !== 0) {
+    out(`FAILED — git fetch origin ${base} exited ${fetched.code}: ${fetched.stderr.trim().slice(0, 400)}`);
+    return EXIT_REFUSED;
+  }
+  const cut = git("checkout", "-q", "-b", branch, "FETCH_HEAD");
   if (cut.code !== 0) {
-    out(`REFUSED — could not cut ${branch}: ${cut.stderr.trim()}`);
+    out(`REFUSED — could not cut ${branch} from origin/${base}: ${cut.stderr.trim()}`);
     return EXIT_REFUSED;
   }
   const restore = () => {
     git("reset", "-q", "--hard");
     git("clean", "-qfd");
-    git("checkout", "-q", head);
+    goHome();
     git("branch", "-q", "-D", branch);
   };
   const fail = (msg: string, code = EXIT_REFUSED) => {
@@ -259,17 +290,17 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const install = exec("bun", ["install", "--lockfile-only"], { cwd: root });
   if (install.code !== 0) return fail(`FAILED — bun install --lockfile-only exited ${install.code}: ${install.stderr.trim().slice(0, 400)}`);
   const lockPath = join(root, "bun.lock");
-  if (!existsSync(lockPath) || !readFileSync(lockPath, "utf-8").includes(`${PINNED_PACKAGE}@${version}`)) {
-    return fail(`FAILED — bun.lock does not record ${PINNED_PACKAGE}@${version} after the install, so the pin would not be in both files.`);
+  if (!existsSync(lockPath) || !readFileSync(lockPath, "utf-8").includes(`"${PINNED_PACKAGE}@${version}"`)) {
+    return fail(`FAILED — bun.lock does not record "${PINNED_PACKAGE}@${version}" after the install, so the pin would not be in both files.`);
   }
 
   // 5. That version's re-scaffold, from a clean directory (no bunfig.toml of the consumer's is read).
   const clean = mkdtempSync(join(tmpdir(), "rungate-upgrade-"));
-  mkdirSync(clean, { recursive: true });
   const scaffold = exec("bunx", [`${PINNED_PACKAGE}@${version}`, "scaffold", root, "--fix"], {
     cwd: clean,
     env: { BUN_CONFIG_REGISTRY: opts.registry },
   });
+  rmSync(clean, { recursive: true, force: true });
   if (scaffold.code !== 0) return fail(`FAILED — ${PINNED_PACKAGE}@${version} scaffold --fix exited ${scaffold.code}: ${(scaffold.stderr || scaffold.stdout).trim().slice(0, 400)}`);
 
   // 6. One commit carrying both.
@@ -286,14 +317,24 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   );
   if (commit.code !== 0) return fail(`FAILED — git commit exited ${commit.code}: ${commit.stderr.trim()}`);
 
-  // 7. Push and open the pull request.
+  // 7. The label must exist before anything is pushed: a push followed by a pull request that cannot carry its label is a branch nobody opened.
+  const labelled = exec("gh", ["label", "create", UPGRADE_LABEL, "--description", "A rungate pin upgrade with its re-scaffold", "--color", "0e8a16", "--force"], { cwd: root });
+  if (labelled.code !== 0) {
+    const listed = exec("gh", ["label", "list", "--limit", "1000", "--json", "name", "-q", ".[].name"], { cwd: root });
+    if (!listed.stdout.split("\n").map(l => l.trim()).includes(UPGRADE_LABEL)) {
+      const why = (labelled.stderr || labelled.stdout).trim();
+      if (AUTH_FAILURE.test(why)) return fail(`UNMEASURED — the label ${UPGRADE_LABEL} does not exist and could not be created for want of a credential: ${MISSING_CREDENTIAL}. gh said: ${why.slice(0, 300)}`, EXIT_UNMEASURED);
+      return fail(`FAILED — the label ${UPGRADE_LABEL} does not exist and gh label create exited ${labelled.code}: ${why.slice(0, 400)}; nothing was pushed.`);
+    }
+  }
+
+  // 8. Push and open the pull request.
   const push = git("push", "-u", "origin", branch);
   if (push.code !== 0) {
     const why = push.stderr.trim();
     if (AUTH_FAILURE.test(why)) return fail(`UNMEASURED — the push was refused for want of a credential: ${MISSING_CREDENTIAL}. git said: ${why.slice(0, 300)}`, EXIT_UNMEASURED);
     return fail(`FAILED — git push exited ${push.code}: ${why.slice(0, 400)}`);
   }
-  exec("gh", ["label", "create", UPGRADE_LABEL, "--description", "A rungate pin upgrade with its re-scaffold", "--color", "0e8a16", "--force"], { cwd: root });
   const body = [
     `Upgrades the ${PINNED_PACKAGE} pin from ${pin.old.join(", ")} to ${version}.`,
     "",
@@ -309,8 +350,8 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   );
   if (pr.code !== 0) {
     const why = (pr.stderr || pr.stdout).trim();
-    // The branch is pushed: leave it so a rerun finds it, and do not restore over a pushed commit.
-    git("checkout", "-q", head);
+    // The branch is pushed: keep it (a rerun refuses on it and names it) and do not restore over a pushed commit.
+    goHome();
     if (AUTH_FAILURE.test(why)) {
       out(`UNMEASURED — the branch ${branch} is pushed but the pull request was not opened, for want of a credential: ${MISSING_CREDENTIAL}. gh said: ${why.slice(0, 300)}`);
       return EXIT_UNMEASURED;
@@ -319,7 +360,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     return EXIT_REFUSED;
   }
   const url = exec("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], { cwd: root }).stdout.trim();
-  git("checkout", "-q", head);
+  goHome();
   out(`${PINNED_PACKAGE} ${version}: opened ${url || "a pull request"} (label ${UPGRADE_LABEL}).`);
   return 0;
 }
