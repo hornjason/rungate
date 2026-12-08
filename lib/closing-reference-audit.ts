@@ -407,7 +407,7 @@ export function releaseCarrierRemedy(carriers: ReturnType<typeof releaseCarriers
     remedies.push(
       `For ${fmt(others)}: it is a criterion's carrier, not the release's issue. Change its closing keyword ` +
         `in the body to "Refs"` +
-        (own.length > 0 ? `; the release issue #${own.map(c => c.issue).join(", #")} stays closed by "Fixes".` : ` and say "Fixes #<release issue>".`) +
+        (own.length > 0 ? `; the release issue #${own.map(c => c.issue).join(", #")} keeps "Fixes" (its own remedy is below).` : ` and say "Fixes #<release issue>".`) +
         (own.length === 0 ? ` Editing the body re-runs this check by itself.` : ``),
     );
   }
