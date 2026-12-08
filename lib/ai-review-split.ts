@@ -119,8 +119,10 @@ function classesByKey(body: unknown): Map<string, string | null> {
  * nothing. That is a coarser identity than a verifier's ballot (#3979), and it
  * errs toward blocking: two defects of one class at one line are read as one.
  * The line RANGE is the gate's own: the issue the reply names must quote the
- * finding's file:line (`quotesFileLine`). Total: an unreadable thread list or a
- * finding with no key answers `false`.
+ * finding's file:line (`quotesFileLine`). A thread shared by several findings
+ * vouches for them only when all hold one class at one anchor (a thread of
+ * differing classes answers `false` for every key, its own included).
+ * Total: an unreadable thread list or a finding with no key answers `false`.
  */
 export function classAnchorVerifier(
   text: string | null,
@@ -132,7 +134,15 @@ export function classAnchorVerifier(
     if (Array.isArray(parsed)) {
       for (const t of parsed) {
         if (t === null || typeof t !== "object") continue;
-        for (const [k, c] of classesByKey((t as { body?: unknown }).body)) if (!classes.has(k)) classes.set(k, c);
+        const section = classesByKey((t as { body?: unknown }).body);
+        // A thread shared by several findings: one reply answers the thread, not
+        // a finding, so a finding's own key being in it proves nothing (it would
+        // read `true` for every finding in the thread). Such a thread vouches
+        // for a key only when EVERY key it holds has one class and one anchor.
+        const anchors = new Set([...section.keys()].map(k => anchorOnlyKey(k)));
+        const held = new Set(section.values());
+        const uniform = section.size <= 1 || (held.size === 1 && !held.has(null) && anchors.size === 1 && !anchors.has(null));
+        for (const [k, c] of section) if (!classes.has(k)) classes.set(k, uniform ? c : null);
       }
     }
   } catch {

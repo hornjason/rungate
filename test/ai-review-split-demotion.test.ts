@@ -528,11 +528,23 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
       expect(verify(earlierRound(), RERAISED, () => undefined).outcome).toBe("BLOCKED");
     });
 
-    test("a shared thread: the class is read per key, from that key's own section", () => {
-      // The re-raise's class matches its own section's class, though the thread's last section has another.
-      expect(verify(sharedWithMine(), RERAISED).outcome).toBe("CLEAN");
-      // A class held only by a section that is not at this anchor holds nothing.
-      expect(verify(sharedWithMine(), classed({ summary: "third", [F.defectClass]: "yet-another" })).outcome).toBe("BLOCKED");
+    test("a shared thread of differing classes vouches for none of its findings, its own keys included", () => {
+      const second = classed({ summary: "a second defect on the same line", [F.defectClass]: "other-class" });
+      expect(verify(sharedWithMine(), RERAISED).outcome).toBe("BLOCKED");
+      expect(verify(sharedWithMine(), second).outcome).toBe("BLOCKED");
+      const v = classAnchorVerifier(sharedWithMine(), lineText);
+      expect(v(RERAISED, carryKey(RERAISED, LINE_TEXT) as string)).toBe(false);
+      expect(v(second, carryKey(second, LINE_TEXT) as string)).toBe(false);
+    });
+
+    test("a shared thread whose findings all hold one class at one anchor vouches for that class", () => {
+      const sibling = classed({ summary: "the same class, a sibling wording" });
+      const text = thread([
+        [sibling, carryKey(sibling, LINE_TEXT) as string],
+        [RERAISED, carryKey(RERAISED, LINE_TEXT) as string],
+      ]);
+      expect(verify(text, RERAISED).outcome).toBe("CLEAN");
+      expect(verify(text, classed({ summary: "x", [F.defectClass]: "sql-injection" })).outcome).toBe("BLOCKED");
     });
 
     test("an unreadable or empty thread list answers false", () => {
