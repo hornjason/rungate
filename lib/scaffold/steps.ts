@@ -71,6 +71,12 @@ import { buildSecurityReviewWorkflow, codeqlEnabled } from "./security-review-wo
 import { buildRungateUpgradeWorkflow, pinsRungate } from "./rungate-upgrade-workflow";
 import { RENOVATE_CONFIG_PATH, renovateConfigJson } from "./renovate-config";
 import { CI_SUITE_FETCH_DEPTH, baseRefFetchDepth } from "../ci-history-depth";
+import {
+  CHANGED_JOB_ENV,
+  CHANGED_JOB_WORKFLOW_PATH,
+  buildChangedJobScript,
+  changedJobResultsValue,
+} from "../changed-job-reading";
 import { CLAUDE_CODE_ACTION } from "../claude-code-action";
 import { UPDATE_BOT_LOGIN } from "../github";
 import { GOOGLE_AUTH_ACTION } from "../google-auth-action";
@@ -4322,6 +4328,9 @@ ${setupBunEnv("        ")}`,
         tokenEnv: `          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}${secretEnv}`,
       })
     : "";
+  // CRC-C5 (#4079): the jobs the aggregate waits on, which are the jobs it can
+  // read a result for. `test-no-network` is one only when it is emitted.
+  const aggregateNeeds = ["test-shard", ...(noNetworkJobText ? ["test-no-network"] : [])];
   const ciYml = shards > 1
     ? `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
@@ -4391,7 +4400,7 @@ ${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SHARD_LEG)}${buildShar
   # requires; it exists to turn N shard results into the one verdict.
   test:
     runs-on: ${runsOn}
-    needs: test-shard
+    needs: [${aggregateNeeds.join(", ")}]
     # always() so a failed or cancelled shard reaches this job instead of
     # skipping it. A skipped required check is not a failed one, and some
     # protection configurations read a skip as satisfied — which would make
@@ -4407,6 +4416,7 @@ ${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SHARD_LEG)}${buildShar
     permissions:
       contents: read
     steps:
+${checkoutStep}
       - uses: ${actionRef("actions/download-artifact")}
         # continue-on-error so the REFUSAL is the script's and carries a
         # sentence. A download that fails here is still red either way, but
@@ -4435,6 +4445,20 @@ ${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SHARD_LEG)}${buildShar
           ${SHARD_AGGREGATE_ENV.markerDir}: \${{ runner.temp }}/rungate-shard-markers
         run: |
 ${indentedScript(buildShardAggregateScript(), "          ")}
+      # CRC-C5 (#4079, lib/changed-job-reading.ts). A job this pull request adds
+      # or changes in this workflow must be green on its head: \`test-no-network\`
+      # merged red on its own head because nothing read the job the diff brought
+      # in. A job it cannot read is UNMEASURED and holds the merge as red does.
+      - name: Every job this diff added or changed passed
+        env:
+          ${CHANGED_JOB_ENV.base}: \${{ github.event.pull_request.base.sha }}
+          ${CHANGED_JOB_ENV.head}: \${{ github.event.pull_request.head.sha }}
+          ${CHANGED_JOB_ENV.workflow}: ${CHANGED_JOB_WORKFLOW_PATH}
+          ${CHANGED_JOB_ENV.self}: test
+          ${CHANGED_JOB_ENV.results}: "${changedJobResultsValue(aggregateNeeds)}"
+          ${CHANGED_JOB_ENV.runUrl}: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
+        run: |
+${indentedScript(buildChangedJobScript(), "          ")}
 ${noNetworkJobText}`
     : `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
