@@ -248,7 +248,7 @@ export function planProtection(h: HumanStepReadings): ProtectionPlan {
 export function protectionLines(plan: ProtectionPlan): string[] {
   if (plan.kind === "MET") return [];
   if (plan.kind === "UNMEASURED") return [`UNMEASURED: branch protection — ${plan.why}`];
-  const owed = `OWED: bunx rungate scaffold . --protect   # ${plan.summary}`;
+  const owed = `OWED: bunx rungate scaffold . --protect --fix   # ${plan.summary}`;
   return plan.unknown === undefined ? [owed] : [owed, `UNMEASURED: branch protection — ${plan.unknown}`];
 }
 
