@@ -51,11 +51,12 @@ export const CLOSING_REFERENCES_COMMAND = "audit-closing-references";
  * `--paginate` follows one cursor, so a second would be followed wrongly.
  * `author` is who opened the pull request,
  * the one reading a dependency bump's exemption is decided from (SC-2827).
+ * `headRefName` names the one issue the pull request may close (#4134).
  */
 const QUERY_LINES = [
   "query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {",
   "repository(owner: $owner, name: $name) { pullRequest(number: $number) {",
-  "number title body author { login __typename }",
+  "number title body author { login __typename } headRefName",
   "files(first: 100, after: $endCursor) {",
   "totalCount pageInfo { hasNextPage endCursor } nodes { path changeType } }",
   "closingIssuesReferences(first: 100) { totalCount",
@@ -92,7 +93,7 @@ fi
 # repeats, and the first page's is kept.
 gh api graphql --paginate -f query="$QUERY" \\
   -f owner="\${GITHUB_REPOSITORY%/*}" -f name="\${GITHUB_REPOSITORY#*/}" -F number="$number" \\
-  --jq '.data.repository.pullRequest | {number, title, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount}' \\
+  --jq '.data.repository.pullRequest | {number, title, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount, headRefName}' \\
   | jq -cs '.[0] + {files: (map(.files // []) | add)}' \\
   | bunx rungate@${version} ${CLOSING_REFERENCES_COMMAND} --repo "$GITHUB_REPOSITORY"
 `;
