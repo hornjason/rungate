@@ -540,7 +540,9 @@ function collectCloses(
     // A comment command's quoted body only mentions a close; the hook has
     // already checked its template. Every OTHER command of the line is still read.
     if (skipComments && ((base === "gh" && words[1]?.text === "issue" && words[2]?.text === "comment") ||
-      (words.some(w => w.text.endsWith("github-op.ts")) && words.some(w => w.text === "comment")))) continue;
+      (words.some(w => w.text.endsWith("github-op.ts")) && words.some(w => w.text === "comment"))) &&
+      // A body the shell expands (`$(...)`, backticks) and that spells a close RUNS it: not skipped.
+      !words.some(w => w.meta && CLOSE_INVOCATION.test(w.text))) continue;
     let read: CommandRead = { kind: "other" };
     if (base === "gh") {
       read = readGhClose(words, env);

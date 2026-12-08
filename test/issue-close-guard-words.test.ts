@@ -226,6 +226,9 @@ describe("#4135: a comment does not hide a close beside it", () => {
   });
   test("a comment whose quoted body only mentions a close stays allowed", () => {
     expect(parseCloseTarget(`gh issue comment 5 --body "do not run ${CLOSE} 23 --repo a/b"`, env, true).kind).toBe("none");
-    expect(parseCloseTarget(`gh issue comment 5 --body "ran \`${CLOSE} 23\` earlier"`, env, true).kind).toBe("none");
+  });
+  test("a close the shell runs inside a comment body is refused, not skipped", () => {
+    expect(parseCloseTarget(`gh issue comment 5 --body "ran \`${CLOSE} 23\` earlier"`, env, true).kind).toBe("ambiguous");
+    expect(parseCloseTarget(`gh issue comment 5 --body "$(${CLOSE} 23 --repo a/b)"`, env, true).kind).toBe("ambiguous");
   });
 });
