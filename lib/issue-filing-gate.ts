@@ -572,6 +572,10 @@ export type FilingCapReading = {
    * route to the larger number. Carried on this reading, rather than asked
    * again from the config, so one decider answers both "what is the cap" and
    * "where did it come from".
+   *
+   * An override reads the count for the repository budget only (#4091): it is
+   * never `direct`, so the ceiling never replaces its cap, but `repoBudget`
+   * makes `netGrowthCeiling` read the day so the budget can tighten to it.
    */
   direct: boolean;
 };
@@ -885,12 +889,14 @@ export type NetGrowthReading =
  *
  * The measured counts plus whether the ceiling applied, or the UNMEASURED
  * reading as it was taken. `null` where the ceiling was never consulted —
- * harness mode, an explicit `board.filingsPerRun`, an unreadable config —
- * because no count was read for a cap the ceiling cannot reach.
+ * harness mode, a `board.filingsPerRun` at or under the repository budget, an
+ * unreadable config — because no count was read for a cap the ceiling cannot
+ * reach. `forBudget` marks a count read for the repository budget alone, under
+ * a committed override above it (#4091): the per-run cap is the override.
  */
 export type NetGrowthBasis =
-  | { reading: "MEASURED"; opened: number; closed: number; ceiling: boolean }
-  | { reading: "UNMEASURED"; why: string };
+  | { reading: "MEASURED"; opened: number; closed: number; ceiling: boolean; forBudget?: true }
+  | { reading: "UNMEASURED"; why: string; forBudget?: true };
 
 /**
  * **The one decider: the run's cap, given its ship-mode cap and the count.**
@@ -900,7 +906,10 @@ export type NetGrowthBasis =
  *
  * - Not the direct-ship allowance (`allowance.direct` false): the cap
  *   stands, records nothing, and **the count is never read**. Harness mode
- *   keeps its ship-mode cap (SC-2785).
+ *   keeps its ship-mode cap (SC-2785). The one exception is a committed
+ *   `board.filingsPerRun` above the repository budget (`allowance.repoBudget`):
+ *   the count is read for the budget only, the per-run cap is still the
+ *   override, and the basis is marked `forBudget` (#4091).
  * - The direct-ship allowance: `NET_GROWTH_CEILING`, **whatever the count
  *   says** (ADR-020 Decision 4, SC-2785, Jason 2026-11-17). On 2026-11-17 the
  *   count fell back to 12 while consumer reports pushed opened above closed,
@@ -923,12 +932,25 @@ export async function netGrowthCeiling(
   allowance: FilingCapReading,
   read: () => Promise<NetGrowthReading>,
 ): Promise<{ cap: number; basis: NetGrowthBasis | null }> {
-  if (!allowance.direct) return { cap: allowance.cap, basis: null };
+  // A committed override above the repository budget still reads the day, for
+  // the budget alone (#4091): `repoFilingsCap` tightens to the override as its
+  // floor while opened > closed. The per-run cap stays the override.
+  const forBudget = !allowance.direct && allowance.repoBudget !== undefined;
+  if (!allowance.direct && !forBudget) return { cap: allowance.cap, basis: null };
   // `then(read)`, not `read()`: a reader that throws SYNCHRONOUSLY would
   // otherwise escape the catch below.
   const growth = await Promise.resolve()
     .then(read)
     .catch((e: unknown) => unmeasuredGrowth(`the trailing day's issues could not be read (${errorText(e)})`));
+  if (forBudget) {
+    return {
+      cap: allowance.cap,
+      basis:
+        growth.reading === "MEASURED"
+          ? { reading: "MEASURED", opened: growth.opened, closed: growth.closed, ceiling: false, forBudget: true }
+          : { ...growth, forBudget: true },
+    };
+  }
   if (growth.reading !== "MEASURED") return { cap: NET_GROWTH_CEILING, basis: growth };
   return {
     cap: NET_GROWTH_CEILING,
@@ -1187,6 +1209,15 @@ export function netGrowthSentence(basis: NetGrowthBasis | null | undefined): str
   if (basis === null || basis === undefined) return null;
   const window = `${RUN_WINDOW_MS / 3_600_000}h`;
   const direct = `in direct-ship mode the cap is the ceiling of ${NET_GROWTH_CEILING} whatever the day's growth (ADR-020).`;
+  // #4091: a count read under a committed override sets the repository budget
+  // only; the per-run cap is the override, so neither the ceiling nor the
+  // pre-ADR-020 fallback describes it.
+  const floor = `the per-run cap is the committed ${FILING_CAP_OVERRIDE_SOURCE}, which is also the floor under the repository's tightened budget`;
+  if (basis.forBudget === true) {
+    return basis.reading === "UNMEASURED"
+      ? `Whether the repository closed as many issues as it opened in the last ${window} is UNMEASURED (${basis.why}), so its budget stays strict; ${floor}.`
+      : `The repository opened ${basis.opened} and closed ${basis.closed} issue(s) in the last ${window}; ${floor}.`;
+  }
   if (basis.reading === "UNMEASURED") {
     return `Whether the repository closed as many issues as it opened in the last ${window} is UNMEASURED (${basis.why}); ${direct}`;
   }

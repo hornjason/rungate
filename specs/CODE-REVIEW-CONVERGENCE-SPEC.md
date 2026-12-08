@@ -1849,14 +1849,14 @@ instance of it.
 
 - **CRC-B19** — **proposed by ADR-050 on 2026-12-07, not built.** After a reply with no new push, `ai-review-answered` should count the reply against the head's latest measured round. What is there instead: `scripts/ai-review-answered.ts` reads the threads and `findingsUnanswered` in `lib/scaffold/ai-review-findings.ts` decides them, and #4022 carries the other half of this criterion. The criterion text is the repository owner's to accept, edit or drop on ADR-050's pull request.
 
-- **CRC-C5** — **proposed by ADR-050 on 2026-12-07, not built.** A pull request should not merge while a CI job its own diff adds or changes is red on its head. What is there instead: `test` and `ai-review` are required contexts, and `test-no-network` (#3966) was not one, so it merged red on its own head; no check names a job the diff changed. The criterion text is the repository owner's to accept, edit or drop on ADR-050's pull request.
-
 ### Shipped since this audit was taken
 
 A criterion the audit counted as remaining and that no longer is. Kept as a
 section rather than deleted: the analysis is the record of what the item cost
 and why the shape it shipped in is the right one, and the six states above are
 states of an UNTICKED box, so a ticked one belongs in none of them.
+
+- **CRC-C5** — **shipped by the pull request that closes #4079**, and the open-item line is kept here as the record. It read: *proposed by ADR-050, not built; `test` and `ai-review` are required contexts, and `test-no-network` (#3966) was not one, so it merged red on its own head.* What shipped: the generated `test` aggregate in `lib/scaffold/steps.ts` waits on every job it can read and runs the step `buildChangedJobScript` in `lib/changed-job-reading.ts` writes. On a pull request it compares each job of `.github/workflows/ci.yml` between the merge-base and the head, and reads `needs.<job>.result` for a job that is new or changed; a diff touching `lib/scaffold/` reads every job it waits on. A red or cancelled job refuses and names the job and the run; a job it cannot read, or one that was skipped, refuses as UNMEASURED. **Not read**: jobs in other workflow files, which run apart from this run, and the unsharded body, which has no aggregate. The cost: `test` now waits for `test-no-network`, a job it did not wait for before.
 
 - **CRC-B18** — **shipped by the pull request that closes #3946**; named by ADR-048 on 2026-12-06, and it amends ADR-045 Decision 2. `findingsUnanswered` in `lib/scaffold/ai-review-findings.ts` took a typed reply as the only answer, so a thread whose cited text a later commit removed held the merge. `ai-review-answered` now reads the cited file at the head through the contents API and the pull request's commits, and counts that thread as answered by the commit whose patch removes the text. The committed `.github/workflows/ai-review-answered.yml` runs the pinned release, so it carries the `contents: read` permission and the new reading only from the next release; until then the file read fails and a thread owes its reply as before.
 
@@ -3240,6 +3240,8 @@ Recorded because each one invalidates a naive reading of the criteria above.
 - [ ] CRC-B19: After a reply with no new push, `ai-review-answered` reads the head's latest measured round from the ledger and counts the reply; it reports "no measured round" only when the ledger holds no round for that head, and a thread of info severity never turns the check to error (2026-12-07, ADR-050; #4022 carries the other half) (behavioral)
       needs: test
       placement: Phase 4
-- [ ] CRC-C5: A pull request cannot merge while a CI job that its own diff adds or changes is red on its head; "changes" includes a workflow file and the generator that writes it, the required `test` names the job and its run, and a job it cannot read holds the merge as UNMEASURED (2026-12-07, ADR-050) (behavioral)
+- [x] CRC-C5: A pull request cannot merge while a CI job that its own diff adds or changes is red on its head; "changes" includes a workflow file and the generator that writes it, the required `test` names the job and its run, and a job it cannot read holds the merge as UNMEASURED (2026-12-07, ADR-050) (behavioral)
       needs: test
       placement: Phase 6
+      proved-by: test/changed-job-reading.test.ts "CRC-C5: a job this diff added or changed must be green on its head"
+      fingerprint: 6cff6131
