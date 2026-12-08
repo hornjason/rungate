@@ -347,6 +347,13 @@ describe("#1700: ci.suiteReadsTracker", () => {
       expect(job.length, `the ${b.what} suite job was not found, so this case read nothing`).toBeGreaterThan(0);
       expect(grantsIssuesRead(job), `the ${b.what} job running the suite does not grant \`issues: read\``).toBe(true);
       expect(handsOverToken(job), `the ${b.what} job running the suite is handed no token`).toBe(true);
+      // #4085: the closing-reference read lists pull requests, a
+      // pull-requests resource the job token is refused without this grant.
+      expect(
+        /^ {6}pull-requests: read$/m.test(job),
+        `the ${b.what} job running the suite does not grant \`pull-requests: read\``,
+      ).toBe(true);
+      expect(/RUNGATE_BOARD_TOKEN/.test(job), `the ${b.what} default-secret job must not bind the board name to the built-in token`).toBe(false);
     });
 
     test(`${b.what}: off is byte-identical to a tree that has never heard of the flag`, () => {
@@ -430,19 +437,6 @@ describe("#1700: ci.suiteReadsTracker", () => {
           /^ {10}GITHUB_TOKEN: \$\{\{ secrets\.RUNGATE_PROJECT_TOKEN \}\}$/m.test(job),
           `the ${b.what} job still hands the PAT over as GITHUB_TOKEN, so every repository reading spends its quota`,
         ).toBe(false);
-        expect(handsOverToken(job), `the ${b.what} job lost the built-in GITHUB_TOKEN`).toBe(true);
-      });
-
-      test(`${b.what}: a default-secret consumer's suite step carries RUNGATE_BOARD_TOKEN too (#4085)`, () => {
-        // The closing-reference read prefers the board credential and falls
-        // back to the job token (#4081); a consumer on the built-in secret
-        // got no RUNGATE_BOARD_TOKEN, so the reading went UNMEASURED.
-        const job = suiteJob(emitWith({ ...b.ci, suiteReadsTracker: true }), b.job);
-        expect(job.length, `the ${b.what} suite job was not found, so this case read nothing`).toBeGreaterThan(0);
-        expect(
-          /^ {10}RUNGATE_BOARD_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m.test(job),
-          `the ${b.what} default-secret job was not handed RUNGATE_BOARD_TOKEN`,
-        ).toBe(true);
         expect(handsOverToken(job), `the ${b.what} job lost the built-in GITHUB_TOKEN`).toBe(true);
       });
 
@@ -563,15 +557,6 @@ describe("#2594: ci.testSecrets", () => {
 
   test("an injection-shaped name never reaches the generated YAML", () => {
     expect(() => emit({ testSecrets: ["X }} ${{ secrets.NPM_TOKEN"] })).toThrow();
-  });
-
-  test("the test-no-network job of a default-secret consumer carries RUNGATE_BOARD_TOKEN beside GITHUB_TOKEN (#4085)", () => {
-    const yml = emit({ shards: 2, noNetworkJob: true });
-    const at = yml.indexOf("\n  test-no-network:");
-    expect(at, "no test-no-network job was emitted, so this case read nothing").toBeGreaterThanOrEqual(0);
-    const job = yml.slice(at);
-    expect(/^ {10}GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m.test(job)).toBe(true);
-    expect(/^ {10}RUNGATE_BOARD_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m.test(job)).toBe(true);
   });
 
   for (const b of bodies) {

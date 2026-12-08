@@ -3179,6 +3179,7 @@ export function buildNoNetworkJob(parts: {
     permissions:
       contents: read
       issues: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -4254,15 +4255,6 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // below, which `tracker` already gates: moving the call inside the gate
   // narrows the blast radius without narrowing the guard. Review of #1712.
   const tokenSecretName = tracker ? trackerTokenSecret(harness?.ci) : DEFAULT_TRACKER_SECRET;
-  // #4085: RUNGATE_BOARD_TOKEN is emitted for the default secret too, as the
-  // job's own token. This is the input #4081's reader-side change needs (board
-  // credential first, job-token fallback for the closing-reference read); that
-  // reader is NOT on this branch. Until #4081 lands, a ProjectV2 board read
-  // (boardGhEnv, lib/live-issues.ts) for a default-secret consumer runs gh
-  // with the job token, which cannot see a board, and reports UNMEASURED with
-  // gh's own first stderr line instead of the named "not set" refusal. Same
-  // value as GITHUB_TOKEN, so no scope grows.
-  const boardTokenLine = `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`;
   const trackerTokenNote =
     tokenSecretName === DEFAULT_TRACKER_SECRET
       ? `\n          # ci.suiteReadsTracker. Read-only, and paired with \`issues: read\`\n          # on the job above — the workflow declares \`contents: read\` and nothing else,\n          # so every other scope on this token is \`none\` and a tracker read\n          # is a 403 whatever this line says.`
@@ -4275,10 +4267,10 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
     : `\n          # ci.testSecrets — each named secret, handed to the suite under its own\n          # name (#2594). Unset is empty, and the reader that needs it says so.` +
       secretNames.map((n) => `\n          ${n}: \${{ secrets.${n} }}`).join("");
   const trackerTokenEnv = tracker || secretNames.length > 0
-    ? `\n        env:${tracker ? `${trackerTokenNote}\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${boardTokenLine}` : ""}${secretEnv}`
+    ? `\n        env:${tracker ? `${trackerTokenNote}\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}` : ""}${secretEnv}`
     : "";
   const trackerPermissions = tracker
-    ? `\n    # ci.suiteReadsTracker. The step below reads milestones and issues;\n    # without this the token it is handed has no scope for either.\n    permissions:\n      contents: read\n      issues: read`
+    ? `\n    # ci.suiteReadsTracker. The step below reads milestones, issues and pull\n    # requests (the closing-reference read, #4085); without this the token it\n    # is handed has no scope for them.\n    permissions:\n      contents: read\n      issues: read\n      pull-requests: read`
     : "";
 
   const persist = persistSteps(harness?.ci);
@@ -4328,7 +4320,7 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
         with:
 ${bunStep}
 ${setupBunEnv("        ")}`,
-        tokenEnv: `          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${boardTokenLine}${secretEnv}`,
+        tokenEnv: `          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}${secretEnv}`,
       })
     : "";
   const ciYml = shards > 1
