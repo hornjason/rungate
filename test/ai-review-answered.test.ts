@@ -1014,10 +1014,11 @@ describe("CRC-B18: the script reads the head's file and the pull request's commi
  * Covers CRC-B19 (CODE-REVIEW-CONVERGENCE-SPEC.md): after a reply with no new
  * push, `ai-review-answered` reads the head's latest measured round from the
  * ledger and counts the reply, and says "no measured round" only when the
- * ledger holds no measured round for that head. The ledger below has the shape
- * fleetglass PR #222 had on 2026-12-07: a round on an earlier head, and two
- * rounds on the reviewed head (an attempt and its re-run), the second written
- * after the replies' own events.
+ * ledger holds no measured round for that head. The ledger below is modelled on
+ * fleetglass PR #222's of 2026-12-07 (synthetic shas): a round on an earlier
+ * head and two on the reviewed head, an attempt and its re-run. The two cases
+ * that decide a covered head run with `oldGh`, a `gh` that refuses `--slurp`
+ * (the cause on #222, #4022), so putting the flag back turns them red.
  */
 describe("CRC-B19: a reply with no new push is counted against the head's latest measured round", () => {
   const ranOk = { workflow_runs: [{ id: 47895999887, name: "AI Review", status: "completed", conclusion: "success" }] };
@@ -1040,6 +1041,7 @@ describe("CRC-B19: a reply with no new push is counted against the head's latest
       runs: ranOk,
       comments: [[ledgerOf(twoRounds)]],
       trigger: "reply",
+      oldGh: true,
     });
     expect(r.out).not.toContain("unexpected gh call");
     expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
@@ -1073,6 +1075,7 @@ describe("CRC-B19: a reply with no new push is counted against the head's latest
       runs: ranOk,
       comments: [[{ id: 2, body: "a human comment", user: { login: "someone", type: "User" } }], [ledgerOf(twoRounds)]],
       trigger: "reply",
+      oldGh: true,
     });
     expect(r.status).toMatchObject({ state: "success" });
   });
