@@ -41,10 +41,10 @@ The engine criteria are `### Phase 12 — a consumer runs the current rungate wi
 
 ## Not decided here
 
-These are questions for Jason; the ADR states them and does not answer them.
+These are questions for Jason; the ADR states them and does not answer them, except the one marked settled.
 
 - **Claim 5's check needs new text.** `SUCCESS.md` names a full ship.js run with `projectRoot !== harnessRoot` at a non-LIGHT tier, but rungate's `ship.mode` is `direct` (`.claude/rules/ship-workflow.md`), so no consumer run can show it. One candidate sentence for him: *"Check: the two most recent rungate releases reached every consumer's pin through `rungate upgrade` with no hand-filed bump, and each consumer's own required checks passed on the resulting pull request."* SUCCESS.md is DA-owned and is not edited here.
-- **SC-2858 stays — Jason, 2026-12-08 (PR #4042).** (Open question until then.) Decision 1 needs no secret for `rungate upgrade`, but `rungate-upgrade.yml` (the Renovate path, row 3) still pushes with `RUNGATE_UPGRADE_TOKEN`, so SC-2858 lists it as a person step. If Renovate stops carrying the pin (SC-2857 dropped), that workflow and SC-2858 may go too.
+- **Settled after review, not open — SC-2858 stays (Jason, 2026-12-08, PR #4042 comment 7517397923).** Decision 1 needs no secret for `rungate upgrade`, but `rungate-upgrade.yml` (the Renovate path, row 3) still pushes with `RUNGATE_UPGRADE_TOKEN`, so SC-2858 lists it as a person step. If Renovate stops carrying the pin (SC-2857 dropped), that workflow and SC-2858 may go too.
 - **The criterion texts.** Accept, edit or drop each of SC-2855..SC-2859, CRC-B19 and CRC-C5.
 - **Not measured, and left to the row that needs it:** whether the registry's `next` dist-tag exists for rungate today and how releases are numbered between it and `latest` (SC-2856 reads it); whether rungate-bot may push to fleetglass and asaCommandCenter from a lane (the eight pull requests above were opened by it, so it can open one; branch-protection reach is unread); the CRC-B19 failure itself is described in #4022, not re-measured here.
 - SUCCESS.md's claims table is not updated here. That is the DA's job.
