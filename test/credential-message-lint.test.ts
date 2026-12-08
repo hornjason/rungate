@@ -239,8 +239,9 @@ function isBuiltinValue(node: ts.Expression, checker: ts.TypeChecker, depth = 0)
   if (ts.isNewExpression(node)) return /^(Map|Set|WeakMap|WeakSet|Array|String|RegExp)$/.test(node.expression.getText());
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) return BUILTIN_METHODS.has(node.expression.name.text) && !ELEMENT_METHODS.has(node.expression.name.text) && isBuiltinValue(node.expression.expression, checker, depth + 1);
   if (ts.isIdentifier(node)) {
-    if (/^(console|JSON|Math|Object|Array|String|Number|Promise|Reflect)$/.test(node.text)) return true;
     const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    // A global is the language's own only while no declaration in this file shadows it (`const Math = makeLogger()`).
+    if (/^(console|JSON|Math|Object|Array|String|Number|Promise|Reflect)$/.test(node.text) && !(decl && !decl.getSourceFile().isDeclarationFile)) return true;
     if (!decl || !(ts.isVariableDeclaration(decl) || ts.isParameter(decl))) return false;
     if (decl.type) return !/[|&]/.test(decl.type.getText()) && /^(readonly\s+)?(string|Map|Set|Array|ReadonlyArray|WeakMap|WeakSet)\b|\[\]$/.test(decl.type.getText());
     return ts.isVariableDeclaration(decl) && (ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) !== 0 && !!decl.initializer && isBuiltinValue(decl.initializer, checker, depth + 1);
@@ -574,7 +575,7 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       // That reads fail-closed: a built-in the file does not declare plainly (`g["a"].push(x)`, `st.lines.push(x)`, an untyped parameter) is reported too.
       const namedMutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker);
       const mutatorSink = namedMutator && !mutator;
-      const pure = !mutatorSink && (PURE_CALLEES.has(callee) || receiverTainted || mutator || local || regexTest || (isCredentialCall(node) && !argsOf.some((a) => isTainted(a))));
+      const pure = !mutatorSink && (PURE_CALLEES.has(callee) || mutator || local || regexTest || (isCredentialCall(node) && !argsOf.some((a) => isTainted(a))));
       // `.forEach(console.log)` and `.pipe(process.stdout)` hand the value to a printer by reference.
       if (receiverTainted && ts.isCallExpression(node)) {
         for (const a of node.arguments) {
@@ -815,6 +816,13 @@ const MUST_REFUSE: Record<string, string> = {
   "a mutator on a non-built-in returned by Object.assign (#4068 review)": `
     const logger = Object.assign(makeLogger(), {});
     logger.add(execSync("gh auth token").toString());`,
+  "a tainted argument to a method on a receiver tainted by a property write (#4068 review)": `
+    const logger = makeLogger();
+    logger.note = execSync("gh auth token").toString();
+    logger.info(logger.note);`,
+  "a mutator on a local shadowing a global name (#4068 review)": `
+    const Math = makeLogger();
+    Math.add(execSync("gh auth token").toString());`,
   "a mutator on a let reassigned to a non-built-in after a built-in initializer (#4068 review)": `
     let sink = new Set<string>();
     sink = makeLogger();
