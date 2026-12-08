@@ -106,6 +106,8 @@ export function quotesFileLine(body: string, file: string, line: number): boolea
     if (m === null) continue;
     const first = Number(m[1]);
     const last = m[2] === undefined ? first : Number(m[2]);
+    // A digit run too long to be a line number is no quote (it would read as Infinity).
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) continue;
     if (first <= line && line <= last) return true;
   }
   return false;

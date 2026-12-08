@@ -350,6 +350,7 @@ describe("#3891: helpers", () => {
     expect(quotesFileLine("f.ts:5160-5170", "f.ts", 516)).toBe(false);
     expect(quotesFileLine("xf.ts:516-521", "f.ts", 519)).toBe(false);
     expect(quotesFileLine("f.ts:12", "f.ts", 123)).toBe(false);
+    expect(quotesFileLine("f.ts:1-" + "9".repeat(400), "f.ts", 519)).toBe(false);
   });
 
   test("quotesFileLine reads the line standing alone", () => {

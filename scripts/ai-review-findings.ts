@@ -97,6 +97,7 @@ import { main, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings
 import {
   AI_REVIEW_BALLOT_DIR_ENV,
   AI_REVIEW_LINE_COUNTS_PATH_VAR,
+  AI_REVIEW_SPLIT_REPLAY_MARKER,
   AI_REVIEW_SPLIT_REPLAY_VAR,
   AI_REVIEW_THREADS_PATH_VAR,
 } from "../lib/scaffold/ai-review-step";
@@ -145,11 +146,14 @@ const lineCounts = readAiReviewLineCounts(process.env[AI_REVIEW_LINE_COUNTS_PATH
 
 // #4062: a REPLAY of a round the unchanged-diff step repeats re-reads that round's
 // findings against today's threads for ONE question, whether a split has since
-// taken every blocking finding. Every other gate is dropped: the suppression
-// gate would suppress each replayed finding (each has its own thread by now) and
-// turn a red round green, and `recordIdentifierDemotions` appends ledger rows,
-// which a replay must not write. `citedLines` stays, for the split gate's reading.
+// taken every blocking finding. Every other gate is dropped, so the answer is the
+// split gate's alone, and `recordIdentifierDemotions` (which appends ledger rows,
+// and a replay must not write) never runs. `citedLines` stays, for the split
+// gate's reading. The marker line is how the step knows THIS reader honoured the
+// mode: a release from before it ignores the variable and prints no marker, and
+// the step then keeps the red.
 const replay = process.env[AI_REVIEW_SPLIT_REPLAY_VAR] === "1";
+if (replay) console.log(AI_REVIEW_SPLIT_REPLAY_MARKER);
 const gates = replay
   ? { jury: null, suppress: null, owed: null, unanswered: null, recurrence: null, onDemotion: null, verifier: null }
   : { jury, suppress, owed: populationOwed, unanswered: findingsUnanswered, recurrence, onDemotion: recordIdentifierDemotions, verifier: verifierDemotion };

@@ -32,6 +32,8 @@ import {
   AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
   AI_REVIEW_REQUIRED_EXIT,
   AI_REVIEW_ROUNDS_STEP_ID,
+  AI_REVIEW_OUTCOME_LINE,
+  AI_REVIEW_SPLIT_REPLAY_MARKER,
   AI_REVIEW_SPLIT_REPLAY_VAR,
   AI_REVIEW_UNCHANGED_STEP_ID,
   buildMergeDraftsScript,
@@ -659,17 +661,36 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     expect(existsSync(join(rig.dir, "bunx-argv.txt"))).toBe(false);
   });
 
-  test("a runner whose bunx fails keeps the red", () => {
-    const rig = makeRig();
-    plant(rig);
-    const r = run(buildUnchangedScript(PINNED), rig, {
+  /** A `bunx` that stands in front of the rig's: `body` is its script. */
+  function withBunx(rig: Rig, name: string, body: string) {
+    const dir = join(rig.dir, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "bunx"), `#!/usr/bin/env bash\n${body}\n`);
+    chmodSync(join(dir, "bunx"), 0o755);
+    return run(buildUnchangedScript(PINNED), rig, {
       ...decideEnv(rig, rig.base1),
       AI_REVIEW_GRAPHQL_URL: "https://api.example.invalid/graphql",
       GITHUB_WORKSPACE: workspace(rig),
       RUNNER_TEMP: rig.dir,
-      PATH: `${join(rig.dir, "nobunx")}:${rig.bin}:/usr/bin:/bin`,
+      PATH: `${dir}:${process.env.PATH}`,
     });
+  }
+
+  test("a runner whose bunx fails keeps the red", () => {
+    const rig = makeRig();
+    plant(rig);
+    expect(withBunx(rig, "bunx-fails", "exit 127").outputs.conclusion).toBe("failure");
+  });
+
+  test("a pinned release from before the replay mode keeps the red: CLEAN with no replay marker is not read", () => {
+    const rig = makeRig();
+    plant(rig);
+    // Ignores the variable, as 0.8.61 does, and says CLEAN about the full gates.
+    const r = withBunx(rig, "bunx-old", `echo "${AI_REVIEW_OUTCOME_LINE} CLEAN"; exit 0`);
     expect(r.outputs.conclusion).toBe("failure");
+    expect(r.stdout).toContain("still reads blocked");
+    // The same words WITH the marker are what the step reads.
+    expect(withBunx(rig, "bunx-new", `echo "${AI_REVIEW_SPLIT_REPLAY_MARKER}"; echo "${AI_REVIEW_OUTCOME_LINE} CLEAN"; exit 0`).outputs.conclusion).toBe("success");
   });
 
   test("a round that passed is repeated as passing, and the replay is not run for it", () => {

@@ -2129,6 +2129,8 @@ export const AI_REVIEW_THREADS_PATH_VAR = "AI_REVIEW_THREADS_PATH";
  * `scripts/ai-review-findings.ts` then runs the split gate alone.
  */
 export const AI_REVIEW_SPLIT_REPLAY_VAR = "AI_REVIEW_SPLIT_REPLAY";
+/** The line the reader prints when it honoured `AI_REVIEW_SPLIT_REPLAY`; the unchanged-diff step requires it, so a pinned release without the mode keeps the red. */
+export const AI_REVIEW_SPLIT_REPLAY_MARKER = "ai-review findings replay: split gate only";
 
 /**
  * The checkout the adjudicator reads cited lines from (#2257).
@@ -4554,7 +4556,7 @@ if [ "@{prior}" = failure ] && [ "@{blocking}" = yes ]; then
         replay_rc=0
         replay_out=$(@FRESHCWD@ && @THREADSVAR@="@{replay_threads}" @ROOTVAR@="@{GITHUB_WORKSPACE:-}" @REPLAYVAR@=1 bunx @BUNXSPEC@ @COMMAND@ "@{replay_payload}" 2>&1) || replay_rc=$?
         case "@{replay_rc}:@{replay_out}" in
-          0:*"@OUTCOME@ CLEAN"*) prior=success; replay_note="round @{last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
+          0:*"@REPLAYMARKER@"*"@OUTCOME@ CLEAN"*) prior=success; replay_note="round @{last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
           *) echo "::notice title=AI review diff digest::the replay of round @{last_round} still reads blocked (exit @{replay_rc}: $(printf '%s\n' "@{replay_out}" | grep -F -m1 '@OUTCOME@' || echo 'no outcome line')), so its blocking verdict is repeated as before." ;;
         esac
       fi
@@ -4596,6 +4598,7 @@ finish "@{replay_note}"
     .replaceAll("@THREADSVAR@", AI_REVIEW_THREADS_PATH_VAR)
     .replaceAll("@ROOTVAR@", AI_REVIEW_CHECKOUT_ROOT_VAR)
     .replaceAll("@REPLAYVAR@", AI_REVIEW_SPLIT_REPLAY_VAR)
+    .replaceAll("@REPLAYMARKER@", AI_REVIEW_SPLIT_REPLAY_MARKER)
     .replaceAll("@FRESHCWD@", () => AI_REVIEW_FRESH_CWD)
     .replaceAll("@UNCHANGED@", AI_REVIEW_UNCHANGED_OUTPUT)
     .replaceAll("@OF@", AI_REVIEW_UNCHANGED_OF_OUTPUT)
