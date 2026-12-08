@@ -957,39 +957,120 @@ describe("#4134: a pull request that also closes an issue its branch does not na
     expect(r.err).toContain("Development");
   });
 
-  test("a branch whose leading number is a date or topic, or that names two issues, is not read as naming one", () => {
-    const cases: Array<[string, string, number[]]> = [
-      ["chore/2026-roadmap", "Fixes #77\n", [77]],
-      ["release/2026-12-08-snapshot", "Fixes #4100\n", [4100]],
-      ["docs/2026-q1-plan", "Fixes #3999\n", [3999]],
-      ["2-factor-auth", "Fixes #77\n", [77]],
-      ["fix/640-644-run-branch-base", "Fixes #640\nFixes #644\n", [640, 644]],
-    ];
-    for (const [branch, body, issues] of cases) {
-      const r = run(SCRIPT, pr({ headRefName: branch, body, closingIssuesReferences: issues.map(n => closes(n)) }), THIS_REPO, ON);
-      expect(r.code, `${branch}: ${r.err}`).toBe(0);
-      expect(r.err).not.toContain("closes an issue other than");
-    }
-  });
-
-  test("round 5 ruling: only w/<N>-<worker> is checked; rg/<N> and date branches read as on main, a w/N branch closing its own issue plus another is refused", () => {
-    for (const branch of ["rg/4134-fix", "chore/2026-roadmap"]) {
-      const r = run(SCRIPT, pr({ headRefName: branch, body: "Fixes #2026\nFixes #50\n", closingIssuesReferences: [closes(2026), closes(50)] }), THIS_REPO, ON);
-      expect(r.code, `${branch}: ${r.err}`).toBe(0);
-    }
+  test("round 5 ruling stands for w/<N>-<worker>: a w/N branch closing its own issue plus another is refused", () => {
     const w = run(SCRIPT, pr({ headRefName: "w/4061-nuc-w1", body: "Fixes #4061\nFixes #4050\n", closingIssuesReferences: [closes(4061), closes(4050)] }), THIS_REPO, ON);
     expect(w.code, w.out).toBe(REFUSE_EXIT);
   });
 
-  test("a branch that is not w/<N>-<worker> is not checked for strays, and the OK line says so", () => {
-    const r = run(
-      SCRIPT,
-      pr({ headRefName: "release/v1.2.3", body: "Fixes #12\nFixes #13\n", closingIssuesReferences: [closes(12), closes(13)] }),
-      THIS_REPO,
-      ON,
+  /**
+   * #4137: every other branch shape. No rule over the NAME separates a date or
+   * a topic number from an issue, so the tracker decides: a number in the branch
+   * names an issue only when that issue exists, is open, and is not a pull
+   * request. `gh` is a stub that answers from STUB_ISSUES (`<n>=open|closed|pr`,
+   * one per line; absent = 404) and logs every number it was asked about.
+   */
+  describe("#4137: a branch of any other shape is checked against the tracker", () => {
+    const stubDir = join(scratch, "stub-bin");
+    mkdirSync(stubDir, { recursive: true });
+    writeFileSync(
+      join(stubDir, "gh"),
+      [
+        "#!/bin/sh",
+        'n="${2##*/}"',
+        'echo "$n" >> "$STUB_LOG"',
+        '[ -n "$STUB_FAIL" ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }',
+        'line=$(printf "%s\\n" "$STUB_ISSUES" | grep "^$n=")',
+        'case "$line" in',
+        '  "$n=open") echo "{\\"number\\":$n,\\"state\\":\\"open\\"}";;',
+        '  "$n=closed") echo "{\\"number\\":$n,\\"state\\":\\"closed\\"}";;',
+        '  "$n=pr") echo "{\\"number\\":$n,\\"state\\":\\"open\\",\\"pull_request\\":{}}";;',
+        '  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;',
+        "esac",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
     );
-    expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain("not a worker branch");
+    let seq = 0;
+    /** Runs `script` with the stub tracker; returns the result and the numbers the tracker was asked about. */
+    function tracked(script: string, p: string, tracker: string, extra: Record<string, string> = {}) {
+      const log = join(scratch, `stub-${seq++}.log`);
+      writeFileSync(log, "");
+      const r = run(script, p, THIS_REPO, { ...ON, PATH: `${stubDir}:${process.env.PATH}`, STUB_ISSUES: tracker, STUB_LOG: log, ...extra });
+      return { ...r, asked: readFileSync(log, "utf-8").split("\n").filter(Boolean).map(Number) };
+    }
+    const link = (...ns: number[]) => ({ body: ns.map(n => `Fixes #${n}\n`).join(""), closingIssuesReferences: ns.map(n => closes(n)) });
+
+    test("rg/<N>-x closing its own open issue and another is refused naming the other, and the mutant does not refuse", () => {
+      const p = pr({ headRefName: "rg/4134-fix", ...link(4134, 50) });
+      const real = tracked(SCRIPT, p, "4134=open\n50=open");
+      expect(real.code, real.out).toBe(REFUSE_EXIT);
+      expect(real.err).toContain("closes an issue other than #4134");
+      expect(real.err).toContain("#50");
+      const mutant = tracked(buildMutant(), p, "4134=open\n50=open");
+      expect(mutant.code).toBe(0);
+      expect(mutant.err, "the mutant reached the refusal and printed it").toContain("CLOSING-REFERENCE REFUSED");
+    });
+
+    test("the refusal is the tracker's, not the name's: the same branch and links pass when #4134 is closed", () => {
+      const r = tracked(SCRIPT, pr({ headRefName: "rg/4134-fix", ...link(4134, 50) }), "4134=closed\n50=open");
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain("names no open issue");
+    });
+
+    test("fix/<N>-x closing only its own issue passes", () => {
+      const r = tracked(SCRIPT, pr({ headRefName: "fix/4134-x", ...link(4134) }), "4134=open");
+      expect(r.code, r.err).toBe(0);
+      expect(r.asked).toEqual([4134]);
+    });
+
+    test("a branch naming two open issues may close both, and not a third", () => {
+      const tracker = "640=open\n644=open\n50=open";
+      const ok = tracked(SCRIPT, pr({ headRefName: "fix/640-644-run-branch-base", ...link(640, 644) }), tracker);
+      expect(ok.code, ok.err).toBe(0);
+      const bad = tracked(SCRIPT, pr({ headRefName: "fix/640-644-run-branch-base", ...link(640, 644, 50) }), tracker);
+      expect(bad.code, bad.out).toBe(REFUSE_EXIT);
+      expect(bad.err).toContain("#50");
+      expect(bad.err).not.toContain("#640:");
+    });
+
+    test("a date is not looked up, and a topic number the tracker does not hold as open names nothing", () => {
+      const date = tracked(SCRIPT, pr({ headRefName: "release/2026-12-08-snapshot", ...link(4100) }), "2026=open\n12=open\n8=open");
+      expect(date.code, date.err).toBe(0);
+      expect(date.asked, "no digit run of a date is asked about").toEqual([]);
+      const topic = tracked(SCRIPT, pr({ headRefName: "chore/2026-roadmap", ...link(77) }), "2026=closed");
+      expect(topic.code, topic.err).toBe(0);
+      expect(topic.asked).toEqual([2026]);
+      const pull = tracked(SCRIPT, pr({ headRefName: "docs/2026-q1-plan", ...link(3999) }), "2026=pr");
+      expect(pull.code, pull.err).toBe(0);
+    });
+
+    test("an open issue whose number a topic happens to carry does name it, so a stray beside it is refused", () => {
+      const r = tracked(SCRIPT, pr({ headRefName: "chore/2026-roadmap", ...link(2026, 77) }), "2026=open\n77=open");
+      expect(r.code, r.out).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("#77");
+    });
+
+    test("a pull request that links nothing asks the tracker nothing", () => {
+      const r = tracked(SCRIPT, pr({ headRefName: "rg/4134-fix", body: "Refs #4134\n", closingIssuesReferences: [] }), "4134=open");
+      expect(r.asked).toEqual([]);
+    });
+
+    test("a tracker answer that is neither found nor 404 is UNMEASURED, not clean, and the mutant does not refuse", () => {
+      const p = pr({ headRefName: "rg/4134-fix", ...link(4134, 50) });
+      const real = tracked(SCRIPT, p, "4134=open", { STUB_FAIL: "1" });
+      expect(real.code).toBe(REFUSE_EXIT);
+      expect(real.err).toContain("UNMEASURED");
+      expect(real.err).toContain("#4134");
+      const mutant = tracked(buildMutant(), p, "4134=open", { STUB_FAIL: "1" });
+      expect(mutant.code).toBe(0);
+      expect(mutant.err, "the mutant reached the refusal and printed it").toContain("CLOSING-REFERENCE REFUSED");
+    });
+
+    test("a version is not read as issue numbers", () => {
+      const r = tracked(SCRIPT, pr({ headRefName: "release/v1.2.3", ...link(12, 13) }), "1=open\n2=open\n3=open");
+      expect(r.code, r.err).toBe(0);
+      expect(r.asked).toEqual([]);
+    });
   });
 
   test("a payload with no headRefName is UNMEASURED, and the mutant does not refuse", () => {
