@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4053-rg-w422",
+      "paths": [
+        "test/board-status-sweep.test.ts",
+        "test/credential-message-lint.test.ts"
+      ],
+      "issue": 4053
+    }
+  ]
+}
