@@ -71,7 +71,7 @@ export interface Violation {
 
 /** The text pieces a command is spelled from, among one call's own operands. */
 function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): string[] {
-  if (depth > 4) return [];
+  if (depth > 64) return [];
   if (ts.isStringLiteralLike(node)) return [node.text];
   if (ts.isTemplateExpression(node)) {
     return [node.head.text, ...node.templateSpans.flatMap((s) => [...commandPieces(s.expression, checker, depth + 1), s.literal.text])]
@@ -159,11 +159,10 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       return runsACommand(node.tag.getText()) && spellsCredentialCommand([node.template], checker);
     }
     if (ts.isCallExpression(node)) {
-      if (!runsACommand(calleeText(node))) {
-        // A wrapper written in this file: `const gh = (...a) => spawnSync("gh", a)` whose caller spells the rest.
-        const fn = localFunction(node);
-        return !!fn && /\bgh\b/.test(fn.getText()) && runsACommandInside(fn) && spellsCredentialCommand(node.arguments, checker, true);
-      }
+      // A wrapper written in this file, whatever it is called: `const run = (...a) => spawnSync("gh", a)` whose caller spells the rest.
+      const fn = localFunction(node);
+      if (fn && /\bgh\b/.test(fn.getText()) && runsACommandInside(fn)) return spellsCredentialCommand(node.arguments, checker, true);
+      if (!runsACommand(calleeText(node))) return false;
       return spellsCredentialCommand(node.arguments, checker, IMPLIES_GH.test(calleeText(node).split(".").pop() ?? ""));
     }
     return false;
@@ -205,13 +204,16 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
   };
 
   /** The in-file function a call names, so its parameter carries the value instead of the call being a sink. */
-  const localFunction = (call: ts.CallExpression): ts.SignatureDeclaration | undefined => {
-    if (!ts.isIdentifier(call.expression)) return undefined;
-    const decl = checker.getSymbolAtLocation(call.expression)?.valueDeclaration;
+  const functionOf = (expr: ts.Expression): ts.SignatureDeclaration | undefined => {
+    if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) return expr;
+    if (!ts.isIdentifier(expr)) return undefined;
+    const decl = checker.getSymbolAtLocation(expr)?.valueDeclaration;
     if (decl && ts.isFunctionDeclaration(decl)) return decl;
     if (decl && ts.isVariableDeclaration(decl) && decl.initializer && (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))) return decl.initializer;
     return undefined;
   };
+
+  const localFunction = (call: ts.CallExpression): ts.SignatureDeclaration | undefined => (ts.isIdentifier(call.expression) ? functionOf(call.expression) : undefined);
 
   /** `/^gh[ops]_/.test(out)`: a boolean about the value, whose receiver is the pattern. */
   const isRegexTest = (call: ts.CallExpression): boolean =>
@@ -327,8 +329,9 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
 
   const propagate = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && node.initializer && isTainted(node.initializer)) bindPattern(node.name, false);
-    if (ts.isForOfStatement(node) && isTainted(node.expression) && ts.isVariableDeclarationList(node.initializer)) {
-      for (const d of node.initializer.declarations) bindPattern(d.name, false);
+    if (ts.isForOfStatement(node) && isTainted(node.expression)) {
+      if (ts.isVariableDeclarationList(node.initializer)) for (const d of node.initializer.declarations) bindPattern(d.name, false);
+      else bindAssignmentTarget(node.initializer);
     }
     if (ts.isBinaryExpression(node)) {
       const k = node.operatorToken.kind;
@@ -349,7 +352,8 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       const fn = localFunction(node);
       if (fn) {
         node.arguments.forEach((a, i) => {
-          const p = fn.parameters[i];
+          const rest = fn.parameters.findIndex((q) => q.dotDotDotToken);
+          const p = rest !== -1 && i >= rest ? fn.parameters[rest] : fn.parameters[i];
           if (p && isTainted(a)) bindPattern(p.name, false);
         });
       }
@@ -359,7 +363,7 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       // A callback run over a tainted value receives pieces of it.
       if (isTainted(recv)) {
         for (const a of node.arguments) {
-          if (ts.isArrowFunction(a) || ts.isFunctionExpression(a)) for (const p of a.parameters) bindPattern(p.name, false);
+          for (const p of functionOf(a)?.parameters ?? []) bindPattern(p.name, false);
         }
       }
       // `lines.push(secret)` puts the value inside `lines`.
@@ -440,6 +444,21 @@ const MUST_REFUSE: Record<string, string> = {
     exec("gh auth token", (err, stdout) => { throw new Error(stdout); });`,
   "a catch clause: execSync's error carries the output": `
     try { execSync("gh auth status -t"); } catch (e) { console.log((e as any).stdout); }`,
+  "a wrapper named like a runner": `
+    const run = (...a: string[]) => spawnSync("gh", a);
+    expect(run("auth", "token").stdout.toString()).toBe("");`,
+  "a rest-parameter helper": `
+    const show = (...parts: string[]) => console.log(parts.join(" "));
+    show("got:", execSync("gh auth token").toString());`,
+  "a named function handed to forEach": `
+    function show(l: string) { console.log(l); }
+    execSync("gh auth token").toString().split("\\n").forEach(show);`,
+  "a loop into an existing variable": `
+    let line = "";
+    for (line of execSync("gh auth token").toString().split("\\n")) { expect(line).toBe(""); }`,
+  "a long concatenated command": `
+    const cmd = "gh" + " " + "auth" + " " + "token";
+    expect(execSync(cmd).toString()).toBe("");`,
   "a printer handed over by reference": `
     execSync("gh auth token").toString().split("\\n").forEach(console.log);`,
   "a command named through ??": `
