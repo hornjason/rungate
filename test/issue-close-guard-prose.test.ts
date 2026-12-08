@@ -3,7 +3,7 @@
  *
  * Narrow by decision (issue #4105, Decisions ruling): only the quoted --title/--body
  * value of `gh pr create` and `gh issue comment` is blanked; every other command is
- * read exactly as before. Commands are assembled so this file holds no literal close.
+ * read exactly as before. Most commands are assembled from CLOSE; the round-2 and round-4 spellings are literal on purpose, since their spelling is the point.
  */
 import { describe, expect, test } from "bun:test";
 import { blankProseArguments, parseCloseTarget } from "../hooks/lib/utils";
@@ -52,6 +52,11 @@ describe("#4105: everything else is read as on main", () => {
     `sh -c 'gh\${IFS}issue\${IFS}close\${IFS}5'`,
     `bash -c "gh issue close 5 --repo a/b --comment '--repo c/d'"`,
   ])("still not none: %s", cmd => {
+    // The claim is "read as on main": the pre-pass leaves a command it must not touch
+    // byte-identical, so main's own parse decides it, wrong target and all.
+    const blanked = blankProseArguments(cmd);
+    if (cmd.includes("pr create")) expect(blanked).toContain("issue close");
+    else expect(blanked).toBe(cmd);
     expect(kind(cmd)).not.toBe("none");
   });
 
