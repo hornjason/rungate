@@ -391,6 +391,36 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
           else
             ${cli} plan-issues --accepted-since "$BEFORE" > accepted.txt
           fi`;
+  // #4102 (Claim 7): a decomposition plan under docs/plans/ is filed like an
+  // accepted ADR's table. `plan-issues --accepted-since` lists ADRs only, so
+  // this adds each `docs/plans/*.md` the push added or changed that holds a
+  // `| Criterion | Outcome |` table to the same accepted.txt, and every later
+  // step runs unchanged. Filing is idempotent (plan-issues matches a row by
+  // title), so listing a plan again files nothing twice. A base the clone does
+  // not hold (a new branch's all-zero sha, or no earlier run) lists every plan:
+  // the safe direction, for the same reason. `[|]`, not `\|`: this is a
+  // template literal.
+  const plansBase =
+    mergeName === null
+      ? `base="$BEFORE"`
+      : `base="$BEFORE"
+          if [ "$EVENT" = "workflow_run" ]; then
+            # The base the --accepted-since-last-run read above started from.
+            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${ADR_ACCEPTED_WORKFLOW_FILE}/runs?status=success&branch=$GITHUB_REF_NAME&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || base=""
+          fi`;
+  const plansRead = `
+          # #4102: the decomposition plans this push added or changed.
+          ${plansBase}
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git diff --name-only --diff-filter=AM "$base" HEAD -- 'docs/plans/*.md' > plans.txt
+          else
+            git ls-files 'docs/plans/*.md' > plans.txt
+          fi
+          while IFS= read -r plan; do
+            if [ -f "$plan" ] && grep -Eq '^ {0,3}[|][[:space:]]*Criterion[[:space:]]*[|][[:space:]]*Outcome[[:space:]]*[|]' "$plan"; then
+              echo "$plan" >> accepted.txt
+            fi
+          done < plans.txt`;
   // ADR-022 (SC-2788, #2497): a merge made with GITHUB_TOKEN runs none of
   // GitHub's closing keywords, so the issues it declared stay open. A
   // merge-triggered run closes each one still open, over every pull request
@@ -515,7 +545,7 @@ name: ADR accepted — place its plan on the board
 on:
   push:
     branches: [main]
-    paths: ["docs/adr/**"]${mergeTrigger}
+    paths: ["docs/adr/**", "docs/plans/**"]${mergeTrigger}
 
 permissions:
   contents: read${writesComment}
@@ -544,10 +574,10 @@ jobs:
 ${opts.setupBunWith}
 ${opts.setupBunEnv}${fetchStep}
       - id: accepted
-        name: Which ADRs did this push accept?${stepIf}
+        name: Which ADRs or plans did this push accept?${stepIf}
         env:${acceptedEnv}
         run: |${mergeWarning}
-          ${acceptedRead}
+          ${acceptedRead}${plansRead}
           echo "Accepted by this push:"
           cat accepted.txt
           if [ ! -s accepted.txt ]; then
@@ -564,7 +594,7 @@ ${opts.setupBunEnv}${fetchStep}
 
       # One ADR at a time; \`bash -e\` stops at the first refusal, so a plan the
       # filing tool refuses is a red run naming the ADR.
-      - name: Issues and blocked-by edges from each accepted ADR
+      - name: Issues and blocked-by edges from each accepted ADR or merged plan
         if: steps.accepted.outputs.any == 'true'
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}

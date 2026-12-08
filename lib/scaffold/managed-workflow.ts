@@ -342,6 +342,12 @@ export const HARNESS_AUTHORED_PATHS: ReadonlyMap<string, AuthoredClaim> = new Ma
   // #2842: the merging workflow's name, from `board.mergeWorkflow`. A
   // consumer's copy keeping an old name keeps a trigger that never fires.
   ["on.workflow_run.workflows", "asserted-when-emitted"],
+  // #4102: which paths start a push run is the harness's for the three
+  // workflows that emit one (adr-accepted, specs-placed, rungate-upgrade):
+  // adr-accepted gained `docs/plans/**`, and a consumer's copy kept the old
+  // list, so its plan rows were never filed. A generator that emits no push
+  // `paths` (ci.yml, gates.yml) makes no claim on a consumer's own.
+  ["on.push.paths", "asserted-when-emitted"],
 ]);
 
 /**

@@ -425,6 +425,8 @@ describe("#2292 / SC-2781: re-scaffold writes the current value of an authored p
       "on.issues.types": "asserted-when-emitted",
       // #2842: the merge workflow's name, which board.mergeWorkflow can change.
       "on.workflow_run.workflows": "asserted-when-emitted",
+      // #4102: the push paths adr-accepted, specs-placed and rungate-upgrade emit.
+      "on.push.paths": "asserted-when-emitted",
     });
   });
 
@@ -500,5 +502,32 @@ describe("#2532: re-scaffold writes the current `on.issues.types`", () => {
     const { content, revoked } = merge(consumer, generated);
     expect(onBlock(content)).toContain("types: [opened]");
     expect(revoked.filter(r => r.key === "issues")).toEqual([]);
+  });
+});
+
+/**
+ * #4102: adr-accepted.yml gained `docs/plans/**` under `on.push.paths`. A
+ * consumer scaffolded earlier keeps `["docs/adr/**"]` unless the harness
+ * asserts that path, and then a merged plan files nothing there.
+ */
+describe("#4102: re-scaffold writes the current `on.push.paths`", () => {
+  const committed = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "adr-accepted.yml"), "utf-8");
+  const CURRENT = 'paths: ["docs/adr/**", "docs/plans/**"]';
+  const BEFORE = 'paths: ["docs/adr/**"]';
+
+  test("a consumer on the pre-#4102 paths gains docs/plans, and the rewrite is recorded", () => {
+    const consumer = committed.replace(CURRENT, BEFORE);
+    expect(consumer, "the fixture did not take the consumer back to the old paths").not.toBe(committed);
+    const { content, revoked } = merge(consumer, committed);
+    expect(onBlock(content), "the consumer kept its old push paths through the re-scaffold").toContain(CURRENT);
+    expect(revoked.map(r => `${r.section}.${r.key}:${r.reason}`)).toEqual(["on.push.paths:asserted"]);
+  });
+
+  test("a generator that emits a push with no `paths` leaves a consumer's own paths alone", () => {
+    const generated = GENERATED.replace("  pull_request:\n", "  push:\n    branches: [main]\n  pull_request:\n");
+    const consumer = CONSUMER.replace("  pull_request:\n", '  push:\n    branches: [main]\n    paths: ["src/**"]\n  pull_request:\n');
+    const { content, revoked } = merge(consumer, generated);
+    expect(onBlock(content)).toContain('paths: ["src/**"]');
+    expect(revoked.filter(r => r.key === "paths")).toEqual([]);
   });
 });

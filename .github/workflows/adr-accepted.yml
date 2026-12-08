@@ -1,4 +1,4 @@
-# generated-sha: debed93104730838
+# generated-sha: 9a4165fb6b439b4a
 # Managed by rungate — do not edit. Set board.engineSpec and board.milestonePrefix
 # in .claude/rungate/config.json and re-run `rungate scaffold`.
 #
@@ -33,7 +33,7 @@ name: ADR accepted — place its plan on the board
 on:
   push:
     branches: [main]
-    paths: ["docs/adr/**"]
+    paths: ["docs/adr/**", "docs/plans/**"]
 
 permissions:
   contents: read
@@ -70,11 +70,23 @@ jobs:
           HOME: ${{ runner.tool_cache }}/bun-home
           USERPROFILE: ${{ runner.tool_cache }}/bun-home
       - id: accepted
-        name: Which ADRs did this push accept?
+        name: Which ADRs or plans did this push accept?
         env:
           BEFORE: ${{ github.event.before }}
         run: |
           bunx rungate@0.8.61 plan-issues --accepted-since "$BEFORE" > accepted.txt
+          # #4102: the decomposition plans this push added or changed.
+          base="$BEFORE"
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git diff --name-only --diff-filter=AM "$base" HEAD -- 'docs/plans/*.md' > plans.txt
+          else
+            git ls-files 'docs/plans/*.md' > plans.txt
+          fi
+          while IFS= read -r plan; do
+            if [ -f "$plan" ] && grep -Eq '^ {0,3}[|][[:space:]]*Criterion[[:space:]]*[|][[:space:]]*Outcome[[:space:]]*[|]' "$plan"; then
+              echo "$plan" >> accepted.txt
+            fi
+          done < plans.txt
           echo "Accepted by this push:"
           cat accepted.txt
           if [ ! -s accepted.txt ]; then
@@ -91,7 +103,7 @@ jobs:
 
       # One ADR at a time; `bash -e` stops at the first refusal, so a plan the
       # filing tool refuses is a red run naming the ADR.
-      - name: Issues and blocked-by edges from each accepted ADR
+      - name: Issues and blocked-by edges from each accepted ADR or merged plan
         if: steps.accepted.outputs.any == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -560,7 +560,7 @@ describe("#2239: the board steps run whether or not an earlier step refused", ()
     // `!cancelled()` on every step, where a refused engine plan-spec would hand
     // plan-issues milestones that do not exist.
     const filing = steps.filter(s => /plan-spec "\$SPEC"|plan-issues --decompose/.test(runOf(s)));
-    expect(filing.map(s => s.name)).toEqual(["Milestones from the engine spec's placement table", "Issues and blocked-by edges from each accepted ADR"]);
+    expect(filing.map(s => s.name)).toEqual(["Milestones from the engine spec's placement table", "Issues and blocked-by edges from each accepted ADR or merged plan"]);
     for (const s of filing) expect(s.if).toBe("steps.accepted.outputs.any == 'true'");
     // And neither swallows its own failure: a continue-on-error on decompose
     // would let placement run AND turn the job green (#4064).
@@ -599,10 +599,10 @@ describe("SC-2738: the generated workflow runs the six steps in order", () => {
   const steps: any[] = job.steps;
   const runOf = (s: any) => String(s.run ?? "");
 
-  test("SC-2738: it fires on a push to main that touches docs/adr, and on nothing else", () => {
+  test("SC-2738: it fires on a push to main that touches docs/adr or docs/plans, and on nothing else", () => {
     expect(Object.keys(doc.on)).toEqual(["push"]);
     expect(doc.on.push.branches).toEqual(["main"]);
-    expect(doc.on.push.paths).toEqual(["docs/adr/**"]);
+    expect(doc.on.push.paths).toEqual(["docs/adr/**", "docs/plans/**"]);
   });
 
   test("SC-2738: the earlier commit is fetched, or the acceptance read refuses on every run", () => {
@@ -718,6 +718,8 @@ describe("SC-2738: an engine input that would read as something else is never wr
   const execute = (run: string, env: Record<string, string>) => {
     const dir = mkdtempSync(join(tmpdir(), "rg-adr-accepted-step-"));
     try {
+      // #4102: the step now reads git for changed plans, as it always runs inside a checkout.
+      spawnSync("git", ["init", "-q"], { cwd: dir });
       writeFileSync(join(dir, "bunx"), "#!/bin/sh\necho docs/adr/ADR-099.md\n", { mode: 0o755 });
       const out = join(dir, "output");
       writeFileSync(out, "");
@@ -1592,5 +1594,163 @@ describe("SC-2738 (#3814): the generated acceptance step is red when it would pl
     const r = runStep(BOARD, adr("accepted", false));
     expect(r.status).toBe(0);
     expect(r.output).toBe("any=false\n");
+  });
+});
+
+/**
+ * #4102 (Claim 7): a merged `docs/plans/*.md` decomposition plan files its rows
+ * as an accepted ADR's table does. fleetglass #214 merged `docs/plans/aw-moves.md`
+ * (13 rows) and nothing filed them for ~7 hours: this workflow ran on `docs/adr/**`
+ * only. The acceptance step now also lists each plan the push added or changed
+ * that holds a `| Criterion | Outcome | Files |` table, and the decompose loop
+ * files each one — a plan already filed matches by title, so a re-touch files nothing.
+ */
+describe("#4102: a merged docs/plans decomposition plan is filed like an accepted ADR", () => {
+  const PLAN_TABLE = "| Criterion | Outcome | Files | Milestone | Blocked by |\n|---|---|---|---|---|\n| X-1 | does a thing | a.ts | — | — |\n";
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const acceptStep = (board?: Record<string, unknown>) => {
+    const steps: any[] = (Bun.YAML.parse(generated(board)) as any).jobs[ADR_ACCEPTED_JOB].steps;
+    return steps.find(s => s.id === "accepted");
+  };
+
+  test("the push trigger holds docs/plans/** beside docs/adr/**", () => {
+    const doc = Bun.YAML.parse(generated()) as any;
+    expect(doc.on.push.paths).toEqual(["docs/adr/**", "docs/plans/**"]);
+  });
+
+  test("the decompose loop is named for ADRs and plans, and still carries the implicit success()", () => {
+    const steps: any[] = (Bun.YAML.parse(generated()) as any).jobs[ADR_ACCEPTED_JOB].steps;
+    const decompose = steps.find(s => /plan-issues --decompose/.test(String(s.run ?? "")));
+    expect(decompose.name).toBe("Issues and blocked-by edges from each accepted ADR or merged plan");
+    expect(decompose.if).toBe("steps.accepted.outputs.any == 'true'");
+  });
+
+  // Run the generated acceptance step for real, in a git history, with `bunx`
+  // stubbed to list no ADR: what is left in accepted.txt is the plans read.
+  function runAccept(board: Record<string, unknown> | undefined, setup: (dir: string) => string, env: Record<string, string> = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4102-"));
+    try {
+      git(dir, "init", "-q", "-b", "main");
+      git(dir, "config", "user.email", "t@example.com");
+      git(dir, "config", "user.name", "t");
+      mkdirSync(join(dir, "docs", "plans"), { recursive: true });
+      mkdirSync(join(dir, "bin"));
+      writeFileSync(join(dir, "bin", "bunx"), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(dir, "bin", "bunx"), 0o755);
+      const before = setup(dir);
+      const script = String(acceptStep(board).run);
+      writeFileSync(join(dir, "acceptstep.sh"), script);
+      const r = spawnSync("bash", ["-e", join(dir, "acceptstep.sh")], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, HOME: dir, GITHUB_OUTPUT: join(dir, "out.txt"), BEFORE: before, ...env },
+      });
+      return {
+        status: r.status,
+        err: r.stderr,
+        accepted: existsSync(join(dir, "accepted.txt")) ? readFileSync(join(dir, "accepted.txt"), "utf-8").split("\n").filter(Boolean) : null,
+        out: existsSync(join(dir, "out.txt")) ? readFileSync(join(dir, "out.txt"), "utf-8") : "",
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const commit = (dir: string, msg: string) => {
+    git(dir, "add", "-A", ".");
+    git(dir, "commit", "-q", "-m", msg);
+    return git(dir, "rev-parse", "HEAD");
+  };
+
+  test("a push that adds a plan with the table lists it; a plan with no table and an untouched plan are not listed", () => {
+    const r = runAccept(undefined, dir => {
+      writeFileSync(join(dir, "docs/plans/old.md"), PLAN_TABLE);
+      const base = commit(dir, "base");
+      writeFileSync(join(dir, "docs/plans/new.md"), PLAN_TABLE);
+      writeFileSync(join(dir, "docs/plans/notes.md"), "# Notes\n\nNo table here.\n");
+      commit(dir, "add plans");
+      return base;
+    });
+    expect(r.err).toBe("");
+    expect(r.status).toBe(0);
+    expect(r.accepted).toEqual(["docs/plans/new.md"]);
+    expect(r.out).toContain("any=true");
+  });
+
+  test("a push that touches no plan lists nothing and says any=false", () => {
+    const r = runAccept(undefined, dir => {
+      writeFileSync(join(dir, "docs/plans/old.md"), PLAN_TABLE);
+      const base = commit(dir, "base");
+      writeFileSync(join(dir, "README.md"), "x\n");
+      commit(dir, "unrelated");
+      return base;
+    });
+    expect(r.status).toBe(0);
+    expect(r.accepted).toEqual([]);
+    expect(r.out).toContain("any=false");
+  });
+
+  test("a plan edited in place is listed again: the re-run is plan-issues' match by title, not a skip here", () => {
+    const r = runAccept(undefined, dir => {
+      writeFileSync(join(dir, "docs/plans/p.md"), PLAN_TABLE);
+      const base = commit(dir, "base");
+      writeFileSync(join(dir, "docs/plans/p.md"), PLAN_TABLE + "\nA later paragraph.\n");
+      commit(dir, "touch");
+      return base;
+    });
+    expect(r.accepted).toEqual(["docs/plans/p.md"]);
+  });
+
+  test("a push whose before sha is not in the clone (a new branch's all-zero sha) lists every plan with the table", () => {
+    const r = runAccept(undefined, dir => {
+      writeFileSync(join(dir, "docs/plans/a.md"), PLAN_TABLE);
+      writeFileSync(join(dir, "docs/plans/b.md"), "# b\n");
+      commit(dir, "first");
+      return "0000000000000000000000000000000000000000";
+    });
+    expect(r.status).toBe(0);
+    expect(r.accepted).toEqual(["docs/plans/a.md"]);
+  });
+
+  test("a merge-triggered run reads the range from this workflow's last successful run, and lists every plan when there is none", () => {
+    const BOARD = { engineSpec: "specs/ENGINE.md", milestonePrefix: "Engine", mergeWorkflow: "approve-on-green" };
+    const script = String(acceptStep(BOARD).run);
+    expect(script).toContain("actions/workflows/adr-accepted.yml/runs?status=success");
+    // With `gh` stubbed to name a base sha, only plans changed since it are listed.
+    const r = runAccept(
+      BOARD,
+      dir => {
+        writeFileSync(join(dir, "docs/plans/old.md"), PLAN_TABLE);
+        const base = commit(dir, "base");
+        writeFileSync(join(dir, "docs/plans/new.md"), PLAN_TABLE);
+        commit(dir, "add");
+        writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\necho ${base}\n`);
+        chmodSync(join(dir, "bin", "gh"), 0o755);
+        return "0000000000000000000000000000000000000000";
+      },
+      { EVENT: "workflow_run", GITHUB_REPOSITORY: "o/r", GITHUB_REF_NAME: "main", GITHUB_TOKEN: "t" },
+    );
+    expect(r.err).toBe("");
+    expect(r.accepted).toEqual(["docs/plans/new.md"]);
+    const none = runAccept(
+      BOARD,
+      dir => {
+        writeFileSync(join(dir, "docs/plans/old.md"), PLAN_TABLE);
+        commit(dir, "base");
+        writeFileSync(join(dir, "bin", "gh"), "#!/bin/sh\nexit 1\n");
+        chmodSync(join(dir, "bin", "gh"), 0o755);
+        return "0000000000000000000000000000000000000000";
+      },
+      { EVENT: "workflow_run", GITHUB_REPOSITORY: "o/r", GITHUB_REF_NAME: "main", GITHUB_TOKEN: "t" },
+    );
+    expect(none.accepted).toEqual(["docs/plans/old.md"]);
+  });
+
+  test("the committed copy of the workflow is the generated one", () => {
+    const committed = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "adr-accepted.yml"), "utf-8");
+    expect(committed).toContain('paths: ["docs/adr/**", "docs/plans/**"]');
   });
 });
