@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: 1a8b410aa7d84b67
+generated-sha: 04ff6b739b5c815c
 ---
 
 ## Command Routing
