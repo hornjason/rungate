@@ -190,14 +190,185 @@ const CLOSE_INVOCATION = new RegExp(`${GH_CLOSE.source}|${OP_CLOSE.source}`);
 // the only things allowed before the host.
 const ISSUE_URL = /https?:\/\/(?:[^/@\s]*@)?(?:www\.)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/issues\/(\d+)/;
 
+/**
+ * #4105: the detector reads shell words, not substrings.
+ *
+ * `GH_CLOSE` alone matched `gh`, `issue`, `close` anywhere in a segment, so
+ * those words inside a quoted PR title or body made `gh pr create` read as a
+ * close, and a backtick in the body then made it "unreadable". A segment is
+ * a close when, after quote removal, `gh` is followed by `issue` and then
+ * `close` as its first two subcommand words (`-R/--repo` may stand before or
+ * between them). Anything this cannot split into words — an unbalanced quote,
+ * a heredoc — falls back to the old substring test, so doubt still fails
+ * closed. A dynamic word (`$x`, `$(..)`, a backtick) in a subcommand position
+ * reads as a close for the same reason. A quoted argument of a command that is
+ * not `gh` is read as a command of its own, so `bash -c "<close>"` stays one.
+ */
+type ShellWord = { value: string; dynamic: boolean };
+type ShellSegment = { raw: string; words: ShellWord[] };
+
+/** Splits on `; | & ( )` and newlines outside quotes; null when it cannot. */
+function splitShellSegments(command: string): ShellSegment[] | null {
+  const segments: ShellSegment[] = [];
+  let words: ShellWord[] = [];
+  let segStart = 0;
+  let value = "";
+  let dynamic = false;
+  let inWord = false;
+  const endWord = () => {
+    if (inWord) words.push({ value, dynamic });
+    value = "";
+    dynamic = false;
+    inWord = false;
+  };
+  const endSegment = (at: number) => {
+    endWord();
+    if (words.length) segments.push({ raw: command.slice(segStart, at), words });
+    words = [];
+    segStart = at + 1;
+  };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "\\") {
+      if (command[i + 1] === "\n") { i++; continue; }
+      if (i + 1 < command.length) { value += command[++i]; inWord = true; }
+      continue;
+    }
+    if (c === "'") {
+      const end = command.indexOf("'", i + 1);
+      if (end < 0) return null;
+      value += command.slice(i + 1, end);
+      inWord = true;
+      i = end;
+      continue;
+    }
+    if (c === '"') {
+      inWord = true;
+      let j = i + 1;
+      for (; j < command.length && command[j] !== '"'; j++) {
+        if (command[j] === "\\" && j + 1 < command.length) {
+          const n = command[j + 1];
+          if (n === "\n") { j++; continue; }
+          if ("$`\"\\".includes(n)) { value += n; j++; continue; }
+        }
+        if (command[j] === "$" || command[j] === "`") dynamic = true;
+        value += command[j];
+      }
+      if (j >= command.length) return null;
+      i = j;
+      continue;
+    }
+    if (c === "<" && command[i + 1] === "<") return null;
+    if (c === "$" || c === "`") {
+      // `$(` and a backtick open a command we cannot read: record the dynamic
+      // word first, so a subcommand position holding it is still seen.
+      value += c;
+      dynamic = true;
+      inWord = true;
+      if (c === "`" || command[i + 1] === "(") endSegment(i);
+      continue;
+    }
+    if (c === ";" || c === "|" || c === "&" || c === "\n" || c === "(" || c === ")") { endSegment(i); continue; }
+    if (c === " " || c === "\t" || c === "\r") { endWord(); continue; }
+    value += c;
+    inWord = true;
+  }
+  endSegment(command.length);
+  return segments;
+}
+
+const MAX_NESTED_WORD_DEPTH = 3;
+
+/** A close reading `gh [flags] issue [flags] close` out of the words after a `gh`. */
+function ghWordsClose(rest: ShellWord[]): boolean {
+  let stage = 0;
+  for (let k = 0; k < rest.length; k++) {
+    const w = rest[k];
+    if (!w.dynamic && w.value.startsWith("-") && w.value !== "-") {
+      if (w.value === "-R" || w.value === "--repo") k++;
+      continue;
+    }
+    if (w.dynamic) return true;
+    if (stage === 0) {
+      if (w.value !== "issue") return false;
+      stage = 1;
+    } else {
+      return w.value === "close";
+    }
+  }
+  return false;
+}
+
+/** Index of the `gh` word whose own subcommands are `issue close`, else -1. */
+function ghCloseAt(seg: ShellSegment): number {
+  for (let i = 0; i < seg.words.length; i++) {
+    const w = seg.words[i];
+    if (!w.dynamic && (w.value === "gh" || w.value.endsWith("/gh")) && ghWordsClose(seg.words.slice(i + 1))) return i;
+  }
+  return -1;
+}
+
+function segmentCloses(seg: ShellSegment, depth = 0): boolean {
+  if (OP_CLOSE.test(seg.raw)) return true;
+  if (ghCloseAt(seg) >= 0) return true;
+  let afterGh = false;
+  for (let i = 0; i < seg.words.length; i++) {
+    const w = seg.words[i];
+    if (!w.dynamic && (w.value === "gh" || w.value.endsWith("/gh"))) {
+      afterGh = true;
+      continue;
+    }
+    if (afterGh || !/\s/.test(w.value)) continue;
+    // A multi-word argument of some other command (`bash -c "..."`).
+    if (depth >= MAX_NESTED_WORD_DEPTH) return CLOSE_INVOCATION.test(w.value);
+    const inner = splitShellSegments(w.value);
+    if (!inner) {
+      if (CLOSE_INVOCATION.test(w.value)) return true;
+    } else if (inner.some(s => segmentCloses(s, depth + 1))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * One entry per issue close, as the shell words the caller's regexes then
+ * read (quotes removed, so `gh "issue" "close" 23` still yields its number).
+ * A close that quotes ANOTHER close in an argument (`--comment "done; <close>"`)
+ * counts twice: that stays the refusal #140 pinned, and cannot touch a
+ * non-closing command, which is never expanded. null = unparseable, so the
+ * caller uses the substring path.
+ */
+function closingSegments(command: string): string[] | null {
+  const parsed = splitShellSegments(command);
+  if (!parsed) return null;
+  const out: string[] = [];
+  for (const seg of parsed) {
+    if (!segmentCloses(seg)) continue;
+    const text = seg.words.map(w => w.value).join(" ");
+    out.push(text);
+    // Only a close the `gh` word itself makes quotes another one; a
+    // `bash -c "<close>"` is the one close, found inside its argument.
+    const at = ghCloseAt(seg);
+    for (const w of at < 0 ? [] : seg.words.slice(at + 1)) {
+      // Only an argument holding a separator can carry a second command, and
+      // only then does it count: #140 pins `--comment "done; <close>"` as
+      // refused and `--comment "supersedes <close>"` as one close.
+      if (!/[;|&\n]/.test(w.value)) continue;
+      if (w.value.split(/[;|&\n]+/).some(s => CLOSE_INVOCATION.test(s))) out.push(text);
+    }
+  }
+  return out;
+}
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env): CloseTarget {
-  // Detection is deliberately loose and requires NOTHING after `close`. The
-  // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
-  // — flag first, number last, which gh accepts — matched nothing, returned
-  // "no close here", and the guard stepped aside entirely. A detector that
-  // can under-match is a bypass; a detector that over-matches is at worst an
-  // inconvenient refusal.
-  if (!CLOSE_INVOCATION.test(command)) return { kind: "none" };
+  // Detection requires NOTHING after `close`. A version demanded
+  // `close\s+(\d+)`, so `gh issue close --repo a/b 23` — flag first, number
+  // last, which gh accepts — matched nothing and the guard stepped aside. A
+  // detector that can under-match is a bypass. It reads shell words (#4105,
+  // above) and falls back to the loose substring test when it cannot.
+  const wordClosing = closingSegments(command);
+  if (wordClosing ? wordClosing.length === 0 : !CLOSE_INVOCATION.test(command)) return { kind: "none" };
 
   const ambiguous = (reason: string): CloseTarget => ({ kind: "ambiguous", reason });
 
@@ -211,7 +382,7 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   // one segment may be closing an issue: two let the issue number from one be
   // paired with the repository from the other, which is the bypass that
   // prompted all of this.
-  const closing = command.split(/[;|&\n]+/).filter(s => CLOSE_INVOCATION.test(s));
+  const closing = wordClosing ?? command.split(/[;|&\n]+/).filter(s => CLOSE_INVOCATION.test(s));
   if (closing.length !== 1) {
     return ambiguous(`${closing.length} issue closes in one command — run them separately so each can be checked`);
   }
