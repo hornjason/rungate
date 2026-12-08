@@ -4,6 +4,7 @@
   "confirmations": [
     {
       "causedBy": 2991,
+      "fixedBy": 3255,
       "commit": "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
       "authorLogin": "hornjason",
       "committerLogin": "web-flow",

@@ -141,6 +141,8 @@ export const CONFIRMATIONS_PATH = "evals/incident-cases/confirmations.json";
 /** What GitHub said about the commit that wrote one row's `confirmedBy`. */
 export interface ConfirmationRecord {
   causedBy: number;
+  /** With `causedBy`, the incident the record proves: one cause fixed twice is two incidents. */
+  fixedBy: number;
   commit: string;
   authorLogin: string | null;
   committerLogin: string | null;
@@ -157,6 +159,7 @@ export const COMMIT_JQ = "{commit: .sha, authorLogin: .author.login, committerLo
 /** Read one commit's record through `run`, which returns `gh api`'s stdout or throws. */
 export function readConfirmationRecord(
   causedBy: number,
+  fixedBy: number,
   sha: string,
   run: (args: string[]) => string,
 ): ConfirmationRecord | null {
@@ -171,6 +174,7 @@ export function readConfirmationRecord(
   const login = (v: unknown): string | null => (typeof v === "string" ? v : null);
   return {
     causedBy,
+    fixedBy,
     commit: o.commit,
     authorLogin: login(o.authorLogin),
     committerLogin: login(o.committerLogin),
@@ -199,7 +203,7 @@ export function confirmationProblems(
       out.push(`${name}: confirmedBy "${who}" is not one of the named confirmers (${confirmers.join(", ")})`);
       continue;
     }
-    const rec = records.find(r => r.causedBy === row.causedBy);
+    const rec = records.find(r => r.causedBy === row.causedBy && r.fixedBy === row.fixedBy);
     if (!rec) {
       out.push(`${name}: confirmedBy "${who}" has no record in ${CONFIRMATIONS_PATH} of the commit that wrote it`);
       continue;
@@ -248,7 +252,7 @@ export function parseIncidentCases(text: string): IncidentCaseReading {
   return { reading: confirmed.length === 0 ? "UNMEASURED" : "MEASURED", rows, confirmed };
 }
 
-/** Read the set under a project root. An absent file is refused, not empty. */
+/** Read the set under a project root. An absent file is refused, not empty, and so is a confirmed row with no passing record (#4087). */
 export function readIncidentCases(root: string): IncidentCaseReading {
   let text: string;
   try {
@@ -256,7 +260,11 @@ export function readIncidentCases(root: string): IncidentCaseReading {
   } catch (e) {
     return { reading: "REFUSED", problems: [`${INCIDENT_CASES_PATH} could not be read (${(e as Error).message})`] };
   }
-  return parseIncidentCases(text);
+  const read = parseIncidentCases(text);
+  if (read.reading !== "MEASURED") return read;
+  const records = readConfirmationRecords(root);
+  const problems = Array.isArray(records) ? confirmationProblems(read.confirmed, records) : [records.problem];
+  return problems.length > 0 ? { reading: "REFUSED", problems } : read;
 }
 
 // ── Candidates ────────────────────────────────────────────────────────────

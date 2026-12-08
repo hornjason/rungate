@@ -174,7 +174,7 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
     }
   });
 
-  test("CRC-M1: incidents are an eval — the committed set holds case 2991, and a GitHub-verified commit by a named person wrote its confirmedBy (#4087)", () => {
+  test("CRC-M1: incidents are an eval — the committed set holds case 2991, and a recorded GitHub-verified commit by a named person wrote its confirmedBy (#4087)", () => {
     const r = readIncidentCases(ROOT);
     expect(r.reading, "evals/incident-cases/cases.json").toBe("MEASURED");
     if (r.reading === "REFUSED") return;
@@ -202,6 +202,7 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
   const confirmed = (confirmedBy: string): IncidentCase => ({ ...row(), confirmedBy }) as unknown as IncidentCase;
   const rec = (over: Partial<ConfirmationRecord> = {}): ConfirmationRecord => ({
     causedBy: 101,
+    fixedBy: 140,
     commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
     authorLogin: "hornjason",
     committerLogin: "web-flow",
@@ -245,11 +246,11 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
   test("the record is read from GitHub's reply through an injected runner, and a failed read is null", () => {
     const calls: string[][] = [];
     const reply = JSON.stringify({ commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
-    const r = readConfirmationRecord(140, "abc", args => { calls.push(args); return reply; });
-    expect(r).toEqual({ causedBy: 140, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
+    const r = readConfirmationRecord(140, 150, "abc", args => { calls.push(args); return reply; });
+    expect(r).toEqual({ causedBy: 140, fixedBy: 150, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
     expect(calls[0]?.[1]).toBe("repos/hornjason/rungate/commits/abc");
-    expect(readConfirmationRecord(140, "abc", () => { throw new Error("no network"); })).toBeNull();
-    expect(readConfirmationRecord(140, "abc", () => "not json")).toBeNull();
+    expect(readConfirmationRecord(140, 150, "abc", () => { throw new Error("no network"); })).toBeNull();
+    expect(readConfirmationRecord(140, 150, "abc", () => "not json")).toBeNull();
   });
 });
 
@@ -1007,5 +1008,34 @@ describe("#1658: the live readers", () => {
 
   test("a ref that does not exist throws rather than reading as no history", async () => {
     await expect(LIVE_SOURCES.history(repoWithHistory(), "no-such-ref")).rejects.toThrow();
+  });
+});
+
+describe("#4087: the production reader refuses a confirmed row its record does not prove", () => {
+  const write = (dir: string, rows: unknown[], recs?: unknown[]) => {
+    mkdirSync(join(dir, "evals/incident-cases"), { recursive: true });
+    writeFileSync(join(dir, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }));
+    if (recs) writeFileSync(join(dir, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: recs }));
+  };
+  const good = { causedBy: 101, fixedBy: 140, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+
+  test("a confirmed row with no records file is REFUSED", () => {
+    const d = tempDir();
+    write(d, [row({ confirmedBy: "hornjason" })]);
+    expect(readIncidentCases(d).reading).toBe("REFUSED");
+  });
+
+  test("a confirmed row with a passing record is MEASURED", () => {
+    const d = tempDir();
+    write(d, [row({ confirmedBy: "hornjason" })], [good]);
+    expect(readIncidentCases(d).reading).toBe("MEASURED");
+  });
+
+  test("a second confirmed row for the same cause is not proved by the first row's record", () => {
+    const d = tempDir();
+    write(d, [row({ confirmedBy: "hornjason" }), row({ confirmedBy: "hornjason", fixedBy: 141 })], [good]);
+    const r = readIncidentCases(d);
+    expect(r.reading).toBe("REFUSED");
+    if (r.reading === "REFUSED") expect(r.problems.join("\n")).toContain("has no record");
   });
 });
