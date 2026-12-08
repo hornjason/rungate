@@ -672,7 +672,8 @@ describe("#4062: the repeated blocked round is replayed against the split replie
       AI_REVIEW_GRAPHQL_URL: "https://api.example.invalid/graphql",
       GITHUB_WORKSPACE: workspace(rig),
       RUNNER_TEMP: rig.dir,
-      PATH: `${dir}:${process.env.PATH}`,
+      // The rig's own bin stays behind the stub: it holds the curl the step reads threads through.
+      PATH: `${dir}:${rig.bin}:${process.env.PATH}`,
     });
   }
 
