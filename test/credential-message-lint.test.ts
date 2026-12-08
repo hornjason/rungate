@@ -24,8 +24,7 @@
  * Scope: output that reaches an assertion, a message, a throw or a return. NOT
  * covered, so a reader does not take the check for more than it is: a command's
  * `stdio: "inherit"`; a value stored on `this` or a class field; a printer passed by a member
- * reference that is not an object literal in this file (`forEach(imported.show)`, a class method); a command chosen by a conditional (`execSync(c ? "gh auth token" : "true")`);
- * and a mutator-named method on a local receiver whose tainted argument is not checked as a sink: successor issue #4068 (#4058 decision, split); the command
+ * reference that is not an object literal in this file (`forEach(imported.show)`, a class method); the command
  * aliased (`const x = execSync; x("gh auth token")`) or named by a function
  * parameter; a `yield`; a helper in another file that returns the output (only a
  * helper whose name says `gh`/`run`/`exec` is followed there).
@@ -92,6 +91,38 @@ export interface Violation {
 /** Declarations being expanded: a self-referencing assignment (`body = body + "a"`) stops at the cycle instead of branching. */
 const expanding = new Set<ts.Node>();
 
+/** The branch each conditional is read as taking, while `anyBranchChoice` enumerates; absent means both. */
+const branchChoice = new Map<ts.ConditionalExpression, boolean>();
+let seenConditionals: Set<ts.ConditionalExpression> | undefined;
+const MAX_CONDITIONALS = 10;
+
+/** Does `reads` hold for some choice of branch at every conditional the operands spell their command from? A command is one branch or the other, never both joined. */
+function anyBranchChoice(operands: readonly ts.Node[], checker: ts.TypeChecker, reads: () => boolean): boolean {
+  // The first read, with no choice made, also finds the conditionals; with none, its answer is exact.
+  const found = new Set<ts.ConditionalExpression>();
+  seenConditionals = found;
+  let first: boolean;
+  try {
+    first = reads();
+  } finally {
+    seenConditionals = undefined;
+  }
+  if (found.size === 0) return first;
+  // Past the cap the choices are not all read, so the call is reported rather than passed unread (fail closed).
+  if (found.size > MAX_CONDITIONALS) return true;
+  const conds = [...found];
+  try {
+    for (let mask = 0; mask < 1 << conds.length; mask++) {
+      branchChoice.clear();
+      conds.forEach((c, i) => branchChoice.set(c, ((mask >> i) & 1) === 1));
+      if (reads()) return true;
+    }
+    return false;
+  } finally {
+    branchChoice.clear();
+  }
+}
+
 /** The text pieces a command is spelled from, among one call's own operands. */
 function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): string[] {
   if (depth > 64) return [];
@@ -110,6 +141,14 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
   }
   if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
     return [...commandPieces(node.left, checker, depth + 1), ...commandPieces(node.right, checker, depth + 1)];
+  }
+  // `execSync(cond ? "gh auth token" : "true")`: one branch runs. `anyBranchChoice` reads each choice on its own; read
+  // with none made, as by a caller that does not enumerate, both branches' pieces are given.
+  if (ts.isConditionalExpression(node)) {
+    seenConditionals?.add(node);
+    const chosen = branchChoice.get(node);
+    if (chosen !== undefined) return commandPieces(chosen ? node.whenTrue : node.whenFalse, checker, depth + 1);
+    return [...commandPieces(node.whenTrue, checker, depth + 1), ...commandPieces(node.whenFalse, checker, depth + 1)];
   }
   if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((e) => commandPieces(e, checker, depth + 1));
   // `Bun.spawnSync({ cmd: ["gh", "auth", "token"] })`: the command is a field of an options object.
@@ -137,6 +176,10 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
 
 /** The call spells `gh` itself, beside a command. A runner whose arguments omit `gh` is read by `isBareCredentialCommand` (#4060). */
 function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
+  return anyBranchChoice(operands, checker, () => spellsOnce(operands, checker));
+}
+
+function spellsOnce(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
   const pieces = operands.flatMap((o) => commandPieces(o, checker));
   const text = pieces.join(" ").replace(/\s+/g, " ");
   if (TOKEN_CMD.test(text)) return true;
@@ -152,6 +195,10 @@ function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeC
  * (`... gh auth token ...`) or on both sides.
  */
 function isBareCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
+  return anyBranchChoice(operands, checker, () => isBareOnce(operands, checker));
+}
+
+function isBareOnce(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
   const whole = operands.flatMap((o) => commandPieces(o, checker)).join(" ").replace(/\s+/g, " ").trim();
   const each = operands.map((o) => commandPieces(o, checker).join(" ").replace(/\s+/g, " ").trim());
   return [whole, ...each].some((text) => bareCommand(text));
@@ -181,19 +228,23 @@ const BUILTIN_METHODS = new Set([
 ]);
 const BUILTIN_FUNCTIONS = new Set(["String", "Number", "Boolean", "Symbol", "RegExp", "Array", "Object", "parseInt", "parseFloat", "BigInt", "require", "import"]);
 
+/** Methods that hand back an element the container holds, or the argument they were given (`Object.freeze(x)`, `Object.assign(x, y)`), which need not be a built-in value. */
+const ELEMENT_METHODS = new Set(["get", "find", "findLast", "at", "assign", "freeze"]);
+
 /** Is the receiver a value the language itself defines: a literal, a `new` of a built-in, or a variable the file declares as one? An imported or unresolved receiver is not known to be, so its methods are read by operands. */
 function isBuiltinValue(node: ts.Expression, checker: ts.TypeChecker, depth = 0): boolean {
   if (depth > 16) return false;
   if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || ts.isArrayLiteralExpression(node) || ts.isRegularExpressionLiteral(node)) return true;
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node)) return isBuiltinValue(node.expression, checker, depth + 1);
   if (ts.isNewExpression(node)) return /^(Map|Set|WeakMap|WeakSet|Array|String|RegExp)$/.test(node.expression.getText());
-  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) return BUILTIN_METHODS.has(node.expression.name.text) && isBuiltinValue(node.expression.expression, checker, depth + 1);
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) return BUILTIN_METHODS.has(node.expression.name.text) && !ELEMENT_METHODS.has(node.expression.name.text) && isBuiltinValue(node.expression.expression, checker, depth + 1);
   if (ts.isIdentifier(node)) {
-    if (/^(console|JSON|Math|Object|Array|String|Number|Promise|Reflect)$/.test(node.text)) return true;
     const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    // A global is the language's own only while no declaration in this file shadows it (`const Math = makeLogger()`).
+    if (/^(console|JSON|Math|Object|Array|String|Number|Promise|Reflect)$/.test(node.text) && !(decl && !decl.getSourceFile().isDeclarationFile)) return true;
     if (!decl || !(ts.isVariableDeclaration(decl) || ts.isParameter(decl))) return false;
-    if (decl.type) return /^(readonly\s+)?(string|Map|Set|Array|ReadonlyArray|WeakMap|WeakSet)\b|\[\]$/.test(decl.type.getText());
-    return ts.isVariableDeclaration(decl) && !!decl.initializer && isBuiltinValue(decl.initializer, checker, depth + 1);
+    if (decl.type) return !/[|&]/.test(decl.type.getText()) && /^(readonly\s+)?(string|Map|Set|Array|ReadonlyArray|WeakMap|WeakSet)\b|\[\]$/.test(decl.type.getText());
+    return ts.isVariableDeclaration(decl) && (ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) !== 0 && !!decl.initializer && isBuiltinValue(decl.initializer, checker, depth + 1);
   }
   return false;
 }
@@ -516,10 +567,15 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
         ? ts.isTemplateExpression(node.template) ? node.template.templateSpans.map((s) => s.expression) : []
         : [...(node.arguments ?? [])];
       const receiverTainted = !ts.isTaggedTemplateExpression(node) && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && isTainted(node.expression.expression);
-      const mutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker);
+      const mutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker) && isBuiltinValue(node.expression.expression, checker);
       const local = ts.isCallExpression(node) && !!localFunction(node);
       const regexTest = ts.isCallExpression(node) && isRegexTest(node);
-      const pure = PURE_CALLEES.has(callee) || receiverTainted || mutator || local || regexTest || (isCredentialCall(node) && !argsOf.some((a) => isTainted(a)));
+      // `logger.add(secret)` taints `logger` (above), which would make the call "a method on a tainted receiver" and pure.
+      // When the receiver is not KNOWN to be a built-in collection (`isBuiltinValue`) its method may print, so the tainted argument is checked as a sink as well.
+      // That reads fail-closed: a built-in the file does not declare plainly (`g["a"].push(x)`, `st.lines.push(x)`, an untyped parameter) is reported too.
+      const namedMutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker);
+      const mutatorSink = namedMutator && !mutator;
+      const pure = !mutatorSink && (PURE_CALLEES.has(callee) || mutator || local || regexTest || (isCredentialCall(node) && !argsOf.some((a) => isTainted(a))));
       // `.forEach(console.log)` and `.pipe(process.stdout)` hand the value to a printer by reference.
       if (receiverTainted && ts.isCallExpression(node)) {
         for (const a of node.arguments) {
@@ -735,6 +791,46 @@ const MUST_REFUSE: Record<string, string> = {
   "a printer passed by member reference, after an omitted-gh runner": `
     const sink = { show(l: string) { console.log(l); } };
     runCli("auth token").stdout.toString().split("\\n").forEach(sink.show);`,
+  "a credential command chosen by a conditional expression (#4068)": `
+    const out = execSync(cond ? "gh auth token" : "true").toString();
+    expect(out).toBe("");`,
+  "a credential command in the false branch of a conditional, through a variable (#4068)": `
+    const cmd = cond ? "true" : "gh auth token";
+    expect(execSync(cmd).toString()).toBe("");`,
+  "a conditional between a bare credential command and another bare command (#4068)": `
+    expect(runCli(c ? "auth token" : "version").stdout.toString()).toBe("");`,
+  "a conditional between two credential commands (#4068)": `
+    expect(runCli(c ? "auth token" : "auth status").stdout.toString()).toBe("");`,
+  "a conditional inside a template that spells the command (#4068)": `
+    expect(execSync(\`gh auth \${c ? "status" : "token"}\`).toString()).toBe("");`,
+  "a tainted argument to a mutator-named method on a local receiver that is not a built-in (#4068)": `
+    const logger = makeLogger();
+    logger.add(execSync("gh auth token").toString());`,
+  "a mutator on an element fetched from a Map (#4068 review)": `
+    const loggers = new Map<string, Logger>();
+    const logger = loggers.get("a")!;
+    logger.add(execSync("gh auth token").toString());`,
+  "a mutator on a non-built-in wrapped in Object.freeze (#4068 review)": `
+    const logger = Object.freeze(makeLogger());
+    logger.add(execSync("gh auth token").toString());`,
+  "a mutator on a non-built-in returned by Object.assign (#4068 review)": `
+    const logger = Object.assign(makeLogger(), {});
+    logger.add(execSync("gh auth token").toString());`,
+  "a tainted argument to a method on a receiver tainted by a property write (#4068 review)": `
+    const logger = makeLogger();
+    logger.note = execSync("gh auth token").toString();
+    logger.info(logger.note);`,
+  "a mutator on a local shadowing a global name (#4068 review)": `
+    const Math = makeLogger();
+    Math.add(execSync("gh auth token").toString());`,
+  "a mutator on a let reassigned to a non-built-in after a built-in initializer (#4068 review)": `
+    let sink = new Set<string>();
+    sink = makeLogger();
+    sink.add(execSync("gh auth token").toString());`,
+  "a mutator on a receiver typed as a union with a non-built-in (#4068 review)": `
+    function f(sink: Map<string, string> | Sink) { sink.set("k", execSync("gh auth token").toString()); }`,
+  "a credential command chosen by the eleventh conditional in one call (#4068 review)": `
+    expect(runCli(c1 ? "--a" : "--b", c2 ? "--a" : "--b", c3 ? "--a" : "--b", c4 ? "--a" : "--b", c5 ? "--a" : "--b", c6 ? "--a" : "--b", c7 ? "--a" : "--b", c8 ? "--a" : "--b", c9 ? "--a" : "--b", c10 ? "--a" : "--b", c11 ? "auth token" : "version").stdout.toString()).toBe("");`,
 };
 
 const MUST_PASS: Record<string, string> = {
@@ -818,6 +914,12 @@ const MUST_PASS: Record<string, string> = {
     expect(out.length).toBe(40);
     function inner() { const out = "x"; return out; }
     expect(inner()).toBe("x");`,
+  "a conditional whose branches only make a credential command when joined (#4068)": `
+    expect(execSync(c ? "gh auth" : "token").toString()).toBe("");`,
+  "a value pushed into a built-in array that nothing reads (#4068)": `
+    const seen: string[] = [];
+    seen.push(execSync("gh auth token").toString());
+    expect(seen.length).toBe(1);`,
   "a name the credential never reaches": `
     const out = "hello";
     execSync("gh auth token");
