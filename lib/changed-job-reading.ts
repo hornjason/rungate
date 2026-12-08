@@ -41,6 +41,7 @@ export const CHANGED_JOB_ENV = {
   self: "CHANGED_JOB_SELF",
   results: "CHANGED_JOB_RESULTS",
   runUrl: "CHANGED_JOB_RUN_URL",
+  event: "CHANGED_JOB_EVENT",
 } as const;
 
 /** The paths whose change reads every job the aggregate waits on (extended regex). */
@@ -64,6 +65,7 @@ export function buildChangedJobScript(exitCode: number = CHANGED_JOB_REFUSE_EXIT
 
 base="\${${E.base}:-}"
 head="\${${E.head}:-}"
+event="\${${E.event}:-}"
 workflow="\${${E.workflow}:-}"
 self="\${${E.self}:-test}"
 results="\${${E.results}:-}"
@@ -76,8 +78,13 @@ refuse() {
   bad=1
 }
 
-# Not a pull request: there is no diff to read, so nothing here is UNMEASURED.
-if [ -z "$base" ] || [ -z "$head" ]; then
+# A merge-queue run always carries a base and a head: without them it read
+# nothing, and nothing read is UNMEASURED, not a pass (#4114).
+if [ "$event" = "merge_group" ] && { [ -z "$base" ] || [ -z "$head" ]; }; then
+  refuse "a merge_group run carries no base or head sha. UNMEASURED, so refusing."
+# Neither a pull request nor a queue run (push, schedule): there is no diff to
+# read, so nothing here is UNMEASURED.
+elif [ -z "$base" ] || [ -z "$head" ]; then
   echo "::notice::not a pull request, so no job was added or changed by a diff."
 elif [ -z "$workflow" ]; then
   refuse "${E.workflow} is empty. UNMEASURED, so refusing."

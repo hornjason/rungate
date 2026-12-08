@@ -1,4 +1,4 @@
-# generated-sha: 1a32e72df7a09e7e
+# generated-sha: 046976c5ec0f3352
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -464,8 +464,12 @@ jobs:
       # in. A job it cannot read is UNMEASURED and holds the merge as red does.
       - name: Every job this diff added or changed passed
         env:
-          CHANGED_JOB_BASE: ${{ github.event.pull_request.base.sha }}
-          CHANGED_JOB_HEAD: ${{ github.event.pull_request.head.sha }}
+          # pull_request carries the PR's own base and head; merge_group carries
+          # the queue commit and its base, and the other fields are empty there
+          # (#4114). A run with neither (push, schedule) reads nothing.
+          CHANGED_JOB_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          CHANGED_JOB_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          CHANGED_JOB_EVENT: ${{ github.event_name }}
           CHANGED_JOB_WORKFLOW: .github/workflows/ci.yml
           CHANGED_JOB_SELF: test
           CHANGED_JOB_RESULTS: "test-shard=${{ needs.test-shard.result }} test-no-network=${{ needs.test-no-network.result }}"
@@ -475,6 +479,7 @@ jobs:
 
           base="${CHANGED_JOB_BASE:-}"
           head="${CHANGED_JOB_HEAD:-}"
+          event="${CHANGED_JOB_EVENT:-}"
           workflow="${CHANGED_JOB_WORKFLOW:-}"
           self="${CHANGED_JOB_SELF:-test}"
           results="${CHANGED_JOB_RESULTS:-}"
@@ -487,8 +492,13 @@ jobs:
             bad=1
           }
 
-          # Not a pull request: there is no diff to read, so nothing here is UNMEASURED.
-          if [ -z "$base" ] || [ -z "$head" ]; then
+          # A merge-queue run always carries a base and a head: without them it read
+          # nothing, and nothing read is UNMEASURED, not a pass (#4114).
+          if [ "$event" = "merge_group" ] && { [ -z "$base" ] || [ -z "$head" ]; }; then
+            refuse "a merge_group run carries no base or head sha. UNMEASURED, so refusing."
+          # Neither a pull request nor a queue run (push, schedule): there is no diff to
+          # read, so nothing here is UNMEASURED.
+          elif [ -z "$base" ] || [ -z "$head" ]; then
             echo "::notice::not a pull request, so no job was added or changed by a diff."
           elif [ -z "$workflow" ]; then
             refuse "CHANGED_JOB_WORKFLOW is empty. UNMEASURED, so refusing."
