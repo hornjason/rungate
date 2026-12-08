@@ -79,7 +79,7 @@ export const BOARD_ID_COMMAND = "board-id";
  * `test/board-intake.test.ts` holds it to `scripts/board-id.ts`.
  */
 export { NO_BOARD_REFUSAL } from "./board-ready-workflow";
-import { NO_BOARD_REFUSAL } from "./board-ready-workflow";
+import { buildBoardReadyGateScript, NO_BOARD_REFUSAL } from "./board-ready-workflow";
 import { UPDATE_BOT_LOGIN } from "../github";
 
 /** The add step's `run:` body. Exported so a test executes THIS text. */
@@ -197,18 +197,33 @@ jobs:
   ${BOARD_INTAKE_JOB}:
     runs-on: ${opts.runsOn}
     steps:
+      # Before any checkout, the gate board-flow and board-ready run (#4126): on
+      # a public repository anyone can open an issue or a fork pull request, and
+      # this job holds a board-writing token. An untrusted author ends as the
+      # gate's warning and a green run, with nothing added.
+      - id: gate
+        name: May the acting identity move the board?
+        env:
+          GH_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          ACTOR: \${{ github.actor }}
+          OWNER: \${{ github.repository_owner }}
+        run: |
+${indent(buildBoardReadyGateScript(), "          ")}
       # The default branch, never the pull request: pull_request_target holds a
       # board-writing token, and the config is the only input read from the tree.
-      - uses: ${opts.checkout}
+      - if: steps.gate.outputs.trusted == 'true'
+        uses: ${opts.checkout}
         with:
           ref: \${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: ${opts.setupBun}
+      - if: steps.gate.outputs.trusted == 'true'
+        uses: ${opts.setupBun}
         with:
 ${opts.setupBunWith}
 ${opts.setupBunEnv}
       - id: add
         name: Add the issue or pull request to the board
+        if: steps.gate.outputs.trusted == 'true'
         env:
           GH_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
           CONTENT_ID: \${{ github.event.issue.node_id || github.event.pull_request.node_id }}
@@ -220,7 +235,7 @@ ${indent(buildBoardIntakeAddScript(opts.version), "          ")}
       # a draft in \`In review\` says somebody is waiting on a reader when nobody is.
       # Drafts stay in Backlog until \`ready_for_review\`, which this subscribes to.
       - name: Move the pull request to In review
-        if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && steps.add.outputs.itemId != ''
+        if: steps.gate.outputs.trusted == 'true' && github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && steps.add.outputs.itemId != ''
         env:
           GH_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
           PROJECT_ID: \${{ steps.add.outputs.projectId }}
