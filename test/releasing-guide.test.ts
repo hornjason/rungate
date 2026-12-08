@@ -74,6 +74,79 @@ export function unguardedSteps(guide: string): { guarded: string[]; unguarded: s
   return { guarded, unguarded };
 }
 
+/** The merge-base check a candidate cut on the worker's own `w/` branch runs (#4097). */
+const MERGE_BASE_CHECK = '[ "$(git merge-base HEAD origin/main)" = "$(git rev-parse origin/main)" ]';
+const CANDIDATE_MARKER = "#    A lane worker cutting a candidate";
+const FINAL_MARKER = "#    A lane worker cutting a final";
+
+/** Step 2's commented worker form for one cut, from its marker to the next marker or the step's end. */
+export function workerForm(guide: string, which: "candidate" | "final"): string {
+  const lines = sequenceBlock(guide);
+  const start = lines.findIndex((l) => l.startsWith(which === "candidate" ? CANDIDATE_MARKER : FINAL_MARKER));
+  if (start === -1) throw new Error(`RELEASING.md step 2 has no lane-worker form for a ${which}`);
+  let end = lines.findIndex((l, i) => i > start && (l.startsWith("#    A lane worker cutting") || /^# \d+[a-z]?\./.test(l)));
+  if (end === -1) end = lines.length;
+  return lines.slice(start, end).join("\n");
+}
+
+/** The prose paragraph under `## The sequence`, up to its first fenced block, flattened to one line. */
+function openingParagraph(guide: string): string {
+  const at = guide.indexOf("\n## The sequence\n");
+  if (at === -1) throw new Error('RELEASING.md has no "## The sequence" section');
+  const rest = guide.slice(at);
+  return rest.slice(0, rest.indexOf("```bash")).replace(/\s+/g, " ");
+}
+
+/** The sentence of `text` holding every fragment in `all`, or "" when none does. */
+function sentenceWith(text: string, ...all: string[]): string {
+  return (
+    text
+      .split(/(?<=\.)\s+(?=[A-Z])/)
+      .find((s) => all.every((f) => s.includes(f))) ?? ""
+  );
+}
+
+describe("RELEASING.md: a candidate uses the worker's own w/ branch, a final the tag-based one (#4097)", () => {
+  test("the opening paragraph says which cut uses which branch, one sentence each", () => {
+    const p = openingParagraph(GUIDE);
+    expect(sentenceWith(p, "candidate", "`w/<N>-<worker>`", "`BRANCH`")).not.toBe("");
+    expect(sentenceWith(p, "final", "tag", "`BRANCH`")).not.toBe("");
+  });
+
+  test("step 1b says which cut uses which branch, one sentence each", () => {
+    const body = stepText("1b").replace(/^#\s*/gm, "").replace(/\s+/g, " ");
+    expect(sentenceWith(body, "candidate", "BRANCH=w/<N>-<worker>")).not.toBe("");
+    expect(sentenceWith(body, "final", "BRANCH=rg/release-XYZ", "tag")).not.toBe("");
+  });
+
+  test("a candidate's worker form skips the switch and runs the merge-base check after a fetch", () => {
+    const form = workerForm(GUIDE, "candidate");
+    expect(form).not.toContain("git switch");
+    expect(form).toContain(MERGE_BASE_CHECK);
+    expect(form.indexOf("git fetch -q origin")).toBeGreaterThan(-1);
+    expect(form.indexOf("git fetch -q origin")).toBeLessThan(form.indexOf(MERGE_BASE_CHECK));
+    // The worker is on the branch BRANCH names, and the tree installs.
+    expect(form).toContain('[ "$(git branch --show-current)" = "$BRANCH" ]');
+    expect(form).toContain("bun install --frozen-lockfile");
+  });
+
+  test("a final's worker form still cuts BRANCH at the candidate's tag", () => {
+    const form = workerForm(GUIDE, "final");
+    expect(form).toContain("BASE=vX.Y.Z-rc.N");
+    expect(form).toContain('git switch --no-track -c "$BRANCH" "$BASE"');
+    expect(form).not.toContain(MERGE_BASE_CHECK);
+  });
+
+  test("the guard can fail: dropping the merge-base check or restoring the switch is caught", () => {
+    const noCheck = GUIDE.replace(MERGE_BASE_CHECK, "true");
+    expect(noCheck).not.toBe(GUIDE);
+    expect(workerForm(noCheck, "candidate")).not.toContain(MERGE_BASE_CHECK);
+    const switched = GUIDE.replace(MERGE_BASE_CHECK, 'git switch --no-track -c "$BRANCH" "$BASE"');
+    expect(switched).not.toBe(GUIDE);
+    expect(workerForm(switched, "candidate")).toContain("git switch");
+  });
+});
+
 describe("RELEASING.md: BRANCH and WT are set once", () => {
   test("the sequence has a naming step that assigns both", () => {
     const body = stepText("1b");
