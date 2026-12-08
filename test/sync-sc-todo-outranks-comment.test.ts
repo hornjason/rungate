@@ -261,7 +261,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     //
     // Scoped to the four ids with `--only` (#4129): the run measures only
     // them instead of every credited suite in the tree, which a loaded
-    // machine could not finish inside the old 180 s limit (a killed run
+    // machine could not finish inside this 180 s limit (a killed run
     // failed this case, reading machine load as a defect in the tree).
     const r = spawnSync("bun", [SYNC_SOURCE, "--dry-run", "--only", CITED.join(",")], {
       cwd: REPO_ROOT,

@@ -1135,6 +1135,10 @@ if (isDirectExecution) {
   // ambiguity refusal; an id no spec declares leaves nothing to pass, so
   // `selectOnly` still reports it `missing`. `[]` (a flag with no value) is
   // refused below, and null (no flag) keeps the whole set.
+  if (onlyIds !== null && onlyIds.length === 0) {
+    console.error("--only needs a comma-separated list of criterion ids");
+    process.exit(1);
+  }
   const unchecked = onlyScope(allUnchecked, onlyIds);
 
   console.log(`Found ${unchecked.length} unchecked SCs across specs`);

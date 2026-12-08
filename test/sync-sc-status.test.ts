@@ -394,20 +394,26 @@ describe("#2054: --only narrows the flip to the named criteria", () => {
       }
     });
 
-    test("an id declared in two specs is still refused when scoped, and flips in neither", () => {
+    test("an id declared in two specs is still AMBIGUOUS when scoped, and flips in neither", () => {
       const consumer = twoSpecFixture();
       try {
-        // BETA now declares SC-9701 too; alpha.test.ts credits it in both specs.
+        // BETA now declares SC-9701 too, and each test file names its own spec in
+        // the title beside the id, so the id is credited and passing in BOTH specs.
         writeFileSync(
           join(consumer, "specs", "BETA-SPEC.md"),
           "---\ndoc-type: spec\ntestable: true\n---\n\n# BETA\n\n- [ ] SC-9701: the beta restates it\n- [ ] SC-9702: the beta works\n",
         );
+        for (const [file, spec] of [["alpha", "ALPHA-SPEC.md"], ["beta", "BETA-SPEC.md"]]) {
+          writeFileSync(
+            join(consumer, "test", `${file}.test.ts`),
+            `import { test, expect } from "bun:test";\ntest("SC-9701 (${spec}): ${file} works", () => expect(1).toBe(1));\n`,
+          );
+        }
         const r = run(SCRIPT, consumer, ["--only", "SC-9701"]);
         expect(r.status, r.out).toBe(1);
-        // The unqualified claim is credited to neither spec (it is ambiguous), so
-        // the refusal is the same one the unscoped run gives; the scoping must
-        // not turn it into a flip of either spec.
-        expect(r.out).toContain("--only: SC-9701 is not among the criteria a passing test claims");
+        // The ambiguous refusal itself, not the `missing` one: scoping must keep
+        // BOTH declaring specs in the list so this id can still be seen twice.
+        expect(r.out).toContain("--only: SC-9701 passes in ALPHA-SPEC.md and BETA-SPEC.md");
         expect(r.out).toContain("nothing was flipped");
         expect(r.out).not.toContain("Would flip");
       } finally {
