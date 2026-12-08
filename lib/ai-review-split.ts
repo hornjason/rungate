@@ -88,14 +88,22 @@ export function splitTargets(body: unknown): string[] {
   return [...body.matchAll(SPLIT_TO)].map(m => String(m[1]));
 }
 
-/** Whether `body` quotes `file:line` with the line standing alone (`:12` is not `:123`). */
+/**
+ * Whether `body` quotes `file:line` with the line standing alone (`:12` is not
+ * `:123`), or a range `file:a-b` with a <= line <= b (#4062: `:516-521` quotes
+ * `:519`). A range's ends are read whole, so `:5-6` does not quote line 60.
+ */
 export function quotesFileLine(body: string, file: string, line: number): boolean {
-  const needle = `${file}:${line}`;
+  const needle = `${file}:`;
   for (let at = body.indexOf(needle); at !== -1; at = body.indexOf(needle, at + 1)) {
-    const next = body.charAt(at + needle.length);
     const before = at === 0 ? "" : body.charAt(at - 1);
-    // Neither end may run on: `:12` is not `:123`, `lib/a.ts` is not `xlib/a.ts`.
-    if (!/[0-9]/.test(next) && !/[A-Za-z0-9_.\/-]/.test(before)) return true;
+    // The file may not run on at the front: `lib/a.ts` is not `xlib/a.ts`.
+    if (/[A-Za-z0-9_.\/-]/.test(before)) continue;
+    const m = /^(\d+)(?:-(\d+))?(?!\d)/.exec(body.slice(at + needle.length));
+    if (m === null) continue;
+    const first = Number(m[1]);
+    const last = m[2] === undefined ? first : Number(m[2]);
+    if (first <= line && line <= last) return true;
   }
   return false;
 }

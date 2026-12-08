@@ -317,6 +317,18 @@ describe("#3979: a `carries` id selects a split thread only where a verifier con
 });
 
 describe("#3891: helpers", () => {
+  test("#4062: quotesFileLine accepts a range a-b with a <= line <= b, and a bare line still stands alone", () => {
+    expect(quotesFileLine("f.ts:516-521", "f.ts", 519)).toBe(true);
+    expect(quotesFileLine("f.ts:516-521", "f.ts", 516)).toBe(true);
+    expect(quotesFileLine("f.ts:516-521", "f.ts", 521)).toBe(true);
+    expect(quotesFileLine("f.ts:516-521", "f.ts", 515)).toBe(false);
+    expect(quotesFileLine("f.ts:516-521", "f.ts", 522)).toBe(false);
+    expect(quotesFileLine("f.ts:5160", "f.ts", 516)).toBe(false);
+    expect(quotesFileLine("f.ts:5160-5170", "f.ts", 516)).toBe(false);
+    expect(quotesFileLine("xf.ts:516-521", "f.ts", 519)).toBe(false);
+    expect(quotesFileLine("f.ts:12", "f.ts", 123)).toBe(false);
+  });
+
   test("quotesFileLine reads the line standing alone", () => {
     expect(quotesFileLine("see lib/a.ts:12.", "lib/a.ts", 12)).toBe(true);
     expect(quotesFileLine("lib/a.ts:123 then lib/a.ts:12", "lib/a.ts", 12)).toBe(true);
