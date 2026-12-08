@@ -1,4 +1,4 @@
-# generated-sha: fdaa5d0e8f90b55c
+# generated-sha: c2f12f8fc1a270f7
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -77,11 +77,13 @@ permissions:
 jobs:
   test-shard:
     runs-on: "ubuntu-24.04"
-    # ci.suiteReadsTracker. The step below reads milestones and issues;
-    # without this the token it is handed has no scope for either.
+    # ci.suiteReadsTracker. The step below reads milestones, issues and pull
+    # requests (the closing-reference read, #4085); without this the token it
+    # is handed has no scope for them.
     permissions:
       contents: read
       issues: read
+      pull-requests: read
     strategy:
       # One red shard must not cancel the others: the whole point is to see
       # every failure in one run rather than re-running to find the next.
@@ -462,6 +464,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
