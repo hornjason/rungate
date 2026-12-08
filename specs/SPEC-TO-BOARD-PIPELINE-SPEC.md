@@ -813,9 +813,11 @@ edit or drop on that pull request.
 - [ ] SC-2857: The generated Renovate rule for the rungate pin follows the consumer's channel, with no weekly schedule and no `minimumReleaseAge` for rungate, because a candidate's soak is its age gate; every other package keeps ADR-031's weekly policy (ADR-050; amends ADR-031 Decision 2) (behavioral)
       needs: test
       placement: Phase 12
-- [ ] SC-2858: `scaffold --setup` lists `RUNGATE_UPGRADE_TOKEN` as a person step, read by name from the repository's secret list, and a consumer whose `rungate-upgrade.yml` would push nothing reads OWED, never `SETUP: nothing owed` (ADR-050) (behavioral)
+- [x] SC-2858: `scaffold --setup` lists `RUNGATE_UPGRADE_TOKEN` as a person step, read by name from the repository's secret list, and a consumer whose `rungate-upgrade.yml` would push nothing reads OWED, never `SETUP: nothing owed` (ADR-050) (behavioral)
       needs: test
       placement: Phase 12
+      proved-by: test/setup-steps.test.ts "SC-2858: the upgrade token row — OWED while rungate-upgrade.yml would push nothing"
+      fingerprint: 5ef7c229
 - [ ] SC-2859: The next two rungate releases reach fleetglass's and asaCommandCenter's pins through `rungate upgrade` (SC-2855), with 0 bump issues filed by hand in that stretch; a stretch with no release reads UNMEASURED, never a pass (ADR-050; ADR-046) (behavioral)
       needs: run
       placement: Phase 12
