@@ -2,7 +2,8 @@
 /**
  * scaffold-project.ts — Bootstrap any project to scaffold conformity.
  *
- * Usage: bun ~/Projects/rungate/scripts/scaffold-project.ts /path/to/project
+ * Usage: bun ~/Projects/rungate/scripts/scaffold-project.ts /path/to/project [--fix]
+ * Without --fix, scaffold rehearses against a discarded copy and writes nothing to the tree; --fix writes. --board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config either way.
  *
  * Orchestrator-only: calls scanner, passes data to generators, writes output.
  * All logic lives in lib/scaffold/steps.ts and lib/validators/spec-validators.ts.
@@ -18,7 +19,7 @@ import { parseAiReviewFlags, reviewModelPinNote } from "../lib/scaffold/ai-revie
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { parseBoardFlags } from "../lib/board-init";
 import { scaffoldBoardStep } from "../lib/scaffold/board-step";
-import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
+import { cloneForRehearsal, discardRehearsal, rehearsalNotice, REHEARSAL_SENTENCE } from "../lib/scaffold/rehearsal";
 import type { ProjectType } from "../lib/generators/types";
 import { isStepIncluded, parseProfile, STEPS_NOT_MINIMAL, type ScaffoldProfile } from "../lib/scaffold/profiles";
 
@@ -48,7 +49,7 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
                  (args.indexOf('--profile') !== -1 ? args[args.indexOf('--profile') + 1] : null);
 
 if (!projectPath) {
-  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]");
+  console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]\nWithout --fix, scaffold rehearses against a discarded copy and writes nothing to the tree; --fix writes. --board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config either way.");
   process.exit(1);
 }
 const auditRefusal = auditWriteFlagRefusal(args, fix); // #4066: before anything runs, so a refused audit has applied nothing
@@ -194,6 +195,6 @@ for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(l
 const boardExit = boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags, !fix) : 0;
 // #2051, SC-2749: what the scaffold cannot do, printed last. `minimal` skips createCiWorkflows, which writes the config the Renovate step reads.
 await printOwedSteps(projectPath, setup, isStepIncluded("createCiWorkflows", profile), repoSettingFlags.bot);
-
+if (!fix) console.log(`\n${REHEARSAL_SENTENCE}`); // #3997: the top notice is lost to a `| tail`
 if (refusals > 0 || repoSettingFlags.unmeasured > 0 || aiReview.unmeasured > 0 || boardExit !== 0) process.exit(1);
 
