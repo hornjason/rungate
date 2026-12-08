@@ -340,6 +340,65 @@ export function measuredOf(stdout: string | null | undefined): string {
     .join("\n");
 }
 
+/**
+ * #4061: a take whose command was killed (spawnSync's `status` is null: the
+ * budget ran out, or a signal) read nothing. It is not a board red, so the run
+ * counts it apart from reds and names the item and the limit it ran under.
+ */
+export function timedOutTake(r: { status: number | null }): boolean {
+  return r.status === null;
+}
+
+/** The line a killed take is reported as: UNMEASURED, with the item and the limit. `limitMs` is undefined when the take ran with no budget of its own. */
+export function timeoutLine(item: { id: string; verify: string }, limitMs: number | undefined): string {
+  const limit = limitMs === undefined ? "no budget of its own, so it was killed by a signal" : `${limitMs}ms limit`;
+  return `${item.id}: UNMEASURED — the command was killed (${limit}), not refused; nothing about the board was read: ${item.verify}`;
+}
+
+/** bun's per-test timeout is 5000 ms, and under load a verify command's own nested test dies at it. */
+export const NESTED_TEST_TIMEOUT_MS = 30_000;
+
+/**
+ * #4061: a done item's verify command that runs `bun test` (at the start, or in
+ * `$(…)`) is given `--timeout` unless it names one, so a nested test that is
+ * only slow under load finishes instead of exiting 1 like a regression. A
+ * `bun test` inside a quoted string is left alone.
+ */
+export const BUN_TEST_COMMAND = /((?:^|[\n;&|(])\s*)bun test (?![^\n|)&;]*--timeout)/g;
+export function withLoadTolerantTimeout(cmd: string): string {
+  return cmd.replace(BUN_TEST_COMMAND, `$1bun test --timeout ${NESTED_TEST_TIMEOUT_MS} `);
+}
+
+/**
+ * Age, in ms, of the newest file in a board snapshot directory, or null when it
+ * holds none (a take that wrote no board has no snapshot to be old).
+ */
+export function snapshotAgeMs(mtimesMs: readonly number[], nowMs: number): number | null {
+  if (mtimesMs.length === 0) return null;
+  return Math.max(0, nowMs - Math.max(...mtimesMs));
+}
+
+/** The reading lines `board-conformance` prints for a short or unmeasured board, from {@link measuredOf}'s output. */
+const MEASURED_LINE = /^(SHORT|UNMEASURED)\b|reading\(s\) are not met|MEASURED SHORT|carries nothing/;
+
+/**
+ * What a live-board item still short after its re-reads prints beside the
+ * output (#4061): how old the last take's board snapshot was when it was read,
+ * and the item's own measured lines, so a shepherd can tell a stale or empty
+ * read from a real red without pulling the job log.
+ */
+export function shortReadDetail(o: { ageMs: number | null | undefined; measured?: string; keptAgeMs?: number | null }): string {
+  const age =
+    o.ageMs === null || o.ageMs === undefined
+      ? "board snapshot: none written by the last take (it read nothing to date)"
+      : `board snapshot: ${Math.round(o.ageMs / 1000)}s old when the last take read it`;
+  const lines = (o.measured ?? "").split("\n").filter((l) => MEASURED_LINE.test(l.trim()));
+  const measured = lines.length > 0 ? lines.slice(0, 4).map((l) => l.trim()).join(" | ") : "(the last take printed no reading line)";
+  // The first take reads the run's kept board (#2612); each re-read makes its own, so the two ages differ.
+  const kept = o.keptAgeMs === undefined ? "" : o.keptAgeMs === null ? "; run's kept board: none" : `; run's kept board: ${Math.round(o.keptAgeMs / 1000)}s old`;
+  return `${age}${kept}; measured: ${measured}`;
+}
+
 /** What one take at the merge base was: a clean exit is met, a refusal carrying the measured-short marker is short, and anything else (a crash, a rate limit, a kill, a missing tool) read nothing about main. */
 export function mergeBaseReadingOf(
   r: { status: number | null; stdout?: string | null; stderr?: string | null },
