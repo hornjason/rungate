@@ -1039,3 +1039,13 @@ describe("#4087: the production reader refuses a confirmed row its record does n
     if (r.reading === "REFUSED") expect(r.problems.join("\n")).toContain("has no record");
   });
 });
+
+describe("#4087: a malformed confirmations file refuses, it does not throw", () => {
+  test("a null record is a REFUSED reading", () => {
+    const d = tempDir();
+    mkdirSync(join(d, "evals/incident-cases"), { recursive: true });
+    writeFileSync(join(d, "evals/incident-cases/cases.json"), JSON.stringify({ cases: [row({ confirmedBy: "hornjason" })] }));
+    writeFileSync(join(d, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: [null] }));
+    expect(readIncidentCases(d).reading).toBe("REFUSED");
+  });
+});

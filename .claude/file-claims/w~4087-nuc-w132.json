@@ -8,8 +8,7 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
         "test/sc-binding-split.test.ts",
         "evals/incident-cases/cases.json",
-        "evals/incident-cases/confirmations.json",
-        ".claude/behavioral-ratchet/CRC-M1.json"
+        "evals/incident-cases/confirmations.json"
       ],
       "issue": 4087
     }

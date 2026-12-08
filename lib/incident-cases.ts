@@ -225,6 +225,8 @@ export function readConfirmationRecords(root: string): ConfirmationRecord[] | { 
   try {
     const parsed = JSON.parse(readFileSync(join(root, CONFIRMATIONS_PATH), "utf-8")) as { confirmations?: unknown };
     if (!Array.isArray(parsed.confirmations)) return { problem: `${CONFIRMATIONS_PATH} has no \`confirmations\` array` };
+    const bad = parsed.confirmations.findIndex(r => typeof r !== "object" || r === null || typeof (r as { commit?: unknown }).commit !== "string" || typeof (r as { causedBy?: unknown }).causedBy !== "number" || typeof (r as { fixedBy?: unknown }).fixedBy !== "number");
+    if (bad >= 0) return { problem: `${CONFIRMATIONS_PATH} record ${bad + 1} is not an object with a numeric causedBy and fixedBy and a string commit` };
     return parsed.confirmations as ConfirmationRecord[];
   } catch (e) {
     return { problem: `${CONFIRMATIONS_PATH} could not be read (${(e as Error).message})` };
