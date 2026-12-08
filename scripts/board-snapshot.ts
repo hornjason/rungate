@@ -145,12 +145,24 @@ export const LIVE_GITHUB: BoardSnapshotGitHub = {
   readFieldValues: (repo, numbers, projectId, fieldName) =>
     readProjectFieldValues(repo, numbers, projectId, fieldName),
   readClosingReferences: async (repo, pr) => {
-    // #4069: the BOARD credential, not the job's built-in token. In a pull_request job
+    // #4069: the BOARD credential first, then the job's own token. In a pull_request job
     // `GITHUB_TOKEN` is `contents: read` + `issues: read` and cannot read a pull request,
     // so this read failed there and every reading built on `repoIssues` came back UNMEASURED
-    // while the same head's dispatch run (no PR event, no read) was green. Inside Actions
-    // `ghForBoard` takes `RUNGATE_BOARD_TOKEN` and nothing else: unset, it refuses by name.
-    const nodes = (JSON.parse(ghForBoard(["pr", "view", String(pr), "-R", repo, "--json", "closingIssuesReferences"])) as {
+    // while the same head's dispatch run (no PR event, no read) was green. The fallback keeps a
+    // run with no board token (a fork, a repo with no board) on the read it made before; when
+    // both are refused the error names both, so neither cause is lost.
+    const args = ["pr", "view", String(pr), "-R", repo, "--json", "closingIssuesReferences"];
+    let raw: string;
+    try {
+      raw = ghForBoard(args);
+    } catch (boardErr) {
+      try {
+        raw = ghWithoutGhToken(args);
+      } catch (jobErr) {
+        throw new Error(`board credential: ${(boardErr as Error).message}; job token: ${(jobErr as Error).message}`);
+      }
+    }
+    const nodes = (JSON.parse(raw) as {
       closingIssuesReferences?: unknown[];
     }).closingIssuesReferences;
     // An absent field is a failed read, never a PR closing nothing.

@@ -2714,8 +2714,8 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
  * and every reading built on `repoIssues` read UNMEASURED. The read takes the board
  * credential instead (`ghForBoard`). Driven through a fake `gh` that answers only
  * the board token, the way GitHub answers the built-in one. Broken to prove it:
- * reverting the live reader to `ghWithoutGhToken` (which keeps the job's
- * `GITHUB_TOKEN`) makes the first case read "Resource not accessible".
+ * reverting the live reader to `ghWithoutGhToken` alone (which keeps the job's
+ * `GITHUB_TOKEN`) makes the first case read "Resource not accessible"; dropping the fallback fails the fourth.
  */
 describe("#4069: the live closing-references read uses the board credential, not the job's built-in token", () => {
   const withFakeGh = async <T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> => {
@@ -2725,7 +2725,7 @@ describe("#4069: the live closing-references read uses the board credential, not
     try {
       writeFileSync(
         join(dir, "gh"),
-        '#!/bin/sh\nif [ "$GITHUB_TOKEN" = "board-tok" ]; then\n' +
+        '#!/bin/sh\nif [ "$GITHUB_TOKEN" = "board-tok" ] || [ "$GITHUB_TOKEN" = "builtin-ok" ]; then\n' +
           `  echo '{"closingIssuesReferences":[{"number":10,"repository":{"name":"n","owner":{"login":"o"}}}]}'\n  exit 0\nfi\n` +
           'echo "Resource not accessible by integration" >&2\nexit 1\n',
         { mode: 0o755 },
@@ -2747,10 +2747,19 @@ describe("#4069: the live closing-references read uses the board credential, not
     });
   });
 
-  test("with no board token inside Actions the read is refused by name, never retried on the built-in token", async () => {
+  test("with no board token and a job token that cannot read it, both refusals are named", async () => {
     const { LIVE_GITHUB } = await import("../scripts/board-snapshot");
     await withFakeGh({ GITHUB_TOKEN: "builtin-tok" }, async () => {
-      await expect(LIVE_GITHUB.readClosingReferences!("o/n", 7)).rejects.toThrow("RUNGATE_BOARD_TOKEN is not set");
+      const err = await LIVE_GITHUB.readClosingReferences!("o/n", 7).then(() => "", e => (e as Error).message);
+      expect(err).toContain("RUNGATE_BOARD_TOKEN is not set");
+      expect(err).toContain("Resource not accessible");
+    });
+  });
+
+  test("with no board token, a job token that can read it still answers — no regression for a run without a board", async () => {
+    const { LIVE_GITHUB } = await import("../scripts/board-snapshot");
+    await withFakeGh({ GITHUB_TOKEN: "builtin-ok" }, async () => {
+      expect(await LIVE_GITHUB.readClosingReferences!("o/n", 7)).toEqual([10]);
     });
   });
 
