@@ -2375,6 +2375,8 @@ export interface AnsweredHeadFacts {
   completedConclusions: readonly string[];
   /** True when the ledger comment holds a round for the head with a measured verdict. */
   roundMeasured: boolean;
+  /** #4022: why the ledger could not be read, when it was asked for and not read. Absent: it was read. */
+  ledgerUnread?: string;
 }
 
 export interface AnsweredInput {
@@ -2476,6 +2478,10 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
   const succeeded = completedConclusions.includes("success") && roundMeasured;
   if (!succeeded) {
     if (completedConclusions.length === 0) return err("No AI Review run finished on this head. Push, or re-run the review.");
+    // #4022: a ledger that was not read is not a ledger with no round. Say which.
+    if (completedConclusions.includes("success") && input.head.ledgerUnread) {
+      return err(`AI Review ledger not read: ${input.head.ledgerUnread}. Re-run to clear.`);
+    }
     if (completedConclusions.includes("success")) return err("AI Review ended success but no review ran (no measured round). Re-run the review.");
     return err(`No review covered this head: AI Review ${[...new Set(completedConclusions)].join(", ")}. Re-run the review.`);
   }

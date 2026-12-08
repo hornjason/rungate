@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4022-nuc-w107",
+      "paths": [
+        "scripts/ai-review-answered.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "test/ai-review-answered.test.ts"
+      ],
+      "issue": 4022
+    }
+  ]
+}
