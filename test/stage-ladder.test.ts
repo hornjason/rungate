@@ -900,9 +900,13 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     // Plants a board file in the directory each take is handed, ten minutes old, then reads short.
     const old = new Date(Date.now() - 600_000);
     const withBoard: Exec = (cmd, t, d) => {
-      const f = join(d ?? BOARD_KEPT_FOR_THIS_RUN, "board.json");
-      writeFileSync(f, "{}");
-      utimesSync(f, old, old);
+      // Never into the run's own kept board: the live plan in this process reads it, and an
+      // empty board there reads every live item as "0 of 0" (the first take is handed that dir).
+      if (d !== undefined && d !== BOARD_KEPT_FOR_THIS_RUN) {
+        const f = join(d, "board.json");
+        writeFileSync(f, "{}");
+        utimesSync(f, old, old);
+      }
       return run(`echo "SHORT        criteria-field       3 of 5 — 2 short"; exit 1`, t, d);
     };
     const r = verifyDoneItems(planted("B4", "exit 1"), withBoard, noWait);
