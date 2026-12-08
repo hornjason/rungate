@@ -17,12 +17,12 @@
  * 4. #N's body quotes the finding's `file:line`.
  *
  * "The finding's own thread" is a thread holding this finding's full
- * `carryKey`, alone or beside other keys (#4062: a thread several review runs
- * worded differently at one line carries several), or holding a key with the
- * same file and line TEXT (an earlier round's thread for the same line). The
- * successor issue must quote this finding's own file:line (4), and that, not
- * the thread's wording, is what bounds a reply: a finding at another line is
- * not held by it. A `carries` id selects a thread only beside a
+ * `carryKey`, alone or beside other keys (#4062 1b: a thread several review
+ * runs worded differently at one line carries several; the successor issue's
+ * quote of THIS finding's file:line, check 4, is what bounds the reply). A
+ * reworded re-raise whose key no thread holds is not matched and keeps
+ * blocking: a split reply cannot be shown to be about it (the cross-round
+ * file-and-line-text match was split out of #4062, Decisions ruling). A `carries` id selects a thread only beside a
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
@@ -42,7 +42,7 @@
 
 import { createHash } from "node:crypto";
 
-import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
+import { carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-review-findings";
 
@@ -172,14 +172,11 @@ export function splitDemotionFromThreads(
     // A thread selects this finding when it holds the finding's full key,
     // alone or beside others (#4062 1b: three runs wording one finding three
     // ways share a thread; the successor issue's quote of THIS finding's
-    // file:line, checked below, is what bounds the reply), or when it holds a
-    // key with the same text anchor in the same file (#4062: an earlier round's
-    // thread for the same line, so a shepherd need not re-reply on every round's
-    // new thread). A `carries` id is added below only where a verifier confirms
-    // it (#3979).
-    const anchor = anchorOnlyKey(key);
+    // file:line, checked below, is what bounds the reply). No match on file and
+    // line text alone: a different defect at one line would inherit the split.
+    // A `carries` id is added below only where a verifier confirms it (#3979).
     const mine: Array<{ thread: SplitThread; byId: string | null }> = threads
-      .filter(t => t.keys.includes(key) || (anchor !== null && t.keys.some(k => anchorOnlyKey(k) === anchor)))
+      .filter(t => t.keys.includes(key))
       .map(thread => ({ thread, byId: null }));
     // #3979: a `carries` id selects a thread only beside a verifier, and only
     // one that answers exactly `true` for THIS thread's key. The id alone is
@@ -203,7 +200,7 @@ export function splitDemotionFromThreads(
         if (confirmed) mine.push({ thread, byId: carries });
       }
     }
-    if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key or its file and line text" };
+    if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key" };
     for (const { thread, byId } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];

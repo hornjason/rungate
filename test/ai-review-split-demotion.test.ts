@@ -140,23 +140,15 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(read(threadsText({ issue: { state: "open", body: `${FILE}:${LINE}` } })).outcome).toBe("BLOCKED");
   });
 
-  test("#4062: an earlier round's thread at the same file and line text holds a reworded re-raise", () => {
+  test("#4062 (cross-round clause split out): a different finding at the same file and line text is NOT held by an earlier finding's split", () => {
     const text = "const page = list.slice(0, 100);";
     const lineText = () => text;
     const posted = carryKey(finding({ summary: "the cut list silently truncates at 100" }), text);
-    // Same file and line text, other wording: the earlier round's thread holds the split.
-    expect(read(threadsText({ key: posted }), ACCOUNT, lineText).outcome).toBe("CLEAN");
-    // ...but only while the successor quotes THIS finding's file:line.
-    const elsewhere = { state: "open", author: ACCOUNT, body: `${FILE}:${LINE + 40}` };
-    expect(read(threadsText({ key: posted, issue: elsewhere }), ACCOUNT, lineText).outcome).toBe("BLOCKED");
+    // Same anchor, different wording: it may be another defect, so it keeps blocking.
+    expect(read(threadsText({ key: posted }), ACCOUNT, lineText).outcome).toBe("BLOCKED");
     // The verbatim key holds as before.
     const own = carryKey(finding(), text);
     expect(read(threadsText({ key: own }), ACCOUNT, lineText).outcome).toBe("CLEAN");
-  });
-
-  test("#4062: another line's text in the same file is not held by the split", () => {
-    const posted = carryKey(finding(), "const page = list.slice(0, 100);");
-    expect(read(threadsText({ key: posted }), ACCOUNT, () => "return other.length;").outcome).toBe("BLOCKED");
   });
 
   test("#4062 1b: a thread carrying several keys demotes the keys the successor quotes, and no other", () => {
