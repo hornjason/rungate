@@ -49,4 +49,18 @@ describe("#4066: an audit refuses the write flags", () => {
       }
     }
   }, 30_000);
+
+  test("the writers refuse inside, and a plain audit is not a refusal (round 4)", async () => {
+    const { applySetupFlags } = await import("../lib/scaffold/setup-steps");
+    const { scaffoldBoardStep } = await import("../lib/scaffold/board-step");
+    const d = mkdtempSync(join(tmpdir(), "audit-writers-"));
+    try {
+      const plain = await applySetupFlags(d, [d, "--setup"], true);
+      expect(plain.unmeasured).toBe(0);
+      expect(plain.lines.join("\n")).not.toContain("an audit (no --fix)");
+      expect(await scaffoldBoardStep(d, { kind: "on", board: "new", holdLabels: undefined } as never, true)).toBe(1);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

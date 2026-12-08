@@ -316,7 +316,7 @@ describe("SC-2842: the Renovate App is recorded once as acknowledged by the pers
 
   test("the CLI refuses a step it does not attest, and takes the project path whichever side the value falls", () => {
     const root = tmp();
-    const r = spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), "--acknowledge", "bogus", root], { encoding: "utf-8" });
+    const r = spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), "--acknowledge", "bogus", root, "--fix"], { encoding: "utf-8" });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("bogus is not a step a person attests to");
   });

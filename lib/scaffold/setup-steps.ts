@@ -196,7 +196,7 @@ export function parseSetupFlags(args: string[]): { setup: boolean; acknowledge: 
 }
 
 /** The flags that write to GitHub or to the config, however the run is dispatched. `--setup` alone is not here: in an audit it is a read. */
-export const AUDIT_WRITE_FLAGS: readonly string[] = ["--board", "--hold-labels", "--bot", "--protect", "--merge-settings", "--require-closing-ref"];
+export const AUDIT_WRITE_FLAGS: readonly string[] = ["--board", "--hold-labels", "--bot", "--protect", "--merge-settings", "--require-closing-ref", "--acknowledge"];
 
 /**
  * #4066: an audit (no `--fix`) rehearses against a clone, and none of these flags can be
@@ -502,7 +502,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       if (a) return { kind: "ACKNOWLEDGED", note: `the Renovate App, recorded by ${a.by} on ${a.at}` };
       return {
         kind: "OWED",
-        command: `install ${RENOVATE_APP_URL} (GitHub does not tell a repository's token whether it is installed), then: bunx rungate scaffold . --acknowledge renovate`,
+        command: `install ${RENOVATE_APP_URL} (GitHub does not tell a repository's token whether it is installed), then: bunx rungate scaffold . --acknowledge renovate --fix`,
       };
     },
   },
@@ -858,7 +858,7 @@ export async function applySetupFlags(
   if (defaulted && configProblem !== undefined) return { ...repo, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
   if (resolved === null) return { ...repo, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
   // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.
-  if (audit) return { lines: [...repo.lines, "", `--bot: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: repo.unmeasured + 1, bot: { login, problem: "an audit (no --fix) does not apply --bot" } };
+  if (audit && named) return { lines: [...repo.lines, "", `--bot: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: repo.unmeasured + 1, bot: { login, problem: "an audit (no --fix) does not apply --bot" } };
   const note: string[] = [];
   const human = await readHumanSteps(root, LIVE_SETUP_PROBES.human);
   const { outcomes, board } = await applyBot(resolved, human, (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run), botWriter);
