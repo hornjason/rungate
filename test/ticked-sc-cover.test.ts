@@ -351,6 +351,10 @@ function bareSyncBankViolations(flips: readonly string[], banked: readonly strin
  * change, so the bank cannot excuse its return.
  */
 const BARE_SYNC_BANKED: readonly string[] = [
+  // CRC-M1 (#3125): the case set and its test are claimed, but the tick is split out to #4087
+  // until a check proves a person wrote case 2991's confirmedBy. Delete this line in the
+  // change that ticks it.
+  "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-M1",
   // Claimed by the registry-gating tests (#3991), but deliberately unticked until
   // the no-network job is green on main (#3977 fix-forward). Delete this line
   // in the change that ticks it.
