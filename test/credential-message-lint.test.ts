@@ -107,7 +107,9 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
 
 /** `impliedGh`: the callee is itself a gh runner (`runGh(["auth", "token"])`), so the arguments omit `gh`. */
 function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker, impliedGh = false): boolean {
-  const text = [...(impliedGh ? ["gh"] : []), ...operands.flatMap((o) => commandPieces(o, checker))].join(" ").replace(/\s+/g, " ");
+  const pieces = operands.flatMap((o) => commandPieces(o, checker));
+  // A runner handed `["auth", "token"]` has left `gh` out, whatever the runner is called and wherever it comes from.
+  const text = [...(impliedGh || pieces[0] === "auth" ? ["gh"] : []), ...pieces].join(" ").replace(/\s+/g, " ");
   if (TOKEN_CMD.test(text)) return true;
   const status = STATUS_CMD.exec(text);
   return !!status && SHOW_TOKEN.test(text.slice(status.index));
@@ -444,6 +446,9 @@ const MUST_REFUSE: Record<string, string> = {
     exec("gh auth token", (err, stdout) => { throw new Error(stdout); });`,
   "a catch clause: execSync's error carries the output": `
     try { execSync("gh auth status -t"); } catch (e) { console.log((e as any).stdout); }`,
+  "an imported runner handed only the arguments": `
+    import { runCli } from "./helpers";
+    expect(runCli(["auth", "token"]).stdout).toBe("");`,
   "a wrapper named like a runner": `
     const run = (...a: string[]) => spawnSync("gh", a);
     expect(run("auth", "token").stdout.toString()).toBe("");`,
@@ -522,6 +527,9 @@ const MUST_REFUSE: Record<string, string> = {
 };
 
 const MUST_PASS: Record<string, string> = {
+  "a runner told something else that starts differently": `
+    expect(execSync("echo auth token").toString()).toBe("");
+    expect(runCli(["status", "auth", "token"]).stdout).toBe("");`,
   "length only": `
     const out = execSync("gh auth token").toString().trim();
     expect(out.length).toBeGreaterThan(0);`,
