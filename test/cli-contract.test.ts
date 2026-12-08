@@ -672,10 +672,10 @@ describe("#3997: scaffold's help and its rehearsal notice say that only --fix wr
   test("rehearsalNotice leads with the rehearsal and --fix", () => {
     const notice = rehearsalNotice({ dir: "/tmp/x-clone", parent: "/tmp/x", method: "clone", source: "/proj" } as Rehearsal);
     const first = notice.split(/(?<=\.)\s/)[0]!;
-    expect(first).toBe("Rehearsal: no project file was written; re-run with --fix to apply.");
+    expect(first).toBe("Rehearsal: the scaffold wrote no file; re-run with --fix to apply.");
     // #3997 review: the write flags are not rehearsed, so the sentence must not claim they are
     expect(REHEARSAL_SENTENCE).toMatch(/--board.*write to GitHub and the config either way/);
-    expect(notice.startsWith("Rehearsal: no project file was written; re-run with --fix to apply")).toBe(true);
+    expect(notice.startsWith("Rehearsal: the scaffold wrote no file; re-run with --fix to apply")).toBe(true);
   });
 
   test("a real audit run ends on the rehearsal sentence, so a `| tail` shows it, and writes nothing", () => {

@@ -481,7 +481,7 @@ export function discardRehearsal(r: Rehearsal): string | null {
  * audit printed `CREATED: project-state.json` for a write that threw.
  */
 /** The sentence that opens the notice and closes the report, so a head or a tail of the output holds it. */
-export const REHEARSAL_SENTENCE = "Rehearsal: no project file was written; re-run with --fix to apply. (--board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config either way.)";
+export const REHEARSAL_SENTENCE = "Rehearsal: the scaffold wrote no file; re-run with --fix to apply. (--board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config either way.)";
 
 export function rehearsalNotice(r: Rehearsal): string {
   const skipped = [...STEPS_NOT_REHEARSED.keys()].join(", ");
