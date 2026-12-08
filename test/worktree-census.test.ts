@@ -807,6 +807,122 @@ describe("the merge reading asks for an identity, never for ancestry", () => {
 });
 
 /* ------------------------------------------------------------------ *
+ * #4120: a head that moved only through clean merges of the base still reads merged
+ * ------------------------------------------------------------------ */
+
+describe("#4120: a head that moved past the merged PR head only through clean merges of origin/main reads MERGED", () => {
+  const ID = ["-c", "user.email=t@t", "-c", "user.name=t"];
+  const commit = (root: string, msg: string) => git(root, ...ID, "commit", "-q", "-am", msg);
+
+  /**
+   * `main` and `feature` forked at one commit; `feature` has commit H (the
+   * head GitHub merged); main then moves on, in `a.ts` when `conflict` is set
+   * (so a merge of it needs a resolution) and in `b.ts` otherwise.
+   */
+  function fixture(conflict: boolean) {
+    const root = scratchDir("clean-merge");
+    git(root, "init", "-q", "-b", "main");
+    writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
+    writeFileSync(join(root, "b.ts"), "export const b = 1;\n");
+    git(root, "add", "-A");
+    git(root, ...ID, "commit", "-q", "-m", "base");
+    git(root, "checkout", "-q", "-b", "feature");
+    writeFileSync(join(root, "a.ts"), "export const a = 2;\n");
+    commit(root, "feature");
+    const merged = git(root, "rev-parse", "HEAD");
+    git(root, "checkout", "-q", "main");
+    writeFileSync(join(root, conflict ? "a.ts" : "b.ts"), conflict ? "export const a = 3;\n" : "export const b = 2;\n");
+    commit(root, "main moves on");
+    git(root, "update-ref", "refs/remotes/origin/main", "main");
+    git(root, "checkout", "-q", "feature");
+    return { root, merged };
+  }
+
+  const stateOf = (root: string, merged: string) => {
+    const record: WorktreeRecord = { ...RECORD, path: root, head: git(root, "rev-parse", "HEAD") };
+    const index = indexPullRequests([{ number: 7, headRefName: "feature/one", headRefOid: merged, state: "MERGED" }]);
+    const reading = mergeReading(record, index, "");
+    expect(reading.measured).toBe(true);
+    return (reading as { value: { state: string } }).value.state;
+  };
+
+  test("the control: HEAD at the merged head reads MERGED", () => {
+    const { root, merged } = fixture(false);
+    expect(stateOf(root, merged)).toBe("MERGED");
+  });
+
+  test("a clean merge of origin/main on top of the merged head reads MERGED", () => {
+    const { root, merged } = fixture(false);
+    git(root, ...ID, "merge", "-q", "--no-edit", "main");
+    expect(git(root, "show", "--cc", "--format=", "HEAD")).toBe("");
+    expect(stateOf(root, merged)).toBe("MERGED");
+  });
+
+  test("two clean merges in a row read MERGED", () => {
+    const { root, merged } = fixture(false);
+    git(root, ...ID, "merge", "-q", "--no-edit", "main");
+    git(root, "checkout", "-q", "main");
+    writeFileSync(join(root, "b.ts"), "export const b = 3;\n");
+    commit(root, "main moves again");
+    git(root, "update-ref", "refs/remotes/origin/main", "main");
+    git(root, "checkout", "-q", "feature");
+    git(root, ...ID, "merge", "-q", "--no-edit", "main");
+    expect(stateOf(root, merged)).toBe("MERGED");
+  });
+
+  test("a merge that needed a conflict resolution stays MERGED_BUT_MOVED", () => {
+    const { root, merged } = fixture(true);
+    try {
+      git(root, ...ID, "merge", "-q", "--no-edit", "main");
+    } catch {
+      /* the conflict is the point */
+    }
+    writeFileSync(join(root, "a.ts"), "export const a = 99; // neither side\n");
+    git(root, "add", "-A");
+    git(root, ...ID, "commit", "-q", "--no-edit");
+    expect(git(root, "show", "--cc", "--format=", "HEAD")).not.toBe("");
+    expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
+  });
+
+  test("a clean merge followed by one ordinary commit stays MERGED_BUT_MOVED", () => {
+    const { root, merged } = fixture(false);
+    git(root, ...ID, "merge", "-q", "--no-edit", "main");
+    writeFileSync(join(root, "c.ts"), "export const c = 1;\n");
+    git(root, "add", "-A");
+    git(root, ...ID, "commit", "-q", "-m", "after the merge");
+    expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
+  });
+
+  test("an ordinary commit followed by a clean merge stays MERGED_BUT_MOVED", () => {
+    const { root, merged } = fixture(false);
+    writeFileSync(join(root, "c.ts"), "export const c = 1;\n");
+    git(root, "add", "-A");
+    git(root, ...ID, "commit", "-q", "-m", "before the merge");
+    git(root, ...ID, "merge", "-q", "--no-edit", "main");
+    expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
+  });
+
+  test("a clean merge whose other parent is not on origin/main stays MERGED_BUT_MOVED", () => {
+    const { root, merged } = fixture(false);
+    git(root, "checkout", "-q", "-b", "side", "main");
+    writeFileSync(join(root, "d.ts"), "export const d = 1;\n");
+    git(root, "add", "-A");
+    git(root, ...ID, "commit", "-q", "-m", "only on side");
+    git(root, "checkout", "-q", "feature");
+    git(root, ...ID, "merge", "-q", "--no-edit", "side");
+    expect(git(root, "show", "--cc", "--format=", "HEAD")).toBe("");
+    expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
+  });
+
+  test("with no origin/main to compare against, a merge is not read as clean", () => {
+    const { root, merged } = fixture(false);
+    git(root, ...ID, "merge", "-q", "--no-edit", "main");
+    git(root, "update-ref", "-d", "refs/remotes/origin/main");
+    expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * The process reading
  * ------------------------------------------------------------------ */
 
