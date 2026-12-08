@@ -241,6 +241,46 @@ describe("#4105: only the subcommand words make a close", () => {
       .toEqual({ kind: "one", issue: "23", repo: "a/b" });
   });
 
+  test("a close hidden where the words do not show it is never `none`", () => {
+    // Review of the first cut (fresh-context reviewer): each of these was
+    // read as `none`. A substitution inside a gh argument, a dynamic word
+    // standing for gh, ANSI-C quoting and a non-command `gh` before a
+    // wrapped command all hide a real close.
+    const C = `${ISSUE} ${CLS} 5 -R a/b`;
+    for (const cmd of [
+      `gh pr create --body "$(gh ${C})"`,
+      `gh ${ISSUE} comment 5 --body "$(gh ${C})"`,
+      "gh pr create --body \"`gh " + C + "`\"",
+      `$(which gh) ${C}`,
+      `"$(which gh)" ${C}`,
+      "`which gh` " + C,
+      `X=gh; $X ${C}`,
+      `"\${CMD}" ${C}`,
+      `bash -c $'gh ${C}'`,
+      `bash -c $"gh ${C}"`,
+      `GH_BIN=/usr/bin/gh bash -c "gh ${C}"`,
+      `echo gh bash -c "gh ${C}"`,
+      `gh --hostname x ${C}`,
+    ]) {
+      expect(parseCloseTarget(cmd, env()).kind, cmd).not.toBe("none");
+    }
+  });
+
+  test("the fail-closed reading does not refuse ordinary commands", () => {
+    // Positive controls for the cases above: a stand-in that refuses
+    // everything dynamic would pass the loop before it.
+    for (const cmd of [
+      `$HOME/bin/tool "$ARG" --flag`,
+      `"$BIN" "$1"`,
+      `gh pr create --body "$(date) gh ${ISSUE} ${CLS} 5"`,
+      `echo issue list --label ${CLS}`,
+      `gh ${ISSUE} list --state ${CLS}d`,
+      `GH_BIN=/usr/bin/gh bash -c "gh pr view 5"`,
+    ]) {
+      expect(parseCloseTarget(cmd, env()), cmd).toEqual({ kind: "none" });
+    }
+  });
+
   test("two closes in one command are still refused", () => {
     expect(parseCloseTarget(`gh ${ISSUE} ${CLS} 1 -R a/b; gh ${ISSUE} ${CLS} 99 -R c/d`, env()).kind).toBe("ambiguous");
   });

@@ -259,6 +259,25 @@ function splitShellSegments(command: string): ShellSegment[] | null {
       continue;
     }
     if (c === "<" && command[i + 1] === "<") return null;
+    if (c === "$" && command[i + 1] === '"') { inWord = true; continue; } // `$"..."` quotes like `"..."`
+    if (c === "$" && command[i + 1] === "'") {
+      // `$'...'` (ANSI-C): `\'` and `\\` stay inside; any other escape could
+      // spell a different character, so the word is marked dynamic.
+      let j = i + 2;
+      let text = "";
+      for (; j < command.length && command[j] !== "'"; j++) {
+        if (command[j] === "\\" && j + 1 < command.length) {
+          if (command[j + 1] !== "'" && command[j + 1] !== "\\") dynamic = true;
+          j++;
+        }
+        text += command[j];
+      }
+      if (j >= command.length) return null;
+      value += text;
+      inWord = true;
+      i = j;
+      continue;
+    }
     if (c === "$" || c === "`") {
       // `$(` and a backtick open a command we cannot read: record the dynamic
       // word first, so a subcommand position holding it is still seen.
@@ -279,16 +298,31 @@ function splitShellSegments(command: string): ShellSegment[] | null {
 
 const MAX_NESTED_WORD_DEPTH = 3;
 
-/** A close reading `gh [flags] issue [flags] close` out of the words after a `gh`. */
-function ghWordsClose(rest: ShellWord[]): boolean {
+const isGhWord = (w: ShellWord) => !w.dynamic && /^(?:[^=\s]*\/)?gh$/.test(w.value);
+
+/**
+ * A close reading `gh [flags] issue [flags] close` out of the words after a
+ * command word. `lenient` is for a real `gh`, where a dynamic word in a
+ * subcommand position reads as a close; a dynamic word standing in for `gh`
+ * itself (`$X issue close`) is strict, so `$CMD $ARG` is not refused.
+ * An unknown flag may take a value we cannot place, so it reads as a close
+ * when the subcommand words still follow it.
+ */
+function ghWordsClose(rest: ShellWord[], lenient = true): boolean {
   let stage = 0;
+  const followedBy = (from: number) => {
+    const w = rest.slice(from).filter(x => !x.dynamic).map(x => x.value);
+    const at = stage === 0 ? w.indexOf("issue") : -1;
+    return stage === 0 ? at >= 0 && w.indexOf("close", at + 1) >= 0 : w.includes("close");
+  };
   for (let k = 0; k < rest.length; k++) {
     const w = rest[k];
     if (!w.dynamic && w.value.startsWith("-") && w.value !== "-") {
       if (w.value === "-R" || w.value === "--repo") k++;
+      else if (!w.value.includes("=") && followedBy(k + 1)) return true;
       continue;
     }
-    if (w.dynamic) return true;
+    if (w.dynamic) return lenient;
     if (stage === 0) {
       if (w.value !== "issue") return false;
       stage = 1;
@@ -299,34 +333,72 @@ function ghWordsClose(rest: ShellWord[]): boolean {
   return false;
 }
 
-/** Index of the `gh` word whose own subcommands are `issue close`, else -1. */
+/**
+ * Index of the word that runs `issue close`, else -1: a `gh` word, a dynamic
+ * word that could be one (`$X issue close`), or a segment that opens with the
+ * two words, which is what a command substitution standing for `gh` leaves
+ * (`$(which gh) issue close`, split at the substitution).
+ */
 function ghCloseAt(seg: ShellSegment): number {
+  if (ghWordsClose(seg.words, false)) return 0;
   for (let i = 0; i < seg.words.length; i++) {
     const w = seg.words[i];
-    if (!w.dynamic && (w.value === "gh" || w.value.endsWith("/gh")) && ghWordsClose(seg.words.slice(i + 1))) return i;
+    if (isGhWord(w) ? ghWordsClose(seg.words.slice(i + 1)) : w.dynamic && ghWordsClose(seg.words.slice(i + 1), false)) return i;
   }
   return -1;
+}
+
+const WRAPPERS = new Set(["env", "command", "sudo", "xargs", "time", "nohup", "exec", "!", "if", "then", "else", "elif", "do", "while", "until", "{", "}", "timeout", "nice", "watch", "builtin"]);
+const isAssignment = (v: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(v);
+
+/** The bodies of `$(..)` and backtick substitutions written inside a quoted word. */
+function substitutionBodies(v: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < v.length; i++) {
+    if (v[i] === "$" && v[i + 1] === "(") {
+      let depth = 1;
+      let j = i + 2;
+      for (; j < v.length && depth > 0; j++) {
+        if (v[j] === "(") depth++;
+        else if (v[j] === ")") depth--;
+      }
+      out.push(v.slice(i + 2, depth === 0 ? j - 1 : j));
+      i = j - 1;
+    } else if (v[i] === "`") {
+      const end = v.indexOf("`", i + 1);
+      out.push(v.slice(i + 1, end < 0 ? v.length : end));
+      if (end < 0) break;
+      i = end;
+    }
+  }
+  return out;
+}
+
+/** Whether `text`, read as a command of its own, closes an issue. */
+function textCloses(text: string, depth: number): boolean {
+  if (depth >= MAX_NESTED_WORD_DEPTH) return CLOSE_INVOCATION.test(text);
+  const inner = splitShellSegments(text);
+  if (!inner) return CLOSE_INVOCATION.test(text);
+  return inner.some(s => segmentCloses(s, depth + 1));
 }
 
 function segmentCloses(seg: ShellSegment, depth = 0): boolean {
   if (OP_CLOSE.test(seg.raw)) return true;
   if (ghCloseAt(seg) >= 0) return true;
-  let afterGh = false;
-  for (let i = 0; i < seg.words.length; i++) {
-    const w = seg.words[i];
-    if (!w.dynamic && (w.value === "gh" || w.value.endsWith("/gh"))) {
-      afterGh = true;
-      continue;
-    }
-    if (afterGh || !/\s/.test(w.value)) continue;
+  // Only a `gh` in command position runs its arguments as prose; after
+  // `echo gh` or `X=/bin/gh` a later argument can still be a command.
+  let ghCommand = false;
+  let prefixOnly = true;
+  for (const w of seg.words) {
+    if (isGhWord(w) && prefixOnly) { ghCommand = true; break; }
+    if (!(isAssignment(w.value) || WRAPPERS.has(w.value) || w.value.startsWith("-"))) prefixOnly = false;
+  }
+  for (const w of seg.words) {
+    // A substitution written inside a quoted argument runs whatever `gh` is.
+    if (w.dynamic && substitutionBodies(w.value).some(b => textCloses(b, depth))) return true;
+    if (ghCommand || !/\s/.test(w.value)) continue;
     // A multi-word argument of some other command (`bash -c "..."`).
-    if (depth >= MAX_NESTED_WORD_DEPTH) return CLOSE_INVOCATION.test(w.value);
-    const inner = splitShellSegments(w.value);
-    if (!inner) {
-      if (CLOSE_INVOCATION.test(w.value)) return true;
-    } else if (inner.some(s => segmentCloses(s, depth + 1))) {
-      return true;
-    }
+    if (textCloses(w.value, depth)) return true;
   }
   return false;
 }
