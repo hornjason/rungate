@@ -33,7 +33,9 @@
  * Every file holding a `release` entry reads it through that function
  * (test/live-sources.test.ts checks that). A `merge-base` entry that is not a
  * live-board item (scaffold-conformity's PROTECT-1, a branch-protection read)
- * is declared but not yet gated by the merge-base rule: SC-2851 stays open on it.
+ * is gated by the same rule in lib/protect-merge-base.ts (#4050): a FAIL on a
+ * pull request is read again against the merge base's tree and is inherited
+ * when main reads FAIL too.
  */
 import { readFileSync } from "node:fs";
 import { LIVE_BOARD_ITEM_IDS, isReleaseRun } from "./live-board-items";

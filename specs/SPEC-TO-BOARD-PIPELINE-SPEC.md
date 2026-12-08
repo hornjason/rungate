@@ -786,9 +786,11 @@ edit or drop on that pull request.
       placement: Phase 11
       proved-by: test/live-board-diff-decision.test.ts "SC-2850: an item short at the merge base too is inherited, and one the merge base reads met stays the pull request's"
       fingerprint: 7a385dbf
-- [ ] SC-2851: Every case in the required `test` whose verdict reads a source outside the tree (the GitHub API, the npm registry) is named in one declared list; a pull request's or push's required `test` runs a declared case only under SC-2850's merge-base rule, and otherwise it runs in `release.yml` or as a reading on main; the SC-823 registry cases are on the list; and a non-required CI job runs the suite with network access refused and goes red naming every case whose verdict changes that the list does not name (ADR-048) (behavioral)
+- [x] SC-2851: Every case in the required `test` whose verdict reads a source outside the tree (the GitHub API, the npm registry) is named in one declared list; a pull request's or push's required `test` runs a declared case only under SC-2850's merge-base rule, and otherwise it runs in `release.yml` or as a reading on main; the SC-823 registry cases are on the list; and a non-required CI job runs the suite with network access refused and goes red naming every case whose verdict changes that the list does not name (ADR-048) (behavioral)
       needs: test
       placement: Phase 11
+      proved-by: test/protect-merge-base.test.ts "SC-2851: PROTECT-1 is read under the merge-base rule"
+      fingerprint: 280bf053
 - [x] SC-2852: An issue declares it serves no criterion when its title or body contains the words `serves no criterion`, in any letter case; the words with any other spelling still answer nothing and are named by `nearMissDeclaration`, and the label, `criteria-named` and `closing-references` read that one decider (ADR-048; amends SC-2609's exact-literal rule) (behavioral)
       needs: test
       placement: Phase 11
