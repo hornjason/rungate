@@ -79,7 +79,8 @@
 import { execFileSync } from "child_process";
 import { lstatSync, readdirSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
-import { landedOnMain } from "../lib/worktree-landed";
+import { landedOnMain, movedOnlyByCleanMerges } from "../lib/worktree-landed";
+export { movedOnlyByCleanMerges };
 import { configuredRebuiltIgnored } from "../lib/config-loader";
 import { regeneratedLiteralPaths } from "../lib/scaffold/owned-files";
 import { gitIsolatedArgs, gitIsolatedEnv } from "../lib/git-isolation";
@@ -318,6 +319,11 @@ export function mergeReading(
     // ref main can reach, so "is it an ancestor" is the wrong question; "is
     // it the commit GitHub merged" is a fact with one answer.
     if (record.head && slot.merged.headRefOid && record.head !== slot.merged.headRefOid) {
+      // Moved past the merged head: finished all the same when that move is
+      // nothing but clean merges of the base (#4120).
+      if (movedOnlyByCleanMerges(record.path, record.head, slot.merged.headRefOid)) {
+        return took({ state: "MERGED" as MergeState, pr: slot.merged.number });
+      }
       return took({ state: "MERGED_BUT_MOVED" as MergeState, pr: slot.merged.number });
     }
     if (!record.head || !slot.merged.headRefOid) {
