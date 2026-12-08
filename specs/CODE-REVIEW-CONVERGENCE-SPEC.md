@@ -579,7 +579,7 @@ check proving it can fail against this file and not against a fixture.
 - [x] CRC-M1: **Incidents are an eval.** Past incident-causing PRs, with fix-forwards and reverts, form a case set.
       needs: review
       placement: Phase 5
-      proved-by: test/incident-cases.test.ts "CRC-M1: incidents are an eval — the committed set holds case 2991, and a GitHub-verified commit by a named person wrote its confirmedBy (#4087)"
+      proved-by: test/incident-cases.test.ts "CRC-M1: incidents are an eval — the committed set holds case 2991, and a recorded GitHub-verified commit by a named person wrote its confirmedBy (#4087)"
       fingerprint: 8971f0e2
 - [ ] CRC-M2: Each case is **expert-confirmed** — a human who knows the code confirms the bug and where it lived.
       needs: review
