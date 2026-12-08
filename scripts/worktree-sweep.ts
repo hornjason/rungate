@@ -401,7 +401,7 @@ export interface PullsRead {
  * leaves a worktree whose files changed after the merge, and the clean, held
  * and age readings still have to agree.
  */
-export function pullsFor(repo: string, nowMs: number = Date.now()): PullsRead {
+export function pullsFor(repo: string, nowMs: number = Date.now(), onlyWorktree?: string): PullsRead {
   let url = "";
   try {
     url = sweepGit(["-C", repo, "remote", "get-url", "origin"]);
@@ -410,7 +410,21 @@ export function pullsFor(repo: string, nowMs: number = Date.now()): PullsRead {
   }
   const slug = originSlug(url);
   if (!slug) return { pulls: couldNotRead<PullRequest[]>(`origin ${url} is not a GitHub remote`), calls: 0 };
-  const since = oldestWorktreeMs(parseWorktreeList(readWorktreeList(repo)), nowMs);
+  const records = parseWorktreeList(readWorktreeList(repo));
+  if (onlyWorktree !== undefined) {
+    const mine = records.find(r => canonicalPath(r.path) === onlyWorktree);
+    // A detached tree never consults the list (`mergeReading`), so it costs no call.
+    if (mine && mine.branch === null) return { pulls: took<PullRequest[]>([]), calls: 0 };
+    if (mine && mine.branch !== null) {
+      // One tree, one branch, one call (#4100). Never cached: the fleet calls
+      // this fresh after a merge on purpose, a cached OPEN once kept merged trees.
+      const tally = { calls: 0 };
+      const pulls = readPullRequests(slug, undefined, { head: { owner: slug.split("/")[0], branch: mine.branch }, tally });
+      return { pulls, calls: tally.calls };
+    }
+    // Not a registered worktree: the census says so itself; read as a whole.
+  }
+  const since = oldestWorktreeMs(records, nowMs);
   const file = join(pullsCacheDir(), `${slug.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
   const cached = readPullsCache(file, since, nowMs);
   if (cached) return { pulls: took(cached.pulls), calls: 0 };
@@ -484,7 +498,7 @@ export function main(argv: string[]): number {
     try {
       swept = sweepRepo(
         repo,
-        { olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo).pulls, lsof, grace },
+        { olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo, Date.now(), target).pulls, lsof, grace },
         target,
       );
     } catch (e) {
