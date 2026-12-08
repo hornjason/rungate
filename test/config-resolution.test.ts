@@ -10,7 +10,8 @@
  * cautionary case: source-text existence assertions survived mutation).
  */
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import {
   resolveConfig,
@@ -20,10 +21,10 @@ import {
 } from "../lib/config-loader";
 import { parseProjectHarness } from "../lib/rungate-schema";
 
-const TMP = "/tmp/rungate-config-resolution-test";
+let TMP = "";
 
 beforeEach(() => {
-  rmSync(TMP, { recursive: true, force: true });
+  TMP = mkdtempSync(join(tmpdir(), "rungate-config-resolution-"));
   mkdirSync(TMP, { recursive: true });
 });
 

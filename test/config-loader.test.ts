@@ -1,9 +1,10 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { loadRungateConfig, tryLoadRungateConfig } from "../lib/config-loader.js";
 
-const TMP = "/tmp/rungate-config-loader-test";
+let TMP = "";
 
 const ROLES = {
   marcus: { brief: "engineer", tools: ["Read", "Edit"] },
@@ -11,7 +12,7 @@ const ROLES = {
 };
 
 beforeEach(() => {
-  rmSync(TMP, { recursive: true, force: true });
+  TMP = mkdtempSync(join(tmpdir(), "rungate-config-loader-"));
   mkdirSync(TMP, { recursive: true });
 });
 

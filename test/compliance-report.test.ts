@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, readdirSync, rmSync, existsSync, readFileSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, existsSync, readFileSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import {
   appendComplianceHistory,
@@ -20,10 +21,10 @@ import {
 } from "../lib/compliance-report.js";
 import { loadRungateConfig } from "../lib/config-loader.js";
 
-const TMP = "/tmp/rungate-compliance-test";
+let TMP = "";
 
 beforeEach(() => {
-  rmSync(TMP, { recursive: true, force: true });
+  TMP = mkdtempSync(join(tmpdir(), "rungate-compliance-"));
   mkdirSync(TMP, { recursive: true });
 });
 
