@@ -44,6 +44,7 @@ import { readBoardConfig, readBoardInputs, readQueueLabel } from "../lib/config-
 import { resolveConfig } from "../lib/config-loader";
 import { resolveRepoSlug } from "../lib/branch-cleanup";
 import {
+  ghForBoard,
   ghWithoutGhToken,
   inMilestoneFamily,
   readIssueStates,
@@ -135,7 +136,7 @@ export interface BoardSnapshotGitHub {
   readClosingReferences?: (repo: string, pr: number) => Promise<number[]>;
 }
 
-const LIVE_GITHUB: BoardSnapshotGitHub = {
+export const LIVE_GITHUB: BoardSnapshotGitHub = {
   createClient: createGitHubClient,
   listMilestones,
   readIssues: repo => readLiveIssues(repo, false),
@@ -144,7 +145,12 @@ const LIVE_GITHUB: BoardSnapshotGitHub = {
   readFieldValues: (repo, numbers, projectId, fieldName) =>
     readProjectFieldValues(repo, numbers, projectId, fieldName),
   readClosingReferences: async (repo, pr) => {
-    const nodes = (JSON.parse(ghWithoutGhToken(["pr", "view", String(pr), "-R", repo, "--json", "closingIssuesReferences"])) as {
+    // #4069: the BOARD credential, not the job's built-in token. In a pull_request job
+    // `GITHUB_TOKEN` is `contents: read` + `issues: read` and cannot read a pull request,
+    // so this read failed there and every reading built on `repoIssues` came back UNMEASURED
+    // while the same head's dispatch run (no PR event, no read) was green. Inside Actions
+    // `ghForBoard` takes `RUNGATE_BOARD_TOKEN` and nothing else: unset, it refuses by name.
+    const nodes = (JSON.parse(ghForBoard(["pr", "view", String(pr), "-R", repo, "--json", "closingIssuesReferences"])) as {
       closingIssuesReferences?: unknown[];
     }).closingIssuesReferences;
     // An absent field is a failed read, never a PR closing nothing.

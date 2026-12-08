@@ -53,6 +53,7 @@ import {
   type BoardSnapshot,
   type Flags,
 } from "../scripts/board-conformance.ts";
+import { refusalExcerpt } from "../lib/stage-ladder";
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts/board-conformance.ts");
@@ -1517,6 +1518,24 @@ process.stdout.write(${JSON.stringify(JSON.stringify(completeBoard()))});
       "the API said 502",
     );
   });
+
+  test("#4069: a producer's UNMEASURED note rides to the end of stderr, where a refusal excerpt looks", () => {
+    // The producer says WHY a reading is unmeasured early, on a run that exits 0;
+    // the verdict comes much later. A refusal excerpt keeps only the last lines of
+    // stderr (`refusalExcerpt`), so the cause never reached the shard log.
+    const note = "board-snapshot: UNMEASURED — could not read what #7 closes: HTTP 403 (the #4069 cause)";
+    const board = completeBoard() as unknown as Record<string, unknown>;
+    delete board.repoIssues;
+    const { command } = stage(
+      `process.stderr.write(${JSON.stringify(`board-snapshot: resolved ${"x".repeat(30)}\n${note}\n` + "preamble line\n".repeat(30))});\n` +
+        `process.stdout.write(${JSON.stringify(JSON.stringify(board))});`,
+    );
+    const r = run(command, ["--produce", "--spec", "specs/X.md", "--prefix", "Pipeline"]);
+    expect(r.code, "the premise: an unmeasured reading refuses").not.toBe(0);
+    const excerpt = refusalExcerpt(r.out, r.err);
+    expect(excerpt, "the producer's cause did not reach the refusal excerpt").toContain("the #4069 cause");
+    expect(excerpt).toContain("reading(s) are not met");
+  }, 30_000);
 
   test("a producer that exits 0 with unreadable output is UNMEASURED, not an empty board", () => {
     const { command } = stage(`process.stdout.write("not a snapshot");`);
