@@ -169,3 +169,84 @@ describe("#143: the block text does not teach the bypass", () => {
     expect(message).not.toContain("GH_REPO");
   });
 });
+
+/**
+ * #4105: the detector reads shell words, not substrings
+ *
+ * Claim 4 (SUCCESS.md): "could not measure" never reads as "nothing wrong".
+ * A guard refusing a command that closes nothing is the inverse failure.
+ *
+ * `GH_CLOSE` matched `gh`, `issue`, `close` anywhere in a segment, so words
+ * inside a quoted title or body made `gh pr create` read as a close. What
+ * must stay refused is anything the parser cannot read as words: those fall
+ * back to the old substring test. Commands are assembled for the reason in
+ * the header of this file.
+ */
+describe("#4105: only the subcommand words make a close", () => {
+  const ISSUE = "issue";
+  const CLS = ["clos", "e"].join("");
+
+  test("trigger words inside one quoted argument are not a close", () => {
+    for (const cmd of [
+      `gh pr create --title "x" --body "the ${ISSUE} will ${CLS}"`,
+      `gh ${ISSUE} comment 5 --body "${CLS} after #6"`,
+      `gh pr create --title 'about gh ${ISSUE} ${CLS}' --body 'x'`,
+      `gh pr create --body "see gh ${ISSUE} ${CLS} 5; and 6 & 7"`,
+      `PATH=/x/gh-shim:$PATH gh pr create --title "gh subcommand ${ISSUE} words ${CLS}"`,
+      `gh ${ISSUE} comment 5 --body "$(date) gh ${ISSUE} ${CLS}"`,
+    ]) {
+      expect(parseCloseTarget(cmd, env()), cmd).toEqual({ kind: "none" });
+    }
+  });
+
+  test("every spelling gh accepts is still a close with its target", () => {
+    expect(parseCloseTarget(`gh ${ISSUE} ${CLS} 23 --repo a/b`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`gh -R a/b ${ISSUE} ${CLS} 23`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`gh "${ISSUE}" "${CLS}" 23 -R a/b`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`gh ${ISSUE} ${CLS} --repo a/b 23`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`gh ${ISSUE} --repo a/b ${CLS} 23`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`gh --repo=a/b ${ISSUE} ${CLS} 23`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`gh ${ISSUE} cl"${"os"}e" 23 -R a/b`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`gh ${ISSUE} \\\n  ${CLS} 23 -R a/b`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`cd x && gh ${ISSUE} ${CLS} 23 -R a/b`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`echo 1 | xargs /usr/bin/gh ${ISSUE} ${CLS} 23 -R a/b`, env())).toEqual({ kind: "one", issue: "23", repo: "a/b" });
+  });
+
+  test("a close after a quoted argument that holds a separator is still one close", () => {
+    expect(parseCloseTarget(`gh ${ISSUE} ${CLS} 23 -R a/b --comment "done; moving on & more"`, env()))
+      .toEqual({ kind: "one", issue: "23", repo: "a/b" });
+  });
+
+  test("a segment the parser cannot split into words still reads as a possible close", () => {
+    for (const cmd of [
+      `echo "unbalanced; gh ${ISSUE} ${CLS} 5 -R a/b`,
+      `cat <<EOF\ngh ${ISSUE} ${CLS} 5 -R a/b\nEOF`,
+      `eval gh ${ISSUE} ${CLS} 5 -R a/b`,
+      `eval "gh ${ISSUE} ${CLS} 5 -R a/b"`,
+      `gh $(echo ${ISSUE}) ${CLS} 5`,
+      `gh ${ISSUE} $(echo ${CLS}) 5 -R a/b`,
+      "gh `echo " + ISSUE + "` " + CLS + " 5 -R a/b",
+    ]) {
+      // Not `none`: a close the words cannot clear is vetted, or refused, as today.
+      expect(parseCloseTarget(cmd, env()).kind, cmd).not.toBe("none");
+    }
+  });
+
+  test("a close wrapped in a shell argument is still read as a close", () => {
+    // Words inside a quoted argument of a NON-gh command are parsed as a
+    // command of their own: `bash -c "<close>"` must not become a bypass.
+    expect(parseCloseTarget(`bash -c "gh ${ISSUE} ${CLS} 23 -R a/b"`, env()))
+      .toEqual({ kind: "one", issue: "23", repo: "a/b" });
+    expect(parseCloseTarget(`sh -c 'gh ${ISSUE} ${CLS} 23 -R a/b'`, env()))
+      .toEqual({ kind: "one", issue: "23", repo: "a/b" });
+  });
+
+  test("two closes in one command are still refused", () => {
+    expect(parseCloseTarget(`gh ${ISSUE} ${CLS} 1 -R a/b; gh ${ISSUE} ${CLS} 99 -R c/d`, env()).kind).toBe("ambiguous");
+  });
+
+  test("the harness's own close path is unchanged", () => {
+    expect(parseCloseTarget(`bun scripts/github-op.ts issue-update --repo a/b --issue 7 --state closed`, env()))
+      .toEqual({ kind: "one", issue: "7", repo: "a/b" });
+  });
+});
