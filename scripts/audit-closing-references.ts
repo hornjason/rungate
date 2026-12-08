@@ -56,7 +56,9 @@
  *  6. **A stray closing reference (#4134):** GitHub's linked set holds an
  *     issue other than the one the branch names (`w/<N>-<worker>` gives N),
  *     as when "#4054 closes #4050" in a body closed #4050 beside #4061. The
- *     refusal quotes the body text that linked it.  *     is not checked, and only a `w/<N>-<worker>` branch is (#4134); no `headRefName` is UNMEASURED.
+ *     refusal quotes the body text that linked it. Only a `w/<N>-<worker>`
+ *     branch is checked; every other shape is not, and the OK line says so
+ *     (#4134). No `headRefName` is UNMEASURED.
  *
  * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
  * just before refusals 4 and 5 are decided: a body that does not show the
