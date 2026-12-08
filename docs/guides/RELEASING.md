@@ -464,7 +464,7 @@ Run these locally before tagging and the round trip is minutes rather than a
 failed job:
 
 ```bash
-bun scripts/census-routing.ts    # the exact `bun test …` line for your diff
+bun scripts/census-routing.ts    # the exact `bun test --timeout <local budget> …` line for your diff; add no budget by hand
 ```
 
 ## Never hand-edit the version pins

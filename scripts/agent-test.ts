@@ -42,11 +42,13 @@ import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
+import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
+
 /** The single refusal code: one site, so a mutant of it is one edit. */
 export const REFUSED = 2;
 
-/** #3924: the per-test budget of a local run; CI's `bun test` keeps bun's own 5,000 ms. */
-export const LOCAL_TIMEOUT_MS = 60000;
+/** #3924: the per-test budget of a local run; CI's `bun test` keeps bun's own 5,000 ms. One value, shared with census-routing (#4093). */
+export { LOCAL_TIMEOUT_MS };
 
 const argv = process.argv.slice(2);
 const flag = (n: string) => {
@@ -97,7 +99,9 @@ if (census.exitCode !== 0 || /UNMEASURED/.test(censusErr)) {
   console.error(`agent-test: could not read the diff — census-routing exited ${census.exitCode}${/UNMEASURED/.test(censusErr) ? " with UNMEASURED nodes" : ""}`);
   process.exit(REFUSED);
 }
-const testLine = (out: string) => out.trim().replace(/^bun test\s*/, "").split(/\s+/).filter(Boolean);
+// #4093: the census line carries `--timeout <ms>`; that pair is a budget, not two test paths,
+// and the run passes its own once (runSuites).
+const testLine = (out: string) => out.trim().replace(/^bun test\s*/, "").replace(/(^|\s)--timeout\s+\d+(?=\s|$)/g, "$1").split(/\s+/).filter(Boolean);
 const censusTests = testLine(census.stdout.toString());
 
 // #3996: the third router, with the census's own --root and --base. Exit 2 is

@@ -43,12 +43,21 @@ function fixture(): string {
 
 const CENSUS = join(import.meta.dir, "..", "scripts", "census-routing.ts");
 
+// #4093: the one relative import (the shared local budget) is carried to the mutant as an absolute
+// path; any other relative import would kill the mutant on resolution, so it is refused here.
+const BUDGET_IMPORT = 'from "../lib/local-test-budget"';
+function carried(src: string): string {
+  expect(src.split(BUDGET_IMPORT).length - 1, "the budget import is one site").toBe(1);
+  const out = src.replace(BUDGET_IMPORT, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", "local-test-budget"))}`);
+  expect(out, "a relative import would kill the mutant on resolution").not.toMatch(/from\s+["']\./);
+  return out;
+}
+
 // A mutant copy with the one refusal constant set to 0, run from a temp dir.
 function mutantScript(): string {
-  const src = readFileSync(SCRIPT, "utf8");
+  const src = carried(readFileSync(SCRIPT, "utf8"));
   expect(src.match(/export const REFUSED = 2;/g)?.length, "REFUSED is defined once").toBe(1);
   expect(src.match(/process\.exit\((?!REFUSED|0|run\.exitCode)/g), "no refusal bypasses the constant").toBeNull();
-  expect(src, "a relative import would kill the mutant on resolution").not.toMatch(/from\s+["']\./);
   const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
   dirs.push(d);
   const f = join(d, "agent-test.ts");
@@ -155,7 +164,7 @@ describe("#3486: agent-test runs the changed test files plus the census and text
   }
 
   function mutantNoTextStep(): string {
-    const src = readFileSync(SCRIPT, "utf8");
+    const src = carried(readFileSync(SCRIPT, "utf8"));
     const union = "const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];";
     expect(src.split(union).length - 1, "the union is one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
@@ -424,6 +433,48 @@ describe("#3924: agent-test gives a local run a per-test timeout and CI keeps bu
     const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--timeout", "soon"], { stdout: "pipe", stderr: "pipe" });
     expect(r.exitCode).toBe(2);
     expect(r.stderr.toString() + r.stdout.toString()).toMatch(/--timeout/);
+  });
+
+  // #4093: the census prints `bun test --timeout 60000 <files>`. Read as paths, the
+  // flag and its value become two tests that do not exist, and the run carries two budgets.
+  function budgetCensus(line: string): string {
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-census-"));
+    dirs.push(d);
+    const f = join(d, "census.ts");
+    writeFileSync(f, `console.log(${JSON.stringify(line)});\n`);
+    return f;
+  }
+
+  test("a census line carrying --timeout routes only its files, and the run passes one budget", async () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    writeFileSync(join(dir, "b.test.ts"), PASS("beta"));
+    git(dir, "add", "b.test.ts");
+    git(dir, "commit", "-qm", "b");
+    const census = budgetCensus("bun test --timeout 60000 b.test.ts");
+
+    const printed = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", census, "--print"], { stdout: "pipe", stderr: "pipe" });
+    expect(printed.stdout.toString().trim().split(/\s+/).sort()).toEqual(["a.test.ts", "b.test.ts", "bun", "test"]);
+
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", census, "--log", join(dir, "run.log")], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code, out.join("\n")).toBe(0);
+    expect(out[0]).toContain("per-test timeout 60000 ms");
+    const suites = out.filter(l => /^agent-test: suite /.test(l));
+    expect(suites.filter(l => /a\.test\.ts/.test(l))).toHaveLength(1);
+    expect(suites.filter(l => /b\.test\.ts/.test(l))).toHaveLength(1);
+    expect(suites.some(l => /--timeout|60000/.test(l)), suites.join("\n")).toBe(false);
+  }, 30_000);
+
+  test("a census line's --timeout does not override the run's own --timeout", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    const census = budgetCensus("bun test --timeout 60000 b.test.ts");
+    const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", census, "--print", "--timeout", "300"], { stdout: "pipe", stderr: "pipe" });
+    expect(r.stdout.toString()).not.toMatch(/--timeout|\b60000\b|\b300\b/);
   });
 
   test("--print still prints the bare `bun test` line, and CI's command is unchanged", () => {
