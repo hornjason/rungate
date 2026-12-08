@@ -23,6 +23,7 @@ import { spawnSync } from "child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { rehearsalNotice, REHEARSAL_SENTENCE, type Rehearsal } from "../lib/scaffold/rehearsal";
 import {
   CLI_COMMANDS,
   bunxInvocations,
@@ -629,6 +630,66 @@ describe("#2834: <command> --help runs nothing, for every registered command", (
       expect(readdirSync(scratch), `${name} ${flag} wrote into the directory it was run from`).toEqual([]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * #3997: `rungate scaffold --help` says the default writes nothing. Without
+ * `--fix`, scaffold rehearses against a discarded copy; two workers learned it
+ * at run time (rg-w402, rg-w407) because the help never said so.
+ */
+describe("#3997: scaffold's help and its rehearsal notice say that only --fix writes", () => {
+  const WRITES_NOTHING = /without --fix[^.]*rehears[^.]*writes nothing/i;
+
+  test("`rungate scaffold --help` stdout says the default writes nothing and --fix writes", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "rungate-scaffold-help-"));
+    try {
+      const r = spawnSync("bun", [join(ROOT, "bin", "rungate.ts"), "scaffold", "--help"], { encoding: "utf-8", cwd: scratch, timeout: 60_000 });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout).toContain("--fix");
+      expect(r.stdout).toMatch(WRITES_NOTHING);
+      expect(r.stdout).toMatch(/--fix writes/);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("the check can fail — the old registry summary does not satisfy it", () => {
+    const old = "Generate or refresh a project's agent files, rules and conformity suite";
+    expect(`rungate scaffold — ${old}\n\nUsage: ${CLI_COMMANDS.scaffold!.usage}`).not.toMatch(WRITES_NOTHING);
+  });
+
+  test("the direct script's usage line and header say the same", () => {
+    const src = readFileSync(join(ROOT, "scripts", "scaffold-project.ts"), "utf-8");
+    const header = src.slice(0, src.indexOf("*/"));
+    expect(header).toMatch(WRITES_NOTHING);
+    const usage = src.split("\n").find(l => l.includes('console.error("Usage: scaffold-project.ts'))!;
+    expect(usage).toBeDefined();
+    expect(usage).toMatch(WRITES_NOTHING);
+  });
+
+  test("rehearsalNotice leads with the rehearsal and --fix", () => {
+    const notice = rehearsalNotice({ dir: "/tmp/x-clone", parent: "/tmp/x", method: "clone", source: "/proj" } as Rehearsal);
+    const first = notice.split(/(?<=\.)\s/)[0]!;
+    expect(first).toBe("Rehearsal: the scaffold wrote no file; re-run with --fix to apply.");
+    // #3997 review: the write flags are not rehearsed, so the sentence must not claim they are
+    expect(REHEARSAL_SENTENCE).toMatch(/--board.*write to GitHub and the config only with --fix, and an audit refuses them/);
+    expect(notice.startsWith("Rehearsal: the scaffold wrote no file; re-run with --fix to apply")).toBe(true);
+  });
+
+  test("a real audit run ends on the rehearsal sentence, so a `| tail` shows it, and writes nothing", () => {
+    const proj = mkdtempSync(join(tmpdir(), "rungate-scaffold-tail-"));
+    try {
+      writeFileSync(join(proj, "package.json"), '{"name":"x"}\n');
+      const git = (...a: string[]) => spawnSync("git", ["-c", "user.email=a@b", "-c", "user.name=n", ...a], { cwd: proj, encoding: "utf-8" });
+      git("init", "-q"); git("add", "-A"); git("commit", "-qm", "i");
+      const r = spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), proj], { encoding: "utf-8", timeout: 120_000 });
+      const lines = r.stdout.split("\n").filter(l => l.trim() !== "");
+      expect(lines[lines.length - 1], r.stderr).toBe(REHEARSAL_SENTENCE);
+      expect(readdirSync(proj).filter(e => e !== ".git")).toEqual(["package.json"]);
+    } finally {
+      rmSync(proj, { recursive: true, force: true });
     }
   });
 });

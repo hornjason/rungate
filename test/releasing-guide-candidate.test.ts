@@ -54,7 +54,7 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
 
   test("the final is cut from the candidate's commit, not from main", () => {
     const s = section(TWO_CUTS);
-    expect(s).toContain("git worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ vX.Y.Z-rc.N");
+    expect(s).toContain('git worktree add -b "$BRANCH" "$WT" vX.Y.Z-rc.N');
     expect(s).toMatch(/a final tagged from `main`\s+differs by whatever merged since the candidate/);
   });
 
@@ -83,7 +83,7 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
     expect(step2).toContain("BASE=origin/main");
     expect(step2).toContain("BASE=vX.Y.Z-rc.N");
-    expect(step2).toContain('worktree add -b rg/release-XYZ ~/Projects/rg-wt-rel-XYZ "$BASE"');
+    expect(step2).toContain('worktree add -b "$BRANCH" "$WT" "$BASE"');
   });
 
   test("step 3 tells a final to leave no occurrence of the candidate's version", () => {

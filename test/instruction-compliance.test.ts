@@ -17,6 +17,11 @@ import {
   type RepoRailsOutput,
 } from "../lib/compliance";
 import { toolProbe, type ToolProbe } from "../lib/tool-probe";
+import { registryCasesRun } from "../lib/live-sources";
+
+// SC-2851 (#3977): these three read the beforeAll's report, whose reporails tool npx fetches
+// from the registry; a pull request's, a push's and a merge group's run skips them.
+const registryCase = test.skipIf(!registryCasesRun(process.env).run);
 import { reporailsCacheKey, saveReporailsCache } from "../lib/reporails-cache";
 
 const ROOT = join(import.meta.dir, "..");
@@ -40,7 +45,7 @@ describe("Instruction Compliance — Layer 1 (Template Quality)", () => {
     expect(hasClaudeMd).toBe(true);
   });
 
-  test("at least one external tool is available", () => {
+  registryCase("at least one external tool is available", () => {
     const { agnix, reporails } = report.toolsAvailable;
     expect(agnix || reporails).toBe(true);
   });
@@ -88,7 +93,7 @@ describe("Instruction Compliance — Layer 1 (Template Quality)", () => {
     ).join("; ") +
     ` — ${report.reading.reason ?? "both tools answered, so this is not a missing tool"}`;
 
-  test("#755: agent briefs are read by at least one tool", () => {
+  registryCase("#755: agent briefs are read by at least one tool", () => {
     const agentFiles = report.files.filter(f => f.file.includes(".claude/agents/"));
     expect(agentFiles.length).toBeGreaterThan(0);
     for (const f of agentFiles) {
@@ -96,7 +101,7 @@ describe("Instruction Compliance — Layer 1 (Template Quality)", () => {
     }
   });
 
-  test("#755: AGENTS.md is read by at least one tool", () => {
+  registryCase("#755: AGENTS.md is read by at least one tool", () => {
     const agentsMd = report.files.find(f => f.file === "AGENTS.md");
     expect(agentsMd).toBeDefined();
     expect(agentsMd!.scoredBy, unread("AGENTS.md")).not.toEqual([]);

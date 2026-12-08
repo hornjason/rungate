@@ -1,18 +1,26 @@
-import { test, expect, describe, beforeAll } from "bun:test";
-import { existsSync, readFileSync, mkdirSync, writeFileSync, rmSync } from "fs";
-import { execSync } from "child_process";
+import { test, expect, describe, beforeAll, afterAll } from "bun:test";
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { execSync, execFileSync, spawnSync } from "child_process";
 import { join, resolve } from "path";
 import { extractConstraints } from "../scripts/extract-constraints";
 import { runScaffoldConformity } from "../lib/conformity";
 import { initFixtureRepo, commitFixture } from "./helpers/git-fixture";
 
 const TEST_PLAN_HASH = "7f28706ac35e58e4";
-const OUTPUT = "/tmp/rungate-phase1-test";
+let OUTPUT = "";
 const HARNESS = resolve(import.meta.dir, "..");
 const SCAFFOLD = join(HARNESS, "scripts", "scaffold-project.ts");
 
 function parseResults(out: string) {
   return { pass: parseInt(out.match(/(\d+) pass/)?.[1] || "0"), fail: parseInt(out.match(/(\d+) fail/)?.[1] || "0"), output: out };
+}
+
+/** extract-constraints --dry-run, no shell; stdout then stderr, whatever the exit code. */
+function runExtractConstraintsDry(): string {
+  const r = spawnSync("bun", ["run", join(HARNESS, "scripts/extract-constraints.ts"), OUTPUT, "--dry-run"],
+    { encoding: "utf-8", timeout: 30000 });
+  return (r.stdout ?? "") + (r.stderr ?? "");
 }
 
 function runConformitySubprocess(root: string, suiteFilter?: string) {
@@ -29,9 +37,10 @@ function runConformitySubprocess(root: string, suiteFilter?: string) {
   }
 }
 
+afterAll(() => rmSync(OUTPUT, { recursive: true, force: true }));
+
 beforeAll(() => {
-  execSync(`rm -rf ${OUTPUT}`);
-  mkdirSync(OUTPUT, { recursive: true });
+  OUTPUT = mkdtempSync(join(tmpdir(), "rungate-phase1-"));
   mkdirSync(join(OUTPUT, "src"), { recursive: true });
   mkdirSync(join(OUTPUT, "docs"), { recursive: true });
   mkdirSync(join(OUTPUT, "docs/adr"), { recursive: true });
@@ -139,19 +148,12 @@ describe("Phase 1: Knowledge extraction + doc hygiene (custom checks)", () => {
   });
 
   test("SC-12: extract-constraints finds signal phrases in docs", () => {
-    try {
-      const output = execSync(`bun run ${HARNESS}/scripts/extract-constraints.ts ${OUTPUT} --dry-run 2>&1`,
-        { encoding: "utf-8", timeout: 30000 });
-      expect(output).toMatch(/never deploy|auth module|do not modify|requestId/i);
-    } catch (e: any) {
-      const out = (e.stdout || "") + (e.stderr || "");
-      expect(out).toMatch(/never deploy|auth module|do not modify|requestId/i);
-    }
+    expect(runExtractConstraintsDry()).toMatch(/never deploy|auth module|do not modify|requestId/i);
   });
 
   test("SC-13: --dry-run does not write to AGENTS.md", () => {
     const agentsBefore = existsSync(join(OUTPUT, "AGENTS.md")) ? readFileSync(join(OUTPUT, "AGENTS.md"), "utf-8") : "";
-    try { execSync(`bun run ${HARNESS}/scripts/extract-constraints.ts ${OUTPUT} --dry-run 2>&1`, { encoding: "utf-8", timeout: 30000 }); } catch {}
+    runExtractConstraintsDry();
     const agentsAfter = existsSync(join(OUTPUT, "AGENTS.md")) ? readFileSync(join(OUTPUT, "AGENTS.md"), "utf-8") : "";
     expect(agentsAfter).toBe(agentsBefore);
   });
@@ -183,7 +185,7 @@ describe("Phase 1: Knowledge extraction + doc hygiene (custom checks)", () => {
   });
 
   test("SC-268: create-spec generates spec with governs in frontmatter", () => {
-    const output = execSync(`bun ${join(HARNESS, "scripts/create-spec.ts")} "Test Governs" "Widget rendering pipeline"`,
+    const output = execFileSync("bun", [join(HARNESS, "scripts/create-spec.ts"), "Test Governs", "Widget rendering pipeline"],
       { encoding: "utf-8", cwd: HARNESS, timeout: 10000 });
     expect(output).toContain("Created");
     const specPath = join(HARNESS, "specs/TEST-GOVERNS-SPEC.md");

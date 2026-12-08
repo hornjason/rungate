@@ -26,8 +26,15 @@
  * charged. A hook written below an earlier case is charged to that case. Stacks
  * survive an `await` in bun, measured on bun 1.3.14; a call with no test frame
  * (a timer callback) is recorded with an empty file and is undeclared by
- * definition: loud RED, never GREEN.
+ * definition: loud RED, never GREEN. The one exception is a read run inside
+ * `globalThis.__noNetworkOwnerRun(file, fn)` (#3977, #4032): that attempt is
+ * charged to the file, line 0, by the async context it was made in, so two
+ * files whose reads overlap in one process each keep their own.
+ * `githubProtectionProbe` runs its read that way itself for its caller (#4017),
+ * so every caller of that read is attributed. Any other frameless read stays
+ * unattributed and RED by design: attribution is opt-in, per read.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { relative } from "node:path";
 import net from "node:net";
@@ -57,6 +64,51 @@ export function testFrame(stack: string, cwd: string): { file: string; line: num
     if (m) found = { file: relative(cwd, m[1]), line: Number(m[2]) };
   }
   return found;
+}
+
+/**
+ * The innermost repo frame of a stack that is not this preload: `lib/github.ts:41`,
+ * the code that reached outside. "" when the stack holds none (node_modules, node:).
+ */
+export function callerFrame(stack: string, cwd: string): string {
+  for (const line of stack.split("\n")) {
+    const m = /(\/[^\s()]*\.[cm]?[jt]sx?):(\d+):\d+/.exec(line);
+    if (!m || m[1].includes("/node_modules/") || m[1].endsWith("/no-network-preload.ts")) continue;
+    return `${relative(cwd, m[1])}:${m[2]}`;
+  }
+  return "";
+}
+
+/**
+ * The global the preload publishes (a function `(file, fn) => fn()`) for a test file
+ * whose probe reads outside the tree after an `await` inside a library (octokit's
+ * hooks): the attempt then has no frame of the file left, and is charged to the file
+ * named in the call. The owner lives in an AsyncLocalStorage, so it follows the
+ * read's own async chain and nothing else: a read from another file, started while
+ * this one is in flight, does not inherit it (#4032; a process-global key charged it
+ * to the first file, and a declared first file excused it). The generated
+ * test/scaffold-conformity.test.ts calls it (lib/scaffold/steps.ts spells the key as
+ * a literal, since a consumer's copy imports nothing from here). Absent when the
+ * preload did not run: callers then run `fn` unowned.
+ */
+export const OWNER_RUN_KEY = "__noNetworkOwnerRun";
+
+const ownerStore = new AsyncLocalStorage<string>();
+// An owner already in this context stays: the file that named itself first outranks a probe inside it.
+(globalThis as Record<string, unknown>)[OWNER_RUN_KEY] = <T>(file: string, fn: () => T): T =>
+  ownerStore.getStore() === undefined ? ownerStore.run(file, fn) : fn();
+
+/**
+ * A stack with no test file and no repo file (an attempt from a timer or a promise
+ * continuation inside node_modules) still has frames: the first few, outside this
+ * preload, are the only trace of who made the call.
+ */
+export function stackHead(stack: string): string {
+  const frames = stack
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("at ") && !l.includes("no-network-preload"));
+  return frames.slice(0, 5).join(" < ");
 }
 
 function hostOf(arg: unknown): string {
@@ -89,8 +141,15 @@ export function install(path: string, cwd = process.cwd()): void {
     Error.stackTraceLimit = Infinity;
     const stack = new Error().stack ?? "";
     Error.stackTraceLimit = limit;
-    const { file, line } = testFrame(stack, cwd);
+    const framed = testFrame(stack, cwd);
+    // A top-level call whose read happens after an `await` inside a library (octokit's
+    // hooks) has no test frame left at all: a file that says so owns it (#3977).
+    const owner = framed.file === "" ? (ownerStore.getStore() ?? "") : "";
+    const { file, line } = owner ? { file: owner, line: 0 } : framed;
     const attempt: Attempt = { host, file, line };
+    // With no test frame (an attempt after an `await` loses the case's frames) the
+    // log still names the repo code that made the call, so the reader can say who (#3977).
+    if (file === "") attempt.via = callerFrame(stack, cwd) || stackHead(stack);
     appendFileSync(path, JSON.stringify(attempt) + "\n");
   };
 
@@ -104,7 +163,7 @@ export function install(path: string, cwd = process.cwd()): void {
   (net.Socket.prototype as { connect: unknown }).connect = function (this: net.Socket, ...args: unknown[]) {
     const first = args[0];
     // connect(port, host) | connect({ host, port }) | connect(path)
-    record(typeof first === "number" || (typeof first === "string" && /^\d+$/.test(first)) ? String(args[1] ?? "localhost") : optionHost(first));
+    record(typeof first === "number" || (typeof first === "string" && /^\d+$/.test(first)) ? (typeof args[1] === "string" ? args[1] : "localhost") : optionHost(first));
     return (realConnect as (...a: unknown[]) => unknown).apply(this, args);
   };
 

@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3469-nuc-w91",
+      "paths": [
+        "lib/review-circuit-breaker.ts",
+        "test/review-circuit-breaker.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3469
+    }
+  ]
+}

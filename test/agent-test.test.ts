@@ -71,7 +71,7 @@ afterEach(() => {
 // Each case spawns the script, which spawns the census walk.
 setDefaultTimeout(60_000);
 
-describe("#3486: agent-test runs the changed test files plus the census line", () => {
+describe("#3486: agent-test runs the changed test files plus the census and text-dependents lines", () => {
   test("a diff touching a test file names it and the census tests", () => {
     const dir = fixture();
     mkdirSync(join(dir, "test"));
@@ -133,6 +133,83 @@ describe("#3486: agent-test runs the changed test files plus the census line", (
       expect(run(dir, base).code, `real, ${base}`).not.toBe(0);
       expect(run(dir, base, mutant).code, `mutant, ${base}`).toBe(0);
     }
+  });
+
+  // #3996: the third router. `lib/a.ts` holds a literal; `test/b.test.ts` reads it as text and
+  // asserts it without importing it, so neither the diff nor the census names the test.
+  function textFixture(): string {
+    const dir = fixture();
+    mkdirSync(join(dir, "lib"));
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "lib/a.ts"), 'export const a = 1;\nexport const label = "pinned";\nexport const z = 2;\n');
+    writeFileSync(
+      join(dir, "test/b.test.ts"),
+      'import { test, expect } from "bun:test";\nimport { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/a.ts", "utf-8");\n' +
+        'test("pins the label", () => { expect(S).toContain(\'export const label = "pinned";\'); });\n',
+    );
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "lib and its text reader");
+    writeFileSync(join(dir, "lib/a.ts"), 'export const a = 1;\nexport const label = "pinned"; // edited\nexport const z = 2;\n');
+    return dir;
+  }
+
+  function mutantNoTextStep(): string {
+    const src = readFileSync(SCRIPT, "utf8");
+    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];";
+    expect(src.split(union).length - 1, "the union is one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests])];"));
+    return f;
+  }
+
+  const TEXT = join(import.meta.dir, "..", "scripts", "text-dependents.ts");
+  const withText = (path = TEXT) => ["--text-dependents", path];
+
+  test("a test that reads the changed text without importing it is named; the mutant without the step does not name it", () => {
+    const dir = textFixture();
+    const real = run(dir, "HEAD", SCRIPT, withText());
+    expect(real.code, real.err).toBe(0);
+    expect(real.out.split(/\s+/), real.err).toContain("test/b.test.ts");
+    expect(real.err).toMatch(/routers added — diff 0, census \d+, text-dependents 1 test/);
+    const mutant = run(dir, "HEAD", mutantNoTextStep(), withText());
+    // The mutant must have run to a command (not died or "ran nothing"), or the absence says nothing.
+    expect(mutant.code, mutant.err).toBe(0);
+    expect(mutant.out, mutant.err).toMatch(/^bun test /);
+    expect(mutant.err).toContain("routers added");
+    expect(mutant.out.split(/\s+/), mutant.err).not.toContain("test/b.test.ts");
+  });
+
+  test("run from a subdirectory, text-dependents is given the repository top, not the cwd", () => {
+    const dir = textFixture();
+    mkdirSync(join(dir, "sub"));
+    const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-stub-")), "text-dependents.ts");
+    dirs.push(join(stub, ".."));
+    // Only the root the router was handed can make this print the top's path.
+    writeFileSync(stub, 'const i = process.argv.indexOf("--root"); console.log("bun test ROOT=" + process.argv[i + 1]);\n');
+    const r = run(join(dir, "sub"), "HEAD", SCRIPT, withText(stub));
+    const top = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--show-toplevel"]).stdout.toString().trim();
+    expect(r.out, r.err).toContain(`ROOT=${top}`);
+    expect(r.out).not.toContain(`ROOT=${join(dir, "sub")}`);
+  });
+
+  test("a text-dependents exit of 2 prints UNMEASURED for that router, distinct from an empty selection", () => {
+    const dir = textFixture();
+    const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-stub-")), "text-dependents.ts");
+    dirs.push(join(stub, ".."));
+    writeFileSync(stub, 'console.error("text-dependents: UNMEASURED — stub"); process.exit(2);\n');
+    const unmeasured = run(dir, "HEAD", SCRIPT, withText(stub));
+    expect(unmeasured.err).toContain("agent-test: UNMEASURED — text-dependents exited 2");
+    expect(unmeasured.err).toContain("text-dependents UNMEASURED test(s)");
+    expect(unmeasured.out.split(/\s+/)).not.toContain("test/b.test.ts");
+    // The empty-selection reading: exit 0, no stdout, and no UNMEASURED word from agent-test.
+    const empty = join(stub, "..", "empty.ts");
+    writeFileSync(empty, "process.exit(0);\n");
+    const none = run(dir, "HEAD", SCRIPT, withText(empty));
+    expect(none.err).not.toContain("agent-test: UNMEASURED");
+    expect(none.err).toMatch(/text-dependents 0 test/);
   });
 
   test("a path git quotes (non-ASCII) is named, and printed shell-quoted when it has a space", () => {
@@ -357,4 +434,62 @@ describe("#3924: agent-test gives a local run a per-test timeout and CI keeps bu
     const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8"));
     expect(pkg.scripts.test, "CI keeps bun's default budget").toBe("bun test");
   });
+});
+
+// #4030: in a long run bun 1.3.14 prints, after the last file, `N tests failed:`
+// and each `(fail)` line again with no `path:` header. A `bun` shim on PATH
+// replays bun's output for `bun test` (every other call goes to the real bun),
+// so the recap is fed exactly as a 31-file run prints it, without 31 files.
+describe("#4030: agent-test does not count bun's end-of-run failure recap against a suite", () => {
+  function replay(output: string, exitCode: number) {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha")); // routes one file so the run starts
+    const shim = mkdtempSync(join(tmpdir(), "rg-agent-test-shim-"));
+    dirs.push(shim);
+    writeFileSync(join(shim, "out.txt"), output);
+    writeFileSync(join(shim, "bun"), `#!/bin/sh\nif [ "$1" = test ]; then cat '${join(shim, "out.txt")}'; exit ${exitCode}; fi\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+    const p = Bun.spawn([process.execPath, SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log")], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, PATH: `${shim}:${process.env.PATH}` },
+    });
+    return Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+  }
+
+  const FAILING_THEN_PASSING = [
+    "test/b.test.ts:",
+    "(fail) boom title [1.50ms]",
+    "(pass) b ok [0.10ms]",
+    "",
+    "test/c.test.ts:",
+    "(pass) c one [0.10ms]",
+    "(pass) c two [0.10ms]",
+    "",
+  ];
+
+  test("one failing suite, one passing suite, then the recap: 1 fail, only the failing suite FAIL, the title once", async () => {
+    const [out, , code] = await replay(
+      [...FAILING_THEN_PASSING, "1 tests failed:", "(fail) boom title [1.50ms]", "", " 3 pass", " 1 fail", ""].join("\n"),
+      1,
+    );
+    expect(code).toBe(1);
+    const suiteLines = out.filter(l => /^agent-test: suite /.test(l));
+    expect(suiteLines.find(l => /b\.test\.ts/.test(l)), "failing suite").toMatch(/FAIL .*1 pass, 1 fail/);
+    expect(suiteLines.find(l => /c\.test\.ts/.test(l)), "passing suite is not blamed").toMatch(/ok .*2 pass, 0 fail/);
+    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
+    expect(out.filter(l => /^agent-test: failed /.test(l)), "the title is listed once").toEqual(["agent-test: failed test/b.test.ts > boom title"]);
+    expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
+  }, 30_000);
+
+  test("a recap whose N differs from the counted failures prints one UNMEASURED line", async () => {
+    const [out] = await replay([...FAILING_THEN_PASSING, "2 tests failed:", "(fail) boom title [1.50ms]", "(fail) (unnamed) [3.00ms]", ""].join("\n"), 1);
+    const lines = out.filter(l => l.includes("recap names"));
+    expect(lines).toEqual(["agent-test: UNMEASURED — bun's recap names 2 failures, the suites counted 1"]);
+  }, 30_000);
+
+  test("without a recap the same output counts as before (a short run prints none)", async () => {
+    const [out] = await replay([...FAILING_THEN_PASSING, " 3 pass", " 1 fail", ""].join("\n"), 1);
+    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
+    expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
+  }, 30_000);
 });

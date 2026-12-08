@@ -1,4 +1,4 @@
-# generated-sha: af410eb06a01968a
+# generated-sha: ec3de0fc1bfe0886
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -35,7 +35,7 @@
 # credential exists anywhere on the runner (#677 AC-15). What this job holds
 # as read from this consumer's config:
 #   ci.vertex declares project jhorn-pai and a Workload Identity Federation provider, so this job mints a short-lived federated credential and holds no service-account key
-#   the config declares no ci.reviewPin, so the review runs rungate@0.8.60-rc.1, the version that generated this workflow; set ci.reviewPin to an exact published version to hold it there
+#   the config declares no ci.reviewPin, so the review runs rungate@0.8.61, the version that generated this workflow; set ci.reviewPin to an exact published version to hold it there
 name: AI Review
 
 on:
@@ -488,6 +488,7 @@ jobs:
           AI_REVIEW_LEDGER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AI_REVIEW_LEDGER_REPO: ${{ github.repository }}
           AI_REVIEW_LEDGER_API: ${{ github.api_url }}
+          AI_REVIEW_GRAPHQL_URL: ${{ github.graphql_url }}
           AI_REVIEW_BUILT_ON: ${{ steps.ai-review-restore-untrusted.outputs.built_on }}
         run: |
           set -uo pipefail
@@ -586,6 +587,129 @@ jobs:
             esac
           fi
 
+          replay_note=""
+          if [ "${prior}" = failure ] && [ "${blocking}" = yes ]; then
+            threads_unmeasured() { echo "::notice title=AI review diff digest::the review threads could not be read to replay round ${last_round} ($1), so its blocking verdict is repeated as before."; }
+          threads_split_issues() {
+            local acc="$1" nums n issue next issues='{}'
+            local api_base="${AI_REVIEW_LEDGER_API:-https://api.github.com}"
+            nums=$(printf '%s' "${acc}" | jq -r '[.[]? | select(type == "object") | (.replies // [])[]? | select(type == "object") | .body | select(type == "string") | scan("(?i)split to #([0-9]+)")[0]] | unique | .[:10] | .[]' 2>/dev/null) || nums=""
+            for n in ${nums}; do
+              if issue=$(curl -sS -f --max-time 20 -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api_base}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${n}" 2>/dev/null) \
+                && next=$(printf '%s' "${issue}" | jq -c --argjson acc "${issues}" --arg n "${n}" '$acc + {($n): {state: (.state // ""), body: (.body // ""), author: (.user.login // ""), pullRequest: has("pull_request")}}' 2>/dev/null); then
+                issues="${next}"
+              fi
+            done
+            if [ "${issues}" = '{}' ]; then
+              printf '%s' "${acc}"
+              return 0
+            fi
+            printf '%s' "${acc}" | jq -c --argjson issues "${issues}" 'map(if type == "object" then ([(.replies // [])[]? | select(type == "object") | .body | select(type == "string") | scan("(?i)split to #([0-9]+)")[0]]) as $ns | . + {issues: ($issues | with_entries(select(.key as $k | $ns | index($k))))} else . end)' 2>/dev/null || printf '%s' "${acc}"
+          }
+
+          threads_fetch() {
+            local threads_out="$1"
+            if ! command -v jq >/dev/null 2>&1; then
+              threads_unmeasured "jq is not on this runner and the GraphQL response is JSON."
+              return 0
+            fi
+            if [ -z "${AI_REVIEW_LEDGER_TOKEN:-}" ] || [ -z "${AI_REVIEW_LEDGER_REPO:-}" ]; then
+              threads_unmeasured "the API token or the repository name is missing from this step's environment."
+              return 0
+            fi
+            graphql="${AI_REVIEW_GRAPHQL_URL:-https://api.github.com/graphql}"
+            owner="${AI_REVIEW_LEDGER_REPO%%/*}"
+            name="${AI_REVIEW_LEDGER_REPO#*/}"
+            case "${AI_REVIEW_LEDGER_REPO}" in
+              */*/*) repo_addressable=no ;;
+              */*) repo_addressable=yes ;;
+              *) repo_addressable=no ;;
+            esac
+            if [ "${repo_addressable}" != "yes" ] || [ -z "${owner}" ] || [ -z "${name}" ]; then
+              threads_unmeasured "the repository name '${AI_REVIEW_LEDGER_REPO}' is not owner/name, so the query could not be addressed."
+              return 0
+            fi
+
+            query='query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id isResolved comments(first:50){nodes{body author{__typename login}}}}}}}}'
+
+            threads_acc='[]'
+            threads_cursor=''
+            threads_page=1
+            while [ "${threads_page}" -le 20 ]; do
+              if ! request=$(jq -c -n --arg q "${query}" --arg owner "${owner}" --arg name "${name}" \
+                --argjson number "${AI_REVIEW_LEDGER_PR}" --arg cursor "${threads_cursor}" \
+                '{query:$q,variables:{owner:$owner,name:$name,number:$number,cursor:(if $cursor=="" then null else $cursor end)}}'); then
+                threads_unmeasured "the GraphQL request body could not be built."
+                return 0
+              fi
+
+              if ! response=$(curl -sS -f -X POST \
+                -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" \
+                -H "Content-Type: application/json" \
+                -d "${request}" "${graphql}"); then
+                threads_unmeasured "the GraphQL query failed on page ${threads_page}."
+                return 0
+              fi
+              if printf '%s' "${response}" | jq -e 'has("errors")' >/dev/null 2>&1; then
+                threads_unmeasured "GraphQL returned errors on page ${threads_page}: $(printf '%s' "${response}" | jq -r '[.errors[]?.message] | join("; ")')"
+                return 0
+              fi
+              if ! printf '%s' "${response}" | jq -e '.data.repository.pullRequest.reviewThreads.nodes | type == "array"' >/dev/null 2>&1; then
+                threads_unmeasured "the GraphQL response held no review-thread list on page ${threads_page}."
+                return 0
+              fi
+
+              if ! threads_acc=$(printf '%s' "${response}" | jq -c --argjson acc "${threads_acc}" \
+                '$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot"), login:(.author.login // null)}]}]'); then
+                threads_unmeasured "the review threads on page ${threads_page} could not be reshaped."
+                return 0
+              fi
+
+              if ! printf '%s' "${response}" | jq -e '(.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage | type) == "boolean"' >/dev/null 2>&1; then
+                threads_unmeasured "the GraphQL response on page ${threads_page} carried no boolean pageInfo.hasNextPage, so the end of the list could not be established."
+                return 0
+              fi
+              if ! printf '%s' "${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
+                if threads_split=$(threads_split_issues "${threads_acc}"); then threads_acc="${threads_split}"; fi
+                if ! printf '%s' "${threads_acc}" > "${threads_out}"; then
+                  rm -f "${threads_out}" 2>/dev/null || :
+                  threads_unmeasured "the thread list could not be written to ${threads_out}."
+                fi
+                return 0
+              fi
+              if ! threads_cursor=$(printf '%s' "${response}" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor // ""'); then
+                threads_unmeasured "the cursor for page $((threads_page + 1)) could not be read."
+                return 0
+              fi
+              if [ -z "${threads_cursor}" ]; then
+                threads_unmeasured "GraphQL reported another page and gave no cursor to reach it."
+                return 0
+              fi
+              threads_page=$((threads_page + 1))
+            done
+            threads_unmeasured "this pull request has more than 20 pages of review threads, so the list was not read to its end."
+          }
+            replay_dir=$(mktemp -d) || replay_dir=""
+            if [ -n "${replay_dir}" ]; then
+              replay_payload="${replay_dir}/round.json"; replay_threads="${replay_dir}/threads.json"
+              if printf '%s' "${fenced}" | jq -c --argjson at "${last_round}" '
+                  (if type == "array" then . else .rounds end)
+                  | ([ .[] | select(type == "object" and (.round | type) == "number" and (.round | floor) == $at) ] | last // {})
+                  | {verdict: .verdict, findings: (.findings // [])}' > "${replay_payload}" 2>/dev/null; then
+                threads_fetch "${replay_threads}"
+                if [ -s "${replay_threads}" ]; then
+                  replay_rc=0
+                  replay_out=$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_THREADS_PATH="${replay_threads}" AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" AI_REVIEW_SPLIT_REPLAY=1 bunx rungate@0.8.61 ai-review-findings "${replay_payload}" 2>&1) || replay_rc=$?
+                  case "${replay_rc}:${replay_out}" in
+                    0:*"ai-review findings replay: split gate only"*"ai-review findings outcome: CLEAN"*) prior=success; replay_note="round ${last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
+                    *) echo "::notice title=AI review diff digest::the replay of round ${last_round} still reads blocked (exit ${replay_rc}: $(printf '%s\n' "${replay_out}" | grep -F -m1 'ai-review findings outcome:' || echo 'no outcome line')), so its blocking verdict is repeated as before." ;;
+                  esac
+                fi
+              fi
+            fi
+            rm -rf "${replay_dir:-}"
+          fi
+
           cid=$(printf '%s' "${selected}" | jq -r '.id // empty') || cid=""
           case "${cid}${GITHUB_RUN_ID:-}" in *[!0-9]*|"") finish "the ledger comment or this run could not be identified, so this round runs in full." ;; esac
           doc=$(mktemp) && next=$(mktemp) || finish "no temporary file for the ledger, so this round runs in full."
@@ -605,7 +729,7 @@ jobs:
           rm -f "${doc}" "${next}"
 
           decided=yes; of_round="${last_round}"; conclusion="${prior}"
-          finish ""
+          finish "${replay_note}"
       - name: Count the review rounds on this pull request
         id: ai-review-rounds
         env:
@@ -988,7 +1112,7 @@ jobs:
               esac
               ran=$((ran + 1))
               code=0
-              out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && GITHUB_TOKEN="${AI_REVIEW_PLAN_EVIDENCE_TOKEN:-}" bunx rungate@0.8.60-rc.1 plan-issues --decompose "${p}" --repo "${AI_REVIEW_PLAN_EVIDENCE_REPO:-}" --json --project-root "${ws_real}" < /dev/null 2> "${dest}.err")" || code=$?
+              out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && GITHUB_TOKEN="${AI_REVIEW_PLAN_EVIDENCE_TOKEN:-}" bunx rungate@0.8.61 plan-issues --decompose "${p}" --repo "${AI_REVIEW_PLAN_EVIDENCE_REPO:-}" --json --project-root "${ws_real}" < /dev/null 2> "${dest}.err")" || code=$?
               if [ "${code}" -ne 0 ]; then
                 failed="${failed}${p} "
               fi
@@ -4077,7 +4201,7 @@ jobs:
           printf 'execution_list=%s\n' "$list" >> "${GITHUB_OUTPUT}"
           printf 'every_run_list=%s\n' "$every" >> "${GITHUB_OUTPUT}"
           merge_code=0
-          merge_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && bunx rungate@0.8.60-rc.1 ai-review-merge-drafts "${args[@]}" "${drafts[@]}" 2>&1)" || merge_code=$?
+          merge_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && bunx rungate@0.8.61 ai-review-merge-drafts "${args[@]}" "${drafts[@]}" 2>&1)" || merge_code=$?
           printf '%s\n' "$merge_out"
           if [ "$merge_code" -ne 0 ]; then
             rm -f "$payload"
@@ -4531,7 +4655,7 @@ jobs:
           AI_REVIEW_ROUND_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-round.txt
           AI_REVIEW_LEDGER_PR: ${{ github.event.pull_request.number }}
           AI_REVIEW_LEDGER_SHA: ${{ github.event.pull_request.head.sha }}
-          AI_REVIEW_LEDGER_VERSION: "0.8.60-rc.1"
+          AI_REVIEW_LEDGER_VERSION: "0.8.61"
           AI_REVIEW_EXECUTION_FILE: ${{ steps.ai-review-merge.outputs.execution_file }}
           AI_REVIEW_EVERY_RUN_LIST: ${{ steps.ai-review-merge.outputs.every_run_list }}
           AI_REVIEW_CARRY_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-carried.txt
@@ -5060,7 +5184,7 @@ jobs:
           fi
 
           threads_code=0
-          threads_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" GITHUB_TOKEN="${AI_REVIEW_THREADS_TOKEN}" bunx rungate@0.8.60-rc.1 ai-review-threads \
+          threads_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" GITHUB_TOKEN="${AI_REVIEW_THREADS_TOKEN}" bunx rungate@0.8.61 ai-review-threads \
             "${AI_REVIEW_FINDINGS_PATH}" \
             --repo "${AI_REVIEW_THREADS_REPO}" \
             --pr "${AI_REVIEW_THREADS_PR}" \
@@ -5069,7 +5193,7 @@ jobs:
           printf '%s\n' "$threads_out"
 
           if [ "$threads_code" -ne 0 ] && printf '%s\n' "$threads_out" | grep -qxF 'rungate: unknown command "ai-review-threads"'; then
-            echo "::error title=AI review threads::rungate@0.8.60-rc.1 does not carry the ai-review-threads command this workflow calls. Its command registry has no such name, and only versions that have it generate this step, so either ci.reviewPin or a hand edit set the pin to an older version, or that version's lib/cli-commands.ts lost the registration. No review threads were posted."
+            echo "::error title=AI review threads::rungate@0.8.61 does not carry the ai-review-threads command this workflow calls. Its command registry has no such name, and only versions that have it generate this step, so either ci.reviewPin or a hand edit set the pin to an older version, or that version's lib/cli-commands.ts lost the registration. No review threads were posted."
           fi
 
           exit "$threads_code"
@@ -5453,7 +5577,7 @@ jobs:
             for reading_f in "${reading_files[@]}"; do
               reading_k=$((reading_k + 1))
               reading_code=0
-              reading_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && bunx rungate@0.8.60-rc.1 read-review-execution --execution-file "${reading_f}" | sed '/^::/d')" || reading_code=$?
+              reading_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && bunx rungate@0.8.61 read-review-execution --execution-file "${reading_f}" | sed '/^::/d')" || reading_code=$?
               if [ -z "${reading_out}" ]; then
                 reading_out="the reader printed nothing, so no census was taken; any error it gave is in this step's log"
               fi
@@ -5570,14 +5694,14 @@ jobs:
               fi
 
               adjudicated=0
-              adjudication=$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" bunx rungate@0.8.60-rc.1 ai-review-findings "${AI_REVIEW_FINDINGS_PATH}" "${AI_REVIEW_CHANGED_FILES_PATH:-}" 2>&1) || adjudicated=$?
+              adjudication=$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" bunx rungate@0.8.61 ai-review-findings "${AI_REVIEW_FINDINGS_PATH}" "${AI_REVIEW_CHANGED_FILES_PATH:-}" 2>&1) || adjudicated=$?
               printf '%s\n' "${adjudication}"
 
               case "${adjudication}" in
                 *"ai-review findings outcome:"*)
                   verdict="${adjudication#*ai-review findings outcome:}"
                   verdict="ai-review findings outcome:${verdict%%$'\n'*}"
-                  echo "::notice title=AI review adjudicated::$(escape_annotation "${verdict}") — read from the findings payload by 'bunx rungate@0.8.60-rc.1 ai-review-findings', whose exit code is this step's. This annotation is the only one this job emits that an unread payload cannot produce — the branch is entered on the outcome line and nothing else — so a run carrying this title had a review AND a verdict on it. Its ABSENCE on a green run is not a clean review: it means no payload was written, or the action skipped itself on its own workflow-validation guard, or the step died before the reading — none of which measured anything."
+                  echo "::notice title=AI review adjudicated::$(escape_annotation "${verdict}") — read from the findings payload by 'bunx rungate@0.8.61 ai-review-findings', whose exit code is this step's. This annotation is the only one this job emits that an unread payload cannot produce — the branch is entered on the outcome line and nothing else — so a run carrying this title had a review AND a verdict on it. Its ABSENCE on a green run is not a clean review: it means no payload was written, or the action skipped itself on its own workflow-validation guard, or the step died before the reading — none of which measured anything."
                   if [ "${adjudicated}" = 0 ]; then
                     exit 0
                   fi
@@ -5585,7 +5709,7 @@ jobs:
                   ;;
               esac
 
-              echo "::error title=AI review UNMEASURED::The AI review completed and wrote a findings payload, and the step that adjudicates it produced no reading: 'bunx rungate@0.8.60-rc.1 ai-review-findings' printed no 'ai-review findings outcome:' line, so it did not run. The payload is therefore UNMEASURED — not clean. Failing rather than reporting a green check for a review whose findings nobody read; a blocking finding and an adjudication that never happened look identical from outside this job. This is NOT the RUNGATE_REQUIRE_AI_REVIEW case: that flag is for a tree with no credential, where no review was attempted. One was attempted here and its result is sitting at the findings path unread. The usual causes are that rungate@0.8.60-rc.1 is not on the registry, that bun is not on this runner, or that the registry was unreachable — the command's own output is printed above this line." >&2
+              echo "::error title=AI review UNMEASURED::The AI review completed and wrote a findings payload, and the step that adjudicates it produced no reading: 'bunx rungate@0.8.61 ai-review-findings' printed no 'ai-review findings outcome:' line, so it did not run. The payload is therefore UNMEASURED — not clean. Failing rather than reporting a green check for a review whose findings nobody read; a blocking finding and an adjudication that never happened look identical from outside this job. This is NOT the RUNGATE_REQUIRE_AI_REVIEW case: that flag is for a tree with no credential, where no review was attempted. One was attempted here and its result is sitting at the findings path unread. The usual causes are that rungate@0.8.61 is not on the registry, that bun is not on this runner, or that the registry was unreachable — the command's own output is printed above this line." >&2
               exit 1
             fi
 

@@ -37,7 +37,7 @@ import { existsSync, readFileSync, readdirSync } from "fs";
 import { isAbsolute, join, relative } from "path";
 import { parseArgs } from "util";
 import { describeSpecSource, resolveSpecSource, type GitRunner } from "../lib/spec-source";
-import { phaseOf } from "../lib/board-mirror";
+import { openAfterPr, phaseOf } from "../lib/board-mirror";
 import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { createGitHubClient, listMilestones } from "../lib/github";
 import { readBoardConfig, readBoardInputs, readQueueLabel } from "../lib/config-readers";
@@ -126,6 +126,13 @@ export interface BoardSnapshotGitHub {
    * first in its own way.
    */
   readPlans?: typeof readDeclaredPlans;
+  /**
+   * The open issues pull request `pr` closes in `repo` (#3998), from GitHub's
+   * own resolution of `Fixes`/`Closes`. Optional so a caller that never reads
+   * a PR says so by omission: no PR is then running, and the population is the
+   * open issues unchanged.
+   */
+  readClosingReferences?: (repo: string, pr: number) => Promise<number[]>;
 }
 
 const LIVE_GITHUB: BoardSnapshotGitHub = {
@@ -136,6 +143,20 @@ const LIVE_GITHUB: BoardSnapshotGitHub = {
   readFieldIdentity: fieldId => readProjectFieldIdentity(fieldId),
   readFieldValues: (repo, numbers, projectId, fieldName) =>
     readProjectFieldValues(repo, numbers, projectId, fieldName),
+  readClosingReferences: async (repo, pr) => {
+    const nodes = (JSON.parse(ghWithoutGhToken(["pr", "view", String(pr), "-R", repo, "--json", "closingIssuesReferences"])) as {
+      closingIssuesReferences?: unknown[];
+    }).closingIssuesReferences;
+    // An absent field is a failed read, never a PR closing nothing.
+    if (!Array.isArray(nodes)) throw new Error("gh pr view returned no closingIssuesReferences");
+    // Only this repository's issues. Spelled here, not imported from lib/closing-reference-audit.ts:
+    // that module's import closure is not on the board-pipeline list (SC-2839).
+    return nodes
+      .filter((n): n is { number: number; repository?: { name?: string; owner?: { login?: string } } } =>
+        n !== null && typeof n === "object" && typeof (n as { number?: unknown }).number === "number")
+      .filter(n => `${n.repository?.owner?.login}/${n.repository?.name}` === repo)
+      .map(n => n.number);
+  },
   readComments: async (repo, number) =>
     ghWithoutGhToken(["api", "--paginate", `repos/${repo}/issues/${number}/comments?per_page=100`, "--jq", ".[] | [.body, .user.login, .author_association] | @json"])
       .split("\n")
@@ -184,6 +205,9 @@ const USAGE = `rungate board-snapshot <spec.md> --prefix <name> [--repo <owner/n
              reason plan-spec states: deriving it from the filename calls
              the live milestones something they are not.
   --repo     owner/name. Defaults to $GITHUB_REPOSITORY.
+  --pr       the pull request being judged (#3998); an open issue it closes is
+             read as closed. Defaults to the number in the Actions event of a
+             pull_request run.
 
 The snapshot goes to stdout. It writes no file on purpose: a snapshot
 somebody can commit is a snapshot that goes stale, and SC-2619 of
@@ -757,10 +781,37 @@ export const LIVE_GIT = (root: string, spawn: GitSpawn = spawnSync): GitRunner =
   };
 };
 
+/**
+ * The pull request this run is judging (#3998): `--pr` when given, else the
+ * number in the Actions event for a `pull_request` run, else `null` — not in
+ * a PR. A flag or event that names no positive integer is an error to say,
+ * never a quiet `null`: that would read the board as if no PR were running.
+ */
+export function runningPullRequest(
+  flag: string | undefined,
+  env: NodeJS.ProcessEnv,
+): { pr: number | null } | { error: string } {
+  const asNumber = (v: unknown) => (typeof v === "number" || typeof v === "string") && /^[1-9][0-9]*$/.test(String(v)) ? Number(v) : null;
+  if (flag !== undefined) {
+    const n = asNumber(flag);
+    return n === null ? { error: `--pr was given as ${JSON.stringify(flag)}, which is not a pull request number` } : { pr: n };
+  }
+  if (!/^pull_request(_target)?$/.test(env.GITHUB_EVENT_NAME ?? "")) return { pr: null };
+  const path = env.GITHUB_EVENT_PATH;
+  if (!path) return { error: "GITHUB_EVENT_NAME is a pull_request event and GITHUB_EVENT_PATH is not set" };
+  try {
+    const n = asNumber((JSON.parse(readFileSync(path, "utf8")) as { number?: unknown }).number);
+    return n === null ? { error: `the event at ${path} carries no pull request number` } : { pr: n };
+  } catch (e) {
+    return { error: `the event at ${path} could not be read: ${(e as Error).message}` };
+  }
+}
+
 export async function main(
   argv: string[],
   gh: BoardSnapshotGitHub = LIVE_GITHUB,
   git: (root: string) => GitRunner = LIVE_GIT,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
   let parsed;
   try {
@@ -770,6 +821,7 @@ export async function main(
         prefix: { type: "string" },
         repo: { type: "string" },
         "project-root": { type: "string" },
+        pr: { type: "string" },
       },
       allowPositionals: true,
     });
@@ -945,6 +997,31 @@ export async function main(
     );
     return REFUSAL_EXIT;
   }
+
+  // #3998. Inside a pull request, an open issue the PR closes is judged as the
+  // PR leaves it: closed. Read ONCE, here, and handed to `openAfterPr`; the
+  // decider `criterionAnswer` never sees a PR. A list that cannot be read
+  // omits `repoIssues` (UNMEASURED), as an unreadable sweep does: an unread
+  // list is not an empty one, and reading it as empty is today's false red.
+  const running = runningPullRequest(values.pr, env);
+  let closedByPr = new Set<number>();
+  let closingUnread: string | null = "error" in running ? running.error : null;
+  if ("pr" in running && running.pr !== null && gh.readClosingReferences !== undefined) {
+    try {
+      closedByPr = new Set(await gh.readClosingReferences(repo, running.pr));
+    } catch (e) {
+      closingUnread = `could not read what #${running.pr} closes: ${(e as Error).message}`;
+    }
+  }
+  if (closingUnread !== null) {
+    console.error(
+      `board-snapshot: UNMEASURED — ${closingUnread}, so repoIssues is omitted and every reading built on it (criteria-named, and the others that count the open issues) reads UNMEASURED. ` +
+        `That is not a pull request closing nothing.`,
+    );
+  }
+  liveIssues = openAfterPr(liveIssues, closedByPr);
+  // Applied to `liveIssues` itself, once, so the engine, family, plan and placed-files
+  // populations and `repoIssues` all describe the same tree (review of #4024).
 
   // The population: a milestone in this spec's family that carries a phase
   // number. `inMilestoneFamily` is the single binding `plan-deps` also
@@ -1156,7 +1233,7 @@ export async function main(
   const openIssues = liveIssues.filter(i => i.state === "OPEN");
   const ids = answerableIds(sweep);
   const repoIssues =
-    sweep.reading === "UNMEASURED"
+    sweep.reading === "UNMEASURED" || closingUnread !== null
       ? {}
       : {
           repoIssues: openIssues.map(i => {

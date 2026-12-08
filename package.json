@@ -1,6 +1,6 @@
 {
   "name": "rungate",
-  "version": "0.8.60-rc.1",
+  "version": "0.8.61",
   "type": "module",
   "description": "Ship harness — conformity tests, scaffold, and agent briefs for AI-first development",
   "repository": {
@@ -84,6 +84,7 @@
   ],
   "exports": {
     "./lib/conformity": "./lib/conformity.ts",
+    "./lib/branch-protection": "./lib/branch-protection.ts",
     "./lib/rungate-schema": "./lib/rungate-schema.ts",
     "./lib/signal-phrases": "./lib/signal-phrases.ts",
     "./lib/compliance": "./lib/compliance.ts",

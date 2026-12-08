@@ -53,6 +53,7 @@ import {
   type RegistryReading,
 } from "../lib/distribution-standing";
 import { currencyRefusal, distributionCurrency } from "../lib/distribution-currency";
+import { registryCasesRun } from "../lib/live-sources";
 import {
   artifactStanding,
   contentDifference,
@@ -137,7 +138,7 @@ function fixture(label: string, body: string): string {
 
 function tarball(dir: string): Buffer {
   const dest = mkdtempSync(join(tmpdir(), "crc-m15-tgz-"));
-  const r = spawnSync("npm", ["pack", "--pack-destination", dest], { cwd: dir, encoding: "utf8" });
+  const r = spawnSync("npm", ["pack", "--pack-destination", dest], { cwd: dir, encoding: "utf8", timeout: 50_000 });
   if (r.status !== 0) throw new Error(`npm pack failed: ${r.stderr}`);
   const bytes = readFileSync(join(dest, readdirSync(dest)[0]));
   rmSync(dest, { recursive: true, force: true });
@@ -177,7 +178,10 @@ describe("the refusal is run by the release, and refuses by name (partial)", () 
     const pub = fixture("pub", "export const a = 1;\n");
     made.push(pub);
     published = tarball(pub);
-  });
+    // The first `npm pack` of a run, and its own timeout: bun's default hook timeout is 5s, and
+    // test-no-network (1) timed out here at 5.0-5.3s on three of the last four main runs, named
+    // UNDECLARED, with the network refused. The tests that spawn the script carry 60s too (#4047).
+  }, 60_000);
   afterAll(() => {
     for (const d of made) rmSync(d, { recursive: true, force: true });
   });
@@ -360,7 +364,9 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     return { status: r.status, output: readFileSync(out, "utf8") };
   }
 
-  test("the step's own shell: STALE raises mismatch and the version; UNMEASURED raises only the version", () => {
+  // SC-2851: with no registry `npm dist-tag add` retries until the timeout, so a pull request's,
+  // a push's and a merge group's run skips this and release.yml runs it (#3977).
+  test.skipIf(!registryCasesRun(process.env).run)("the step's own shell: STALE raises mismatch and the version; UNMEASURED raises only the version", () => {
     const stale = runContents("STALE");
     expect(stale.status).toBe(1);
     expect(stale.output).toContain("mismatch=true");
@@ -636,5 +642,23 @@ describe("CRC-M15: the staleness check reads contents, not a version string", ()
     expect(step).toContain('--version "$VERSION"');
     expect(step).not.toContain("continue-on-error");
     expect(step).not.toContain("|| true");
+  });
+});
+
+// #4047: the no-network job named this file's first hook UNDECLARED on three of four main runs,
+// because it timed out at bun's 5s default. A hook that runs `npm pack` carries its own timeout.
+describe("a hook that runs npm pack carries its own timeout", () => {
+  test("every beforeAll that calls tarball( closes with an explicit timeout of at least 30s", () => {
+    const src = readFileSync(join(import.meta.dir, "distribution-contents-refusal.test.ts"), "utf8");
+    const hooks = [...src.matchAll(/beforeAll\((?:async )?\(\) => \{([\s\S]*?)\n  \}(, (\d[\d_]*))?\);/g)].filter((m) => m[1].includes("tarball("));
+    expect(hooks.length, "no beforeAll calls tarball( any more: the guard reads nothing").toBeGreaterThan(0);
+    // A hook in a shape the pattern does not read is not skipped silently: every beforeAll( call must be read.
+    const calls = src.split("\n").filter((l) => /^\s*beforeAll\(/.test(l)).length;
+    const read = [...src.matchAll(/beforeAll\((?:async )?\(\) => \{([\s\S]*?)\n  \}(, (\d[\d_]*))?\);/g)].length;
+    expect(read, "a beforeAll( is written in a shape this guard does not read").toBe(calls);
+    for (const m of hooks) {
+      expect(m[3], "a beforeAll that runs npm pack has only bun's 5s default").toBeDefined();
+      expect(Number(m[3].replace(/_/g, ""))).toBeGreaterThanOrEqual(30_000);
+    }
   });
 });

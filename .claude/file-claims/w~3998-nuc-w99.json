@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3998-nuc-w99",
+      "paths": [
+        "lib/board-mirror.ts",
+        "scripts/board-snapshot.ts",
+        "test/stage-ladder.test.ts"
+      ],
+      "issue": 3998
+    }
+  ]
+}

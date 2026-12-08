@@ -237,8 +237,8 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
       if (plan.kind !== "WRITE") throw new Error(`${name}: expected a WRITE plan`);
       const row = stateOf("protect", ctx({ human: h }));
       expect(row.kind, name).toBe("OWED");
-      expect((row as { command: string }).command, name).toStartWith(`bunx rungate scaffold . --protect   # ${plan.summary}`);
-      expect(humanSteps(h)[0], name).toBe(`OWED: bunx rungate scaffold . --protect   # ${plan.summary}`);
+      expect((row as { command: string }).command, name).toStartWith(`bunx rungate scaffold . --protect --fix   # ${plan.summary}`);
+      expect(humanSteps(h)[0], name).toBe(`OWED: bunx rungate scaffold . --protect --fix   # ${plan.summary}`);
       if (plan.unknown !== undefined) {
         expect((row as { command: string }).command, name).toContain(`UNMEASURED: branch protection — ${plan.unknown}`);
         expect(humanSteps(h)[1], name).toBe(`UNMEASURED: branch protection — ${plan.unknown}`);
@@ -316,7 +316,7 @@ describe("SC-2842: the Renovate App is recorded once as acknowledged by the pers
 
   test("the CLI refuses a step it does not attest, and takes the project path whichever side the value falls", () => {
     const root = tmp();
-    const r = spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), "--acknowledge", "bogus", root], { encoding: "utf-8" });
+    const r = spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), "--acknowledge", "bogus", root, "--fix"], { encoding: "utf-8" });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("bogus is not a step a person attests to");
   });
