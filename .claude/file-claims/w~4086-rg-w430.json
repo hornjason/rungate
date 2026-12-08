@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4086-rg-w430",
+      "paths": [
+        "bunfig.toml",
+        "test/preload-tmpdir.ts",
+        "test/preload-tmpdir.test.ts",
+        "test/helpers/stub-bunx.ts"
+      ],
+      "issue": 4086
+    }
+  ]
+}

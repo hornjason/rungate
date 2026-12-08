@@ -22,7 +22,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -39,6 +39,7 @@ import {
   type ProducedSnapshot,
   unreadPlanNamesOpenIssue,
 } from "../scripts/board-snapshot";
+import type { GitRunner } from "../lib/spec-source";
 import {
   GIT_AMBIENT_CONFIG_PREFIX,
   GIT_EXEC_VARS,
@@ -2572,6 +2573,65 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       });
     });
 
+
+    describe("#4088: inside a pull request the spec is read as the PR leaves it", () => {
+      const HEAD_SHA = "a".repeat(40);
+      const MAIN_SHA = "b".repeat(40);
+      /** A git whose HEAD carries the fixture spec and whose origin/main carries a file that is no spec at all. */
+      const forkedGit = (dir: string, log: string[][], over: { headShow?: { ok: boolean } } = {}) => (_root: string): GitRunner => args => {
+        log.push([...args]);
+        const res = (stdout: string, okay = true) => ({ ok: okay, code: okay ? 0 : 128, stdout, stderr: okay ? "" : "fatal: boom" });
+        if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return res(`${realpathSync(dir)}\n`);
+        if (args[0] === "rev-parse" && args[1] === "HEAD") return res(`${HEAD_SHA}\n`);
+        if (args[0] === "rev-parse" && args[1] === "origin/main") return res(`${MAIN_SHA}\n`);
+        if (args[0] === "ls-tree") return res("blob\0");
+        if (args[0] === "show") {
+          if (args[1]!.startsWith(HEAD_SHA)) return over.headShow?.ok === false ? res("", false) : res(SPEC);
+          return res("# not a spec\n");
+        }
+        return res("");
+      };
+      const run = async (argv: string[], gh: BoardSnapshotGitHub, git: (r: string) => GitRunner, env: NodeJS.ProcessEnv) => {
+        const err: string[] = [];
+        const realError = console.error;
+        console.error = (...a: unknown[]) => void err.push(a.join(" "));
+        const write = process.stdout.write.bind(process.stdout);
+        process.stdout.write = (() => true) as typeof process.stdout.write;
+        try {
+          return { code: await boardSnapshotMain(argv, gh, git, env), err: err.join("\n") };
+        } finally {
+          console.error = realError;
+          process.stdout.write = write;
+        }
+      };
+
+      test("a PR run reads HEAD and says so; the same tree outside a PR still reads origin/main", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const prLog: string[][] = [];
+          const pr = await run(argvFor(dir, at, "--pr", "7"), spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] }).gh, forkedGit(dir, prLog), {});
+          expect(pr.err).toContain("spec read from HEAD (the PR's tree) at aaaaaaaa");
+          expect(pr.code, "HEAD carries the fixture spec, so the PR run must succeed on it").toBe(0);
+          expect(prLog.flat().some(a => a.includes("origin/main") || a.startsWith(MAIN_SHA))).toBe(false);
+
+          const mainLog: string[][] = [];
+          const outside = await run(argvFor(dir, at), spy(CONFORMANT_LIVE, { issues: [carrier, other] }).gh, forkedGit(dir, mainLog), {});
+          expect(outside.err).toContain("spec read from origin/main at bbbbbbbb");
+          expect(outside.code, "origin/main's copy is no spec, so reading it must refuse").not.toBe(0);
+        });
+      });
+
+      test("a HEAD that cannot be read inside a PR is UNMEASURED and does not fall back to origin/main", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const log: string[][] = [];
+          const r = await run(argvFor(dir, at, "--pr", "7"), spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] }).gh, forkedGit(dir, log, { headShow: { ok: false } }), {});
+          expect(r.err).toContain("spec UNMEASURED");
+          expect(r.code).not.toBe(0);
+          expect(r.err).not.toContain("spec read from origin/main");
+        });
+      });
+    });
     test("outside a pull request nothing is read and nothing drops out", async () => {
       await withSpecsDir(async (dir, at) => {
         writeBoardConfig(dir, BOARD);

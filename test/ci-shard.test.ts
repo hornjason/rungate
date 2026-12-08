@@ -347,6 +347,13 @@ describe("#1700: ci.suiteReadsTracker", () => {
       expect(job.length, `the ${b.what} suite job was not found, so this case read nothing`).toBeGreaterThan(0);
       expect(grantsIssuesRead(job), `the ${b.what} job running the suite does not grant \`issues: read\``).toBe(true);
       expect(handsOverToken(job), `the ${b.what} job running the suite is handed no token`).toBe(true);
+      // #4085: the closing-reference read lists pull requests, a
+      // pull-requests resource the job token is refused without this grant.
+      expect(
+        /^ {6}pull-requests: read$/m.test(job),
+        `the ${b.what} job running the suite does not grant \`pull-requests: read\``,
+      ).toBe(true);
+      expect(/RUNGATE_BOARD_TOKEN/.test(job), `the ${b.what} default-secret job must not bind the board name to the built-in token`).toBe(false);
     });
 
     test(`${b.what}: off is byte-identical to a tree that has never heard of the flag`, () => {
