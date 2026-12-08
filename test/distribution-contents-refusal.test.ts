@@ -138,7 +138,7 @@ function fixture(label: string, body: string): string {
 
 function tarball(dir: string): Buffer {
   const dest = mkdtempSync(join(tmpdir(), "crc-m15-tgz-"));
-  const r = spawnSync("npm", ["pack", "--pack-destination", dest], { cwd: dir, encoding: "utf8" });
+  const r = spawnSync("npm", ["pack", "--pack-destination", dest], { cwd: dir, encoding: "utf8", timeout: 50_000 });
   if (r.status !== 0) throw new Error(`npm pack failed: ${r.stderr}`);
   const bytes = readFileSync(join(dest, readdirSync(dest)[0]));
   rmSync(dest, { recursive: true, force: true });
@@ -650,8 +650,12 @@ describe("CRC-M15: the staleness check reads contents, not a version string", ()
 describe("a hook that runs npm pack carries its own timeout", () => {
   test("every beforeAll that calls tarball( closes with an explicit timeout of at least 30s", () => {
     const src = readFileSync(join(import.meta.dir, "distribution-contents-refusal.test.ts"), "utf8");
-    const hooks = [...src.matchAll(/beforeAll\(\(\) => \{([\s\S]*?)\n  \}(, (\d[\d_]*))?\);/g)].filter((m) => m[1].includes("tarball("));
+    const hooks = [...src.matchAll(/beforeAll\((?:async )?\(\) => \{([\s\S]*?)\n  \}(, (\d[\d_]*))?\);/g)].filter((m) => m[1].includes("tarball("));
     expect(hooks.length, "no beforeAll calls tarball( any more: the guard reads nothing").toBeGreaterThan(0);
+    // A hook in a shape the pattern does not read is not skipped silently: every beforeAll( call must be read.
+    const calls = src.split("\n").filter((l) => /^\s*beforeAll\(/.test(l)).length;
+    const read = [...src.matchAll(/beforeAll\((?:async )?\(\) => \{([\s\S]*?)\n  \}(, (\d[\d_]*))?\);/g)].length;
+    expect(read, "a beforeAll( is written in a shape this guard does not read").toBe(calls);
     for (const m of hooks) {
       expect(m[3], "a beforeAll that runs npm pack has only bun's 5s default").toBeDefined();
       expect(Number(m[3].replace(/_/g, ""))).toBeGreaterThanOrEqual(30_000);
