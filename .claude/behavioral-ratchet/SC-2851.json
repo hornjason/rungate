@@ -1,0 +1,7 @@
+{
+  "id": "SC-2851",
+  "issue": 4050,
+  "date": "2026-12-08",
+  "unmeasured": true,
+  "reason": "is ticked by test/protect-merge-base.test.ts, which spawns the real PROTECT-1 in a real git repository: on a pull_request a FAIL that the merge base's tree reads FAIL too is a WARN naming `INHERITED: short on main too`, while a push, a local run and a pull request whose merge base cannot be read still fail; test/live-sources.test.ts proves the declared list, the no-network job's reader and that every file holding a `release` case gates it on `registryCasesRun`, and ci.yml's `test-no-network` was green on all four shards on main at 3b78e9a1; treating every pull_request FAIL as inherited, or never inheriting, fails the spawned-suite case (mutation check)."
+}
