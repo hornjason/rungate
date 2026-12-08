@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4099-rg-w433",
+      "paths": [
+        "test/setup-bot.test.ts",
+        "test/setup-repo-settings.test.ts"
+      ],
+      "issue": 4099
+    }
+  ]
+}
