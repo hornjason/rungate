@@ -336,3 +336,42 @@ describe("#3888: a release pull request never closes an issue that carries a cri
     expect(check("chore(release): 0.8.58", [[3768, carrier], [3878, releaseIssue]])?.kind).toBe("RELEASE_CLOSES_CARRIER");
   });
 });
+
+// #4104: the refusal named "Refs" as the remedy even when the carrier was the release issue itself.
+describe("#4104: the release-carrier refusal gives each carrier the remedy that fits it", () => {
+  const criteria = { ids: ["SC-12"], unticked: ["SC-12"] };
+  const ownRelease = { title: "Release 0.8.59: ships SC-12", body: "## Criteria this serves\n\nShips SC-12 among others." };
+  const carrier = { title: "SC-12: Bootstrap scans docs", body: "## Criteria this serves\n\nSC-12" };
+  const message = (issues: [number, { title: string; body: string }][]) => {
+    const f = closingRequirement(["package.json"], null, new Map(issues), criteria, "", issues.length, "o/r", "rerun-it", "chore(release): 0.8.59 — x");
+    expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
+    return closingRequirementMessage(f!, 3970);
+  };
+
+  test("the release issue itself is told to reword its body, never to switch to Refs", () => {
+    const msg = message([[3967, ownRelease]]);
+    expect(msg).toContain("#3967 (SC-12)");
+    expect(msg).toContain("reword that issue's body");
+    expect(msg).toContain("serves no criterion: a release.");
+    expect(msg).toContain("rerun-it");
+    expect(msg).not.toContain('to "Refs"');
+    expect(msg).not.toContain('Change its closing keyword');
+  });
+
+  test("a separate carrier keeps the Refs remedy and the release issue is not told to reword", () => {
+    const msg = message([[3768, carrier]]);
+    expect(msg).toContain('closing keyword in the body to "Refs"');
+    expect(msg).toContain('say "Fixes #<release issue>"');
+    expect(msg).not.toContain("reword that issue's body");
+  });
+
+  test("both kinds named: each remedy names its own issue number", () => {
+    const msg = message([[3768, carrier], [3967, ownRelease]]);
+    const refs = msg.split("\n").find(l => l.includes('to "Refs"'))!;
+    const reword = msg.split("\n").find(l => l.includes("reword that issue's body"))!;
+    expect(refs).toContain("#3768");
+    expect(refs).not.toContain("For #3967");
+    expect(reword).toContain("#3967");
+    expect(reword).not.toContain("#3768");
+  });
+});
