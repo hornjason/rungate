@@ -634,3 +634,53 @@ describe("#1054: the anchor extractors", () => {
     expect(regexAnchors("const r = total / countOfThings / 2")).toEqual([]);
   });
 });
+
+// #4051: `CODE_ANCHOR` admitted any literal holding one bracket, so a bare
+// call token such as `console.error(` was an anchor and matched every reader
+// that shared nothing with the source but the call. A name followed only by
+// `(` is admitted only when the TARGET declares that name.
+describe("#4051: a bare call token is not an anchor", () => {
+  const bareRoot = (reader: string): string => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-bare-"));
+    made.push(root);
+    put(
+      root,
+      "lib/bare.ts",
+      [
+        "export function runContainerVerify(x: number) {", // 1
+        "  console.error(x);", // 2
+        "  const result = x + offset;", // 3
+        "}", // 4
+        "",
+      ].join("\n"),
+    );
+    put(
+      root,
+      "test/bare-reader.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/bare.ts", "utf-8");\n' +
+        reader,
+    );
+    return root;
+  };
+  const at = (line: number): ChangedFile[] => [
+    { path: "lib/bare.ts", hunks: [{ start: line, lines: 1 }] },
+  ];
+  const routed = (root: string, line: number): boolean =>
+    textDependents(root, at(line)).edges.some(e => e.reader === "test/bare-reader.test.ts");
+
+  test("a reader whose only shared text is `console.error(` is not routed", () => {
+    const root = bareRoot('export const a = S.indexOf("console.error(");\n');
+    expect(routed(root, 2), "`console.error(` was admitted as an anchor").toBe(false);
+  });
+
+  test("a bare call to a name the target declares still routes", () => {
+    const root = bareRoot('export const a = S.indexOf("runContainerVerify(");\n');
+    expect(routed(root, 1), "a bare call to a target-declared name lost its edge").toBe(true);
+  });
+
+  test("a line that names a target-defined identifier still routes", () => {
+    const root = bareRoot('export const a = S.indexOf("  const result = x + offset;");\n');
+    expect(routed(root, 3), "a line of source lost its edge").toBe(true);
+  });
+});
