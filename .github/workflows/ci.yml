@@ -1,4 +1,4 @@
-# generated-sha: 598706c8e8913bba
+# generated-sha: 476ed567a004f37c
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -511,26 +511,34 @@ jobs:
             mb="$(git merge-base "$base" "$head" 2>/dev/null)" || mb=""
             if [ -z "$mb" ]; then
               refuse "no merge-base between $base and $head in this checkout. UNMEASURED, so refusing."
-            elif ! files="$(git diff --name-only "$mb" "$head" 2>/dev/null)"; then
+            elif ! files="$(git diff --name-only --no-renames "$mb" "$head" 2>/dev/null)"; then
               refuse "could not list the files $mb..$head changed. UNMEASURED, so refusing."
             else
               git show "$mb:$workflow" > "$work/base.yml" 2>/dev/null || : > "$work/base.yml"
-              if ! git show "$head:$workflow" > "$work/head.yml" 2>/dev/null; then
-                : > "$work/head.yml"
-              fi
+              head_read=1
+              git show "$head:$workflow" > "$work/head.yml" 2>/dev/null || head_read=0
               split_jobs "$work/base.yml" "$work/base"
               split_jobs "$work/head.yml" "$work/head"
+              heads=0
+              for f in "$work"/head/*; do
+                [ -e "$f" ] && heads=$((heads + 1))
+              done
+              # A head workflow that cannot be read, or that holds no job, is not a
+              # diff with nothing changed: failing open here is the defect this step exists for.
+              if [ "$head_read" -eq 0 ] || [ "$heads" -eq 0 ]; then
+                refuse "could not read any job of $workflow at $head. UNMEASURED, so refusing."
+              fi
 
               changed=""
               for f in "$work"/head/*; do
                 [ -e "$f" ] || continue
                 job="$(basename "$f")"
-                if [ ! -e "$work/base/$job" ] || [ "$(cksum < "$f")" != "$(cksum < "$work/base/$job")" ]; then
+                if [ ! -e "$work/base/$job" ] || ! cmp -s "$f" "$work/base/$job"; then
                   changed="$changed $job"
                 fi
               done
 
-              if printf '%s\n' "$files" | grep -Eq '^(lib/scaffold/|lib/changed-job-reading\.ts$)'; then
+              if grep -Eq '^(lib/scaffold/|lib/changed-job-reading\.ts$)' <<< "$files"; then
                 echo "the generator changed in this diff, so every job this run waits on is read."
                 for pair in $results; do
                   changed="$changed ${pair%%=*}"

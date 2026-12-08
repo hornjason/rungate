@@ -72,7 +72,7 @@ function plant(
   base: Record<string, string[]> = BASE_JOBS,
 ) {
   const dir = mkdtempSync(join(tmpdir(), "rungate-changed-job-"));
-  scratch.push(dir);
+  scratch.push(dir, dir + "-tmp");
   git(dir, "init", "-q");
   const put = (path: string, text: string) => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -220,6 +220,21 @@ describe("CRC-C5: a job this diff added or changed must be green on its head", (
     expect(run(MUTANT, { ...repo, base: "0".repeat(40) }, ALL_GREEN).code).toBe(0);
   });
 
+  test("CRC-C5: a head whose workflow cannot be read, or holds no job, is UNMEASURED and not a pass", () => {
+    const repo = plant({ jobs: BASE_JOBS });
+    // The head commit is real but names no such workflow file.
+    const gone = run(REAL, repo, ALL_GREEN, { [CHANGED_JOB_ENV.workflow]: ".github/workflows/absent.yml" });
+    expect(gone.code).toBe(CHANGED_JOB_REFUSE_EXIT);
+    expect(gone.out).toContain("could not read any job");
+    expect(run(MUTANT, repo, ALL_GREEN, { [CHANGED_JOB_ENV.workflow]: ".github/workflows/absent.yml" }).code).toBe(0);
+    // A workflow that parses to zero jobs is the same reading.
+    const empty = plant({ jobs: {} });
+    const none = run(REAL, empty, ALL_GREEN);
+    expect(none.code).toBe(CHANGED_JOB_REFUSE_EXIT);
+    expect(none.out).toContain("could not read any job");
+    expect(run(MUTANT, empty, ALL_GREEN).code).toBe(0);
+  });
+
   test("CRC-C5: outside a pull request there is no diff, so it reads nothing and passes", () => {
     const repo = plant({ jobs: CHANGED_NO_NETWORK });
     const real = run(REAL, repo, { ...ALL_GREEN, "test-no-network": "failure" }, {
@@ -263,14 +278,10 @@ describe("CRC-C5: the refusal has one site, and what ships is what is tested", (
       `${CHANGED_JOB_ENV.results}: "${changedJobResultsValue(["test-shard", "test-no-network"])}"`,
     );
     expect(aggregate).toContain("actions/checkout@");
-    // Every non-blank line of the shipped script is in the file, in order.
-    const shipped = REAL.split("\n").filter(l => l.trim() !== "");
-    let at = aggregate.indexOf(shipped[0]!);
-    expect(at).toBeGreaterThan(-1);
-    for (const line of shipped) {
-      const found = aggregate.indexOf(line, at);
-      expect(found).toBeGreaterThanOrEqual(at);
-      at = found;
-    }
+    // The shipped script is in the file as one block, byte for byte once the
+    // step's indentation is removed: not line by line, where a repeated `fi`
+    // is found anywhere after the last one.
+    const dedented = aggregate.split("\n").map(l => l.replace(/^ {10}/, "")).join("\n");
+    expect(dedented).toContain(REAL.trimEnd());
   });
 });
