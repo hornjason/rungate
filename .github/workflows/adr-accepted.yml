@@ -1,4 +1,4 @@
-# generated-sha: 9a4165fb6b439b4a
+# generated-sha: 0ff5fb9cc54a3866
 # Managed by rungate — do not edit. Set board.engineSpec and board.milestonePrefix
 # in .claude/rungate/config.json and re-run `rungate scaffold`.
 #
@@ -78,12 +78,12 @@ jobs:
           # #4102: the decomposition plans this push added or changed.
           base="$BEFORE"
           if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
-            git diff --name-only --diff-filter=AM "$base" HEAD -- 'docs/plans/*.md' > plans.txt
+            git -c core.quotePath=false diff --name-only --diff-filter=AM "$base" HEAD -- 'docs/plans/*.md' > plans.txt
           else
             git ls-files 'docs/plans/*.md' > plans.txt
           fi
           while IFS= read -r plan; do
-            if [ -f "$plan" ] && grep -Eq '^ {0,3}[|][[:space:]]*Criterion[[:space:]]*[|][[:space:]]*Outcome[[:space:]]*[|]' "$plan"; then
+            if [ -f "$plan" ] && grep -Eq '^ {0,3}[|][[:space:]]*Criterion[[:space:]]*[|][[:space:]]*Outcome[[:space:]]*[|][[:space:]]*Files[[:space:]]*[|]' "$plan"; then
               echo "$plan" >> accepted.txt
             fi
           done < plans.txt

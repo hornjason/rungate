@@ -3,7 +3,9 @@
  * SC-2744.
  *
  * Merging an ADR whose status changes to accepted places its plan on the board
- * with no command typed by hand (SC-2738, ADR-013 rule 9 step 3). The file was
+ * with no command typed by hand (SC-2738, ADR-013 rule 9 step 3); a merged
+ * `docs/plans/*.md` holding a decomposition table is filed the same way
+ * (#4102). The file was
  * hand-written and caller-owned, and it ran `bun scripts/…` — paths a consumer
  * does not have. Rule 9 is every consumer's process, so the scaffold now
  * writes it, and this repository's copy is the generated one (ADR-014
@@ -412,12 +414,12 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
           # #4102: the decomposition plans this push added or changed.
           ${plansBase}
           if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
-            git diff --name-only --diff-filter=AM "$base" HEAD -- 'docs/plans/*.md' > plans.txt
+            git -c core.quotePath=false diff --name-only --diff-filter=AM "$base" HEAD -- 'docs/plans/*.md' > plans.txt
           else
             git ls-files 'docs/plans/*.md' > plans.txt
           fi
           while IFS= read -r plan; do
-            if [ -f "$plan" ] && grep -Eq '^ {0,3}[|][[:space:]]*Criterion[[:space:]]*[|][[:space:]]*Outcome[[:space:]]*[|]' "$plan"; then
+            if [ -f "$plan" ] && grep -Eq '^ {0,3}[|][[:space:]]*Criterion[[:space:]]*[|][[:space:]]*Outcome[[:space:]]*[|][[:space:]]*Files[[:space:]]*[|]' "$plan"; then
               echo "$plan" >> accepted.txt
             fi
           done < plans.txt`;

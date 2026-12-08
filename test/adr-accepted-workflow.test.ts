@@ -1665,6 +1665,32 @@ describe("#4102: a merged docs/plans decomposition plan is filed like an accepte
     return git(dir, "rev-parse", "HEAD");
   };
 
+  test("a plan whose Criterion/Outcome table has no Files column is not listed, since plan-issues would refuse it on every touch", () => {
+    const r = runAccept(undefined, dir => {
+      const base = commit(dir, "base");
+      writeFileSync(
+        join(dir, "docs/plans/status.md"),
+        "| Criterion | Outcome | Status |\n|---|---|---|\n| C1 | x | done |\n",
+      );
+      writeFileSync(join(dir, "docs/plans/ok.md"), PLAN_TABLE);
+      commit(dir, "add plans");
+      return base;
+    });
+    expect(r.err).toBe("");
+    expect(r.accepted).toEqual(["docs/plans/ok.md"]);
+  });
+
+  test("a plan whose file name holds a non-ASCII character is listed, not silently skipped by git's path quoting", () => {
+    const r = runAccept(undefined, dir => {
+      const base = commit(dir, "base");
+      writeFileSync(join(dir, "docs/plans/pläne.md"), PLAN_TABLE);
+      commit(dir, "add plan");
+      return base;
+    });
+    expect(r.err).toBe("");
+    expect(r.accepted).toEqual(["docs/plans/pläne.md"]);
+  });
+
   test("a push that adds a plan with the table lists it; a plan with no table and an untouched plan are not listed", () => {
     const r = runAccept(undefined, dir => {
       writeFileSync(join(dir, "docs/plans/old.md"), PLAN_TABLE);
