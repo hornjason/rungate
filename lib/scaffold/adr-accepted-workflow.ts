@@ -414,12 +414,17 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
           # #4102: the decomposition plans this push added or changed.
           ${plansBase}
           if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
-            git -c core.quotePath=false diff --name-only --diff-filter=AM "$base" HEAD -- 'docs/plans/*.md' > plans.txt
+            git diff -z --name-only --diff-filter=AM "$base" HEAD -- 'docs/plans/*.md' > plans.txt
           else
-            git ls-files 'docs/plans/*.md' > plans.txt
+            git ls-files -z 'docs/plans/*.md' > plans.txt
           fi
-          while IFS= read -r plan; do
-            if [ -f "$plan" ] && grep -Eq '^ {0,3}[|][[:space:]]*Criterion[[:space:]]*[|][[:space:]]*Outcome[[:space:]]*[|][[:space:]]*Files[[:space:]]*[|]' "$plan"; then
+          # NUL-delimited (-z), so no path is quoted by git. A plan is listed when
+          # a line outside a code fence opens a table whose first cell is
+          # Criterion: a header the parser cannot read is then refused by name
+          # (the ADR path's convention), never skipped silently. A header shown
+          # inside a fence is an example, and the parser skips it too.
+          while IFS= read -r -d '' plan; do
+            if [ -f "$plan" ] && awk '/^ ? ? ?([\`][\`][\`]|~~~)/ { fence = !fence; next } !fence && /^ ? ? ?[|][[:space:]]*Criterion[[:space:]]*[|]/ { found = 1 } END { exit !found }' "$plan"; then
               echo "$plan" >> accepted.txt
             fi
           done < plans.txt`;

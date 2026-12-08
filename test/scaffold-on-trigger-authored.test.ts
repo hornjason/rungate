@@ -425,7 +425,7 @@ describe("#2292 / SC-2781: re-scaffold writes the current value of an authored p
       "on.issues.types": "asserted-when-emitted",
       // #2842: the merge workflow's name, which board.mergeWorkflow can change.
       "on.workflow_run.workflows": "asserted-when-emitted",
-      // #4102: the push paths adr-accepted, specs-placed and rungate-upgrade emit.
+      // #4102: the push paths adr-accepted and specs-placed emit.
       "on.push.paths": "asserted-when-emitted",
     });
   });

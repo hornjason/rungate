@@ -1665,7 +1665,7 @@ describe("#4102: a merged docs/plans decomposition plan is filed like an accepte
     return git(dir, "rev-parse", "HEAD");
   };
 
-  test("a plan whose Criterion/Outcome table has no Files column is not listed, since plan-issues would refuse it on every touch", () => {
+  test("a plan whose table has the Criterion header but no Files column is listed, so plan-issues refuses it by name instead of the run skipping it", () => {
     const r = runAccept(undefined, dir => {
       const base = commit(dir, "base");
       writeFileSync(
@@ -1677,18 +1677,32 @@ describe("#4102: a merged docs/plans decomposition plan is filed like an accepte
       return base;
     });
     expect(r.err).toBe("");
-    expect(r.accepted).toEqual(["docs/plans/ok.md"]);
+    expect(r.accepted).toEqual(["docs/plans/ok.md", "docs/plans/status.md"]);
   });
 
-  test("a plan whose file name holds a non-ASCII character is listed, not silently skipped by git's path quoting", () => {
+  test("a plan that shows the header only inside a code fence is not listed", () => {
     const r = runAccept(undefined, dir => {
       const base = commit(dir, "base");
-      writeFileSync(join(dir, "docs/plans/pläne.md"), PLAN_TABLE);
-      commit(dir, "add plan");
+      writeFileSync(join(dir, "docs/plans/guide.md"), "# Format\n\n```md\n| Criterion | Outcome | Files |\n```\n");
+      commit(dir, "add guide");
       return base;
     });
     expect(r.err).toBe("");
-    expect(r.accepted).toEqual(["docs/plans/pläne.md"]);
+    expect(r.accepted).toEqual([]);
+  });
+
+  test("a plan whose file name holds a non-ASCII character or a double quote is listed on the diff path and on the no-base fallback", () => {
+    const names = ["pläne.md", 'a"b.md'];
+    for (const useFallback of [false, true]) {
+      const r = runAccept(undefined, dir => {
+        const base = commit(dir, "base");
+        for (const n of names) writeFileSync(join(dir, "docs/plans", n), PLAN_TABLE);
+        commit(dir, "add plans");
+        return useFallback ? "0000000000000000000000000000000000000000" : base;
+      });
+      expect(r.err).toBe("");
+      expect(r.accepted?.slice().sort()).toEqual(names.map(n => `docs/plans/${n}`).sort());
+    }
   });
 
   test("a push that adds a plan with the table lists it; a plan with no table and an untouched plan are not listed", () => {
