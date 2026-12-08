@@ -29,7 +29,7 @@ import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, symlinkSync
 import { join } from "path";
 import { spawnSync } from "child_process";
 import { gitInitTempRoot, makeProjectStateTempRoot, type ProjectStateTempRoot, type TempRootGit } from "./helpers/project-state-temp-root";
-import { PROJECT_STATE_ZONE, RENDERED_PRIORITIES_MAX, boundedPriorities, projectStateDay } from "../lib/project-state-shape";
+import { PROJECT_STATE_ZONE, RENDERED_PRIORITIES_MAX, SESSION_PLACEHOLDER, boundedPriorities, projectStateDay } from "../lib/project-state-shape";
 import { localCalendarDay } from "../lib/local-calendar-day";
 
 /** The real checkout. Read-only here: used to assert the script is shipped. */
@@ -1292,3 +1292,202 @@ describe("update-project-state: the session stamp (#2801)", () => {
   });
 });
 
+
+describe("update-project-state: --new-session (#4092)", () => {
+  // Each case spawns bun a few times against a scratch git repository.
+  const it = (name: string, fn: () => void) => test(name, fn, 30000);
+  let t: ProjectStateTempRoot;
+  let g: TempRootGit;
+  let origin: string;
+  let c0: string;
+  let aSha: string;
+  const today = projectStateDay();
+  /** The first instant of today in the state file's zone. Found, not computed from an offset, so DST does not matter. */
+  let midnight = 0;
+  const MIN = 60_000;
+  const A_AT = () => midnight - 30 * MIN; // 23:30 yesterday in New York, already tomorrow in UTC while New York is on EST or EDT
+  const B_AT = () => midnight + 10 * MIN; // the first merge of today
+  const C_AT = () => midnight + 90 * MIN;
+  const yesterday = () => projectStateDay(new Date(midnight - 1));
+  /**
+   * `2026-12-08 05:10Z = 2026-12-08 00:10 America/New_York`, spelled out here so the script's formatter is not the oracle.
+   * UTC-INTENTIONAL: the UTC half of the pair is the point, the New York half is passed in.
+   */
+  const pair = (at: number, nyDay: string, nyClock: string) => `${new Date(at).toISOString().slice(0, 10)} ${new Date(at).toISOString().slice(11, 16)}Z = ${nyDay} ${nyClock} America/New_York`;
+  const aPair = () => pair(A_AT(), yesterday(), "23:30");
+  const bPair = () => pair(B_AT(), today, "00:10");
+  const cPair = () => pair(C_AT(), today, "01:30");
+
+  const put = (state: unknown) => writeFileSync(join(t.root, "project-state.json"), JSON.stringify(state, null, 2));
+  const read = () => JSON.parse(readFileSync(join(t.root, "project-state.json"), "utf-8"));
+  const run = (...args: string[]) => {
+    const r = spawnSync("bun", [t.script, ...args], { cwd: t.root, encoding: "utf-8", timeout: 20000 });
+    return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  };
+  const runMutant = (from: string, to: string, ...args: string[]) => {
+    const src = readFileSync(t.script, "utf-8");
+    expect(src.split(from).length - 1, `the mutant's target ${JSON.stringify(from)} must appear exactly once`).toBe(1);
+    const path = join(t.root, "scripts", "mutant.ts");
+    writeFileSync(path, src.replace(from, to));
+    const r = spawnSync("bun", [path, ...args], { cwd: t.root, encoding: "utf-8", timeout: 20000 });
+    return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  };
+  /** A commit whose committer date is `at`: what GitHub stamps on a squash merge. */
+  const commitAt = (message: string, at: number): string => {
+    const iso = new Date(at).toISOString();
+    const env: Record<string, string | undefined> = { ...process.env, GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso };
+    for (const k of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete env[k];
+    const r = spawnSync("git", ["-C", t.root, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message], { encoding: "utf-8", env });
+    if (r.status !== 0) throw new Error(`git commit exited ${r.status}: ${r.stdout}${r.stderr}`);
+    return g.git("rev-parse", "HEAD");
+  };
+
+  beforeEach(() => {
+    let m = Date.now() - 36 * 60 * MIN;
+    m -= m % (15 * MIN);
+    while (projectStateDay(new Date(m)) !== today) m += 15 * MIN;
+    midnight = m;
+    t = makeProjectStateTempRoot("ps-newsession-");
+    g = gitInitTempRoot(t.root);
+    c0 = commitAt("base of session 10", midnight - 3 * 24 * 60 * MIN);
+    // Session 10 is an older day's, stamped at c0. The markdown only has to exist.
+    put({
+      updated: "2026-01-01",
+      notes: "",
+      priorities: [],
+      phases: [],
+      sessions: [{ date: "2026-01-01 session 10 (earlier work)", items: ["earlier"] }],
+      session: { number: 10, date: "2026-01-01", summary: "earlier", suite: "green", base: c0, written_at: new Date(midnight - 3 * 24 * 60 * MIN).toISOString() },
+    });
+    writeFileSync(join(t.root, "PROJECT-STATE.md"), "old\n");
+    const head = g.commit("session 10");
+    aSha = commitAt("Add a (#101)", A_AT());
+    commitAt("Fix b (#102)\n\nFixes #55\nCloses hornjason/other#7", B_AT());
+    origin = commitAt("Third (#103)\n\nresolves #56", C_AT());
+    g.setOriginMain(origin);
+    g.git("reset", "-q", "--hard", head);
+  });
+  afterEach(() => t?.cleanup());
+
+  it("writes session N+1 with the PRs after the previous base, the issues they close and both merge times", () => {
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    const s = read();
+    expect(s.session.number).toBe(11);
+    expect(s.session.date).toBe(today);
+    expect(s.session.prs_merged, "oldest first, the state commit (no PR number) left out").toEqual([101, 102, 103]);
+    expect(s.session.issues_closed, "another repository's #7 is not this one's close").toEqual([55, 56]);
+    expect(s.session.base, "stamped by the writer's own stamp").toBe(origin);
+    expect(s.sessions).toHaveLength(2);
+    expect(s.sessions[1].date, "the previous entry is kept").toContain("session 10");
+    const entry = s.sessions[0];
+    expect(entry.date).toBe(`${today} session 11 (${SESSION_PLACEHOLDER})`);
+    const merged: string = entry.items.find((i: string) => i.startsWith("MERGED:"));
+    expect(merged, "a MERGED item").toBeDefined();
+    expect(merged).toContain(`#101 ${aPair()}`);
+    expect(merged).toContain(`#102 ${bPair()}`);
+    expect(merged).toContain(`#103 ${cPair()}`);
+    const first: string = entry.items.find((i: string) => i.startsWith("FIRST MERGE:"));
+    expect(first, "a FIRST MERGE item").toBeDefined();
+    expect(first).toContain(`the first merge of ${today} is PR #102 at ${bPair()}`);
+    expect(first, "the PR subject is free text that countViolations would read as a session count").not.toContain("Fix b");
+    expect(first).toContain(`the last merge of ${yesterday()} is PR #101 at ${aPair()}`);
+    expect(readFileSync(join(t.root, "PROJECT-STATE.md"), "utf-8"), "the markdown is rendered with the entry").toContain(`session 11 (${SESSION_PLACEHOLDER})`);
+  });
+
+  it("when nothing has merged today yet, FIRST MERGE says so and still names the last merge of the day before", () => {
+    g.setOriginMain(aSha);
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    const s = read();
+    expect(s.session.prs_merged).toEqual([101]);
+    const first: string = s.sessions[0].items.find((i: string) => i.startsWith("FIRST MERGE:"));
+    expect(first).toContain(`no merge on ${today} yet`);
+    expect(first).toContain(`the last merge of ${yesterday()} is PR #101 at ${aPair()}`);
+    expect(first).not.toContain("the first merge of");
+  });
+
+  it("a PR subject holding a count phrase, or two commits for one PR, still leave a record the next run accepts", () => {
+    const head = g.git("rev-parse", "HEAD");
+    g.git("reset", "-q", "--hard", origin);
+    commitAt("Triage 2 issues closed as duplicates (#102)", B_AT() + MIN);
+    origin = commitAt("Handle 2 PRs merged out of order (#103)", C_AT() + MIN);
+    g.setOriginMain(origin);
+    g.git("reset", "-q", "--hard", head);
+    expect(run("--new-session").status).toBe(0);
+    const s = read();
+    expect(s.session.prs_merged, "#102 and #103 each appear once").toEqual([101, 102, 103]);
+    const again = run("--check");
+    expect(again.out, "no count phrase from a subject reaches the record").not.toContain("states a session count");
+  });
+
+  it("a (#0) subject and a `Fixes #0` body are no PR and no issue, so the record passes the writer's own shape check", () => {
+    const head = g.git("rev-parse", "HEAD");
+    g.git("reset", "-q", "--hard", origin);
+    origin = commitAt("Tidy docs (#0)\n\nFixes #0", C_AT() + MIN);
+    g.setOriginMain(origin);
+    g.git("reset", "-q", "--hard", head);
+    expect(run("--new-session").status).toBe(0);
+    const s = read();
+    expect(s.session.prs_merged).toEqual([101, 102, 103]);
+    expect(s.session.issues_closed).toEqual([55, 56]);
+  });
+
+  it("--check refuses the placeholder heading and passes once the writer has written it", () => {
+    expect(run("--new-session").status).toBe(0);
+    const refused = run("--check");
+    expect(refused.status, refused.out).toBe(1);
+    expect(refused.out, "refused for the placeholder, not for a stale markdown").toContain(SESSION_PLACEHOLDER);
+    expect(refused.out).not.toContain("differs from a render");
+    const s = read();
+    s.sessions[0].date = `${today} session 11 (three PRs after midnight)`;
+    s.session.summary = "three PRs";
+    s.session.suite = "green";
+    put(s);
+    expect(run().status).toBe(0); // re-render
+    const ok = run("--check");
+    expect(ok.status, ok.out).toBe(0);
+  });
+
+  it("a second --new-session on the same day refuses and writes nothing", () => {
+    expect(run("--new-session").status).toBe(0);
+    const before = readFileSync(join(t.root, "project-state.json"), "utf-8");
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("already recorded");
+    expect(readFileSync(join(t.root, "project-state.json"), "utf-8")).toBe(before);
+  });
+
+  it("refuses when the newest session carries no base to start from", () => {
+    const s = read();
+    delete s.session.base;
+    delete s.session.written_at;
+    put(s);
+    const before = readFileSync(join(t.root, "project-state.json"), "utf-8");
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("base");
+    expect(readFileSync(join(t.root, "project-state.json"), "utf-8")).toBe(before);
+  });
+
+  it("MUTANT: with the refusal exit set to 0 the second run no longer refuses", () => {
+    expect(run("--new-session").status).toBe(0);
+    expect(run("--new-session").status).toBe(1);
+    const m = runMutant("export const PROJECT_STATE_REFUSE_EXIT = 1;", "export const PROJECT_STATE_REFUSE_EXIT = 0;", "--new-session");
+    expect(m.status, m.out).toBe(0);
+  });
+
+  it("MUTANT: reading the merge day in UTC names the 23:30 New York merge as the first of today", () => {
+    const m = runMutant("const MERGE_DAY_ZONE = PROJECT_STATE_ZONE;", 'const MERGE_DAY_ZONE = "UTC";', "--new-session");
+    expect(m.status, m.out).toBe(0);
+    const first: string = read().sessions[0].items.find((i: string) => i.startsWith("FIRST MERGE:"));
+    expect(first, "the mutant picks #101: the UTC day is today at 23:30 New York").toContain("is PR #101");
+  });
+
+  it("MUTANT: without the placeholder check --check passes an entry nobody wrote", () => {
+    expect(run("--new-session").status).toBe(0);
+    expect(run("--check").status).toBe(1);
+    const m = runMutant("const placeholderProblems = sessionPlaceholderViolations(parsed as ProjectState);", "const placeholderProblems: string[] = [];", "--check");
+    expect(m.status, m.out).toBe(0);
+  });
+});
