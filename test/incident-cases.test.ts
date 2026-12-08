@@ -169,16 +169,16 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
     }
   });
 
-  test("CRC-M1: incidents are an eval — the committed set holds a case a person confirmed, so it is MEASURED", () => {
-    // Jason confirmed case 2991 in a comment on #3125
-    // (https://github.com/hornjason/rungate/issues/3125#issuecomment-7483611626).
+  test("CRC-M1: incidents are an eval — the committed set holds case 2991 and reads UNMEASURED until a person's confirmation lands (#4087)", () => {
+    // confirmedBy stays null here: an agent never fills it in. The
+    // confirmation (issuecomment-7517737064) is carried by #4087.
     const r = readIncidentCases(ROOT);
-    expect(r.reading, "evals/incident-cases/cases.json").toBe("MEASURED");
+    expect(r.reading, "evals/incident-cases/cases.json").toBe("UNMEASURED");
     if (r.reading === "REFUSED") return;
-    const row = r.confirmed.find(c => c.causedBy === 2991);
+    const row = r.rows.find(c => c.causedBy === 2991);
     expect(row?.fixedBy).toBe(3255);
     expect(row?.fixKind).toBe("fix-forward");
-    expect(row?.confirmedBy).toBe("hornjason");
+    expect(row?.confirmedBy).toBeNull();
   });
 
   test("the committed set is readable", () => {
