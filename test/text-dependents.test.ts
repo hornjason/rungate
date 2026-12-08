@@ -719,6 +719,7 @@ describe("#4051: a bare call token is not an anchor", () => {
     ["an override modifier", "export class H {\n  public override recordOutcome(x: number) {\n    return x;\n  }\n}\n"],
     ["an object-literal return type", "export class H {\n  recordOutcome(x: number): { ok: boolean } {\n    return { ok: true };\n  }\n}\n"],
     ["a one-line body", "export class H {\n  recordOutcome(x: number) { return x; }\n}\n"],
+    ["a multi-line parameter list", "export class H {\n  async recordOutcome(\n    x: number,\n  ): Promise<void> {\n    return;\n  }\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
     ["a generic method", "export class H {\n  recordOutcome<T>(x: T) {\n    return x;\n  }\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
     ["a class-property arrow", "export class H {\n  private recordOutcome = (x: number) => {\n    return x;\n  };\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
     ["an exports assignment", "exports.recordOutcome = (x) => x;\nfunction other() {\n  return recordOutcome(1);\n}\n"],
@@ -730,6 +731,8 @@ describe("#4051: a bare call token is not an anchor", () => {
     const callOnly = 'import { recordOutcome } from "./x";\nexport function g() {\n  recordOutcome(1);\n}\n';
     expect(targetRouted(callOnly, "recordOutcome(")).toBe(false);
     expect(targetRouted("export function g() {\n  console.error (1);\n}\n", "console.error (")).toBe(false);
+    expect(targetRouted("describe(\"s\", function () {\n  return 1;\n});\n", "describe(")).toBe(false);
+    expect(targetRouted("export class H {\n  serializeRecord(x) {\n    return x;\n  }\n  run() {\n    this.serializeRecord(1);\n  }\n}\n", ".serializeRecord(")).toBe(false);
     expect(targetRouted("export async function g() {\n  await console.error(1);\n}\n", "await console.error(")).toBe(false);
   });
 

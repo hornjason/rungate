@@ -155,7 +155,7 @@ const CODE_ANCHOR = /[=(){}[\];<>]/;
  * anchor on its own. It is admitted for a target only when that target
  * DECLARES the name (`bareCallDeclared`), because then it names a place.
  */
-const BARE_CALL = /^\s*(?:(?:await|new|return|void)\s+)?\.?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(\s*$/;
+const BARE_CALL = /^\s*(?:(?:await|new|return|void)\s+)?(\.?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(\s*$/;
 
 /**
  * Whether `source` declares the plain name `name`: a function, class or
@@ -171,7 +171,7 @@ function bareCallDeclared(source: string, name: string): boolean {
   const mods = "(?:(?:static|async|get|set|public|private|protected|override|readonly)\\s+)*";
   // A head: modifiers, name, optional generics, a parameter list that may hold
   // brackets of its own, an optional return type, then the body's `{`.
-  const method = `^\\s*${mods}\\*?\\s*${id}\\s*(?:<[^>\\n]*>)?\\s*\\([^\\n]*\\)\\s*(?::[^\\n;=]*)?\\{`;
+  const method = `^\\s*${mods}\\*?\\s*${id}\\s*(?:<[^>\\n]*>)?\\s*\\((?:(?!\\bfunction\\b)[^"'\`;]){0,400}?\\)\\s*(?::[^;={]*)?\\{`;
   // A class property holding a function: `name = (x) =>`, `name: T = async x =>`.
   const property = `^\\s*${mods}${id}\\s*(?::[^=\\n]+)?=\\s*(?:async\\s+)?(?:\\(|[\\w$]+\\s*=>|function\\b)`;
   const exported = `\\bexports\\.${id}\\s*=`;
