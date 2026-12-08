@@ -96,7 +96,7 @@
  * making it from a docstring in a file about something else.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { execFileSync } from "child_process";
+import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -251,16 +251,31 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     // The regression, end to end, through the real command. Reading the
     // binding would assert that a function can refuse; only a run asserts the
     // tree this repository ships is one the command leaves alone.
-    const out = execFileSync("bun", [SYNC_SOURCE, "--dry-run"], {
+    //
+    // Scoped to the four ids with `--only` (#4129): the run measures only
+    // them instead of every credited suite in the tree, which a loaded
+    // machine could not finish inside the old 180 s limit (a killed run
+    // failed this case, reading machine load as a defect in the tree).
+    const r = spawnSync("bun", [SYNC_SOURCE, "--dry-run", "--only", CITED.join(",")], {
       cwd: REPO_ROOT,
       encoding: "utf-8",
       stdio: "pipe",
       timeout: 180_000,
     });
+    const out = (r.stdout ?? "") + (r.stderr ?? "");
 
-    // The instrument control FIRST. A script that died prints no flips
-    // either, and silence is indistinguishable from success.
-    expect(out, "the sync printed no summary — this is not a reading").toMatch(/Would flip \d+ SC checkboxes/);
+    // The instrument control FIRST. A script that died, or was killed by the
+    // timeout, prints no flips either, and silence is indistinguishable from
+    // success. Here the control is `selectOnly`'s `missing` refusal: it only
+    // fires when the run reached Step 5, measured all four, and found no
+    // passing test claiming any of them. Credit any one and it is flipped
+    // instead (status 0), which is what this case exists to catch.
+    expect(r.error, `the sync did not finish: ${r.error?.message}`).toBeUndefined();
+    expect(r.status, out).toBe(1);
+    expect(
+      out,
+      "the sync did not reach its refusal — this is not a reading",
+    ).toContain(`--only: ${CITED.join(", ")} are not among the criteria a passing test claims, so nothing was flipped`);
 
     const flipped = out.split("\n").filter(l => l.startsWith("Would flip ") && l.includes(" in "));
     expect(flipped.filter(l => l.includes(SPEC)), `the sync still flips criteria in ${SPEC}`).toEqual([]);

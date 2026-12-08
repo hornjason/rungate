@@ -312,6 +312,110 @@ describe("#2054: --only narrows the flip to the named criteria", () => {
     expect(onlyRefusesShortFlip(null, 5, 0)).toBe(false);
   });
 
+  describe("#4129: --only scopes the runs, not only the flips", () => {
+    const PKG = join(import.meta.dir, "..");
+    const SCRIPT = join(PKG, "scripts", "sync-sc-status.ts");
+    const FILTER_LINE = "const unchecked = onlyScope(allUnchecked, onlyIds);";
+
+    /** Two specs, two test files, each file crediting exactly one criterion. */
+    function twoSpecFixture(): string {
+      const consumer = mkdtempSync(join(tmpdir(), "rg-4129-scope-"));
+      mkdirSync(join(consumer, "specs"), { recursive: true });
+      mkdirSync(join(consumer, "test"), { recursive: true });
+      for (const [spec, id, file] of [["ALPHA", "SC-9701", "alpha"], ["BETA", "SC-9702", "beta"]]) {
+        writeFileSync(
+          join(consumer, "specs", `${spec}-SPEC.md`),
+          `---\ndoc-type: spec\ntestable: true\n---\n\n# ${spec}\n\n- [ ] ${id}: the ${file} works\n`,
+        );
+        writeFileSync(
+          join(consumer, "test", `${file}.test.ts`),
+          `import { test, expect } from "bun:test";\n// covers ${id}\ntest("${file}", () => expect(1).toBe(1));\n`,
+        );
+      }
+      return consumer;
+    }
+
+    function run(script: string, consumer: string, extra: string[]) {
+      const r = spawnSync("bun", [script, "--project-root", consumer, "--dry-run", ...extra], {
+        cwd: consumer, encoding: "utf-8", timeout: 120_000,
+      });
+      return { out: r.stdout + r.stderr, status: r.status };
+    }
+
+    test("--only SC-A runs the file crediting SC-A and not the one crediting SC-B; a full run runs both", () => {
+      const consumer = twoSpecFixture();
+      try {
+        const scoped = run(SCRIPT, consumer, ["--only", "SC-9701"]);
+        // The instrument control: a run that died prints no `Running` lines either.
+        expect(scoped.status, scoped.out).toBe(0);
+        expect(scoped.out).toContain("Would flip 1 SCs in ALPHA-SPEC.md: SC-9701");
+        expect(scoped.out).toContain("Running alpha.test.ts");
+        expect(scoped.out, "--only SC-9701 ran the file crediting SC-9702").not.toContain("Running beta.test.ts");
+
+        const full = run(SCRIPT, consumer, []);
+        expect(full.status, full.out).toBe(0);
+        expect(full.out).toContain("Running alpha.test.ts");
+        expect(full.out).toContain("Running beta.test.ts");
+      } finally {
+        rmSync(consumer, { recursive: true, force: true });
+      }
+    });
+
+    test("the same case is RED against a copy with the filter removed (the mutant)", () => {
+      const source = readFileSync(SCRIPT, "utf-8");
+      // Asserted, not assumed: a mutant that changed nothing would stay green.
+      expect(source.split(FILTER_LINE).length - 1, "the filter line must appear exactly once").toBe(1);
+      const mutant = source
+        .replace(FILTER_LINE, "const unchecked = allUnchecked;")
+        // A copy outside scripts/ cannot resolve its relative imports.
+        .replace(/from "\.\.\/lib\//g, `from "${join(PKG, "lib")}/`)
+        .replace(/from "\.\/detect-sc-drift"/, `from "${join(PKG, "scripts", "detect-sc-drift")}"`);
+      const consumer = twoSpecFixture();
+      const mutantFile = join(consumer, "mutant-sync-sc-status.ts");
+      try {
+        writeFileSync(mutantFile, mutant);
+        const r = run(mutantFile, consumer, ["--only", "SC-9701"]);
+        expect(r.out, "the mutant died instead of running — this is not a reading").toContain("Running alpha.test.ts");
+        expect(r.out, "without the filter --only should run the other file too").toContain("Running beta.test.ts");
+      } finally {
+        rmSync(consumer, { recursive: true, force: true });
+      }
+    });
+
+    test("an id no spec declares is still MISSING, with its message, and runs no test file", () => {
+      const consumer = twoSpecFixture();
+      try {
+        const r = run(SCRIPT, consumer, ["--only", "SC-9799"]);
+        expect(r.status, r.out).toBe(1);
+        expect(r.out).toContain("--only: SC-9799 is not among the criteria a passing test claims, so nothing was flipped");
+        expect(r.out).not.toContain("Running ");
+      } finally {
+        rmSync(consumer, { recursive: true, force: true });
+      }
+    });
+
+    test("an id declared in two specs is still refused when scoped, and flips in neither", () => {
+      const consumer = twoSpecFixture();
+      try {
+        // BETA now declares SC-9701 too; alpha.test.ts credits it in both specs.
+        writeFileSync(
+          join(consumer, "specs", "BETA-SPEC.md"),
+          "---\ndoc-type: spec\ntestable: true\n---\n\n# BETA\n\n- [ ] SC-9701: the beta restates it\n- [ ] SC-9702: the beta works\n",
+        );
+        const r = run(SCRIPT, consumer, ["--only", "SC-9701"]);
+        expect(r.status, r.out).toBe(1);
+        // The unqualified claim is credited to neither spec (it is ambiguous), so
+        // the refusal is the same one the unscoped run gives; the scoping must
+        // not turn it into a flip of either spec.
+        expect(r.out).toContain("--only: SC-9701 is not among the criteria a passing test claims");
+        expect(r.out).toContain("nothing was flipped");
+        expect(r.out).not.toContain("Would flip");
+      } finally {
+        rmSync(consumer, { recursive: true, force: true });
+      }
+    });
+  });
+
   test("--only is read in every spelling, and a missing value is a mistake, never 'all'", () => {
     // Review of #2058: `--only=SC-1` was not recognised, so onlyIds was null
     // and the run flipped every claimed criterion — failing open.
