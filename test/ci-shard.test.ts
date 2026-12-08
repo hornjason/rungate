@@ -565,6 +565,15 @@ describe("#2594: ci.testSecrets", () => {
     expect(() => emit({ testSecrets: ["X }} ${{ secrets.NPM_TOKEN"] })).toThrow();
   });
 
+  test("the test-no-network job of a default-secret consumer carries RUNGATE_BOARD_TOKEN beside GITHUB_TOKEN (#4085)", () => {
+    const yml = emit({ shards: 2, noNetworkJob: true });
+    const at = yml.indexOf("\n  test-no-network:");
+    expect(at, "no test-no-network job was emitted, so this case read nothing").toBeGreaterThanOrEqual(0);
+    const job = yml.slice(at);
+    expect(/^ {10}GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m.test(job)).toBe(true);
+    expect(/^ {10}RUNGATE_BOARD_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m.test(job)).toBe(true);
+  });
+
   for (const b of bodies) {
     test(`${b.what}: a declared secret is handed to the suite step under its own name`, () => {
       const job = suiteJob(emit({ ...b.ci, testSecrets: ["AILS_API_KEY"] }), b.job);
