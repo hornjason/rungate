@@ -61,6 +61,13 @@
  * | B4 the genuinely pre-#810 `scripts/sync-sc-status.ts` from `origin/main` | 4 | **4** — AC-1, AC-2, AC-3, AC-4 | the live tree: the original's dry-run prints no `Would flip … in RULE-LIFECYCLE…`, the pre-#810 source prints `Would flip 4 SCs` in it |
  * | B5 the intent-report `console.log` removed from the sync's main | 1 | **1** — AC-4 | the live tree: the original prints `SC-1930: … a declaration of intent`, the mutant prints nothing for it |
  *
+ * **AC-4 reads B1-B5 through `--only` since #4129.** Re-run on 2026-12-08 at
+ * that change: B1, B2, B4 and B5 are red in AC-4, and B3 is not (AC-4 was never
+ * its witness: the table names AC-2 and SC-1959). B1 and B2 now red it by
+ * flipping the four, so the `missing` refusal never prints; B5 reds the
+ * positive half (the intent line is gone); B4 is the pre-#810 script, which has
+ * no `--only` at all.
+ *
  * **B1 and B2 are one wire mutated at each end** (#235), and they red
  * overlapping but different sets — which is the evidence the two ends are
  * independent rather than one decider wearing two names. B1 leaves the report
