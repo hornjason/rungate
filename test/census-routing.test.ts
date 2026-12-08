@@ -95,6 +95,7 @@ import { TRACKED_ID_PREFIXES } from "../lib/sc-ids";
 import { WRITE_PRIMITIVES } from "../lib/spec-write-sweep";
 import { LINE_CITATION } from "../lib/line-citation";
 import { stripJsComments } from "../lib/strip-js-comments";
+import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 
 const REPO = join(import.meta.dir, "..");
 const RULE = join(REPO, ".claude/rules/self-referential-tests.md");
@@ -2495,5 +2496,41 @@ describe("#3019: a change to a test file the late-env scan reads routes it", () 
     expect(verdicts.filter(v => v.scan).length, "no shape is in the scan's population").toBeGreaterThan(0);
     expect(verdicts.filter(v => !v.scan).length, "every shape is in the scan's population").toBeGreaterThan(0);
     expect(verdicts.filter(v => v.scan !== v.row), "the row and the scan disagree on these shapes").toEqual([]);
+  });
+});
+
+describe("#4093: the line census-routing prints carries the local test budget", () => {
+  // A line run as printed gets bun's 5,000 ms default otherwise, and on a loaded
+  // machine its failures describe the load: rg-w425 read 116 timeouts, rg-w424 160.
+  function printed(): string {
+    const root = mkdtempSync(join(tmpdir(), "rg-census-4093-"));
+    try {
+      const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", root, ...args]);
+      git("init", "-q");
+      git("commit", "-q", "--allow-empty", "-m", "base");
+      mkdirSync(join(root, "lib", "scaffold"), { recursive: true });
+      writeFileSync(join(root, "lib", "scaffold", "foo.ts"), "export const a = 1;\n");
+      const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "census-routing.ts"), "--root", root, "--base", "HEAD"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      return r.stdout.toString().trim();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  test("a diff that routes a census test prints `bun test --timeout <LOCAL_TIMEOUT_MS> <files>`", () => {
+    const line = printed();
+    expect(line, "the diff routed no census test, so the print was never reached").toMatch(/^bun test /);
+    expect(line.startsWith(`bun test --timeout ${LOCAL_TIMEOUT_MS} test/`), line.slice(0, 120)).toBe(true);
+    expect(line.match(/--timeout/g), "one budget flag, not two").toHaveLength(1);
+  }, 60_000);
+
+  test("the budget is the shared constant, not a second literal, and is above bun's 5,000 ms", () => {
+    expect(LOCAL_TIMEOUT_MS).toBeGreaterThan(5000);
+    const src = readFileSync(join(import.meta.dir, "..", "scripts", "census-routing.ts"), "utf8");
+    expect(src).toContain('from "../lib/local-test-budget"');
+    expect(src).not.toMatch(/--timeout\s+\d/);
   });
 });
