@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4047-nuc-w110",
+      "paths": [
+        "test/distribution-contents-refusal.test.ts",
+        "lib/live-sources.ts"
+      ],
+      "issue": 4047
+    }
+  ]
+}

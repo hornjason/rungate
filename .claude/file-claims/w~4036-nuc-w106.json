@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4036-nuc-w106",
+      "paths": [
+        "scripts/verify-merge-ref.ts",
+        "lib/approval-floor.ts",
+        "test/verify-merge-ref.test.ts",
+        "test/approval-floor.test.ts"
+      ],
+      "issue": 4036
+    }
+  ]
+}

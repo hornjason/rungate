@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4032-rg-w418",
+      "paths": [
+        "lib/no-network-preload.ts",
+        "lib/branch-protection.ts",
+        "lib/scaffold/steps.ts",
+        "test/live-sources.test.ts",
+        "test/scaffold-conformity.test.ts",
+        "lib/live-sources.ts"
+      ],
+      "issue": 4032
+    }
+  ]
+}
