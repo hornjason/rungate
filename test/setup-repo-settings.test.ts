@@ -471,7 +471,9 @@ describe("applyRepoSettingFlags counts what could not be applied, for the exit s
     expect(asked.lines.join("\n")).toContain("--merge-settings: UNMEASURED");
     expect(rec.calls).toEqual([]);
     const audited = await applyRepoSettingFlags(root, [root, "--merge-settings"], rec.writer, true);
-    expect(audited.lines.join("\n")).toContain("an audit, but the repository-setting flag asked for the write");
+    expect(audited.lines.join("\n")).toContain("so nothing was applied");
+    expect(audited.unmeasured).toBe(1);
+    expect(rec.calls).toEqual([]);
     expect(asked.lines.join("\n")).not.toContain("an audit");
     // a bare --setup audit is a read: no line, no write; with --fix (audit false) it is the ask
     expect(await applyRepoSettingFlags(root, [root, "--setup"], rec.writer, true)).toEqual({ lines: [], unmeasured: 0 });

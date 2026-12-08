@@ -857,7 +857,9 @@ export async function applySetupFlags(
   }
   if (defaulted && configProblem !== undefined) return { ...repo, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
   if (resolved === null) return { ...repo, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
-  const note = audit ? ["", "Note: this run is an audit, but --bot asked for the write, so it was applied, not rehearsed."] : [];
+  // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.
+  if (audit) return { lines: [...repo.lines, "", `--bot: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: repo.unmeasured + 1, bot: { login, problem: "an audit (no --fix) does not apply --bot" } };
+  const note: string[] = [];
   const human = await readHumanSteps(root, LIVE_SETUP_PROBES.human);
   const { outcomes, board } = await applyBot(resolved, human, (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run), botWriter);
   return {
@@ -877,11 +879,11 @@ export async function applyRepoSettingFlags(root: string, args: string[], writer
   // Decided by default (#3900): a bare --setup in an audit (no --fix) is a read, so it writes nothing; --setup with --fix, or a named flag, is the ask.
   const flags = parseRepoSettingFlags(audit ? args.filter(a => a !== "--setup") : args);
   if (!anyRepoSetting(flags)) return { lines: [], unmeasured: 0 };
+  // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.
+  if (audit) return { lines: ["", `Repository settings: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: 1 };
   const outcomes = await applyRepoSettings(await readSetup(root, LIVE_SETUP_PROBES, { tryToken: false }), flags, writer);
-  // An audit's rehearsal covers files, not a repository setting: say so, so "changed" is not read as rehearsed.
-  const note = audit ? ["", "Note: this run is an audit, but the repository-setting flag asked for the write, so it was applied, not rehearsed."] : [];
   return {
-    lines: [...note, "", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
+    lines: ["", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
     unmeasured: outcomes.filter(o => o.status === "UNMEASURED").length,
   };
 }
