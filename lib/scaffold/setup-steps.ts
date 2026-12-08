@@ -591,7 +591,7 @@ export function missingBoardKeys(board: Record<string, unknown> | undefined): st
   return out;
 }
 
-const SCAFFOLD_BOARD_COMMAND = "bunx rungate scaffold . --board new";
+const SCAFFOLD_BOARD_COMMAND = "bunx rungate scaffold . --board new --fix";
 
 /**
  * What scaffold prints last: what it cannot do. Read, never written, so it is the

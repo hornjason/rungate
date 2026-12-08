@@ -237,8 +237,8 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
       if (plan.kind !== "WRITE") throw new Error(`${name}: expected a WRITE plan`);
       const row = stateOf("protect", ctx({ human: h }));
       expect(row.kind, name).toBe("OWED");
-      expect((row as { command: string }).command, name).toStartWith(`bunx rungate scaffold . --protect   # ${plan.summary}`);
-      expect(humanSteps(h)[0], name).toBe(`OWED: bunx rungate scaffold . --protect   # ${plan.summary}`);
+      expect((row as { command: string }).command, name).toStartWith(`bunx rungate scaffold . --protect --fix   # ${plan.summary}`);
+      expect(humanSteps(h)[0], name).toBe(`OWED: bunx rungate scaffold . --protect --fix   # ${plan.summary}`);
       if (plan.unknown !== undefined) {
         expect((row as { command: string }).command, name).toContain(`UNMEASURED: branch protection — ${plan.unknown}`);
         expect(humanSteps(h)[1], name).toBe(`UNMEASURED: branch protection — ${plan.unknown}`);
