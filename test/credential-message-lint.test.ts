@@ -33,12 +33,13 @@
  * conversion (`new TextDecoder().decode(r.stdout)`, a `GH_TOKEN` handed to a
  * child's env) is a violation, since a call is where a value gets printed.
  *
- * The check applies to every `test/**` and `gates/**` file but this one, whose fixtures are
+ * The check applies to every `test/**` and `gates/**` source file (.ts, .tsx, .js, .jsx, .mjs, .cjs, .mts, .cts) but this one, whose fixtures are
  * credential commands inside strings. Each fixture below is a source the check
  * must refuse, so the check has been seen to fail (rules/checks-must-be-able-to-fail.md).
  */
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
 
@@ -579,10 +580,22 @@ function testFiles(dir: string): string[] {
     if (entry === "node_modules") continue;
     const path = join(dir, entry);
     if (statSync(path).isDirectory()) out.push(...testFiles(path));
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(path);
+    else if (/\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry)) out.push(path);
   }
   return out;
 }
+
+describe("the corpus reads every source extension", () => {
+  test("a .js, .mjs and .tsx file are listed, a .md is not", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cred-lint-"));
+    try {
+      for (const n of ["a.js", "b.mjs", "c.tsx", "d.md"]) writeFileSync(join(dir, n), "");
+      expect(testFiles(dir).map((p) => relative(dir, p)).sort()).toEqual(["a.js", "b.mjs", "c.tsx"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("no test in the repository prints a credential command's output (#4058)", () => {
   const root = resolve(import.meta.dir, "..");
