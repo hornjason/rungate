@@ -173,7 +173,7 @@ describe("#4121 round 3: an expansion the guard sees only as spelling", () => {
   const V = CLOSE.slice(9);
   const OP = "bun scripts/github-op.ts issue-update";
   test.each([
-    ["a variable in the verb slot", `V=${V.slice(6)}; gh issue $V 5 --repo protected/y`],
+    ["a variable in the verb slot", `V=${V}; gh issue $V 5 --repo protected/y`],
     ["a quoted variable in the verb slot", `gh issue "$V" 5 --repo protected/y`],
     ["a variable standing for gh and the verb", `$G issue $V 23 --repo protected/y`],
     ["a quoted state variable beside a literal close", `${CLOSE} 1 --repo a/b && S=closed && ${OP} --issue 23 --repo protected/x --state "$S"`],
