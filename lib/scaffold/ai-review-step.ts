@@ -2123,6 +2123,14 @@ export const AI_REVIEW_LEDGER_SNAPSHOT_BASENAME = "ai-review-ledger-snapshot.txt
  * step read before the reviewer ran.
  */
 export const AI_REVIEW_THREADS_PATH_VAR = "AI_REVIEW_THREADS_PATH";
+/**
+ * #4062: set to `1` on the one command the unchanged-diff step runs to ask
+ * whether a split has taken every blocking finding of the round it repeats.
+ * `scripts/ai-review-findings.ts` then runs the split gate alone.
+ */
+export const AI_REVIEW_SPLIT_REPLAY_VAR = "AI_REVIEW_SPLIT_REPLAY";
+/** The line the reader prints when it honoured `AI_REVIEW_SPLIT_REPLAY`; the unchanged-diff step requires it, so a pinned release without the mode keeps the red. */
+export const AI_REVIEW_SPLIT_REPLAY_MARKER = "ai-review findings replay: split gate only";
 
 /**
  * The checkout the adjudicator reads cited lines from (#2257).
@@ -4417,7 +4425,7 @@ export function aiReviewGatedPrompt(text: string, unchanged: string): string[] {
  * not on line numbers, so a base that moved elsewhere in the same file does not
  * change it; `--verbatim` keeps whitespace in it.
  */
-export function buildUnchangedScript(): string {
+export function buildUnchangedScript(version: string): string {
   const template = String.raw`set -uo pipefail
 
 emit() { printf '%s=%s\n' "$1" "$2" >> "@{GITHUB_OUTPUT}"; }
@@ -4525,6 +4533,38 @@ if [ "@{blocking}" = yes ]; then
   esac
 fi
 
+# #4062: a blocked round that is repeated is first replayed against today's
+# review threads, for the split gate alone. A blocking finding the shepherd has
+# since split to an open issue (the #3891 route) would otherwise hold this red
+# until a change forced a fresh round. The replay runs the same reader a fresh
+# round runs, over the repeated round's own findings, with the thread list a
+# fresh round reads; it only ever turns a repeated red green when the reader
+# says CLEAN. Anything that cannot be read or run leaves the red repeated.
+replay_note=""
+if [ "@{prior}" = failure ] && [ "@{blocking}" = yes ]; then
+  threads_unmeasured() { echo "::notice title=AI review diff digest::the review threads could not be read to replay round @{last_round} ($1), so its blocking verdict is repeated as before."; }
+  @THREADSFETCH@
+  replay_dir=$(mktemp -d) || replay_dir=""
+  if [ -n "@{replay_dir}" ]; then
+    replay_payload="@{replay_dir}/round.json"; replay_threads="@{replay_dir}/threads.json"
+    if printf '%s' "@{fenced}" | jq -c --argjson at "@{last_round}" '
+        (if type == "array" then . else .rounds end)
+        | ([ .[] | select(type == "object" and (.round | type) == "number" and (.round | floor) == $at) ] | last // {})
+        | {verdict: .verdict, @FINDINGSKEY@: (.@FINDINGSKEY@ // [])}' > "@{replay_payload}" 2>/dev/null; then
+      threads_fetch "@{replay_threads}"
+      if [ -s "@{replay_threads}" ]; then
+        replay_rc=0
+        replay_out=$(@FRESHCWD@ && @THREADSVAR@="@{replay_threads}" @ROOTVAR@="@{GITHUB_WORKSPACE:-}" @REPLAYVAR@=1 bunx @BUNXSPEC@ @COMMAND@ "@{replay_payload}" 2>&1) || replay_rc=$?
+        case "@{replay_rc}:@{replay_out}" in
+          0:*"@REPLAYMARKER@"*"@OUTCOME@ CLEAN"*) prior=success; replay_note="round @{last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
+          *) echo "::notice title=AI review diff digest::the replay of round @{last_round} still reads blocked (exit @{replay_rc}: $(printf '%s\n' "@{replay_out}" | grep -F -m1 '@OUTCOME@' || echo 'no outcome line')), so its blocking verdict is repeated as before." ;;
+        esac
+      fi
+    fi
+  fi
+  rm -rf "@{replay_dir:-}"
+fi
+
 # Recorded BEFORE it is decided, on the round it repeats, as the id of THIS run:
 # the round counter subtracts these runs, and a list of ids is not counted twice
 # when this job is re-run. A record that did not land means the run is NOT
@@ -4548,10 +4588,18 @@ fi
 rm -f "@{doc}" "@{next}"
 
 decided=yes; of_round="@{last_round}"; conclusion="@{prior}"
-finish ""
+finish "@{replay_note}"
 `;
   return template
     .replaceAll("@{", "${")
+    .replaceAll("@BUNXSPEC@", `${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version}`)
+    .replaceAll("@COMMAND@", AI_REVIEW_FINDINGS_COMMAND)
+    .replaceAll("@OUTCOME@", AI_REVIEW_OUTCOME_LINE)
+    .replaceAll("@THREADSVAR@", AI_REVIEW_THREADS_PATH_VAR)
+    .replaceAll("@ROOTVAR@", AI_REVIEW_CHECKOUT_ROOT_VAR)
+    .replaceAll("@REPLAYVAR@", AI_REVIEW_SPLIT_REPLAY_VAR)
+    .replaceAll("@REPLAYMARKER@", AI_REVIEW_SPLIT_REPLAY_MARKER)
+    .replaceAll("@FRESHCWD@", () => AI_REVIEW_FRESH_CWD)
     .replaceAll("@UNCHANGED@", AI_REVIEW_UNCHANGED_OUTPUT)
     .replaceAll("@OF@", AI_REVIEW_UNCHANGED_OF_OUTPUT)
     .replaceAll("@CONCLUSION@", AI_REVIEW_UNCHANGED_CONCLUSION_OUTPUT)
@@ -4573,7 +4621,9 @@ finish ""
     .replaceAll("@TOKEN@", AI_REVIEW_LEDGER_TOKEN_VAR)
     .replaceAll("@REPO@", AI_REVIEW_LEDGER_REPO_VAR)
     .replaceAll("@API@", AI_REVIEW_LEDGER_API_VAR)
-    .replaceAll("@BUILT_ON@", AI_REVIEW_BUILT_ON_VAR);
+    .replaceAll("@BUILT_ON@", AI_REVIEW_BUILT_ON_VAR)
+    // Last: its text holds `${` and `@` of its own that the replacements above must not touch.
+    .replaceAll("@THREADSFETCH@", () => threadsFetchFunction());
 }
 
 /** The line that ends the prompt heredoc in the prompt step's script. */
@@ -14580,9 +14630,10 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_LEDGER_TOKEN_VAR}: \${{ secrets.GITHUB_TOKEN }}`,
     `    ${AI_REVIEW_LEDGER_REPO_VAR}: \${{ github.repository }}`,
     `    ${AI_REVIEW_LEDGER_API_VAR}: \${{ github.api_url }}`,
+    `    ${AI_REVIEW_GRAPHQL_VAR}: \${{ github.graphql_url }}`,
     `    ${AI_REVIEW_BUILT_ON_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`,
     `  run: |`,
-    ...runBody(buildUnchangedScript()),
+    ...runBody(buildUnchangedScript(version)),
   ];
   // The two readings every consumer takes, spelled once.
   const unchangedFlag = [

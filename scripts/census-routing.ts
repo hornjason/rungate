@@ -48,6 +48,7 @@ import { join, resolve, sep } from "path";
 import ts from "typescript";
 
 import { LINE_CITATION } from "../lib/line-citation";
+import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 import { SC_SOURCE_DIRS, scMentionPattern, TRACKED_ID_PREFIX_SOURCE } from "../lib/sc-ids";
 import { repoRootIdents } from "../lib/scratch-roots";
 import { stripJsComments } from "../lib/strip-js-comments";
@@ -2043,5 +2044,6 @@ if (import.meta.main) {
   for (const f of routing.fired) {
     console.error(`census-routing: ${f.trigger.event} — ${f.because.slice(0, 3).join(", ")}`);
   }
-  console.log(`bun test ${routing.tests.join(" ")}`);
+  // #4093: a line run as printed gets the local budget, not bun's 5,000 ms default.
+  console.log(`bun test --timeout ${LOCAL_TIMEOUT_MS} ${routing.tests.join(" ")}`);
 }

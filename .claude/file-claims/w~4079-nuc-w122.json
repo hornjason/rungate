@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4079-nuc-w122",
+      "paths": [
+        "lib/scaffold/steps.ts"
+      ],
+      "issue": 4079
+    }
+  ]
+}

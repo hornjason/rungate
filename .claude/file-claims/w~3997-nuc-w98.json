@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3997-nuc-w98",
+      "paths": [
+        "lib/cli-commands.ts",
+        "scripts/scaffold-project.ts",
+        "lib/scaffold/rehearsal.ts",
+        ".claude/rules/commands-routing.md",
+        "test/cli-contract.test.ts"
+      ],
+      "issue": 3997
+    }
+  ]
+}

@@ -67,6 +67,7 @@ import {
   type RepoSettings,
   type RepoWriter,
 } from "./setup-repo-settings";
+import { readUpgradeWorkflowPresent, RUNGATE_UPGRADE_TOKEN_SECRET, upgradeTokenState, type UpgradeTokenReading } from "./rungate-upgrade-workflow";
 import { tokenReachState, tryToken, TOKEN_ENV, type TokenReach } from "./setup-token-reach";
 import { readTrust, trustState, type TrustReading } from "./setup-trust";
 import {
@@ -111,6 +112,8 @@ export interface SetupContext {
   tokenReach?: TokenReach;
   /** The AI-review provider configuration and the secrets it resolves from (steps 7 and 8, SC-2846). Absent: no reading was taken. */
   aiReview?: AiReviewSetupReading;
+  /** Whether `rungate-upgrade.yml` is in the tree and the secret list it pushes by (the upgrade-token row, SC-2858). Absent: no reading was taken. */
+  upgrade?: UpgradeTokenReading;
 }
 
 export interface SetupStep {
@@ -193,6 +196,21 @@ export function parseSetupFlags(args: string[]): { setup: boolean; acknowledge: 
     acknowledge: !present ? undefined : value === undefined || value === "" || value.startsWith("--") ? null : value,
     valueAt: eq === undefined && at !== -1 ? at + 1 : -1,
   };
+}
+
+/** The flags that write to GitHub or to the config, however the run is dispatched. `--setup` alone is not here: in an audit it is a read. */
+export const AUDIT_WRITE_FLAGS: readonly string[] = ["--board", "--hold-labels", "--bot", "--protect", "--merge-settings", "--require-closing-ref", "--acknowledge"];
+
+/**
+ * #4066: an audit (no `--fix`) rehearses against a clone, and none of these flags can be
+ * rehearsed — each writes to GitHub or the real config. So an audit that is handed one is
+ * refused with the reason, rather than quietly applying it. Returns the refusal, or null.
+ */
+export function auditWriteFlagRefusal(args: string[], fix: boolean): string | null {
+  if (fix) return null;
+  const named = AUDIT_WRITE_FLAGS.filter(f => args.some(a => a === f || a.startsWith(`${f}=`)));
+  if (named.length === 0) return null;
+  return `an audit (no --fix) writes nothing outside its clone, and ${named.join(", ")} write${named.length === 1 ? "s" : ""} to GitHub or the config, so nothing was applied. Add --fix to apply, or drop the flag to audit.`;
 }
 
 /** Record one acknowledgement under the active gh login. Never throws: the message says what happened. */
@@ -487,7 +505,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
       if (a) return { kind: "ACKNOWLEDGED", note: `the Renovate App, recorded by ${a.by} on ${a.at}` };
       return {
         kind: "OWED",
-        command: `install ${RENOVATE_APP_URL} (GitHub does not tell a repository's token whether it is installed), then: bunx rungate scaffold . --acknowledge renovate`,
+        command: `install ${RENOVATE_APP_URL} (GitHub does not tell a repository's token whether it is installed), then: bunx rungate scaffold . --acknowledge renovate --fix`,
       };
     },
   },
@@ -495,6 +513,10 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   {
     n: null, key: "publish", who: "person", flag: "read from the workflows and the secret list", title: "publishing credential: OIDC or token, and no unused publish secret",
     read: c => (c.publishing.kind === "UNMEASURED" ? { kind: "UNMEASURED", why: c.publishing.why } : publishingState(c.publishing.value)),
+  },
+  {
+    n: null, key: "upgrade-token", who: "person", flag: "printed command, then checked by name in the secret list", title: `upgrade token ${RUNGATE_UPGRADE_TOKEN_SECRET} is stored when rungate-upgrade.yml is in the tree`,
+    read: c => upgradeTokenState(c.upgrade),
   },
 ];
 
@@ -576,7 +598,7 @@ export function missingBoardKeys(board: Record<string, unknown> | undefined): st
   return out;
 }
 
-const SCAFFOLD_BOARD_COMMAND = "bunx rungate scaffold . --board new";
+const SCAFFOLD_BOARD_COMMAND = "bunx rungate scaffold . --board new --fix";
 
 /**
  * What scaffold prints last: what it cannot do. Read, never written, so it is the
@@ -772,6 +794,14 @@ export async function readSetup(
     publishing = { kind: "READ", value: { ...wf.value, secrets, slug } };
   }
   const reviewSlug = human.slug.kind === "READ" ? human.slug.value : null;
+  // The secret list is asked for only when the workflow that pushes with the token is in the tree.
+  const upgradeWorkflow = readUpgradeWorkflowPresent(root);
+  const upgradeSecrets: Reading<string[]> =
+    upgradeWorkflow.kind === "READ" && upgradeWorkflow.value
+      ? reviewSlug === null
+        ? { kind: "UNMEASURED", why: "no GitHub repository to list secrets for" }
+        : await listSecrets(reviewSlug)
+      : { kind: "READ", value: [] };
   const reviewSecrets: AiReviewSetupReading["secrets"] =
     human.slug.kind === "UNMEASURED"
       ? { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` }
@@ -782,6 +812,7 @@ export async function readSetup(
     root,
     human,
     aiReview: readAiReviewSetup(root, reviewSlug, reviewSecrets),
+    upgrade: { workflow: upgradeWorkflow, secrets: upgradeSecrets, slug: reviewSlug },
     acknowledgements: readAcknowledgements(root),
     logins: { gh: readGhLogins(probes.run), bot: readBotLogin(root), claude: readClaudeLogin(probes.run) },
     publishing,
@@ -842,7 +873,9 @@ export async function applySetupFlags(
   }
   if (defaulted && configProblem !== undefined) return { ...repo, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
   if (resolved === null) return { ...repo, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
-  const note = audit ? ["", "Note: this run is an audit, but --bot asked for the write, so it was applied, not rehearsed."] : [];
+  // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.
+  if (audit && named) return { lines: [...repo.lines, "", `--bot: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: repo.unmeasured + 1, bot: { login, problem: "an audit (no --fix) does not apply --bot" } };
+  const note: string[] = [];
   const human = await readHumanSteps(root, LIVE_SETUP_PROBES.human);
   const { outcomes, board } = await applyBot(resolved, human, (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run), botWriter);
   return {
@@ -862,11 +895,11 @@ export async function applyRepoSettingFlags(root: string, args: string[], writer
   // Decided by default (#3900): a bare --setup in an audit (no --fix) is a read, so it writes nothing; --setup with --fix, or a named flag, is the ask.
   const flags = parseRepoSettingFlags(audit ? args.filter(a => a !== "--setup") : args);
   if (!anyRepoSetting(flags)) return { lines: [], unmeasured: 0 };
+  // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.
+  if (audit) return { lines: ["", `Repository settings: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: 1 };
   const outcomes = await applyRepoSettings(await readSetup(root, LIVE_SETUP_PROBES, { tryToken: false }), flags, writer);
-  // An audit's rehearsal covers files, not a repository setting: say so, so "changed" is not read as rehearsed.
-  const note = audit ? ["", "Note: this run is an audit, but the repository-setting flag asked for the write, so it was applied, not rehearsed."] : [];
   return {
-    lines: [...note, "", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
+    lines: ["", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
     unmeasured: outcomes.filter(o => o.status === "UNMEASURED").length,
   };
 }

@@ -432,7 +432,8 @@ describe("the live writes go through lib/github.ts's Octokit client (SC-893)", (
     const { spawnSync } = await import("node:child_process");
     const root = mkdtempSync(join(tmpdir(), "repo-flags-cli-"));
     const script = new URL("../scripts/scaffold-project.ts", import.meta.url).pathname;
-    const r = spawnSync("bun", [script, root, "--merge-settings"], { encoding: "utf-8", timeout: 60_000 });
+    // #4099: the child reads `gh auth status`; give it the fake gh, never the machine's logins.
+    const r = spawnSync("bun", [script, root, "--merge-settings", "--fix"], { encoding: "utf-8", timeout: 60_000, env: (await fakeGhEnv()).env });
     expect(r.stdout).toContain("--merge-settings: UNMEASURED");
     expect(r.status).toBe(1);
   });
@@ -458,25 +459,85 @@ describe("the report", () => {
   });
 });
 
+/**
+ * #4099: applyRepoSettingFlags reaches `readSetup` with LIVE_SETUP_PROBES, whose `run`
+ * is a real spawn, so `gh auth status` would read the machine's logins on every run.
+ * Bun does not pass a late write to process.env on to a child (#1096), so the cases
+ * run in a child process that gets `fakeGhEnv()`: a `gh` that logs each call and
+ * exits 1 first on PATH, an empty GH_CONFIG_DIR and no token.
+ */
+async function fakeGhEnv(): Promise<{ dir: string; env: NodeJS.ProcessEnv; calls: () => string[] }> {
+  const { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join, delimiter } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "fake-gh-"));
+  const log = join(dir, "gh-calls.log");
+  const bin = join(dir, "bin");
+  const config = join(dir, "gh-config");
+  mkdirSync(bin);
+  mkdirSync(config);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${log}"\nexit 1\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, GH_CONFIG_DIR: config };
+  for (const key of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) delete env[key];
+  return { dir, env, calls: () => (existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean) : []) };
+}
+
+/** Runs applyRepoSettingFlags five ways in a child with the fake gh; the writer is a proxy that records and refuses every call. */
+async function flagsInChild(root: string) {
+  const { writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const fake = await fakeGhEnv();
+  const mod = new URL("../lib/scaffold/setup-steps.ts", import.meta.url).pathname;
+  const child = join(fake.dir, "flags-child.ts");
+  writeFileSync(
+    child,
+    [
+      `import { applyRepoSettingFlags } from ${JSON.stringify(mod)};`,
+      `const writes: string[] = [];`,
+      `const writer: any = new Proxy({}, { get: (_t, name) => (..._a: unknown[]) => { writes.push(String(name)); throw new Error("writer reached: " + String(name)); } });`,
+      `const root = process.argv[2]!;`,
+      `const asked = await applyRepoSettingFlags(root, [root, "--merge-settings"], writer);`,
+      `const audited = await applyRepoSettingFlags(root, [root, "--merge-settings"], writer, true);`,
+      `const setupAudit = await applyRepoSettingFlags(root, [root, "--setup"], writer, true);`,
+      `const setupFix = await applyRepoSettingFlags(root, [root, "--setup"], writer, false);`,
+      `const plain = await applyRepoSettingFlags(root, [root], writer);`,
+      `console.log(JSON.stringify({ asked, audited, setupAudit, setupFix, plain, writes }));`,
+    ].join("\n"),
+  );
+  const r = spawnSync("bun", [child, root], { encoding: "utf-8", timeout: 60_000, env: fake.env });
+  expect(r.status, r.stderr).toBe(0);
+  return { out: JSON.parse(r.stdout.trim().split("\n").pop()!), ghCalls: fake.calls() };
+}
+
 describe("applyRepoSettingFlags counts what could not be applied, for the exit status (#3900)", () => {
+  test("#4099: a flag run reaches the fake gh, not a real one: its log holds the `auth status` read", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = mkdtempSync(join(tmpdir(), "repo-flags-fake-"));
+    const { ghCalls } = await flagsInChild(root);
+    // Fails when the fake is not first on PATH: the call went to the real gh and the log is empty.
+    expect(ghCalls).toContain("auth status");
+  });
+
   test("a flag on a tree with no GitHub repository reports unmeasured: 1, and no flag reports 0 and no lines", async () => {
     const { mkdtempSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
-    const { applyRepoSettingFlags } = await import("../lib/scaffold/setup-steps");
     const root = mkdtempSync(join(tmpdir(), "repo-flags-"));
-    const rec = recorder();
-    const asked = await applyRepoSettingFlags(root, [root, "--merge-settings"], rec.writer);
-    expect(asked.unmeasured).toBe(1);
-    expect(asked.lines.join("\n")).toContain("--merge-settings: UNMEASURED");
-    expect(rec.calls).toEqual([]);
-    const audited = await applyRepoSettingFlags(root, [root, "--merge-settings"], rec.writer, true);
-    expect(audited.lines.join("\n")).toContain("an audit, but the repository-setting flag asked for the write");
-    expect(asked.lines.join("\n")).not.toContain("an audit");
+    const { out } = await flagsInChild(root);
+    expect(out.asked.unmeasured).toBe(1);
+    expect(out.asked.lines.join("\n")).toContain("--merge-settings: UNMEASURED");
+    expect(out.audited.lines.join("\n")).toContain("so nothing was applied");
+    expect(out.audited.unmeasured).toBe(1);
+    expect(out.asked.lines.join("\n")).not.toContain("an audit");
     // a bare --setup audit is a read: no line, no write; with --fix (audit false) it is the ask
-    expect(await applyRepoSettingFlags(root, [root, "--setup"], rec.writer, true)).toEqual({ lines: [], unmeasured: 0 });
-    expect((await applyRepoSettingFlags(root, [root, "--setup"], rec.writer, false)).unmeasured).toBe(3);
-    const plain = await applyRepoSettingFlags(root, [root], rec.writer);
-    expect(plain).toEqual({ lines: [], unmeasured: 0 });
+    expect(out.setupAudit).toEqual({ lines: [], unmeasured: 0 });
+    expect(out.setupFix.unmeasured).toBe(3);
+    expect(out.plain).toEqual({ lines: [], unmeasured: 0 });
+    // no write was reached on any of the five calls
+    expect(out.writes).toEqual([]);
   });
 });

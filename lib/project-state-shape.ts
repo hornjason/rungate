@@ -449,6 +449,41 @@ export function sessionDatingViolations(state: { session?: unknown; sessions?: u
   return out;
 }
 
+/**
+ * What `--new-session` writes where the writer's own words belong (#4092): the
+ * heading's summary clause, the session's `summary` and its `suite`. The
+ * script derives the number, the date, the merged list and the first merge
+ * from git; nothing derives what the session was about, and an entry that
+ * kept this text would read as written while saying nothing.
+ */
+export const SESSION_PLACEHOLDER = "SUMMARY TO WRITE";
+
+/**
+ * Why the record still holds a session the writer has not finished, one
+ * reason each; empty when it holds none (#4092). `--check` refuses on any, so
+ * an entry `--new-session` made and nobody wrote cannot stand as the day's
+ * session. Read from the top-level session's `summary` and `suite` and every
+ * `sessions[]` entry's `date` (the heading). The narrative items are the
+ * writer's to add and carry no placeholder, so nothing here reads them.
+ */
+export function sessionPlaceholderViolations(state: { session?: unknown; sessions?: unknown }): string[] {
+  const out: string[] = [];
+  const holds = (v: unknown): boolean => typeof v === "string" && v.includes(SESSION_PLACEHOLDER);
+  const top = state.session as { summary?: unknown; suite?: unknown } | null | undefined;
+  if (top && typeof top === "object") {
+    for (const field of ["summary", "suite"] as const) {
+      if (holds(top[field])) out.push(`the session's ${field} still reads "${SESSION_PLACEHOLDER}": write it`);
+    }
+  }
+  if (Array.isArray(state.sessions)) {
+    state.sessions.forEach((entry, i) => {
+      const e = entry as { date?: unknown } | null;
+      if (holds(e?.date)) out.push(`sessions[${i}]'s heading still reads "${SESSION_PLACEHOLDER}": write its summary clause`);
+    });
+  }
+  return out;
+}
+
 /** The priorities to render, and how many were left in the json. Pure. */
 export function boundedPriorities(
   priorities: readonly string[],

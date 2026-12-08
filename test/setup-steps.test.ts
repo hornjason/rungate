@@ -76,6 +76,7 @@ const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   boardBlock: read({ holdLabels: ["helm-hold"], engineSpec: "specs/X.md", milestonePrefix: "Phase", expediteLabel: "work-this-next", queueLabel: "engine" }),
   labels: read(["work-this-next", "helm-hold", "needs-criterion", "engine"]),
   bot: { login: "rungate-bot", repo: read("write"), board: unmeasured("a read-only table cannot") },
+  upgrade: { workflow: read(false), secrets: read([]), slug: "o/n" },
   ...over,
 });
 const step = (key: string): SetupStep => SETUP_STEPS.find(s => s.key === key)!;
@@ -237,8 +238,8 @@ describe("SC-2842: steps read from the readings the human-steps list already tak
       if (plan.kind !== "WRITE") throw new Error(`${name}: expected a WRITE plan`);
       const row = stateOf("protect", ctx({ human: h }));
       expect(row.kind, name).toBe("OWED");
-      expect((row as { command: string }).command, name).toStartWith(`bunx rungate scaffold . --protect   # ${plan.summary}`);
-      expect(humanSteps(h)[0], name).toBe(`OWED: bunx rungate scaffold . --protect   # ${plan.summary}`);
+      expect((row as { command: string }).command, name).toStartWith(`bunx rungate scaffold . --protect --fix   # ${plan.summary}`);
+      expect(humanSteps(h)[0], name).toBe(`OWED: bunx rungate scaffold . --protect --fix   # ${plan.summary}`);
       if (plan.unknown !== undefined) {
         expect((row as { command: string }).command, name).toContain(`UNMEASURED: branch protection — ${plan.unknown}`);
         expect(humanSteps(h)[1], name).toBe(`UNMEASURED: branch protection — ${plan.unknown}`);
@@ -316,7 +317,7 @@ describe("SC-2842: the Renovate App is recorded once as acknowledged by the pers
 
   test("the CLI refuses a step it does not attest, and takes the project path whichever side the value falls", () => {
     const root = tmp();
-    const r = spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), "--acknowledge", "bogus", root], { encoding: "utf-8" });
+    const r = spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), "--acknowledge", "bogus", root, "--fix"], { encoding: "utf-8" });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("bogus is not a step a person attests to");
   });
@@ -491,5 +492,85 @@ describe("SC-2842: readSetup takes every reading and the table turns them into o
     expect(secretListings).toBe(1);
     expect(lines.join("\n")).toContain("unused publish secret NPM_TOKEN: delete it");
     expect(lines.at(-1)).not.toContain(NOTHING_OWED);
+  });
+});
+
+// SC-2858: setup lists RUNGATE_UPGRADE_TOKEN as a person step, read by name from the secret list (ADR-050, #4077).
+describe("SC-2858: the upgrade token row — OWED while rungate-upgrade.yml would push nothing", () => {
+  const withUpgradeWorkflow = (present: boolean): string => {
+    const root = tmp();
+    mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+    if (present) writeFileSync(join(root, ".github", "workflows", "rungate-upgrade.yml"), "name: rungate-upgrade\n");
+    return root;
+  };
+  const upgradeCtx = (workflow: boolean, secrets: ReturnType<typeof read<string[]>> | ReturnType<typeof unmeasured>): SetupContext =>
+    ctx({ upgrade: { workflow: read(workflow), secrets, slug: "o/n" } });
+  const probes = (secretNames: () => Promise<ReturnType<typeof read<string[]>>>) => {
+    const human: HumanStepProbes = {
+      slug: () => read("o/n"),
+      boardId: () => read(null),
+      secret: async () => read(false),
+      variable: async () => read(null),
+      protection: async () => ({ branch: "main", contexts: [], unreadable: undefined } as never),
+    };
+    const run: Run = cmd => (cmd === "gh" ? { status: 0, stdout: "  ✓ Logged in to github.com account o-person (x)\n  - Active account: true\n" } : { status: 0, stdout: '{"loggedIn":true}' });
+    return { human, run, secretNames, trust: () => unmeasured("no record in this test") };
+  };
+
+  test("the step is a person's, in the table, and named for the token", () => {
+    expect(step("upgrade-token").who).toBe("person");
+    expect(step("upgrade-token").title).toContain("RUNGATE_UPGRADE_TOKEN");
+  });
+
+  test("workflow present and the secret not on the list: OWED with the command, and the closing line is never 'nothing owed'", () => {
+    const rows = evaluateSteps(upgradeCtx(true, read(["NPM_TOKEN"])));
+    const s = rows.find(r => r.step.key === "upgrade-token")!.state;
+    expect(s.kind).toBe("OWED");
+    expect((s as { command: string }).command).toContain("gh secret set RUNGATE_UPGRADE_TOKEN -R o/n");
+    expect((s as { command: string }).command).toContain("Contents and Workflows write");
+    expect(setupReport(rows).at(-1)).toContain("SETUP: not done");
+    expect(setupReport(rows).at(-1)).not.toContain(NOTHING_OWED);
+  });
+
+  test("the secret is read by name, without regard to case; it is MET and says its scope stays unread", () => {
+    const s = stateOf("upgrade-token", upgradeCtx(true, read(["rungate_upgrade_token"])));
+    expect(s).toMatchObject({ kind: "MET", unread: expect.stringContaining("Workflows write") });
+  });
+
+  test("no rungate-upgrade.yml: nothing would push, so MET and nothing owed", () => {
+    expect(stateOf("upgrade-token", upgradeCtx(false, read([]))).kind).toBe("MET");
+  });
+
+  test("an unreadable secret list is UNMEASURED, never OWED and never MET", () => {
+    expect(stateOf("upgrade-token", upgradeCtx(true, unmeasured("HTTP 403"))).kind).toBe("UNMEASURED");
+  });
+
+  test("an unreadable workflow tree is UNMEASURED; no reading at all is UNMEASURED too", () => {
+    expect(stateOf("upgrade-token", ctx({ upgrade: { workflow: unmeasured("EACCES"), secrets: read([]), slug: "o/n" } })).kind).toBe("UNMEASURED");
+    expect(stateOf("upgrade-token", ctx({ upgrade: undefined })).kind).toBe("UNMEASURED");
+  });
+
+  test("readSetup: a tree with rungate-upgrade.yml and no stored token reads OWED end to end; the list is asked once", async () => {
+    let listings = 0;
+    const root = withUpgradeWorkflow(true);
+    const c = await readSetup(root, probes(async () => (listings++, read(["NPM_TOKEN"]))));
+    expect(listings).toBe(1);
+    expect(stateOf("upgrade-token", c).kind).toBe("OWED");
+    expect(setupReport(evaluateSteps(c)).join("\n")).toContain("gh secret set RUNGATE_UPGRADE_TOKEN -R o/n");
+  });
+
+  test("readSetup: the token stored, MET; no rungate-upgrade.yml, MET and the list is not asked for it", async () => {
+    const stored = await readSetup(withUpgradeWorkflow(true), probes(async () => read(["RUNGATE_UPGRADE_TOKEN"])));
+    expect(stateOf("upgrade-token", stored).kind).toBe("MET");
+    let listings = 0;
+    const absent = await readSetup(withUpgradeWorkflow(false), probes(async () => (listings++, read([]))));
+    expect(stateOf("upgrade-token", absent).kind).toBe("MET");
+    // The AI-review reading lists secrets for its own row; the upgrade row adds no second listing.
+    expect(listings).toBe(1);
+  });
+
+  test("readSetup: an unreadable list reads UNMEASURED for the row", async () => {
+    const c = await readSetup(withUpgradeWorkflow(true), probes(async () => unmeasured("HTTP 403") as never));
+    expect(stateOf("upgrade-token", c).kind).toBe("UNMEASURED");
   });
 });
