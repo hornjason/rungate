@@ -429,7 +429,9 @@ describe("#4126: board-intake runs the trust gate board-flow and board-ready run
     if (first?.run?.trimEnd() !== buildBoardReadyGateScript().trimEnd()) out.push("the gate is not buildBoardReadyGateScript()'s text");
     for (const k of ["GH_TOKEN", "ACTOR", "OWNER"]) if (first?.env?.[k] === undefined) out.push(`the gate has no ${k} in env`);
     for (const [i, s] of steps.slice(1).entries()) {
-      if (!/steps\.gate\.outputs\.trusted == 'true'/.test(s.if ?? "")) out.push(`step ${i + 1} (${s.uses ?? s.id ?? "run"}) is not conditioned on trusted`);
+      // Exactly the condition, or the condition ANDed first: an `||` would let an untrusted run through.
+      const cond = (s.if ?? "").trim();
+      if (!(cond === "steps.gate.outputs.trusted == 'true'" || cond.startsWith("steps.gate.outputs.trusted == 'true' && "))) out.push(`step ${i + 1} (${s.uses ?? s.id ?? "run"}) is not conditioned on trusted`);
     }
     return out;
   }
@@ -460,6 +462,8 @@ describe("#4126: board-intake runs the trust gate board-flow and board-ready run
     expect(gateViolations(steps.slice(1)).length).toBeGreaterThan(0);
     const loose = steps.map((s, i) => (i === 2 ? { ...s, if: undefined } : s));
     expect(gateViolations(loose).join("\n")).toContain("not conditioned on trusted");
+    const orred = steps.map((s, i) => (i === 2 ? { ...s, if: "always() || steps.gate.outputs.trusted == 'true'" } : s));
+    expect(gateViolations(orred).join("\n"), "an || condition passed").toContain("not conditioned on trusted");
   });
 
   describe("the gate, executed", () => {
@@ -483,7 +487,7 @@ describe("#4126: board-intake runs the trust gate board-flow and board-ready run
       const r = Bun.spawnSync(["bash", gate], {
         env: { PATH: `${stubs}:${process.env.PATH}`, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", GH_TOKEN: token, ACTOR: actor, OWNER: "o" },
       });
-      return { code: r.exitCode, trusted: readFileSync(output, "utf8").trim(), out: r.stdout.toString() };
+      return { code: r.exitCode, trusted: readFileSync(output, "utf8").trim(), out: r.stdout.toString(), calls: readFileSync(calls, "utf8").trim().split("\n").filter(l => l !== "") };
     }
 
     test("a read collaborator and an unreadable permission leave trusted=false", () => {
@@ -493,8 +497,11 @@ describe("#4126: board-intake runs the trust gate board-flow and board-ready run
     });
 
     test("the owner and a write collaborator are trusted; a missing token is UNMEASURED, not trusted", () => {
-      expect(run("o", "FAIL").trusted).toBe("trusted=true");
-      expect(run("rungate-bot", "write").trusted).toBe("trusted=true");
+      // The owner needs no API call (BR-34); a collaborator costs exactly one permission read.
+      expect(run("o", "FAIL")).toMatchObject({ trusted: "trusted=true", calls: [] });
+      const bot = run("rungate-bot", "write");
+      expect(bot.trusted).toBe("trusted=true");
+      expect(bot.calls).toEqual(["gh api repos/o/r/collaborators/rungate-bot/permission --jq .permission"]);
       const noToken = run("o", "write", "");
       expect(noToken.trusted).toBe("trusted=false");
       expect(noToken.out).toContain("UNMEASURED");
