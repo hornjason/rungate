@@ -79,7 +79,7 @@
 import { execFileSync } from "child_process";
 import { lstatSync, readdirSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
-import { landedOnMain } from "../lib/worktree-landed";
+import { landedOnMain, mainRef } from "../lib/worktree-landed";
 import { configuredRebuiltIgnored } from "../lib/config-loader";
 import { regeneratedLiteralPaths } from "../lib/scaffold/owned-files";
 import { gitIsolatedArgs, gitIsolatedEnv } from "../lib/git-isolation";
@@ -298,6 +298,44 @@ export function indexPullRequests(prs: PullRequest[]): Map<string, BranchPulls> 
 }
 
 /**
+ * Did HEAD leave the merged PR head only through clean merges of the base? (#4120)
+ *
+ * True when all three hold: (1) the first-parent chain from `head` down to
+ * `mergedOid` is merge commits only; (2) every parent of those merges other
+ * than the first is on `origin/<base>` (`mainRef`); (3) `git show --cc` of each
+ * prints no hunk, so no merge carries a conflict resolution. A commit that
+ * holds content of its own is the only way the tree can hold something no other
+ * ref has, so any other move, an unreadable ref or a failed git call is false:
+ * the row stays MERGED_BUT_MOVED. The PR head itself is still matched by
+ * identity (`mergeReading`); this is only about what sits on top of it.
+ */
+export function movedOnlyByCleanMerges(dir: string, head: string, mergedOid: string): boolean {
+  const base = mainRef(dir);
+  if (!base) return false;
+  try {
+    const chain = censusGit(["-C", dir, "log", "--first-parent", "--format=%H %P", `${mergedOid}..${head}`])
+      .split("\n")
+      .filter(Boolean)
+      .map(line => line.trim().split(" "));
+    if (chain.length === 0) return false;
+    for (let i = 0; i < chain.length; i++) {
+      const [hash, first, ...others] = chain[i];
+      if (!first || others.length === 0) return false; // not a merge
+      const below = i + 1 < chain.length ? chain[i + 1][0] : mergedOid;
+      if (first !== below) return false; // the chain does not run down to the PR head
+      for (const parent of others) {
+        // Nothing on that parent that origin/<base> lacks.
+        if (censusGit(["-C", dir, "log", "-1", "--format=%H", `${base}..${parent}`]).trim() !== "") return false;
+      }
+      if (censusGit(["-C", dir, "show", "--cc", "--format=", hash]).trim() !== "") return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The merge reading for one worktree.
  *
  * `index` being null means the pull request list could not be fetched, which
@@ -318,6 +356,11 @@ export function mergeReading(
     // ref main can reach, so "is it an ancestor" is the wrong question; "is
     // it the commit GitHub merged" is a fact with one answer.
     if (record.head && slot.merged.headRefOid && record.head !== slot.merged.headRefOid) {
+      // Moved past the merged head: finished all the same when that move is
+      // nothing but clean merges of the base (#4120).
+      if (movedOnlyByCleanMerges(record.path, record.head, slot.merged.headRefOid)) {
+        return took({ state: "MERGED" as MergeState, pr: slot.merged.number });
+      }
       return took({ state: "MERGED_BUT_MOVED" as MergeState, pr: slot.merged.number });
     }
     if (!record.head || !slot.merged.headRefOid) {

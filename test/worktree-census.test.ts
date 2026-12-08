@@ -1150,13 +1150,14 @@ describe("a reading, not a reaper", () => {
   test("git is only ever asked read-only questions", () => {
     const src = codeOnly(readFileSync(SCRIPT, "utf-8"));
     const calls = [...src.matchAll(/censusGit\(\s*\[([^\]]*)\]/g)];
-    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(5);
+    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(8);
     const verbs = calls.map(m =>
       [...m[1].matchAll(/"([^"]+)"/g)]
         .map(x => x[1])
         .filter(x => !x.startsWith("-"))[0],
     );
-    expect(verbs.sort()).toEqual(["ls-files", "ls-files", "rev-parse", "status", "worktree"]);
+    // `log` twice and `show` once are #4120's clean-merge reading.
+    expect(verbs.sort()).toEqual(["log", "log", "ls-files", "ls-files", "rev-parse", "show", "status", "worktree"]);
     // `worktree` has destructive verbs; this one only ever lists.
     expect(src).toContain('"worktree", "list", "--porcelain"');
   });
