@@ -1033,9 +1033,13 @@ export async function main(
   }
   if (closingUnread !== null) {
     console.error(
-      `board-snapshot: UNMEASURED — ${closingUnread}, so repoIssues is omitted and every reading built on it (criteria-named, and the others that count the open issues) reads UNMEASURED. ` +
+      `board-snapshot: UNMEASURED — ${closingUnread}, so the snapshot is refused and every reading built on the open issues (criteria-named, the engine, family and criteria populations) reads UNMEASURED. ` +
         `That is not a pull request closing nothing.`,
     );
+    // Every population below is built from `liveIssues`, which still holds the
+    // issues the PR closes as OPEN; emitting any of them would print a
+    // measured value for a tree the PR does not leave (review of #4081).
+    return REFUSAL_EXIT;
   }
   liveIssues = openAfterPr(liveIssues, closedByPr);
   // Applied to `liveIssues` itself, once, so the engine, family, plan and placed-files

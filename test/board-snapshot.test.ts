@@ -2606,12 +2606,11 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       });
     });
 
-    test("closing references that cannot be read omit `repoIssues` — an unread list is not an empty one", async () => {
+    test("closing references that cannot be read refuse the snapshot — an unread list is not an empty one", async () => {
       await withSpecsDir(async (dir, at) => {
         writeBoardConfig(dir, BOARD);
         const { gh } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closingThrow: new Error("gh down") });
-        const snap = await emitted(argvFor(dir, at, "--pr", "7"), gh);
-        expect(snap.repoIssues).toBeUndefined();
+        expect(await boardSnapshotMain(argvFor(dir, at, "--pr", "7"), gh)).toBe(REFUSAL_EXIT);
       });
     });
   });
@@ -2775,12 +2774,13 @@ describe("#4069: the live closing-references read uses the board credential, not
       const writeErr = console.error;
       console.error = (...a: unknown[]) => void errs.push(a.join(" "));
       const chunks: string[] = [];
+      let code = -1;
       const write = process.stdout.write.bind(process.stdout);
       process.stdout.write = ((c: string) => (chunks.push(c), true)) as typeof process.stdout.write;
       try {
         const eventPath = join(dir, "event.json");
         writeFileSync(eventPath, JSON.stringify({ number: 7 }));
-        await boardSnapshotMain(
+        code =await boardSnapshotMain(
           [at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir],
           gh,
           undefined,
@@ -2791,8 +2791,8 @@ describe("#4069: the live closing-references read uses the board credential, not
         console.error = writeErr;
       }
       expect(errs.join("\n")).toContain("could not read what #7 closes: Resource not accessible by integration");
-      const snap = JSON.parse(chunks.join("")) as ProducedSnapshot;
-      expect(snap.repoIssues, "an unread closing list was read as an empty one").toBeUndefined();
+      expect(code, "an unread closing list still emitted populations built from the closing issues").toBe(REFUSAL_EXIT);
+      expect(chunks.join(""), "a refused snapshot printed a measured population").toBe("");
     });
   });
 });
