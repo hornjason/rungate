@@ -67,6 +67,7 @@ import {
   type RepoSettings,
   type RepoWriter,
 } from "./setup-repo-settings";
+import { readUpgradeWorkflowPresent, RUNGATE_UPGRADE_TOKEN_SECRET, upgradeTokenState, type UpgradeTokenReading } from "./rungate-upgrade-workflow";
 import { tokenReachState, tryToken, TOKEN_ENV, type TokenReach } from "./setup-token-reach";
 import { readTrust, trustState, type TrustReading } from "./setup-trust";
 import {
@@ -111,6 +112,8 @@ export interface SetupContext {
   tokenReach?: TokenReach;
   /** The AI-review provider configuration and the secrets it resolves from (steps 7 and 8, SC-2846). Absent: no reading was taken. */
   aiReview?: AiReviewSetupReading;
+  /** Whether `rungate-upgrade.yml` is in the tree and the secret list it pushes by (the upgrade-token row, SC-2858). Absent: no reading was taken. */
+  upgrade?: UpgradeTokenReading;
 }
 
 export interface SetupStep {
@@ -511,6 +514,10 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     n: null, key: "publish", who: "person", flag: "read from the workflows and the secret list", title: "publishing credential: OIDC or token, and no unused publish secret",
     read: c => (c.publishing.kind === "UNMEASURED" ? { kind: "UNMEASURED", why: c.publishing.why } : publishingState(c.publishing.value)),
   },
+  {
+    n: null, key: "upgrade-token", who: "person", flag: "printed command, then checked by name in the secret list", title: `upgrade token ${RUNGATE_UPGRADE_TOKEN_SECRET} is stored when rungate-upgrade.yml is in the tree`,
+    read: c => upgradeTokenState(c.upgrade),
+  },
 ];
 
 // ── Reading and reporting ──────────────────────────────────────
@@ -787,6 +794,14 @@ export async function readSetup(
     publishing = { kind: "READ", value: { ...wf.value, secrets, slug } };
   }
   const reviewSlug = human.slug.kind === "READ" ? human.slug.value : null;
+  // The secret list is asked for only when the workflow that pushes with the token is in the tree.
+  const upgradeWorkflow = readUpgradeWorkflowPresent(root);
+  const upgradeSecrets: Reading<string[]> =
+    upgradeWorkflow.kind === "READ" && upgradeWorkflow.value
+      ? reviewSlug === null
+        ? { kind: "UNMEASURED", why: "no GitHub repository to list secrets for" }
+        : await listSecrets(reviewSlug)
+      : { kind: "READ", value: [] };
   const reviewSecrets: AiReviewSetupReading["secrets"] =
     human.slug.kind === "UNMEASURED"
       ? { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` }
@@ -797,6 +812,7 @@ export async function readSetup(
     root,
     human,
     aiReview: readAiReviewSetup(root, reviewSlug, reviewSecrets),
+    upgrade: { workflow: upgradeWorkflow, secrets: upgradeSecrets, slug: reviewSlug },
     acknowledgements: readAcknowledgements(root),
     logins: { gh: readGhLogins(probes.run), bot: readBotLogin(root), claude: readClaudeLogin(probes.run) },
     publishing,

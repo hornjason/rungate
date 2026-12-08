@@ -39,8 +39,11 @@
  * the head. Pull request data reaches the script through `env`, never
  * interpolated into it.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+
+import type { Reading } from "./human-steps";
+import type { StepState } from "./setup-steps";
 
 /** The file this module generates, under `.github/workflows/`. */
 export const RUNGATE_UPGRADE_WORKFLOW_FILE = "rungate-upgrade.yml";
@@ -256,4 +259,51 @@ ${indent(buildRungateUpgradeScript(), "          ")}
         run: |
 ${indent(buildRungateUpgradePushScript(), "          ")}
 `;
+}
+
+// ── What setup reads of it (SC-2858, ADR-050) ───────────────────
+
+/** What `scaffold --setup` took of the workflow and its secret: the workflow's presence, the repository's secret names, and the repository they were listed for. */
+export interface UpgradeTokenReading {
+  workflow: Reading<boolean>;
+  secrets: Reading<string[]>;
+  slug: string | null;
+}
+
+/** Whether the tree carries `.github/workflows/rungate-upgrade.yml`. A path that cannot be statted is UNMEASURED, never absent. */
+export function readUpgradeWorkflowPresent(root: string): Reading<boolean> {
+  const path = join(root, ".github", "workflows", RUNGATE_UPGRADE_WORKFLOW_FILE);
+  try {
+    statSync(path);
+    return { kind: "READ", value: true };
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === "ENOENT" || (e as NodeJS.ErrnoException)?.code === "ENOTDIR") return { kind: "READ", value: false };
+    return { kind: "UNMEASURED", why: `.github/workflows/${RUNGATE_UPGRADE_WORKFLOW_FILE} could not be read (${(e as Error).message})` };
+  }
+}
+
+/**
+ * The setup row's state. With the workflow present and the secret off the
+ * repository's list, the workflow warns UNMEASURED and pushes nothing, so the
+ * step is OWED: never `SETUP: nothing owed`. The secret is read by NAME (GitHub
+ * matches a name without regard to case); its value and scope cannot be read,
+ * and the MET line says so.
+ */
+export function upgradeTokenState(r: UpgradeTokenReading | undefined): StepState {
+  if (r === undefined) return { kind: "UNMEASURED", why: `whether ${RUNGATE_UPGRADE_WORKFLOW_FILE} would push is not read: no reading was taken` };
+  if (r.workflow.kind === "UNMEASURED") return { kind: "UNMEASURED", why: r.workflow.why };
+  if (!r.workflow.value) return { kind: "MET", detail: `no ${RUNGATE_UPGRADE_WORKFLOW_FILE} in this tree, so nothing pushes with ${RUNGATE_UPGRADE_TOKEN_SECRET}` };
+  if (r.secrets.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `${RUNGATE_UPGRADE_WORKFLOW_FILE} pushes with ${RUNGATE_UPGRADE_TOKEN_SECRET}, but the repository secrets could not be listed (${r.secrets.why})` };
+  if (r.secrets.value.some(n => n.toLowerCase() === RUNGATE_UPGRADE_TOKEN_SECRET.toLowerCase())) {
+    return {
+      kind: "MET",
+      detail: `${RUNGATE_UPGRADE_TOKEN_SECRET} is on the repository's secret list`,
+      unread: `${RUNGATE_UPGRADE_TOKEN_SECRET}'s value and scope (Contents and Workflows write) cannot be read from the list`,
+    };
+  }
+  const repo = r.slug === null ? "" : ` -R ${r.slug}`;
+  return {
+    kind: "OWED",
+    command: `gh secret set ${RUNGATE_UPGRADE_TOKEN_SECRET}${repo}   # a fine-grained token with Contents and Workflows write; without it ${RUNGATE_UPGRADE_WORKFLOW_FILE} pushes nothing and a rungate bump merges pin-only`,
+  };
 }
