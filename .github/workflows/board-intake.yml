@@ -1,4 +1,4 @@
-# generated-sha: f2ff1f1bcd2ce28f
+# generated-sha: a00812caa65e6a05
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Every new issue and pull request goes on the board, and a pull request
@@ -25,13 +25,48 @@ jobs:
   add-to-board:
     runs-on: "ubuntu-24.04"
     steps:
+      # Before any checkout, the gate board-flow and board-ready run (#4126): on
+      # a public repository anyone can open an issue or a fork pull request, and
+      # this job holds a board-writing token. An untrusted author ends as the
+      # gate's warning and a green run, with nothing added.
+      - id: gate
+        name: May the acting identity move the board?
+        env:
+          GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::UNMEASURED — RUNGATE_PROJECT_TOKEN is not set, so the acting identity could not be authorised and nothing was read. This run is UNMEASURED, not clean."
+            echo "trusted=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The owner may move its own board, with no API call and no token scope (BR-34).
+          if [ "$ACTOR" = "$OWNER" ]; then
+            echo "trusted=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A read that failed is "" and refuses with the rest — a permission we could
+          # not read is not a permission we were granted.
+          perm=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .permission 2>/dev/null) || perm=""
+          case "$perm" in
+            admin|maintain|write)
+              echo "trusted=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::warning::refusing to run: $ACTOR has permission \"${perm:-UNMEASURED}\" on $GITHUB_REPOSITORY, and this job holds a board-writing credential."
+              echo "trusted=false" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
       # The default branch, never the pull request: pull_request_target holds a
       # board-writing token, and the config is the only input read from the tree.
-      - uses: actions/checkout@v4
+      - if: steps.gate.outputs.trusted == 'true'
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - if: steps.gate.outputs.trusted == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           # Pinned by .bun-version — the project's single declaration (#622).
           # setup-bun reads that file, so there is no version spelled here to drift from it.
@@ -43,6 +78,7 @@ jobs:
           USERPROFILE: ${{ runner.tool_cache }}/bun-home
       - id: add
         name: Add the issue or pull request to the board
+        if: steps.gate.outputs.trusted == 'true'
         env:
           GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           CONTENT_ID: ${{ github.event.issue.node_id || github.event.pull_request.node_id }}
@@ -97,7 +133,7 @@ jobs:
       # a draft in `In review` says somebody is waiting on a reader when nobody is.
       # Drafts stay in Backlog until `ready_for_review`, which this subscribes to.
       - name: Move the pull request to In review
-        if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && steps.add.outputs.itemId != ''
+        if: steps.gate.outputs.trusted == 'true' && github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && steps.add.outputs.itemId != ''
         env:
           GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           PROJECT_ID: ${{ steps.add.outputs.projectId }}

@@ -34,6 +34,7 @@ import {
   buildBoardIntakeMoveScript,
   buildBoardIntakeWorkflow,
 } from "../lib/scaffold/board-intake-workflow";
+import { buildBoardReadyGateScript } from "../lib/scaffold/board-ready-workflow";
 import { OWNED_FILES } from "../lib/scaffold/owned-files";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 
@@ -412,5 +413,91 @@ describe("SC-2828: board-intake adds nothing the update bot authored", () => {
     const src = readFileSync(join(import.meta.dir, "..", "lib/scaffold/board-intake-workflow.ts"), "utf8");
     expect(src).toMatch(/import \{[^}]*\bUPDATE_BOT_LOGIN\b[^}]*\} from "\.\.\/github";/);
     expect(src, "the emitter spells the login itself instead of reading the constant").not.toContain("renovate[bot]");
+  });
+});
+
+describe("#4126: board-intake runs the trust gate board-flow and board-ready run, before any checkout", () => {
+  interface Step { id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string> }
+  const stepsOf = (text: string): Step[] =>
+    (Bun.YAML.parse(text) as { jobs: Record<string, { steps: Step[] }> }).jobs[Object.keys((Bun.YAML.parse(text) as { jobs: object }).jobs)[0]!]!.steps;
+
+  /** Every violation of the property, as text — empty when the gate is in place. */
+  function gateViolations(steps: Step[]): string[] {
+    const out: string[] = [];
+    const first = steps[0];
+    if (first === undefined || first.id !== "gate") out.push("the first step is not the gate");
+    if (first?.run?.trimEnd() !== buildBoardReadyGateScript().trimEnd()) out.push("the gate is not buildBoardReadyGateScript()'s text");
+    for (const k of ["GH_TOKEN", "ACTOR", "OWNER"]) if (first?.env?.[k] === undefined) out.push(`the gate has no ${k} in env`);
+    for (const [i, s] of steps.slice(1).entries()) {
+      if (!/steps\.gate\.outputs\.trusted == 'true'/.test(s.if ?? "")) out.push(`step ${i + 1} (${s.uses ?? s.id ?? "run"}) is not conditioned on trusted`);
+    }
+    return out;
+  }
+
+  const generated = buildBoardIntakeWorkflow({
+    runsOn: '"ubuntu-latest"',
+    checkout: "actions/checkout@v4",
+    setupBun: "oven-sh/setup-bun@v2",
+    setupBunWith: "          bun-version: 1.3.14",
+    setupBunEnv: "        env:\n          X: y",
+    version: VERSION,
+  });
+
+  test("the generator's gate is the first step and runs the shared gate text; every later step needs trusted", () => {
+    expect(gateViolations(stepsOf(generated))).toEqual([]);
+    const gateAt = generated.indexOf("id: gate");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(gateAt, "the gate must precede the checkout").toBeLessThan(generated.indexOf("actions/checkout"));
+  });
+
+  test("the committed board-intake.yml is the same, and still has one checkout", () => {
+    expect(gateViolations(stepsOf(source))).toEqual([]);
+    expect(source.indexOf("id: gate")).toBeLessThan(source.indexOf("actions/checkout"));
+  });
+
+  test("a mutant with the gate removed, or one step unconditioned, fails the same reading", () => {
+    const steps = stepsOf(source);
+    expect(gateViolations(steps.slice(1)).length).toBeGreaterThan(0);
+    const loose = steps.map((s, i) => (i === 2 ? { ...s, if: undefined } : s));
+    expect(gateViolations(loose).join("\n")).toContain("not conditioned on trusted");
+  });
+
+  describe("the gate, executed", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "board-intake-gate-")));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const gate = join(dir, "gate.sh");
+    writeFileSync(gate, buildBoardReadyGateScript());
+
+    function run(actor: string, perm: string | "FAIL", token = "t") {
+      const stubs = join(dir, `bin-${Math.random().toString(36).slice(2)}`);
+      mkdirSync(stubs);
+      const calls = join(stubs, "calls");
+      writeFileSync(calls, "");
+      writeFileSync(
+        join(stubs, "gh"),
+        perm === "FAIL" ? `#!/bin/sh\necho "gh $*" >> "${calls}"\nexit 1\n` : `#!/bin/sh\necho "gh $*" >> "${calls}"\nprintf "${perm}"\n`,
+        { mode: 0o755 },
+      );
+      const output = join(stubs, "out");
+      writeFileSync(output, "");
+      const r = Bun.spawnSync(["bash", gate], {
+        env: { PATH: `${stubs}:${process.env.PATH}`, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", GH_TOKEN: token, ACTOR: actor, OWNER: "o" },
+      });
+      return { code: r.exitCode, trusted: readFileSync(output, "utf8").trim(), out: r.stdout.toString() };
+    }
+
+    test("a read collaborator and an unreadable permission leave trusted=false", () => {
+      expect(run("stranger", "read").trusted).toBe("trusted=false");
+      expect(run("stranger", "FAIL")).toMatchObject({ code: 0, trusted: "trusted=false" });
+      expect(run("stranger", "FAIL").out).toContain("UNMEASURED");
+    });
+
+    test("the owner and a write collaborator are trusted; a missing token is UNMEASURED, not trusted", () => {
+      expect(run("o", "FAIL").trusted).toBe("trusted=true");
+      expect(run("rungate-bot", "write").trusted).toBe("trusted=true");
+      const noToken = run("o", "write", "");
+      expect(noToken.trusted).toBe("trusted=false");
+      expect(noToken.out).toContain("UNMEASURED");
+    });
   });
 });
