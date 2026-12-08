@@ -21,3 +21,5 @@
 # gets 120s.
 [test]
 timeout = 5000
+# One preload owns the run's scratch: a per-run TMPDIR, removed when the run ends (#4086).
+preload = ["./test/preload-tmpdir.ts"]

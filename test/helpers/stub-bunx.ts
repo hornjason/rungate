@@ -37,9 +37,10 @@ import { join } from "path";
  * `find`, and a case that lost those would fail for a reason that is not its
  * subject.
  *
- * The caller owns nothing: the directory is under the OS temp root and is left
- * for the OS, like every other `mkdtemp` in a test that does not install an
- * `afterAll`.
+ * The caller owns nothing: the directory is under `tmpdir()`, which
+ * `test/preload-tmpdir.ts` (bunfig.toml's `[test] preload`) points at a per-run
+ * directory it removes when the run ends (#4086). A run started without that
+ * bunfig, or killed by a signal (see that file), leaves it for the OS.
  */
 export function stubBunx(body: string): string {
   const dir = mkdtempSync(join(tmpdir(), "rungate-stub-bunx-"));

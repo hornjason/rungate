@@ -8281,6 +8281,24 @@ describe("FG-266..FG-278: the filing cap in direct-ship mode is the ceiling what
     expect(read, "an ineligible cap paid for a read").toBe(false);
   });
 
+  test("FG-4091: with a committed override the reader is called once, and without one it is never called", async () => {
+    let n = 0;
+    const read = async (): Promise<NetGrowthReading> => {
+      n++;
+      return { reading: "MEASURED", opened: 2, closed: 1 };
+    };
+    const withOverride = await netGrowthCeiling(filingsPerRunFor(() => ({ board: { filingsPerRun: 36 } })), read);
+    expect(n, "an override with a repository floor did not read the trailing day").toBe(1);
+    expect(withOverride.cap, "the count changed the per-run cap").toBe(36);
+    expect(withOverride.basis).toMatchObject({ reading: "MEASURED", opened: 2, closed: 1 });
+    // `dierct` is a deliberate typo: an unreadable ship block is strict with no
+    // repository floor, so it must not read either.
+    for (const cfg of [{}, { board: { filingsPerRun: 12 } }, { ship: { mode: "dierct" } }]) {
+      await netGrowthCeiling(filingsPerRunFor(() => cfg), read);
+    }
+    expect(n, "a cap with no repository floor paid for a read").toBe(1);
+  });
+
   /** A client that answers `listForRepo` from memory, one array per page. */
   const fakeClient = (page: (n: number) => unknown[], seen: Record<string, unknown>[] = []) =>
     ({
@@ -9155,30 +9173,48 @@ describe("#3984: the repository budget is a relaxed guard of 100, and 24 only wh
     expect(foreign.rows[0].refusal, "owner/drain's growth tightened other/target, which it never read").toBeNull();
   });
 
-  // #3984: a committed `board.filingsPerRun` takes the gate out of direct-ship
-  // mode (`filingsPerRunFor` returns `direct: false`), so `netGrowthCeiling`
-  // takes NO trailing-day reading and the repository budget is the relaxed
-  // guard, at or above every legal override (#4001: equal to the ceiling). The floor is therefore only ever read
-  // by `repoFilingsCap` over a tightened reading, bound in
-  // test/filing-cap-override.test.ts; these rows bind what the GATE does with
-  // an override. The growing reading is supplied and must not matter.
-  test("FG-3934a: a committed board.filingsPerRun of 36 admits the 31st filing, whatever the day's reading", async () => {
+  // #4091: a committed `board.filingsPerRun` takes the gate out of direct-ship
+  // mode (`filingsPerRunFor` returns `direct: false`), so the per-run cap is the
+  // override. `netGrowthCeiling` still reads the trailing day for the repository
+  // budget: the override is the FLOOR under the tightened 24 while opened > closed,
+  // and the relaxed guard (100) otherwise.
+  test("FG-3934a: a committed board.filingsPerRun of 36 admits the 31st filing while the day is growing", async () => {
     const r = await gate(30, { reading: "MEASURED", opened: 40, closed: 31 }, { ship: DIRECT, board: { filingsPerRun: 36 } });
     expect(r.rows[0].refusal, "an override consumer was held to the tightened 24").toBeNull();
   });
 
-  test("FG-3934d: the 36th filing is admitted under an override of 36", async () => {
-    const admitted = await gate(35, { reading: "MEASURED", opened: 40, closed: 31 }, { ship: DIRECT, board: { filingsPerRun: 36 } });
-    expect(admitted.rows[0].refusal, "ordinal 36 of 36 is within the budget").toBeNull();
+  test("FG-3934d: the 36th filing is admitted under an override of 36, and the 37th is refused naming the override", async () => {
+    const growth: NetGrowthReading = { reading: "MEASURED", opened: 40, closed: 31 };
+    const committed = { ship: DIRECT, board: { filingsPerRun: 36 } };
+    expect((await gate(35, growth, committed)).rows[0].refusal, "ordinal 36 of 36 is within the budget").toBeNull();
+    const over = await gate(36, growth, committed);
+    expect(over.rows[0].refusal, "a growing day with a 36 override took the 100 allowance").toBe("OVER_CAP");
+    expect(over.refusal ?? "").toContain("repository cap 36");
+    expect(over.refusal ?? "").toContain("`board.filingsPerRun`");
+    expect(over.refusal ?? "").toContain("opened 40 > closed 31");
+    expect(over.rows[0].netGrowth, "the row did not record the counts that set the budget").toMatchObject({
+      reading: "MEASURED",
+      opened: 40,
+      closed: 31,
+    });
   });
 
-  test("FG-3934b: an override consumer's repository budget is the relaxed guard: the 101st is refused naming it", async () => {
+  test("FG-3934b: an override consumer's repository budget is the relaxed guard on a draining day: the 101st is refused naming it", async () => {
     const committed = { ship: DIRECT, board: { filingsPerRun: 36 } };
-    const growth: NetGrowthReading = { reading: "MEASURED", opened: 40, closed: 31 };
+    const growth: NetGrowthReading = { reading: "MEASURED", opened: 31, closed: 40 };
     expect((await gate(99, growth, committed)).rows[0].refusal, "the 100th is within the guard").toBeNull();
     const r = await gate(100, growth, committed);
     expect(r.rows[0].refusal).toBe("OVER_CAP");
     expect(r.refusal ?? "").toContain(`repository cap ${REPO_FILINGS_PER_DAY_RELAXED}`);
+  });
+
+  test("FG-4091: an UNMEASURED read holds an override consumer to 36, never 100", async () => {
+    const committed = { ship: DIRECT, board: { filingsPerRun: 36 } };
+    const growth: NetGrowthReading = { reading: "UNMEASURED", why: "gh timed out" };
+    expect((await gate(35, growth, committed)).rows[0].refusal).toBeNull();
+    const r = await gate(36, growth, committed);
+    expect(r.rows[0].refusal).toBe("OVER_CAP");
+    expect(r.refusal ?? "").toContain("repository cap 36");
   });
 
   test("FG-3934c: an override raises only this checkout's repository, and never lowers another's relaxed guard", async () => {

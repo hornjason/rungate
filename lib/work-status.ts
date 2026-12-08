@@ -624,6 +624,14 @@ export function netGrowthLine(
      * no setting to name, and the repair is a fetch, not a config edit.
      */
     committedUnmeasured?: string | null;
+    /**
+     * The repository budget and the sentence that decided it, from
+     * `repoFilingsCap` over the same basis (#4091). Read only for a basis a
+     * committed `board.filingsPerRun` took for the budget (`forBudget`): then
+     * the line prints it beside the counts, rather than a ceiling that does
+     * not apply to an override.
+     */
+    repository?: { cap: number; why: string };
   },
 ): string {
   const head = `Filing cap: ${decision.cap}`;
@@ -643,6 +651,14 @@ export function netGrowthLine(
   }
   if (basis === null) {
     return `${head}${queue} — set by ship mode or board.filingsPerRun, so the net-growth ceiling does not apply.`;
+  }
+  if (basis.forBudget === true) {
+    const counts =
+      basis.reading === "MEASURED"
+        ? `the repo opened ${basis.opened} and closed ${basis.closed} issue(s) in the last 24h`
+        : `the trailing day's issue counts are UNMEASURED (${basis.why})`;
+    const budget = caps.repository === undefined ? "" : `; the repository budget is ${caps.repository.cap} (${caps.repository.why})`;
+    return `${head}${queue} — set by the committed board.filingsPerRun, which is also the floor under the repository budget: ${counts}${budget}.`;
   }
   if (basis.reading === "UNMEASURED") {
     return (
