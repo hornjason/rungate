@@ -1105,3 +1105,51 @@ describe("round 6: a pathspec is a glob, and `<rev>:<path>` is not", () => {
     }
   });
 });
+
+describe("#4088: inside a pull request the spec is read as the PR leaves it", () => {
+  const PR = { root: "/r", absPath: `/r/${TRACKED}`, realpath: same, prTree: true } as const;
+
+  test("it is read from HEAD, never from origin/main, and nothing is fetched", () => {
+    const git = fakeGit(complete());
+    const r = resolveSpecSource({ ...PR, git: git.run });
+
+    expect(r.kind).toBe("ref");
+    if (r.kind !== "ref") return;
+    expect(r.ref).toBe("HEAD");
+    expect(r.prTree).toBe(true);
+    expect(r.staleness, "HEAD is the job's own checkout: a fetch of origin/main says nothing about it").toBeNull();
+    expect(git.log.some(a => a[0] === "fetch")).toBe(false);
+    expect(git.log).toContainEqual(["rev-parse", "HEAD"]);
+    expect(git.log.flat().some(a => a.includes("origin/main"))).toBe(false);
+  });
+
+  test("the provenance line names HEAD as the PR's tree", () => {
+    const r = resolveSpecSource({ ...PR, git: fakeGit(complete()).run });
+    expect(describeSpecSource(r)).toContain("spec read from HEAD (the PR's tree) at 12345678");
+  });
+
+  test("outside a PR the same fakes still read origin/main (D3 stands)", () => {
+    const git = fakeGit(complete());
+    const r = resolveSpecSource({ root: "/r", absPath: `/r/${TRACKED}`, git: git.run, realpath: same });
+    expect(r.kind === "ref" && r.ref).toBe(DEFAULT_SPEC_REF);
+    expect(r.kind === "ref" && r.prTree).toBe(false);
+    expect(describeSpecSource(r)).toContain("spec read from origin/main");
+  });
+
+  test("a HEAD that cannot be resolved is UNMEASURED, with no fall back to origin/main", () => {
+    const git = fakeGit(complete({ "rev-parse": bad("fatal: ambiguous argument 'HEAD'", 128) }));
+    const r = resolveSpecSource({ ...PR, git: git.run });
+    expect(r.kind).toBe("unmeasured");
+    expect(git.log.flat().some(a => a.includes("origin/main"))).toBe(false);
+  });
+
+  test("a spec HEAD has no copy of, though it is tracked, is UNMEASURED", () => {
+    const git = fakeGit(complete({ "ls-tree": ok("") }));
+    expect(resolveSpecSource({ ...PR, git: git.run }).kind).toBe("unmeasured");
+  });
+
+  test("a `git show` that fails on HEAD is UNMEASURED", () => {
+    const git = fakeGit(complete({ show: bad("fatal: boom", 128) }));
+    expect(resolveSpecSource({ ...PR, git: git.run }).kind).toBe("unmeasured");
+  });
+});
