@@ -21,9 +21,11 @@
  *
  * ## What it refuses, and what it deliberately does not
  *
- * Five refusals, in the order the script reaches them. The first three refuse
+ * Six refusals, in the order the script reaches them. The first three refuse
  * whatever `RUNGATE_REQUIRE_CLOSING_REF` says; the last two only when it is
- * the string `true`, and are an annotation otherwise.
+ * the string `true`, and are an annotation otherwise. The sixth, #4134, sits
+ * between 2 and 3 and also refuses whatever the switch says; it is listed
+ * after the five.
  *
  *  1. **An inert reference:** a closing keyword beside an issue number inside
  *     markup the markdown parser does not scan, for an issue GitHub did not
@@ -50,6 +52,13 @@
  *     pull request closing such an issue is refused whatever its body says
  *     (RELEASE_CLOSES_CARRIER, #3888): `does not complete` does not excuse it.
  *     The PR title decides that, so a payload with no `title` is UNMEASURED.
+ *
+ *  6. **A stray closing reference (#4134):** GitHub's linked set holds an
+ *     issue other than the one the branch names (`w/<N>-<worker>` gives N),
+ *     as when "#4054 closes #4050" in a body closed #4050 beside #4061. The
+ *     refusal quotes the body text that linked it. Only a `w/<N>-<worker>`
+ *     branch is checked; every other shape is not, and the OK line says so
+ *     (#4134). No `headRefName` is UNMEASURED.
  *
  * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
  * just before refusals 4 and 5 are decided: a body that does not show the
@@ -89,6 +98,8 @@ import {
   linkedIssuesInThisRepo,
   owesNoClosingReference,
   type PullRequestAuthor,
+  strayClosingMessage,
+  strayClosingReferences,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
@@ -275,6 +286,30 @@ async function main(): Promise<void> {
   });
   const undeclared = commitClosingReferences(commits, repoNameWithOwner).filter(r => !linkedIssues.has(r.issue));
   if (undeclared.length > 0) refuse(commitClosingMessage(undeclared, prNumber));
+
+  // #4134: the issue the branch names is the one this pull request may close.
+  // GitHub's linked set is compared with it; the body is read only to quote
+  // what linked a stray. Refused whatever the switch says: it closes live work.
+  // A branch naming no issue (release, update bot, ADR) is not checked, and the
+  // OK line says so. Absent `headRefName` is NOT READ, like every field above.
+  const headRefName = (pr as { headRefName?: unknown }).headRefName;
+  if (typeof headRefName !== "string" || headRefName === "") {
+    refuse(
+      "the payload carries no headRefName string, so whether this pull request closes an issue its " +
+        "branch does not name was never read. Add `headRefName` to the query (re-scaffold the " +
+        "workflow). UNMEASURED, not clean.",
+    );
+  }
+  // #4134, ruled at round 5 (rule 5): only a worker branch `w/<N>-<worker>`, the
+  // dispatcher's own form, certainly names an issue. Any other shape (a date, a
+  // topic number, two issues, `rg/<N>`) is read exactly as on main: no new
+  // refusal. The successor issue carries those shapes, which need the tracker.
+  const workerMatch = /^w\/(\d{1,6})-/.exec(headRefName);
+  const branchIssue = workerMatch ? Number(workerMatch[1]) : null;
+  if (branchIssue !== null) {
+    const strays = strayClosingReferences(linkedIssues, branchIssue, pr.body, repoNameWithOwner);
+    if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssue, headRefName));
+  }
 
   // SC-2820, ADR-030 decision 1: an ADR with a plan that still says
   // `proposed` cannot be merged, so the owner's merge is never the step that
@@ -570,7 +605,8 @@ async function main(): Promise<void> {
   // doing the thing round 2 found it was not doing.
   const links =
     linkedIssues.size > 0 ? `links ${linkedIssues.size} issue(s)` : "links none and claims none";
-  console.log(`closing references OK: PR #${prNumber} ${links}.`);
+  const strayNote = branchIssue === null ? ` Its branch is not a worker branch w/<N>-<worker>, so it was not checked for strays (#4134).` : "";
+  console.log(`closing references OK: PR #${prNumber} ${links}.${strayNote}`);
 }
 
 await main();
