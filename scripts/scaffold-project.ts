@@ -12,7 +12,7 @@ import { basename } from "path";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
-import { acknowledgeCommand, applyAiReviewFlag, applySetupFlags, LIVE_SETUP_PROBES, parseSetupFlags, printOwedSteps } from "../lib/scaffold/setup-steps";
+import { acknowledgeCommand, applyAiReviewFlag, auditWriteFlagRefusal, applySetupFlags, LIVE_SETUP_PROBES, parseSetupFlags, printOwedSteps } from "../lib/scaffold/setup-steps";
 import { parseBotFlag } from "../lib/scaffold/setup-bot";
 import { parseAiReviewFlags, reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
@@ -49,6 +49,12 @@ const profileFlag = args.find(arg => arg.startsWith('--profile='))?.split('=')[1
 
 if (!projectPath) {
   console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]");
+  process.exit(1);
+}
+// #4066: before anything runs, so a refused audit has applied nothing.
+const auditRefusal = auditWriteFlagRefusal(args, fix);
+if (auditRefusal !== null) {
+  console.error(`ERROR: ${auditRefusal}`);
   process.exit(1);
 }
 if (boardFlags.kind === "refused") {

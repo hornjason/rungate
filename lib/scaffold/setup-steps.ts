@@ -195,6 +195,21 @@ export function parseSetupFlags(args: string[]): { setup: boolean; acknowledge: 
   };
 }
 
+/** The flags that write to GitHub or to the config, however the run is dispatched. `--setup` alone is not here: in an audit it is a read. */
+export const AUDIT_WRITE_FLAGS: readonly string[] = ["--board", "--hold-labels", "--bot", "--protect", "--merge-settings", "--require-closing-ref"];
+
+/**
+ * #4066: an audit (no `--fix`) rehearses against a clone, and none of these flags can be
+ * rehearsed — each writes to GitHub or the real config. So an audit that is handed one is
+ * refused with the reason, rather than quietly applying it. Returns the refusal, or null.
+ */
+export function auditWriteFlagRefusal(args: string[], fix: boolean): string | null {
+  if (fix) return null;
+  const named = AUDIT_WRITE_FLAGS.filter(f => args.some(a => a === f || a.startsWith(`${f}=`)));
+  if (named.length === 0) return null;
+  return `an audit (no --fix) writes nothing outside its clone, and ${named.join(", ")} write${named.length === 1 ? "s" : ""} to GitHub or the config, so nothing was applied. Add --fix to apply, or drop the flag to audit.`;
+}
+
 /** Record one acknowledgement under the active gh login. Never throws: the message says what happened. */
 export function acknowledgeCommand(projectPath: string, step: string | null, run: Run): { ok: boolean; message: string } {
   try {
