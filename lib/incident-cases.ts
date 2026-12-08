@@ -123,6 +123,110 @@ function duplicateProblems(rows: IncidentCase[]): string[] {
   return out;
 }
 
+// ── Who confirmed (#4087) ─────────────────────────────────────────────────
+//
+// `confirmedBy` is a string, and a string is whatever its writer typed: the
+// tree cannot show who wrote it, and a squash merge replaces the commit's
+// author with the pull request's opener. So the proof is GitHub's reading of
+// the commit that wrote the line, recorded in `confirmations.json` with the
+// command that re-reads it. GitHub reports `verified: true` only for a commit
+// it signed or whose signature it checked, so an agent running
+// `git -c user.name=... commit` cannot produce one authored by a person.
+
+/** The people allowed to confirm a case, by GitHub login. */
+export const CONFIRMERS: readonly string[] = ["hornjason"];
+
+export const CONFIRMATIONS_PATH = "evals/incident-cases/confirmations.json";
+
+/** What GitHub said about the commit that wrote one row's `confirmedBy`. */
+export interface ConfirmationRecord {
+  causedBy: number;
+  commit: string;
+  authorLogin: string | null;
+  committerLogin: string | null;
+  verified: boolean;
+  reason: string;
+}
+
+/** An account an agent runs as: a GitHub App (`x[bot]`) or a `-bot` user. */
+export const isAgentLogin = (login: string): boolean => /\[bot\]$|-bot$/i.test(login);
+
+/** `gh api` for one commit, as the fields the record keeps. */
+export const COMMIT_JQ = "{commit: .sha, authorLogin: .author.login, committerLogin: .committer.login, verified: .commit.verification.verified, reason: .commit.verification.reason}";
+
+/** Read one commit's record through `run`, which returns `gh api`'s stdout or throws. */
+export function readConfirmationRecord(
+  causedBy: number,
+  sha: string,
+  run: (args: string[]) => string,
+): ConfirmationRecord | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(run(["api", `repos/hornjason/rungate/commits/${sha}`, "--jq", COMMIT_JQ]));
+  } catch {
+    return null;
+  }
+  const o = raw as Record<string, unknown> | null;
+  if (typeof o !== "object" || o === null || typeof o.commit !== "string") return null;
+  const login = (v: unknown): string | null => (typeof v === "string" ? v : null);
+  return {
+    causedBy,
+    commit: o.commit,
+    authorLogin: login(o.authorLogin),
+    committerLogin: login(o.committerLogin),
+    verified: o.verified === true,
+    reason: typeof o.reason === "string" ? o.reason : "",
+  };
+}
+
+/**
+ * One problem per confirmed row whose confirmation a person did not
+ * demonstrably write. A row with no `confirmedBy` has nothing to prove.
+ * Every test below can fail: an agent-authored commit, an unsigned one, a
+ * name off the list, and a record for another row each name themselves.
+ */
+export function confirmationProblems(
+  rows: readonly IncidentCase[],
+  records: readonly ConfirmationRecord[],
+  confirmers: readonly string[] = CONFIRMERS,
+): string[] {
+  const out: string[] = [];
+  for (const row of rows) {
+    if (row.confirmedBy === null) continue;
+    const name = `case ${row.causedBy}`;
+    const who = row.confirmedBy;
+    if (!confirmers.includes(who)) {
+      out.push(`${name}: confirmedBy "${who}" is not one of the named confirmers (${confirmers.join(", ")})`);
+      continue;
+    }
+    const rec = records.find(r => r.causedBy === row.causedBy);
+    if (!rec) {
+      out.push(`${name}: confirmedBy "${who}" has no record in ${CONFIRMATIONS_PATH} of the commit that wrote it`);
+      continue;
+    }
+    if (rec.authorLogin !== who) {
+      out.push(`${name}: commit ${rec.commit.slice(0, 8)} was authored by ${rec.authorLogin ?? "no GitHub account"}, not by ${who}`);
+    } else if (isAgentLogin(rec.authorLogin)) {
+      out.push(`${name}: commit ${rec.commit.slice(0, 8)} was authored by ${rec.authorLogin}, an agent account`);
+    }
+    if (!rec.verified || rec.reason !== "valid") {
+      out.push(`${name}: commit ${rec.commit.slice(0, 8)} is not GitHub-verified (${rec.reason || "no reason given"}), so its author field proves nothing`);
+    }
+  }
+  return out;
+}
+
+/** Read the confirmation records under a project root. An absent file is no records. */
+export function readConfirmationRecords(root: string): ConfirmationRecord[] | { problem: string } {
+  try {
+    const parsed = JSON.parse(readFileSync(join(root, CONFIRMATIONS_PATH), "utf-8")) as { confirmations?: unknown };
+    if (!Array.isArray(parsed.confirmations)) return { problem: `${CONFIRMATIONS_PATH} has no \`confirmations\` array` };
+    return parsed.confirmations as ConfirmationRecord[];
+  } catch (e) {
+    return { problem: `${CONFIRMATIONS_PATH} could not be read (${(e as Error).message})` };
+  }
+}
+
 /** Read the set from its text. */
 export function parseIncidentCases(text: string): IncidentCaseReading {
   let parsed: unknown;

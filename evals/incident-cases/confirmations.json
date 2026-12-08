@@ -1,0 +1,14 @@
+{
+  "readWith": "gh api repos/hornjason/rungate/commits/<commit> --jq '{commit: .sha, authorLogin: .author.login, committerLogin: .committer.login, verified: .commit.verification.verified, reason: .commit.verification.reason}'",
+  "readOn": "2026-12-08",
+  "confirmations": [
+    {
+      "causedBy": 2991,
+      "commit": "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
+      "authorLogin": "hornjason",
+      "committerLogin": "web-flow",
+      "verified": true,
+      "reason": "valid"
+    }
+  ]
+}
