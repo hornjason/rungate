@@ -190,3 +190,42 @@ describe("#4121 round 3: an expansion the guard sees only as spelling", () => {
     expect(parseCloseTarget(`gh issue view $N --repo a/b`, env).kind).toBe("none");
   });
 });
+
+describe("#4135: expansion is decided once, at the producer", () => {
+  const V = CLOSE.slice(9);
+  test.each([
+    ["a command word and an argument built by variables", `A='gh issue'; B='${V} 5 --repo p/y'; $A $B`],
+    ["a verb variable after a flag", `V='issue ${V}'; gh --repo protected/y $V 23`],
+    ["a double-quoted command word", `G=gh; "$G" issue ${V} 23 --repo protected/y`],
+    ["a variable in the verb slot", `gh issue $V 5 --repo p/y`],
+    ["a close made by --state and a variable", `bun scripts/github-op.ts issue-update --issue 5 --repo p/y --state $S`],
+  ])("%s is refused", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+
+  test("an expansion in a single-quoted word is meta too", () => {
+    expect(parseCloseTarget(`${CLOSE} 23 --repo a/b --comment 'costs $5'`, env).kind).toBe("ambiguous");
+  });
+
+  test("gh commands with an expansion past the noun and verb are not closes", () => {
+    expect(parseCloseTarget(`gh api repos/$OWNER/x/issues --jq .`, env).kind).toBe("none");
+    expect(parseCloseTarget(`gh pr view $N --repo a/b`, env).kind).toBe("none");
+  });
+});
+
+describe("#4135: a comment does not hide a close beside it", () => {
+  const COMMENT = `gh issue comment 5 --body ok`;
+  test("a close after a comment in one line is vetted, with its own repo", () => {
+    expect(parseCloseTarget(`${COMMENT} && ${CLOSE} 23 --repo protected/y`, env, true)).toEqual(one("23", "protected/y"));
+  });
+  test("a close before a comment is vetted too", () => {
+    expect(parseCloseTarget(`${CLOSE} 23 --repo protected/y; ${COMMENT}`, env, true)).toEqual(one("23", "protected/y"));
+  });
+  test("a close the guard cannot place beside a comment is refused", () => {
+    expect(parseCloseTarget(`${COMMENT} && gh iss$X ${CLOSE.slice(9)} 23`, env, true).kind).toBe("ambiguous");
+  });
+  test("a comment whose quoted body only mentions a close stays allowed", () => {
+    expect(parseCloseTarget(`gh issue comment 5 --body "do not run ${CLOSE} 23 --repo a/b"`, env, true).kind).toBe("none");
+    expect(parseCloseTarget(`gh issue comment 5 --body "ran \`${CLOSE} 23\` earlier"`, env, true).kind).toBe("none");
+  });
+});

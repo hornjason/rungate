@@ -221,7 +221,9 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   const endWord = () => {
     // `#23` is what an operator types for an issue; any other leading `#` would
     // start a shell comment the guard does not model.
-    if (has) commands[commands.length - 1].push({ text, meta: meta && !(!quoted && /^#\d+$/.test(text)), quoted });
+    // The one place expansion is decided (#4135): a `$` or backtick anywhere in
+    // the word, quoted or not, makes it meta. Every reader tests only `meta`.
+    if (has) commands[commands.length - 1].push({ text, meta: (meta || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted });
     text = "";
     has = false;
     meta = false;
@@ -408,14 +410,11 @@ function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
 }
 
 /** `github-op.ts issue-update --flag value ...`, which is strictly `--flag value`. */
-/** A `$` or backtick left in a word's text: even inside double quotes the shell expands it, and the guard sees only the spelling. */
-const EXPANDS = /[$`]/;
-
 function readOpClose(words: ShellWord[], at: number): CommandRead {
   const flags = new Map<string, string>();
   for (let i = at + 2; i < words.length; i++) {
     const w = words[i];
-    if (w.meta || EXPANDS.test(w.text)) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
+    if (w.meta) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
     if (!w.text.startsWith("--") || w.text.length < 3) {
       return { kind: "ambiguous", reason: `the argument ${w.text} is not a --flag value pair — run the close on its own` };
     }
@@ -424,7 +423,7 @@ function readOpClose(words: ShellWord[], at: number): CommandRead {
     if (eq >= 0) { flags.set(w.text.slice(2, eq), w.text.slice(eq + 1)); continue; }
     i++;
     if (i >= words.length) return { kind: "ambiguous", reason: `the flag ${w.text} has no value` };
-    if (words[i].meta || EXPANDS.test(words[i].text)) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
+    if (words[i].meta) return { kind: "ambiguous", reason: UNQUOTED_EXPANSION };
     flags.set(w.text.slice(2), words[i].text);
   }
   if (flags.get("state") !== "closed") return { kind: "other" };
@@ -460,15 +459,28 @@ function commandMentionsClose(words: ShellWord[]): boolean {
   if (CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
   const texts = words.map(w => w.text);
   if (words.some(w => w.meta) && texts.includes("issue") && texts.includes("close")) return true;
-  // The verb slot itself an expansion: `gh issue $V 23`, `$G issue $V 23`.
-  const at = texts.indexOf("issue");
-  const headIsGh = (texts[0] ?? "").split("/").pop() === "gh" || words[0]?.meta;
-  if (at >= 0 && headIsGh && words[at + 1] && (words[at + 1].meta || EXPANDS.test(words[at + 1].text))) return true;
-  // gh's noun or verb slot an expansion that makes `issue` or `close` itself:
-  // `gh iss$X close 23`, `gh $V close 23`. No literal `issue` is left to find.
-  if ((texts[0] ?? "").split("/").pop() === "gh" && words.slice(1, 3).some(w => w.meta || EXPANDS.test(w.text))) return true;
+  // gh's noun slot an expansion (`gh iss$X close 23`, `$G $V 23`), or its verb
+  // slot one after the noun `issue` (`gh issue $V 23`): flags before them are
+  // stepped over, so `gh --repo a/b $V 23` is read too. A command word that is
+  // an expansion and no path (`$G`) may be gh itself.
+  const head = texts[0] ?? "";
+  if (head.split("/").pop() === "gh" || (words[0]?.meta && !head.includes("/"))) {
+    let noun: string | undefined;
+    for (let i = 1; i < words.length; i++) {
+      const f = readGhFlag(words, i);
+      if (f === "help" || (f && "bad" in f)) continue;
+      if (f) { i = f.next; continue; }
+      if (noun === undefined) {
+        if (words[i].meta) return true;
+        noun = words[i].text;
+        continue;
+      }
+      if (noun === "issue" && words[i].meta) return true;
+      break;
+    }
+  }
   // github-op's --state (or any value) supplied by an expansion, quoted or not.
-  return texts.some(t => t.endsWith("github-op.ts")) && texts.includes("issue-update") && words.some(w => w.meta || EXPANDS.test(w.text));
+  return texts.some(t => t.endsWith("github-op.ts")) && texts.includes("issue-update") && words.some(w => w.meta);
 }
 
 /** Every word of the command and of every string argument inside it, joined: what an assignment could be spelled in. */
@@ -488,6 +500,7 @@ function collectCloses(
   src: string,
   env: NodeJS.ProcessEnv,
   depth: number,
+  skipComments = false,
 ): { closes: CloseRead[]; unresolved: number; problem?: string } {
   const out = { closes: [] as CloseRead[], unresolved: 0 };
   const commands = tokenizeShell(src);
@@ -524,6 +537,10 @@ function collectCloses(
     }
     if (!words.length) continue;
     const base = words[0].text.split("/").pop() ?? "";
+    // A comment command's quoted body only mentions a close; the hook has
+    // already checked its template. Every OTHER command of the line is still read.
+    if (skipComments && ((base === "gh" && words[1]?.text === "issue" && words[2]?.text === "comment") ||
+      (words.some(w => w.text.endsWith("github-op.ts")) && words.some(w => w.text === "comment")))) continue;
     let read: CommandRead = { kind: "other" };
     if (base === "gh") {
       read = readGhClose(words, env);
@@ -548,7 +565,7 @@ function collectCloses(
   return out;
 }
 
-export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env): CloseTarget {
+export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
   // — flag first, number last, which gh accepts — matched nothing, returned
@@ -561,6 +578,14 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   if (!CLOSE_INVOCATION.test(command) && !wordsMentionClose(command, 0)) return { kind: "none" };
 
   const ambiguous = (reason: string): CloseTarget => ({ kind: "ambiguous", reason });
+
+  // A comment command (`skipComments`, set by the hook) is not a close, but the
+  // line may hold one beside it (#4135): when no OTHER command of the line
+  // closes or could close, the comment's own text decides nothing.
+  if (skipComments) {
+    const beside = collectCloses(command, env, 0, true);
+    if (!beside.problem && beside.closes.length === 0 && beside.unresolved === 0) return { kind: "none" };
+  }
 
   // Indirection that cannot be resolved from the source text. `gh` acts on
   // the expanded command; we only ever see what was typed.
@@ -584,7 +609,7 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   // the WORDS (tokenizeShell), so flags, the issue number and the repository
   // come only from where gh reads them (#4121). Anything it cannot place is
   // refused, never guessed.
-  const found = collectCloses(command, env, 0);
+  const found = collectCloses(command, env, 0, skipComments);
   if (found.problem) return ambiguous(`${found.problem}`);
   if (found.closes.length !== 1 || found.unresolved > 0) {
     return ambiguous(
