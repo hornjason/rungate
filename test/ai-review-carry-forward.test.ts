@@ -1402,7 +1402,7 @@ describe("AC-5 (Increment 1c): the ledger snapshot is gone, writer and wiring to
     expect(r.carried, "deleting the snapshot stopped findings being carried").toHaveLength(1);
   });
 
-  test("AC-5: the adjudicator reads four AI_REVIEW_* variables, and the snapshot is not one", () => {
+  test("AC-5: the adjudicator reads five AI_REVIEW_* variables, and the snapshot is not one", () => {
     // The property the nine deleted cases lacked. They proved a producer; this
     // proves there is a consumer, by reading the consumer.
     const script = readFileSync(join(ROOT, "scripts", "ai-review-findings.ts"), "utf8");
@@ -1417,13 +1417,16 @@ describe("AC-5 (Increment 1c): the ledger snapshot is gone, writer and wiring to
     // extractor reads source text, so that is what it can be wrong about.
     // The third since #1357: the changed files' line counts, which the
     // changed-files step writes before the reviewer runs.
-    expect(read, "the adjudicator no longer reads exactly these three AI_REVIEW_* variables itself")
+    // The fourth since #4062: the replay mode, set by the unchanged-diff step on its one
+    // command, which drops every gate but the split gate.
+    expect(read, "the adjudicator no longer reads exactly these four AI_REVIEW_* variables itself")
       .toEqual([
         "AI_REVIEW_BALLOT_DIR_ENV",
         "AI_REVIEW_THREADS_PATH_VAR",
         "AI_REVIEW_LINE_COUNTS_PATH_VAR",
+        "AI_REVIEW_SPLIT_REPLAY_VAR",
       ]);
-    // The fourth since #2257: the checkout the suppression gate reads cited
+    // The fifth since #2257: the checkout the suppression gate reads cited
     // lines from, because the generated step runs this outside the checkout.
     // Since #2669 it is read through `suppressionCheckoutRoot()`, the one
     // function the threads poster reads it through too, so it is asserted by

@@ -46,7 +46,7 @@ import {
   populationOwed,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_LEDGER_UNCHANGED_KEY } from "../lib/ai-review-rounds";
-import { headCovered } from "../scripts/ai-review-answered";
+import { headCovered, jsonValues } from "../scripts/ai-review-answered";
 import {
   AI_REVIEW_LEDGER_UNCHANGED_FIELD,
   AI_REVIEW_THREAD_KEY_MARKER,
@@ -341,6 +341,14 @@ function runScript(opts: {
   trigger: "reply" | "review";
   graphqlFails?: boolean;
   runsFail?: boolean;
+  /** #4022: the comments read fails outright (a token or network error). */
+  commentsFail?: boolean;
+  /**
+   * #4022: a `gh` older than 2.48, which has no `--slurp`: it refuses the flag,
+   * and `--paginate` alone prints each page's array one after another, not
+   * wrapped in one. Ubuntu 24.04's packaged `gh` is 2.45.
+   */
+  oldGh?: boolean;
   postFails?: boolean;
   noPr?: boolean;
   /** CRC-B18: what the contents and commit calls serve. Absent, they are unexpected calls. */
@@ -356,18 +364,27 @@ function runScript(opts: {
       for (const [sha, body] of Object.entries(opts.head.commits)) writeFileSync(join(dir, `commit-${sha}.json`), JSON.stringify(body));
       headCases = `
   *contents/*) a="\${@: -1}"; p="\${a#*contents/}"; p="\${p%%\\?*}"; f="$D/files/\${p//\\//_}"; if [ -f "$f" ]; then cat "$f"; else echo "404" >&2; exit 1; fi ;;
-  *pulls/*/commits*) cat "$D/prcommits.json" ;;
+  *pulls/*/commits*) ${opts.oldGh ? 'case "$*" in *--slurp*) echo "unknown flag: --slurp" >&2; exit 1 ;; esac; ' : ""}cat "$D/prcommits.json" ;;
   *repos/*/commits/*) a="\${@: -1}"; cat "$D/commit-\${a##*/}.json" ;;`;
     }
     writeFileSync(join(dir, "threads.json"), JSON.stringify(opts.threads));
     writeFileSync(join(dir, "runs.json"), JSON.stringify(opts.runs));
-    writeFileSync(join(dir, "comments.json"), JSON.stringify(opts.comments));
+    writeFileSync(
+      join(dir, "comments.json"),
+      opts.oldGh ? (opts.comments as unknown[]).map(p => JSON.stringify(p)).join("") : JSON.stringify(opts.comments),
+    );
     const stub = `#!/bin/bash
 D="${dir}"
 case "$*" in${headCases}
   *graphql*) ${opts.graphqlFails ? 'echo "boom" >&2; exit 1' : 'cat "$D/threads.json"'} ;;
   *actions/workflows/ai-review.yml/runs*) ${opts.runsFail ? 'echo boom >&2; exit 1' : 'cat "$D/runs.json"'} ;;
-  *issues/*/comments*) cat "$D/comments.json" ;;
+  *issues/*/comments*) ${
+    opts.commentsFail
+      ? 'echo "HTTP 502" >&2; exit 1'
+      : opts.oldGh
+        ? 'case "$*" in *--slurp*) echo "unknown flag: --slurp" >&2; exit 1 ;; esac; cat "$D/comments.json"'
+        : 'cat "$D/comments.json"'
+  } ;;
   *statuses/*) ${opts.postFails ? 'echo denied >&2; exit 1' : 'printf \'%s\\n\' "$@" >> "$D/status.log"'} ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
@@ -543,6 +560,83 @@ describe("ai-review-answered: the script sets the status", () => {
     expect(r.status).toBeNull();
     expect(r.code).toBe(0);
     expect(r.out).toContain("no pull request");
+  });
+});
+
+// #4022: on fleetglass PR #222 every reply turned the status into "no measured
+// round" although the ledger held two measured rounds for the head. The cause
+// is not confirmed. One mechanism that produces exactly this status, and the
+// one these cases exercise: the comments read asked for `--slurp`, a `gh` older
+// than 2.48 refuses it, and the failed read was written as a ledger with no
+// round. Two properties: the ledger is read on a `gh` with no `--slurp`, and a
+// ledger that could not be read is reported as that, whatever the cause.
+describe("ai-review-answered: a reply reads the head's measured round (#4022)", () => {
+  const ranOk = { workflow_runs: [{ name: "AI Review", status: "completed", conclusion: "success" }] };
+  const other = { id: 5, body: "looks good", user: { login: "someone", type: "User" } };
+  const answered = () => graphqlThreads([finding("A finding", { replies: [person("fixed in abc1234")] })]);
+
+  test("every thread replied, the ledger on page 2, a gh with no --slurp: success", () => {
+    const r = runScript({ threads: answered(), runs: ranOk, comments: [[other], [LEDGER(HEAD)]], trigger: "reply", oldGh: true });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+    expect(r.status!.description).not.toContain("no measured round");
+  });
+
+  test("control: one thread unreplied, the same gh, is still the thread owed", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A finding", { replies: [person("fixed")] }), finding("Another one")]),
+      runs: ranOk,
+      comments: [[other], [LEDGER(HEAD)]],
+      trigger: "reply",
+      oldGh: true,
+    });
+    expect(r.status).toMatchObject({ state: "failure" });
+    expect(r.status!.description).toContain("1 thread(s) owe a reply");
+  });
+
+  test("control: a ledger with no round for the head, on the same gh, is still 'no measured round'", () => {
+    const r = runScript({ threads: answered(), runs: ranOk, comments: [[other], [LEDGER(OLD)]], trigger: "reply", oldGh: true });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("no measured round");
+  });
+
+  test("a comments read that fails says the ledger was not read, and why, not 'no review ran'", () => {
+    const r = runScript({ threads: answered(), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "reply", commentsFail: true });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("ledger not read");
+    expect(r.status!.description).toContain("HTTP 502");
+    expect(r.status!.description).not.toContain("no review ran");
+  });
+
+  test("jsonValues: concatenated pages, a slurped document and brackets inside strings all read", () => {
+    expect(jsonValues('[{"a":1}][{"a":2}]')).toEqual([[{ a: 1 }], [{ a: 2 }]]);
+    expect(jsonValues('[[{"a":1}],[{"a":2}]]').flat(2)).toEqual([{ a: 1 }, { a: 2 }]);
+    expect(jsonValues('[{"body":"]\\"[ } {"}]\n[]')).toEqual([[{ body: ']"[ } {' }], []]);
+    expect(jsonValues("")).toEqual([]);
+  });
+
+  test("jsonValues: a truncated page throws, so it is never read as fewer comments", () => {
+    expect(() => jsonValues('[{"a":1}][{"a":')).toThrow();
+  });
+
+  test("the decision: a ledger that was asked for and not read names why, and a read one with no round does not", () => {
+    const unread = answeredStatus({
+      trigger: "reply",
+      threads: [],
+      head: { completedConclusions: ["success"], roundMeasured: false, ledgerUnread: "the comments could not be listed (HTTP 502)" },
+      headSha: HEAD,
+    });
+    expect(unread).toMatchObject({ write: true, state: "error" });
+    expect((unread as { description: string }).description).toContain("ledger not read: the comments could not be listed");
+    const none = answeredStatus({ trigger: "reply", threads: [], head: { completedConclusions: ["success"], roundMeasured: false }, headSha: HEAD });
+    expect((none as { description: string }).description).toContain("no measured round");
+  });
+
+  test("a ledger comment that cannot be parsed says so too", () => {
+    const broken = { ...LEDGER(HEAD), body: "<!-- rungate:ai-review-ledger:v1 -->\n```json\n{ not json\n```" };
+    const r = runScript({ threads: answered(), runs: ranOk, comments: [[broken]], trigger: "reply" });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("ledger not read");
   });
 });
 
@@ -822,8 +916,17 @@ describe("CRC-B18: the script reads the head's file and the pull request's commi
     },
     ...over,
   });
-  const run = (head: ReturnType<typeof base>) =>
-    runScript({ threads: graphqlThreads([keyed()]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", head });
+  const run = (head: ReturnType<typeof base>, oldGh = false) =>
+    runScript({ threads: graphqlThreads([keyed()]), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", head, oldGh });
+
+  // #4022: the commits read must not ask for `--slurp` either; a gh older than
+  // 2.48 refuses it, and the removed-line path would then never run.
+  test("a gh with no --slurp still lists the pull request's commits: success naming the removing commit", () => {
+    const r = run(base({}), true);
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.status).toMatchObject({ state: "success" });
+    expect(r.status!.description).toContain(COMMIT_FIX.slice(0, 7));
+  });
 
   test("text gone at the head, removed by a commit on the pull request: success naming that commit", () => {
     const r = run(base({}));

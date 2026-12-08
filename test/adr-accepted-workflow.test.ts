@@ -555,14 +555,30 @@ describe("#2239: the board steps run whether or not an earlier step refused", ()
     for (const s of board) expect(s.if, `${s.name} is skipped by an earlier refusal`).toBe(BOARD_STEP_IF);
   });
 
-  test("#2239: the planning steps keep the implicit success() — a refused plan stops the next plan step", () => {
+  test("#2239: the filing steps keep the implicit success() — a refused plan-spec stops plan-issues", () => {
     // The pair: without it the case above passes against a workflow that put
-    // `!cancelled()` on every step, where a refused plan-spec would hand
+    // `!cancelled()` on every step, where a refused engine plan-spec would hand
     // plan-issues milestones that do not exist.
-    const plan = steps.filter(s => /plan-spec |plan-issues --decompose|plan-issues --place|plan-deps /.test(runOf(s)));
-    // plan-spec twice (engine spec, then each family, #2895), decompose, place, plan-deps twice (engine prefix, then each family).
-    expect(plan).toHaveLength(6);
-    for (const s of plan) expect(s.if).toBe("steps.accepted.outputs.any == 'true'");
+    const filing = steps.filter(s => /plan-spec "\$SPEC"|plan-issues --decompose/.test(runOf(s)));
+    expect(filing.map(s => s.name)).toEqual(["Milestones from the engine spec's placement table", "Issues and blocked-by edges from each accepted ADR"]);
+    for (const s of filing) expect(s.if).toBe("steps.accepted.outputs.any == 'true'");
+    // And neither swallows its own failure: a continue-on-error on decompose
+    // would let placement run AND turn the job green (#4064).
+    for (const s of filing) expect(s["continue-on-error"], s.name).toBeUndefined();
+  });
+
+  test("#4064: the placement steps run after a refused decompose, so a board-add refusal under GITHUB_TOKEN does not lose the milestones", () => {
+    // Run 47921301478 (2026-12-07): plan-issues filed #4036 and #4037, its own
+    // board add was refused under GITHUB_TOKEN, and every step below it was
+    // skipped — the issues were never placed in a phase. --place and the
+    // links read the whole tracker and write what is missing, so they depend on
+    // no earlier step succeeding; the run is still red when decompose failed.
+    const placement = steps.filter(s => /families\.tsv|plan-issues --place|plan-deps /.test(runOf(s)));
+    // families read, per-family milestones, --place, links (engine prefix), links (each family).
+    expect(placement).toHaveLength(5);
+    for (const s of placement) expect(s.if, `${s.name} is skipped by a refused decompose`).toBe(BOARD_STEP_IF);
+    // None of them swallows the failure with continue-on-error: the run stays red.
+    for (const s of placement) expect(s["continue-on-error"], s.name).toBeUndefined();
   });
 });
 
@@ -608,10 +624,11 @@ describe("SC-2738: the generated workflow runs the six steps in order", () => {
     expect(at.every(i => i >= 0), `every command is present: ${JSON.stringify(at)}`).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     // Every step after the read is gated on it, so an edit to an accepted ADR
-    // runs nothing. The three board steps are ALSO not gated on the steps
-    // before them (#2239, below), so their condition carries `!cancelled()`.
-    for (const i of at.slice(1, 4)) expect(steps[i].if).toBe("steps.accepted.outputs.any == 'true'");
-    for (const i of at.slice(4)) expect(steps[i].if).toBe(BOARD_STEP_IF);
+    // runs nothing. The placement and board steps are ALSO not gated on the
+    // filing steps before them (#4064 and #2239, below), so their condition
+    // carries `!cancelled()`; only plan-spec and decompose keep success().
+    for (const i of at.slice(1, 3)) expect(steps[i].if).toBe("steps.accepted.outputs.any == 'true'");
+    for (const i of at.slice(3)) expect(steps[i].if).toBe(BOARD_STEP_IF);
     // #3202: membership comes first, so the Criteria column and the top-up see
     // the issues this run filed.
     expect(runOf(steps[at[4]])).toContain("--write");
@@ -1425,7 +1442,9 @@ describe("#2895: adr-accepted places what it files, in every spec family", () =>
     expect([decompose, place, deps].every(i => i >= 0), JSON.stringify([decompose, place, deps])).toBe(true);
     expect(decompose).toBeLessThan(place);
     expect(place).toBeLessThan(deps);
-    expect(steps[place].if).toBe(steps[decompose].if);
+    // #4064: --place does NOT share decompose's if: — it runs after a refused decompose.
+    expect(steps[decompose].if).toBe("steps.accepted.outputs.any == 'true'");
+    expect(steps[place].if).toBe(BOARD_STEP_IF);
     expect(runOf(steps[place])).toContain("--write");
     expect(steps[place].env.GITHUB_TOKEN).toBe("${{ secrets.GITHUB_TOKEN }}");
   });
@@ -1438,7 +1457,7 @@ describe("#2895: adr-accepted places what it files, in every spec family", () =>
     expect(perFamily).toBeLessThan(at("plan-issues --place"));
     expect(JSON.stringify(steps[families].env ?? {}), "the families read holds no token").not.toContain("secrets.");
     expect(steps[perFamily].env.GITHUB_TOKEN).toBe("${{ secrets.GITHUB_TOKEN }}");
-    expect(steps[perFamily].if).toBe("steps.accepted.outputs.any == 'true'");
+    expect(steps[perFamily].if).toBe(BOARD_STEP_IF);
   });
 
   /**
