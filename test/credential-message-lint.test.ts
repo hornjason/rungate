@@ -23,7 +23,9 @@
  *
  * Scope: output that reaches an assertion, a message, a throw or a return. NOT
  * covered, so a reader does not take the check for more than it is: a command's
- * `stdio: "inherit"`; a value stored on `this` or a class field; the command
+ * `stdio: "inherit"`; a value stored on `this` or a class field; a runner whose arguments omit `gh` (`runGh(["auth", "token"])`, `runCli("auth token")`, an in-file
+ * wrapper that supplies it), and a printer passed by member reference (`forEach(sink.show)`): both
+ * are the successor issue, which tries a name-free rule (#4058 decision, split); the command
  * aliased (`const x = execSync; x("gh auth token")`) or named by a function
  * parameter; a `yield`; a helper in another file that returns the output (only a
  * helper whose name says `gh`/`run`/`exec` is followed there). It also refuses a
@@ -57,7 +59,6 @@ const MUTATORS = new Set(["push", "unshift", "set", "add", "splice", "append", "
 const NOT_A_COMMAND = /^(expect|describe|it|test|assert|beforeEach|afterEach|beforeAll|afterAll)\b/;
 // A call runs a command when its name says so (`execSync`, `Bun.spawn`, `run`, `runGh`, `$`); a
 // parser or a formatter that is merely GIVEN the text of a command does not run it.
-const IMPLIES_GH = /^gh|gh[A-Z]|Gh/;
 const RUNS_A_COMMAND = /exec|spawn|run|shell|cmd|command|capture|proc|^sh$|^bash$|^\$$|^git$|^gh|gh[A-Z]|Gh/;
 
 const TOKEN_CMD = /\bgh(?:\.exe)?\b[^\n]*?\bauth\s+token\b/;
@@ -105,11 +106,10 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
   return [];
 }
 
-/** `impliedGh`: the callee is itself a gh runner (`runGh(["auth", "token"])`), so the arguments omit `gh`. */
-function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker, impliedGh = false): boolean {
+/** The call spells `gh` itself. A runner whose arguments omit `gh` is not recognised here: #4058 successor. */
+function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
   const pieces = operands.flatMap((o) => commandPieces(o, checker));
-  // A runner handed `["auth", "token"]` has left `gh` out, whatever the runner is called and wherever it comes from.
-  const text = [...(impliedGh || pieces[0] === "auth" ? ["gh"] : []), ...pieces].join(" ").replace(/\s+/g, " ");
+  const text = pieces.join(" ").replace(/\s+/g, " ");
   if (TOKEN_CMD.test(text)) return true;
   const status = STATUS_CMD.exec(text);
   return !!status && SHOW_TOKEN.test(text.slice(status.index));
@@ -161,11 +161,8 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       return runsACommand(node.tag.getText()) && spellsCredentialCommand([node.template], checker);
     }
     if (ts.isCallExpression(node)) {
-      // A wrapper written in this file, whatever it is called: `const run = (...a) => spawnSync("gh", a)` whose caller spells the rest.
-      const fn = localFunction(node);
-      if (fn && /\bgh\b/.test(fn.getText()) && runsACommandInside(fn)) return spellsCredentialCommand(node.arguments, checker, true);
       if (!runsACommand(calleeText(node))) return false;
-      return spellsCredentialCommand(node.arguments, checker, IMPLIES_GH.test(calleeText(node).split(".").pop() ?? ""));
+      return spellsCredentialCommand(node.arguments, checker);
     }
     return false;
   };
@@ -435,23 +432,12 @@ const MUST_REFUSE: Record<string, string> = {
     expect(lines[2]).toBe("");`,
   "a slice of an array is whole lines": `
     expect(execSync("gh auth token").toString().split("\\n").slice(0, 1)).toEqual([]);`,
-  "a gh runner whose arguments omit gh": `
-    expect(runGh(["auth", "token"]).stdout).toBe("");`,
-  "a wrapper written in the file": `
-    const gh = (...a: string[]) => spawnSync("gh", a);
-    expect(gh("auth", "token").stdout).toBe("");`,
   "an options-object spawn": `
     expect(Bun.spawnSync({ cmd: ["gh", "auth", "token"] }).stdout.toString()).toBe("");`,
   "the callback form": `
     exec("gh auth token", (err, stdout) => { throw new Error(stdout); });`,
   "a catch clause: execSync's error carries the output": `
     try { execSync("gh auth status -t"); } catch (e) { console.log((e as any).stdout); }`,
-  "an imported runner handed only the arguments": `
-    import { runCli } from "./helpers";
-    expect(runCli(["auth", "token"]).stdout).toBe("");`,
-  "a wrapper named like a runner": `
-    const run = (...a: string[]) => spawnSync("gh", a);
-    expect(run("auth", "token").stdout.toString()).toBe("");`,
   "a rest-parameter helper": `
     const show = (...parts: string[]) => console.log(parts.join(" "));
     show("got:", execSync("gh auth token").toString());`,
