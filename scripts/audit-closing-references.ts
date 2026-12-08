@@ -145,10 +145,12 @@ function refuse(message: string): never {
  * branch that names nothing.
  */
 function openIssueInTracker(repo: string, issue: number, fail: (message: string) => never): boolean {
-  const r = spawnSync("gh", ["api", `repos/${repo}/issues/${issue}`], { encoding: "utf-8" });
+  // A timeout leaves `status` null with `error` set: UNMEASURED below, never a hang.
+  const r = spawnSync("gh", ["api", `repos/${repo}/issues/${issue}`], { encoding: "utf-8", timeout: 30_000 });
   if (r.status !== 0) {
     const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
-    if (r.status !== null && /\b404\b|Not Found/.test(said)) return false;
+    // 404 (no such number) and 410 (a deleted issue) both mean the number names nothing.
+    if (r.status !== null && /\b(404|410)\b|Not Found|Gone/.test(said)) return false;
     fail(
       `the tracker could not be asked whether #${issue}, a number in the branch name, is an open issue in ` +
         `${repo}, so whether this pull request closes an issue its branch does not name was never read ` +

@@ -984,6 +984,7 @@ describe("#4134: a pull request that also closes an issue its branch does not na
         '  "$n=open") echo "{\\"number\\":$n,\\"state\\":\\"open\\"}";;',
         '  "$n=closed") echo "{\\"number\\":$n,\\"state\\":\\"closed\\"}";;',
         '  "$n=pr") echo "{\\"number\\":$n,\\"state\\":\\"open\\",\\"pull_request\\":{}}";;',
+        '  "$n=gone") echo "gh: Gone (HTTP 410)" >&2; exit 1;;',
         '  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;',
         "esac",
         "",
@@ -1064,6 +1065,12 @@ describe("#4134: a pull request that also closes an issue its branch does not na
       const mutant = tracked(buildMutant(), p, "4134=open", { STUB_FAIL: "1" });
       expect(mutant.code).toBe(0);
       expect(mutant.err, "the mutant reached the refusal and printed it").toContain("CLOSING-REFERENCE REFUSED");
+    });
+
+    test("a deleted issue (HTTP 410) names nothing, so it is not UNMEASURED", () => {
+      const r = tracked(SCRIPT, pr({ headRefName: "fix/123-x", ...link(50) }), "123=gone");
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain("names no open issue");
     });
 
     test("a version is not read as issue numbers", () => {
