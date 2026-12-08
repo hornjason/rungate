@@ -638,7 +638,7 @@ describe("#1054: the anchor extractors", () => {
 
 // #4018: a call token every script uses is not a name. Measured at origin/main
 // 2026-12-07: one trailing comment on `scripts/agent-test.ts:62` routed 44 test
-// files, 43 through the one anchor `"process.exit("`, and only 2 of the 44
+// files, 43 through the one anchor `"process.exit(1);"`, and only 2 of the 44
 // name `agent-test` at all.
 describe("#4018: an anchor common across readers does not tie a reader that never names the subject", () => {
   const SUBJECT_TS =
@@ -665,13 +665,13 @@ describe("#4018: an anchor common across readers does not tie a reader that neve
       "test/names-subject.test.ts",
       'import { readFileSync } from "fs";\n' +
         'const S = readFileSync("scripts/subject.ts", "utf-8");\n' +
-        'export const at = S.indexOf("process.exit(");\n',
+        'export const at = S.indexOf("process.exit(1);");\n',
     );
     for (let i = 0; i < NOISE; i++) {
       put(
         root,
         `test/noise-${i}.test.ts`,
-        `export const needle${i} = "process.exit(";\n` + `export const other${i} = ${i};\n`,
+        `export const needle${i} = "process.exit(1);";\n` + `export const other${i} = ${i};\n`,
       );
     }
     return root;
@@ -690,7 +690,7 @@ describe("#4018: an anchor common across readers does not tie a reader that neve
   test("the declined anchor is named, with how many readers shared it and how many edges it cost", () => {
     const r = textDependents(tree(), changeLine4);
 
-    expect(r.declinedCommon.map(d => d.anchor)).toEqual(["process.exit("]);
+    expect(r.declinedCommon.map(d => d.anchor)).toEqual(["process.exit(1);"]);
     expect(r.declinedCommon[0].readers, "readers sharing the anchor").toBe(NOISE + 1);
     expect(r.declinedCommon[0].dropped, "edges removed by the decline").toBe(NOISE);
   });
@@ -698,7 +698,7 @@ describe("#4018: an anchor common across readers does not tie a reader that neve
   test("an anchor shared by few readers still routes them, naming the subject or not", () => {
     const root = tree();
     for (let i = 0; i < NOISE; i++) rmSync(join(root, `test/noise-${i}.test.ts`));
-    put(root, "test/few.test.ts", 'export const needle = "process.exit(";\n');
+    put(root, "test/few.test.ts", 'export const needle = "process.exit(1);";\n');
     const r = textDependents(root, changeLine4);
 
     expect(readersOf(r)).toEqual(["test/few.test.ts", "test/names-subject.test.ts"]);
@@ -726,7 +726,7 @@ describe("#4018: an anchor common across readers does not tie a reader that neve
     put(
       root,
       "test/stem-only.test.ts",
-      'import { run } from "../scripts/subject";\nexport const at = "process.exit(";\nexport const r = run;\n',
+      'import { run } from "../scripts/subject";\nexport const at = "process.exit(1);";\nexport const r = run;\n',
     );
     const r = textDependents(root, changeLine4);
     expect(readersOf(r)).toEqual(["test/names-subject.test.ts", "test/stem-only.test.ts"]);
@@ -737,7 +737,7 @@ describe("#4018: an anchor common across readers does not tie a reader that neve
     put(
       root,
       "test/bare-word.test.ts",
-      'const subject = build();\nexport const at = "process.exit(";\nexport const r = subject;\n',
+      'const subject = build();\nexport const at = "process.exit(1);";\nexport const r = subject;\n',
     );
     const r = textDependents(root, changeLine4);
     expect(readersOf(r)).toEqual(["test/names-subject.test.ts"]);
@@ -786,7 +786,7 @@ describe("#4018: the decline's exemptions and counts are exact", () => {
   });
 
   test("the subject quoting its own anchor does not count as a reader", () => {
-    const lit = "process.exit(";
+    const lit = "process.exit(1);";
     const root = fresh();
     put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
     noise(root, ANCHOR_READERS_MAX, lit); // MAX readers besides the subject
@@ -796,7 +796,7 @@ describe("#4018: the decline's exemptions and counts are exact", () => {
   });
 
   test("a short stem named through an import specifier keeps its edge", () => {
-    const lit = "process.exit(";
+    const lit = "process.exit(1);";
     const root = fresh();
     put(root, "scripts/ship.ts", sub(`const t = ${JSON.stringify(lit)};`));
     noise(root, 10, lit);
@@ -805,7 +805,7 @@ describe("#4018: the decline's exemptions and counts are exact", () => {
   });
 
   test("a basename inside a longer name is not naming the subject", () => {
-    const lit = "process.exit(";
+    const lit = "process.exit(1);";
     const root = fresh();
     put(root, "scripts/git.ts", sub(`const t = ${JSON.stringify(lit)};`));
     noise(root, 10, lit);
@@ -825,5 +825,112 @@ describe("#4018 review round 2: an all-caps code literal is not a marker", () =>
     const r = textDependents(root, [{ path: "scripts/ship.ts", hunks: [{ start: 2, lines: 1 }] }]);
     expect(readersOf(r)).toEqual([]);
     expect(r.declinedCommon.map(d => d.anchor)).toEqual([lit]);
+  });
+});
+
+// #4051: `CODE_ANCHOR` admitted any literal holding one bracket, so a bare
+// call token such as `console.error(` was an anchor and matched every reader
+// that shared nothing with the source but the call. A name followed only by
+// `(` is admitted only when the TARGET declares that name.
+describe("#4051: a bare call token is not an anchor", () => {
+  const bareRoot = (reader: string): string => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-bare-"));
+    made.push(root);
+    put(
+      root,
+      "lib/bare.ts",
+      [
+        "export function runContainerVerify(x: number) {", // 1
+        "  console.error(x);", // 2
+        "  const result = x + offset;", // 3
+        "}", // 4
+        "",
+      ].join("\n"),
+    );
+    put(
+      root,
+      "test/bare-reader.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/bare.ts", "utf-8");\n' +
+        reader,
+    );
+    return root;
+  };
+  const at = (line: number): ChangedFile[] => [
+    { path: "lib/bare.ts", hunks: [{ start: line, lines: 1 }] },
+  ];
+  const routed = (root: string, line: number): boolean =>
+    textDependents(root, at(line)).edges.some(e => e.reader === "test/bare-reader.test.ts");
+
+  test("a reader whose only shared text is `console.error(` is not routed", () => {
+    const root = bareRoot('export const a = S.indexOf("console.error(");\n');
+    expect(routed(root, 2), "`console.error(` was admitted as an anchor").toBe(false);
+  });
+
+  test("a bare call to a name the target declares still routes", () => {
+    const root = bareRoot('export const a = S.indexOf("runContainerVerify(");\n');
+    expect(routed(root, 1), "a bare call to a target-declared name lost its edge").toBe(true);
+  });
+
+  test("a line that names a target-defined identifier still routes", () => {
+    const root = bareRoot('export const a = S.indexOf("  const result = x + offset;");\n');
+    expect(routed(root, 3), "a line of source lost its edge").toBe(true);
+  });
+
+  test("a bare call to a class method the target declares still routes", () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-bare-method-"));
+    made.push(root);
+    put(root, "lib/klass.ts", "export class Holder {\n  recordOutcome(x: number) {\n    return x;\n  }\n}\n");
+    put(
+      root,
+      "test/bare-reader.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/klass.ts", "utf-8");\n' +
+        'export const a = S.indexOf("recordOutcome(");\n',
+    );
+    const r = textDependents(root, [{ path: "lib/klass.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    expect(r.edges.some(e => e.reader === "test/bare-reader.test.ts"), "a method head lost its edge").toBe(true);
+  });
+
+  const targetRouted = (targetSource: string, anchor: string): boolean => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-bare-form-"));
+    made.push(root);
+    put(root, "lib/klass.ts", targetSource);
+    put(
+      root,
+      "test/bare-reader.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/klass.ts", "utf-8");\n' +
+        `export const a = S.indexOf(${JSON.stringify(anchor)});\n`,
+    );
+    const r = textDependents(root, [{ path: "lib/klass.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    return r.edges.some(e => e.reader === "test/bare-reader.test.ts");
+  };
+
+  test.each([
+    ["a parameter list holding a bracket", "export class H {\n  recordOutcome(h: (x: number) => void) {\n    return 1;\n  }\n}\n"],
+    ["an override modifier", "export class H {\n  public override recordOutcome(x: number) {\n    return x;\n  }\n}\n"],
+    ["an object-literal return type", "export class H {\n  recordOutcome(x: number): { ok: boolean } {\n    return { ok: true };\n  }\n}\n"],
+    ["a one-line body", "export class H {\n  recordOutcome(x: number) { return x; }\n}\n"],
+    ["a multi-line parameter list", "export class H {\n  async recordOutcome(\n    x: number,\n  ): Promise<void> {\n    return;\n  }\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
+    ["a generic method", "export class H {\n  recordOutcome<T>(x: T) {\n    return x;\n  }\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
+    ["a class-property arrow", "export class H {\n  private recordOutcome = (x: number) => {\n    return x;\n  };\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
+    ["an exports assignment", "exports.recordOutcome = (x) => x;\nfunction other() {\n  return recordOutcome(1);\n}\n"],
+  ])("a declared name still routes: %s", (_label, src) => {
+    expect(targetRouted(src, "recordOutcome("), `${_label} lost its edge`).toBe(true);
+  });
+
+  test("an imported-only name, a call statement and a space before the bracket do not route", () => {
+    const callOnly = 'import { recordOutcome } from "./x";\nexport function g() {\n  recordOutcome(1);\n}\n';
+    expect(targetRouted(callOnly, "recordOutcome(")).toBe(false);
+    expect(targetRouted("export function g() {\n  console.error (1);\n}\n", "console.error (")).toBe(false);
+    expect(targetRouted("describe(\"s\", function () {\n  return 1;\n});\n", "describe(")).toBe(false);
+    expect(targetRouted("export class H {\n  serializeRecord(x) {\n    return x;\n  }\n  run() {\n    this.serializeRecord(1);\n  }\n}\n", ".serializeRecord(")).toBe(false);
+    expect(targetRouted("export async function g() {\n  await console.error(1);\n}\n", "await console.error(")).toBe(false);
+  });
+
+  test("a bare call with a long uppercase run is gated like any other", () => {
+    const src = 'import { parseHTTPSRESPONSE } from "./x";\nexport function g() {\n  parseHTTPSRESPONSE(1);\n}\n';
+    expect(targetRouted(src, "parseHTTPSRESPONSE(")).toBe(false);
   });
 });
