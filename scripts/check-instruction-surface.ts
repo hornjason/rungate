@@ -465,15 +465,6 @@ function walkFiles(dir: string, root: string, out: string[]): void {
 }
 
 /**
- * Measure the peak: for every file in the repository, the launch surface plus
- * every scoped rule whose globs match it. Take the maximum.
- *
- * The total rule count is NOT consulted anywhere in here (SC-1935). Forty
- * rules that never co-match cost one rule's worth; two that always co-match
- * cost two. A cap on the count would refuse the first and pass the second,
- * which is the wrong way round.
- */
-/**
  * Whether a compiled glob matches a repo-relative path. `Bun.Glob#match` is not
  * `String#match`: the path is never compiled into a regular expression. CodeQL
  * reads any `.match(x)` call as the string method and flags `x` as a regex built
@@ -484,6 +475,15 @@ function globMatches(glob: Bun.Glob, path: string): boolean {
   return Bun.Glob.prototype.match.call(glob, path);
 }
 
+/**
+ * Measure the peak: for every file in the repository, the launch surface plus
+ * every scoped rule whose globs match it. Take the maximum.
+ *
+ * The total rule count is NOT consulted anywhere in here (SC-1935). Forty
+ * rules that never co-match cost one rule's worth; two that always co-match
+ * cost two. A cap on the count would refuse the first and pass the second,
+ * which is the wrong way round.
+ */
 export function measureConcurrentLoad(
   root: string,
   budgetBytes: number = SURFACE_BUDGET_BYTES,
