@@ -221,7 +221,12 @@ describe("#621: the suite is measured against the budget it actually has", () =>
     // is read": it is that the number the proximity check uses is the number
     // a test is killed at.
     const dir = mkdtempSync(join(tmpdir(), "bunfig-timeout-probe-"));
-    writeFileSync(join(dir, "bunfig.toml"), BUNFIG_SOURCE);
+    // The probe dir has no ./test/preload-tmpdir.ts: a copied `preload` line
+    // would make bun refuse to start (#4086). Only the timeout is under test.
+    writeFileSync(
+      join(dir, "bunfig.toml"),
+      BUNFIG_SOURCE.split("\n").filter((l) => !/^\s*preload\s*=/.test(l)).join("\n"),
+    );
     const sleepFor = DECLARED_TIMEOUT_MS! + 1500;
     writeFileSync(
       join(dir, "probe.test.ts"),
