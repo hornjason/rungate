@@ -2165,7 +2165,7 @@ export function populationOwed(threads: readonly PopulationThread[]): Population
     const sentence = `"${first.length > 160 ? `${first.slice(0, 157)}...` : first}"`;
     // #4098: a person's `population:` reply the form refuses is not "no reply";
     // name it, so the author does not re-post to find the form by trial.
-    const nearMiss = !advisory && t.replies.some(r => !r.bot && typeof r.body === "string" && /^\s*population:/i.test(r.body));
+    const nearMiss = !advisory && t.replies.some(r => !r.bot && typeof r.body === "string" && /^\s*population:/im.test(r.body));
     owed.push(
       nearMiss
         ? `${sentence} has a population: reply that doesn't match the form "population: N sites, M defective — search: <what>" ` +

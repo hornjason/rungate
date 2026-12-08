@@ -208,6 +208,18 @@ describe("#1818: which class threads still owe a population", () => {
     // A bot's near miss is not a person's reply: it reads as no reply.
     const bot = populationOwed([{ body: classBody, replies: [{ body: near, bot: true }] }]);
     expect(bot.status === "MEASURED" ? bot.owed[0] : "").not.toContain("doesn't match the form");
+    // The population: line may follow other words in the same reply.
+    const later = populationOwed([{ body: classBody, replies: [{ body: "Fixed in abc.\npopulation: 3 sites, 0 defective on this branch — search: x", bot: false }] }]);
+    expect(later.status === "MEASURED" ? later.owed[0] : "").toContain("doesn't match the form");
+    // An advisory thread owes any reply, never the population line, so no near-miss words.
+    const advisory = populationOwed([
+      { body: `${classBody}\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} low -->`, replies: [{ body: "population: 3 sites, 0 defective on this branch — search: x", bot: false }] },
+    ]);
+    // A non-blocking severity: any person's reply answers it, so nothing is owed at all.
+    expect(advisory).toMatchObject({ status: "MEASURED", owed: [] });
+    const advisoryUnanswered = populationOwed([{ body: `${classBody}\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} low -->`, replies: [] }]);
+    expect(advisoryUnanswered.status === "MEASURED" ? advisoryUnanswered.owed.length : -1).toBe(1);
+    expect(advisoryUnanswered.status === "MEASURED" ? advisoryUnanswered.owed[0] : "").not.toContain("doesn't match the form");
     // A counted-wrong reply (M above N) is a near miss too.
     const wrong = populationOwed([{ body: classBody, replies: [{ body: "population: 1 sites, 2 defective — search: x", bot: false }] }]);
     expect(wrong.status === "MEASURED" ? wrong.owed[0] : "").toContain("doesn't match the form");
