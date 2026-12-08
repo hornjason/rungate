@@ -319,12 +319,52 @@ describe("SC-2843: the Octokit helpers (SC-893: no gh subprocess in lib)", () =>
   });
 });
 
+/**
+ * #4099: `--setup` reads `gh auth status` through LIVE_SETUP_PROBES, so a CLI case
+ * run on the live environment reads the machine's logins (and costs REST calls on
+ * every run). The cases below run the CLI with a `gh` first on PATH that logs each
+ * call and exits 1, an empty GH_CONFIG_DIR and no token: no case reaches a real gh.
+ */
+async function fakeGhEnv(): Promise<{ env: NodeJS.ProcessEnv; calls: () => string[] }> {
+  const { mkdtempSync, writeFileSync, chmodSync, existsSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join, delimiter } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "fake-gh-"));
+  const log = join(dir, "gh-calls.log");
+  const bin = join(dir, "bin");
+  const config = join(dir, "gh-config");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(bin);
+  mkdirSync(config);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${log}"\nexit 1\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, GH_CONFIG_DIR: config };
+  for (const key of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) delete env[key];
+  return { env, calls: () => (existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean) : []) };
+}
+
 describe("SC-2843: the CLI", () => {
-  test("--bot on a tree with no GitHub repository prints both halves UNMEASURED and exits 1; no flag prints no --bot line", async () => {
+  test("#4099: --setup reaches the fake gh, not a real one: its log holds the `auth status` read", async () => {
     const { mkdtempSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const { spawnSync } = await import("node:child_process");
+    const fake = await fakeGhEnv();
+    const root = mkdtempSync(join(tmpdir(), "setup-bot-cli-fake-"));
+    const script = new URL("../scripts/scaffold-project.ts", import.meta.url).pathname;
+    spawnSync("bun", [script, "--setup", root], { encoding: "utf-8", timeout: 60_000, env: fake.env });
+    // Fails when the fake is not first on PATH: the call went to the real gh and the log is empty.
+    expect(fake.calls()).toContain("auth status");
+  }, 120_000);
+
+  test("--bot on a tree with no GitHub repository prints both halves UNMEASURED and exits 1; no flag prints no --bot line", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { spawnSync: liveSpawn } = await import("node:child_process");
+    const fake = await fakeGhEnv();
+    // Every spawn here runs with the fake gh environment (#4099), never the machine's logins.
+    const spawnSync = ((cmd: string, args: string[], opts: Record<string, unknown>) => liveSpawn(cmd, args, { ...opts, env: fake.env })) as typeof liveSpawn;
     const root = mkdtempSync(join(tmpdir(), "setup-bot-cli-"));
     const script = new URL("../scripts/scaffold-project.ts", import.meta.url).pathname;
     // The flag comes before the path: the login's value must not be taken for the project path.
