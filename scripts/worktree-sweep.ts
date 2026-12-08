@@ -396,6 +396,14 @@ export interface PullsRead {
  * `PULLS_CACHE_MINUTES` (#3588). Only a MEASURED read is kept: a rate-limited
  * read must not stay UNMEASURED for ten minutes after the limit lifts.
  *
+ * With `onlyWorktree` (the `--path` contract, #4100) it reads that one
+ * tree's branch, `pulls?head=<owner>:<branch>&state=all`, one call, and
+ * neither reads nor writes the cache: the fleet calls it fresh on purpose. That
+ * read also sees a pull request older than the oldest linked worktree on a
+ * reused branch name, which the whole-repository read stops short of and calls
+ * NO_PR; the scoped answer is the more exact one, and `mergeReading` still
+ * requires the tree's HEAD to be the merged head.
+ *
  * A cached read can be up to ten minutes behind. That cannot remove a
  * worktree early on its own: a PR opened for a merged branch in that window
  * leaves a worktree whose files changed after the merge, and the clean, held

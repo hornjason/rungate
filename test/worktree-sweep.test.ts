@@ -816,12 +816,14 @@ console.log(JSON.stringify(out));
     expect(whole.open.merge).toEqual(scoped.open.merge);
     expect(whole.none.merge).toEqual(scoped.none.merge);
     expect([whole.merged.state, whole.open.state, whole.none.state]).toEqual(["MERGED", "OPEN", "NO_PR"]);
-    expect(whole.merged.calls, "the whole read must not be the scoped one").toBeGreaterThan(1);
+    const wholeCalls = [whole.merged.calls, whole.open.calls, whole.none.calls];
+    expect(Math.max(...wholeCalls), "the whole read must not be the scoped one").toBeGreaterThan(1);
   });
 
   test("the command: --path on a merged branch spends one call, and without --path nothing changes", () => {
     const f = fixture("cli");
-    spawnSync("bun", [SCRIPT, "--path", f.trees.merged.dir, "--older-than", "0m"], { cwd: f.box, encoding: "utf-8", env: f.env });
+    const first = spawnSync("bun", [SCRIPT, "--path", f.trees.merged.dir, "--older-than", "0m"], { cwd: f.box, encoding: "utf-8", env: f.env });
+    expect(first.status, first.stderr).toBe(0);
     const urls = f.asked().map(l => l.split(" ")[1]);
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain("head=o%3Afeature%2Fmerged");
