@@ -10,14 +10,15 @@
  * run and its outcome observed — not matched against scanner.ts's source text.
  */
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { scanProject } from "../lib/scanner";
 
-const TMP = "/tmp/rungate-gate-config-readers-test";
+let TMP = "";
 
 beforeEach(() => {
-  rmSync(TMP, { recursive: true, force: true });
+  TMP = mkdtempSync(join(tmpdir(), "rungate-gate-config-readers-"));
   mkdirSync(TMP, { recursive: true });
 });
 
