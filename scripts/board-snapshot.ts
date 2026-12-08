@@ -151,6 +151,9 @@ export const LIVE_GITHUB: BoardSnapshotGitHub = {
     // while the same head's dispatch run (no PR event, no read) was green. The fallback keeps a
     // run with no board token (a fork, a repo with no board) on the read it made before; when
     // both are refused the error names both, so neither cause is lost.
+    // Limit: a consumer on the default tracker secret gets no RUNGATE_BOARD_TOKEN in a
+    // pull_request run (the scaffold omits it), so this read is still refused there; that
+    // producer change is #4085.
     const args = ["pr", "view", String(pr), "-R", repo, "--json", "closingIssuesReferences"];
     let raw: string;
     try {
