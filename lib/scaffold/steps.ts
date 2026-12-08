@@ -4400,7 +4400,7 @@ ${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SHARD_LEG)}${buildShar
   # requires; it exists to turn N shard results into the one verdict.
   test:
     runs-on: ${runsOn}
-    needs: [${aggregateNeeds.join(", ")}]
+    needs: ${aggregateNeeds.length === 1 ? aggregateNeeds[0] : `[${aggregateNeeds.join(", ")}]`}
     # always() so a failed or cancelled shard reaches this job instead of
     # skipping it. A skipped required check is not a failed one, and some
     # protection configurations read a skip as satisfied — which would make
