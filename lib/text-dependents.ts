@@ -157,13 +157,20 @@ const CODE_ANCHOR = /[=(){}[\];<>]/;
  */
 const BARE_CALL = /^\s*\.?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\(\s*$/;
 
-/** Whether `source` declares the plain name `name` (a dotted chain never is one). */
+/**
+ * Whether `source` declares the plain name `name`: a function, class or
+ * binding declaration, a class or object method head (`name(args) {`), or
+ * `exports.name =`. A dotted chain (`this.foo(`) is never admitted: it names
+ * a call on something, not a place, and the target is JS/TS only
+ * (ANCHORABLE_TARGET), so no other language's declaration forms apply.
+ */
 function bareCallDeclared(source: string, name: string): boolean {
   if (name.includes(".")) return false;
   const id = name.replace(/\$/g, "\\$");
-  return new RegExp(
-    `\\b(?:function\\*?|class|const|let|var|async)\\s+${id}(?![\\w$])`,
-  ).test(source);
+  const declaration = `\\b(?:function\\*?|class|const|let|var)\\s+${id}(?![\\w$])`;
+  const method = `^\\s*(?:(?:static|async|get|set|public|private|protected)\\s+)*${id}\\s*\\([^)]*\\)\\s*(?::[^={;]+)?\\{\\s*$`;
+  const exported = `\\bexports\\.${id}\\s*=`;
+  return new RegExp(`${declaration}|${method}|${exported}`, "m").test(source);
 }
 
 /**

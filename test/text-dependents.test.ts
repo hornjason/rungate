@@ -683,4 +683,19 @@ describe("#4051: a bare call token is not an anchor", () => {
     const root = bareRoot('export const a = S.indexOf("  const result = x + offset;");\n');
     expect(routed(root, 3), "a line of source lost its edge").toBe(true);
   });
+
+  test("a bare call to a class method the target declares still routes", () => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-bare-method-"));
+    made.push(root);
+    put(root, "lib/klass.ts", "export class Holder {\n  recordOutcome(x: number) {\n    return x;\n  }\n}\n");
+    put(
+      root,
+      "test/bare-reader.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/klass.ts", "utf-8");\n' +
+        'export const a = S.indexOf("recordOutcome(");\n',
+    );
+    const r = textDependents(root, [{ path: "lib/klass.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    expect(r.edges.some(e => e.reader === "test/bare-reader.test.ts"), "a method head lost its edge").toBe(true);
+  });
 });
