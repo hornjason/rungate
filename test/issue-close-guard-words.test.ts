@@ -122,6 +122,28 @@ describe("#4121: a shell string is read, not skimmed", () => {
   });
 });
 
+describe("#4121: a close split by quotes is still detected", () => {
+  // The detector read the raw text, so `g''h` hid the word `gh` from it while
+  // the shell joins the pieces: the guard answered "none" and stepped aside.
+  test.each([
+    ["quotes inside gh", `g''h issue ${CLOSE.slice(9)} 23 --repo a/b`],
+    ["quotes inside the verb", `gh issue ${CLOSE.slice(9, 13)}''${CLOSE.slice(13)} 23 --repo a/b`],
+    ["a quoted verb", `gh issue '${CLOSE.slice(9, 13)}'${CLOSE.slice(13)} 23 --repo a/b`],
+    ["a backslash inside the verb", `gh issue ${CLOSE.slice(9, 11)}\\${CLOSE.slice(11)} 23 --repo a/b`],
+    ["a quoted gh", `"g"h issue ${CLOSE.slice(9)} 23 --repo a/b`],
+    ["quotes inside a nested shell string", `bash -c "g''h issue ${CLOSE.slice(9)} 23 --repo a/b"`],
+  ])("%s is never answered `none`", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test("a quoted assignment prefix and a shell keyword are not the command", () => {
+    expect(parseCloseTarget(`GH_TOKEN="x y" ${CLOSE} 23 --repo a/b`, env)).toEqual(one("23", "a/b"));
+    expect(parseCloseTarget(`if true; then ${CLOSE} 23 --repo a/b; fi`, env)).toEqual(one("23", "a/b"));
+    expect(parseCloseTarget(`{ ${CLOSE} 23 --repo a/b; }`, env)).toEqual(one("23", "a/b"));
+    expect(parseCloseTarget(`! ${CLOSE} 23 --repo a/b`, env)).toEqual(one("23", "a/b"));
+  });
+});
+
 describe("#4121: a flag value in front of a subcommand is not a close", () => {
   test.each([
     ["codespace", `gh codespace create --repo a/b --display-name "issue ${CLOSE.slice(9)}"`],

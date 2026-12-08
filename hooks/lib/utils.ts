@@ -305,6 +305,7 @@ const REDIRECT = /^(?:\d+|&)?(?:>>?|<<?<?)/;
 const REDIRECT_NEEDS_TARGET = /^(?:\d+|&)?(?:>>?|<<?<?)&?$/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+const SHELL_KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
 const TRANSPARENT = new Set(["command", "exec", "time", "nohup", "builtin"]);
 const GH_VALUE_FLAGS = new Set(["repo", "comment", "reason", "duplicate-of"]);
 const GH_SHORT_VALUE_FLAGS: Record<string, string> = { R: "repo", c: "comment", r: "reason" };
@@ -436,6 +437,15 @@ function readOpClose(words: ShellWord[], at: number): CommandRead {
   return { kind: "close", issue, repo, explicitRepo: true };
 }
 
+/** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
+function wordsMentionClose(src: string, depth: number): boolean {
+  for (const words of tokenizeShell(src, true) ?? []) {
+    if (CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
+    if (depth < 3 && words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1))) return true;
+  }
+  return false;
+}
+
 /** Every close the command makes, and how many commands mention one this reader cannot place. */
 function collectCloses(
   src: string,
@@ -456,11 +466,11 @@ function collectCloses(
         if (REDIRECT_NEEDS_TARGET.test(w.text)) i++;
         continue;
       }
-      if (atHead && !w.quoted && ASSIGNMENT.test(w.text)) continue;
+      if (atHead && ASSIGNMENT.test(w.text)) continue; // `NAME="a b"` is one word and still an assignment
       atHead = false;
       words.push(w);
     }
-    while (words.length > 1 && TRANSPARENT.has(words[0].text) && !words[1].text.startsWith("-")) words.shift();
+    while (words.length > 1 && (TRANSPARENT.has(words[0].text) || SHELL_KEYWORDS.has(words[0].text)) && !words[1].text.startsWith("-")) words.shift();
     // `env [-i] [-u NAME] [-C dir] [NAME=value ...] command`, the same grammar
     // close-account.ts reads to pick the account (#3548): it is the command's
     // own prefix, not a wrapper that hides what runs.
@@ -504,7 +514,10 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   // "no close here", and the guard stepped aside entirely. A detector that
   // can under-match is a bypass; a detector that over-matches is at worst an
   // inconvenient refusal.
-  if (!CLOSE_INVOCATION.test(command)) return { kind: "none" };
+  // Detected on the raw text AND on the words the shell will build from it:
+  // `g''h issue close` has no `gh` in its raw text, and answering "none" there
+  // steps the guard aside for a close that runs.
+  if (!CLOSE_INVOCATION.test(command) && !wordsMentionClose(command, 0)) return { kind: "none" };
 
   const ambiguous = (reason: string): CloseTarget => ({ kind: "ambiguous", reason });
 
@@ -519,6 +532,9 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   // paired with the repository from the other, which is the bypass that
   // prompted all of this.
   const closing = command.split(/[;|&\n]+/).filter(s => CLOSE_INVOCATION.test(s));
+  if (closing.length === 0) {
+    return ambiguous("the close is spelled with quotes or escapes inside its words, which the guard will not read — write `gh issue close` plainly, on its own");
+  }
   if (closing.length !== 1) {
     return ambiguous(`${closing.length} issue closes in one command — run them separately so each can be checked`);
   }
