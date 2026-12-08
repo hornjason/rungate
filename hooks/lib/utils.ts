@@ -464,6 +464,9 @@ function commandMentionsClose(words: ShellWord[]): boolean {
   const at = texts.indexOf("issue");
   const headIsGh = (texts[0] ?? "").split("/").pop() === "gh" || words[0]?.meta;
   if (at >= 0 && headIsGh && words[at + 1] && (words[at + 1].meta || EXPANDS.test(words[at + 1].text))) return true;
+  // gh's noun or verb slot an expansion that makes `issue` or `close` itself:
+  // `gh iss$X close 23`, `gh $V close 23`. No literal `issue` is left to find.
+  if ((texts[0] ?? "").split("/").pop() === "gh" && words.slice(1, 3).some(w => w.meta || EXPANDS.test(w.text))) return true;
   // github-op's --state (or any value) supplied by an expansion, quoted or not.
   return texts.some(t => t.endsWith("github-op.ts")) && texts.includes("issue-update") && words.some(w => w.meta || EXPANDS.test(w.text));
 }

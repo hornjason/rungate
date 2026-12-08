@@ -178,6 +178,8 @@ describe("#4121 round 3: an expansion the guard sees only as spelling", () => {
     ["a variable standing for gh and the verb", `$G issue $V 23 --repo protected/y`],
     ["a quoted state variable beside a literal close", `${CLOSE} 1 --repo a/b && S=closed && ${OP} --issue 23 --repo protected/x --state "$S"`],
     ["an unquoted state variable", `S=closed && ${OP} --issue 23 --repo protected/x --state $S`],
+    ["an expansion that makes the noun", `X=ue; gh iss$X ${V.slice(0)} 23 --repo a/b`],
+    ["a variable standing for the noun", `export V=issue; gh $V ${V.slice(0)} 23 --repo a/b`],
     ["unset GH_REPO before a close naming no repo", `unset GH_REPO; ${CLOSE} 23`],
     ["env -u GH_REPO before a close naming no repo", `env -u GH_REPO ${CLOSE} 23`],
   ])("%s is refused", (_label, command) => {
