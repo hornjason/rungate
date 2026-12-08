@@ -884,6 +884,28 @@ describe("#4120: a head that moved past the merged PR head only through clean me
     expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
   });
 
+  test("a conflict resolved by taking one side wholesale stays MERGED_BUT_MOVED", () => {
+    const { root, merged } = fixture(true);
+    try {
+      git(root, ...ID, "merge", "-q", "--no-edit", "main");
+    } catch {
+      /* the conflict is the point */
+    }
+    git(root, "checkout", "--ours", "a.ts");
+    git(root, "add", "-A");
+    git(root, ...ID, "commit", "-q", "--no-edit");
+    // --cc omits a result equal to one parent, so it cannot see this resolution.
+    expect(git(root, "show", "--cc", "--format=", "HEAD")).toBe("");
+    expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
+  });
+
+  test("a merge with -s ours, discarding origin/main's change, stays MERGED_BUT_MOVED", () => {
+    const { root, merged } = fixture(false);
+    git(root, ...ID, "merge", "-q", "--no-edit", "-s", "ours", "main");
+    expect(git(root, "show", "--cc", "--format=", "HEAD")).toBe("");
+    expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
+  });
+
   test("a clean merge followed by one ordinary commit stays MERGED_BUT_MOVED", () => {
     const { root, merged } = fixture(false);
     git(root, ...ID, "merge", "-q", "--no-edit", "main");
@@ -1150,14 +1172,13 @@ describe("a reading, not a reaper", () => {
   test("git is only ever asked read-only questions", () => {
     const src = codeOnly(readFileSync(SCRIPT, "utf-8"));
     const calls = [...src.matchAll(/censusGit\(\s*\[([^\]]*)\]/g)];
-    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(8);
+    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(5);
     const verbs = calls.map(m =>
       [...m[1].matchAll(/"([^"]+)"/g)]
         .map(x => x[1])
         .filter(x => !x.startsWith("-"))[0],
     );
-    // `log` twice and `show` once are #4120's clean-merge reading.
-    expect(verbs.sort()).toEqual(["log", "log", "ls-files", "ls-files", "rev-parse", "show", "status", "worktree"]);
+    expect(verbs.sort()).toEqual(["ls-files", "ls-files", "rev-parse", "status", "worktree"]);
     // `worktree` has destructive verbs; this one only ever lists.
     expect(src).toContain('"worktree", "list", "--porcelain"');
   });
