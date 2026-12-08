@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4085-rg-w429",
+      "paths": [
+        "lib/scaffold/steps.ts"
+      ],
+      "issue": 4085
+    }
+  ]
+}

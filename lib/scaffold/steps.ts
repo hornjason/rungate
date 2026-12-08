@@ -3185,6 +3185,7 @@ export function buildNoNetworkJob(parts: {
     permissions:
       contents: read
       issues: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -4275,7 +4276,7 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
     ? `\n        env:${tracker ? `${trackerTokenNote}\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${tokenSecretName === DEFAULT_TRACKER_SECRET ? "" : `\n          RUNGATE_BOARD_TOKEN: \${{ secrets.${tokenSecretName} }}`}` : ""}${secretEnv}`
     : "";
   const trackerPermissions = tracker
-    ? `\n    # ci.suiteReadsTracker. The step below reads milestones and issues;\n    # without this the token it is handed has no scope for either.\n    permissions:\n      contents: read\n      issues: read`
+    ? `\n    # ci.suiteReadsTracker. The step below reads milestones, issues and pull\n    # requests (the closing-reference read, #4085); without this the token it\n    # is handed has no scope for them.\n    permissions:\n      contents: read\n      issues: read\n      pull-requests: read`
     : "";
 
   const persist = persistSteps(harness?.ci);
