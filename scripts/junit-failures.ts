@@ -83,8 +83,8 @@ export function renderAnnotations(reading: JunitFailuresReading): string {
   return lines.join("\n");
 }
 
-if (import.meta.main) {
-  const args = process.argv.slice(2);
+/** The command line, parsed once so every field the run uses is a const. */
+export function parseArgs(args: string[]): { report: string; annotate: boolean; summaryFile: string; bad: string } {
   let report = "";
   let annotate = false;
   let summaryFile = "";
@@ -99,6 +99,11 @@ if (import.meta.main) {
   }
   if (bad === "" && report === "") bad = "no report path";
   if (bad === "" && args.includes("--summary-file") && summaryFile === "") bad = "--summary-file needs a path";
+  return { report, annotate, summaryFile, bad };
+}
+
+if (import.meta.main) {
+  const { report, annotate, summaryFile, bad } = parseArgs(process.argv.slice(2));
   if (bad !== "") {
     console.error(`${bad}\nusage: rungate junit-failures <report> [--annotate] [--summary-file <path>]`);
     process.exit(EXIT_USAGE);
