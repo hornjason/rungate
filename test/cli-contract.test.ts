@@ -674,7 +674,7 @@ describe("#3997: scaffold's help and its rehearsal notice say that only --fix wr
     const first = notice.split(/(?<=\.)\s/)[0]!;
     expect(first).toBe("Rehearsal: the scaffold wrote no file; re-run with --fix to apply.");
     // #3997 review: the write flags are not rehearsed, so the sentence must not claim they are
-    expect(REHEARSAL_SENTENCE).toMatch(/--board.*write to GitHub and the config either way/);
+    expect(REHEARSAL_SENTENCE).toMatch(/--board.*write to GitHub and the config only with --fix, and an audit refuses them/);
     expect(notice.startsWith("Rehearsal: the scaffold wrote no file; re-run with --fix to apply")).toBe(true);
   });
 
