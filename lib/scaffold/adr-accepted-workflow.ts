@@ -587,7 +587,8 @@ ${opts.setupBunEnv}${fetchStep}
       # non-zero AFTER filing. With no status function every step below was
       # skipped and the new issues kept no milestone (run 47921301478). These
       # read the whole tracker and write what is missing, so they depend on no
-      # earlier step succeeding; the run is still red when decompose failed.
+      # earlier step succeeding; a phase with no milestone is refused by
+      # --place itself, and the run is still red when decompose failed.
       - id: families
         name: Which specs are on the board?
         if: \${{ !cancelled() && steps.accepted.outputs.any == 'true' }}

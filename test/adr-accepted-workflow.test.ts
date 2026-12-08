@@ -562,6 +562,9 @@ describe("#2239: the board steps run whether or not an earlier step refused", ()
     const filing = steps.filter(s => /plan-spec "\$SPEC"|plan-issues --decompose/.test(runOf(s)));
     expect(filing.map(s => s.name)).toEqual(["Milestones from the engine spec's placement table", "Issues and blocked-by edges from each accepted ADR"]);
     for (const s of filing) expect(s.if).toBe("steps.accepted.outputs.any == 'true'");
+    // And neither swallows its own failure: a continue-on-error on decompose
+    // would let placement run AND turn the job green (#4064).
+    for (const s of filing) expect(s["continue-on-error"], s.name).toBeUndefined();
   });
 
   test("#4064: the placement steps run after a refused decompose, so a board-add refusal under GITHUB_TOKEN does not lose the milestones", () => {

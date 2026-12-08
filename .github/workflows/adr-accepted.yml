@@ -1,4 +1,4 @@
-# generated-sha: 0af788ece9557de2
+# generated-sha: debed93104730838
 # Managed by rungate — do not edit. Set board.engineSpec and board.milestonePrefix
 # in .claude/rungate/config.json and re-run `rungate scaffold`.
 #
@@ -114,7 +114,8 @@ jobs:
       # non-zero AFTER filing. With no status function every step below was
       # skipped and the new issues kept no milestone (run 47921301478). These
       # read the whole tracker and write what is missing, so they depend on no
-      # earlier step succeeding; the run is still red when decompose failed.
+      # earlier step succeeding; a phase with no milestone is refused by
+      # --place itself, and the run is still red when decompose failed.
       - id: families
         name: Which specs are on the board?
         if: ${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
