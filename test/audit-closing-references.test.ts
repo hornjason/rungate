@@ -944,6 +944,12 @@ describe("#4134: a pull request that also closes an issue its branch does not na
     expect(r.out).toContain("closing references OK");
   });
 
+  test("a worker branch w/<N>-x that closes only another issue is refused, though its own issue is not linked", () => {
+    const r = run(SCRIPT, pr({ body: "Fixes #4050\n", closingIssuesReferences: [closes(4050)] }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("closes an issue other than #4061");
+  });
+
   test("a stray link no body text explains is refused, and the message points at the Development panel", () => {
     const r = run(SCRIPT, pr({ body: "Fixes #4061\n" }), THIS_REPO, ON);
     expect(r.code, r.out).toBe(REFUSE_EXIT);

@@ -308,7 +308,10 @@ async function main(): Promise<void> {
   // branch's issue must itself be among the linked ones to count as named.
   const lastSegment = headRefName.slice(headRefName.lastIndexOf("/") + 1);
   const twoIssues = /^(?:run-)?\d{1,6}-\d{1,6}(?:-|$)/.test(lastSegment);
-  if (branchIssue !== null && !twoIssues && linkedIssues.has(branchIssue)) {
+  // A worker branch `w/<N>-<worker>` is written by the dispatcher, so its number
+  // is an issue; any other shape must have its number linked to count as named.
+  const namedByWorkerBranch = /^w\/\d{1,6}-/.test(headRefName);
+  if (branchIssue !== null && !twoIssues && (namedByWorkerBranch || linkedIssues.has(branchIssue))) {
     const strays = strayClosingReferences(linkedIssues, branchIssue, pr.body, repoNameWithOwner);
     if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssue, headRefName));
   }
