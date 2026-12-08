@@ -18,9 +18,10 @@
  *
  * "The finding's own thread" is the thread whose only key is this finding's
  * full `carryKey`. A reworded re-raise, or a finding sharing a thread with
- * another at one file:line, is not matched and keeps blocking: a split reply
- * cannot be shown to be about it (both were split out of #4062, Decisions
- * rulings). A `carries` id selects a thread only beside a
+ * another at one file:line, is not matched and keeps blocking unless a
+ * `SameFindingVerifier` answers `true` for ANOTHER key that thread holds (never
+ * the finding's own, which is trivially the same finding): a split reply cannot
+ * otherwise be shown to be about it (#4062 Decisions rulings, #4089). A `carries` id selects a thread only beside a
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
@@ -40,9 +41,12 @@
 
 import { createHash } from "node:crypto";
 
-import { carryKey } from "./ai-review-rounds";
+import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
-import type { SplitDemotionDecision, SplitDemotionGate } from "./scaffold/ai-review-findings";
+import {
+  type SplitDemotionDecision,
+  type SplitDemotionGate,
+} from "./scaffold/ai-review-findings";
 
 /** `split to #N`, as the carry step's jq reads it. */
 const SPLIT_TO = /split to #(\d+)/gi;
@@ -171,9 +175,41 @@ export function splitDemotionFromThreads(
     // shared by two findings at one file:line cannot say which one the reply
     // split, so both keep blocking. A `carries` id is added below only where a
     // verifier confirms it (#3979).
-    const mine: Array<{ thread: SplitThread; byId: string | null }> = threads
+    const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true }> = threads
       .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));
+    // #4089: a thread SHARED with other finding keys, or an earlier round's
+    // thread at this finding's file and line text (`anchorOnlyKey` equal), is
+    // selected only where the verifier answers exactly `true` for one of the
+    // keys it holds there. A reply on such a thread cannot be shown to name
+    // this finding without that check (#4062 rulings); with no verifier, a
+    // verifier that throws, or any other answer, nothing is selected.
+    const anchor = anchorOnlyKey(key);
+    if (verifier !== undefined) {
+      const { carries: _claim, ...unclaimed } = finding as Record<string, unknown>;
+      for (const thread of threads) {
+        if (mine.some(m => m.thread === thread)) continue;
+        if (thread.keys.length !== 1) continue; // a shared thread is never selected by a verifier (#4089 ruling)
+        // Never the finding's OWN key: it is trivially the same finding, so a
+        // verifier would vouch for the thread against a reply that may have
+        // split a different finding in it (as the `carries` path below also
+        // excludes `held === key`).
+        const heldKeys = thread.keys.filter(k => k !== key && anchor !== null && anchorOnlyKey(k) === anchor);
+        if (heldKeys.length === 0) continue;
+        let confirmed = false;
+        for (const held of heldKeys) {
+          try {
+            if (verifier(unclaimed, held) === true) {
+              confirmed = true;
+              break;
+            }
+          } catch {
+            // a check that throws confirms nothing
+          }
+        }
+        if (confirmed) mine.push({ thread, byId: null, byCheck: true });
+      }
+    }
     // #3979: a `carries` id selects a thread only beside a verifier, and only
     // one that answers exactly `true` for THIS thread's key. The id alone is
     // the reviewer's assertion; no verifier supplied, or one that throws,
@@ -182,7 +218,7 @@ export function splitDemotionFromThreads(
     if (verifier !== undefined && typeof carries === "string" && FINDING_ID.test(carries)) {
       for (const thread of threads) {
         const held = thread.keys[0];
-        if (thread.keys.length !== 1 || held === undefined || held === key) continue;
+        if (thread.keys.length !== 1 || held === undefined || held === key || mine.some(m => m.thread === thread)) continue;
         if (findingId(held) !== carries) continue;
         let confirmed = false;
         try {
@@ -197,7 +233,7 @@ export function splitDemotionFromThreads(
       }
     }
     if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
-    for (const { thread, byId } of mine) {
+    for (const { thread, byId, byCheck } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
         if (issue === undefined) continue;
@@ -206,7 +242,7 @@ export function splitDemotionFromThreads(
         if (!quotesFileLine(issue.body, f.file, f.line)) continue;
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
         };
       }
     }

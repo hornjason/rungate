@@ -1102,6 +1102,12 @@ export function readWorktreeList(repo: string): string {
 export interface PullReadOptions {
   sinceMs?: number;
   tally?: { calls: number };
+  /**
+   * Read only this one head branch, `pulls?head=<owner>:<branch>&state=all`
+   * (#4100): the pull requests of one worktree's branch, in every state, with
+   * no look back through the repository's closed list. `sinceMs` is ignored.
+   */
+  head?: { owner: string; branch: string };
 }
 
 /** The page size of every pulls read: GitHub's maximum. */
@@ -1149,10 +1155,13 @@ export function readPullRequests(
 ): Measured<PullRequest[]> {
   const base = `repos/${repoFlag ?? "{owner}/{repo}"}/pulls`;
   const pulls: PullRequest[] = [];
-  for (const list of ["open", "closed"] as const) {
-    const query = list === "open"
-      ? `state=open&per_page=${PULLS_PER_PAGE}`
-      : `state=closed&sort=updated&direction=desc&per_page=${PULLS_PER_PAGE}`;
+  const lists = opts.head ? (["branch"] as const) : (["open", "closed"] as const);
+  for (const list of lists) {
+    const query = opts.head
+      ? `state=all&head=${encodeURIComponent(`${opts.head.owner}:${opts.head.branch}`)}&sort=updated&direction=desc&per_page=${PULLS_PER_PAGE}`
+      : list === "open"
+        ? `state=open&per_page=${PULLS_PER_PAGE}`
+        : `state=closed&sort=updated&direction=desc&per_page=${PULLS_PER_PAGE}`;
     for (let page = 1; ; page++) {
       const endpoint = `${base}?${query}&page=${page}`;
       let out: string;
