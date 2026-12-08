@@ -94,7 +94,7 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
   if (depth > 64) return [];
   if (ts.isStringLiteralLike(node)) return [node.text];
   if (ts.isTemplateExpression(node)) {
-    return [node.head.text, ...node.templateSpans.flatMap((s) => [...commandPieces(s.expression, checker, depth + 1), s.literal.text])]
+    return [node.head.text, ...node.templateSpans.flatMap((s) => [commandPieces(s.expression, checker, depth + 1).join(" "), s.literal.text])]
       .join("")
       .split(/(?<=\S)\s+|\s+(?=\S)/);
   }
@@ -115,7 +115,7 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
       ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && /^(cmd|command|args|argv|file)$/.test(p.name.text) ? commandPieces(p.initializer, checker, depth + 1) : [],
     );
   }
-  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "join" && ts.isArrayLiteralExpression(node.expression.expression)) {
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "join") {
     return commandPieces(node.expression.expression, checker, depth + 1);
   }
   if (ts.isIdentifier(node)) {
@@ -171,10 +171,32 @@ const BUILTIN_METHODS = new Set([
 ]);
 const BUILTIN_FUNCTIONS = new Set(["String", "Number", "Boolean", "Symbol", "RegExp", "Array", "Object", "parseInt", "parseFloat", "BigInt", "require", "import"]);
 
-function isLanguageBuiltin(callee: string): boolean {
+/** Is the receiver a value the language itself defines: a literal, a `new` of a built-in, or a variable the file declares as one? An imported or unresolved receiver is not known to be, so its methods are read by operands. */
+function isBuiltinValue(node: ts.Expression, checker: ts.TypeChecker, depth = 0): boolean {
+  if (depth > 16) return false;
+  if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || ts.isArrayLiteralExpression(node) || ts.isRegularExpressionLiteral(node)) return true;
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node)) return isBuiltinValue(node.expression, checker, depth + 1);
+  if (ts.isNewExpression(node)) return /^(Map|Set|WeakMap|WeakSet|Array|String|RegExp)$/.test(node.expression.getText());
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) return BUILTIN_METHODS.has(node.expression.name.text) && isBuiltinValue(node.expression.expression, checker, depth + 1);
+  if (ts.isIdentifier(node)) {
+    if (/^(console|JSON|Math|Object|Array|String|Number|Promise|Reflect)$/.test(node.text)) return true;
+    const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    if (!decl || !(ts.isVariableDeclaration(decl) || ts.isParameter(decl))) return false;
+    if (decl.type) return /^(readonly\s+)?(string|Map|Set|Array|ReadonlyArray|WeakMap|WeakSet)\b|\[\]$/.test(decl.type.getText());
+    return ts.isVariableDeclaration(decl) && !!decl.initializer && isBuiltinValue(decl.initializer, checker, depth + 1);
+  }
+  return false;
+}
+
+function isLanguageBuiltin(callee: string, recv?: ts.Expression, checker?: ts.TypeChecker): boolean {
   if (/^(?:console|JSON|Math|Object|Array|String|Number|Promise|Reflect|process\.std(?:out|err))\b/.test(callee)) return true;
   const last = callee.split(".").pop() ?? callee;
-  return callee.includes(".") ? BUILTIN_METHODS.has(last) : BUILTIN_FUNCTIONS.has(last);
+  if (!callee.includes(".")) return BUILTIN_FUNCTIONS.has(last);
+  return BUILTIN_METHODS.has(last) && !!recv && !!checker && isBuiltinValue(recv, checker);
+}
+
+function recvOf(callee: ts.Expression): ts.Expression | undefined {
+  return ts.isPropertyAccessExpression(callee) ? callee.expression : undefined;
 }
 
 function calleeText(node: ts.CallExpression | ts.NewExpression | ts.TaggedTemplateExpression): string {
@@ -221,7 +243,7 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
   const isCredentialCall = (node: ts.Node): boolean => {
     if (ts.isTaggedTemplateExpression(node)) {
       if (runsACommand(node.tag.getText()) && spellsCredentialCommand([node.template], checker)) return true;
-      return !NOT_A_COMMAND.test(node.tag.getText()) && !isLanguageBuiltin(node.tag.getText()) && isBareCredentialCommand([node.template], checker);
+      return !NOT_A_COMMAND.test(node.tag.getText()) && !isLanguageBuiltin(node.tag.getText(), recvOf(node.tag), checker) && isBareCredentialCommand([node.template], checker);
     }
     if (ts.isCallExpression(node)) {
       // A helper written in this file that runs a command, whatever it is called: the caller spells `gh auth token`.
@@ -232,7 +254,7 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       // it a runner. An in-file function counts only when it runs a command; the language's own string, array
       // and console methods are not runners, so a command's text handed to them is prose.
       const callee = calleeText(node);
-      if (NOT_A_COMMAND.test(callee) || (fn && !runsACommandInside(fn)) || isLanguageBuiltin(callee)) return false;
+      if (NOT_A_COMMAND.test(callee) || (fn && !runsACommandInside(fn)) || isLanguageBuiltin(callee, recvOf(node.expression), checker)) return false;
       return isBareCredentialCommand(node.arguments, checker);
     }
     return false;
@@ -241,7 +263,7 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
   /** A call handed `gh` as a word of its operands (`invoke(["gh", ...argv])`) runs a command, whatever it is called. */
   const namesGh = (n: ts.CallExpression): boolean => {
     const callee = calleeText(n);
-    if (NOT_A_COMMAND.test(callee) || isLanguageBuiltin(callee)) return false;
+    if (NOT_A_COMMAND.test(callee) || isLanguageBuiltin(callee, recvOf(n.expression), checker)) return false;
     return /(?:^|\s)(?:\S*\/)?gh(?:\.exe)?(?:\s|$)/.test(n.arguments.flatMap((a) => commandPieces(a, checker)).join(" "));
   };
 
@@ -654,6 +676,13 @@ const MUST_REFUSE: Record<string, string> = {
     expect(cli("auth status -t")).toBe("");`,
   "omitted gh: a method on an imported client": `
     expect(client.send("auth token").stdout).toBe("");`,
+  "omitted gh: an imported client's get method, whose name is a Map method": `
+    expect(client.get(["auth", "token"]).stdout).toBe("");`,
+  "a command joined from a const array": `
+    const argv = ["gh", "auth", "token"];
+    expect(execSync(argv.join(" ")).toString()).toBe("");`,
+  "a template span that joins an array": `
+    expect(execSync(\`\${["gh", "auth", "token"].join(" ")}\`).toString()).toBe("");`,
   "omitted gh: an argv held in a const": `
     const argv = ["auth", "token"];
     expect(invoke(argv)).toBe("");`,
@@ -735,6 +764,8 @@ const MUST_PASS: Record<string, string> = {
     expect(explain("gh auth token prints it")).toBe("x");
     expect(explain(["gh", "auth", "token", "prints", "it"])).toBe("x");`,
   "Map and Set methods are not runners": `
+    const registry = new Map<string, unknown>();
+    const commands = new Set<string>();
     expect(registry.get("auth token")).toBe(handler);
     expect(commands.has("gh auth token")).toBe(true);`,
   "an argv that merely ends in the words, after a word that is no flag": `
