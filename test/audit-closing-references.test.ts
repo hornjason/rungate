@@ -548,6 +548,7 @@ describe("SC-2737: every pull request closes an issue that names a criterion", (
   test("#3888: a payload with no title is refused UNMEASURED, and a present one passes", () => {
     const nodes = [{ ...closes(1962), title: "An issue", body: SERVES }];
     const base = {
+      headRefName: "chore/no-issue-branch",
       number: 1971,
       body: "Fixes #1962\n",
       closingIssuesReferences: nodes,
@@ -1280,7 +1281,7 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
   // can be refused, so a list cut short at 100 matters only when one of those
   // sits outside it. A large pull request with none is not held up.
   const base = (files: Array<{ path: string; changeType?: string }>) =>
-    ({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0, author: HUMAN, title: "fix: a thing" });
+    ({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0, author: HUMAN, title: "fix: a thing", headRefName: "chore/no-issue-branch" });
   const CODE_ONLY = [{ path: "lib/x.ts", changeType: "MODIFIED" }];
 
   test("a list cut short, or with no total, is not refused when no ADR in the checkout is proposed or accepted with a plan", () => {
@@ -1548,6 +1549,7 @@ describe("SC-2827: closing-references passes a dependency bump the update bot op
             commits: [],
             commitsTotal: 0,
             author: RENOVATE,
+            headRefName: "renovate/bump",
           }),
         },
       ],
@@ -1585,6 +1587,7 @@ describe("SC-2827: closing-references passes a dependency bump the update bot op
         filesTotal: 1,
         commits: [],
         commitsTotal: 0,
+        headRefName: "chore/no-issue-branch",
       }),
     };
     const real = run(SCRIPT, payload, THIS_REPO, ON);
