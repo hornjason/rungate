@@ -11,7 +11,14 @@
  * before.
  *
  * Only a pull_request run has a merge base (`mergeBaseReadApplies`); a push, a
- * release run or a local run keeps the first verdict.
+ * release run or a local run keeps the first verdict. A push to main IS the
+ * reading on main that SC-2851 names: it runs the case unchanged and fails on
+ * FAIL, so a refusal the pull request inherited is still red where main is read.
+ *
+ * Accepted resolution, the same as SC-2850's "short at both": the two readings
+ * are compared on the verdict, not on which branch of the classification made
+ * it. A diff that adds a second reason to a FAIL main already has is inherited;
+ * the merge-base reason is printed in the INHERITED line so it stays visible.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
