@@ -110,6 +110,10 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
   if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
     return [...commandPieces(node.left, checker, depth + 1), ...commandPieces(node.right, checker, depth + 1)];
   }
+  // `execSync(cond ? "gh auth token" : "true")`: either branch may be the command that runs.
+  if (ts.isConditionalExpression(node)) {
+    return [...commandPieces(node.whenTrue, checker, depth + 1), ...commandPieces(node.whenFalse, checker, depth + 1)];
+  }
   if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((e) => commandPieces(e, checker, depth + 1));
   // `Bun.spawnSync({ cmd: ["gh", "auth", "token"] })`: the command is a field of an options object.
   if (ts.isObjectLiteralExpression(node)) {
@@ -515,10 +519,14 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
         ? ts.isTemplateExpression(node.template) ? node.template.templateSpans.map((s) => s.expression) : []
         : [...(node.arguments ?? [])];
       const receiverTainted = !ts.isTaggedTemplateExpression(node) && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && isTainted(node.expression.expression);
-      const mutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker);
+      const mutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker) && isBuiltinValue(node.expression.expression, checker);
       const local = ts.isCallExpression(node) && !!localFunction(node);
       const regexTest = ts.isCallExpression(node) && isRegexTest(node);
-      const pure = PURE_CALLEES.has(callee) || receiverTainted || mutator || local || regexTest || (isCredentialCall(node) && !argsOf.some((a) => isTainted(a)));
+      // `logger.add(secret)` taints `logger` (above), which would make the call "a method on a tainted receiver" and pure.
+      // When the receiver is not a built-in collection its method may print, so the tainted argument is checked as a sink as well.
+      const namedMutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker);
+      const mutatorSink = namedMutator && !mutator;
+      const pure = !mutatorSink && (PURE_CALLEES.has(callee) || receiverTainted || mutator || local || regexTest || (isCredentialCall(node) && !argsOf.some((a) => isTainted(a))));
       // `.forEach(console.log)` and `.pipe(process.stdout)` hand the value to a printer by reference.
       if (receiverTainted && ts.isCallExpression(node)) {
         for (const a of node.arguments) {
