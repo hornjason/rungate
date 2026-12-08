@@ -51,12 +51,8 @@ if (!projectPath) {
   console.error("Usage: scaffold-project.ts /path/to/project [--type code|content|infra|workflow] [--profile full|minimal] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers] [--setup] [--protect] [--merge-settings] [--require-closing-ref] [--ai-review vertex|oauth|api-key|none [--vertex-project <id> --vertex-provider <path> [--vertex-region <r>] [--vertex-model <m>]]] [--bot <login>] [--acknowledge renovate] [--board new|<project-id>] [--hold-labels[=a,b]]");
   process.exit(1);
 }
-// #4066: before anything runs, so a refused audit has applied nothing.
-const auditRefusal = auditWriteFlagRefusal(args, fix);
-if (auditRefusal !== null) {
-  console.error(`ERROR: ${auditRefusal}`);
-  process.exit(1);
-}
+const auditRefusal = auditWriteFlagRefusal(args, fix); // #4066: before anything runs, so a refused audit has applied nothing
+if (auditRefusal !== null) { console.error(`ERROR: ${auditRefusal}`); process.exit(1); }
 if (boardFlags.kind === "refused") {
   console.error(`ERROR: ${boardFlags.why}`);
   process.exit(1);
@@ -191,7 +187,7 @@ if (isStepIncluded("createCiWorkflows", profile)) {
   if (modelPinNote) console.log(`\n${modelPinNote}`);
 }
 
-// ADR-047, #3900: the flags write to GitHub with or without --fix (an audit says so); UNMEASURED exits 1. The table below only reads.
+// ADR-047, #3900, #4066: the flags write to GitHub and the config, so only --fix reaches them (an audit is refused above); UNMEASURED exits 1. The table below only reads.
 const repoSettingFlags = await applySetupFlags(projectPath, args, !fix);
 for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(line);
 // ADR-047, SC-2845: the board, its config keys and the labels, through board-init (the one writer of board.id).

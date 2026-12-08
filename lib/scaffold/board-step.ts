@@ -17,7 +17,8 @@ export function boardInitArgs(projectPath: string, flags: Extract<BoardFlags, { 
 }
 
 export async function scaffoldBoardStep(projectPath: string, flags: Extract<BoardFlags, { kind: "on" }>, audit = false): Promise<number> {
-  console.log(audit ? "\nBoard (an audit run, but --board and --hold-labels write to GitHub and the config as with --fix, ADR-047):" : "\nBoard:");
+  // #4066: scaffold-project refuses --board / --hold-labels in an audit before this runs; `audit` stays so a caller that reaches it anyway says so.
+  console.log(audit ? "\nBoard (an audit run, but --board and --hold-labels write to GitHub and the config, ADR-047):" : "\nBoard:");
   const script = join(import.meta.dir, "..", "..", "bin", "rungate.ts");
   if (!existsSync(script)) {
     console.error("board: UNMEASURED — bin/rungate.ts is not in this install, so no board was made or adopted.");
