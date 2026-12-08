@@ -147,6 +147,26 @@ const MARKER_ANCHOR = /[A-Z][A-Z0-9_-]{5,}/;
 const CODE_ANCHOR = /[=(){}[\];<>]/;
 
 /**
+ * A bare call token: a name, or a dotted chain, followed by nothing but `(`.
+ *
+ * `console.error(` clears CODE_ANCHOR on its one bracket and ANCHOR_MIN_*
+ * on its length, and then matches every reader that shares nothing with the
+ * source but the call (#4051, ai-review on #4025). Such a token is not an
+ * anchor on its own. It is admitted for a target only when that target
+ * DECLARES the name (`bareCallDeclared`), because then it names a place.
+ */
+const BARE_CALL = /^\s*\.?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\(\s*$/;
+
+/** Whether `source` declares the plain name `name` (a dotted chain never is one). */
+function bareCallDeclared(source: string, name: string): boolean {
+  if (name.includes(".")) return false;
+  const id = name.replace(/\$/g, "\\$");
+  return new RegExp(
+    `\\b(?:function\\*?|class|const|let|var|async)\\s+${id}(?![\\w$])`,
+  ).test(source);
+}
+
+/**
  * How much of an anchor has to be letters and digits.
  *
  * Length alone counts punctuation and newlines, so a fixture holding
@@ -742,10 +762,13 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     if (targets.length === 0) continue;
     const code = stripJsComments(source);
     const anchors = new Set<string>();
+    const bareCalls = new Map<string, string>();
     for (const l of [...stringLiterals(code), ...regexAnchors(code)]) {
       if (l.length < ANCHOR_MIN_LENGTH) continue;
       if ((l.match(/[A-Za-z0-9]/g) ?? []).length < ANCHOR_MIN_ALNUM) continue;
       if (!MARKER_ANCHOR.test(l) && !CODE_ANCHOR.test(l)) continue;
+      const bare = BARE_CALL.exec(l);
+      if (bare && !MARKER_ANCHOR.test(l)) bareCalls.set(l, bare[1]);
       anchors.add(l);
     }
     if (anchors.size === 0) continue;
@@ -759,6 +782,8 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
       // and by nothing else — see `spanFor`.
       const sites: { anchor: string; start: number; end: number }[] = [];
       for (const anchor of anchors) {
+        const bareName = bareCalls.get(anchor);
+        if (bareName !== undefined && !bareCallDeclared(t.source, bareName)) continue;
         const hits = occurrences(t.source, anchor);
         if (hits.length === 0) continue;
         if (hits.length > ANCHOR_AMBIGUITY_MAX) {
