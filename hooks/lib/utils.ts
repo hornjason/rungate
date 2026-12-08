@@ -201,12 +201,27 @@ const ISSUE_URL = /https?:\/\/(?:[^/@\s]*@)?(?:www\.)?github\.com\/([A-Za-z0-9._
  * arguments stops at the first unquoted separator or expansion, so everything
  * after that point, and every other command, is read exactly as before.
  */
-const PROSE_INVOCATION = /\bgh\s+(?:pr\s+create|issue\s+comment)\b((?:[^;&|\n"'`$\\]|"[^"$`\\]*"|'[^']*')*)/g;
+const PROSE_INVOCATION = /(?<=^|[;&|\n])(\s*)(gh\s+(?:pr\s+create|issue\s+comment)\b)((?:[^;&|\n"'`$\\()<>]|"[^"$`\\]*"|'[^']*')*)/g;
 const PROSE_FLAG_VALUE = /((?:^|\s)(?:--title|--body|-t|-b)(?:=|\s+))(?:"[^"$`\\]*"|'[^']*')/g;
 
+/** True when `prefix` ends outside any quote, read the way the shell opens and closes them. */
+function endsOutsideQuotes(prefix: string): boolean {
+  let q = "";
+  for (const c of prefix) {
+    if (c === "\\" || c === "`") return false; // an escape or substitution: not read here
+    if (q) { if (c === q) q = ""; } else if (c === "'" || c === '"') q = c;
+  }
+  return q === "";
+}
+
 export function blankProseArguments(command: string): string {
-  return command.replace(PROSE_INVOCATION, (whole, args: string) =>
-    whole.slice(0, whole.length - args.length) + args.replace(PROSE_FLAG_VALUE, '$1""'));
+  // Only an invocation at command position, outside any quote the shell opened
+  // before it: a `gh pr create` inside a quoted string, a `$(...)` or a process
+  // substitution is not one, and the span after it is code the shell runs.
+  return command.replace(PROSE_INVOCATION, (whole, lead: string, head: string, args: string, offset: number) =>
+    endsOutsideQuotes(command.slice(0, offset))
+      ? lead + head + args.replace(PROSE_FLAG_VALUE, '$1""')
+      : whole);
 }
 
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env): CloseTarget {

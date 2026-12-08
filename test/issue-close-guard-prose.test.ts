@@ -39,6 +39,11 @@ describe("#4105: everything else is read as on main", () => {
     // an expansion inside the body keeps the whole command refused
     `gh pr create --body "$(${CLOSE} 5 --repo a/b)"`,
     `gh pr create --body "\`${CLOSE} 5 --repo a/b\`"`,
+    // round 4: a quote opened before the invocation, a process substitution
+    `echo "x; gh pr create --body 'y'" ; ${CLOSE} 5 --repo a/b`,
+    `echo "a" "; gh pr create --body '" ; ${CLOSE} 5 --repo a/b ; echo "'"`,
+    `cat <(gh pr create --body "x"; ${CLOSE} 5 --repo a/b)`,
+    `echo $(true; gh pr create --body "x" ; ${CLOSE} 5 --repo a/b)`,
     // round 2's spellings, which main refuses and this change must not let through
     `bash -c "gh \${IFS}issue\${IFS}close 5 --repo p/x"`,
     `gh >/dev/null issue close 5 --repo protected/x`,
