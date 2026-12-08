@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4100-nuc-w126",
+      "paths": [
+        "scripts/worktree-sweep.ts",
+        "scripts/worktree-census.ts",
+        "test/worktree-sweep.test.ts"
+      ],
+      "issue": 4100
+    }
+  ]
+}
