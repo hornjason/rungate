@@ -155,7 +155,7 @@ const CODE_ANCHOR = /[=(){}[\];<>]/;
  * anchor on its own. It is admitted for a target only when that target
  * DECLARES the name (`bareCallDeclared`), because then it names a place.
  */
-const BARE_CALL = /^\s*\.?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\(\s*$/;
+const BARE_CALL = /^\s*(?:(?:await|new|return|void)\s+)?\.?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(\s*$/;
 
 /**
  * Whether `source` declares the plain name `name`: a function, class or
@@ -166,11 +166,16 @@ const BARE_CALL = /^\s*\.?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\(\s*$/;
  */
 function bareCallDeclared(source: string, name: string): boolean {
   if (name.includes(".")) return false;
-  const id = name.replace(/\$/g, "\\$");
+  const id = name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
   const declaration = `\\b(?:function\\*?|class|const|let|var)\\s+${id}(?![\\w$])`;
-  const method = `^\\s*(?:(?:static|async|get|set|public|private|protected)\\s+)*${id}\\s*\\([^)]*\\)\\s*(?::[^={;]+)?\\{\\s*$`;
+  const mods = "(?:(?:static|async|get|set|public|private|protected|override|readonly)\\s+)*";
+  // A head: modifiers, name, optional generics, a parameter list that may hold
+  // brackets of its own, an optional return type, then the body's `{`.
+  const method = `^\\s*${mods}\\*?\\s*${id}\\s*(?:<[^>\\n]*>)?\\s*\\([^\\n]*\\)\\s*(?::[^\\n;=]*)?\\{`;
+  // A class property holding a function: `name = (x) =>`, `name: T = async x =>`.
+  const property = `^\\s*${mods}${id}\\s*(?::[^=\\n]+)?=\\s*(?:async\\s+)?(?:\\(|[\\w$]+\\s*=>|function\\b)`;
   const exported = `\\bexports\\.${id}\\s*=`;
-  return new RegExp(`${declaration}|${method}|${exported}`, "m").test(source);
+  return new RegExp(`${declaration}|${method}|${property}|${exported}`, "m").test(source);
 }
 
 /**
@@ -775,7 +780,7 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
       if ((l.match(/[A-Za-z0-9]/g) ?? []).length < ANCHOR_MIN_ALNUM) continue;
       if (!MARKER_ANCHOR.test(l) && !CODE_ANCHOR.test(l)) continue;
       const bare = BARE_CALL.exec(l);
-      if (bare && !MARKER_ANCHOR.test(l)) bareCalls.set(l, bare[1]);
+      if (bare) bareCalls.set(l, bare[1]);
       anchors.add(l);
     }
     if (anchors.size === 0) continue;

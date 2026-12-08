@@ -698,4 +698,43 @@ describe("#4051: a bare call token is not an anchor", () => {
     const r = textDependents(root, [{ path: "lib/klass.ts", hunks: [{ start: 2, lines: 1 }] }]);
     expect(r.edges.some(e => e.reader === "test/bare-reader.test.ts"), "a method head lost its edge").toBe(true);
   });
+
+  const targetRouted = (targetSource: string, anchor: string): boolean => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-bare-form-"));
+    made.push(root);
+    put(root, "lib/klass.ts", targetSource);
+    put(
+      root,
+      "test/bare-reader.test.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("lib/klass.ts", "utf-8");\n' +
+        `export const a = S.indexOf(${JSON.stringify(anchor)});\n`,
+    );
+    const r = textDependents(root, [{ path: "lib/klass.ts", hunks: [{ start: 2, lines: 1 }] }]);
+    return r.edges.some(e => e.reader === "test/bare-reader.test.ts");
+  };
+
+  test.each([
+    ["a parameter list holding a bracket", "export class H {\n  recordOutcome(h: (x: number) => void) {\n    return 1;\n  }\n}\n"],
+    ["an override modifier", "export class H {\n  public override recordOutcome(x: number) {\n    return x;\n  }\n}\n"],
+    ["an object-literal return type", "export class H {\n  recordOutcome(x: number): { ok: boolean } {\n    return { ok: true };\n  }\n}\n"],
+    ["a one-line body", "export class H {\n  recordOutcome(x: number) { return x; }\n}\n"],
+    ["a generic method", "export class H {\n  recordOutcome<T>(x: T) {\n    return x;\n  }\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
+    ["a class-property arrow", "export class H {\n  private recordOutcome = (x: number) => {\n    return x;\n  };\n  run() {\n    this.recordOutcome(1);\n  }\n}\n"],
+    ["an exports assignment", "exports.recordOutcome = (x) => x;\nfunction other() {\n  return recordOutcome(1);\n}\n"],
+  ])("a declared name still routes: %s", (_label, src) => {
+    expect(targetRouted(src, "recordOutcome("), `${_label} lost its edge`).toBe(true);
+  });
+
+  test("an imported-only name, a call statement and a space before the bracket do not route", () => {
+    const callOnly = 'import { recordOutcome } from "./x";\nexport function g() {\n  recordOutcome(1);\n}\n';
+    expect(targetRouted(callOnly, "recordOutcome(")).toBe(false);
+    expect(targetRouted("export function g() {\n  console.error (1);\n}\n", "console.error (")).toBe(false);
+    expect(targetRouted("export async function g() {\n  await console.error(1);\n}\n", "await console.error(")).toBe(false);
+  });
+
+  test("a bare call with a long uppercase run is gated like any other", () => {
+    const src = 'import { parseHTTPSRESPONSE } from "./x";\nexport function g() {\n  parseHTTPSRESPONSE(1);\n}\n';
+    expect(targetRouted(src, "parseHTTPSRESPONSE(")).toBe(false);
+  });
 });
