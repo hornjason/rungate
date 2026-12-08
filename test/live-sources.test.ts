@@ -13,7 +13,8 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { callerFrame, OWNER_KEY } from "../lib/no-network-preload";
+import { callerFrame, OWNER_RUN_KEY } from "../lib/no-network-preload";
+import { withReadOwner } from "../lib/branch-protection";
 import { generateConformityTest } from "../lib/scaffold/steps";
 import {
   FILE_LOAD_NAME,
@@ -539,10 +540,11 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     // The attempt scaffold-conformity's top level makes: after an await no frame of the file remains (#3977).
     const frameless = (owner: string | null): string => [
       `import { test } from "bun:test";`,
-      ...(owner ? [`Reflect.set(globalThis, ${JSON.stringify(OWNER_KEY)}, ${JSON.stringify(owner)});`] : []),
       // the continuation runs from a promise the helper made, so no frame of this file is left on the stack
       `import { go } from "./helper";`,
-      `void go();`,
+      owner
+        ? `void (Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T)(${JSON.stringify(owner)}, () => go());`
+        : `void go();`,
       `test("waits", async () => { await new Promise((r) => setTimeout(r, 200)); });`,
       ``,
     ].join("\n");
@@ -569,11 +571,12 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
 
     test("an owner scoped to one file's probe is not inherited by a frameless read in the next file of the same process", () => {
       const d = mkdtempSync(join(tmpdir(), "rungate-no-network-leak-"));
-      // a.test.ts is the shape the generator emits: set while the read runs, cleared after
+      // a.test.ts is the shape the generator emits: the owner runs the read, nothing is left set after
       writeFileSync(join(d, "a.test.ts"), [
         `import { test } from "bun:test";`,
         `import { go } from "./helper";`,
-        `const probe = async () => { Reflect.set(globalThis, ${JSON.stringify(OWNER_KEY)}, "a.test.ts"); try { return await go("http://owned.invalid/x"); } finally { Reflect.deleteProperty(globalThis, ${JSON.stringify(OWNER_KEY)}); } };`,
+        `const run = Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T;`,
+        `const probe = async () => run("a.test.ts", () => go("http://owned.invalid/x"));`,
         `test("a", async () => { await probe(); });`,
         ``,
       ].join("\n"));
@@ -595,6 +598,60 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       expect(attempts.find((a) => a.host === "owned.invalid")?.file).toBe("a.test.ts");
     });
 
+    // #4017: the owner is the probe's own doing, so EVERY caller's read is attributed, not only the generated conformity test's.
+    const runProbeCallers = (body: string) => {
+      const d = mkdtempSync(join(tmpdir(), "rungate-no-network-probe-"));
+      writeFileSync(join(d, "caller.test.ts"), [
+        `import { test } from "bun:test";`,
+        `import { githubProtectionProbe } from ${JSON.stringify(join(ROOT, "lib/branch-protection"))};`,
+        `import { LIVE_PROBES, readHumanSteps } from ${JSON.stringify(join(ROOT, "lib/scaffold/human-steps"))};`,
+        body,
+        `test("waits", async () => { await new Promise((r) => setTimeout(r, 50)); });`,
+        ``,
+      ].join("\n"));
+      const log = join(d, "attempts.jsonl");
+      spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "caller.test.ts"], {
+        cwd: d,
+        encoding: "utf8",
+        env: { ...process.env, NO_NETWORK_ATTEMPTS: log, GITHUB_TOKEN: "x", GH_TOKEN: "x", GITHUB_API_URL: "" },
+      });
+      const parsed = parseAttempts(readFileSync(log, "utf8"));
+      return parsed.ok ? parsed.attempts : [];
+    };
+    const viaHumanSteps = [
+      `const none = { kind: "UNMEASURED", why: "stub" } as const;`,
+      `const probes = { ...LIVE_PROBES, slug: () => ({ kind: "READ", value: "o/r" }), boardId: () => none, secret: async () => none, variable: async () => none };`,
+      `await readHumanSteps(".", probes as never);`,
+    ].join("\n");
+
+    test("a frameless githubProtectionProbe read is charged to the test file that called it, for the probe called directly and through readHumanSteps", () => {
+      for (const [how, body] of [["directly", `await githubProtectionProbe("o/r");`], ["through readHumanSteps", viaHumanSteps]] as const) {
+        const attempts = runProbeCallers(body);
+        expect(attempts.length, `${how}: the probe read nothing outside the tree, so this proves nothing`).toBeGreaterThan(0);
+        expect(attempts.filter((a) => a.file !== "caller.test.ts").map((a) => [a.host, a.file, a.via]), `${how}: a read charged to no file`).toEqual([]);
+      }
+    }, 60000);
+
+    test("the probe never overrides an owner a file named around it", () => {
+      const attempts = runProbeCallers([
+        `await githubProtectionProbe("o/r");`,
+        `const run = Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T;`,
+        `await run("claimed.test.ts", () => githubProtectionProbe("o/r"));`,
+      ].join("\n"));
+      expect(new Set(attempts.map((a) => a.file))).toEqual(new Set(["caller.test.ts", "claimed.test.ts"]));
+    }, 60000);
+
+    test("withReadOwner runs the read unowned, and returns its value, where the preload published no owner function", async () => {
+      // the no-network job runs this file under the preload, so take the function away for the call
+      const saved = Reflect.get(globalThis, OWNER_RUN_KEY);
+      Reflect.deleteProperty(globalThis, OWNER_RUN_KEY);
+      try {
+        expect(await withReadOwner(async () => 7)).toBe(7);
+      } finally {
+        if (saved !== undefined) Reflect.set(globalThis, OWNER_RUN_KEY, saved);
+      }
+    });
+
     test("a file declared for one source does not declare a frameless read of another", () => {
       const declared = [{ file: "x.test.ts", name: FILE_LOAD_NAME, source: "github-api" as const, where: "release" as const, why: "planted" }];
       const at = (host: string) => [{ host, file: "x.test.ts", line: 0 }];
@@ -604,11 +661,54 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       expect([sourceOfHost("api.github.com"), sourceOfHost("registry.npmjs.org:443"), sourceOfHost("example.com")]).toEqual(["github-api", "npm-registry", null]);
     });
 
-    test("the generated conformity test sets the key only while the probe runs and clears it, and the declared list names that file", () => {
+    test("two probes from two files that overlap in one process are each charged to the file that made the read (#4032)", () => {
+      const d = mkdtempSync(join(tmpdir(), "rungate-no-network-overlap-"));
+      const run = `const run = Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T;`;
+      // Bun runs test files one after another and drops a finished file's pending timers, so two FILES
+      // cannot be made to overlap in a fixture. What overlaps is the two owned reads, in one process:
+      // a's starts first and is still in flight (200 ms) when b's starts alongside it. A key set while a's
+      // read runs, or overwritten by b's, charges b's read (and a's) to the wrong file. The reads
+      // are frameless (made after an await in helper.ts), so the owner is the only thing naming a file.
+      writeFileSync(join(d, "overlap.test.ts"), [
+        `import { test } from "bun:test";`,
+        `import { go } from "./helper";`,
+        run,
+        `test("two owners at once", async () => {`,
+        `  await Promise.all([`,
+        `    run("a.test.ts", async () => { await new Promise((r) => setTimeout(r, 200)); await go("http://a-owned.invalid/x"); }),`,
+        `    (async () => { await new Promise((r) => setTimeout(r, 50)); await run("b.test.ts", async () => { await go("http://b-owned.invalid/x"); }); })(),`,
+        `  ]);`,
+        `  await go("http://unowned.invalid/x");`,
+        `});`,
+        ``,
+      ].join("\n"));
+      writeFileSync(join(d, "helper.ts"), `export const go = (u: string) => Promise.resolve().then(() => fetch(u).catch(() => {}));\n`);
+      const log = join(d, "attempts.jsonl");
+      const r = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "overlap.test.ts"], { cwd: d, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
+      expect(r.status).toBe(0);
+      const parsed = parseAttempts(readFileSync(log, "utf8"));
+      expect(parsed.ok).toBe(true);
+      const attempts = parsed.ok ? parsed.attempts : [];
+      expect(attempts.map((a) => [a.host, a.file]).sort()).toEqual([
+        ["a-owned.invalid", "a.test.ts"],
+        ["b-owned.invalid", "b.test.ts"],
+        ["unowned.invalid", ""],
+      ]);
+      // a declared a.test.ts for github-api only: the same three reads, as github reads, excuse a's and not b's
+      const declared = [{ file: "a.test.ts", name: FILE_LOAD_NAME, source: "github-api" as const, where: "release" as const, why: "planted" }];
+      const asGithub = attempts.map((a) => ({ ...a, host: "api.github.com" }));
+      expect(undeclaredAttempts(asGithub, [], declared).map((u) => u.label).sort()).toEqual([
+        "(no test frame on the stack; called from helper.ts:1)",
+        "b.test.ts (outside any case: a hook or the top level)",
+      ]);
+    });
+
+    test("the generated conformity test runs the probe through the preload's owner function, and the declared list names that file", () => {
       const generated = generateConformityTest(ROOT);
-      expect(generated).toContain(`Reflect.set(globalThis, "${OWNER_KEY}", "test/scaffold-conformity.test.ts");`);
-      expect(generated).toContain(`Reflect.deleteProperty(globalThis, "${OWNER_KEY}");`);
-      expect(generated).toContain("return await githubProtectionProbe(slug);");
+      expect(generated).toContain(`Reflect.get(globalThis, "${OWNER_RUN_KEY}")`);
+      expect(generated).toContain(`run("test/scaffold-conformity.test.ts", read)`);
+      expect(generated).not.toContain("__noNetworkAttemptOwner");
+      expect(generated).toContain("githubProtectionProbe(slug)");
       expect(LIVE_SOURCE_CASES.some((d) => d.file === "test/scaffold-conformity.test.ts" && d.name === FILE_LOAD_NAME && d.source === "github-api")).toBe(true);
     });
 

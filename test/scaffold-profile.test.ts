@@ -15,7 +15,7 @@
  * asserted — see the table in the PR body and `specs/HARNESS-STANDARD.md`.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
@@ -47,10 +47,10 @@ function scaffoldAt(profile: "full" | "minimal"): string {
   temps.push(dir);
   const dest = join(dir, "project");
   mkdirSync(dest, { recursive: true });
-  execSync(`cp -r ${FIXTURE}/. ${dest}/`);
+  execFileSync("cp", ["-r", `${FIXTURE}/.`, `${dest}/`]);
   initFixtureRepo(dest);
   commitFixture(dest, "init fixture");
-  execSync(`bun run ${SCAFFOLD} ${dest} --fix --profile=${profile}`, {
+  execFileSync("bun", ["run", SCAFFOLD, dest, "--fix", `--profile=${profile}`], {
     timeout: 120000, encoding: "utf-8", stdio: "pipe",
   });
   return dest;
@@ -168,7 +168,7 @@ describe("#449 PROFILE-4: the flag is parsed, and a typo refuses", () => {
     temps.push(dir);
     let code = 0;
     try {
-      execSync(`bun run ${SCAFFOLD} ${dir} --fix --profile=nope`, { encoding: "utf-8", stdio: "pipe" });
+      execFileSync("bun", ["run", SCAFFOLD, dir, "--fix", "--profile=nope"], { encoding: "utf-8", stdio: "pipe" });
     } catch (err: any) {
       code = err.status;
     }

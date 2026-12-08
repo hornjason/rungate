@@ -432,7 +432,11 @@ export function generateAgentsMdContent(
         const endFm = readme.indexOf("\n---\n", 4);
         if (endFm > 0) { readme = readme.slice(endFm + 5); } else { break; }
       }
-      readme = readme.replace(/<!--[\s\S]*?-->/g, "");
+      // Strip until stable: one pass over `<!<!-- x -->-->` leaves a `<!-- ` behind.
+      for (let before = ""; before !== readme; ) {
+        before = readme;
+        readme = readme.replace(/<!--[\s\S]*?-->/g, "");
+      }
       const paragraphs = readme.split(/\n\n+/).filter(p =>
         !p.startsWith("#") && !p.startsWith("---") && !p.startsWith("<") &&
         !/^[\s]*$/.test(p) && p.trim().length > 20
@@ -841,15 +845,13 @@ runSuccessDocValidation(ROOT);
 runAiReviewValidation(ROOT);
 // PROTECT-1 reads the branch protection from api.github.com after an await inside octokit, so
 // the no-network job sees no frame of this file on the call: this says whose read it is (#3977).
-// The key is set only while the probe runs and cleared after, so no later file inherits it.
+// The owner follows this probe's own async chain (the preload's AsyncLocalStorage), so a read
+// another file starts meanwhile is not charged here (#4032). Absent without the preload.
 runBranchProtectionValidation(ROOT, {
-  probe: async (slug) => {
-    Reflect.set(globalThis, "__noNetworkAttemptOwner", "test/scaffold-conformity.test.ts");
-    try {
-      return await githubProtectionProbe(slug);
-    } finally {
-      Reflect.deleteProperty(globalThis, "__noNetworkAttemptOwner");
-    }
+  probe: (slug) => {
+    const run = Reflect.get(globalThis, "__noNetworkOwnerRun") as undefined | (<T>(file: string, fn: () => T) => T);
+    const read = () => githubProtectionProbe(slug);
+    return run ? run("test/scaffold-conformity.test.ts", read) : read();
   },
 });
 runWorkflowDriftValidation(ROOT);

@@ -26,11 +26,15 @@
  * charged. A hook written below an earlier case is charged to that case. Stacks
  * survive an `await` in bun, measured on bun 1.3.14; a call with no test frame
  * (a timer callback) is recorded with an empty file and is undeclared by
- * definition: loud RED, never GREEN. The one exception is a file that sets
- * `__noNetworkAttemptOwner` around a read it owns (#3977): that attempt is
- * charged to the file, line 0. Any other frameless read, from any other caller,
- * stays unattributed and RED by design: attribution is opt-in, per file.
+ * definition: loud RED, never GREEN. The one exception is a read run inside
+ * `globalThis.__noNetworkOwnerRun(file, fn)` (#3977, #4032): that attempt is
+ * charged to the file, line 0, by the async context it was made in, so two
+ * files whose reads overlap in one process each keep their own.
+ * `githubProtectionProbe` runs its read that way itself for its caller (#4017),
+ * so every caller of that read is attributed. Any other frameless read stays
+ * unattributed and RED by design: attribution is opt-in, per read.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { relative } from "node:path";
 import net from "node:net";
@@ -76,14 +80,23 @@ export function callerFrame(stack: string, cwd: string): string {
 }
 
 /**
- * The global a test file sets to its own path when its top level calls something that
- * reads outside the tree after an `await` inside a library (octokit's hooks): the
- * attempt then has no frame of the file left, and is charged to the file named here.
- * The generated test/scaffold-conformity.test.ts sets it (lib/scaffold/steps.ts spells
- * the key as a literal, since a consumer's copy imports nothing from here). The last
- * file to set it owns every frameless attempt after it.
+ * The global the preload publishes (a function `(file, fn) => fn()`) for a test file
+ * whose probe reads outside the tree after an `await` inside a library (octokit's
+ * hooks): the attempt then has no frame of the file left, and is charged to the file
+ * named in the call. The owner lives in an AsyncLocalStorage, so it follows the
+ * read's own async chain and nothing else: a read from another file, started while
+ * this one is in flight, does not inherit it (#4032; a process-global key charged it
+ * to the first file, and a declared first file excused it). The generated
+ * test/scaffold-conformity.test.ts calls it (lib/scaffold/steps.ts spells the key as
+ * a literal, since a consumer's copy imports nothing from here). Absent when the
+ * preload did not run: callers then run `fn` unowned.
  */
-export const OWNER_KEY = "__noNetworkAttemptOwner";
+export const OWNER_RUN_KEY = "__noNetworkOwnerRun";
+
+const ownerStore = new AsyncLocalStorage<string>();
+// An owner already in this context stays: the file that named itself first outranks a probe inside it.
+(globalThis as Record<string, unknown>)[OWNER_RUN_KEY] = <T>(file: string, fn: () => T): T =>
+  ownerStore.getStore() === undefined ? ownerStore.run(file, fn) : fn();
 
 /**
  * A stack with no test file and no repo file (an attempt from a timer or a promise
@@ -131,8 +144,7 @@ export function install(path: string, cwd = process.cwd()): void {
     const framed = testFrame(stack, cwd);
     // A top-level call whose read happens after an `await` inside a library (octokit's
     // hooks) has no test frame left at all: a file that says so owns it (#3977).
-    const claimed = (globalThis as Record<string, unknown>)[OWNER_KEY];
-    const owner = framed.file === "" && typeof claimed === "string" ? claimed : "";
+    const owner = framed.file === "" ? (ownerStore.getStore() ?? "") : "";
     const { file, line } = owner ? { file: owner, line: 0 } : framed;
     const attempt: Attempt = { host, file, line };
     // With no test frame (an attempt after an `await` loses the case's frames) the

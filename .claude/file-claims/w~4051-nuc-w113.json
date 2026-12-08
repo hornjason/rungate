@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4051-nuc-w113",
+      "paths": [
+        "lib/text-dependents.ts",
+        "test/text-dependents.test.ts"
+      ],
+      "issue": 4051
+    }
+  ]
+}
