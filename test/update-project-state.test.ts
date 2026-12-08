@@ -1300,6 +1300,7 @@ describe("update-project-state: --new-session (#4092)", () => {
   let g: TempRootGit;
   let origin: string;
   let c0: string;
+  let aSha: string;
   const today = projectStateDay();
   /** The first instant of today in the state file's zone. Found, not computed from an offset, so DST does not matter. */
   let midnight = 0;
@@ -1357,7 +1358,7 @@ describe("update-project-state: --new-session (#4092)", () => {
     });
     writeFileSync(join(t.root, "PROJECT-STATE.md"), "old\n");
     const head = g.commit("session 10");
-    commitAt("Add a (#101)", A_AT());
+    aSha = commitAt("Add a (#101)", A_AT());
     commitAt("Fix b (#102)\n\nFixes #55\nCloses hornjason/other#7", B_AT());
     origin = commitAt("Third (#103)\n\nresolves #56", C_AT());
     g.setOriginMain(origin);
@@ -1388,6 +1389,18 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(first).toContain(`the first merge of ${today} is PR #102 (Fix b) at ${bPair()}`);
     expect(first).toContain(`the last merge of ${yesterday()} is PR #101 at ${aPair()}`);
     expect(readFileSync(join(t.root, "PROJECT-STATE.md"), "utf-8"), "the markdown is rendered with the entry").toContain(`session 11 (${SESSION_PLACEHOLDER})`);
+  });
+
+  it("when nothing has merged today yet, FIRST MERGE says so and still names the last merge of the day before", () => {
+    g.setOriginMain(aSha);
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    const s = read();
+    expect(s.session.prs_merged).toEqual([101]);
+    const first: string = s.sessions[0].items.find((i: string) => i.startsWith("FIRST MERGE:"));
+    expect(first).toContain(`no merge on ${today} yet`);
+    expect(first).toContain(`the last merge of ${yesterday()} is PR #101 at ${aPair()}`);
+    expect(first).not.toContain("the first merge of");
   });
 
   it("--check refuses the placeholder heading and passes once the writer has written it", () => {

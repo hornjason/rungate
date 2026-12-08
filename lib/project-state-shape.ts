@@ -463,7 +463,8 @@ export const SESSION_PLACEHOLDER = "SUMMARY TO WRITE";
  * reason each; empty when it holds none (#4092). `--check` refuses on any, so
  * an entry `--new-session` made and nobody wrote cannot stand as the day's
  * session. Read from the top-level session's `summary` and `suite` and every
- * `sessions[]` entry's `date` (the heading) and `items`.
+ * `sessions[]` entry's `date` (the heading). The narrative items are the
+ * writer's to add and carry no placeholder, so nothing here reads them.
  */
 export function sessionPlaceholderViolations(state: { session?: unknown; sessions?: unknown }): string[] {
   const out: string[] = [];
@@ -476,9 +477,8 @@ export function sessionPlaceholderViolations(state: { session?: unknown; session
   }
   if (Array.isArray(state.sessions)) {
     state.sessions.forEach((entry, i) => {
-      const e = entry as { date?: unknown; items?: unknown } | null;
+      const e = entry as { date?: unknown } | null;
       if (holds(e?.date)) out.push(`sessions[${i}]'s heading still reads "${SESSION_PLACEHOLDER}": write its summary clause`);
-      if (Array.isArray(e?.items) && e.items.some(holds)) out.push(`sessions[${i}] has an item that still reads "${SESSION_PLACEHOLDER}"`);
     });
   }
   return out;
