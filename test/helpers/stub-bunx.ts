@@ -39,8 +39,8 @@ import { join } from "path";
  *
  * The caller owns nothing: the directory is under `tmpdir()`, which
  * `test/preload-tmpdir.ts` (bunfig.toml's `[test] preload`) points at a per-run
- * directory it removes when the run ends (#4086). Only a run started without
- * that bunfig leaves it for the OS.
+ * directory it removes when the run ends (#4086). A run started without that
+ * bunfig, or killed by a signal (see that file), leaves it for the OS.
  */
 export function stubBunx(body: string): string {
   const dir = mkdtempSync(join(tmpdir(), "rungate-stub-bunx-"));

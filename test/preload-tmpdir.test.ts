@@ -1,7 +1,7 @@
 /**
  * #4086: one preload owns a per-run TMPDIR, and removes it when the run ends.
  *
- * Three readings:
+ * Four tests, three readings:
  *  1. bun does not cache `os.tmpdir()`: once the preload has set TMPDIR,
  *     `tmpdir()` and `mkdtempSync(join(tmpdir(), …))` land under the run's directory.
  *  2. `bunfig.toml`'s `[test] preload` names the file. Removing that line turns
@@ -66,7 +66,7 @@ describe("#4086: the per-run TMPDIR", () => {
         "",
       ].join("\n"),
     );
-    const r = Bun.spawnSync(["bun", "test", "leak.test.ts"], { cwd: root, env: { ...process.env, TMPDIR: root } });
+    const r = Bun.spawnSync([process.execPath, "test", "leak.test.ts"], { cwd: root, env: { ...process.env, TMPDIR: root } });
     expect(r.exitCode, r.stderr.toString()).toBe(0);
     return JSON.parse(readFileSync(record, "utf8"));
   }
