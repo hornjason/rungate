@@ -1,0 +1,62 @@
+/**
+ * #4105: prose in a PR title/body or an issue comment is not a close.
+ *
+ * Narrow by decision (issue #4105, Decisions ruling): only the quoted --title/--body
+ * value of `gh pr create` and `gh issue comment` is blanked; every other command is
+ * read exactly as before. Commands are assembled so this file holds no literal close.
+ */
+import { describe, expect, test } from "bun:test";
+import { blankProseArguments, parseCloseTarget } from "../hooks/lib/utils";
+
+const CLOSE = `gh issue ${["clos", "e"].join("")}`;
+const env = {} as unknown as NodeJS.ProcessEnv;
+const kind = (c: string) => parseCloseTarget(c, env).kind;
+
+describe("#4105: prose that names a close is not a close", () => {
+  test.each([
+    `gh pr create --title "fix: ${CLOSE} guard" --body "after this, ${CLOSE} 5 works"`,
+    `gh pr create --title 'x' --body '${CLOSE} 5 --repo a/b'`,
+    `gh issue comment 5 --body "${CLOSE} 6 later" --repo a/b`,
+    `cd x && gh pr create -t "t" -b "the ${CLOSE} step"`,
+    `gh pr create --body="${CLOSE} 5"`,
+  ])("none: %s", cmd => {
+    expect(kind(cmd)).toBe("none");
+  });
+
+  test("the blanking is what makes it none", () => {
+    const cmd = `gh pr create --body "${CLOSE} 5"`;
+    expect(blankProseArguments(cmd)).not.toContain("issue");
+    expect(kind(cmd)).toBe("none");
+  });
+});
+
+describe("#4105: everything else is read as on main", () => {
+  test.each([
+    // a real close after the prose command, in each separator shape
+    `gh pr create --body "x" ; ${CLOSE} 5 --repo a/b`,
+    `gh pr create --body "x" && ${CLOSE} 5 --repo a/b`,
+    `${CLOSE} 5 --repo a/b && gh pr create --body "x"`,
+    // an expansion inside the body keeps the whole command refused
+    `gh pr create --body "$(${CLOSE} 5 --repo a/b)"`,
+    `gh pr create --body "\`${CLOSE} 5 --repo a/b\`"`,
+    // round 2's spellings, which main refuses and this change must not let through
+    `bash -c "gh \${IFS}issue\${IFS}close 5 --repo p/x"`,
+    `gh >/dev/null issue close 5 --repo protected/x`,
+    `gh issue close 5 --repo good/y -c--repo=evil/x`,
+    `bash -c "gh issue close --repo a/b --comment 'close 9' 5"`,
+    `sh -c 'gh\${IFS}issue\${IFS}close\${IFS}5'`,
+    `bash -c "gh issue close 5 --repo a/b --comment '--repo c/d'"`,
+  ])("still not none: %s", cmd => {
+    expect(kind(cmd)).not.toBe("none");
+  });
+
+  test("a close outside the prose argument is vetted against its own target", () => {
+    const t = parseCloseTarget(`gh pr create --body "x" ; ${CLOSE} 7 --repo a/b`, env);
+    expect(t).toEqual({ kind: "one", issue: "7", repo: "a/b" } as typeof t);
+  });
+
+  test("other commands are untouched", () => {
+    const cmd = `git commit -m "docs: ${CLOSE} guard"`;
+    expect(blankProseArguments(cmd)).toBe(cmd);
+  });
+});
