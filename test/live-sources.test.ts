@@ -538,12 +538,19 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     });
 
     // The attempt scaffold-conformity's top level makes: after an await no frame of the file remains (#3977).
+    // The owner reaches the generated source as hex, which cannot close a string or a statement:
+    // JSON.stringify is not a code sanitiser (#3990, js/bad-code-sanitization).
+    const ownerHex = (owner: string): string => {
+      const hex = Buffer.from(owner).toString("hex");
+      if (!/^[0-9a-f]*$/.test(hex)) throw new Error("hex encoding produced a non-hex digit");
+      return hex;
+    };
     const frameless = (owner: string | null): string => [
       `import { test } from "bun:test";`,
       // the continuation runs from a promise the helper made, so no frame of this file is left on the stack
       `import { go } from "./helper";`,
       owner
-        ? `void (Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T)(${JSON.stringify(owner)}, () => go());`
+        ? `void (Reflect.get(globalThis, ${JSON.stringify(OWNER_RUN_KEY)}) as <T>(f: string, fn: () => T) => T)(Buffer.from("${ownerHex(owner)}", "hex").toString(), () => go());`
         : `void go();`,
       `test("waits", async () => { await new Promise((r) => setTimeout(r, 200)); });`,
       ``,
