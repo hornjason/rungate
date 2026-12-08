@@ -1009,3 +1009,121 @@ describe("CRC-B18: the script reads the head's file and the pull request's commi
     expect(r.status).toMatchObject({ state: "failure" });
   });
 });
+
+/**
+ * Covers CRC-B19 (CODE-REVIEW-CONVERGENCE-SPEC.md): after a reply with no new
+ * push, `ai-review-answered` reads the head's latest measured round from the
+ * ledger and counts the reply, and says "no measured round" only when the
+ * ledger holds no measured round for that head. The ledger below has the shape
+ * fleetglass PR #222 had on 2026-12-07: a round on an earlier head, and two
+ * rounds on the reviewed head (an attempt and its re-run), the second written
+ * after the replies' own events.
+ */
+describe("CRC-B19: a reply with no new push is counted against the head's latest measured round", () => {
+  const ranOk = { workflow_runs: [{ id: 47895999887, name: "AI Review", status: "completed", conclusion: "success" }] };
+  const ledgerOf = (rounds: unknown[]) => ({
+    id: 1,
+    body: `<!-- rungate:ai-review-ledger:v1 -->\n\`\`\`json\n${JSON.stringify({ truncated: 0, rounds })}\n\`\`\``,
+    user: { login: "github-actions[bot]", type: "Bot" },
+  });
+  const round = (sha: string, n: number, findings: unknown = []) => ({ round: n, sha, findings, verdict: "BLOCK" });
+  const infoThread = (replies: AnsweredThread["replies"]): AnsweredThread => ({
+    body: `**info** — A pre-existing comparator\n\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} info -->\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from("i").toString("base64")} -->`,
+    replies,
+    commitOid: HEAD,
+  });
+  const twoRounds = [round(OLD, 1), round(HEAD, 2), round(HEAD, 2)];
+
+  test("every thread replied to: success, never \"no measured round\"", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("Fixed in abc1234")] }), finding("B", { replies: [person("Intentional: x")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+    });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+    expect(r.status!.description).not.toContain("no measured round");
+  });
+
+  test("one thread still unreplied: failure naming the count, not error", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("Fixed in abc1234")] }), finding("B")]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+    });
+    expect(r.status).toMatchObject({ state: "failure" });
+    expect(r.status!.description).toContain("1 thread(s) owe a reply");
+  });
+
+  test("a later measured round counts when an earlier round on the same head was not measured", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("Fixed in abc1234")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf([round(HEAD, 2, null), round(HEAD, 2)])]],
+      trigger: "reply",
+    });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("the ledger on a later page of comments is read the same way", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("Fixed in abc1234")] })]),
+      runs: ranOk,
+      comments: [[{ id: 2, body: "a human comment", user: { login: "someone", type: "User" } }], [ledgerOf(twoRounds)]],
+      trigger: "reply",
+    });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("\"no measured round\" is reported when the ledger holds none for the head", () => {
+    const other = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("ok")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf([round(OLD, 1)])]],
+      trigger: "reply",
+    });
+    expect(other.status).toMatchObject({ state: "error" });
+    expect(other.status!.description).toContain("no measured round");
+    const unmeasured = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("ok")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf([round(HEAD, 1, null)])]],
+      trigger: "reply",
+    });
+    expect(unmeasured.status).toMatchObject({ state: "error" });
+    expect(unmeasured.status!.description).toContain("no measured round");
+  });
+
+  test("a ledger that could not be read is named as unread, not as holding no round", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("ok")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+      commentsFail: true,
+    });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("ledger not read");
+    expect(r.status!.description).not.toContain("no measured round");
+  });
+
+  test("a thread of info severity is never error: unreplied it is failure, replied it is success", () => {
+    const owed = runScript({
+      threads: graphqlThreads([infoThread([])]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+    });
+    expect(owed.status).toMatchObject({ state: "failure" });
+    expect(owed.status!.description).toContain("1 thread(s) owe a reply");
+    const answered = runScript({
+      threads: graphqlThreads([infoThread([person("Unimportant: pre-existing")])]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+    });
+    expect(answered.status).toMatchObject({ state: "success" });
+  });
+});
