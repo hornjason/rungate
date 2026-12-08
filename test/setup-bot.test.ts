@@ -328,7 +328,7 @@ describe("SC-2843: the CLI", () => {
     const root = mkdtempSync(join(tmpdir(), "setup-bot-cli-"));
     const script = new URL("../scripts/scaffold-project.ts", import.meta.url).pathname;
     // The flag comes before the path: the login's value must not be taken for the project path.
-    const r = spawnSync("bun", [script, "--bot", "ci-bot", root], { encoding: "utf-8", timeout: 60_000 });
+    const r = spawnSync("bun", [script, "--bot", "ci-bot", "--fix", root], { encoding: "utf-8", timeout: 60_000 });
     expect(r.stdout).toContain("--bot: repository — UNMEASURED");
     expect(r.stdout).toContain("--bot: board — UNMEASURED");
     expect(r.status).toBe(1);
@@ -342,7 +342,7 @@ describe("SC-2843: the CLI", () => {
     const fixed = spawnSync("bun", [script, "--setup", "--fix", root], { encoding: "utf-8", timeout: 60_000 });
     expect(fixed.stdout).toContain("--bot: repository — UNMEASURED");
     // A malformed login is refused, named, and exits 1; it is never taken for the project path.
-    const bad = spawnSync("bun", [script, "--bot", "bad_login", root], { encoding: "utf-8", timeout: 60_000 });
+    const bad = spawnSync("bun", [script, "--bot", "bad_login", "--fix", root], { encoding: "utf-8", timeout: 60_000 });
     expect(bad.stdout).toContain("--bot: --bot \"bad_login\" is not a GitHub login");
     expect(bad.status).toBe(1);
   }, 120_000);
