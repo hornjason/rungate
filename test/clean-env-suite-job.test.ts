@@ -105,8 +105,22 @@ describe("#211 SC-F AC-1: the script resolves the job that actually checks out",
     // The control. Without it, the case above is satisfied on a tree where
     // `test` happens to be the right answer, and would have passed on the
     // broken script too.
-    const { model, why } = parseCheckoutModel(CI_YAML, "test");
-    expect(model, "ci.yml is not sharded, so this case is no longer witnessing anything").toBeNull();
+    // The aggregate of this repository's own ci.yml now checks out (CRC-C5, #4079:
+    // it reads the diff), so the control is a sharded workflow whose aggregate does not.
+    const sharded = [
+      "jobs:",
+      "  test-shard:",
+      "    steps:",
+      "      - uses: actions/checkout@v4",
+      "  test:",
+      "    needs: test-shard",
+      "    steps:",
+      "      - run: echo aggregate",
+      "",
+    ].join("\n");
+    expect(suiteJobName(sharded)).toBe("test-shard");
+    const { model, why } = parseCheckoutModel(sharded, "test");
+    expect(model, "the aggregate has no checkout, so this case witnesses the old hardcoded name").toBeNull();
     expect(why).toContain("no actions/checkout step");
   });
 });
