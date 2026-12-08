@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4069-rg-w426",
+      "paths": [
+        "scripts/board-snapshot.ts",
+        "scripts/board-conformance.ts",
+        "test/board-snapshot.test.ts"
+      ],
+      "issue": 4069
+    }
+  ]
+}
