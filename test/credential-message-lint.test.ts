@@ -94,7 +94,7 @@ const expanding = new Set<ts.Node>();
 /** The branch each conditional is read as taking, while `anyBranchChoice` enumerates; absent means both. */
 const branchChoice = new Map<ts.ConditionalExpression, boolean>();
 let seenConditionals: Set<ts.ConditionalExpression> | undefined;
-const MAX_CONDITIONALS = 8;
+const MAX_CONDITIONALS = 10;
 
 /** Does `reads` hold for some choice of branch at every conditional the operands spell their command from? A command is one branch or the other, never both joined. */
 function anyBranchChoice(operands: readonly ts.Node[], checker: ts.TypeChecker, reads: () => boolean): boolean {
@@ -108,7 +108,9 @@ function anyBranchChoice(operands: readonly ts.Node[], checker: ts.TypeChecker, 
     seenConditionals = undefined;
   }
   if (found.size === 0) return first;
-  const conds = [...found].slice(0, MAX_CONDITIONALS);
+  // Past the cap the choices are not all read, so the call is reported rather than passed unread (fail closed).
+  if (found.size > MAX_CONDITIONALS) return true;
+  const conds = [...found];
   try {
     for (let mask = 0; mask < 1 << conds.length; mask++) {
       branchChoice.clear();
@@ -226,19 +228,22 @@ const BUILTIN_METHODS = new Set([
 ]);
 const BUILTIN_FUNCTIONS = new Set(["String", "Number", "Boolean", "Symbol", "RegExp", "Array", "Object", "parseInt", "parseFloat", "BigInt", "require", "import"]);
 
+/** Methods that hand back an element the container holds, which need not be a built-in value. */
+const ELEMENT_METHODS = new Set(["get", "find", "findLast", "at"]);
+
 /** Is the receiver a value the language itself defines: a literal, a `new` of a built-in, or a variable the file declares as one? An imported or unresolved receiver is not known to be, so its methods are read by operands. */
 function isBuiltinValue(node: ts.Expression, checker: ts.TypeChecker, depth = 0): boolean {
   if (depth > 16) return false;
   if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || ts.isArrayLiteralExpression(node) || ts.isRegularExpressionLiteral(node)) return true;
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node)) return isBuiltinValue(node.expression, checker, depth + 1);
   if (ts.isNewExpression(node)) return /^(Map|Set|WeakMap|WeakSet|Array|String|RegExp)$/.test(node.expression.getText());
-  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) return BUILTIN_METHODS.has(node.expression.name.text) && isBuiltinValue(node.expression.expression, checker, depth + 1);
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) return BUILTIN_METHODS.has(node.expression.name.text) && !ELEMENT_METHODS.has(node.expression.name.text) && isBuiltinValue(node.expression.expression, checker, depth + 1);
   if (ts.isIdentifier(node)) {
     if (/^(console|JSON|Math|Object|Array|String|Number|Promise|Reflect)$/.test(node.text)) return true;
     const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
     if (!decl || !(ts.isVariableDeclaration(decl) || ts.isParameter(decl))) return false;
-    if (decl.type) return /^(readonly\s+)?(string|Map|Set|Array|ReadonlyArray|WeakMap|WeakSet)\b|\[\]$/.test(decl.type.getText());
-    return ts.isVariableDeclaration(decl) && !!decl.initializer && isBuiltinValue(decl.initializer, checker, depth + 1);
+    if (decl.type) return !/[|&]/.test(decl.type.getText()) && /^(readonly\s+)?(string|Map|Set|Array|ReadonlyArray|WeakMap|WeakSet)\b|\[\]$/.test(decl.type.getText());
+    return ts.isVariableDeclaration(decl) && (ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) !== 0 && !!decl.initializer && isBuiltinValue(decl.initializer, checker, depth + 1);
   }
   return false;
 }
@@ -800,6 +805,18 @@ const MUST_REFUSE: Record<string, string> = {
   "a tainted argument to a mutator-named method on a local receiver that is not a built-in (#4068)": `
     const logger = makeLogger();
     logger.add(execSync("gh auth token").toString());`,
+  "a mutator on an element fetched from a Map (#4068 review)": `
+    const loggers = new Map<string, Logger>();
+    const logger = loggers.get("a")!;
+    logger.add(execSync("gh auth token").toString());`,
+  "a mutator on a let reassigned to a non-built-in after a built-in initializer (#4068 review)": `
+    let sink = new Set<string>();
+    sink = makeLogger();
+    sink.add(execSync("gh auth token").toString());`,
+  "a mutator on a receiver typed as a union with a non-built-in (#4068 review)": `
+    function f(sink: Map<string, string> | Sink) { sink.set("k", execSync("gh auth token").toString()); }`,
+  "a credential command chosen by the eleventh conditional in one call (#4068 review)": `
+    expect(runCli(c1 ? "--a" : "--b", c2 ? "--a" : "--b", c3 ? "--a" : "--b", c4 ? "--a" : "--b", c5 ? "--a" : "--b", c6 ? "--a" : "--b", c7 ? "--a" : "--b", c8 ? "--a" : "--b", c9 ? "--a" : "--b", c10 ? "--a" : "--b", c11 ? "auth token" : "version").stdout.toString()).toBe("");`,
 };
 
 const MUST_PASS: Record<string, string> = {
