@@ -581,29 +581,36 @@ ${opts.setupBunEnv}${fetchStep}
       # hold. It refuses the whole run when a phase has no milestone, so every
       # opted-in family's milestones are made first, the loop specs-placed.yml
       # uses. No token: the families are read from the checkout.
+      #
+      # \`!cancelled()\` (#4064): plan-issues adds what it files to the board
+      # under GITHUB_TOKEN, which cannot write a user project, so it can exit
+      # non-zero AFTER filing. With no status function every step below was
+      # skipped and the new issues kept no milestone (run 47921301478). These
+      # read the whole tracker and write what is missing, so they depend on no
+      # earlier step succeeding; the run is still red when decompose failed.
       - id: families
         name: Which specs are on the board?
-        if: steps.accepted.outputs.any == 'true'
+        if: \${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
         run: |
           ${cli} plan-issues --families > families.tsv
           echo "Opted-in families:"
           cat families.tsv
 
       - name: Milestones from each family's placements
-        if: steps.accepted.outputs.any == 'true'
+        if: \${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
 ${indent(familyMilestones)}
 
       - name: Each filed issue into the phase its criteria hold
-        if: steps.accepted.outputs.any == 'true'
+        if: \${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: ${cli} plan-issues --place --repo "$GITHUB_REPOSITORY" --write
 
       - name: Phase-order links between milestones
-        if: steps.accepted.outputs.any == 'true'
+        if: \${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: ${cli} plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$PREFIX" --write
@@ -611,7 +618,7 @@ ${indent(familyMilestones)}
       # --place can move an issue into any opted-in family's phase, so each
       # family's links are written after it, as specs-placed.yml does.
       - name: Phase-order links for each opted-in family
-        if: steps.accepted.outputs.any == 'true'
+        if: \${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
