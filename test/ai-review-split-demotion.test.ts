@@ -151,26 +151,11 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(read(threadsText({ key: own }), ACCOUNT, lineText).outcome).toBe("CLEAN");
   });
 
-  test("#4062 1b: a thread carrying several keys demotes the keys the successor quotes, and no other", () => {
-    const text = "const page = list.slice(0, 100);";
-    const lineText = () => text;
-    const other = finding({ summary: "a second defect on the same line" });
-    const far = finding({ summary: "a defect elsewhere", line: LINE + 40 });
-    const parsed = JSON.parse(threadsText());
-    parsed[0].body = [finding(), other].map(f => threadBody(f, carryKey(f, text))).join("\n");
-    const shared = JSON.stringify(parsed);
-    expect(read(shared, ACCOUNT, lineText).outcome).toBe("CLEAN");
-    expect(read(shared, ACCOUNT, lineText, other).outcome).toBe("CLEAN");
-    // A key at a line the successor does not quote stays blocking, even on a thread that holds it.
-    parsed[0].body = [finding(), far].map(f => threadBody(f, carryKey(f, `${text} // far`))).join("\n");
-    expect(read(JSON.stringify(parsed), ACCOUNT, () => `${text} // far`, far).outcome).toBe("BLOCKED");
-  });
-
-  test("a thread shared by two findings with no line text still demotes the one whose key it holds", () => {
+  test("a thread shared by two findings holds neither: the reply cannot be shown to name one", () => {
     const other = finding({ summary: "a second defect on the same line" });
     const parsed = JSON.parse(threadsText());
     parsed[0].body = threadBody(finding(), carryKey(finding(), undefined)) + "\n" + threadBody(other, carryKey(other, undefined));
-    expect(read(JSON.stringify(parsed)).outcome).toBe("CLEAN");
+    expect(read(JSON.stringify(parsed)).outcome).toBe("BLOCKED");
   });
 
   test("a reply that names a different issue than the one fetched does not hold the finding", () => {

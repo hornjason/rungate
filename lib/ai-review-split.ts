@@ -16,13 +16,11 @@
  *    be the account); and
  * 4. #N's body quotes the finding's `file:line`.
  *
- * "The finding's own thread" is a thread holding this finding's full
- * `carryKey`, alone or beside other keys (#4062 1b: a thread several review
- * runs worded differently at one line carries several; the successor issue's
- * quote of THIS finding's file:line, check 4, is what bounds the reply). A
- * reworded re-raise whose key no thread holds is not matched and keeps
- * blocking: a split reply cannot be shown to be about it (the cross-round
- * file-and-line-text match was split out of #4062, Decisions ruling). A `carries` id selects a thread only beside a
+ * "The finding's own thread" is the thread whose only key is this finding's
+ * full `carryKey`. A reworded re-raise, or a finding sharing a thread with
+ * another at one file:line, is not matched and keeps blocking: a split reply
+ * cannot be shown to be about it (both were split out of #4062, Decisions
+ * rulings). A `carries` id selects a thread only beside a
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
@@ -169,14 +167,12 @@ export function splitDemotionFromThreads(
     if (key === null) return { demote: false, reason: "the finding has no key to find its thread by" };
     const threads = splitThreads(text, pipelineAccount);
     if (typeof threads === "string") return { demote: false, reason: threads };
-    // A thread selects this finding when it holds the finding's full key,
-    // alone or beside others (#4062 1b: three runs wording one finding three
-    // ways share a thread; the successor issue's quote of THIS finding's
-    // file:line, checked below, is what bounds the reply). No match on file and
-    // line text alone: a different defect at one line would inherit the split.
-    // A `carries` id is added below only where a verifier confirms it (#3979).
+    // The full key, and only on a thread that holds this finding alone: a thread
+    // shared by two findings at one file:line cannot say which one the reply
+    // split, so both keep blocking. A `carries` id is added below only where a
+    // verifier confirms it (#3979).
     const mine: Array<{ thread: SplitThread; byId: string | null }> = threads
-      .filter(t => t.keys.includes(key))
+      .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));
     // #3979: a `carries` id selects a thread only beside a verifier, and only
     // one that answers exactly `true` for THIS thread's key. The id alone is
@@ -200,7 +196,7 @@ export function splitDemotionFromThreads(
         if (confirmed) mine.push({ thread, byId: carries });
       }
     }
-    if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key" };
+    if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
     for (const { thread, byId } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
