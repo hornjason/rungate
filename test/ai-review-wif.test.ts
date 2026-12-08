@@ -121,6 +121,7 @@ import {
   AI_REVIEW_TREE_BEFORE_VAR,
   AI_REVIEW_VERTEX_AUTH_STEP_ID,
   AI_REVIEW_WORKFLOW_FILE,
+  aiReviewVertexBlock,
   modelAliasViolations,
   vertexCiConfig,
 } from "../lib/scaffold/ai-review-step";
@@ -630,7 +631,10 @@ describe("#4127: ci.vertex project and provider accept a repository-variable ref
     expect(run.env.ANTHROPIC_VERTEX_PROJECT_ID).toBe(REF_PROJECT);
     expect(text).not.toMatch(/projects\/\d/);
     expect(text).not.toContain(FIXTURE_PROJECT);
-    expect(text, "the header names the variable").toContain("RG_VERTEX_PROJECT");
+    expect(
+      text.split("\n").some(l => l.trimStart().startsWith("#") && l.includes("vars.RG_VERTEX_PROJECT")),
+      "no header comment line names the variable",
+    ).toBe(true);
   });
 
   test("vertexCiConfig reads a reference, and its reason names the variable and never a value", () => {
@@ -638,6 +642,15 @@ describe("#4127: ci.vertex project and provider accept a repository-variable ref
     expect(d.config?.project).toBe(REF_PROJECT);
     expect(d.config?.workloadIdentityProvider).toBe(REF_PROVIDER);
     expect(d.reason).toContain("vars.RG_VERTEX_PROJECT");
+    expect(d.reason).toContain("vars.RG_VERTEX_WIF_PROVIDER");
+    expect(d.reason, "the reason carries an expression, not a variable name").not.toContain("${{");
+  });
+
+  test("the --vertex-project / --vertex-provider block accepts the same references", () => {
+    const r = aiReviewVertexBlock({ project: REF_PROJECT, provider: REF_PROVIDER, region: null, model: null });
+    expect("block" in r && r.block.project).toBe(REF_PROJECT);
+    const bad = aiReviewVertexBlock({ project: "${{ vars.lower }}", provider: REF_PROVIDER, region: null, model: null });
+    expect("refusal" in bad).toBe(true);
   });
 
   test("a literal still reads as it did, and its reason names the project", () => {
@@ -652,6 +665,7 @@ describe("#4127: ci.vertex project and provider accept a repository-variable ref
     ["a second }}", "${{ vars.A }} }}"],
     ["a secrets reference", "${{ secrets.A }}"],
     ["a trailing literal", "${{ vars.A }}x"],
+    ["a leading literal", "x${{ vars.A }}"],
   ])("a reference with %s is refused by field name", (_label, bad) => {
     for (const field of ["project", "workloadIdentityProvider"] as const) {
       const vertex = { project: REF_PROJECT, workloadIdentityProvider: REF_PROVIDER, [field]: bad };
