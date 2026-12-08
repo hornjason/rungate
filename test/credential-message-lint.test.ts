@@ -228,8 +228,8 @@ const BUILTIN_METHODS = new Set([
 ]);
 const BUILTIN_FUNCTIONS = new Set(["String", "Number", "Boolean", "Symbol", "RegExp", "Array", "Object", "parseInt", "parseFloat", "BigInt", "require", "import"]);
 
-/** Methods that hand back an element the container holds, which need not be a built-in value. */
-const ELEMENT_METHODS = new Set(["get", "find", "findLast", "at"]);
+/** Methods that hand back an element the container holds, or the argument they were given (`Object.freeze(x)`, `Object.assign(x, y)`), which need not be a built-in value. */
+const ELEMENT_METHODS = new Set(["get", "find", "findLast", "at", "assign", "freeze"]);
 
 /** Is the receiver a value the language itself defines: a literal, a `new` of a built-in, or a variable the file declares as one? An imported or unresolved receiver is not known to be, so its methods are read by operands. */
 function isBuiltinValue(node: ts.Expression, checker: ts.TypeChecker, depth = 0): boolean {
@@ -808,6 +808,12 @@ const MUST_REFUSE: Record<string, string> = {
   "a mutator on an element fetched from a Map (#4068 review)": `
     const loggers = new Map<string, Logger>();
     const logger = loggers.get("a")!;
+    logger.add(execSync("gh auth token").toString());`,
+  "a mutator on a non-built-in wrapped in Object.freeze (#4068 review)": `
+    const logger = Object.freeze(makeLogger());
+    logger.add(execSync("gh auth token").toString());`,
+  "a mutator on a non-built-in returned by Object.assign (#4068 review)": `
+    const logger = Object.assign(makeLogger(), {});
     logger.add(execSync("gh auth token").toString());`,
   "a mutator on a let reassigned to a non-built-in after a built-in initializer (#4068 review)": `
     let sink = new Set<string>();
