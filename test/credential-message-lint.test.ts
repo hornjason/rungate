@@ -1,5 +1,5 @@
 /**
- * No test prints a credential command's output (#4058, item 2 of #4053).
+ * No test prints the output of a credential command run through a listed runner (#4058, item 2 of #4053).
  *
  * `gh auth token` and `gh auth status --show-token|-t` print a live token. A
  * test that puts that output in an assertion or a thrown message writes the
@@ -105,7 +105,7 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
   }
   if (ts.isIdentifier(node)) {
     const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
-    if (decl && ts.isVariableDeclaration(decl) && decl.initializer) return commandPieces(decl.initializer, checker, depth + 1);
+    if (decl && ts.isVariableDeclaration(decl)) return [...(decl.initializer ? commandPieces(decl.initializer, checker, depth + 1) : []), ...laterAssignments(decl).flatMap((r) => commandPieces(r, checker, depth + 1))];
   }
   return [];
 }
@@ -197,7 +197,7 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
     }
     if (ts.isIdentifier(node)) {
       const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
-      return !!decl && ts.isVariableDeclaration(decl) && !!decl.initializer && isStringy(decl.initializer, depth + 1);
+      return !!decl && ts.isVariableDeclaration(decl) && isConstBinding(decl) && !!decl.initializer && isStringy(decl.initializer, depth + 1);
     }
     return false;
   };
@@ -420,10 +420,36 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
   return violations;
 }
 
+/** A `const` holds its initializer for good; a `let` or `var` holds whatever was last assigned, which is not read here. */
+function isConstBinding(decl: ts.VariableDeclaration): boolean {
+  return ts.isVariableDeclarationList(decl.parent) && (decl.parent.flags & ts.NodeFlags.Const) !== 0;
+}
+
+/** The right-hand sides assigned to a non-const binding after its declaration (`=`, `+=`, `??=`), so its command reads as every value it can hold. */
+function laterAssignments(decl: ts.VariableDeclaration): ts.Expression[] {
+  if (isConstBinding(decl) || !ts.isIdentifier(decl.name)) return [];
+  const name = decl.name.text;
+  const found: ts.Expression[] = [];
+  const visit = (n: ts.Node): void => {
+    if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && n.left.text === name && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) found.push(n.right);
+    ts.forEachChild(n, visit);
+  };
+  visit(decl.getSourceFile());
+  return found;
+}
+
 // ---------------------------------------------------------------------------
 
 /** One fixture per shape the regex scanner missed (#4057 round 2), and the variants of each. */
 const MUST_REFUSE: Record<string, string> = {
+  "a let command rewritten to a credential command": `
+    let cmd = "gh auth status";
+    cmd += " --show-token";
+    expect(execSync(cmd).toString()).toBe("");`,
+  "a let string rewritten, then indexed": `
+    let lines = "";
+    lines = execSync("gh auth token").toString().split("\\n");
+    expect(lines[0]).toBe("");`,
   "shape 1: a string-form command with --show-token": `
     import { execSync } from "node:child_process";
     const out = execSync("gh auth status --show-token").toString();
@@ -571,7 +597,7 @@ const MUST_PASS: Record<string, string> = {
     expect(out).toBe("hello");`,
 };
 
-describe("the credential-message check refuses what the regex scanner missed (#4058)", () => {
+describe("the credential-message check refuses what the regex scanner missed, for listed runners (#4058)", () => {
   for (const [name, source] of Object.entries(MUST_REFUSE)) {
     test(`refuses ${name}`, () => {
       expect(findCredentialLeaks(source).length).toBeGreaterThan(0);
