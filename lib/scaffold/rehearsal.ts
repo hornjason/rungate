@@ -480,10 +480,14 @@ export function discardRehearsal(r: Rehearsal): string | null {
  * rehearsed is `UNMEASURED is not SKIP` wearing a dry run's clothes: the
  * audit printed `CREATED: project-state.json` for a write that threw.
  */
+/** The sentence that opens the notice and closes the report, so a head or a tail of the output holds it. */
+export const REHEARSAL_SENTENCE = "Rehearsal: the scaffold wrote no file; re-run with --fix to apply. (--board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config either way.)";
+
 export function rehearsalNotice(r: Rehearsal): string {
   const skipped = [...STEPS_NOT_REHEARSED.keys()].join(", ");
-  return `Mode: audit — rehearsed against a ${r.method} of the tree, which was then discarded. ` +
+  return `${REHEARSAL_SENTENCE} ` +
+    `Mode: audit — rehearsed against a ${r.method} of the tree, which was then discarded. ` +
     `Not rehearsed: ${skipped}. ` +
     `Root SUBSTITUTED: the steps ran against ${r.dir}, not ${r.source} — anything that depends ` +
-    `on the form of that argument is UNMEASURED by this audit. Pass --fix to apply.`;
+    `on the form of that argument is UNMEASURED by this audit.`;
 }
