@@ -24,8 +24,7 @@
  * Scope: output that reaches an assertion, a message, a throw or a return. NOT
  * covered, so a reader does not take the check for more than it is: a command's
  * `stdio: "inherit"`; a value stored on `this` or a class field; a printer passed by a member
- * reference that is not an object literal in this file (`forEach(imported.show)`, a class method); a command chosen by a conditional (`execSync(c ? "gh auth token" : "true")`);
- * and a mutator-named method on a local receiver whose tainted argument is not checked as a sink: successor issue #4068 (#4058 decision, split); the command
+ * reference that is not an object literal in this file (`forEach(imported.show)`, a class method); the command
  * aliased (`const x = execSync; x("gh auth token")`) or named by a function
  * parameter; a `yield`; a helper in another file that returns the output (only a
  * helper whose name says `gh`/`run`/`exec` is followed there).
@@ -735,6 +734,15 @@ const MUST_REFUSE: Record<string, string> = {
   "a printer passed by member reference, after an omitted-gh runner": `
     const sink = { show(l: string) { console.log(l); } };
     runCli("auth token").stdout.toString().split("\\n").forEach(sink.show);`,
+  "a credential command chosen by a conditional expression (#4068)": `
+    const out = execSync(cond ? "gh auth token" : "true").toString();
+    expect(out).toBe("");`,
+  "a credential command in the false branch of a conditional, through a variable (#4068)": `
+    const cmd = cond ? "true" : "gh auth token";
+    expect(execSync(cmd).toString()).toBe("");`,
+  "a tainted argument to a mutator-named method on a local receiver that is not a built-in (#4068)": `
+    const logger = makeLogger();
+    logger.add(execSync("gh auth token").toString());`,
 };
 
 const MUST_PASS: Record<string, string> = {
@@ -818,6 +826,10 @@ const MUST_PASS: Record<string, string> = {
     expect(out.length).toBe(40);
     function inner() { const out = "x"; return out; }
     expect(inner()).toBe("x");`,
+  "a value pushed into a built-in array that nothing reads (#4068)": `
+    const seen: string[] = [];
+    seen.push(execSync("gh auth token").toString());
+    expect(seen.length).toBe(1);`,
   "a name the credential never reaches": `
     const out = "hello";
     execSync("gh auth token");
