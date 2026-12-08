@@ -21,10 +21,17 @@
  * except a few pure conversions (`expect`, `console.log`, `new Error`, and a
  * helper are all arguments to a call), thrown, or returned.
  *
- * Scope: output that reaches an assertion, a message, a throw or a return. It
- * does not read a command's `stdio: "inherit"`, and a value stored on `this`.
+ * Scope: output that reaches an assertion, a message, a throw or a return. NOT
+ * covered, so a reader does not take the check for more than it is: a command's
+ * `stdio: "inherit"`; a value stored on `this` or a class field; the command
+ * aliased (`const x = execSync; x("gh auth token")`) or named by a function
+ * parameter; a `yield`; a helper in another file that returns the output (only a
+ * helper whose name says `gh`/`run`/`exec` is followed there). It also refuses a
+ * few harmless uses, by design: the output passed to a call that is not a pure
+ * conversion (`new TextDecoder().decode(r.stdout)`, a `GH_TOKEN` handed to a
+ * child's env) is a violation, since a call is where a value gets printed.
  *
- * The check applies to every `test/**` file but this one, whose fixtures are
+ * The check applies to every `test/**` and `gates/**` file but this one, whose fixtures are
  * credential commands inside strings. Each fixture below is a source the check
  * must refuse, so the check has been seen to fail (rules/checks-must-be-able-to-fail.md).
  */
@@ -50,6 +57,7 @@ const MUTATORS = new Set(["push", "unshift", "set", "add", "splice", "append", "
 const NOT_A_COMMAND = /^(expect|describe|it|test|assert|beforeEach|afterEach|beforeAll|afterAll)\b/;
 // A call runs a command when its name says so (`execSync`, `Bun.spawn`, `run`, `runGh`, `$`); a
 // parser or a formatter that is merely GIVEN the text of a command does not run it.
+const IMPLIES_GH = /^gh|gh[A-Z]|Gh/;
 const RUNS_A_COMMAND = /exec|spawn|run|shell|cmd|command|capture|proc|^sh$|^bash$|^\$$|^git$|^gh|gh[A-Z]|Gh/;
 
 const TOKEN_CMD = /\bgh(?:\.exe)?\b[^\n]*?\bauth\s+token\b/;
@@ -77,7 +85,16 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
     return [[...commandPieces(node.left, checker, depth + 1), ...commandPieces(node.right, checker, depth + 1)].join("")];
   }
+  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+    return [...commandPieces(node.left, checker, depth + 1), ...commandPieces(node.right, checker, depth + 1)];
+  }
   if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((e) => commandPieces(e, checker, depth + 1));
+  // `Bun.spawnSync({ cmd: ["gh", "auth", "token"] })`: the command is a field of an options object.
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.flatMap((p) =>
+      ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && /^(cmd|command|args|argv|file)$/.test(p.name.text) ? commandPieces(p.initializer, checker, depth + 1) : [],
+    );
+  }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "join" && ts.isArrayLiteralExpression(node.expression.expression)) {
     return commandPieces(node.expression.expression, checker, depth + 1);
   }
@@ -88,8 +105,9 @@ function commandPieces(node: ts.Node, checker: ts.TypeChecker, depth = 0): strin
   return [];
 }
 
-function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker): boolean {
-  const text = operands.flatMap((o) => commandPieces(o, checker)).join(" ").replace(/\s+/g, " ");
+/** `impliedGh`: the callee is itself a gh runner (`runGh(["auth", "token"])`), so the arguments omit `gh`. */
+function spellsCredentialCommand(operands: readonly ts.Node[], checker: ts.TypeChecker, impliedGh = false): boolean {
+  const text = [...(impliedGh ? ["gh"] : []), ...operands.flatMap((o) => commandPieces(o, checker))].join(" ").replace(/\s+/g, " ");
   if (TOKEN_CMD.test(text)) return true;
   const status = STATUS_CMD.exec(text);
   return !!status && SHOW_TOKEN.test(text.slice(status.index));
@@ -140,7 +158,42 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
     if (ts.isTaggedTemplateExpression(node)) {
       return runsACommand(node.tag.getText()) && spellsCredentialCommand([node.template], checker);
     }
-    if (ts.isCallExpression(node)) return runsACommand(calleeText(node)) && spellsCredentialCommand(node.arguments, checker);
+    if (ts.isCallExpression(node)) {
+      if (!runsACommand(calleeText(node))) {
+        // A wrapper written in this file: `const gh = (...a) => spawnSync("gh", a)` whose caller spells the rest.
+        const fn = localFunction(node);
+        return !!fn && /\bgh\b/.test(fn.getText()) && runsACommandInside(fn) && spellsCredentialCommand(node.arguments, checker, true);
+      }
+      return spellsCredentialCommand(node.arguments, checker, IMPLIES_GH.test(calleeText(node).split(".").pop() ?? ""));
+    }
+    return false;
+  };
+
+  /** Does a function body contain a call that runs a command? */
+  const runsACommandInside = (fn: ts.Node): boolean => {
+    let found = false;
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && runsACommand(calleeText(n))) found = true;
+      if (ts.isTaggedTemplateExpression(n) && runsACommand(n.tag.getText())) found = true;
+      if (!found) ts.forEachChild(n, visit);
+    };
+    visit(fn);
+    return found;
+  };
+
+  /** Is the value a string (so `[0]` and `.slice(0, 4)` read characters)? An array's first element is a whole line. */
+  const isStringy = (node: ts.Node, depth = 0): boolean => {
+    if (depth > 4) return false;
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node)) return isStringy(node.expression, depth + 1);
+    if (ts.isTemplateExpression(node) || ts.isStringLiteralLike(node)) return true;
+    if (ts.isPropertyAccessExpression(node)) return node.name.text === "stdout" || node.name.text === "stderr";
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      return /^(toString|trim|trimStart|trimEnd|toLowerCase|toUpperCase|text)$/.test(node.expression.name.text) || (PREFIX_METHODS.has(node.expression.name.text) && isStringy(node.expression.expression, depth + 1));
+    }
+    if (ts.isIdentifier(node)) {
+      const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      return !!decl && ts.isVariableDeclaration(decl) && !!decl.initializer && isStringy(decl.initializer, depth + 1);
+    }
     return false;
   };
 
@@ -160,9 +213,24 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
     return undefined;
   };
 
+  /** `/^gh[ops]_/.test(out)`: a boolean about the value, whose receiver is the pattern. */
+  const isRegexTest = (call: ts.CallExpression): boolean =>
+    ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === "test" && ts.isRegularExpressionLiteral(call.expression.expression);
+
+  const containsCredentialCall = (root: ts.Node): boolean => {
+    let found = false;
+    const visit = (n: ts.Node): void => {
+      if (isCredentialCall(n)) found = true;
+      if (!found) ts.forEachChild(n, visit);
+    };
+    visit(root);
+    return found;
+  };
+
   const cleanPrefixCall = (call: ts.CallExpression): boolean => {
-    const name = (call.expression as ts.PropertyAccessExpression).name.text;
-    if (!PREFIX_METHODS.has(name)) return false;
+    const access = call.expression as ts.PropertyAccessExpression;
+    // `lines.slice(0, 1)` is a whole line, not four characters: only a string has a prefix of characters.
+    if (!PREFIX_METHODS.has(access.name.text) || !isStringy(access.expression)) return false;
     const [from, to] = call.arguments;
     return !!from && ts.isNumericLiteral(from) && from.text === "0" && !!to && ts.isNumericLiteral(to) && Number(to.text) <= MAX_PREFIX;
   };
@@ -179,9 +247,11 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       if (!isTainted(node.expression)) return false;
       const arg = node.argumentExpression;
       if (ts.isStringLiteralLike(arg) && CLEAN_PROPS.has(arg.text)) return false;
-      return !(ts.isNumericLiteral(arg) && Number(arg.text) < MAX_PREFIX); // one of the first four characters
+      // One of the first four characters, of a string: `out.split("\n")[0]` is a whole line.
+      return !(ts.isNumericLiteral(arg) && Number(arg.text) < MAX_PREFIX && isStringy(node.expression));
     }
     if (ts.isCallExpression(node)) {
+      if (isRegexTest(node)) return false;
       if (ts.isPropertyAccessExpression(node.expression) && isTainted(node.expression.expression)) {
         const name = node.expression.name.text;
         if (CLEAN_BOOL_METHODS.has(name) || cleanPrefixCall(node)) return false;
@@ -265,6 +335,16 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       const assigns = k === ts.SyntaxKind.EqualsToken || k === ts.SyntaxKind.PlusEqualsToken || k === ts.SyntaxKind.QuestionQuestionEqualsToken || k === ts.SyntaxKind.BarBarEqualsToken;
       if (assigns && isTainted(node.right)) bindAssignmentTarget(node.left);
     }
+    // `exec("gh auth token", (err, stdout) => ...)`: the callback is handed the output.
+    if (ts.isCallExpression(node) && isCredentialCall(node)) {
+      for (const a of node.arguments) {
+        if (ts.isArrowFunction(a) || ts.isFunctionExpression(a)) for (const p of a.parameters) bindPattern(p.name, false);
+      }
+    }
+    // `execSync` throws an error that carries the child's stdout and stderr.
+    if (ts.isCatchClause(node) && node.variableDeclaration && containsCredentialCall(node.parent.tryBlock)) {
+      bindPattern(node.variableDeclaration.name, false);
+    }
     if (ts.isCallExpression(node)) {
       const fn = localFunction(node);
       if (fn) {
@@ -307,7 +387,14 @@ export function findCredentialLeaks(source: string, fileName = "scratch.ts"): Vi
       const receiverTainted = !ts.isTaggedTemplateExpression(node) && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && isTainted(node.expression.expression);
       const mutator = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text) && !!rootSymbol(node.expression.expression, checker);
       const local = ts.isCallExpression(node) && !!localFunction(node);
-      const pure = PURE_CALLEES.has(callee) || receiverTainted || mutator || local || isCredentialCall(node);
+      const regexTest = ts.isCallExpression(node) && isRegexTest(node);
+      const pure = PURE_CALLEES.has(callee) || receiverTainted || mutator || local || regexTest || isCredentialCall(node);
+      // `.forEach(console.log)` and `.pipe(process.stdout)` hand the value to a printer by reference.
+      if (receiverTainted && ts.isCallExpression(node)) {
+        for (const a of node.arguments) {
+          if (/^(console\.\w+|process\.std(out|err)(\.write)?)$/.test(a.getText())) report(a, `a credential command's output is handed to ${a.getText()}`);
+        }
+      }
       if (!pure) {
         for (const a of argsOf) {
           if (!ts.isFunctionLike(a) && isTainted(a)) report(a, `a credential command's output is an argument to ${callee}(...)`);
@@ -331,9 +418,32 @@ const MUST_REFUSE: Record<string, string> = {
     import { execSync } from "node:child_process";
     const out = execSync("gh auth status --show-token").toString();
     expect(out).toBe("");`,
-  "shape 1: -t, and a short-flag cluster": `
-    expect(execSync("gh auth status -t").toString()).toBe("");
+  "shape 1: -t": `
+    expect(execSync("gh auth status -t").toString()).toBe("");`,
+  "shape 1: a short-flag cluster": `
     expect(execSync("gh auth status -at").toString()).toBe("");`,
+  "an index into lines is a whole line": `
+    expect(execSync("gh auth token").toString().split("\\n")[0]).toBe("");`,
+  "an index into an array held in a name": `
+    const lines = execSync("gh auth status -t").toString().split("\\n");
+    expect(lines[2]).toBe("");`,
+  "a slice of an array is whole lines": `
+    expect(execSync("gh auth token").toString().split("\\n").slice(0, 1)).toEqual([]);`,
+  "a gh runner whose arguments omit gh": `
+    expect(runGh(["auth", "token"]).stdout).toBe("");`,
+  "a wrapper written in the file": `
+    const gh = (...a: string[]) => spawnSync("gh", a);
+    expect(gh("auth", "token").stdout).toBe("");`,
+  "an options-object spawn": `
+    expect(Bun.spawnSync({ cmd: ["gh", "auth", "token"] }).stdout.toString()).toBe("");`,
+  "the callback form": `
+    exec("gh auth token", (err, stdout) => { throw new Error(stdout); });`,
+  "a catch clause: execSync's error carries the output": `
+    try { execSync("gh auth status -t"); } catch (e) { console.log((e as any).stdout); }`,
+  "a printer handed over by reference": `
+    execSync("gh auth token").toString().split("\\n").forEach(console.log);`,
+  "a command named through ??": `
+    expect(execSync(\`\${process.env.GH ?? "gh"} auth token\`).toString()).toBe("");`,
   "shape 1: argv form": `
     expect(spawnSync("gh", ["auth", "status", "--show-token"]).stdout.toString()).toBe("");`,
   "shape 1: a command held in a const": `
@@ -363,9 +473,9 @@ const MUST_REFUSE: Record<string, string> = {
   "shape 5: concatenation in a message": `
     const token = spawnSync("gh", ["auth", "token"]);
     throw new Error("got " + token.stdout);`,
-  "shape 5: a brace and a comma inside a string literal in the same call": `
+  "shape 5: a brace and a comma inside a string literal in the message": `
     const token = execSync("gh auth token").toString();
-    expect(token, "{a, b} " + token).toBe("");`,
+    expect(1, "{a, b} " + token).toBe(1);`,
   "shape 5: an object literal around the value": `
     const token = execSync("gh auth token").toString();
     expect({ got: token, other: "}" }).toEqual({});`,
@@ -407,6 +517,11 @@ const MUST_PASS: Record<string, string> = {
     const { status, stdout } = spawnSync("gh", ["auth", "token"]);
     expect(status).toBe(0);
     expect(stdout.length).toBe(40);`,
+  "a regular expression tested against the value": `
+    const out = execSync("gh auth token").toString();
+    expect(/^gh[ops]_/.test(out)).toBe(true);`,
+  "a catch around a command that prints no token": `
+    try { execSync("gh auth status"); } catch (e) { console.log(e); }`,
   "a prefix check": `
     const out = execSync("gh auth token").toString();
     expect(out.startsWith("gho_")).toBe(true);`,
@@ -459,15 +574,19 @@ function testFiles(dir: string): string[] {
 describe("no test in the repository prints a credential command's output (#4058)", () => {
   const root = resolve(import.meta.dir, "..");
   const self = resolve(import.meta.path);
-  // A file that never names `gh` and `auth` cannot spell the command: skip the parse for it.
-  const candidates = testFiles(resolve(root, "test")).filter((f) => f !== self).filter((f) => {
-    const text = readFileSync(f, "utf8");
-    return /\bgh\b/.test(text) && /\bauth\b/.test(text);
-  });
+  // A file that never says `auth` and `token`/`status` cannot spell the command: skip the parse for it.
+  // `bun test` also runs the tests under gates/, so both trees are read.
+  const candidates = [...testFiles(resolve(root, "test")), ...testFiles(resolve(root, "gates"))]
+    .filter((f) => f !== self)
+    .filter((f) => {
+      const text = readFileSync(f, "utf8");
+      return /\bauth\b/.test(text) && /token|status/.test(text);
+    });
 
   test("the scan reads the files that spell a credential command", () => {
-    // An empty list would pass every assertion below; the commands are in test/work-status.test.ts.
-    expect(candidates.length).toBeGreaterThan(0);
+    // An empty list would pass every assertion below. test/board-status-sweep.test.ts runs
+    // `gh auth token` in a real spawnSync call, so a scan that reads files must contain it.
+    expect(candidates.map((f) => relative(root, f))).toContain("test/board-status-sweep.test.ts");
   });
 
   for (const file of candidates) {
