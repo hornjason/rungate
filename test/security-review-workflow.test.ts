@@ -19,6 +19,7 @@ import {
   SECURITY_REVIEW_WORKFLOW_FILE,
   buildSecurityReviewWorkflow,
   codeqlEnabled,
+  maskSecurityReview,
 } from "../lib/scaffold/security-review-workflow";
 import { createCiWorkflows } from "../lib/scaffold/steps";
 import { workflowCensus } from "../lib/scaffold/workflow-census";
@@ -309,5 +310,18 @@ describe("#3334 / ADR-032 decision 7: a pull request from a fork — the policy 
     const undecided = adr.match(/## Not decided here([\s\S]*?)(?:\n## |$)/)?.[1];
     expect(undecided, "ADR-032 has no Not decided here section to check").toBeDefined();
     expect(undecided!, "ADR-032 still lists the fork policy as undecided").not.toMatch(/\bfork/i);
+  });
+});
+
+describe("#3990: maskSecurityReview strips trailing newlines in linear time (js/polynomial-redos)", () => {
+  test("a body of 100,000 newlines inside the text masks in under 100 ms, and trailing newlines still go", () => {
+    const adversarial = "a" + "\n".repeat(100_000) + "b";
+    const started = performance.now();
+    const masked = maskSecurityReview(adversarial);
+    const elapsed = performance.now() - started;
+    expect(masked.startsWith("a\n")).toBe(true);
+    expect(masked.endsWith("b")).toBe(true);
+    expect(elapsed, `took ${elapsed.toFixed(0)} ms`).toBeLessThan(100);
+    expect(maskSecurityReview("x\n\n\n")).toBe("x");
   });
 });

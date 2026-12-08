@@ -871,8 +871,11 @@ function sequenceEntries(header: string, body: string[]): string[] {
     return out;
   }
   for (const line of body) {
-    const m = line.trim().match(/^-\s*(.+)$/);
-    if (m) out.push(unquote(m[1].trim()));
+    // String steps: /^-\s*(.+)$/ is polynomial on a '-' then many tabs (#3990, js/polynomial-redos).
+    const t = line.trim();
+    if (!t.startsWith("-")) continue;
+    const item = t.slice(1).trim();
+    if (item) out.push(unquote(item));
   }
   return out;
 }

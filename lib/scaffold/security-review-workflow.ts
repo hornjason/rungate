@@ -179,12 +179,14 @@ ${matrix}
 
 /** security-review.yml with the three consumer-chosen values (runner, push branches, pinned action refs) masked, for comparison by equality. */
 export function maskSecurityReview(body: string): string {
-  return body
+  const lines = body
     .split(/\r?\n/)
     .filter(l => !/^# generated-sha: [0-9a-f]+\s*$/.test(l) && !/^ {6}- "/.test(l))
-    .map(l => l.trimEnd().replace(/^( {4}runs-on:).*$/, "$1 X").replace(/^(\s*- uses: [^@\s]+)@\S+(\s+#.*)?$/, "$1@X"))
-    .join("\n")
-    .replace(/\n+$/, "");
+    .map(l => l.trimEnd().replace(/^( {4}runs-on:).*$/, "$1 X").replace(/^(\s*- uses: [^@\s]+)@\S+(\s+#.*)?$/, "$1@X"));
+  // Drop trailing empty lines by index, not with /\n+$/: that pattern is quadratic on a long run of newlines (#3990, js/polynomial-redos).
+  let end = lines.length;
+  while (end > 0 && lines[end - 1] === "") end--;
+  return lines.slice(0, end).join("\n");
 }
 
 /** The generator's own output, masked the same way. */
