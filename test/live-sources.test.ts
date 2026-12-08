@@ -323,11 +323,18 @@ describe("the CI job that enforces the list", () => {
   const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
   const job = ci.slice(ci.indexOf("\n  test-no-network:"));
 
-  test("exists, is not the required `test`, and is not a dependency of it", () => {
+  test("exists, is not the required `test`, and its result does not decide the suite verdict", () => {
     expect(ci).toContain("\n  test-no-network:");
     const aggregate = ci.slice(ci.indexOf("\n  test:"), ci.indexOf("\n  test-no-network:"));
-    expect(aggregate).toContain("needs: test-shard");
-    expect(aggregate).not.toContain("test-no-network");
+    // CRC-C5 (#4079, ADR-050): the aggregate now waits on the job so the step that
+    // reads "a job this diff added or changed" has its result. That is a reading,
+    // not a verdict: the shard rollup still reads test-shard alone, and the job's
+    // result appears only in the changed-job step's CHANGED_JOB_RESULTS.
+    expect(aggregate).toContain("needs: [test-shard, test-no-network]");
+    expect(aggregate).toContain("SHARD_ROLLUP: ${{ needs.test-shard.result }}");
+    const mentions = aggregate.split("\n").filter(l => l.includes("needs.test-no-network"));
+    expect(mentions).toHaveLength(1);
+    expect(mentions[0]).toContain("CHANGED_JOB_RESULTS:");
   });
 
   test("refuses the network with a namespace, proves it refused, and decides with the declared list", () => {
