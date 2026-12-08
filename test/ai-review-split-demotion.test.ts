@@ -489,6 +489,15 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
     expect(readWith(sharedWithMine(), RERAISED, undefined).outcome).toBe("BLOCKED");
   });
 
+  test("shared thread: the finding's own key is never put to the verifier, so a check true only for it blocks", () => {
+    const own = carryKey(RERAISED, LINE_TEXT) as string;
+    const asked: string[] = [];
+    const r = readWith(sharedWithMine(), RERAISED, (_f, k) => (asked.push(k), k === own));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked).not.toContain(own);
+  });
+
   test("a thread at another line text is never put to the verifier", () => {
     const asked: string[] = [];
     const elsewhere = thread([[EARLIER, carryKey(EARLIER, "return other();") as string]]);

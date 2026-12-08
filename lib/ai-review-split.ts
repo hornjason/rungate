@@ -18,9 +18,10 @@
  *
  * "The finding's own thread" is the thread whose only key is this finding's
  * full `carryKey`. A reworded re-raise, or a finding sharing a thread with
- * another at one file:line, is not matched and keeps blocking: a split reply
- * cannot be shown to be about it (both were split out of #4062, Decisions
- * rulings). A `carries` id selects a thread only beside a
+ * another at one file:line, is not matched and keeps blocking unless a
+ * `SameFindingVerifier` answers `true` for ANOTHER key that thread holds (never
+ * the finding's own, which is trivially the same finding): a split reply cannot
+ * otherwise be shown to be about it (#4062 Decisions rulings, #4089). A `carries` id selects a thread only beside a
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
@@ -189,7 +190,11 @@ export function splitDemotionFromThreads(
       for (const thread of threads) {
         if (mine.some(m => m.thread === thread)) continue;
         const shared = thread.keys.length > 1 && thread.keys.includes(key);
-        const heldKeys = thread.keys.filter(k => shared || (anchor !== null && anchorOnlyKey(k) === anchor));
+        // Never the finding's OWN key: it is trivially the same finding, so a
+        // verifier would vouch for the thread against a reply that may have
+        // split a different finding in it (as the `carries` path below also
+        // excludes `held === key`).
+        const heldKeys = thread.keys.filter(k => k !== key && (shared || (anchor !== null && anchorOnlyKey(k) === anchor)));
         if (heldKeys.length === 0) continue;
         let confirmed = false;
         for (const held of heldKeys) {
