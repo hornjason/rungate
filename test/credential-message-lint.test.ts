@@ -547,6 +547,46 @@ const MUST_REFUSE: Record<string, string> = {
     function leak() { return execSync("gh auth token").toString(); }`,
   "more than four characters": `
     expect(execSync("gh auth token").toString().slice(0, 8)).toBe("");`,
+  // #4060: a credential call recognised by its operands, whatever the callee is called.
+  "omitted gh: a string-form runner": `
+    expect(runCli("auth token").stdout).toBe("");`,
+  "omitted gh: an argv runner": `
+    expect(runCli(["auth", "token"]).stdout).toBe("");`,
+  "omitted gh: a runner whose name lacks gh, run and exec": `
+    expect(invoke("auth token")).toBe("");`,
+  "omitted gh: a flag-led argv": `
+    expect(drive(["--hostname", "github.com", "auth", "token"]).stdout).toBe("");`,
+  "omitted gh: a flag-led string": `
+    const out = drive("--hostname github.com auth token");
+    console.log(out);`,
+  "omitted gh: auth status with --show-token": `
+    expect(cli(["auth", "status", "--show-token"]).stdout).toBe("");`,
+  "omitted gh: auth status with -t, as a string": `
+    expect(cli("auth status -t")).toBe("");`,
+  "omitted gh: a method on an imported client": `
+    expect(client.send("auth token").stdout).toBe("");`,
+  "omitted gh: an argv held in a const": `
+    const argv = ["auth", "token"];
+    expect(invoke(argv)).toBe("");`,
+  "an unlisted callee handed the whole command: string": `
+    expect(invoke("gh auth token")).toBe("");`,
+  "an unlisted callee handed the whole command: argv": `
+    expect(invoke(["gh", "auth", "token"]).stdout).toBe("");`,
+  "an unlisted callee handed the whole command: template": `
+    const host = "github.com";
+    expect(invoke(\`gh auth token --hostname \${host}\`)).toBe("");`,
+  "an in-file wrapper that supplies gh": `
+    const gh = (argv: string[]) => spawnSync("gh", argv);
+    expect(gh(["auth", "token"]).stdout.toString()).toBe("");`,
+  "a printer passed by member reference": `
+    const sink = { show(l: string) { console.log(l); } };
+    execSync("gh auth token").toString().split("\\n").forEach(sink.show);`,
+  "a printer passed by member reference, an arrow property": `
+    const sink = { show: (l: string) => { throw new Error(l); } };
+    execSync("gh auth token").toString().split("\\n").forEach(sink.show);`,
+  "a printer passed by member reference, after an omitted-gh runner": `
+    const sink = { show(l: string) { console.log(l); } };
+    runCli("auth token").stdout.toString().split("\\n").forEach(sink.show);`,
 };
 
 const MUST_PASS: Record<string, string> = {
@@ -580,8 +620,32 @@ const MUST_PASS: Record<string, string> = {
     expect(out).toContain("Logged in");`,
   "the text of a command in a matcher": `
     expect(message).toContain("gh auth token");
+    const format = (c: string) => \`run: \${c}\`;
     const hint = format("gh auth token");
     expect(hint).toBe("x");`,
+  // #4060: the same operands, a parser or a formatter rather than a runner.
+  "a parser handed prose that mentions the command": `
+    const lines = substitutionLines('const t = x; // ... gh auth token ...');
+    expect(lines).toEqual([]);
+    expect(describeCommand("run gh auth token and retry")).toBe("x");`,
+  "an argv that merely ends in the words, after a word that is no flag": `
+    expect(runCli(["status", "auth", "token"]).stdout).toBe("");
+    expect(drive("login --hostname github.com auth token x")).toBe("");`,
+  "a printer, a collection and a string method given the bare command": `
+    console.log("gh auth token");
+    const cmds: string[] = [];
+    cmds.push("gh auth token");
+    expect("a gh auth token b".includes("auth token")).toBe(true);
+    expect(source.split("auth token").length).toBe(2);`,
+  "an in-file helper that runs no command, given the bare command": `
+    const label = (c: string) => c.trim();
+    expect(label("gh auth token")).toBe("gh auth token");`,
+  "a member-reference printer over a value that is no credential": `
+    const sink = { show(l: string) { console.log(l); } };
+    execSync("gh auth status").toString().split("\\n").forEach(sink.show);`,
+  "a member reference that is a pure reader": `
+    const sink = { count(l: string) { return l.length; } };
+    execSync("gh auth token").toString().split("\\n").forEach(sink.count);`,
   "a whole result handed to a local helper that reads only its error": `
     const token = spawnSync("gh", ["auth", "token"]);
     const noGh = (r: { error?: Error }) => (r.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
