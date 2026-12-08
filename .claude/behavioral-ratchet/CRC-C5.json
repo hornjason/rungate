@@ -1,0 +1,7 @@
+{
+  "id": "CRC-C5",
+  "issue": 4079,
+  "date": "2026-12-08",
+  "unmeasured": true,
+  "reason": "is ticked by test/changed-job-reading.test.ts, which runs the shipped step text under bash against planted git repositories (a red, cancelled, skipped, unreadable or generator-touched job) and against a mutant whose exit is 0. It does not read a live pull request: whether the required `test` check turns red on a real head is first observed on this change's own run."
+}
