@@ -951,6 +951,21 @@ describe("#4134: a pull request that also closes an issue its branch does not na
     expect(r.err).toContain("Development");
   });
 
+  test("a branch whose leading number is a date or topic, or that names two issues, is not read as naming one", () => {
+    const cases: Array<[string, string, number[]]> = [
+      ["chore/2026-roadmap", "Fixes #77\n", [77]],
+      ["release/2026-12-08-snapshot", "Fixes #4100\n", [4100]],
+      ["docs/2026-q1-plan", "Fixes #3999\n", [3999]],
+      ["2-factor-auth", "Fixes #77\n", [77]],
+      ["fix/640-644-run-branch-base", "Fixes #640\nFixes #644\n", [640, 644]],
+    ];
+    for (const [branch, body, issues] of cases) {
+      const r = run(SCRIPT, pr({ headRefName: branch, body, closingIssuesReferences: issues.map(n => closes(n)) }), THIS_REPO, ON);
+      expect(r.code, `${branch}: ${r.err}`).toBe(0);
+      expect(r.err).not.toContain("closes an issue other than");
+    }
+  });
+
   test("a branch that names no issue is not checked for strays, and the OK line says so", () => {
     const r = run(
       SCRIPT,

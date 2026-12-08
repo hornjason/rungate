@@ -301,7 +301,14 @@ async function main(): Promise<void> {
     );
   }
   const branchIssue = issueFromBranch(headRefName);
-  if (branchIssue !== null) {
+  // issueFromBranch reads any leading digit run, so a date (`chore/2026-roadmap`)
+  // or a topic number reads as an issue, and a two-issue branch
+  // (`fix/640-644-x`) keeps only the first. Both are skipped here: a misread
+  // would hard-refuse a pull request that closes only what it should. The
+  // branch's issue must itself be among the linked ones to count as named.
+  const lastSegment = headRefName.slice(headRefName.lastIndexOf("/") + 1);
+  const twoIssues = /^(?:run-)?\d{1,6}-\d{1,6}(?:-|$)/.test(lastSegment);
+  if (branchIssue !== null && !twoIssues && linkedIssues.has(branchIssue)) {
     const strays = strayClosingReferences(linkedIssues, branchIssue, pr.body, repoNameWithOwner);
     if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssue, headRefName));
   }
