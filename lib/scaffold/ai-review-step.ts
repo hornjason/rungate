@@ -1615,9 +1615,9 @@ export const AI_REVIEW_DEFAULT_REGION = "global";
  * (`.claude/rules/config-access.md`: *Silent Default Substitution*).
  */
 export interface VertexCiConfig {
-  /** The GCP project billed for the review. */
+  /** The GCP project billed for the review, or a `vars.NAME` repository-variable reference kept as its literal text (#4127). */
   project: string;
-  /** The full `projects/N/locations/global/workloadIdentityPools/…` path. */
+  /** The full `projects/N/locations/global/workloadIdentityPools/…` path, or a `vars.NAME` repository-variable reference kept as its literal text (#4127). */
   workloadIdentityProvider: string;
   /** The Vertex location. Defaults to `AI_REVIEW_DEFAULT_REGION`. */
   region: string;
@@ -1639,6 +1639,19 @@ const PROJECT_ID = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 /** A workload identity provider resource path, and nothing else. */
 const WIF_PROVIDER =
   /^projects\/\d+\/locations\/[a-z0-9-]+\/workloadIdentityPools\/[A-Za-z0-9_-]+\/providers\/[A-Za-z0-9_-]+$/;
+
+/**
+ * A repository-variable reference, and nothing else (#4127): `${{ vars.NAME }}`
+ * with NAME in `[A-Z][A-Z0-9_]*`. It admits no quote, colon, newline or second
+ * expression, so it needs no YAML escaping and the argument on `vertexCiConfig`
+ * holds for it as for a literal. Declared once in `ci.vertex` and emitted at
+ * every site that emits the literal, the auth step and the env read the same
+ * variable: one declaring position, not two.
+ */
+const VARS_REFERENCE = /^\$\{\{ vars\.([A-Z][A-Z0-9_]*) \}\}$/;
+
+/** The variable a reference names, or `null` when the value is not one. */
+const referencedVariable = (value: string): string | null => VARS_REFERENCE.exec(value)?.[1] ?? null;
 
 /** A Vertex location: `global`, or a region like `us-east5`. */
 const VERTEX_REGION = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
@@ -1703,12 +1716,16 @@ export function vertexCiConfig(ci: unknown): VertexCiDecision {
   });
 
   if (project === "") return refuse(`ci.vertex.project is missing`);
-  if (!PROJECT_ID.test(project)) return refuse(`ci.vertex.project is not a GCP project id`);
+  const projectVar = referencedVariable(project);
+  const providerVar = referencedVariable(provider);
+  if (projectVar === null && !PROJECT_ID.test(project)) {
+    return refuse(`ci.vertex.project is not a GCP project id or a vars.NAME repository-variable reference (written with double braces)`);
+  }
   if (provider === "") return refuse(`ci.vertex.workloadIdentityProvider is missing`);
-  if (!WIF_PROVIDER.test(provider)) {
+  if (providerVar === null && !WIF_PROVIDER.test(provider)) {
     return refuse(
       `ci.vertex.workloadIdentityProvider is not a provider resource path ` +
-        `(projects/N/locations/L/workloadIdentityPools/P/providers/R)`,
+        `(projects/N/locations/L/workloadIdentityPools/P/providers/R) or a vars.NAME repository-variable reference (written with double braces)`,
     );
   }
   // Review of #2947: a region or model that is present and not a string is
@@ -1728,8 +1745,10 @@ export function vertexCiConfig(ci: unknown): VertexCiDecision {
   return {
     config: { project, workloadIdentityProvider: provider, region, model },
     reason:
-      `ci.vertex declares project ${project} and a Workload Identity Federation ` +
-      `provider, so this job mints a short-lived federated credential and holds ` +
+      // A reference is named by its variable and a literal by its value, so
+      // a line built from this never carries a value the consumer kept out of the tree.
+      `ci.vertex declares ${projectVar === null ? `project ${project}` : `a project read from repository variable vars.${projectVar}`} and a Workload Identity Federation ` +
+      `provider${providerVar === null ? "" : ` read from repository variable vars.${providerVar}`}, so this job mints a short-lived federated credential and holds ` +
       `no service-account key`,
   };
 }
@@ -14595,9 +14614,11 @@ export function buildReviewRunStep(
   const credsRelocate = credsRelocateLines(vertex);
 
   // Vertex needs a project, a location and a model. None is a secret and none
-  // is inferable by the reviewer, so all three are generated literals from
-  // `ci.vertex` rather than `vars.*` — a `vars` reading is a second declaring
+  // is inferable by the reviewer, so all three are generated from `ci.vertex`
+  // and not from a `vars.*` read of their own — that would be a second declaring
   // position a consumer can set to disagree with the one the auth step used.
+  // A project that `ci.vertex` itself declares as `${{ vars.NAME }}` (#4127) is
+  // still one position: this env and the auth step emit the same reference.
   const vertexEnv =
     vertex.config === null
       ? []
