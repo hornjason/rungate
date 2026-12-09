@@ -250,6 +250,10 @@ describe("SC-893 of GITHUB-API-MIGRATION-SPEC.md: gh never reaches a subprocess"
     // runs in the harness's environment, not the command's) has only gh's
     // stored login; `ghAuthToken` asks for it, pinned to github.com.
     "lib/github.ts",
+    // #4074, SC-2855, ADR-050 decision 1: `rungate upgrade` pushes and opens
+    // its pull request as the lane's login, which is whatever gh holds
+    // (`gh auth token`, `gh pr create`); it has no Octokit token of its own.
+    "lib/rungate-upgrade.ts",
   ];
 
   test("no gh subprocess in lib/, hooks/ or gates/ beyond the one known", () => {

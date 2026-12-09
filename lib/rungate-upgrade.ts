@@ -1,0 +1,513 @@
+/**
+ * `rungate upgrade <version>` — SC-2855, ADR-050.
+ *
+ * A rungate release reached a consumer's pin only through a bump pull request
+ * somebody filed by hand: eight of them in four days. This command is that
+ * pull request, opened by the tool. Run in a consumer, it:
+ *
+ *   1. asks the registry whether it serves `<version>`, and refuses one it
+ *      does not (exit 1, nothing touched);
+ *   2. checks it holds a credential to push and open a pull request, and
+ *      prints UNMEASURED naming the missing one when it does not (exit 2,
+ *      nothing touched) — never success;
+ *   3. sets the rungate pin in `package.json`, and in `bun.lock` by running
+ *      `bun install --lockfile-only`;
+ *   4. runs THAT version's `scaffold . --fix`, from a clean directory so no
+ *      `bunfig.toml` of the consumer's is read by the published package;
+ *   5. commits both on one branch, pushes it, and opens ONE pull request
+ *      labelled `rungate-upgrade`.
+ *
+ * It files no issue: this module never runs a `gh issue` command, and
+ * `test/rungate-upgrade.test.ts` holds that by listing every command run.
+ *
+ * ## The login is the lane's
+ *
+ * ADR-050 decision 1: the pull request is opened as the fleet's lane login,
+ * rungate-bot, so there is no new secret. The credential read here is
+ * whatever `gh` already holds (`GH_TOKEN`, `GITHUB_TOKEN`, or a stored login).
+ * An unreadable one is the UNMEASURED line, not a guess that the push works.
+ *
+ * ## Side effects are one branch, and a failure puts the tree back
+ *
+ * The tree must be clean, so the only changes in it afterwards are this
+ * command's. A failure after the branch is cut resets and cleans the tree,
+ * returns to the starting branch and deletes the new local branch: it holds
+ * nothing but what this run wrote.
+ *
+ * `--check` (SC-2856) is `checkUpgrade`, below: it reads, and changes nothing.
+ */
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { readUpgradeChannel } from "./config-readers";
+import { resolveGitHubToken } from "./github";
+import { join, resolve } from "node:path";
+
+/** The package whose pin an upgrade sets. */
+export const PINNED_PACKAGE = "rungate";
+
+/** The label the pull request carries, and the branch prefix it is cut on. */
+export const UPGRADE_LABEL = "rungate-upgrade";
+
+/** The default registry; `--registry` or `RUNGATE_UPGRADE_REGISTRY` replace it. */
+export const DEFAULT_REGISTRY = "https://registry.npmjs.org";
+
+/** Every section a dependency declaration can sit in. */
+const DEP_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const;
+
+/** An exact published version: never a range, a tag or a path. */
+const EXACT_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
+
+/** Exit codes: 0 done (or nothing to do), 1 refused or failed, 2 UNMEASURED, 3 bad arguments. */
+export const EXIT_REFUSED = 1;
+export const EXIT_UNMEASURED = 2;
+export const EXIT_USAGE = 3;
+
+/** What the command tells a person to set when it cannot push. */
+export const MISSING_CREDENTIAL =
+  "GH_TOKEN (the lane's rungate-bot token, or a `gh auth login` that can push and open pull requests)";
+
+export interface ExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type Exec = (
+  cmd: string,
+  args: string[],
+  opts?: { cwd?: string; env?: Record<string, string | undefined> },
+) => ExecResult;
+
+/** The registry's answer for one exact version. */
+export type RegistryReading = "served" | "missing" | "unreadable";
+
+export interface UpgradeDeps {
+  exec: Exec;
+  /** Whether the registry serves the package at that version. */
+  readRegistry: (registry: string, version: string) => Promise<RegistryReading>;
+  /** Environment the credential is read from. */
+  env: Record<string, string | undefined>;
+  out: (line: string) => void;
+}
+
+export interface UpgradeOptions {
+  version: string;
+  root: string;
+  registry: string;
+  /** The branch the pull request targets; the current branch when absent. */
+  base?: string;
+}
+
+export function realExec(cmd: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}): ExecResult {
+  try {
+    const proc = Bun.spawnSync([cmd, ...args], {
+      cwd: opts.cwd,
+      env: { ...process.env, ...(opts.env ?? {}) } as Record<string, string>,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return { code: proc.exitCode ?? 1, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+  } catch (e) {
+    // A binary that is not on PATH throws instead of exiting: report it as a non-zero exit so the caller's failure path restores the tree.
+    return { code: 127, stdout: "", stderr: `could not run ${cmd}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+export async function realReadRegistry(registry: string, version: string): Promise<RegistryReading> {
+  try {
+    const res = await fetch(`${registry.replace(/\/+$/, "")}/${PINNED_PACKAGE}/${version}`, { signal: AbortSignal.timeout(15_000) });
+    if (res.status === 200) return "served";
+    if (res.status === 404) return "missing";
+    return "unreadable";
+  } catch {
+    return "unreadable";
+  }
+}
+
+/** The branch an upgrade to a version is cut on. */
+export function upgradeBranch(version: string): string {
+  return `${UPGRADE_LABEL}/${version}`;
+}
+
+/** The indent a JSON document uses, so a rewrite changes the pin and nothing else. */
+function detectIndent(text: string): string | number {
+  const m = text.match(/^\{\s*\n([ \t]+)"/);
+  return m ? m[1] : 2;
+}
+
+/**
+ * Set the rungate pin in every dependency section that declares it. Returns
+ * the old pins, or null when `package.json` declares none (nothing to upgrade)
+ * or cannot be read.
+ */
+export function setPin(root: string, version: string): { old: string[]; changed: boolean } | null {
+  const path = join(root, "package.json");
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, "utf-8");
+  let pkg: Record<string, Record<string, unknown> | undefined>;
+  try {
+    pkg = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const old: string[] = [];
+  for (const section of DEP_SECTIONS) {
+    const deps = pkg?.[section];
+    if (deps && typeof deps[PINNED_PACKAGE] === "string") {
+      old.push(deps[PINNED_PACKAGE] as string);
+      deps[PINNED_PACKAGE] = version;
+    }
+  }
+  if (old.length === 0) return null;
+  const changed = old.some(v => v !== version);
+  if (changed) {
+    let next = JSON.stringify(pkg, null, detectIndent(text)) + (text.endsWith("\n") ? "\n" : "");
+    // A CRLF file keeps its line endings, so the diff is the pin and nothing else.
+    if (text.includes("\r\n")) next = next.replace(/\r?\n/g, "\r\n");
+    writeFileSync(path, next);
+  }
+  return { old, changed };
+}
+
+const AUTH_FAILURE = /authentication failed|could not read username|permission denied|\b403\b|denied to|terminal prompts disabled|bad credentials|requires authentication|not logged in|HTTP 401/i;
+
+export function parseArgs(argv: string[]): { version?: string; root?: string; registry?: string; base?: string; check?: boolean; error?: string } {
+  const out: { version?: string; root?: string; registry?: string; base?: string; check?: boolean; error?: string } = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--check") {
+      out.check = true;
+    } else if (a === "--project-root" || a === "--registry" || a === "--base") {
+      const v = argv[++i];
+      if (v === undefined || v.startsWith("--")) return { error: `${a} needs a value` };
+      if (a === "--project-root") out.root = v;
+      else if (a === "--registry") out.registry = v;
+      else out.base = v;
+    } else if (a.startsWith("--")) {
+      return { error: `unknown flag ${a}` };
+    } else if (out.version === undefined) {
+      out.version = a;
+    } else {
+      return { error: `unexpected argument ${a}` };
+    }
+  }
+  return out;
+}
+
+export const USAGE = "rungate upgrade <version> [--project-root <dir>] [--registry <url>] [--base <branch>] | rungate upgrade --check [--project-root <dir>] [--registry <url>]";
+
+/** What the registry says about the package: its dist-tags and every version it serves. */
+export interface Packument {
+  distTags: Record<string, string>;
+  versions: string[];
+}
+
+export interface CheckDeps {
+  /** `null` when the registry could not be read or answered something that is not a packument. */
+  readPackument: (registry: string) => Promise<Packument | null>;
+  out: (line: string) => void;
+}
+
+export async function realReadPackument(registry: string): Promise<Packument | null> {
+  try {
+    const res = await fetch(`${registry.replace(/\/+$/, "")}/${PINNED_PACKAGE}`, { signal: AbortSignal.timeout(15_000) });
+    if (res.status !== 200) return null;
+    const body = (await res.json()) as { "dist-tags"?: unknown; versions?: unknown };
+    const tags = body["dist-tags"];
+    if (!tags || typeof tags !== "object" || !body.versions || typeof body.versions !== "object") return null;
+    const distTags: Record<string, string> = {};
+    for (const [k, v] of Object.entries(tags)) if (typeof v === "string") distTags[k] = v;
+    return { distTags, versions: Object.keys(body.versions) };
+  } catch {
+    return null;
+  }
+}
+
+/** The rungate pin in a consumer's package.json: the first section naming it, a range's `^`/`~` dropped; `null` when absent or not an exact version. */
+export function readPin(root: string): string | null {
+  const path = join(root, "package.json");
+  if (!existsSync(path)) return null;
+  let pkg: Record<string, Record<string, unknown> | undefined>;
+  try {
+    pkg = JSON.parse(readFileSync(path, "utf-8"));
+  } catch {
+    return null;
+  }
+  for (const section of DEP_SECTIONS) {
+    const raw = pkg?.[section]?.[PINNED_PACKAGE];
+    if (typeof raw === "string") {
+      const bare = raw.replace(/^[\^~]/, "");
+      return EXACT_VERSION.test(bare) ? bare : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * `rungate upgrade --check` (SC-2856, ADR-050): the consumer's pin beside its
+ * channel's dist-tag, and CURRENT, BEHIND with the releases between, or
+ * UNMEASURED. The channel comes from the one `upgrade.channel` reader (#4148);
+ * a registry that cannot be read is UNMEASURED, never CURRENT.
+ *
+ * "Releases between" counts the versions the registry serves that are newer
+ * than the pin and no newer than the tag; on `latest` a prerelease is not a
+ * release a consumer would take, so it is not counted.
+ */
+export async function checkUpgrade(opts: { root: string; registry: string }, deps: CheckDeps): Promise<number> {
+  const { out } = deps;
+  const unmeasured = (why: string) => {
+    out(`UNMEASURED — ${why}`);
+    return EXIT_UNMEASURED;
+  };
+  const pin = readPin(opts.root);
+  if (pin === null) return unmeasured(`no exact ${PINNED_PACKAGE} pin could be read from ${join(opts.root, "package.json")}, so there is nothing to compare.`);
+
+  let reading;
+  try {
+    reading = readUpgradeChannel(opts.root);
+  } catch (e) {
+    return unmeasured(`the channel could not be read: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const channel = reading.channel;
+  if (reading.unsetLine) out(reading.unsetLine);
+
+  const packument = await deps.readPackument(opts.registry);
+  if (packument === null) return unmeasured(`${opts.registry} could not be read, so whether ${PINNED_PACKAGE}@${pin} is current for \`${channel}\` is unknown.`);
+  const tag = packument.distTags[channel];
+  if (!tag || !EXACT_VERSION.test(tag)) return unmeasured(`${opts.registry} carries no \`${channel}\` dist-tag for ${PINNED_PACKAGE}, so whether ${PINNED_PACKAGE}@${pin} is current is unknown.`);
+
+  const head = `${PINNED_PACKAGE} pin ${pin}, ${channel} ${tag}`;
+  const order = Bun.semver.order(pin, tag);
+  if (order >= 0) {
+    out(`CURRENT — ${head}${order > 0 ? " (the pin is ahead of the tag; nothing newer is on this channel)" : ""}`);
+    return 0;
+  }
+  // The tag always counts, even when the registry's version list omits it or it is itself a prerelease, so a BEHIND line never reads 0 releases between.
+  const between = new Set(
+    [...packument.versions, tag].filter(
+      v =>
+        EXACT_VERSION.test(v) &&
+        (channel === "next" || v === tag || !v.includes("-")) &&
+        Bun.semver.order(v, pin) > 0 &&
+        Bun.semver.order(v, tag) <= 0,
+    ),
+  ).size;
+  out(`BEHIND — ${head}: ${between} release${between === 1 ? "" : "s"} between`);
+  return 0;
+}
+
+/** Run an upgrade. Returns the exit code; prints through `deps.out`. */
+export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<number> {
+  const { exec, out } = deps;
+  const { version, root } = opts;
+  const git = (...args: string[]) => exec("git", args, { cwd: root });
+  const branch = upgradeBranch(version);
+
+  if (!EXACT_VERSION.test(version)) {
+    out(`REFUSED — "${version}" is not an exact version (for example 0.8.54); a range or a tag has no one re-scaffold to run.`);
+    return EXIT_REFUSED;
+  }
+
+  // 1. The registry must serve it.
+  const reading = await deps.readRegistry(opts.registry, version);
+  if (reading === "missing") {
+    out(`REFUSED — ${opts.registry} does not serve ${PINNED_PACKAGE}@${version}; nothing was changed.`);
+    return EXIT_REFUSED;
+  }
+  if (reading === "unreadable") {
+    out(`UNMEASURED — ${opts.registry} could not be read, so whether it serves ${PINNED_PACKAGE}@${version} is unknown; nothing was changed.`);
+    return EXIT_UNMEASURED;
+  }
+
+  // 2. A credential to push and open the pull request.
+  const hasEnvToken = Boolean(resolveGitHubToken(deps.env));
+  if (!hasEnvToken && exec("gh", ["auth", "token"], { cwd: root }).code !== 0) {
+    out(`UNMEASURED — no credential to push and open a pull request: ${MISSING_CREDENTIAL}. Nothing was changed.`);
+    return EXIT_UNMEASURED;
+  }
+
+  // 3. A tree this command can own.
+  const inside = git("rev-parse", "--is-inside-work-tree");
+  if (inside.code !== 0) {
+    out(`REFUSED — ${root} is not a git working tree.`);
+    return EXIT_REFUSED;
+  }
+  if (git("status", "--porcelain").stdout.trim() !== "") {
+    out("REFUSED — the working tree has uncommitted changes; the upgrade commit must carry the pin and the re-scaffold and nothing else.");
+    return EXIT_REFUSED;
+  }
+  const headRef = git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim();
+  const headSha = git("rev-parse", "HEAD").stdout.trim();
+  const detached = !headRef || headRef === "HEAD";
+  const base = opts.base ?? (detached ? "" : headRef);
+  if (!base) {
+    out("REFUSED — HEAD is detached; pass --base <branch>.");
+    return EXIT_REFUSED;
+  }
+  /** Back to where the run started: the branch, or the commit when HEAD was detached. */
+  const goHome = () => (detached ? git("checkout", "-q", "--detach", headSha) : git("checkout", "-q", headRef));
+
+  // One pull request per version: an open one is the answer.
+  const existing = exec("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url // empty"], { cwd: root });
+  if (existing.code === 0 && existing.stdout.trim() !== "") {
+    out(`${PINNED_PACKAGE} ${version}: a pull request is already open: ${existing.stdout.trim()}`);
+    return 0;
+  }
+
+  // The branch is this run's alone: one that exists, here or on origin, is somebody's earlier work, and is never reset, deleted or pushed over.
+  const onRemote = git("ls-remote", "--exit-code", "--heads", "origin", branch);
+  if (git("rev-parse", "--verify", "-q", `refs/heads/${branch}`).code === 0 || onRemote.code === 0) {
+    out(`REFUSED — the branch ${branch} already exists (here or on origin) and no pull request from it is open; open one from it, or delete the branch and run again.`);
+    return EXIT_REFUSED;
+  }
+  if (onRemote.code !== 2) {
+    const why = onRemote.stderr.trim();
+    if (AUTH_FAILURE.test(why)) {
+      out(`UNMEASURED — origin could not be read for want of a credential: ${MISSING_CREDENTIAL}. git said: ${why.slice(0, 300)}`);
+      return EXIT_UNMEASURED;
+    }
+    out(`FAILED — git ls-remote origin exited ${onRemote.code}: ${why.slice(0, 400)}`);
+    return EXIT_REFUSED;
+  }
+
+  // Cut from origin's base, never from whatever HEAD carries, so the pull request holds this change and no other.
+  const fetched = git("fetch", "-q", "origin", base);
+  if (fetched.code !== 0) {
+    out(`FAILED — git fetch origin ${base} exited ${fetched.code}: ${fetched.stderr.trim().slice(0, 400)}`);
+    return EXIT_REFUSED;
+  }
+  const cut = git("checkout", "-q", "-b", branch, "FETCH_HEAD");
+  if (cut.code !== 0) {
+    out(`REFUSED — could not cut ${branch} from origin/${base}: ${cut.stderr.trim()}`);
+    return EXIT_REFUSED;
+  }
+  const restore = () => {
+    git("reset", "-q", "--hard");
+    git("clean", "-qfd");
+    goHome();
+    git("branch", "-q", "-D", branch);
+  };
+  const fail = (msg: string, code = EXIT_REFUSED) => {
+    restore();
+    out(msg);
+    return code;
+  };
+
+  // Everything after the cut runs inside one guard: a throw (a full disk, a TMPDIR that is gone) must reach fail(), never leave the branch checked out with edited files.
+  try {
+    return afterCut();
+  } catch (e) {
+    return fail(`FAILED — ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  function afterCut(): number {
+  // 4. The pin, then the lock.
+  const pin = setPin(root, version);
+  if (pin === null) return fail(`REFUSED — ${join(root, "package.json")} declares no ${PINNED_PACKAGE} pin (or cannot be read); there is nothing to upgrade.`);
+  const install = exec("bun", ["install", "--lockfile-only"], { cwd: root });
+  if (install.code !== 0) return fail(`FAILED — bun install --lockfile-only exited ${install.code}: ${install.stderr.trim().slice(0, 400)}`);
+  const lockPath = join(root, "bun.lock");
+  if (!existsSync(lockPath) || !readFileSync(lockPath, "utf-8").includes(`"${PINNED_PACKAGE}@${version}"`)) {
+    return fail(`FAILED — bun.lock does not record "${PINNED_PACKAGE}@${version}" after the install, so the pin would not be in both files.`);
+  }
+
+  // 5. That version's re-scaffold, from a clean directory (no bunfig.toml of the consumer's is read).
+  const clean = mkdtempSync(join(tmpdir(), "rungate-upgrade-"));
+  const scaffold = exec("bunx", [`${PINNED_PACKAGE}@${version}`, "scaffold", root, "--fix"], {
+    cwd: clean,
+    env: { BUN_CONFIG_REGISTRY: opts.registry },
+  });
+  rmSync(clean, { recursive: true, force: true });
+  if (scaffold.code !== 0) return fail(`FAILED — ${PINNED_PACKAGE}@${version} scaffold --fix exited ${scaffold.code}: ${(scaffold.stderr || scaffold.stdout).trim().slice(0, 400)}`);
+
+  // 6. One commit carrying both.
+  git("add", "-A");
+  if (git("status", "--porcelain").stdout.trim() === "") {
+    restore();
+    out(`${PINNED_PACKAGE} ${version}: already pinned in package.json and bun.lock and the re-scaffold changes nothing; no pull request to open.`);
+    return 0;
+  }
+  const commit = git(
+    "commit", "-q",
+    "-m", `Upgrade ${PINNED_PACKAGE} to ${version}`,
+    "-m", `Sets the ${PINNED_PACKAGE} pin in package.json and bun.lock and runs ${PINNED_PACKAGE}@${version} scaffold --fix (rungate upgrade, SC-2855).`,
+  );
+  if (commit.code !== 0) return fail(`FAILED — git commit exited ${commit.code}: ${commit.stderr.trim()}`);
+
+  // 7. The label must exist before anything is pushed: a push followed by a pull request that cannot carry its label is a branch nobody opened.
+  const labelled = exec("gh", ["label", "create", UPGRADE_LABEL, "--description", "A rungate pin upgrade with its re-scaffold", "--color", "0e8a16", "--force"], { cwd: root });
+  if (labelled.code !== 0) {
+    const listed = exec("gh", ["label", "list", "--limit", "1000", "--json", "name", "-q", ".[].name"], { cwd: root });
+    if (!listed.stdout.split("\n").map(l => l.trim()).includes(UPGRADE_LABEL)) {
+      const why = (labelled.stderr || labelled.stdout).trim();
+      if (AUTH_FAILURE.test(why)) return fail(`UNMEASURED — the label ${UPGRADE_LABEL} does not exist and could not be created for want of a credential: ${MISSING_CREDENTIAL}. gh said: ${why.slice(0, 300)}`, EXIT_UNMEASURED);
+      return fail(`FAILED — the label ${UPGRADE_LABEL} does not exist and gh label create exited ${labelled.code}: ${why.slice(0, 400)}; nothing was pushed.`);
+    }
+  }
+
+  // 8. Push and open the pull request.
+  const push = git("push", "-u", "origin", branch);
+  if (push.code !== 0) {
+    const why = push.stderr.trim();
+    if (AUTH_FAILURE.test(why)) return fail(`UNMEASURED — the push was refused for want of a credential: ${MISSING_CREDENTIAL}. git said: ${why.slice(0, 300)}`, EXIT_UNMEASURED);
+    return fail(`FAILED — git push exited ${push.code}: ${why.slice(0, 400)}`);
+  }
+  const body = [
+    `Upgrades the ${PINNED_PACKAGE} pin from ${pin.old.join(", ")} to ${version}.`,
+    "",
+    `- \`package.json\` and \`bun.lock\` carry the new pin.`,
+    `- \`${PINNED_PACKAGE}@${version} scaffold . --fix\` was run, and its output is in the same commit.`,
+    "",
+    "Opened by `rungate upgrade` (SC-2855). It files no issue.",
+  ].join("\n");
+  const pr = exec(
+    "gh",
+    ["pr", "create", "--base", base, "--head", branch, "--title", `Upgrade ${PINNED_PACKAGE} to ${version}`, "--body", body, "--label", UPGRADE_LABEL],
+    { cwd: root },
+  );
+  if (pr.code !== 0) {
+    const why = (pr.stderr || pr.stdout).trim();
+    // The branch is pushed: keep it (a rerun refuses on it and names it) and do not restore over a pushed commit.
+    goHome();
+    if (AUTH_FAILURE.test(why)) {
+      out(`UNMEASURED — the branch ${branch} is pushed but the pull request was not opened, for want of a credential: ${MISSING_CREDENTIAL}. gh said: ${why.slice(0, 300)}`);
+      return EXIT_UNMEASURED;
+    }
+    out(`FAILED — the branch ${branch} is pushed but gh pr create exited ${pr.code}: ${why.slice(0, 400)}`);
+    return EXIT_REFUSED;
+  }
+  const url = exec("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], { cwd: root }).stdout.trim();
+  goHome();
+  out(`${PINNED_PACKAGE} ${version}: opened ${url || "a pull request"} (label ${UPGRADE_LABEL}).`);
+  return 0;
+  }
+}
+
+export async function main(argv: string[], env: Record<string, string | undefined> = process.env): Promise<number> {
+  const args = parseArgs(argv);
+  if (args.check && !args.error && !args.version && args.base === undefined) {
+    return checkUpgrade(
+      { root: resolve(args.root ?? process.cwd()), registry: args.registry ?? env.RUNGATE_UPGRADE_REGISTRY ?? DEFAULT_REGISTRY },
+      { readPackument: realReadPackument, out: line => console.log(line) },
+    );
+  }
+  if (args.check && !args.error) {
+    console.error(`--check takes no version and no --base\nusage: ${USAGE}`);
+    return EXIT_USAGE;
+  }
+  if (args.error || !args.version) {
+    console.error(`${args.error ?? "a version is required"}\nusage: ${USAGE}`);
+    return EXIT_USAGE;
+  }
+  return upgrade(
+    {
+      version: args.version,
+      root: resolve(args.root ?? process.cwd()),
+      registry: args.registry ?? env.RUNGATE_UPGRADE_REGISTRY ?? DEFAULT_REGISTRY,
+      base: args.base,
+    },
+    { exec: realExec, readRegistry: realReadRegistry, env, out: line => console.log(line) },
+  );
+}
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

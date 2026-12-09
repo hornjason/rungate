@@ -785,6 +785,44 @@ describe("#3213: a narrowed round's reads, by path, against the files in its sco
     expect(r.unresolved).toBe(1);
   });
 
+  test("NS-8b (#4145): each unresolved call is named by its tool and the rule that left it unresolved", () => {
+    const r = scopeReadsReading({
+      executionFileRaw: sessionOf([
+        ...CONFINED_CALLS,
+        { name: "LS", input: { path: ROOT } },
+        { name: "Read", input: {} },
+        { name: "Glob", input: { pattern: "/etc/*" } },
+        { name: "Glob", input: { pattern: "*", path: 3 } },
+        { name: "Glob", input: { pattern: "../x/*" } },
+      ]),
+      ...SCOPE,
+    });
+    expect(r.outcome).toBe("UNMEASURED");
+    expect(r.unresolved).toBe(5);
+    expect(r.unresolvedCalls).toEqual([
+      { tool: "Glob", rule: "GLOB_PATH_NOT_STRING" },
+      { tool: "Glob", rule: "GLOB_PATTERN_UNRESOLVABLE" },
+      { tool: "LS", rule: "UNKNOWN_TOOL" },
+      { tool: "Read", rule: "NON_STRING_TARGET" },
+    ]);
+    const report = scopeReadsReport(r);
+    expect(report).toContain("unresolved call: LS UNKNOWN_TOOL");
+    expect(report).toContain("unresolved call: Read NON_STRING_TARGET");
+  });
+
+  test("NS-8c (#4145): a transcript with no unresolved call lists none, and the outcome is unchanged", () => {
+    const r = scopeReadsReading({ executionFileRaw: sessionOf(CONFINED_CALLS), ...SCOPE });
+    expect(r.outcome).toBe("CONFINED");
+    expect(r.unresolved).toBe(0);
+    expect(r.unresolvedCalls).toEqual([]);
+    expect(scopeReadsReport(r)).not.toContain("unresolved call:");
+  });
+
+  test("NS-8d (#4145): a reading that could not be taken carries an empty list, not a missing one", () => {
+    const r = scopeReadsReading({ executionFileRaw: null, ...SCOPE });
+    expect(r.unresolvedCalls).toEqual([]);
+  });
+
   test("NS-9: a round that read no file in scope is UNMEASURED, not vacuously CONFINED", () => {
     const r = scopeReadsReading({
       executionFileRaw: sessionOf([

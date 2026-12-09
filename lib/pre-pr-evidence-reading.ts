@@ -33,6 +33,7 @@
  * it printed. And the command is the one passed in, today's, not the one each
  * pull request's own checkout named.
  */
+import { spawnSync } from "node:child_process";
 import type { PullRequestAuthor } from "./closing-reference-audit";
 import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceViolations } from "./pre-pr-evidence";
 
@@ -343,28 +344,73 @@ export function parseGhPrList(raw: unknown): { prs: MergedPullRequest[]; malform
  */
 export const RUN_PROOF_STREAK = 20;
 
-/**
- * When the check reached CI: only pull requests merged at or after this ISO
- * time count towards a run proof, because before it a shown body measures an
- * agent following step 4, not the check (ADR-046 decision 1). `null` is "it
- * has not": `closing-references.yml` pins a release that predates the check
- * (ADR-046, "CI does not annotate yet"), so no proof can be recorded. The
- * release that moves the pin sets this to the merge time of the pull request
- * that did — a stated fact about CI, never a number chosen from a reading.
- * Null from a release that moves the pin until the first pull request after
- * that release's merge sets it from `RELEASE_REACHED_CI` (RELEASING.md step
- * 11): the release PR merges after its tag publishes, so its merge time cannot
- * be in the tagged commit. The versions live in the window-start lists
- * (`AWAITING_START`, `RELEASE_REACHED_CI` in test/pre-pr-evidence-reading.test.ts),
- * never in this comment.
- */
-export const RUN_PROOF_WINDOW_START: string | null = null;
+/** The pin `closing-references.yml` carries, and where: the one file whose history says when the check reached CI. */
+export const RUN_PROOF_PIN_FILE = ".github/workflows/closing-references.yml";
 
-/** Why nothing can be recorded while the check is not in CI, or `null` once it is. */
-export function windowStartRefusal(start: string | null): string | null {
+/** `rungate@X.Y.Z` as the workflow spells it; a `-rc.N` suffix is the same release's candidate, so it is not read. */
+const PIN_PATTERN = /rungate@(\d+\.\d+\.\d+)/;
+
+export type RunProofWindowStart =
+  | { readonly start: string; readonly reason?: undefined }
+  | { readonly start: null; readonly reason: string };
+
+/** `git` run in `cwd`; `null` when it exits non-zero, so a caller says UNMEASURED instead of guessing. */
+function gitOut(cwd: string, args: readonly string[]): string | null {
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return r.status === 0 && typeof r.stdout === "string" ? r.stdout : null;
+}
+
+function pinAt(cwd: string, rev: string): string | null {
+  const blob = gitOut(cwd, ["show", `${rev}:${RUN_PROOF_PIN_FILE}`]);
+  return blob === null ? null : (PIN_PATTERN.exec(blob)?.[1] ?? null);
+}
+
+/**
+ * When the check reached CI, read from git (ADR-046 decision 1): the commit time of the
+ * first-parent commit, on the checked-out branch, that set `closing-references.yml`'s pin to the
+ * version it holds now, whether a squash or a merge commit. It follows each release's pin move
+ * with no hand step. Only pull requests merged at or after it count towards a run proof, because
+ * before it a shown body measures an agent following step 4, not the check.
+ *
+ * UNMEASURED, with the reason, when the clone is shallow (the commit may be past the cut), when
+ * the file or its pin cannot be read, or when no commit on the first-parent line set that pin:
+ * `--record` refuses on that before any fetch. Never a default time.
+ */
+export function readRunProofWindowStart(projectRoot: string, rev = "HEAD"): RunProofWindowStart {
+  const unmeasured = (reason: string): RunProofWindowStart => ({ start: null, reason });
+  const shallow = gitOut(projectRoot, ["rev-parse", "--is-shallow-repository"]);
+  if (shallow === null) return unmeasured(`${projectRoot} is not a git checkout git can read`);
+  if (shallow.trim() !== "false") {
+    return unmeasured(`the clone is shallow, so the commit that set the pin may be past the cut: fetch the full history (git fetch --unshallow)`);
+  }
+  const pinned = pinAt(projectRoot, rev);
+  if (pinned === null) return unmeasured(`${rev} holds no \`rungate@X.Y.Z\` pin in ${RUN_PROOF_PIN_FILE}`);
+  // -G finds every first-parent commit whose diff (against its first parent, for a merge) adds or
+  // removes a pin line of this version; the setter is the newest whose own file holds the pin
+  // and whose first parent did not. --no-patch keeps diff bodies out of the output being parsed.
+  const log = gitOut(projectRoot, [
+    "log", "--first-parent", "--diff-merges=first-parent", "--no-patch", "--format=%H %ct", `-G${pinned.replace(/[\\.]/g, "\\$&")}`, rev, "--", RUN_PROOF_PIN_FILE,
+  ]);
+  if (log === null) return unmeasured(`git log over ${RUN_PROOF_PIN_FILE} failed`);
+  for (const line of log.split("\n")) {
+    const m = /^([0-9a-f]{40}) (\d+)$/.exec(line.trim());
+    if (m === null || pinAt(projectRoot, m[1]!) !== pinned || pinAt(projectRoot, `${m[1]}^`) === pinned) continue;
+    // A rename makes the file's history start at the rename: that commit is not the one that set the pin.
+    const status = gitOut(projectRoot, ["show", "--diff-merges=first-parent", "-M", "--name-status", "--format=", m[1]!]);
+    if (status === null) return unmeasured(`git show ${m[1]} failed`);
+    if (status.split("\n").some(l => /^R\d*\t/.test(l) && l.endsWith(`\t${RUN_PROOF_PIN_FILE}`))) {
+      return unmeasured(`${RUN_PROOF_PIN_FILE} was renamed in ${m[1]}, so its history does not say when the pin was set`);
+    }
+    return { start: new Date(Number(m[2]) * 1000).toISOString().replace(".000Z", "Z") };
+  }
+  return unmeasured(`no first-parent commit on the checked-out branch set ${RUN_PROOF_PIN_FILE}'s pin to ${pinned}`);
+}
+
+/** Why nothing can be recorded while the window start is UNMEASURED, or `null` once it is read. */
+export function windowStartRefusal(start: string | null, reason?: string): string | null {
   return start === null
-    ? `the check is not in CI yet (RUN_PROOF_WINDOW_START is null): before it is, a shown body measures an agent ` +
-        `following the instruction, not the check. The release that moves closing-references.yml's pin sets it.`
+    ? `the window start is UNMEASURED (${reason ?? "not read"}): before the check is in CI, a shown body measures an agent ` +
+        `following the instruction, not the check. It is read from the commit that set closing-references.yml's pin.`
     : null;
 }
 
@@ -375,12 +421,17 @@ export function windowStartRefusal(start: string | null): string | null {
  */
 export function runProofRefusal(
   reading: PrePrEvidenceReading,
-  window: { readonly since: string | undefined; readonly start: string | null; readonly streak: number },
+  window: {
+    readonly since: string | undefined;
+    readonly start: string | null;
+    readonly startReason?: string | undefined;
+    readonly streak: number;
+  },
 ): string | null {
-  const notLive = windowStartRefusal(window.start);
+  const notLive = windowStartRefusal(window.start, window.startReason);
   if (notLive !== null) return notLive;
   if (reading.reading !== "MEASURED") return `the reading is UNMEASURED: ${reading.reason ?? "no reason given"}`;
-  if (Number.isNaN(Date.parse(window.start!))) return `RUN_PROOF_WINDOW_START "${window.start}" is not a time`;
+  if (Number.isNaN(Date.parse(window.start!))) return `the window start "${window.start}" is not a time`;
   if (window.since === undefined || !(Date.parse(window.since) >= Date.parse(window.start!))) {
     return `the window starts ${window.since ?? "nowhere"}, before the check reached CI at ${window.start}`;
   }
@@ -427,14 +478,19 @@ export function runProofWriteRefusal(
 }
 
 /**
- * What the script hands recordRunProof for the window and the streak. One
- * object in lib/, so the script spreads it rather than naming two constants,
- * and a test reads the object the script uses.
+ * What the script hands recordRunProof for the window and the streak, for the
+ * checkout at `projectRoot`. One function in lib/, so the script spreads its
+ * result rather than naming the start and the streak, and a test reads what
+ * the script uses.
  */
-export const RUN_PROOF_RECORD_CONFIG: { readonly start: string | null; readonly streak: number } = {
-  start: RUN_PROOF_WINDOW_START,
-  streak: RUN_PROOF_STREAK,
-};
+export function runProofRecordConfig(projectRoot: string): {
+  readonly start: string | null;
+  readonly startReason: string | undefined;
+  readonly streak: number;
+} {
+  const window = readRunProofWindowStart(projectRoot);
+  return { start: window.start, startReason: window.reason, streak: RUN_PROOF_STREAK };
+}
 
 export type RunProofRecording = { readonly proof: string } | { readonly refusal: string };
 
@@ -449,6 +505,7 @@ export function recordRunProof(input: {
   readonly reading: PrePrEvidenceReading;
   readonly page: { readonly since: string; readonly limit: number };
   readonly start: string | null;
+  readonly startReason?: string | undefined;
   readonly streak: number;
   readonly date: string;
   readonly specText: string;
@@ -456,7 +513,12 @@ export function recordRunProof(input: {
   readonly flip: (id: string, proof: string) => number;
 }): RunProofRecording {
   const { reading, page } = input;
-  const refusal = runProofRefusal(reading, { since: page.since, start: input.start, streak: input.streak });
+  const refusal = runProofRefusal(reading, {
+    since: page.since,
+    start: input.start,
+    startReason: input.startReason,
+    streak: input.streak,
+  });
   if (refusal !== null) return { refusal };
   const proof = runProofText(reading, {
     date: input.date,

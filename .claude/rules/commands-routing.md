@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: 04ff6b739b5c815c
+generated-sha: b30d032d94dc73cd
 ---
 
 ## Command Routing
@@ -23,6 +23,7 @@ Generated from the CLI's command registry. Run one as
 | `convert-spec` | Convert an existing document into a testable spec |
 | `audit-specs` | Report which success criteria are matched, unmatched or uncovered |
 | `sync-sc-status` | Tick each criterion a passing test claims, in this project's specs |
+| `junit-failures` | Name the failing cases of a test shard from its JUnit report |
 | `audit-spec-evidence` | Refuse a ticked criterion that does not name what proved it |
 | `plan-spec` | Derive a repo's milestones from each criterion's placement line |
 | `criterion-inventory` | Trace every criterion to the tests, issues and pull requests that name it |
@@ -38,6 +39,7 @@ Generated from the CLI's command registry. Run one as
 | `fleet-view` | Every live session, its helpers, and each one's issue, lane, PR and CI |
 | `verify-merge-ref` | Print the head to pin a merge to, or confirm after a merge that the work is on main |
 | `pr-wait` | Wait on a PR and print one terminal state: merged, red, closed, blocked or held-by-review |
+| `upgrade` | Set the rungate pin in package.json and bun.lock, run that version's scaffold --fix, and open one rungate-upgrade pull request |
 | `plan-deps` | Write the blocked-by links accepted ADRs declare onto the tracker |
 | `board-ready` | Move work a closed blocker freed, or the backlog's top, into the Ready lane |
 | `board-flow` | Move an issue's card to the lane an issue or pull request event decides |

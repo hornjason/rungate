@@ -290,6 +290,17 @@ export type ScopeReadsUnmeasuredReason =
   | "UNRESOLVED_CALL"
   | "NO_READ_IN_SCOPE";
 
+/**
+ * Why a reading call was left unresolved (#4145): the tool is not one the
+ * reader sorts, the target is not a non-empty string, or a Glob's own path or
+ * pattern cannot be placed in the checkout.
+ */
+export type UnresolvedCallRule =
+  | "UNKNOWN_TOOL"
+  | "NON_STRING_TARGET"
+  | "GLOB_PATH_NOT_STRING"
+  | "GLOB_PATTERN_UNRESOLVABLE";
+
 export type ScopeReadsInput = {
   /** The contents of `claude-execution-output.json`, or `null` if absent. */
   executionFileRaw: string | null;
@@ -321,6 +332,10 @@ export type ScopeReadsReading = {
   outsideCheckout: number;
   namesOnly: number;
   unresolved: number;
+  /** Each distinct (tool, rule) pair behind `unresolved` (#4145), sorted by
+   * tool then rule: which tool the reader could not sort, and why. Empty when
+   * no call was unresolved, and when no transcript was read at all. */
+  unresolvedCalls: Array<{ tool: string; rule: UnresolvedCallRule }>;
   /** Reading calls the runtime refused (#3673): attempted, never performed,
    * so sorted nowhere else. null when no transcript was read at all. */
   denied: number | null;
@@ -395,6 +410,7 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     outsideCheckout: 0,
     namesOnly: 0,
     unresolved: 0,
+    unresolvedCalls: [],
     denied: null,
     reasons: [reason],
   });
@@ -430,6 +446,11 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
   let outsideCheckout = 0;
   let namesOnly = 0;
   let unresolved = 0;
+  const unresolvedCalls = new Map<string, { tool: string; rule: UnresolvedCallRule }>();
+  const leftUnresolved = (tool: string, rule: UnresolvedCallRule) => {
+    unresolved++;
+    unresolvedCalls.set(`${tool}\0${rule}`, { tool, rule });
+  };
   let denied = 0;
   const refused = deniedCallIds(input.executionFileRaw);
 
@@ -448,8 +469,12 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     }
     if (name === "Glob") {
       const pattern = typeof args.pattern === "string" ? args.pattern : "";
-      if ((args.path !== undefined && typeof args.path !== "string") || posix.isAbsolute(pattern) || pattern.split("/").includes("..")) {
-        unresolved++;
+      if (args.path !== undefined && typeof args.path !== "string") {
+        leftUnresolved(name, "GLOB_PATH_NOT_STRING");
+        continue;
+      }
+      if (posix.isAbsolute(pattern) || pattern.split("/").includes("..")) {
+        leftUnresolved(name, "GLOB_PATTERN_UNRESOLVABLE");
         continue;
       }
       const at = typeof args.path === "string" && args.path !== "" ? args.path : ".";
@@ -463,11 +488,11 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     if (name === "Read") target = args.file_path;
     else if (name === "Grep") target = args.path === undefined ? "." : args.path;
     else {
-      unresolved++;
+      leftUnresolved(name, "UNKNOWN_TOOL");
       continue;
     }
     if (typeof target !== "string" || target === "") {
-      unresolved++;
+      leftUnresolved(name, "NON_STRING_TARGET");
       continue;
     }
     const rel = checkoutRelative(root, target);
@@ -517,6 +542,9 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     outsideCheckout,
     namesOnly,
     unresolved,
+    unresolvedCalls: [...unresolvedCalls.values()].sort((a, b) =>
+      a.tool === b.tool ? (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0) : a.tool < b.tool ? -1 : 1,
+    ),
     denied,
     reasons,
   };
@@ -533,6 +561,7 @@ export function scopeReadsReport(r: ScopeReadsReading): string {
   const lines = [`scope reads: ${r.outcome} — ${counts}`];
   if (r.inScope.length > 0) lines.push(`  in scope: ${r.inScope.join(", ")}`);
   for (const o of r.outsideScope) lines.push(`  outside the scope: ${o.tool} ${o.path}`);
+  for (const u of r.unresolvedCalls) lines.push(`  unresolved call: ${u.tool} ${u.rule}`);
   for (const reason of r.reasons) lines.push(`  ${reason}`);
   return lines.join("\n");
 }

@@ -160,6 +160,13 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     usage: "rungate sync-sc-status [--dry-run] [--report] [--only <SC-id,…>] [--project-root <dir>]",
     projectRootFlag: true,
   },
+  // #4128: a red test shard names its failing cases from its own JUnit report.
+  // Reads one file, so no `projectRootFlag`.
+  "junit-failures": {
+    script: "scripts/junit-failures.ts",
+    summary: "Name the failing cases of a test shard from its JUnit report",
+    usage: "rungate junit-failures <report> [--annotate] [--summary-file <path>]   (a reading always exits 0, UNMEASURED naming why; a bad command line exits 2)",
+  },
   // Registered because `create-spec` SHIPS and stamps every generated spec
   // with `evidence: required`, and this is the only thing that enforces that
   // key (#1639). Without the entry the published package emitted a document
@@ -354,6 +361,14 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     script: "scripts/pr-wait.ts",
     summary: "Wait on a PR and print one terminal state: merged, red, closed, blocked or held-by-review",
     usage: "rungate pr-wait --pr <N> [--repo <owner/name>] [--max-min <minutes>]",
+  },
+  // SC-2855, ADR-050: the pin pull request a release needs, opened by the
+  // tool. It runs in the consumer's working directory, so no projectRootFlag
+  // (the script defaults its root to the cwd and takes --project-root itself).
+  upgrade: {
+    script: "lib/rungate-upgrade.ts",
+    summary: "Set the rungate pin in package.json and bun.lock, run that version's scaffold --fix, and open one rungate-upgrade pull request",
+    usage: "rungate upgrade <version> [--project-root <dir>] [--registry <url>] [--base <branch>] | rungate upgrade --check [--project-root <dir>] [--registry <url>]",
   },
   // Step 5 of ADR-003, as ADR-021 reworded it: the `blocked by` links an
   // accepted ADR's Decomposition declares, never the order of the milestones
