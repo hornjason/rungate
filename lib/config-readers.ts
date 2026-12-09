@@ -452,6 +452,46 @@ export function readyFloorIn(config: unknown): number | null {
   return raw;
 }
 
+/** The release channels a consumer may follow (ADR-050 Decision 2). */
+export type UpgradeChannel = "latest" | "next";
+
+/** What `upgrade.channel` reads as, and whether the consumer chose it. */
+export interface UpgradeChannelReading {
+  channel: UpgradeChannel;
+  /** The UNSET line when the key is absent (the channel is then the default `latest`); `null` when set. */
+  unsetLine: string | null;
+}
+
+/**
+ * `upgrade.channel` (#4148, SC-2856, ADR-050 Decision 2): `latest` or `next`.
+ * Unset reads `latest` and carries an UNSET line, so a default is told from a
+ * choice. Any other value throws, naming the key and the value: a typo read as
+ * `latest` would hold a consumer off the channel it opted into, in silence.
+ * One reader for `rungate upgrade --check` and the Renovate generator.
+ */
+export function readUpgradeChannel(projectRoot: string): UpgradeChannelReading {
+  return upgradeChannelIn(tryLoadRungateConfig(projectRoot));
+}
+
+export function upgradeChannelIn(config: unknown): UpgradeChannelReading {
+  const upgrade = (config as Record<string, unknown> | null | undefined)?.upgrade;
+  if (upgrade !== undefined && (upgrade === null || typeof upgrade !== "object" || Array.isArray(upgrade))) {
+    throw new Error(`the rungate config's \`upgrade\` is ${JSON.stringify(upgrade)}, not an object, so \`upgrade.channel\` cannot be read`);
+  }
+  const raw = upgrade === undefined ? undefined : (upgrade as Record<string, unknown>).channel;
+  if (raw === undefined) {
+    return {
+      channel: "latest",
+      unsetLine:
+        "UNSET: upgrade.channel — this consumer follows `latest`. To follow release candidates, add \"channel\": \"next\" under \"upgrade\" in .claude/rungate/config.json (or .claude/rungate.json on the monolith layout)",
+    };
+  }
+  if (raw !== "latest" && raw !== "next") {
+    throw new Error(`the rungate config's \`upgrade.channel\` is ${JSON.stringify(raw)}: it must be "latest" or "next"`);
+  }
+  return { channel: raw, unsetLine: null };
+}
+
 /** One `board.<key>` label: absent, blank and non-string are all `null`. */
 function readBoardLabel(projectRoot: string, key: string): string | null {
   return boardLabelIn(tryLoadRungateConfig(projectRoot), key);
