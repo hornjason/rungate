@@ -394,10 +394,10 @@ list and not a prefix match, and it went red. A gate that refuses correct runs
 gets switched off, which is how a gate dies — so the comparison is a whole
 token, with a paired case proving the id inside ordinary prose still trips it.
 
-- [x] SC-764: workflows/ship.js contains [unmeasuredGradeViolations, no grade for] — a run refuses when the grades omit a role it spawned, when the grades array is empty, or when `rawGradeOutput` is absent, because a measurement that did not happen is not one that passed
-- [x] SC-765: workflows/ship.js contains [violationIds] and the grade schema requires it — the blocking decision reads a structured id array; the prose prefix stays as a second reading so a violation survives either representation, but it is no longer the only one
-- [x] SC-766: workflows/ship.js contains [gradeSummaryDisagreements] — the agent returns the grading script's own stdout and a summary that omits a blocking id the script printed refuses, because the summary is not the authority over the thing it summarises
-- [x] SC-767: workflows/ship.js must NOT contain [If no transcripts found] — the prompt stops instructing the agent to report emptiness as a successful result. Worded for `content-not-contains` rather than the issue's `not contains`, which no matcher owns; the bracket payload also carries no comma or `]`, since items are comma-split and the regex ends at the first bracket — `return` on its own would match everywhere in the file and the clause would assert nothing
+- [ ] SC-764: workflows/ship.js contains [unmeasuredGradeViolations, no grade for] — a run refuses when the grades omit a role it spawned, when the grades array is empty, or when `rawGradeOutput` is absent, because a measurement that did not happen is not one that passed — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [ ] SC-765: workflows/ship.js contains [violationIds] and the grade schema requires it — the blocking decision reads a structured id array; the prose prefix stays as a second reading so a violation survives either representation, but it is no longer the only one — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [ ] SC-766: workflows/ship.js contains [gradeSummaryDisagreements] — the agent returns the grading script's own stdout and a summary that omits a blocking id the script printed refuses, because the summary is not the authority over the thing it summarises — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [ ] SC-767: workflows/ship.js must NOT contain [If no transcripts found] — the prompt stops instructing the agent to report emptiness as a successful result. Worded for `content-not-contains` rather than the issue's `not contains`, which no matcher owns; the bracket payload also carries no comma or `]`, since items are comma-split and the regex ends at the first bracket — `return` on its own would match everywhere in the file and the clause would assert nothing — RETIRED (ADR-051, #4198): see Deliberately not adopted
 - [x] SC-768: test/blocking-grades-trust.test.ts contains [ship.js actually records the roles it spawns] — the AGENT-TIMING block is executed and `SPAWNED_ROLES` read back from it, because every other case injects that set and stays green when the production wiring is removed
 
 ### What was broken to prove it (SC-764..768)
@@ -1582,3 +1582,17 @@ branch before the selector is reached, and whether a tier-2 recommendation
 should also leave a brief bullet is a separate decision. The third gap,
 the 57 that resolved and were never committed, is #624's and is explicitly
 out of scope here.
+
+
+## Deliberately not adopted
+
+| Criterion | Reason in full |
+|---|---|
+| SC-764 — `workflows/ship.js` contains `unmeasuredGradeViolations, no grade for` | Retired by ADR-051 (#4198, CRC-M21). The refusal it named lived in `workflows/ship.js`'s GRADE block, which the pipeline deletion removes. Ticked, it would assert over a missing file. |
+| SC-765 — `workflows/ship.js` contains `violationIds` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-764: the grade schema it read is in the deleted file. |
+| SC-766 — `workflows/ship.js` contains `gradeSummaryDisagreements` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-764. |
+| SC-767 — `workflows/ship.js` must NOT contain `If no transcripts found` | Retired by ADR-051 (#4198, CRC-M21). A prompt that no longer exists cannot instruct an agent to report emptiness as success; the criterion has nothing left to forbid. |
+
+SC-768 and SC-773 read `test/blocking-grades-trust.test.ts`, which ADR-051's reader-deletion rows remove; they are retired when that file is.
+
+If a grading run is again found to read empty as clean, it is a new criterion with its own evidence.

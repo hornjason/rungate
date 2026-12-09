@@ -77,7 +77,9 @@ const BANKED: Record<string, number> = {
   "AGENTS-MD-TEMPLATE-SPEC.md": 10,
   "CONFIG-DRIVEN-TESTING-SPEC.md": 8,
   "AGENT-BRIEF-TEMPLATE-SPEC.md": 2,
-  "DA-COMPLIANCE-SPEC.md": 2,
+  // 2 -> 0 on 2026-12-09 (#4198): SC-440 and SC-441 read workflows/ship.js and
+  // ship-and-heal.js, which ADR-051 deletes; both are unticked and moved to
+  // the spec's Deliberately not adopted. Down by withdrawal, not by proof.
   "HOOK-ARCHITECTURE-SPEC.md": 1,
 };
 
@@ -460,6 +462,21 @@ const BARE_SYNC_BANKED: readonly string[] = [
   // A claim or a conformity pass that may say less than the criterion asks.
   "GATE-CONTRACTS-SPEC.md::SC-2770",
   "HARNESS-STANDARD.md::SC-2767",
+  // Retired by ADR-051 under issue 4198 and unticked, but the file each one
+  // reads, or the test that claims it, still exists, so the engine or the
+  // claim would tick it again. Each stays here until the pipeline deletion
+  // or the reader's deletion removes its last source; the no-slack
+  // check then reddens that change, and it deletes the line.
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-425",
+  "DA-COMPLIANCE-SPEC.md::SC-442",
+  "DA-COMPLIANCE-SPEC.md::SC-450",
+  "GITHUB-API-MIGRATION-SPEC.md::SC-531",
+  "GITHUB-API-MIGRATION-SPEC.md::SC-535",
+  "HARNESS-GATES.md::SC-1469",
+  "INSTRUCTION-COMPLIANCE-SPEC.md::SC-764",
+  "INSTRUCTION-COMPLIANCE-SPEC.md::SC-765",
+  "INSTRUCTION-COMPLIANCE-SPEC.md::SC-766",
+  "INSTRUCTION-COMPLIANCE-SPEC.md::SC-767",
   // The conformity engine passes it although #1256 unticked it: the fields it
   // names appear in no file but a ratchet's own JSON. No test title to reword.
   "bootstrap-data-flow/success-criteria.md::SC-237",
