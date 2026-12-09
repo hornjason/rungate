@@ -55,8 +55,8 @@ function consumer(): { root: string; remote: string } {
   mkdirSync(root);
   sh(top, "init", "-q", "--bare", "-b", "main", remote);
   sh(root, "init", "-q", "-b", "main");
-  sh(root, "config", "user.email", "t@example.com");
-  sh(root, "config", "user.name", "T");
+  sh(root, "-C", root, "config", "user.email", "t@example.com");
+  sh(root, "-C", root, "config", "user.name", "T");
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", devDependencies: { rungate: "0.8.50" } }, null, 2) + "\n");
   writeFileSync(join(root, "bun.lock"), '{ "packages": { "rungate": ["rungate@0.8.50"] } }\n');
   sh(root, "add", "-A");
