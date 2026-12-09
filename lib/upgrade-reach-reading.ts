@@ -22,7 +22,7 @@
  *
  * ## The verdict
  *
- * MET when the two most recent releases of a consumer's channel in the window
+ * MET when the first two releases of a consumer's channel in the window
  * are UPGRADE on every consumer and the hand-filed issue count is 0; SHORT,
  * naming each failing row, otherwise; UNMEASURED, never MET, when fewer than
  * two releases fall in the window, the registry or a consumer's pull requests
@@ -88,7 +88,7 @@ export interface ReachRow {
   readonly version: string;
   readonly value: RowValue;
   readonly pr: number | null;
-  /** True for the two most recent releases of the consumer's channel: the ones the verdict reads. */
+  /** True for the first two releases of the consumer's channel in the window (the next two after it opens): the ones the verdict reads. */
   readonly owed: boolean;
 }
 
@@ -99,7 +99,7 @@ export interface ReachReading {
   readonly until: string;
   readonly consumers: readonly string[];
   readonly rows: readonly ReachRow[];
-  /** Hand-filed bump issues, per consumer: the issues a pin-moving pull request closes or names. */
+  /** Hand-filed bump issues, per consumer: the issues a HAND pin-moving pull request closes or names. */
   readonly issues: ReadonlyMap<string, readonly number[]>;
   readonly failing: readonly string[];
 }
@@ -172,18 +172,22 @@ export function channelReleases(
   return out.sort((a, b) => Date.parse(a.publishedAt) - Date.parse(b.publishedAt));
 }
 
-/** The from and to of a `"rungate": "<range>"` line pair in one `package.json` patch; null when the pin did not move. */
-export function pinMoveInPatch(patch: string, pkg = "rungate"): { from: string | null; to: string } | null {
+/** The from and to of a `"rungate": "<range>"` line pair in one `package.json` patch; null when the pin did not move; "unreadable" when the new pin is not a plain version. */
+export function pinMoveInPatch(patch: string, pkg = "rungate"): { from: string | null; to: string } | null | "unreadable" {
   const line = new RegExp(`^([+-])\\s*"${pkg}"\\s*:\\s*"([^"]+)"`);
   let from: string | null = null;
   let to: string | null = null;
+  let toUnreadable = false;
   for (const l of patch.split("\n")) {
     const m = line.exec(l);
     if (!m) continue;
     const v = pinVersion(m[2]!);
     if (m[1] === "-") from = v;
+    else if (v === null) toUnreadable = true;
     else to = v;
   }
+  // A new pin that is not a plain version (a tag, a range, a path) is a move nobody could read: never "did not move".
+  if (toUnreadable) return "unreadable";
   return to === null || to === from ? null : { from, to };
 }
 
@@ -240,10 +244,11 @@ export function readUpgradeReach(input: ReachInput): ReachReading {
       );
     }
     const named = new Set<number>();
-    for (const m of moves) for (const n of m.issues) named.add(n);
+    // Only a hand move counts: an UPGRADE or RENOVATE pull request quoting an issue number is not a bump filed by hand.
+    for (const m of moves) if (classify(m, lane) === "HAND") for (const n of m.issues) named.add(n);
     issues.set(c.name, [...named].sort((a, b) => a - b));
     releases.forEach((r, i) => {
-      const owed = i >= releases.length - RELEASES_OWED;
+      const owed = i < RELEASES_OWED; // the NEXT two releases after the window opens, not the latest two
       const hit = moves.find((m) => compareVersions(m.to, r.version) === 0);
       if (hit !== undefined) {
         rows.push({ consumer: c.name, version: r.version, value: classify(hit, lane), pr: hit.number, owed });
@@ -264,7 +269,7 @@ export function readUpgradeReach(input: ReachInput): ReachReading {
     if (r.owed && r.value !== "UPGRADE") failing.push(`${r.consumer} ${r.version}: ${r.value}${r.pr === null ? "" : ` (#${r.pr})`}`);
   }
   for (const [name, list] of issues) {
-    if (list.length > 0) failing.push(`${name}: ${list.length} bump issue(s) named by a pin-moving pull request (${list.map((n) => `#${n}`).join(", ")})`);
+    if (list.length > 0) failing.push(`${name}: ${list.length} bump issue(s) named by a hand-filed pin-moving pull request (${list.map((n) => `#${n}`).join(", ")})`);
   }
   return {
     reading: failing.length === 0 ? "MET" : "SHORT",

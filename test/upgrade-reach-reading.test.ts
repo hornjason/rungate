@@ -92,16 +92,41 @@ describe("the reading over planted pages", () => {
     expect(r.failing).toEqual([]);
   });
 
-  test("an issue named by a pin-moving pull request is SHORT even when every row is UPGRADE", () => {
+  test("an issue named by a HAND pin-moving pull request is SHORT even when every owed row is UPGRADE", () => {
     const withIssue = input({
       consumers: [
-        consumer(FG, [mv(300, "0.8.60", "rungate-bot", ["rungate-upgrade"], [555]), mv(301, "0.8.61", "rungate-bot", ["rungate-upgrade"])]),
+        consumer(FG, [mv(299, "0.8.59", "someone", [], [555]), mv(300, "0.8.60", "rungate-bot", ["rungate-upgrade"]), mv(301, "0.8.61", "rungate-bot", ["rungate-upgrade"])]),
         UPGRADED.consumers[1]!,
       ],
     });
     const r = readUpgradeReach(withIssue);
     expect(r.reading).toBe("SHORT");
     expect(r.failing.join("\n")).toContain("#555");
+  });
+
+  test("an issue quoted by an UPGRADE or RENOVATE pull request is not a bump filed by hand", () => {
+    const quoted = input({
+      consumers: [
+        consumer(FG, [mv(300, "0.8.60", "renovate[bot]", [], [3791]), mv(301, "0.8.61", "rungate-bot", ["rungate-upgrade"], [4001])]),
+      ],
+    });
+    const r = readUpgradeReach(quoted);
+    expect(r.issues.get(FG)).toEqual([]);
+    expect(r.failing.join("\n")).not.toContain("#3791");
+    expect(r.failing.join("\n")).not.toContain("#4001");
+  });
+
+  test("the verdict reads the FIRST two releases in the window, so a HAND release among three is not skipped", () => {
+    const rel: Release[] = [
+      { version: "0.8.59", publishedAt: "2026-12-04T10:00:00Z" },
+      { version: "0.8.60", publishedAt: "2026-12-05T10:00:00Z" },
+      { version: "0.8.61", publishedAt: "2026-12-08T10:00:00Z" },
+    ];
+    const moves = [mv(300, "0.8.59", "someone"), mv(301, "0.8.60", "rungate-bot", ["rungate-upgrade"]), mv(302, "0.8.61", "rungate-bot", ["rungate-upgrade"])];
+    const r = readUpgradeReach(input({ releases: rel, consumers: [consumer(FG, moves)] }));
+    expect(r.rows.map((x) => [x.version, x.owed])).toEqual([["0.8.59", true], ["0.8.60", true], ["0.8.61", false]]);
+    expect(r.reading).toBe("SHORT");
+    expect(r.failing).toContain("hornjason/fleetglass 0.8.59: HAND (#300)");
   });
 
   test("the label alone is not enough: a labelled pull request from another login is HAND", () => {
@@ -133,10 +158,10 @@ describe("the reading over planted pages", () => {
     expect(r.reading).toBe("SHORT");
   });
 
-  test("a consumer on next reads the candidate too, and the verdict reads its two most recent", () => {
-    const moves = [mv(1, "0.8.61-rc.0", "rungate-bot", ["rungate-upgrade"]), mv(2, "0.8.61", "rungate-bot", ["rungate-upgrade"])];
+  test("a consumer on next reads the candidate too, and the verdict reads its first two", () => {
+    const moves = [mv(1, "0.8.60", "rungate-bot", ["rungate-upgrade"]), mv(2, "0.8.61-rc.0", "rungate-bot", ["rungate-upgrade"])];
     const r = readUpgradeReach(input({ consumers: [consumer(FG, moves, { channel: "next" })] }));
-    expect(r.rows.map((x) => [x.version, x.owed])).toEqual([["0.8.60", false], ["0.8.61-rc.0", true], ["0.8.61", true]]);
+    expect(r.rows.map((x) => [x.version, x.owed])).toEqual([["0.8.60", true], ["0.8.61-rc.0", true], ["0.8.61", false]]);
     expect(r.reading).toBe("MET");
   });
 });
@@ -243,6 +268,9 @@ describe("the parsers", () => {
     expect(pinMoveInPatch(moved)).toEqual({ from: "0.8.59", to: "0.8.61" });
     expect(pinMoveInPatch('+    "other": "1.0.0",\n')).toBeNull();
     expect(pinMoveInPatch('-    "rungate": "0.8.61",\n+    "rungate": "0.8.61",\n')).toBeNull();
+    for (const spec of ["latest", ">=0.8.61", "file:../x", "next"]) {
+      expect(pinMoveInPatch(`-    "rungate": "^0.8.60",\n+    "rungate": "${spec}",\n`)).toBe("unreadable");
+    }
   });
 
   test("issues come from the closing references and from #N in the body, not from a repo-qualified reference", () => {

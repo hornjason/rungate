@@ -142,6 +142,7 @@ function fetchConsumer(repo: string, channel: Channel, since: string, until: str
     // A package.json with no patch (a diff too large to show) is a pin move nobody could read: UNMEASURED, never "did not move".
     if (entry.patch === undefined) return { ...base, moves: null, pageFilled: false };
     const move = pinMoveInPatch(entry.patch);
+    if (move === "unreadable") return { ...base, moves: null, pageFilled: false };
     if (move === null) continue;
     moves.push({
       number: pr.number,
