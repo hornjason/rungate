@@ -283,7 +283,7 @@ describe("#2490: rungate criterion-successor, end to end over a real spec", () =
     expect(created).toEqual([]);
     const src = readFileSync(join(import.meta.dir, "..", "scripts", "criterion-successor.ts"), "utf-8");
     expect(src).toContain("r => plannedByUnmergedAdr(r, LIVE_GIT(r))");
-    expect(src).toContain("readDeclaredWork(projectRoot, coverage.specs.map(placementRow), planned(projectRoot), criteriaTickedOnMain(");
+    expect(src).toContain("readDeclaredWork(projectRoot, coverage.specs.map(placementRow), planned(projectRoot))");
   });
 
   test("an issue that is still open, a missing or malformed --issue, or no credential is refused before anything is filed", async () => {

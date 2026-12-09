@@ -89,7 +89,7 @@ describe("#4167: declared-work on a tree older than origin/main", () => {
 
   test("a spec main ticked is read per path: another spec's copy excuses nothing here", () => {
     withTree(dir => {
-      const b = board(dir, args => (args[0] === "merge-base" ? run(true, "basesha") : args[1] === "origin/main:specs/B.md" || args[1] === "basesha:specs/B.md" ? run(true, MAIN_TICKED) : run(false)));
+      const b = board(dir, args => (args[0] === "merge-base" ? run(true, "basesha") : args[1] === "origin/main:specs/B.md" || args[1] === "basesha:specs/B.md" || args[1] === "basesha:specs/A.md" ? run(true, args[1] === "basesha:specs/A.md" ? TREE : MAIN_TICKED) : run(false)));
       expect(declaredWorkUnaccounted(b).map(w => w.id)).toEqual(["SC-9101", "SC-9102"]);
     });
   });
