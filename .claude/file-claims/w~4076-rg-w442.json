@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/4076-rg-w442",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        ".github/renovate.json",
+        "test/scaffold-renovate-config.test.ts",
+        "docs/adr/ADR-031-dependencies-are-found-bumped-and-read-for-features.md",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "lib/scaffold/steps.ts",
+        ".claude/behavioral-ratchet/SC-2857.json"
+      ],
+      "issue": 4076
+    }
+  ]
+}
