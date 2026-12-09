@@ -1273,7 +1273,7 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
   if (plannedCells.length === 0 && plannedStatus.length === 0) {
     // Nothing was written, so there is nothing to read back: a transient board-read
     // failure must not turn a no-op run red.
-    console.log(`\n  wrote 0 of 0 ${values.field} cell(s)`);
+    (values.json ? console.error : console.log)(`\n  wrote 0 of 0 ${values.field} cell(s)`);
     return 0;
   }
   let board: Map<string, { cell: string; status: string }>;
@@ -1309,7 +1309,8 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
   };
   const tookCells = tally(values.field, plannedCells, "cell");
   const tookStatus = tally("Status", plannedStatus, "status");
-  console.log(
+  // With --json, stdout holds the JSON document alone: the count goes to stderr.
+  (values.json ? console.error : console.log)(
     `\n  wrote ${tookCells} of ${plannedCells.length} ${values.field} cell(s)` +
       (values.ready ? ` and ${tookStatus} of ${plannedStatus.length} Status value(s)` : ``),
   );
