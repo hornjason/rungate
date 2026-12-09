@@ -1,4 +1,4 @@
-# generated-sha: 1a32e72df7a09e7e
+# generated-sha: 62d3b8a3a15121ac
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -200,6 +200,31 @@ jobs:
       - name: Say that this run's per-case durations were not kept
         if: always() && steps.keep-durations.outcome == 'failure'
         run: echo "::warning title=Per-case durations not kept::The upload of rungate-junit-${{ github.run_attempt }}-${{ matrix.shard }} failed, so this run's per-case durations are lost. The suite's own result is unaffected."
+      # #4128. A red shard names its failing cases from its own JUnit report, so
+      # nobody downloads a whole job log to find them. Advisory: it exits 0 on
+      # every branch and never changes the job's result.
+      - name: Name the failing cases
+        if: failure()
+        timeout-minutes: 2
+        env:
+          JUNIT_REPORT: ${{ runner.temp }}/rungate-junit-${{ matrix.shard }}.xml
+        run: |
+          set -uo pipefail
+          report="${JUNIT_REPORT:-}"
+          summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          err="$(mktemp)" || err=/dev/null
+          code=0
+          out="$(bunx rungate@0.8.61 junit-failures "$report" --annotate --summary-file "$summary" 2>"$err")" || code=$?
+          if [ "$code" -ne 0 ]; then
+            why="$(head -c 300 "$err" | tr '\n' ' ')"
+            msg="UNMEASURED: 'bunx rungate@0.8.61 junit-failures' exited $code, so this shard's failing cases were not read (a release older than the command prints unknown command): $why"
+            echo "$msg"
+            printf '%s\n' "### Failing cases" "" "$msg" >> "$summary" || true
+            echo "::warning title=Failing cases UNMEASURED::$msg"
+          else
+            printf '%s\n' "$out"
+          fi
+          exit 0
       # #1190. The aggregate below counts these instead of asking the Actions
       # API: `gh` is a GitHub-hosted-image fact rather than a runner fact, and
       # `actions: read` is a scope a consumer's token has to be granted. A
@@ -464,8 +489,12 @@ jobs:
       # in. A job it cannot read is UNMEASURED and holds the merge as red does.
       - name: Every job this diff added or changed passed
         env:
-          CHANGED_JOB_BASE: ${{ github.event.pull_request.base.sha }}
-          CHANGED_JOB_HEAD: ${{ github.event.pull_request.head.sha }}
+          # pull_request carries the PR's own base and head; merge_group carries
+          # the queue commit and its base, and the other fields are empty there
+          # (#4114). A run with neither (push, schedule) reads nothing.
+          CHANGED_JOB_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          CHANGED_JOB_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          CHANGED_JOB_EVENT: ${{ github.event_name }}
           CHANGED_JOB_WORKFLOW: .github/workflows/ci.yml
           CHANGED_JOB_SELF: test
           CHANGED_JOB_RESULTS: "test-shard=${{ needs.test-shard.result }} test-no-network=${{ needs.test-no-network.result }}"
@@ -475,6 +504,7 @@ jobs:
 
           base="${CHANGED_JOB_BASE:-}"
           head="${CHANGED_JOB_HEAD:-}"
+          event="${CHANGED_JOB_EVENT:-}"
           workflow="${CHANGED_JOB_WORKFLOW:-}"
           self="${CHANGED_JOB_SELF:-test}"
           results="${CHANGED_JOB_RESULTS:-}"
@@ -487,8 +517,13 @@ jobs:
             bad=1
           }
 
-          # Not a pull request: there is no diff to read, so nothing here is UNMEASURED.
-          if [ -z "$base" ] || [ -z "$head" ]; then
+          # A merge-queue run always carries a base and a head: without them it read
+          # nothing, and nothing read is UNMEASURED, not a pass (#4114).
+          if [ "$event" = "merge_group" ] && { [ -z "$base" ] || [ -z "$head" ]; }; then
+            refuse "a merge_group run carries no base or head sha. UNMEASURED, so refusing."
+          # Neither a pull request nor a queue run (push, schedule): there is no diff to
+          # read, so nothing here is UNMEASURED.
+          elif [ -z "$base" ] || [ -z "$head" ]; then
             echo "::notice::not a pull request, so no job was added or changed by a diff."
           elif [ -z "$workflow" ]; then
             refuse "CHANGED_JOB_WORKFLOW is empty. UNMEASURED, so refusing."

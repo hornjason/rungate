@@ -536,6 +536,92 @@ export interface CommitClosingReference {
   readonly text: string;
 }
 
+/** An issue GitHub linked as closed by this pull request that its branch does not name (#4134). */
+export interface StrayClosingReference {
+  readonly issue: number;
+  /** The body text that links it (`closes #4050`), or null when no body text matches. */
+  readonly text: string | null;
+}
+
+/**
+ * The linked issues, in this repository, other than the one the branch names.
+ *
+ * GitHub's linked set is the input and the body is read only to QUOTE what
+ * linked each stray, so this is no second decider of what is linked (#4134,
+ * PR #4063: "#4054 closes #4050" closed a second issue from a body that was
+ * meant to say the opposite). A match inside markup is skipped: it linked
+ * nothing, so it cannot be what linked this.
+ */
+export function strayClosingReferences(
+  linked: ReadonlySet<number>,
+  ownIssue: number | readonly number[],
+  body: string,
+  repoNameWithOwner: string,
+): StrayClosingReference[] {
+  const own = new Set(typeof ownIssue === "number" ? [ownIssue] : ownIssue);
+  const ranges = maskedRanges(body);
+  const quoted = new Map<number, string>();
+  for (const m of body.matchAll(closingKeywordPattern())) {
+    if (ranges.some(r => m.index! >= r.start && m.index! < r.end)) continue;
+    if (m[2] !== undefined && m[2].toLowerCase() !== repoNameWithOwner.toLowerCase()) continue;
+    const issue = Number.parseInt(m[3]!, 10);
+    if (!quoted.has(issue)) quoted.set(issue, m[0]);
+  }
+  return [...linked]
+    .filter(n => !own.has(n))
+    .sort((a, b) => a - b)
+    .map(issue => ({ issue, text: quoted.get(issue) ?? null }));
+}
+
+/** The most numbers one branch name is asked about, so a pathological name costs a bounded number of calls. */
+export const BRANCH_CANDIDATE_CAP = 8;
+
+/**
+ * The numbers in a branch name that MIGHT name an issue (#4137): each digit run
+ * of one to six digits that stands alone between non-alphanumerics.
+ *
+ * Which of them do is not decidable from the name (a date, a topic number and
+ * an issue number look alike), so this is only the candidate list; the tracker
+ * decides. Dates (`2026-12-08`) and versions (`v1.2.3`) are removed first: they
+ * are the shapes the name DOES settle, and each would cost a call per part.
+ */
+export function branchIssueCandidates(branch: string): number[] {
+  const stripped = branch.replace(/\d{4}-\d{2}-\d{2}/g, " ").replace(/v?\d+(?:\.\d+)+/g, " ");
+  const found: number[] = [];
+  for (const m of stripped.matchAll(/(?<![A-Za-z0-9])(\d{1,6})(?![A-Za-z0-9])/g)) {
+    const n = Number.parseInt(m[1]!, 10);
+    if (n > 0 && !found.includes(n)) found.push(n);
+  }
+  return found.slice(0, BRANCH_CANDIDATE_CAP);
+}
+
+/** The refusal for a pull request that also closes an issue its branch does not name. */
+export function strayClosingMessage(
+  strays: readonly StrayClosingReference[],
+  prNumber: number,
+  ownIssue: number | readonly number[],
+  branch: string,
+): string {
+  const named = (typeof ownIssue === "number" ? [ownIssue] : [...ownIssue]).map(n => `#${n}`).join(", ");
+  const rows = strays
+    .map(s =>
+      s.text !== null
+        ? `  #${s.issue}: linked by the body text "${s.text}". Write "Refs #${s.issue}" instead.`
+        : `  #${s.issue}: linked, and no closing keyword in the body matches it. Unlink it in the ` +
+          `Development panel of the pull request.`,
+    )
+    .join("\n");
+  return (
+    `PR #${prNumber} (branch ${branch}, which names ${named}) closes an issue other than ` +
+    `${named}:\n${rows}\n\n` +
+    `Merging closes each of these, and a closed issue drops out of the board's open set while the ` +
+    `pull request is open. A closing keyword beside another issue's number (including a sentence ` +
+    `such as "#4054 closes #4050") links it. Reword it, then edit the body: the check re-runs on ` +
+    `an edit. If closing it is intended, rename the branch so it names that issue, or open a ` +
+    `separate pull request.`
+  );
+}
+
 /**
  * Every closing keyword in these commit messages, backticks and fences
  * included (#1979).

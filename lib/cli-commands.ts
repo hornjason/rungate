@@ -160,6 +160,13 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     usage: "rungate sync-sc-status [--dry-run] [--report] [--only <SC-id,…>] [--project-root <dir>]",
     projectRootFlag: true,
   },
+  // #4128: a red test shard names its failing cases from its own JUnit report.
+  // Reads one file, so no `projectRootFlag`.
+  "junit-failures": {
+    script: "scripts/junit-failures.ts",
+    summary: "Name the failing cases of a test shard from its JUnit report",
+    usage: "rungate junit-failures <report> [--annotate] [--summary-file <path>]   (a reading always exits 0, UNMEASURED naming why; a bad command line exits 2)",
+  },
   // Registered because `create-spec` SHIPS and stamps every generated spec
   // with `evidence: required`, and this is the only thing that enforces that
   // key (#1639). Without the entry the published package emitted a document

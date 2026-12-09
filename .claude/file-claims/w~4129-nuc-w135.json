@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4129-nuc-w135",
+      "paths": [
+        "scripts/sync-sc-status.ts",
+        "test/sync-sc-status.test.ts",
+        "test/sync-sc-todo-outranks-comment.test.ts"
+      ],
+      "issue": 4129
+    }
+  ]
+}

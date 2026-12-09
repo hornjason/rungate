@@ -1,4 +1,4 @@
-# generated-sha: a78a369c9593bab2
+# generated-sha: 7b3c122e71614bcf
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # A closing keyword GitHub cannot see, and a pull request that closes no issue
@@ -51,7 +51,7 @@ jobs:
           QUERY: >-
             query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
             repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-            number title body author { login __typename }
+            number title body author { login __typename } headRefName
             files(first: 100, after: $endCursor) {
             totalCount pageInfo { hasNextPage endCursor } nodes { path changeType } }
             closingIssuesReferences(first: 100) { totalCount
@@ -77,6 +77,6 @@ jobs:
           # repeats, and the first page's is kept.
           gh api graphql --paginate -f query="$QUERY" \
             -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" \
-            --jq '.data.repository.pullRequest | {number, title, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount}' \
+            --jq '.data.repository.pullRequest | {number, title, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount, headRefName}' \
             | jq -cs '.[0] + {files: (map(.files // []) | add)}' \
             | bunx rungate@0.8.61 audit-closing-references --repo "$GITHUB_REPOSITORY"

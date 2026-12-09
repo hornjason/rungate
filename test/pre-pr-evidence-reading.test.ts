@@ -14,7 +14,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,9 +24,9 @@ import {
   readPrePrEvidence,
   renderPrePrEvidenceReading,
   RUN_PROOF_STREAK,
-  RUN_PROOF_WINDOW_START,
+  readRunProofWindowStart,
   recordRunProof,
-  RUN_PROOF_RECORD_CONFIG,
+  runProofRecordConfig,
   runProofRefusal,
   runProofWriteRefusal,
   runProofText,
@@ -520,8 +520,8 @@ describe("the run proof recorder (ADR-046)", () => {
   });
 
   test("with the check not in CI (no window start) nothing records, however long the streak", () => {
-    expect(runProofRefusal(run(30), window({ start: null }))).toContain("not in CI yet");
-    expect(windowStartRefusal(null)).toContain("RUN_PROOF_WINDOW_START is null");
+    expect(runProofRefusal(run(30), window({ start: null }))).toContain("the window start is UNMEASURED");
+    expect(windowStartRefusal(null, "the clone is shallow")).toContain("UNMEASURED (the clone is shallow)");
     expect(windowStartRefusal(START)).toBeNull();
   });
 
@@ -633,53 +633,158 @@ describe("the run proof recorder (ADR-046)", () => {
     expect(evidenceViolations(bare, "2026-12-10").filter(v => v.id === A1).map(v => v.code)).toEqual(["TICKED_WITHOUT_EVIDENCE"]);
   });
 
-  test("the window start matches the release the pin in closing-references.yml names (null only before a release carries the check)", () => {
-    const wf = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "closing-references.yml"), "utf8");
-    // Whoever moves the pin must also set the window start; this fails the moment either moves alone.
-    const pinned = /rungate@(\d+\.\d+\.\d+)/.exec(wf)?.[1];
-    expect(pinned).toBeDefined();
-    const predates = pinned === "0.8.51";
-    // A release's merge time cannot be written into the commit release.yml tags (the PR merges after the tag
-    // publishes), and release.yml runs this suite on that commit. So the release that moves the pin names itself
-    // here with the start still null, and the first pull request after its merge sets the start and moves the
-    // version to RELEASE_REACHED_CI below, in one edit. A pin in neither place fails.
-    // "0.8.57" is the candidates 0.8.57-rc.1 and 0.8.57-rc.2 as well as its final: the pattern above reads the version before the suffix.
-    // 0.8.56 never published (v0.8.56 failed release.yml's Preflight, #3768), so no release carried the check and its row is gone.
-    const AWAITING_START = new Set<string>(["0.8.57", "0.8.58", "0.8.59", "0.8.60", "0.8.61"]);
-    const awaiting = AWAITING_START.has(pinned!);
-    expect(RUN_PROOF_WINDOW_START === null).toBe(predates || awaiting);
-    // A released pin is a deliberate pair: the version and the instant that release reached CI, written here by
-    // the release that moves the pin. A pin with no row, or a start that is not that row's, fails.
-    // 0.8.54: #3589 merged 2026-12-03T21:38:15Z (`gh pr view 3589 --json mergedAt`), and the pin in closing-references.yml moved with it.
-    const RELEASE_REACHED_CI: Record<string, string> = { "0.8.54": "2026-12-03T21:38:15Z" };
-    if (!predates && !awaiting) {
-      expect(RELEASE_REACHED_CI[pinned!], `pin ${pinned} has no row in RELEASE_REACHED_CI`).toBeDefined();
-      expect(RUN_PROOF_WINDOW_START).toBe(RELEASE_REACHED_CI[pinned!]!);
-      expect(windowStartRefusal(RUN_PROOF_WINDOW_START)).toBeNull();
-    }
+  /** A scratch repository whose commits carry the dates the test hands them, so the derived start is a known instant. */
+  const PIN_FILE = ".github/workflows/closing-references.yml";
+  function repo(): { dir: string; git: (...a: string[]) => string; commit: (pin: string | null, at: string, msg?: string) => void } {
+    const dir = mkdtempSync(join(tmpdir(), "window-start-"));
+    const git = (...a: string[]): string => {
+      const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], {
+        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+      });
+      if (r.exitCode !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr.toString()}`);
+      return r.stdout.toString();
+    };
+    git("init", "-q", "-b", "main");
+    let n = 0;
+    const commit = (pin: string | null, at: string, msg = "c"): void => {
+      mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+      if (pin !== null) writeFileSync(join(dir, PIN_FILE), `run: bunx rungate@${pin} audit\n`);
+      writeFileSync(join(dir, `other-${++n}.txt`), `${n}\n`);
+      git("add", "-A");
+      const r = Bun.spawnSync(
+        ["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", msg],
+        { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } },
+      );
+      if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+    };
+    return { dir, git, commit };
+  }
+
+  test("the window start is the time of the commit that moved the pin to its current version", () => {
+    const { dir, commit } = repo();
+    commit("0.0.1", "2026-12-01T10:00:00Z");
+    commit("0.0.2", "2026-12-02T11:22:33Z");
+    commit("0.0.2", "2026-12-03T00:00:00Z", "an unrelated change that leaves the pin alone");
+    expect(readRunProofWindowStart(dir)).toEqual({ start: "2026-12-02T11:22:33Z" });
   });
 
-  test("the config the script spreads into recordRunProof is the pinned streak and window start, and the script spreads it", () => {
-    expect(RUN_PROOF_RECORD_CONFIG).toEqual({ start: RUN_PROOF_WINDOW_START, streak: RUN_PROOF_STREAK });
+  test("a pin that moved away and came back starts at the commit that brought it back", () => {
+    const { dir, commit } = repo();
+    commit("0.0.1", "2026-12-01T10:00:00Z");
+    commit("0.0.2", "2026-12-02T10:00:00Z");
+    commit("0.0.1", "2026-12-03T10:00:00Z");
+    expect(readRunProofWindowStart(dir).start).toBe("2026-12-03T10:00:00Z");
+  });
+
+  test("a candidate-to-final pin of the same X.Y.Z does not move the start", () => {
+    const { dir, commit } = repo();
+    commit("0.0.1", "2026-12-01T10:00:00Z");
+    commit("0.0.2-rc.1", "2026-12-02T10:00:00Z");
+    commit("0.0.2", "2026-12-03T10:00:00Z");
+    expect(readRunProofWindowStart(dir).start).toBe("2026-12-02T10:00:00Z");
+  });
+
+  test("a merge commit on the first-parent line gives the merge's time, not the branch commit's", () => {
+    const { dir, git, commit } = repo();
+    commit("0.0.1", "2026-12-01T10:00:00Z");
+    git("checkout", "-q", "-b", "feature");
+    commit("0.0.3", "2026-12-02T10:00:00Z", "the branch commit that moves the pin");
+    git("checkout", "-q", "main");
+    commit("0.0.1", "2026-12-03T10:00:00Z", "main moves on meanwhile");
+    const at = "2026-12-04T09:08:07Z";
+    const merged = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "merge", "--no-ff", "-q", "-m", "merge", "feature"], {
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
+    });
+    expect(merged.exitCode, merged.stderr.toString()).toBe(0);
+    expect(readRunProofWindowStart(dir)).toEqual({ start: at });
+  });
+
+  test("with no pin in the file, or no file, the start is UNMEASURED with the reason, and --record refuses before any fetch", () => {
+    const { dir, commit } = repo();
+    commit(null, "2026-12-01T10:00:00Z");
+    const none = readRunProofWindowStart(dir);
+    expect(none.start).toBeNull();
+    expect(none.reason).toContain("holds no `rungate@X.Y.Z` pin");
+    expect(readRunProofWindowStart(mkdtempSync(join(tmpdir(), "window-start-nogit-"))).start).toBeNull();
+    // The script, in that checkout, with a PATH that holds git and no gh: a refusal after the fetch would read "gh pr list".
+    const bin = mkdtempSync(join(tmpdir(), "window-start-bin-"));
+    symlinkSync(Bun.which("git")!, join(bin, "git"));
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--project", dir, "--record"], {
+      env: { ...process.env, NO_COLOR: "1", PATH: bin },
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain("not recorded: the window start is UNMEASURED");
+    expect(r.stderr.toString()).toContain("holds no `rungate@X.Y.Z` pin");
+    expect(r.stderr.toString()).not.toContain("gh pr list");
+  });
+
+  test("a pin file that exists but holds no pin reads UNMEASURED too", () => {
+    const { dir, git, commit } = repo();
+    mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(dir, PIN_FILE), "run: echo no pin here\n");
+    commit(null, "2026-12-01T10:00:00Z");
+    expect(git("ls-files", PIN_FILE).trim()).toBe(PIN_FILE);
+    const got = readRunProofWindowStart(dir);
+    expect(got.start).toBeNull();
+    expect(got.reason).toContain("holds no `rungate@X.Y.Z` pin");
+  });
+
+  test("a pin file renamed into place reads UNMEASURED: the rename is not when the pin was set", () => {
+    const { dir, git, commit } = repo();
+    mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(dir, ".github", "workflows", "old-name.yml"), "run: bunx rungate@0.0.1 audit\n");
+    commit(null, "2026-12-01T10:00:00Z");
+    git("mv", ".github/workflows/old-name.yml", PIN_FILE);
+    commit(null, "2026-12-02T10:00:00Z", "rename the workflow");
+    const got = readRunProofWindowStart(dir);
+    expect(got.start).toBeNull();
+    expect(got.reason).toContain("was renamed");
+  });
+
+  test("the first-parent log is read without diff bodies, so no diff line is taken for a commit", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "pre-pr-evidence-reading.ts"), "utf8");
+    expect(src.match(/"--no-patch"/g)?.length).toBe(1);
+  });
+
+  test("a shallow clone reads UNMEASURED and says so, never a start from the part of the history it holds", () => {
+    const { dir, commit } = repo();
+    commit("0.0.1", "2026-12-01T10:00:00Z");
+    commit("0.0.2", "2026-12-02T10:00:00Z");
+    const shallow = join(mkdtempSync(join(tmpdir(), "window-start-shallow-")), "c");
+    const cloned = Bun.spawnSync(["git", "clone", "-q", "--depth", "1", `file://${dir}`, shallow], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+    expect(cloned.exitCode, cloned.stderr.toString()).toBe(0);
+    const got = readRunProofWindowStart(shallow);
+    expect(got.start).toBeNull();
+    expect(got.reason).toContain("shallow");
+  });
+
+  // A shallow clone cannot measure this: the case is skipped by name there (the reporter lists it as skipped), never passed.
+  const shallowHere = Bun.spawnSync(["git", "-C", join(import.meta.dir, ".."), "rev-parse", "--is-shallow-repository"]).stdout.toString().trim() !== "false";
+  test.skipIf(shallowHere)("this repository's history derives the 0.8.54 row the hand-kept table held: 2026-12-03T21:38:15Z", () => {
+    // 88849337 is the 0.8.55 release commit, whose parent still pins 0.8.54 (#3605 had set the start from the same release).
+    expect(readRunProofWindowStart(join(import.meta.dir, ".."), "88849337^")).toEqual({ start: "2026-12-03T21:38:15Z" });
+  });
+
+  test("the config the script spreads into recordRunProof is the derived start and the pinned streak, and the script spreads it", () => {
+    const { dir, commit } = repo();
+    commit("0.0.1", "2026-12-01T10:00:00Z");
+    expect(runProofRecordConfig(dir)).toEqual({ start: "2026-12-01T10:00:00Z", startReason: undefined, streak: RUN_PROOF_STREAK });
     const src = readFileSync(join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "utf8");
-    expect(src.match(/\.\.\.RUN_PROOF_RECORD_CONFIG,/g)?.length).toBe(1);
+    expect(src.match(/\.\.\.runProofRecordConfig\(args\.project\),/g)?.length).toBe(1);
     expect(src).not.toMatch(/\bstreak:\s/);
   });
 
-  test("the script refuses --record for a window that starts before the check reached CI, before it fetches anything", () => {
-    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--record"], {
-      cwd: join(import.meta.dir, ".."),
-      // PATH holds no gh: a refusal after the fetch would read "gh pr list exited", so this one is before it.
-      env: { ...process.env, NO_COLOR: "1", PATH: "/nonexistent-so-gh-cannot-run" },
+  test("the script refuses --record for a window that starts before the derived start, before it fetches anything", () => {
+    const { dir, commit } = repo();
+    commit("0.0.1", "2026-12-05T10:00:00Z");
+    const bin = mkdtempSync(join(tmpdir(), "window-start-bin-"));
+    symlinkSync(Bun.which("git")!, join(bin, "git"));
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--project", dir, "--record"], {
+      env: { ...process.env, NO_COLOR: "1", PATH: bin },
     });
     expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain("not recorded: the window starts 2026-12-01T00:00:00Z, before the check reached CI at 2026-12-05T10:00:00Z");
     expect(r.stderr.toString()).not.toContain("gh pr list");
-    expect(r.stderr.toString()).toContain("not recorded: ");
-    // While a release awaits its start (RUN_PROOF_WINDOW_START null) the refusal is the "not in CI yet" one, which is
-    // also before any fetch; once the start is set it is the window-before-start one. Either way nothing is recorded.
-    expect(r.stderr.toString()).toContain(
-      RUN_PROOF_WINDOW_START === null ? "the check is not in CI yet" : "before the check reached CI",
-    );
   });
 
   test("--record beside --from is refused: a saved page is not a reading that can be taken again", () => {
