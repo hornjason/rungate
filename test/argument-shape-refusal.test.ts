@@ -6,7 +6,7 @@
  * refusal names the argument and truncates the value. The library functions
  * are executed over a table that carries both verdicts.
  *
- * SC-1810 to SC-1814 read the ship workflow (its inlined mirror, and the
+ * The five criteria SC-1810 to SC-1814 read the ship workflow (its inlined mirror, and the
  * whole script stopping before an agent is spawned). That workflow is retired
  * (ADR-051), and so are those five criteria (#4201).
  */
