@@ -69,6 +69,7 @@ import {
 } from "../lib/board-ready-rule";
 import {
   attachFileComments,
+  daOwnedAmong,
   issueFilesReading,
   markerLines,
   type IssueComment,
@@ -1123,11 +1124,21 @@ async function main(): Promise<number> {
   // SC-2786: what each in-scope issue names, read from the same body pass —
   // or, where its body names none, from its marked comment (#3250).
   if (!(await readFilesOf(scoped.inScope.map(dec => dec.number)))) return EXIT_REFUSED;
+  // #4165: the body guard above cannot see a DA-owned file named only in a
+  // trusted marked comment (#3192); hold those out now that the reading is in.
+  const heldByComment: { number: number; files: string[] }[] = [];
+  const inScope = scoped.inScope.filter(dec => {
+    const files = daOwnedAmong(filesOf(dec.number));
+    if (files.length === 0) return true;
+    heldByComment.push({ number: dec.number, files });
+    return false;
+  });
+  for (const line of heldByDaOwnedLines(heldByComment)) console.log(line);
   const claims: ReadyFileClaims = {
-    filesOf: new Map(scoped.inScope.map(dec => [dec.number, filesOf(dec.number)])),
+    filesOf: new Map(inScope.map(dec => [dec.number, filesOf(dec.number)])),
     held,
   };
-  const selection = selectReady(scoped.inScope,occ, engine.prefix, workNext.honoured, claims);
+  const selection = selectReady(inScope, occ, engine.prefix, workNext.honoured, claims);
   for (const s of selection.skipped) {
     console.log(
       `  #${s.number} eligible but passed over: it names ${s.file}, which ${s.holder} holds. ` +
@@ -1153,7 +1164,7 @@ async function main(): Promise<number> {
   // the queue is full is a different fact from one that was never eligible,
   // and a reader who cannot tell them apart goes looking for a bug in the
   // decider.
-  for (const dec of scoped.inScope) {
+  for (const dec of inScope) {
     if (!selection.promote.includes(dec) && !passedOver.has(dec.number)) {
       console.log(`  #${dec.number} eligible but held: ${heldReason(occ)}`);
     }
