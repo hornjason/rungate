@@ -41,6 +41,7 @@ import {
   daOwnedFilesNamed,
   declaredFiles,
   fileOverlapGroups,
+  issueFilesReading,
   overlapLines,
   overlapNote,
   sharedFiles,
@@ -585,5 +586,20 @@ describe("#4165: daOwnedFilesNamed reads the DA-owned root files a Files section
       "- `git grep -n projectRoot -- SUCCESS.md` prints nothing.",
     ].join("\n");
     expect(daOwnedFilesNamed(body)).toEqual(["SUCCESS.md"]);
+  });
+});
+
+describe("#4165: a trusted marked comment cannot carry a DA-owned root file past the body-only guard", () => {
+  test("issueFilesReading drops a root file named in a marked comment, so the guard has nothing to miss", () => {
+    const comments = [
+      {
+        body: "<!-- rungate:files -->\n- `SUCCESS.md`\n- `project-state.json`",
+        user: { login: "rungate-bot" },
+        author_association: "OWNER",
+        created_at: "2026-12-09T00:00:00Z",
+      },
+    ] as any;
+    const r = issueFilesReading("## Files this will change\n\nNot named yet\n", comments);
+    expect(r.files).toEqual([]);
   });
 });

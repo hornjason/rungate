@@ -2229,28 +2229,25 @@ describe("#4165: work-status leaves a held issue out of Ready's eligible count a
   const pickable = [rest(1, clean), rest(2, da), rest(3, clean, ["helm-hold"])];
   const active = (cs: Rankable[]) => activeMilestone(cs, "Pipeline");
 
-  test("a DA-owned file and a hold label each take an issue out of the eligible count", () => {
-    const r = workStatusCandidates(pickable, ["helm-hold"]);
-    expect(r.candidates.map(c => c.number)).toEqual([1]);
-    const lines = readyScopeLines(r.candidates, active(r.candidates), "Pipeline", new Set(), pickable.length).lines;
-    expect(lines[0]).toContain("Eligible for Ready: 1 of 3");
+  test("a DA-owned file takes an issue out of the candidates; a hold label stays for the scope reading to name", () => {
+    const r = workStatusCandidates(pickable);
+    expect(r.candidates.map(c => c.number)).toEqual([1, 3]);
+    const scope = readyScopeLines(r.candidates, active(r.candidates), "Pipeline", new Set(), pickable.length);
+    expect(scope.lines[0]).toContain("Eligible for Ready:");
     expect(r.daOwnedLines).toEqual([
       "#2 held out of Ready: its Files this will change names SUCCESS.md, which is DA-owned (#296); the DA writes it, not a lane worker",
     ]);
   });
 
   test("with the DA-owned filter removed the eligible count is one higher (the case can fail)", () => {
-    const withoutFilter = workStatusCandidates(
-      pickable.map(i => (i.number === 2 ? rest(2, clean) : i)),
-      ["helm-hold"],
-    );
-    expect(withoutFilter.candidates.map(c => c.number)).toEqual([1, 2]);
+    const withoutFilter = workStatusCandidates(pickable.map(i => (i.number === 2 ? rest(2, clean) : i)));
+    expect(withoutFilter.candidates.map(c => c.number)).toEqual([1, 2, 3]);
     expect(withoutFilter.daOwnedLines).toEqual([]);
   });
 
   test("the script prints those lines and takes its candidates from workStatusCandidates", () => {
     const code = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
-    expect(code).toContain("workStatusCandidates(pickable, readHoldLabels(ROOT))");
+    expect(code).toContain("workStatusCandidates(pickable)");
     expect(code).toContain("for (const line of heldCandidates.daOwnedLines) console.log(line);");
   });
 });

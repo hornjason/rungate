@@ -92,7 +92,7 @@ import {
   workNextReading,
   type Throughput,
 } from "../lib/board-ready-rule";
-import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
+import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readReadyFloor } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
 import {
@@ -880,9 +880,9 @@ const pickable = open.filter((i: any) =>
 // SC-2741 (#2434): the same two ranking keys the writer reads, so this list
 // is the order `board-ready` would pull in. One mapping, tested against a
 // recorded REST issue in test/work-status.test.ts.
-// #4165: minus what board-ready itself would not move — a hold label, or a
-// DA-owned file in the body's Files section — so this count and list match it.
-const heldCandidates = workStatusCandidates(pickable, readHoldLabels(ROOT));
+// #4165: minus what board-ready itself would not move — a DA-owned file in
+// the body's Files section — so this count and list match it.
+const heldCandidates = workStatusCandidates(pickable);
 const candidateRankables = heldCandidates.candidates;
 // The ENGINE milestone family, from this project's own config (#1943).
 // Without it `Convergence Phase 3` outranked `Pipeline Phase 6` and the
@@ -912,7 +912,7 @@ const throughput: Throughput | null = closedReadings?.throughput ?? null;
 // UNMEASURED rather than a bound of zero — and UNMEASURED promotes nothing,
 // which is the same direction OVER_BOUND fails in.
 // `COMPLETE`: `candidateRankables` is every pickable issue not held out of
-// Ready by a hold label or a DA-owned file (#4165), which is the
+// Ready by a DA-owned file (#4165), which is the
 // whole of what this report orders — a denominator somebody chose, not a
 // slice handed to this invocation (#1971 round 2).
 const workNext = workNextReading(
