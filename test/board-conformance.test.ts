@@ -932,7 +932,10 @@ describe("the refusals, each proved against the mutant", () => {
       expect(short).toContain("rungate board-mirror --field Criteria --write");
       const met = formatReading(takeReading(coverage, completeBoard()));
       expect(met).not.toContain("Criteria field");
-      const other = takeReading(READINGS.find(r => r.name === "blocked-by-edges")!, { ...completeBoard(), issues: [{ number: 1, blockedBy: [9999], criteriaField: null, labels: ["engine"] }] });
+      // declared-work names its offenders, so the early return on an empty list does not hide a leak.
+      const unplanned = completeBoard();
+      unplanned.declaredWork!.push({ kind: "criterion", id: "SC-9601", source: "specs/E.md" });
+      const other = takeReading(READINGS.find(r => r.name === "declared-work")!, unplanned);
       // Without this the not-contain below holds vacuously on a MET or UNMEASURED reading.
       expect(other.status).toBe("short");
       expect(other.offenders.length).toBeGreaterThan(0);
