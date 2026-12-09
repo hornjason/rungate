@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4178-nuc-w152",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "lib/pre-pr-evidence.ts",
+        "test/criterion-successor.test.ts",
+        "test/issue-decomposition.test.ts"
+      ],
+      "issue": 4178
+    }
+  ]
+}

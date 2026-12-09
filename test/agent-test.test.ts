@@ -16,7 +16,7 @@
  *   CONTROL  a test file the diff deleted is not named.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -553,4 +553,48 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
     expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
     expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
   }, 30_000);
+});
+
+describe("#4177: a local run gives the suites a fixture HOME, so the laptop's own settings are not read", () => {
+  const probe = (dir: string, realHome: string) =>
+    writeFileSync(
+      join(dir, "home.test.ts"),
+      `import { expect, test } from "bun:test";\nimport { existsSync, readFileSync } from "fs";\nimport { join } from "path";\n` +
+        `test("home probe", () => {\n  const h = process.env.HOME!;\n  const s = join(h, ".claude", "settings.json");\n` +
+        `  console.log("PROBE home=" + h + " settings=" + (existsSync(s) ? readFileSync(s, "utf8").trim() : "absent"));\n` +
+        `  expect(h).toBe(${JSON.stringify(realHome)});\n});\n`,
+    );
+  const runIt = async (extra: string[]) => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    mkdirSync(join(realHome, ".claude"));
+    writeFileSync(join(realHome, ".claude", "settings.json"), '{"hooks":{"MACHINE":"owned"}}');
+    writeFileSync(join(realHome, ".gitconfig"), "[user]\n\tname = fixture\n");
+    probe(dir, realHome);
+    const log = join(dir, "run.log");
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log, ...extra], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, HOME: realHome },
+    });
+    const [out] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    return { out, logText: readFileSync(log, "utf8"), realHome };
+  };
+
+  test("by default the suite sees an empty settings file, not the machine's, and the fixture is removed", async () => {
+    const { logText, realHome, out } = await runIt([]);
+    const line = /PROBE home=(\S+) settings=(.*)/.exec(logText);
+    expect(line, logText).not.toBeNull();
+    expect(line![1], "the suite ran on the real HOME").not.toBe(realHome);
+    expect(line![2], "the suite read the machine's settings").toBe("{}");
+    expect(out.join("\n")).toContain("HOME is a fixture");
+    expect(existsSync(line![1]), "the fixture HOME was left behind").toBe(false);
+  }, 60_000);
+
+  test("--real-home is the same run with the real HOME, and says so (the break, observed)", async () => {
+    const { logText, realHome, out } = await runIt(["--real-home"]);
+    expect(logText).toContain(`PROBE home=${realHome} settings={"hooks":{"MACHINE":"owned"}}`);
+    expect(out.join("\n")).toContain("HOME is the real one");
+  }, 60_000);
 });
