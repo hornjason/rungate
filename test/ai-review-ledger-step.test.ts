@@ -75,6 +75,7 @@ import {
   AI_REVIEW_CARRY_SCOPE_KEY,
   AI_REVIEW_CHANGED_FILES_BASENAME,
   AI_REVIEW_CHANGED_FILES_PATH_VAR,
+  AI_REVIEW_CITED_FILES_BASENAME,
   AI_REVIEW_LEDGER_SCOPE_READS_FIELD,
   AI_REVIEW_LEDGER_SCOPE_PATHS_MAX,
   AI_REVIEW_LEDGER_SCOPE_PATH_CHARS,
@@ -314,7 +315,7 @@ interface Rig {
    * without the command or a registry that cannot be reached would. Transcripts in the run lists
    * may spell the checkout `@WORK@` and the findings directory `@PREP@`.
    */
-  scope?: { carry?: string; changedFiles?: string; bunx?: "cli" | "census" | "silent" };
+  scope?: { carry?: string; changedFiles?: string; cited?: string; bunx?: "cli" | "census" | "silent" };
   /** The script under test — defaulted, so a mutant runs the identical rig. */
   script?: string;
 }
@@ -489,6 +490,9 @@ function runPersist(rig: Rig = {}) {
         const changedPath = join(prep, AI_REVIEW_CHANGED_FILES_BASENAME);
         writeFileSync(changedPath, rig.scope.changedFiles);
         scopeEnv[AI_REVIEW_CHANGED_FILES_PATH_VAR] = changedPath;
+      }
+      if (rig.scope.cited !== undefined) {
+        writeFileSync(join(prep, AI_REVIEW_CITED_FILES_BASENAME), rig.scope.cited);
       }
       scopeEnv.GITHUB_WORKSPACE = work;
       scopeEnv[AI_REVIEW_LEDGER_VERSION_VAR] = "0.0.0-scope";
@@ -4235,6 +4239,16 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     for (const flag of ["--execution-file", "--checkout-root", "--changed-files", "--carry-file", "--conventions-file", "--input-dir"]) {
       expect(call, `the reader was not handed ${flag}`).toContain(flag);
     }
+  });
+
+  test("LS-9b (#4138): each file the description cites is one more --conventions-file; none cited adds none", () => {
+    const cited = runPersist({ ...base, everyRunList: [confined], scope: { ...diff(), cited: "lib/steps.ts\nlib/other.ts\n" } });
+    const call = cited.bunxCalls[0]!;
+    expect(call).toContain("--conventions-file lib/steps.ts");
+    expect(call).toContain("--conventions-file lib/other.ts");
+    expect(call.split("--conventions-file")).toHaveLength(4); // REVIEW.md + two cited
+    const none = runPersist({ ...base, everyRunList: [confined], scope: diff() });
+    expect(none.bunxCalls[0]!.split("--conventions-file")).toHaveLength(2);
   });
 
   function persistBlock(job: string): string {
