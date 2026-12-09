@@ -1165,8 +1165,6 @@ test/command-contracts.test.ts
 test/commands-routed.test.ts
 test/commit-classifier-rates.test.ts
 test/commit-enforcement.test.ts
-test/commit-prompt-no-issue-title.test.ts
-test/commit-staging-from-git.test.ts
 test/commit-subject-quoting.test.ts
 test/comp-7-retired.test.ts
 test/comp4-spec-hash.test.ts
@@ -1179,14 +1177,12 @@ test/config-access-adoption.test.ts
 test/config-access-conformity.test.ts
 test/config-access-mentions.test.ts
 test/config-loader.test.ts
-test/config-reaches-ceremony-tier.test.ts
 test/config-resolution.test.ts
 test/config-single-layout.test.ts
 test/config-trackable.test.ts
 test/conformity-readonly.test.ts
 test/conformity-sc-binding.test.ts
 test/conformity-suite-budget.test.ts
-test/consumer-ceremony-fixture.test.ts
 test/consumer-fixture-gates.test.ts
 test/consumer-instruction-surface.test.ts
 test/consumer-no-rebuild-delegation.test.ts
@@ -1194,7 +1190,6 @@ test/consumer-requirements-ownership.test.ts
 test/consumer-scope-gate-prevalidation.test.ts
 test/consumer-tier-downgrade-mutation.test.ts
 test/consumer-tier-gated-subsystems.test.ts
-test/container-probe-target.test.ts
 test/container-provenance.test.ts
 test/containment-home-independence.test.ts
 test/context-docs-containment.test.ts
@@ -1216,13 +1211,10 @@ test/criterion-issue-census.test.ts
 test/criterion-label-workflow.test.ts
 test/criterion-label.test.ts
 test/criterion-successor.test.ts
-test/decomposed-ship-dispatch.test.ts
-test/decomposition-waves.test.ts
 test/dedupe-corpus-membership.test.ts
 test/dedupe-corpus-table.test.ts
 test/deep-merge.test.ts
 test/deep-modules.test.ts
-test/deletion-verdict-relay.test.ts
 test/derived-spec-guard.test.ts
 test/dev-liveness.test.ts
 test/directive-extractor.test.ts
