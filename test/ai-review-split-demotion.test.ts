@@ -1,9 +1,19 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { findingId, splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
+import { productionSuppression } from "../lib/ai-review-suppression";
+import {
+  SAME_FINDING_BALLOT_DIR_VAR,
+  SAME_FINDING_GROUP_SIZE,
+  findingId,
+  quotesFileLine,
+  sameFindingVerifierFromBallots,
+  splitDemotionFromThreads,
+  splitTargets,
+} from "../lib/ai-review-split";
+import { VERIFIER_GROUP_SIZE } from "../lib/finding-jury";
 import { carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -502,5 +512,155 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
     readWith(earlierRound(), { ...RERAISED, carries: "0123456789ab" }, f => ((seen = f as Record<string, unknown>), false));
     expect(seen).toBeDefined();
     expect("carries" in (seen as object)).toBe(false);
+  });
+});
+
+describe("#4106: the production same-finding verifier reads a unanimous ballot, and fails closed", () => {
+  const CLASS = "unpaginated-list";
+  const LINE_TEXT = "const page = list.slice(0, 100);";
+  const lineText = () => LINE_TEXT;
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const classed = (over: Record<string, unknown> = {}) => finding({ [F.defectClass]: CLASS, ...over });
+  const A = classed({ summary: "the cut list silently truncates at 100" });
+  const A_REWORDED = classed({ summary: "pagination is missing from the cut list" });
+  const B_OTHER = classed({ summary: "the slice index is off by one at the cut" });
+  const heldKey = carryKey(A, LINE_TEXT) as string;
+  const issues = { "3876": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } };
+  const threads = JSON.stringify([
+    {
+      id: "T1",
+      isResolved: false,
+      body: threadBody(A, heldKey),
+      replies: [{ body: "split to #3876", bot: false, login: ACCOUNT }],
+      issues,
+    },
+  ]);
+
+  const dirs: string[] = [];
+  function ballotDir(votes: Array<Record<string, unknown> | string | null>): string {
+    const dir = mkdtempSync(join(tmpdir(), "same-finding-ballot-"));
+    dirs.push(dir);
+    votes.forEach((v, i) => {
+      if (v === null) return;
+      writeFileSync(join(dir, `verifier-${i + 1}.json`), typeof v === "string" ? v : JSON.stringify(v));
+    });
+    return dir;
+  }
+  const pair = (finding_: Record<string, unknown>, same: unknown) => ({
+    file: finding_[F.file],
+    summary: finding_[F.summary],
+    threadKey: heldKey,
+    same,
+  });
+  const vote = (finding_: Record<string, unknown>, same: unknown) => ({ pairs: [pair(finding_, same)] });
+  const ALL_SAME = (f: Record<string, unknown>) => [vote(f, true), vote(f, true), vote(f, true)];
+
+  function outcome(dir: string | undefined, raised: Record<string, unknown>) {
+    return readAiReviewFindings(
+      payload(raised),
+      undefined,
+      null,
+      null,
+      undefined,
+      null,
+      splitDemotionFromThreads(threads, ACCOUNT, lineText, sameFindingVerifierFromBallots(dir)),
+    );
+  }
+
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  test("the group is as large as the verifier group the jury counts", () => {
+    expect(SAME_FINDING_GROUP_SIZE).toBe(VERIFIER_GROUP_SIZE);
+  });
+
+  test("A is split; a reworded A, voted the same finding by all three, is demoted and still reported", () => {
+    const r = outcome(ballotDir(ALL_SAME(A_REWORDED)), A_REWORDED);
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.reported).toHaveLength(1);
+    expect(r.detail.join("\n")).toContain("same-finding check");
+  });
+
+  test("a different defect B at the same line and class, voted not the same, still blocks", () => {
+    const dir = ballotDir([vote(B_OTHER, false), vote(B_OTHER, false), vote(B_OTHER, false)]);
+    expect(outcome(dir, B_OTHER).outcome).toBe("BLOCKED");
+  });
+
+  test("B is not rescued by the ballot written for the reworded A (the pair is the identity)", () => {
+    expect(outcome(ballotDir(ALL_SAME(A_REWORDED)), B_OTHER).outcome).toBe("BLOCKED");
+  });
+
+  test("every shape short of three agreeing ballots blocks", () => {
+    const cases: Record<string, string | undefined> = {
+      "no directory": undefined,
+      "empty string": "",
+      "a directory that does not exist": join(tmpdir(), "same-finding-ballot-absent-4106"),
+      "two of three agree": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true), vote(A_REWORDED, false)]),
+      "only two ballot files": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true)]),
+      "a fourth file": ballotDir([...ALL_SAME(A_REWORDED), vote(A_REWORDED, true)]),
+      "one file is not JSON": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true), "{not json"]),
+      "one ballot names no pair for this finding": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true), vote(B_OTHER, true)]),
+      "`same` is the string true": ballotDir([vote(A_REWORDED, "true"), vote(A_REWORDED, true), vote(A_REWORDED, true)]),
+      "a ballot with no pairs list": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true), { votes: [] }]),
+      "a pair twice, once dissenting": ballotDir([
+        vote(A_REWORDED, true),
+        vote(A_REWORDED, true),
+        { pairs: [pair(A_REWORDED, true), pair(A_REWORDED, false)] },
+      ]),
+    };
+    for (const [name, dir] of Object.entries(cases)) {
+      expect({ name, outcome: outcome(dir, A_REWORDED).outcome }).toEqual({ name, outcome: "BLOCKED" });
+    }
+  });
+
+  test("the verifier is only ever put the held thread's key, never the finding's own", () => {
+    const verifier = sameFindingVerifierFromBallots(ballotDir(ALL_SAME(A_REWORDED)));
+    expect(verifier?.(A_REWORDED, heldKey)).toBe(true);
+    expect(verifier?.(A_REWORDED, "some other key")).toBe(false);
+  });
+});
+
+describe("#4106: productionSuppression passes the verifier only where a ballot directory is named", () => {
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const LINE_TEXT = "const page = list.slice(0, 100);";
+  const A = finding({ [F.defectClass]: "unpaginated-list", summary: "the cut list silently truncates at 100" });
+  const REWORDED = finding({ [F.defectClass]: "unpaginated-list", summary: "pagination is missing from the cut list" });
+  const root = mkdtempSync(join(tmpdir(), "same-finding-root-"));
+  const ballots = mkdtempSync(join(tmpdir(), "same-finding-ballots-"));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(ballots, { recursive: true, force: true });
+  });
+
+  test("with the variable set a unanimous ballot demotes a reworded re-raise; unset, it blocks", () => {
+    mkdirSync(join(root, "lib"), { recursive: true });
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, "lib", "touched.ts"), [...Array(LINE - 1).fill("//"), LINE_TEXT, ""].join("\n"));
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ board: { pipelineAccount: ACCOUNT } }));
+    const key = carryKey(A, LINE_TEXT) as string;
+    const threadsPath = join(root, "threads.json");
+    writeFileSync(
+      threadsPath,
+      JSON.stringify([
+        {
+          id: "T1",
+          isResolved: false,
+          body: threadBody(A, key),
+          replies: [{ body: "split to #3876", bot: false, login: ACCOUNT }],
+          issues: { "3876": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } },
+        },
+      ]),
+    );
+    for (let i = 1; i <= SAME_FINDING_GROUP_SIZE; i++) {
+      writeFileSync(
+        join(ballots, `verifier-${i}.json`),
+        JSON.stringify({ pairs: [{ file: FILE, summary: REWORDED[F.summary], threadKey: key, same: true }] }),
+      );
+    }
+    const named = productionSuppression(threadsPath, root, { [SAME_FINDING_BALLOT_DIR_VAR]: ballots }).splitDemotion;
+    const unnamed = productionSuppression(threadsPath, root, {}).splitDemotion;
+    expect(named?.(REWORDED).demote).toBe(true);
+    expect(unnamed?.(REWORDED).demote).toBe(false);
   });
 });

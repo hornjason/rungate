@@ -40,6 +40,8 @@
  */
 
 import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 
 import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
@@ -78,10 +80,63 @@ const FINDING_ID = /^[0-9a-f]{12}$/;
  * was posted under `threadKey`. A check a reviewer cannot fake: it never reads
  * the finding's own `carries` claim as an answer, and the gate takes only the
  * exact value `true`. Wording-similarity is not a verifier (#3586 ruling, #3971
- * round 3). None is wired into the deployed review yet, so deployed, an id
- * still selects nothing; a caller that supplies one is what turns id selection on.
+ * round 3). `sameFindingVerifierFromBallots` (#4106) is the production one, and
+ * it is passed only where `AI_REVIEW_SAME_FINDING_BALLOT_DIR` names a ballot
+ * directory, which no generated step sets yet; deployed, an id still selects
+ * nothing.
  */
 export type SameFindingVerifier = (finding: unknown, threadKey: string) => boolean;
+
+/**
+ * #4106: the production `SameFindingVerifier`, read from a ballot directory the
+ * review run's verifier group wrote (the directory is named by
+ * `AI_REVIEW_SAME_FINDING_BALLOT_DIR`; unset, no verifier is passed and nothing
+ * is demoted by it, which is the deployed state until the step that convenes the
+ * group lands).
+ *
+ * One file per verifier, `{ "pairs": [{ "file", "summary", "threadKey", "same" }] }`.
+ * It answers `true` only when EXACTLY `SAME_FINDING_GROUP_SIZE` files are there,
+ * each parses, and each carries at least one pair for this finding's file and
+ * summary against this thread key with every such pair `same === true`. The pair
+ * is the identity: a ballot written for a reworded A says nothing about a
+ * different defect B at the same line and class. Anything else (no directory, a
+ * missing, extra or unreadable file, a dissent, no pair, `"true"` for `true`) is
+ * `false`, so the finding keeps blocking: the direction this gate may be wrong in.
+ * Unlike a similarity of wording, no input of the reviewer's own can make it
+ * answer `true`; the votes come from separate verifier invocations (#3979).
+ */
+export const SAME_FINDING_BALLOT_DIR_VAR = "AI_REVIEW_SAME_FINDING_BALLOT_DIR";
+
+/** Equal to `VERIFIER_GROUP_SIZE` in `lib/finding-jury.ts` (a test binds them; this file imports nothing from the jury). */
+export const SAME_FINDING_GROUP_SIZE = 3;
+
+export function sameFindingVerifierFromBallots(dir: string | undefined): SameFindingVerifier | undefined {
+  if (dir === undefined || dir === "") return undefined;
+  type Pair = { file?: unknown; summary?: unknown; threadKey?: unknown; same?: unknown };
+  const ballots: Pair[][] | null = (() => {
+    try {
+      const files = readdirSync(dir).filter(n => n.endsWith(".json")).sort();
+      if (files.length !== SAME_FINDING_GROUP_SIZE) return null;
+      return files.map(n => {
+        const parsed: unknown = JSON.parse(readFileSync(join(dir, n), "utf8"));
+        const pairs = (parsed as { pairs?: unknown } | null)?.pairs;
+        if (!Array.isArray(pairs)) throw new Error("no pairs list");
+        return pairs.filter((p): p is Pair => p !== null && typeof p === "object");
+      });
+    } catch {
+      return null; // unreadable is never a ballot that agreed
+    }
+  })();
+  return (finding: unknown, threadKey: string): boolean => {
+    if (ballots === null) return false;
+    const f = finding as { file?: unknown; summary?: unknown };
+    if (typeof f?.file !== "string" || typeof f?.summary !== "string") return false;
+    return ballots.every(pairs => {
+      const mine = pairs.filter(p => p.file === f.file && p.summary === f.summary && p.threadKey === threadKey);
+      return mine.length > 0 && mine.every(p => p.same === true);
+    });
+  };
+}
 
 function sameLogin(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
