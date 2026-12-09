@@ -811,9 +811,11 @@ edit or drop on that pull request.
       placement: Phase 12
       proved-by: test/rungate-upgrade.test.ts "SC-2855: opens one labelled pull request carrying the pin, the lock and the re-scaffold, and files no issue"
       fingerprint: da73d5ca
-- [ ] SC-2856: `rungate upgrade --check` prints the consumer's pin beside its channel's dist-tag; the channel is `latest`, or `next` when the consumer's committed config opts in; the line reads CURRENT, or BEHIND with the number of releases between, and an unreadable registry reads UNMEASURED (ADR-050) (behavioral)
+- [x] SC-2856: `rungate upgrade --check` prints the consumer's pin beside its channel's dist-tag; the channel is `latest`, or `next` when the consumer's committed config opts in; the line reads CURRENT, or BEHIND with the number of releases between, and an unreadable registry reads UNMEASURED (ADR-050) (behavioral)
       needs: test
       placement: Phase 12
+      proved-by: test/rungate-upgrade-check.test.ts "SC-2856: upgrade --check reads the pin against its channel"
+      fingerprint: 2abdc167
 - [ ] SC-2857: The generated Renovate rule for the rungate pin follows the consumer's channel, with no weekly schedule and no `minimumReleaseAge` for rungate, because a candidate's soak is its age gate; every other package keeps ADR-031's weekly policy (ADR-050; amends ADR-031 Decision 2) (behavioral)
       needs: test
       placement: Phase 12

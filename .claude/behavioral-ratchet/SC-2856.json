@@ -1,0 +1,7 @@
+{
+  "id": "SC-2856",
+  "issue": 4075,
+  "date": "2026-12-09",
+  "unmeasured": true,
+  "reason": "is ticked by test/rungate-upgrade-check.test.ts, which runs the real `checkUpgrade` against consumer trees on disk with a stand-in packument, and the real command as a process against a local registry (BEHIND, and UNMEASURED when nothing answers). It does not read npm's registry or a real consumer's pin: that `--check` prints CURRENT in fleetglass and asaCommandCenter after a bump merges is first observed by the Phase 12 stage run (ADR-050)."
+}
