@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: bfaa7bd1a4d8dc32
+generated-sha: cdfb62a03572aa96
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -65,8 +65,7 @@ remote.
 7. **Merge pinned:** `bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
-   A release PR merges the way the repository's release guide says, by hand and never with `--auto` when the guide puts `ai-review-override` on it: when the tag sits on the release branch's commit,
-   use `gh pr merge <PR> --merge --match-head-commit <sha>` instead, because a squash leaves that commit off main and the release cannot be published from it. A release PR the guide says to squash keeps `--squash`.
+   A release PR (the guide puts `ai-review-override` on it) merges by hand and never with `--auto`: pin it with `bun bin/rungate.ts verify-merge-ref --pr <PR> --by-hand`, then merge in the mode the repository's release guide names for it. When the tag sits on the release branch's commit that is `gh pr merge <PR> --merge --match-head-commit <sha>`, because a squash leaves that commit off main and the release cannot be published from it; where the guide says `--squash`, as for a final, it is that.
    A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
    `ai-review` check with no `Important` thread is carried replies, not a finding: reply to each thread, then `gh run rerun`
    the ai-review run. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
