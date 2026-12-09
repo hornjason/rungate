@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4177-nuc-w156",
+      "paths": [
+        "scripts/agent-test.ts",
+        "scripts/census-routing.ts",
+        "scripts/text-dependents.ts",
+        "test/agent-test.test.ts"
+      ],
+      "issue": 4177
+    }
+  ]
+}
