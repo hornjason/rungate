@@ -1107,6 +1107,16 @@ describe("AC-8 (#866/#871): the runtime's own directories are subtracted", () =>
         expect(r.code, `_PipelineMapping was refused:\n${r.stderr}`).toBe(0);
       });
 
+      test("a _work/_PipelineMapping name NOT directly under the root's _work still refuses", () => {
+        const f = fixture();
+        const { path, sha } = runBaseline(f);
+        plantRoot(f, join("pool", "slot-3"));
+        const target = plant(f, join("pool", "slot-3", "sub", "_work", "_PipelineMapping", "x"));
+        const r = runDrift(f, path, sha);
+        expect(r.code, "an unanchored _PipelineMapping exemption").not.toBe(0);
+        expect(outsideLine(r)).toContain(target);
+      });
+
       test("AC-15f holds with a root present: runner-4/_work/_diag/x still refuses", () => {
         const f = fixture();
         const { path, sha } = runBaseline(f);

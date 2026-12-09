@@ -3535,7 +3535,7 @@ export function runnerDeepScript(): string {
     runner_deep=$(while IFS= read -r runner_root; do
       [ -n "\${runner_root}" ] || continue
       find "\${runner_root}" -xdev -mindepth ${AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH} -maxdepth ${AI_REVIEW_RUNNER_ROOT_DEEP_MAXDEPTH} -type f \\
-        -not -path "*/_work/_PipelineMapping/*" \\
+        -not -path "\${runner_root}/_work/_PipelineMapping/*" \\
         -newer "\${${AI_REVIEW_TREE_BEFORE_VAR}}" \\
         -not -path "\${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \\
         -not -path "\${RUNNER_TEMP:-/nonexistent-temp}/*" \\
