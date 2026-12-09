@@ -421,6 +421,8 @@ export function readDeclaredWork(
   specs: readonly { path: string; state: SpecPlacementRow["state"]; deferred?: boolean; board?: { scope: string } }[],
   /** Criteria an ADR this change accepts plans, from {@link plannedByUnmergedAdr} — #2323. */
   planned: ReadonlyMap<string, string> = new Map(),
+  /** `path#id` of criteria origin/main ticks, from {@link criteriaTickedOnMain} — #4167. */
+  tickedOnMain: ReadonlySet<string> = new Set(),
 ): { declaredWork?: DeclaredWork[] } {
   const work: DeclaredWork[] = [];
   for (const s of specs) {
@@ -441,7 +443,15 @@ export function readDeclaredWork(
     for (const c of parseCriteria(content)) {
       if (!c.ticked) {
         const adr = planned.get(c.id);
-        work.push({ kind: "criterion", id: c.id, source: s.path, ...outsidePhases(placed.get(c.id)), ...(adr === undefined ? {} : { planned: adr }) });
+        work.push({
+          kind: "criterion",
+          id: c.id,
+          source: s.path,
+          ...outsidePhases(placed.get(c.id)),
+          ...(adr === undefined ? {} : { planned: adr }),
+          // #4167: this tree is older than main, which ticked it since.
+          ...(tickedOnMain.has(`${s.path}#${c.id}`) ? { tickedOnMain: true as const } : {}),
+        });
       }
     }
   }
@@ -481,6 +491,32 @@ export function readDeclaredWork(
 
 /** The ref an ADR's acceptance is read against: the main every reading here is about. */
 export const PLANNED_ADR_REF = "origin/main";
+
+/**
+ * The criteria origin/main ticks in the in-scope specs, as `path#id` — #4167.
+ *
+ * A tree older than main (a release final's worktree is the last candidate's
+ * tag) leaves `- [ ]` a criterion main ticked during the soak, and its carrier
+ * closed on main. The test is "ticked at origin/main", not "the carrier closed
+ * after this tree's base": it reads no closed issue, and excuses only work main
+ * shows as done.
+ *
+ * Fails closed: a spec whose copy at origin/main cannot be read contributes
+ * nothing, so every criterion of it stays counted as before.
+ */
+export function criteriaTickedOnMain(
+  specs: readonly { path: string; state: SpecPlacementRow["state"] }[],
+  git: GitRunner,
+): Set<string> {
+  const ticked = new Set<string>();
+  for (const s of specs) {
+    if (s.state === "UNREADABLE" || s.state === "NO_CRITERIA") continue;
+    const text = readSpecAtMain(git, s.path);
+    if (text === null) continue;
+    for (const c of parseCriteria(text)) if (c.ticked) ticked.add(`${s.path}#${c.id}`);
+  }
+  return ticked;
+}
 
 /**
  * Criteria planned by an ADR this tree accepts, or grows — #2323, #2366.
@@ -1393,7 +1429,12 @@ export async function main(
   const declared =
     placements.specPlacements === undefined
       ? {}
-      : readDeclaredWork(root, placements.specPlacements, plannedByUnmergedAdr(root, git(root)));
+      : readDeclaredWork(
+          root,
+          placements.specPlacements,
+          plannedByUnmergedAdr(root, git(root)),
+          criteriaTickedOnMain(placements.specPlacements, git(root)),
+        );
 
   // #2223 / E4. Emitted only when the column was actually queried: no board,
   // a mismatched field, or a failed read all omit the key, and

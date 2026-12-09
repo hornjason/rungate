@@ -216,6 +216,10 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    2b stays as written (ADR-042 Decision 1): run by hand there is no
 #    GITHUB_EVENT_NAME, so the live-board items still run here. Only
 #    release.yml's own `bun test` (a push of the tag) stops running them.
+#    A final's worktree is the last candidate's tag, older than main by the
+#    whole soak. A criterion main ticked during the soak reads as done here
+#    ("ticked on main after this tree" on the declared-work reading), so its
+#    closed carrier needs no hand reopen (#4167).
 (cd "${WT:?}" && env -u GH_TOKEN bun test test/stage-ladder.test.ts)
 
 # 3. In the worktree: bump, standing line, pins. Steps 3 to 6 each cd into
