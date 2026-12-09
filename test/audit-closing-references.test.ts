@@ -1115,6 +1115,91 @@ describe("#4134: a pull request that also closes an issue its branch does not na
 });
 
 /**
+ * #4180: a body that says `Refs #N` while GitHub's linked set holds #N. The
+ * merge closes #N against the body's own words: fleetglass PR #373's "merging
+ * must not close #140" linked #140 and the merge closed it. Refused whatever
+ * the switch says; the stray reading skips the branch's own issue, so this is
+ * the one place that case is caught.
+ */
+describe("#4180: a body that says Refs #N and links #N is refused", () => {
+  const MARKER = "says Refs #140";
+  const pr = (over: Record<string, unknown>) =>
+    JSON.stringify({
+      number: 373,
+      headRefName: "w/140-fg-w1",
+      body: "Refs #140\n\nSteps 2 and 3 are left open, so merging must not close #140.\n",
+      closingIssuesReferences: [closes(140)],
+      files: CODE,
+      ...over,
+    });
+
+  test("PR #373's shape is refused quoting `close #140`, switch ON or OFF, and the mutant does not refuse", () => {
+    const p = pr({});
+    for (const env of [ON, {}]) {
+      const real = run(SCRIPT, p, THIS_REPO, env);
+      expect(real.code, real.out).toBe(REFUSE_EXIT);
+      expect(real.err).toContain(MARKER);
+      expect(real.err).toContain('"close #140"');
+    }
+    const mutant = run(buildMutant(), p, THIS_REPO, ON);
+    expect(mutant.code).toBe(0);
+    expect(mutant.err, "the mutant reached this refusal and printed it").toContain(MARKER);
+  });
+
+  test("`Ref #140` in any letter case is read as the same statement", () => {
+    const r = run(SCRIPT, pr({ body: "REF #140\n\nthis closes #140 when merged\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain('"closes #140"');
+  });
+
+  test("Refs #140 with an empty linked set is not this refusal", () => {
+    const p = pr({ body: "Refs #140\n\nNo closing verb here.\n", closingIssuesReferences: [] });
+    const off = run(SCRIPT, p, THIS_REPO, {});
+    expect(off.err).not.toContain(MARKER);
+    expect(off.code, off.err).toBe(0);
+    const on = run(SCRIPT, p, THIS_REPO, ON);
+    expect(on.err).not.toContain(MARKER);
+    expect(on.code, on.out).toBe(REFUSE_EXIT);
+  });
+
+  test("a backticked Refs #140 beside a live Fixes #140 passes", () => {
+    const r = run(SCRIPT, pr({ body: "Fixes #140\n\nWe do not write `Refs #140` here.\n" }), THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("closing references OK");
+  });
+
+  test("a Refs #140 with no closing phrase anywhere is refused, and the message names the Development panel", () => {
+    const r = run(SCRIPT, pr({ body: "Refs #140\n\nNothing else.\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain(MARKER);
+    expect(r.err).toContain("Development");
+  });
+
+  test("Refs to another repository's #140 is not this repository's #140", () => {
+    const r = run(SCRIPT, pr({ body: "Fixes #141\nRefs other-org/other-repo#140\n", closingIssuesReferences: [closes(141), closes(140)] }), THIS_REPO, ON);
+    expect(r.err).not.toContain(MARKER);
+  });
+
+  test("a body with both an inert reference and this one gets the inert refusal first", () => {
+    const r = run(SCRIPT, pr({ body: "Refs #140\n\n`Fixes #200` and merging must not close #140.\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("#200");
+    expect(r.err).not.toContain(MARKER);
+  });
+
+  test("a body with both this and a stray gets this one first", () => {
+    const r = run(
+      SCRIPT,
+      pr({ body: "Refs #140\n\nmerging must not close #140; #7 closes #50\n", closingIssuesReferences: [closes(140), closes(50)] }),
+      THIS_REPO,
+      ON,
+    );
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain(MARKER);
+  });
+});
+
+/**
  * Covers SC-2820 (SPEC-TO-BOARD-PIPELINE-SPEC.md), #2921, ADR-030 decision 1.
  *
  * A pull request that changes an ADR carrying a Decomposition table is refused
