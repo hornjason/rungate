@@ -1226,7 +1226,6 @@ test/doc-scan-targets.test.ts
 test/docs-routing-no-counts.test.ts
 test/drift-and-push-checks.test.ts
 test/dry-run-command.test.ts
-test/dry-run-evidence-quality.test.ts
 test/empty-evidence-unmeasured.test.ts
 test/eval-scaffold-guard.test.ts
 test/evidence-664-replay.test.ts
@@ -1253,8 +1252,6 @@ test/feature-manifest.test.ts
 test/feature-map.test.ts
 test/feature-proof.test.ts
 test/file-claims.test.ts
-test/files-changed-path-shape.test.ts
-test/files-changed-shape-mutation.test.ts
 test/filing-cap-override.test.ts
 test/filing-compliance.test.ts
 test/filing-plan.test.ts
