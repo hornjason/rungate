@@ -105,6 +105,7 @@ describe("CONFIG-1 refusal names the counted lines (#4173)", () => {
     );
     expect(msg).toContain("a.ts has 1 direct config access site(s), 0 allowed.");
     expect(msg).not.toContain("Counted:");
+    expect(msg).toContain("RUNGATE_CONFIG_RELATIVE_PATH");
   });
 
   test("a workflow module over its allowance names its line too", () => {
