@@ -1320,8 +1320,18 @@ describe("update-project-state: --new-session (#4092)", () => {
 
   const put = (state: unknown) => writeFileSync(join(t.root, "project-state.json"), JSON.stringify(state, null, 2));
   const read = () => JSON.parse(readFileSync(join(t.root, "project-state.json"), "utf-8"));
+  /** #4160: a `gh` that answers from files in the temp root, first on PATH, so the run never reaches GitHub. */
+  const ghEnv = (): NodeJS.ProcessEnv => ({ ...process.env, PATH: `${join(t.root, "fakebin")}:${process.env.PATH}`, FAKE_GH_DIR: join(t.root, "fakegh") });
+  /** What GitHub records PR `pr` closed: `closes` are this repository's issues, `other` another repository's. */
+  const fakePr = (pr: number, closes: number[], other: number[] = []) => {
+    const refs = [
+      ...closes.map(n => ({ number: n, url: `https://github.com/o/r/issues/${n}` })),
+      ...other.map(n => ({ number: n, url: `https://github.com/o/other/issues/${n}` })),
+    ];
+    writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, closingIssuesReferences: refs }));
+  };
   const run = (...args: string[]) => {
-    const r = spawnSync("bun", [t.script, ...args], { cwd: t.root, encoding: "utf-8", timeout: 20000 });
+    const r = spawnSync("bun", [t.script, ...args], { cwd: t.root, encoding: "utf-8", timeout: 20000, env: ghEnv() });
     return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
   };
   const runMutant = (from: string, to: string, ...args: string[]) => {
@@ -1329,7 +1339,7 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(src.split(from).length - 1, `the mutant's target ${JSON.stringify(from)} must appear exactly once`).toBe(1);
     const path = join(t.root, "scripts", "mutant.ts");
     writeFileSync(path, src.replace(from, to));
-    const r = spawnSync("bun", [path, ...args], { cwd: t.root, encoding: "utf-8", timeout: 20000 });
+    const r = spawnSync("bun", [path, ...args], { cwd: t.root, encoding: "utf-8", timeout: 20000, env: ghEnv() });
     return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
   };
   /** A commit whose committer date is `at`: what GitHub stamps on a squash merge. */
@@ -1361,11 +1371,23 @@ describe("update-project-state: --new-session (#4092)", () => {
     });
     writeFileSync(join(t.root, "PROJECT-STATE.md"), "old\n");
     const head = g.commit("session 10");
+    // #4160: a keyword in a commit message is what GitHub did NOT link ("Fixes #99" below), so it must not count.
     aSha = commitAt("Add a (#101)", A_AT());
-    commitAt("Fix b (#102)\n\nFixes #55\nCloses hornjason/other#7", B_AT());
-    origin = commitAt("Third (#103)\n\nresolves #56", C_AT());
+    commitAt("Fix b (#102)\n\nFixes #99\nCloses hornjason/other#7", B_AT());
+    origin = commitAt("Third (#103)\n\nresolves #98", C_AT());
     g.setOriginMain(origin);
     g.git("reset", "-q", "--hard", head);
+    // After the reset and untracked, so no commit above carries them. The fake answers `gh pr view <N> --json …` from $FAKE_GH_DIR/pr-<N>.json and fails for a PR it was not given.
+    mkdirSync(join(t.root, "fakebin"), { recursive: true });
+    mkdirSync(join(t.root, "fakegh"), { recursive: true });
+    writeFileSync(
+      join(t.root, "fakebin", "gh"),
+      '#!/bin/sh\nf="$FAKE_GH_DIR/pr-$3.json"\nif [ "$1" = pr ] && [ "$2" = view ] && [ -f "$f" ]; then cat "$f"; else echo "fake gh: no answer for $*" >&2; exit 1; fi\n',
+      { mode: 0o755 },
+    );
+    fakePr(101, []);
+    fakePr(102, [55], [7]);
+    fakePr(103, [56]);
   });
   afterEach(() => t?.cleanup());
 
@@ -1431,6 +1453,61 @@ describe("update-project-state: --new-session (#4092)", () => {
     const s = read();
     expect(s.session.prs_merged).toEqual([101, 102, 103]);
     expect(s.session.issues_closed).toEqual([55, 56]);
+  });
+
+  it("#4160: issues_closed is what GitHub records the PRs closed, not a keyword in a commit message or the `(#issue) (#pr)` subject shape", () => {
+    const head = g.git("rev-parse", "HEAD");
+    g.git("reset", "-q", "--hard", origin);
+    // "--fix (#4066)" is a loose word before a number; GitHub linked nothing for #104, and #105 closes #57 with a body keyword no squash message carries.
+    commitAt("Audit refuses the write flags without --fix (#4066) (#104)", C_AT() + MIN);
+    origin = commitAt("Plain subject (#105)", C_AT() + 2 * MIN);
+    g.setOriginMain(origin);
+    g.git("reset", "-q", "--hard", head);
+    fakePr(104, []);
+    fakePr(105, [57]);
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    const s = read();
+    expect(s.session.prs_merged).toEqual([101, 102, 103, 104, 105]);
+    expect(s.session.issues_closed, "55 and 56 and 57 are GitHub's; 99 and 98 are commit keywords it did not link, 4066 is a loose word, 7 is another repository's").toEqual([55, 56, 57]);
+  });
+
+  it("#4160: when gh cannot say what a PR closed the run refuses and writes nothing, not a short list", () => {
+    rmSync(join(t.root, "fakegh", "pr-103.json"));
+    const before = readFileSync(join(t.root, "project-state.json"), "utf-8");
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("gh could not say which issues PR #103 closed");
+    expect(readFileSync(join(t.root, "project-state.json"), "utf-8")).toBe(before);
+  });
+
+  it("#4160 MUTANT: without the repository check another repository's #7 is listed as closed", () => {
+    // The real script's reading of the same input is the first test's [55, 56].
+    const m = runMutant("if (ref.url === `${repoUrl}/issues/${ref.number}` && ref.number > 0)", "if (ref.number > 0)", "--new-session");
+    expect(m.status, m.out).toBe(0);
+    expect(read().session.issues_closed, "the mutant lists 7").toEqual([55, 7, 56]);
+  });
+
+  it("#4160: an unknown flag, --help included, prints usage and exits non-zero without reading or writing state", () => {
+    const before = readFileSync(join(t.root, "project-state.json"), "utf-8");
+    const md = readFileSync(join(t.root, "PROJECT-STATE.md"), "utf-8");
+    for (const flag of ["--help", "--bogus"]) {
+      const r = run(flag);
+      expect(r.status, `${flag}: ${r.out}`).toBe(1);
+      expect(r.out).toContain("usage: bun scripts/update-project-state.ts");
+      expect(r.out, "refused before the state was read: a read would have said something about the record").toContain("nothing was read or written");
+      expect(readFileSync(join(t.root, "project-state.json"), "utf-8")).toBe(before);
+      expect(readFileSync(join(t.root, "PROJECT-STATE.md"), "utf-8")).toBe(md);
+    }
+    const ok = run("--check", "--bogus");
+    expect(ok.status, "a known flag beside an unknown one still refuses").toBe(1);
+    expect(ok.out).toContain("unknown argument: --bogus");
+  });
+
+  it("#4160 MUTANT: with the refusal exit set to 0 an unknown flag no longer refuses", () => {
+    expect(run("--bogus").status).toBe(1);
+    const m = runMutant("export const PROJECT_STATE_REFUSE_EXIT = 1;", "export const PROJECT_STATE_REFUSE_EXIT = 0;", "--bogus");
+    expect(m.status, m.out).toBe(0);
   });
 
   it("--check refuses the placeholder heading and passes once the writer has written it", () => {
