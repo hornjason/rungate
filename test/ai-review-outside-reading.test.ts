@@ -1088,6 +1088,25 @@ describe("AC-8 (#866/#871): the runtime's own directories are subtracted", () =>
         expect(outsideLine(r)).toContain(target);
       });
 
+      test("a pool slot's REAL checkout (_work/<repo>/<repo>/<file>) still refuses, and is named", () => {
+        const f = fixture();
+        const { path, sha } = runBaseline(f);
+        plantRoot(f, join("pool", "slot-3"));
+        const target = plant(f, join("pool", "slot-3", "_work", "repo", "repo", "x"));
+        const r = runDrift(f, path, sha);
+        expect(r.code, "a write into a sibling's real checkout was not refused").not.toBe(0);
+        expect(outsideLine(r)).toContain(target);
+      });
+
+      test("a sibling's _work/_PipelineMapping bookkeeping is exit 0", () => {
+        const f = fixture();
+        const { path, sha } = runBaseline(f);
+        plantRoot(f, join("pool", "slot-3"));
+        plant(f, join("pool", "slot-3", "_work", "_PipelineMapping", "repo", "PipelineFolder.json"));
+        const r = runDrift(f, path, sha);
+        expect(r.code, `_PipelineMapping was refused:\n${r.stderr}`).toBe(0);
+      });
+
       test("AC-15f holds with a root present: runner-4/_work/_diag/x still refuses", () => {
         const f = fixture();
         const { path, sha } = runBaseline(f);

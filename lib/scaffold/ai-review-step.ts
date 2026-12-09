@@ -3518,15 +3518,24 @@ export const AI_REVIEW_RUNNER_ROOT_MARKER_MAXDEPTH = 3;
 export const AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH = 3;
 
 /**
- * The pass-1 extension at each runner root: the files exactly
- * `AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH` below it, newer than the baseline, under
+ * The runner writes a real checkout at `<root>/_work/<repo>/<repo>/<file>`, one
+ * level past the `<root>/_work/<repo>/<file>` shape: the read covers both, so
+ * its maximum is one past `AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH`. `_work/_PipelineMapping`
+ * is the runner's own bookkeeping, written at depth 4 on every sibling job start,
+ * and is subtracted in the deep read only.
+ */
+export const AI_REVIEW_RUNNER_ROOT_DEEP_MAXDEPTH = 4;
+
+/**
+ * The pass-1 extension at each runner root: the files from * `AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH` to `..._DEEP_MAXDEPTH` below it, newer than the baseline, under
  * the same subtractions, merged into `outside` (#4166).
  */
 export function runnerDeepScript(): string {
   return `  if [ -n "\${runner_roots}" ]; then
     runner_deep=$(while IFS= read -r runner_root; do
       [ -n "\${runner_root}" ] || continue
-      find "\${runner_root}" -xdev -mindepth ${AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH} -maxdepth ${AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH} -type f \\
+      find "\${runner_root}" -xdev -mindepth ${AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH} -maxdepth ${AI_REVIEW_RUNNER_ROOT_DEEP_MAXDEPTH} -type f \\
+        -not -path "*/_work/_PipelineMapping/*" \\
         -newer "\${${AI_REVIEW_TREE_BEFORE_VAR}}" \\
         -not -path "\${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \\
         -not -path "\${RUNNER_TEMP:-/nonexistent-temp}/*" \\
