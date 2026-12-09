@@ -61,14 +61,15 @@ describe("#4196: the collect step copies each verifier's own vote and nothing el
       writeFileSync(output, "");
       const script = join(root, "collect.sh");
       writeFileSync(script, buildSameFindingCollectScript());
-      const r = Bun.spawnSync(["bash", script], {
+      const r = Bun.spawnSync(["bash", "-e", script], {
         cwd: root,
-        env: { PATH: process.env.PATH ?? "", [AI_REVIEW_BALLOT_DIR_ENV]: ballots, GITHUB_OUTPUT: output },
+        env: { PATH: process.env.PATH ?? "", [AI_REVIEW_BALLOT_DIR_ENV]: ballots, GITHUB_OUTPUT: output, RUNNER_TEMP: root },
       });
       expect(r.exitCode).toBe(0);
       let files: string[] = [];
       try {
-        files = readdirSync(join(ballots, "same-finding")).sort();
+        const published = /^same_finding_dir=(.*)$/m.exec(readFileSync(output, "utf8"))?.[1] ?? "";
+        files = readdirSync(published).sort();
       } catch {
         files = [];
       }
@@ -83,7 +84,7 @@ describe("#4196: the collect step copies each verifier's own vote and nothing el
       for (let k = 1; k <= 3; k++) writeFileSync(join(b, `verifier-${k}`, AI_REVIEW_SAME_FINDING_BASENAME), `{"pairs":[]}`);
     });
     expect(r.files).toEqual(["verifier-1.json", "verifier-2.json", "verifier-3.json"]);
-    expect(r.out).toMatch(/^same_finding_dir=.*\/same-finding\n$/);
+    expect(r.out).toMatch(/^same_finding_dir=.*\/ai-review-same-finding\.[A-Za-z0-9]+\n$/);
   });
 
   test("a missing file and a symlink are not gathered", () => {
@@ -92,6 +93,15 @@ describe("#4196: the collect step copies each verifier's own vote and nothing el
       writeFileSync(join(b, "elsewhere.json"), `{"pairs":[]}`);
       symlinkSync(join(b, "elsewhere.json"), join(b, "verifier-2", AI_REVIEW_SAME_FINDING_BASENAME));
       // verifier-3 wrote none.
+    });
+    expect(r.files).toEqual(["verifier-1.json"]);
+  });
+
+  test("files planted where the old flat directory sat are not published: a verifier cannot supply another's vote", () => {
+    const r = run(b => {
+      writeFileSync(join(b, "verifier-1", AI_REVIEW_SAME_FINDING_BASENAME), `{"pairs":[]}`);
+      mkdirSync(join(b, "same-finding"), { recursive: true });
+      for (const k of [2, 3]) writeFileSync(join(b, "same-finding", `verifier-${k}.json`), `{"pairs":[]}`);
     });
     expect(r.files).toEqual(["verifier-1.json"]);
   });

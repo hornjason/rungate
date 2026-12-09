@@ -691,7 +691,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Write the same-finding questions the verifier group votes on, or list the pairs its ballots voted on",
     usage:
       "rungate same-finding-pairs queries --findings <findings.json> --threads <threads.json> --root <checkout> " +
-      "--out <queries.json>   |   rungate same-finding-pairs list <ballot-dir>   (both exit 0; an unreadable " +
+      "--out <queries.json>   |   rungate same-finding-pairs list <ballot-dir>   (an unreadable " +
       "input writes an empty question list and says why)",
   },
 };
