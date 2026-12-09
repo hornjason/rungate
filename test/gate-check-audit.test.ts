@@ -806,8 +806,8 @@ describe("SC-2520, SC-2521 (#1555): every way a warn path can terminate", () => 
 });
 
 // ── the environments the gate suite reads ───────────────────────────────────
-// The two tests that read workflows/ship.js here went with the file (ADR-051,
-// CRC-M21); the enumeration of reads below reads only the gate suite.
+// The two tests that read workflows/ship.js here went with the file (ADR-051);
+// the enumeration of reads below reads only the gate suite.
 
 describe("the gate suite's environments reads are enumerated", () => {
   test("every environments read in the gate suite is still enumerated", () => {

@@ -18,7 +18,7 @@
  *   state.evidencePrevalidation → {"verdict":"PASS", acs: [… all "ok" …]}
  *
  * The workflow's inlined copy of the retirement rule, and the test that drove
- * both copies over one matrix, went with the pipeline (ADR-051, CRC-M21); this
+ * both copies over one matrix, went with the pipeline (ADR-051); this
  * file drives the library's rule.
  */
 import { describe, expect, test } from "bun:test";

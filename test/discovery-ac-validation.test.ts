@@ -4,7 +4,7 @@
  * This file used to drive `workflows/ship.js`'s inlined copy of the AC rules
  * over a parity matrix against `ACSchema` (#269), and to read the Discovery
  * prompt out of the workflow. Those tests read the ship pipeline, which
- * ADR-051 retires (CRC-M21), and went with it. What stays reads no workflow:
+ * ADR-051 retires, and went with it. What stays reads no workflow:
  * no source file outside `lib/evidence-satisfiability.ts` may define a second
  * clause of the evidence decider.
  */

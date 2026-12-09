@@ -4,19 +4,13 @@
       "owner": "w/4204-rg-w456",
       "paths": [
         "test/discovery-ac-validation.test.ts",
-        "test/dry-run-evidence-quality.test.ts",
         "test/evidence-satisfiability.test.ts",
-        "test/files-changed-path-shape.test.ts",
         "test/gate-check-audit.test.ts",
         "test/gate-refusal-currency.test.ts",
         "test/gate-vacuous-checks.test.ts",
         "test/hill-climb-section-selector.test.ts",
         "specs/HARNESS-STANDARD.md",
-        "specs/HARNESS-GATES.md",
-        "specs/GATE-CONTRACTS-SPEC.md",
-        "specs/INSTRUCTION-COMPLIANCE-SPEC.md",
-        "evals/ai-review-control/base-keeps.txt",
-        "test/ticked-sc-cover.test.ts"
+        "evals/ai-review-control/base-keeps.txt"
       ],
       "issue": 4204
     }

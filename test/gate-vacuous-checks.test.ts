@@ -243,7 +243,7 @@ describe("#176 local-api-validated: an unmeasured api is a red state", () => {
     // so `environments.local.api` was PASS on every run of every configured
     // project and the check below had nothing left to catch.
     // (The half that read workflows/ship.js for that expression went with the
-    // file, ADR-051 / CRC-M21.)
+    // file, ADR-051.)
     //
     // The executing half: the recorder, handed a commit and nothing else,
     // leaves the field alone rather than inventing a value for it.
