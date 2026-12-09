@@ -34,6 +34,7 @@ const CRITERION = /\b[A-Z]+(?:-[A-Z]?\d+)+\b/g;
 
 /** AGENTS.md rule 3. Google's distribution: ~90% of changes touch fewer than ten files. */
 import { readFences } from "./markdown-fence";
+import { PRE_PR_RULE_CRITERIA } from "./pre-pr-evidence";
 
 export const MAX_FILES = 9;
 
@@ -766,7 +767,9 @@ export function readPlannedIssue(body: string | null | undefined): PlannedIssueR
 const NON_TEST_KINDS: Readonly<Record<string, (id: string) => string>> = {
   run: id =>
     [
-      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder (\`bun scripts/pre-pr-evidence-reading.ts --record\`), which records only while its window is open (its window start is read from git, ADR-046), so never hand-write that line: leave the criterion unticked and say what is left.`,
+      PRE_PR_RULE_CRITERIA.includes(id)
+        ? `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder (\`bun scripts/pre-pr-evidence-reading.ts --criterion ${id} --record\`), which records only while its window is open (its window start is read from git, ADR-046), so never hand-write that line: leave the criterion unticked and say what is left.`
+        : `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` (ADR-046), but no rungate tool records this criterion's run yet (the run-proof recorder reads only the pre-PR artefact criteria), so never hand-write that line: leave the criterion unticked and say what is left.`,
       "Name the command that takes the reading, and what it must print for the criterion to be met.",
     ].join(" "),
   measurement: id =>
