@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4191-nuc-w158",
+      "paths": [
+        "package.json",
+        "SUCCESS.md",
+        ".github/workflows"
+      ],
+      "issue": 4191
+    }
+  ]
+}
