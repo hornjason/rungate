@@ -568,6 +568,8 @@ describe("#4165: daOwnedFilesNamed reads the DA-owned root files a Files section
 
   test("a name inside a longer word is not read", () => {
     expect(daOwnedFilesNamed(under("- `MY-SUCCESS.md`", "- `SUCCESS.mdx`"))).toEqual([]);
+    expect(daOwnedFilesNamed(under("- `./SUCCESS.md:5`"))).toEqual(["SUCCESS.md"]);
+    expect(daOwnedFilesNamed(under("- `../SUCCESS.md`", "- `docs/./SUCCESS.md`"))).toEqual([]);
   });
 
   test("#4143's Files section as filed (recorded 2026-12-09) answers [\"SUCCESS.md\"]", () => {
