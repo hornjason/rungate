@@ -13344,8 +13344,10 @@ if [ "$scope_word" != '${AI_REVIEW_SCOPE_DIFF_WORD}' ]; then finish ''; fi
 if [ -z "$${AI_REVIEW_CHANGED_FILES_PATH_VAR}" ] || [ ! -s "$${AI_REVIEW_CHANGED_FILES_PATH_VAR}" ]; then
   unconfined "the changed-file list is absent or empty, so there is no scope to confine to."
 fi
-# #4138: the cited-file list sits beside the changed-file list; a stale one never survives.
-cited_out="$(dirname "$${AI_REVIEW_CHANGED_FILES_PATH_VAR}")/${AI_REVIEW_CITED_FILES_BASENAME}"
+# #4138: the cited-file list sits beside the changed-file list; on a diff round
+# a stale one never survives.
+cited_out="$${AI_REVIEW_CHANGED_FILES_PATH_VAR}"
+cited_out="$${'{'}cited_out%/*}/${AI_REVIEW_CITED_FILES_BASENAME}"
 rm -f "$cited_out"
 tmpd="$RUNNER_TEMP"
 if [ -z "$tmpd" ]; then tmpd=/tmp; fi
@@ -13393,7 +13395,7 @@ if [ -n "$${AI_REVIEW_INTENT_PATH_VAR}" ] && [ -f "$${AI_REVIEW_INTENT_PATH_VAR}
         s = w[i]
         sub(/^(\.\/)+/, "", s)
         sub(/\.+$/, "", s)
-        if (s != "" && (s in t) && !(s in seen)) { seen[s] = 1; print s }
+        if (s != "" && s !~ /^-/ && (s in t) && !(s in seen)) { seen[s] = 1; print s }
       }
     }' > "$cited_list" || true
   if [ -s "$cited_list" ]; then

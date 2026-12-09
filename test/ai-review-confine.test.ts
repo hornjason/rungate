@@ -50,6 +50,8 @@ function runConfine(opts: {
   script?: string;
   /** The intent file's text; null or absent writes no file. */
   intent?: string | null;
+  /** A cited-file list an earlier attempt left in the prepare directory. */
+  staleCited?: string | null;
 }): Run & { cited: string | null } {
   const root = mkdtempSync(join(tmpdir(), "confine-"));
   try {
@@ -82,6 +84,7 @@ function runConfine(opts: {
       env[AI_REVIEW_INTENT_PATH_VAR] = it;
     }
     const citedPath = join(root, AI_REVIEW_CITED_FILES_BASENAME);
+    if (opts.staleCited != null) writeFileSync(citedPath, opts.staleCited);
     // GitHub runs every step as `bash -e {0}`: drive the same shell, so a pipeline
     // that exits 1 on an empty match (grep) aborts here as it would there.
     const r = Bun.spawnSync(["bash", "-e", "-c", opts.script ?? buildConfineScript()], { cwd: repo, env });
@@ -199,6 +202,24 @@ describe("CRC-N2 confine step: a diff round's reads", () => {
     const full = runConfine({ scope: "full", changed: ["a.ts"], intent: intentOf("dir/c.ts:1") });
     expect(full.deny).toBe("");
     expect(full.cited).toBeNull();
+  });
+
+  test("a sentence-final period, a ./ prefix, a repeat and a leading dash are each handled", () => {
+    const r = runConfine({
+      scope: "diff",
+      changed: ["a.ts"],
+      files: ["a.ts", "dir/c.ts", "dir/d.ts", "-flag.ts"],
+      intent: intentOf("See ./dir/c.ts. Again dir/c.ts:9, and -flag.ts too."),
+    });
+    expect(r.cited).toBe("dir/c.ts\n");
+    expect(rules(r.deny)).not.toContain("Read(./dir/c.ts)");
+    expect(rules(r.deny)).toContain("Read(./dir/d.ts)");
+  });
+
+  test("a stale cited-file list from an earlier attempt does not survive a diff round that cites nothing", () => {
+    const stale = "lib/stale.ts\n";
+    const r = runConfine({ scope: "diff", changed: ["a.ts"], intent: intentOf("nothing named"), staleCited: stale });
+    expect(r.cited).toBeNull();
   });
 
   test("a mutant that ignores the intent leaves the cited file refused", () => {
