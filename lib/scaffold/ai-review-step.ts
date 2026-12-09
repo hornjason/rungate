@@ -5263,7 +5263,7 @@ export const AI_REVIEW_LEDGER_VERSION_FIELD = "version";
  *   `null` when no carry file was readable or it stated no scope. A reader
  *   then counts the narrowed rounds without replaying the gates.
  * - `AI_REVIEW_LEDGER_SCOPE_READS_FIELD`: on a `diff` round, one entry per
- *   review run, `{run, outcome, reasons, outside_scope, outside_scope_count, denied}`,
+ *   review run, `{run, outcome, reasons, outside_scope, outside_scope_count, unresolved_calls, unresolved_calls_count, denied}`,
  *   read by `rungate read-review-execution --scope-json`. On any other round,
  *   `null`: no reading is owed, and the scope word beside it says why.
  *
@@ -5273,6 +5273,12 @@ export const AI_REVIEW_LEDGER_VERSION_FIELD = "version";
  * be told from a reviewer that never tried. `null` means there is no count to
  * trust: the reader did not report it (a pin that predates #3681), or the run
  * is UNMEASURED (a missing transcript has no refusals to count), never `0`.
+ *
+ * `unresolved_calls` (#4145) names each call the reader could not sort, as
+ * `<tool>:<rule>` (rules: `UnresolvedCallRule`), distinct and capped like the
+ * paths, with `unresolved_calls_count` beside it. It is `null`, never `[]`,
+ * when the reader did not report the list (a pin that predates #4145), so
+ * *not read* stays apart from *none*.
  *
  * A run whose reading could not be taken is UNMEASURED and names why: the
  * reader's own reason (a missing transcript is `EXECUTION_FILE_ABSENT`), or
@@ -14096,11 +14102,12 @@ ${roundTranscriptsShell("scope_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
           and (.outcome == "CONFINED" or .outcome == "WIDENED" or .outcome == "UNMEASURED")
           and (.outsideScope | type) == "array" and (.reasons | type) == "array")
         | ([.outsideScope[] | .path? | strings] | unique) as \$paths
-        | {run: \$k, outcome, reasons, outside_scope: [\$paths[:\$max][] | .[0:${AI_REVIEW_LEDGER_SCOPE_PATH_CHARS}]], outside_scope_count: (\$paths | length), denied: (if .outcome != "UNMEASURED" and (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \\
+        | (if (.unresolvedCalls | type) == "array" then ([.unresolvedCalls[] | select(type == "object") | (.tool? | strings) as \$t | (.rule? | strings) as \$r | (\$t + ":" + \$r)] | unique) else null end) as \$calls
+        | {run: \$k, outcome, reasons, outside_scope: [\$paths[:\$max][] | .[0:${AI_REVIEW_LEDGER_SCOPE_PATH_CHARS}]], outside_scope_count: (\$paths | length), unresolved_calls: (if \$calls == null then null else [\$calls[:\$max][] | .[0:${AI_REVIEW_LEDGER_SCOPE_PATH_CHARS}]] end), unresolved_calls_count: (if \$calls == null then null else (\$calls | length) end), denied: (if .outcome != "UNMEASURED" and (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \\
       || [ -z "\${scope_one}" ]; then
       # \`printf -v\` and no substitution: this is the fallback, and under
       # \`bash -e\` a failing \`\$(…)\` here would abort the recorder (#1110).
-      printf -v scope_one '{"run":%s,"outcome":"UNMEASURED","reasons":["%s"],"outside_scope":[],"outside_scope_count":0,"denied":null}' "\${scope_k}" '${AI_REVIEW_SCOPE_READER_FAILED}'
+      printf -v scope_one '{"run":%s,"outcome":"UNMEASURED","reasons":["%s"],"outside_scope":[],"outside_scope_count":0,"unresolved_calls":null,"unresolved_calls_count":null,"denied":null}' "\${scope_k}" '${AI_REVIEW_SCOPE_READER_FAILED}'
       ledger_note "the scope reader printed no reading for review run \${scope_k} (${AI_REVIEW_SCOPE_READER_FAILED}): this step was handed no published version, or that version's ${AI_REVIEW_READING_COMMAND} has no --scope-json, or bunx could not run it. That run's reads are recorded as UNMEASURED, not as CONFINED."
     fi
     if ! scope_reads=\$(printf '%s' "\${scope_reads}" | jq -c --argjson one "\${scope_one}" '. + [\$one]'); then
