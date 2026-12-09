@@ -102,19 +102,9 @@ export function declaredFiles(body: string): string[] {
 export function daOwnedFilesNamed(body: string): string[] {
   const lines = filesSectionLines(body);
   return DA_OWNED_STATE.filter(name => {
-    // `./SUCCESS.md` is the root file too; `docs/SUCCESS.md` and `../SUCCESS.md` are not.
-    const re = new RegExp(`(?:(?<![\\w./-])|(?<=(?<![\\w./-])\\./))${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`);
+    const re = new RegExp(`(?<![\\w./-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`);
     return lines.some(line => re.test(line));
   });
-}
-
-/**
- * The DA-owned root files (#296) among an already-read file list — #4165. The
- * list may come from a trusted marked comment (`./SUCCESS.md` reads as
- * `SUCCESS.md`), which `daOwnedFilesNamed` cannot see because it reads the body.
- */
-export function daOwnedAmong(files: readonly string[]): string[] {
-  return DA_OWNED_STATE.filter(name => files.includes(name));
 }
 
 /** The lines under the file-list heading, outside any fenced block. */
