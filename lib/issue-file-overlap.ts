@@ -108,6 +108,15 @@ export function daOwnedFilesNamed(body: string): string[] {
   });
 }
 
+/**
+ * The DA-owned root files (#296) among an already-read file list — #4165. The
+ * list may come from a trusted marked comment (`./SUCCESS.md` reads as
+ * `SUCCESS.md`), which `daOwnedFilesNamed` cannot see because it reads the body.
+ */
+export function daOwnedAmong(files: readonly string[]): string[] {
+  return DA_OWNED_STATE.filter(name => files.includes(name));
+}
+
 /** The lines under the file-list heading, outside any fenced block. */
 function filesSectionLines(body: string): string[] {
   const at = headingOccurrencesOf(body, FILES_HEADING)[0];

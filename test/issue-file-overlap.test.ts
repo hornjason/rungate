@@ -38,6 +38,7 @@ import {
   asIssueFiles,
   collisionsWith,
   contestedFiles,
+  daOwnedAmong,
   daOwnedFilesNamed,
   declaredFiles,
   fileOverlapGroups,
@@ -589,17 +590,19 @@ describe("#4165: daOwnedFilesNamed reads the DA-owned root files a Files section
   });
 });
 
-describe("#4165: a trusted marked comment cannot carry a DA-owned root file past the body-only guard", () => {
-  test("issueFilesReading drops a root file named in a marked comment, so the guard has nothing to miss", () => {
-    const comments = [
-      {
-        body: "<!-- rungate:files -->\n- `SUCCESS.md`\n- `project-state.json`",
-        user: { login: "rungate-bot" },
-        author_association: "OWNER",
-        created_at: "2026-12-09T00:00:00Z",
-      },
-    ] as any;
-    const r = issueFilesReading("## Files this will change\n\nNot named yet\n", comments);
-    expect(r.files).toEqual([]);
+describe("#4165: a DA-owned file named only in a trusted marked comment is still seen", () => {
+  const marked = (body: string) =>
+    [{ body, user: { login: "rungate-bot" }, author_association: "OWNER", created_at: "2026-12-09T00:00:00Z" }] as any;
+  const none = "## Files this will change\n\nNot named yet\n";
+
+  test("./SUCCESS.md in a marked comment reads as SUCCESS.md and daOwnedAmong names it", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- `./SUCCESS.md`\n- `lib/a.ts`"));
+    expect(r.from).toBe("comment");
+    expect(daOwnedAmong(r.files)).toEqual(["SUCCESS.md"]);
+  });
+
+  test("an ordinary comment list names no DA-owned file (the case can fail)", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- `lib/a.ts`"));
+    expect(daOwnedAmong(r.files)).toEqual([]);
   });
 });
