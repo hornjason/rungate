@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4106-rg-w435",
+      "paths": [
+        "lib/ai-review-split.ts",
+        "lib/ai-review-suppression.ts",
+        "test/ai-review-split-demotion.test.ts"
+      ],
+      "issue": 4106
+    }
+  ]
+}

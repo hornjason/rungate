@@ -884,6 +884,29 @@ describe("#3557: a needs: run criterion's successor asks for the run proof, neve
       expect(body).not.toContain("proved-by: run");
     }
   });
+
+  // #4178: the recorder reads merged PRs for the pre-PR artefact criteria and nothing
+  // else, and a consumer's package does not ship it. Naming it for TST-1 sent three
+  // fleetglass issues to a tool that cannot read their run.
+  test("#4178: a consumer's needs: run criterion is not sent to a recorder that cannot read it", () => {
+    const body = plan(RUN_SPEC);
+    expect(body).not.toContain("pre-pr-evidence-reading");
+    expect(body).toContain("no rungate tool records this criterion's run yet");
+    expect(body).toContain("never hand-write that line");
+    expect(body).toContain("a command that ran, and a dated reading anyone can re-take");
+    expect(body).toContain("Name the command that takes the reading, and what it must print for the criterion to be met.");
+  });
+
+  test("#4178: a pre-PR artefact criterion (the rule-checked ones) still names the recorder", () => {
+    for (const id of ["CRC-A1", "CRC-A2"]) {
+      const text = RUN_SPEC.replaceAll("TST-1", id);
+      const p = planSuccessors({ number: 5, names: [id] }, [{ id, source: "specs/FIX.md" }], path => (path === "specs/FIX.md" ? text : null), MILESTONES);
+      if ("why" in p) throw new Error(p.why);
+      const body = p.file[0]!.body;
+      expect(body).toContain(`bun scripts/pre-pr-evidence-reading.ts --criterion ${id} --record`);
+      expect(body).not.toContain("no rungate tool records");
+    }
+  });
 });
 
 // #3888: rungate #3768, CRC-B8's only open issue, closed with CRC-B8 unticked and

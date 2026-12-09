@@ -1874,3 +1874,146 @@ describe("SC-2852: criterionAnswer reads `serves no criterion` in any letter cas
     expect(nearMissDeclaration("Serves No Criterion")).toBeNull();
   });
 });
+
+// #4185: `--write` printed `wrote 2 Criteria cell(s)` on PR #4119 while a read
+// of the board still held both old values. The count is now cells READ BACK.
+describe("#4185: --write counts the cells it read back, not the cells it planned", () => {
+  const SPEC = "- [ ] SC-9: a thing is true\n";
+  const item = (id: string, number: number, cell: string, status = "Backlog") => ({
+    id,
+    fieldValueByName: cell === "" ? null : { text: cell },
+    status: { name: status },
+    content: {
+      number,
+      title: `issue ${number}`,
+      body: "serves SC-9",
+      state: "OPEN",
+      repository: { nameWithOwner: "o/r" },
+      milestone: null,
+      labels: { pageInfo: { hasNextPage: false }, nodes: [] },
+      assignees: { totalCount: 0 },
+      issueDependenciesSummary: { blockedBy: 0, totalBlockedBy: 0 },
+    },
+  });
+  const page = (items: unknown[]) => ({
+    node: {
+      field: { id: "F", name: "Criteria", dataType: "TEXT" },
+      items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: items },
+    },
+  });
+
+  /** `afterWrite(cellOf)` chooses what the board reads once the mutations ran. */
+  function run(
+    afterWrite: (planned: Map<string, string>) => Map<string, string> | "throw",
+    extra: string[] = [],
+    statusAfter: (planned: Map<string, string>) => Map<string, string> = planned => planned,
+    initial = "",
+  ) {
+    const root = mkdtempSync(join(tmpdir(), "rungate-bm-4185-"));
+    mkdirSync(join(root, "specs"));
+    writeFileSync(join(root, "specs", "X.md"), SPEC);
+    const planned = new Map<string, string>();
+    const plannedStatus = new Map<string, string>();
+    let wrote = false;
+    let boardReads = 0;
+    const client: any = {
+      graphql: async (query: string, vars: any) => {
+        if (query.includes("updateProjectV2ItemFieldValue")) {
+          wrote = true;
+          if (vars.v !== undefined) planned.set(vars.i, vars.v);
+          if (vars.o !== undefined) plannedStatus.set(vars.i, vars.o === "o1" ? "Ready" : "Backlog");
+          return { updateProjectV2ItemFieldValue: { projectV2Item: { id: vars.i } } };
+        }
+        if (query.includes('field(name:"Status")')) {
+          return { node: { field: { id: "S", options: [{ id: "o1", name: "Ready" }, { id: "o2", name: "Backlog" }] } } };
+        }
+        if (query.includes("pullRequests") || query.includes("issues(")) {
+          const none = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+          const open = [11, 12].map(number => ({ number, body: "", assignees: { totalCount: 0 }, comments: { totalCount: 0 } }));
+          return { repository: { pullRequests: none, issues: { ...none, nodes: open } } };
+        }
+        boardReads++;
+        if (initial && boardReads > 1) throw new Error("second board read");
+        if (!wrote) return page([item("A", 11, initial), item("B", 12, initial)]);
+        const after = afterWrite(planned);
+        if (after === "throw") throw new Error("read-back refused");
+        const st = statusAfter(plannedStatus);
+        return page([
+          item("A", 11, after.get("A") ?? "", st.get("A") ?? "Backlog"),
+          item("B", 12, after.get("B") ?? "", st.get("B") ?? "Backlog"),
+        ]);
+      },
+    };
+    const out: string[] = [];
+    const err: string[] = [];
+    const log = console.log;
+    const error = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void err.push(a.join(" "));
+    const done = boardMirrorMain(["--project", "P", "--spec", "specs/X.md", "--project-root", root, "--write", ...extra], client);
+    return done
+      .finally(() => {
+        console.log = log;
+        console.error = error;
+        rmSync(root, { recursive: true, force: true });
+      })
+      .then(code => ({ code, out: out.join("\n"), err: err.join("\n") }));
+  }
+
+  test("every cell reads back as planned: `wrote 2 of 2`, exit 0", async () => {
+    const r = await run(planned => planned);
+    expect(r.out).toContain("wrote 2 of 2 Criteria cell(s)");
+    expect(r.code).toBe(0);
+  });
+
+  test("one cell reads back unchanged: named with planned and read values, `wrote 1 of 2`, refusal exit", async () => {
+    const r = await run(planned => new Map([...planned, ["B", ""]]));
+    expect(r.out).toContain("wrote 1 of 2 Criteria cell(s)");
+    expect(r.out).not.toContain("wrote 2");
+    expect(r.err).toContain(`#12 Criteria: planned "SC-9", read ""`);
+    expect(r.code).toBe(REFUSAL_EXIT);
+  });
+
+  test("a run with nothing to write reads the board once and never refuses on a second read", async () => {
+    const r = await run(p => p, [], p => p, "SC-9");
+    expect(r.code).toBe(0);
+    expect(r.err).not.toContain("could not be read back after writing");
+    expect(r.out).toContain("wrote 0 of 0");
+  });
+
+  test("--json: the count goes to stderr, so stdout stays the JSON document", async () => {
+    const r = await run(p => p, ["--json"]);
+    expect(r.out).not.toContain("wrote 2 of 2");
+    expect(r.err).toContain("wrote 2 of 2 Criteria cell(s)");
+    expect(r.code).toBe(0);
+  });
+
+  test("a read-back that throws is UNMEASURED, names the cells, never prints the planned count", async () => {
+    const r = await run(() => "throw");
+    expect(r.err).toContain("could not be read back after writing");
+    expect(r.err).toContain("#11 Criteria");
+    expect(r.err).toContain("#12 Criteria");
+    expect(r.out).not.toContain("wrote");
+    expect(r.code).toBe(REFUSAL_EXIT);
+  });
+
+  test("--ready: a Status value that reads back unchanged is counted out, named, and refuses", async () => {
+    const ready = ["--ready", "--repo", "o/r"];
+    const ok = await run(p => p, ready);
+    expect(ok.err).not.toContain("Nothing written");
+    expect(ok.out).toMatch(/wrote 2 of 2 Criteria cell\(s\) and 1 of 1 Status value\(s\)/);
+    expect(ok.code).toBe(0);
+    const bad = await run(p => p, ready, planned => new Map([...planned, ["A", "Backlog"]]));
+    expect(bad.out).toMatch(/and 0 of 1 Status value\(s\)/);
+    expect(bad.err).toContain(`#11 Status: planned "Ready", read "Backlog"`);
+    expect(bad.code).toBe(REFUSAL_EXIT);
+  });
+
+  test("the exit constant is the one the refusal uses, and the read-back goes through ITEMS_QUERY", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
+    const tail = src.slice(src.indexOf("if (!values.write) return 0;"));
+    expect(tail).toContain("readBackCells(");
+    expect(tail).toContain("return refused ? REFUSAL_EXIT : 0;");
+    expect(src.slice(src.indexOf("export async function readBackCells"))).toContain("client.graphql(ITEMS_QUERY");
+  });
+});
