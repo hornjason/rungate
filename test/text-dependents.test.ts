@@ -934,3 +934,53 @@ describe("#4051: a bare call token is not an anchor", () => {
     expect(targetRouted(src, "parseHTTPSRESPONSE(")).toBe(false);
   });
 });
+
+// #4177: the walk outward from a reader that is not a test file. On merged PRs #4081,
+// #4107 and #4116 this router added 392, 175 and 181 tests, nearly all through a
+// production reader (`lib/scaffold/steps.ts`) whose importers are everything.
+describe("#4177: a production reader routes the tests that import it, not the import closure", () => {
+  const fixture = (): string => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4177-"));
+    made.push(root);
+    put(root, "workflows/subject.js", SUBJECT);
+    // A production reader: lifts the probe region as text.
+    put(
+      root,
+      "lib/reader.ts",
+      'import { readFileSync } from "fs";\n' +
+        'export const S = readFileSync("workflows/subject.js", "utf-8");\n' +
+        "export const decl = /^const probeTarget = config\\.probe \\|\\| null$/m.exec(S);\n",
+    );
+    put(root, "test/reader.test.ts", 'import { decl } from "../lib/reader";\nexport const d = decl;\n');
+    // Two hops away: a production file importing the reader, and a test importing that.
+    put(root, "lib/mid.ts", 'import { decl } from "./reader";\nexport const m = decl;\n');
+    put(root, "test/far.test.ts", 'import { m } from "../lib/mid";\nexport const f = m;\n');
+    // A test helper that reads the region, one more helper over it, and a test over both.
+    put(
+      root,
+      "test/helpers/lift.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("workflows/subject.js", "utf-8");\n' +
+        "export const decl = /^const probeTarget = config\\.probe \\|\\| null$/m.exec(S);\n",
+    );
+    put(root, "test/helpers/wrap.ts", 'import { decl } from "./lift";\nexport const w = decl;\n');
+    put(root, "test/through-helpers.test.ts", 'import { w } from "./helpers/wrap";\nexport const t = w;\n');
+    return root;
+  };
+
+  test("the test that imports the production reader runs; the test two hops away does not", () => {
+    const r = textDependents(fixture(), touching(7));
+    expect(r.reading, r.unmeasuredReasons.join("; ")).toBe("MEASURED");
+    expect(readersOf(r)).toContain("lib/reader.ts");
+    expect(r.tests, "the test that imports the reader directly was dropped").toContain("test/reader.test.ts");
+    expect(r.tests, "a test two import hops from the reader was routed").not.toContain("test/far.test.ts");
+  });
+
+  test("a test helper's importers are still walked through other helpers", () => {
+    const r = textDependents(fixture(), touching(7));
+    expect(readersOf(r)).toContain("test/helpers/lift.ts");
+    expect(r.tests, "a test reaching the lifting helper through a second helper was dropped").toContain(
+      "test/through-helpers.test.ts",
+    );
+  });
+});
