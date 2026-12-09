@@ -1504,6 +1504,13 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(ok.out).toContain("unknown argument: --bogus");
   });
 
+  it("#4160: --skip-tests, which the sync hook and the pre-commit hook pass, is still accepted", () => {
+    // This fixture's session is dated 2026-01-01, so a run that reaches the state refuses on the dating: past argv, which is the point.
+    const r = run("--skip-tests");
+    expect(r.out).not.toContain("unknown argument");
+    expect(r.out, "the run read the state, so the flag was accepted").toContain("A session is dated the day it is written");
+  });
+
   it("#4160 MUTANT: with the refusal exit set to 0 an unknown flag no longer refuses", () => {
     expect(run("--bogus").status).toBe(1);
     const m = runMutant("export const PROJECT_STATE_REFUSE_EXIT = 1;", "export const PROJECT_STATE_REFUSE_EXIT = 0;", "--bogus");

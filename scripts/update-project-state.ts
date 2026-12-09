@@ -48,10 +48,11 @@ const CHECK = process.argv.slice(2).includes("--check");
 /** `--new-session`: append session N+1, its mechanical parts read from git (#4092). */
 const NEW_SESSION = process.argv.slice(2).includes("--new-session");
 // #4160: an unknown flag, `--help` included, is no request to run: it prints usage before any state is read or written.
-const UNKNOWN_FLAGS = process.argv.slice(2).filter(a => a !== "--check" && a !== "--new-session");
+// `--skip-tests` is documented in the header and passed by ProjectStateSync.hook.ts and the generated pre-commit hook; it is accepted and changes nothing here.
+const UNKNOWN_FLAGS = process.argv.slice(2).filter(a => a !== "--check" && a !== "--new-session" && a !== "--skip-tests");
 if (UNKNOWN_FLAGS.length > 0) {
   console.error(`project-state: unknown argument${UNKNOWN_FLAGS.length === 1 ? "" : "s"}: ${UNKNOWN_FLAGS.join(" ")}`);
-  console.error("usage: bun scripts/update-project-state.ts [--check | --new-session]");
+  console.error("usage: bun scripts/update-project-state.ts [--check | --new-session] [--skip-tests]");
   console.error("  (no flag)       render PROJECT-STATE.md from project-state.json and stamp today");
   console.error("  --check         compare the markdown with a render of the record, write nothing");
   console.error("  --new-session   append session N+1, its PRs and closed issues read from git and GitHub");
