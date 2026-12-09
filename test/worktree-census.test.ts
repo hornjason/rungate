@@ -971,10 +971,10 @@ describe("#4236: a head the merged PR head moved past only through clean merges 
     git(src, "checkout", "-q", "main");
     writeFileSync(join(src, conflict ? "a.ts" : "b.ts"), conflict ? "export const a = 3;\n" : "export const b = 2;\n");
     commit(src, "main moves on");
-    git(src, "checkout", "-q", "feature");
     const root = join(scratchDir("reverse-wt"), "clone");
     execFileSync("git", ["clone", "-q", src, root], { stdio: "pipe" });
     git(root, "checkout", "-q", "-B", "feature", "origin/feature");
+    git(src, "checkout", "-q", "feature"); // after the clone, so origin/HEAD is main
     return { src, root };
   }
 

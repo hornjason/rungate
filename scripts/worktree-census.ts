@@ -79,7 +79,7 @@
 import { execFileSync } from "child_process";
 import { lstatSync, readdirSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
-import { landedOnMain, movedOnlyByCleanMerges } from "../lib/worktree-landed";
+import { headBehindByCleanMerges, landedOnMain, movedOnlyByCleanMerges } from "../lib/worktree-landed";
 export { movedOnlyByCleanMerges };
 import { configuredRebuiltIgnored } from "../lib/config-loader";
 import { regeneratedLiteralPaths } from "../lib/scaffold/owned-files";
@@ -322,6 +322,12 @@ export function mergeReading(
       // Moved past the merged head: finished all the same when that move is
       // nothing but clean merges of the base (#4120).
       if (movedOnlyByCleanMerges(record.path, record.head, slot.merged.headRefOid)) {
+        return took({ state: "MERGED" as MergeState, pr: slot.merged.number });
+      }
+      // And the other way: the merged head moved past HEAD, through clean
+      // merges of the base GitHub added (update-branch) that this worktree
+      // never fetched (#4236).
+      if (headBehindByCleanMerges(record.path, record.head, slot.merged.headRefOid)) {
         return took({ state: "MERGED" as MergeState, pr: slot.merged.number });
       }
       return took({ state: "MERGED_BUT_MOVED" as MergeState, pr: slot.merged.number });
