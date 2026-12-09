@@ -21,11 +21,11 @@
  *
  * ## What it refuses, and what it deliberately does not
  *
- * Six refusals, in the order the script reaches them. The first three refuse
+ * Seven refusals, in the order the script reaches them. The first three refuse
  * whatever `RUNGATE_REQUIRE_CLOSING_REF` says; the last two only when it is
- * the string `true`, and are an annotation otherwise. The sixth, #4134, sits
- * between 2 and 3 and also refuses whatever the switch says; it is listed
- * after the five.
+ * the string `true`, and are an annotation otherwise. The sixth, #4134, and
+ * the seventh, #4180, sit between 2 and 3 (the seventh just before the sixth)
+ * and also refuse whatever the switch says; they are listed after the five.
  *
  *  1. **An inert reference:** a closing keyword beside an issue number inside
  *     markup the markdown parser does not scan, for an issue GitHub did not
@@ -62,6 +62,12 @@
  *     number is not one unless it is), and a branch naming none is not
  *     checked, which the OK line says. A tracker that cannot be read, and no
  *     `headRefName`, are UNMEASURED.
+ *  7. **`Refs #N` while GitHub links #N (#4180):** the body says `Refs #N` (or
+ *     `Ref`, any case, outside markup) and the linked set holds #N, as when
+ *     "merging must not close #140" beside `Refs #140` closed #140. Refused
+ *     whatever the switch says, after the inert reading and before the stray
+ *     one (which skips the branch's own issue). It quotes each body phrase
+ *     the closing-keyword pattern reads for #N, or names the Development panel.
  *
  * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
  * just before refusals 4 and 5 are decided: a body that does not show the
@@ -105,6 +111,8 @@ import {
   type PullRequestAuthor,
   strayClosingMessage,
   strayClosingReferences,
+  refsLinkedConflicts,
+  refsLinkedMessage,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
@@ -322,6 +330,13 @@ async function main(): Promise<void> {
   });
   const undeclared = commitClosingReferences(commits, repoNameWithOwner).filter(r => !linkedIssues.has(r.issue));
   if (undeclared.length > 0) refuse(commitClosingMessage(undeclared, prNumber));
+
+  // #4180: the body says `Refs #N` and GitHub's linked set holds #N, so the
+  // merge closes what the body says it leaves open. After the inert reading
+  // (the more specific finding) and before the stray one, which skips the
+  // branch's own issue. Refused whatever the switch says: it closes live work.
+  const refsLinked = refsLinkedConflicts(linkedIssues, pr.body, repoNameWithOwner);
+  if (refsLinked.length > 0) refuse(refsLinkedMessage(refsLinked, prNumber));
 
   // #4134: the issue the branch names is the one this pull request may close.
   // GitHub's linked set is compared with it; the body is read only to quote
