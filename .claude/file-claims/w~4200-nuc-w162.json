@@ -1,0 +1,19 @@
+{
+  "claims": [
+    {
+      "owner": "w/4200-nuc-w162",
+      "paths": [
+        "test/ship-never-writes-main.test.ts",
+        "test/ship-phase-ordering-mutation.test.ts",
+        "test/ship-pipeline-hardening.test.ts",
+        "test/ship-pr-draft.test.ts",
+        "test/ship-pr-on-every-path.test.ts",
+        "test/ship-remediation-commits.test.ts",
+        "test/ship-scope-verdict.test.ts",
+        "test/ship-status-vocabulary.test.ts",
+        "test/ship-worktree-allowlist-order.test.ts"
+      ],
+      "issue": 4200
+    }
+  ]
+}
