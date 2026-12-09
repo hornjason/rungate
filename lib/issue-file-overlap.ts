@@ -196,7 +196,14 @@ function pathsOnLine(line: string): string[] {
   const quoted = [...bare.matchAll(/`([^`]+)`/g)].map(m => m[1].trim());
   const candidates = quoted.length > 0 ? quoted : [bare];
 
-  return candidates.filter(isPath).map(c => c.replace(/^\.\//, ""));
+  // A DA-owned root name with a `:<line>` or `:<from>-<to>` suffix reads as the
+  // bare name, as `daOwnedFilesNamed` reads the same line in a body (#4165).
+  const unsuffixed = (c: string): string => {
+    const bareName = c.replace(/^\.\//, "").replace(/:\d+(?:-\d+)?$/, "");
+    return DA_OWNED_STATE.includes(bareName) ? bareName : c;
+  };
+
+  return candidates.map(unsuffixed).filter(isPath).map(c => c.replace(/^\.\//, ""));
 }
 
 /**

@@ -2432,7 +2432,10 @@ describe("#4165: a card whose Files section names a DA-owned file is not promote
 
   test("board-ready applies it beside the hold-label filter, from the body it already read", () => {
     const script = readFileSync(join(import.meta.dir, "..", "scripts", "board-ready.ts"), "utf-8");
-    expect(script).toContain("withoutDaOwnedFiles(afterLabels, n => fileIssueOf.get(n)?.body)");
+    // body AND marked comment, read before workNextReading sees the card
+    expect(script).toMatch(/withoutDaOwnedFiles\(\s*afterLabels,\s*n => fileIssueOf\.get\(n\)\?\.body,\s*filesOf,?\s*\)/);
+    expect(script.indexOf("readFilesOf(afterLabels")).toBeGreaterThan(-1);
+    expect(script.indexOf("readFilesOf(afterLabels")).toBeLessThan(script.indexOf("workNextReading(eligible"));
     expect(script).toContain("heldByDaOwnedLines(heldByDaOwned)");
   });
 });

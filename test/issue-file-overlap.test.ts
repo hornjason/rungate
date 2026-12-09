@@ -609,6 +609,15 @@ describe("#4165: a DA-owned file named only in a trusted marked comment is still
     }
   });
 
+  test("a line suffix on a DA-owned name in a marked comment reads as the bare name, as in a body", () => {
+    const r = issueFilesReading(
+      none,
+      marked("<!-- rungate:files -->\n- SUCCESS.md:5\n- `./project-state.json:12-14`\n- `docs/SUCCESS.md:5`\n- README.md:5"),
+    );
+    expect(r.files).toEqual(["SUCCESS.md", "project-state.json"]);
+    expect(daOwnedAmong(r.files)).toEqual(["project-state.json", "SUCCESS.md"]);
+  });
+
   test("an ordinary comment list names no DA-owned file (the case can fail)", () => {
     const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- `lib/a.ts`"));
     expect(daOwnedAmong(r.files)).toEqual([]);

@@ -69,7 +69,6 @@ import {
 } from "../lib/board-ready-rule";
 import {
   attachFileComments,
-  daOwnedAmong,
   issueFilesReading,
   markerLines,
   type IssueComment,
@@ -1053,7 +1052,14 @@ async function main(): Promise<number> {
   for (const line of heldByLabelLines(heldByLabel)) console.log(line);
   // #4165: a body whose Files section names a DA-owned file (#296) is not a
   // lane worker's to take. Read from the body this run's pass already holds.
-  const { kept: eligible, held: heldByDaOwned } = withoutDaOwnedFiles(afterLabels, n => fileIssueOf.get(n)?.body);
+  // A trusted marked comment can name one too (#3192), so read those first: the
+  // hold then decides before workNextReading and scopedCandidates see the card.
+  if (!(await readFilesOf(afterLabels.map(d => d.number)))) return EXIT_REFUSED;
+  const { kept: eligible, held: heldByDaOwned } = withoutDaOwnedFiles(
+    afterLabels,
+    n => fileIssueOf.get(n)?.body,
+    filesOf,
+  );
   for (const line of heldByDaOwnedLines(heldByDaOwned)) console.log(line);
   // #3884: the Ready cards this run demotes for a hold label free their slots
   // before the promotions are chosen, so the next eligible card is promoted in
@@ -1124,16 +1130,9 @@ async function main(): Promise<number> {
   // SC-2786: what each in-scope issue names, read from the same body pass —
   // or, where its body names none, from its marked comment (#3250).
   if (!(await readFilesOf(scoped.inScope.map(dec => dec.number)))) return EXIT_REFUSED;
-  // #4165: the body guard above cannot see a DA-owned file named only in a
-  // trusted marked comment (#3192); hold those out now that the reading is in.
-  const heldByComment: { number: number; files: string[] }[] = [];
-  const inScope = scoped.inScope.filter(dec => {
-    const files = daOwnedAmong(filesOf(dec.number));
-    if (files.length === 0) return true;
-    heldByComment.push({ number: dec.number, files });
-    return false;
-  });
-  for (const line of heldByDaOwnedLines(heldByComment)) console.log(line);
+  // #4165: the DA-owned hold above already read body and marked comment, so
+  // `scoped.inScope` holds no such card; there is one decider.
+  const inScope = scoped.inScope;
   const claims: ReadyFileClaims = {
     filesOf: new Map(inScope.map(dec => [dec.number, filesOf(dec.number)])),
     held,
