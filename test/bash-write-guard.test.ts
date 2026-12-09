@@ -2537,8 +2537,8 @@ describe("#1269 WITNESS: a computed destination in an interpreter body", () => {
  * below — against the predicate while it existed, which is the evidence that
  * it can fail. Reach for that fix again and the suite says what it breaks.
  *
- * `workflows/ship.js` is retired (CRC-M20, ADR-051), so the PREMISE row that
- * read it is deleted (CRC-M21, #4201); the rows below are what remains.
+ * `workflows/ship.js` is retired (ADR-051), so the PREMISE row that
+ * read it is deleted in #4201; the rows below are what remains.
  */
 describe("#1214 WITNESS: the harness's own prescribed commands stay allowed", () => {
   const HARNESS = "/opt/bwprobe/harness";

@@ -8,7 +8,7 @@
  *
  * SC-1810 to SC-1814 read the ship workflow (its inlined mirror, and the
  * whole script stopping before an agent is spawned). That workflow is retired
- * (CRC-M20, ADR-051), and so are those five criteria (CRC-M21, #4201).
+ * (ADR-051), and so are those five criteria (#4201).
  */
 import { describe, expect, test } from "bun:test";
 

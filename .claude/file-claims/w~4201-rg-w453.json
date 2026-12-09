@@ -3,14 +3,11 @@
     {
       "owner": "w/4201-rg-w453",
       "paths": [
-        "test/ac-coverage.test.ts",
-        "test/affected-tests.test.ts",
         "test/agent-timings-queued.test.ts",
-        "test/agent-timings.test.ts",
         "test/argument-shape-refusal.test.ts",
         "test/bash-write-guard.test.ts",
-        "test/battery-record-currency.test.ts",
-        "test/blocking-grades.test.ts"
+        "specs/HARNESS-STANDARD.md",
+        "evals/ai-review-control/base-keeps.txt"
       ],
       "issue": 4201
     }
