@@ -191,14 +191,21 @@ export function handEditVerdict(
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.issue - b.issue))
     .map(w => {
       const what = w.detail === "" ? w.kind : `${w.kind} ${w.detail}`;
-      const who = w.actor === null ? "an unattributed actor" : w.actor;
+      const who =
+        w.actor === null
+          ? "an unattributed actor"
+          : sameLogin(w.actor, account)
+            ? `${w.actor} (the pipeline account; no pipeline run accounts for it)`
+            : w.actor;
       return `#${w.issue} ${what} — by ${who} at ${w.at}`;
     });
   // A hand edit already read is named even while the window is closed (#4227): a write the
   // pipeline account signed with no run behind it is one, and it must not hide behind UNMEASURED.
   if (edits.length > 0) return { status: "short", since, read: writes.length, edits };
   // The window opens on a write the account signed AND a run accounts for. A write the account
-  // signed alone could be an agent session's, so it opens nothing.
+  // signed alone could be an agent session's, so it opens nothing. (An account write with no run
+  // is a hand edit and returned SHORT above, so every account write left here is run-accounted;
+  // `holdRun` stays in the test so the opener does not depend on that ordering.)
   if (!writes.some(w => w.actor !== null && sameLogin(w.actor, account) && w.holdRun !== undefined && Date.parse(w.at) >= sinceMs)) {
     return {
       status: "unmeasured",

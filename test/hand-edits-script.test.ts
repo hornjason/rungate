@@ -157,7 +157,7 @@ describe("#1722: the hand-edit reader", () => {
     const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
     expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
     expect(out.lines[0]).toContain("SHORT — 1 hand edit(s)");
-    expect(out.lines[1]).toBe("  #9001 project status Ready — by rungate-bot at 2026-11-18T12:00:00Z");
+    expect(out.lines[1]).toBe("  #9001 project status Ready — by rungate-bot (the pipeline account; no pipeline run accounts for it) at 2026-11-18T12:00:00Z");
   });
 
   test("an issue taken out of a family milestone by hand after the window opens is still read, and its edit named", async () => {

@@ -382,7 +382,9 @@ describe("#4227: a pipeline-account write counts as the pipeline's only when a r
   test("a body edit signed rungate-bot that no run accounts for reads SHORT and names the write", () => {
     const v = issueOf([], [bodyEdit(AS_BOT)]);
     expect(v.status).toBe("short");
-    expect(v.status === "short" && v.edits).toEqual([`#4194 body edited — by rungate-bot at ${AGENT_EDIT}`]);
+    expect(v.status === "short" && v.edits).toEqual([
+      `#4194 body edited — by rungate-bot (the pipeline account; no pipeline run accounts for it) at ${AGENT_EDIT}`,
+    ]);
   });
 
   test("the same write inside a run that accounts for it still reads as the pipeline's", () => {
@@ -404,6 +406,22 @@ describe("#4227: a pipeline-account write counts as the pipeline's only when a r
     };
     const v = issueOf([edge], []);
     expect(v.status === "short" && v.edits).toEqual(["#4194 blocked-by added #3555 — by hornjason at 2026-12-09T13:00:00Z"]);
+  });
+
+  test("a label the pipeline account puts on in a workflow that posts no marker reads SHORT, naming the ambiguity", () => {
+    // adr-accepted, board-ready, phase-order, specs-placed and criterion-label write as the account
+    // and post no run marker; their writes read as unaccounted until they do.
+    const label = {
+      __typename: "LabeledEvent",
+      createdAt: "2026-12-09T14:00:00Z",
+      actor: { __typename: "User", login: BOT },
+      label: { name: "engine" },
+    };
+    const v = issueOf([label], []);
+    expect(v.status).toBe("short");
+    expect(v.status === "short" && v.edits).toEqual([
+      "#4194 labeled engine — by rungate-bot (the pipeline account; no pipeline run accounts for it) at 2026-12-09T14:00:00Z",
+    ]);
   });
 
   test("with no run-accounted write, the window is not open and the reading is never MET", () => {
