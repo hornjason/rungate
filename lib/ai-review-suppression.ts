@@ -69,7 +69,7 @@ import {
   type ReviewFinding,
 } from "./ai-review-rounds";
 import { threadReadingFromJson } from "./ai-review-threads";
-import { splitDemotionFromThreads } from "./ai-review-split";
+import { SAME_FINDING_BALLOT_DIR_VAR, sameFindingVerifierFromBallots, splitDemotionFromThreads } from "./ai-review-split";
 import { readPipelineAccount } from "./config-readers";
 import { normaliseRepoPath } from "./repo-path";
 import {
@@ -469,7 +469,13 @@ export function productionSuppression(
   const splitDemotion =
     threadsPath === undefined || threadsPath === ""
       ? null
-      : splitDemotionFromThreads(readOrNull(threadsPath), readPipelineAccount(root), reader.lineTextFor);
+      : splitDemotionFromThreads(
+          readOrNull(threadsPath),
+          readPipelineAccount(root),
+          reader.lineTextFor,
+          // #4106: a same-finding verifier only where a ballot directory is named; unset passes none.
+          sameFindingVerifierFromBallots(env[SAME_FINDING_BALLOT_DIR_VAR]),
+        );
   return {
     gate,
     lineTextFor: reader.lineTextFor,
