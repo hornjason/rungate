@@ -81,6 +81,7 @@ describe("upgrade.channel, read from the committed config", () => {
     expect(() => upgradeChannelIn({ upgrade: { channel: value } })).toThrow("`upgrade.channel`");
     expect(() => upgradeChannelIn({ upgrade: { channel: value } })).toThrow(shown);
     expect(() => readUpgradeChannel(directoryProject({ upgrade: { channel: value } }))).toThrow("`upgrade.channel`");
+    expect(() => readUpgradeChannel(monolithProject({ upgrade: { channel: value } }))).toThrow("`upgrade.channel`");
   });
 
   test("an upgrade block that is not an object throws, naming upgrade.channel", () => {

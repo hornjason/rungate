@@ -483,7 +483,7 @@ export function upgradeChannelIn(config: unknown): UpgradeChannelReading {
     return {
       channel: "latest",
       unsetLine:
-        "UNSET: upgrade.channel — this consumer follows `latest`. To follow release candidates, add \"channel\": \"next\" under \"upgrade\" in .claude/rungate/config.json",
+        "UNSET: upgrade.channel — this consumer follows `latest`. To follow release candidates, add \"channel\": \"next\" under \"upgrade\" in .claude/rungate/config.json (or .claude/rungate.json on the monolith layout)",
     };
   }
   if (raw !== "latest" && raw !== "next") {
