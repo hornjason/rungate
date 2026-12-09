@@ -882,7 +882,14 @@ const pickable = open.filter((i: any) =>
 // recorded REST issue in test/work-status.test.ts.
 // #4165: minus what board-ready itself would not move — a hold label, or a
 // DA-owned file in the body's Files section — so this count and list match it.
-const heldCandidates = workStatusCandidates(pickable, readHoldLabels(ROOT));
+// A DA-owned file named only in a trusted marked comment counts (#3192), so the
+// comments are read first; the later attach reads only what is still unread.
+await attachFileComments([pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
+const heldCandidates = workStatusCandidates(
+  pickable,
+  readHoldLabels(ROOT),
+  (i: any) => issueFilesReading(i.body ?? "", i.fileComments).files,
+);
 const candidateRankables = heldCandidates.candidates;
 // The ENGINE milestone family, from this project's own config (#1943).
 // Without it `Convergence Phase 3` outranked `Pipeline Phase 6` and the
@@ -938,7 +945,7 @@ const readyNow = readyLaneOrder(
 // comment, so an issue that names its files costs no request. Attached to the
 // issue objects, which are this script's own copies, so both readings below
 // see the same comments.
-await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
+await attachFileComments([readyNow], n => restAll(`repos/${REPO}/issues/${n}/comments`));
 view.ready = readyNow.map((i: any) => ({
   number: i.number as number,
   title: i.title as string,

@@ -44,7 +44,7 @@
 
 import { NAMES_NONE, NEEDS_CRITERION_LABEL, nearMissDeclaration, nearMissLine, openFrontier, phaseOf } from "./board-mirror";
 import { inMilestoneFamily } from "./live-issues";
-import { daOwnedFilesNamed } from "./issue-file-overlap";
+import { daOwnedAmong, daOwnedFilesNamed } from "./issue-file-overlap";
 
 /**
  * How much work was delivered, over how long.
@@ -1282,6 +1282,13 @@ export function selectReady<T extends Rankable>(
   for (const issue of ranked) {
     if (promote.length >= occ.free) break;
     const files = claims?.filesOf.get(issue.number) ?? [];
+    // #4165: a DA-owned file (#296), in the body or a trusted marked comment,
+    // is never promoted — the same reading `board-ready` holds by.
+    const daOwned = daOwnedAmong(files);
+    if (daOwned.length > 0) {
+      skipped.push({ number: issue.number, file: daOwned[0]!, holder: "DA-owned state (#296)" });
+      continue;
+    }
     const hit = fileCollision(files, taken);
     if (hit !== null) {
       skipped.push({ number: issue.number, file: hit.file, holder: hit.holder });
@@ -1457,11 +1464,16 @@ export interface HeldByDaOwned {
 export function withoutDaOwnedFiles<T extends { readonly number: number }>(
   candidates: readonly T[],
   bodyOf: (number: number) => string | undefined,
+  filesOf?: (number: number) => readonly string[],
 ): { readonly kept: T[]; readonly held: HeldByDaOwned[] } {
   const kept: T[] = [];
   const held: HeldByDaOwned[] = [];
   for (const c of candidates) {
-    const files = daOwnedFilesNamed(bodyOf(c.number) ?? "");
+    // The body's Files section, or the files a trusted marked comment names
+    // (`filesOf`, #3192): one decider for every reader (#4165).
+    const files = [
+      ...new Set([...daOwnedFilesNamed(bodyOf(c.number) ?? ""), ...daOwnedAmong(filesOf?.(c.number) ?? [])]),
+    ];
     if (files.length === 0) kept.push(c);
     else held.push({ number: c.number, files });
   }

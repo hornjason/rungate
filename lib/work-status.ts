@@ -760,10 +760,17 @@ export function scopeNamingLines(
 export function workStatusCandidates(
   pickable: readonly any[],
   holdLabels: readonly string[],
+  // The files an issue names, body or trusted marked comment (`issueFilesReading`).
+  filesOf?: (issue: any) => readonly string[],
 ): { candidates: Rankable[]; daOwnedLines: string[] } {
+  const byNumber = new Map<number, any>(pickable.map(i => [i.number as number, i]));
   const bodies = new Map<number, string>(pickable.map(i => [i.number as number, typeof i.body === "string" ? i.body : ""]));
   const { kept } = withoutHeldLabels(pickable.map(rankableFromRestIssue), holdLabels);
-  const { kept: candidates, held } = withoutDaOwnedFiles(kept, n => bodies.get(n));
+  const { kept: candidates, held } = withoutDaOwnedFiles(
+    kept,
+    n => bodies.get(n),
+    filesOf === undefined ? undefined : n => filesOf(byNumber.get(n)),
+  );
   return { candidates, daOwnedLines: heldByDaOwnedLines(held) };
 }
 

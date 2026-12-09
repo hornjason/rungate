@@ -2411,6 +2411,25 @@ describe("#4165: a card whose Files section names a DA-owned file is not promote
     expect(heldByDaOwnedLines(held)[0]).toContain("names project-state.json, PROJECT-STATE.md, which are DA-owned (#296)");
   });
 
+  test("a DA-owned file read from a marked comment holds the card too (filesOf)", () => {
+    const filesOf = (n: number) => (n === 11 ? ["lib/a.ts", "SUCCESS.md"] : []);
+    const { kept, held } = withoutDaOwnedFiles(pool, bodyOf, filesOf);
+    expect(held.map(h => h.number)).toEqual([10, 11]);
+    expect(kept.map(c => c.number)).toEqual([12]);
+  });
+
+  test("selectReady skips a card whose claimed files are DA-owned, and promotes the next", () => {
+    const r = selectReady(
+      [item(1, 1), item(2, 1)],
+      atDepth(1, 2),
+      null,
+      new Set(),
+      { filesOf: new Map([[1, ["SUCCESS.md"]], [2, ["lib/a.ts"]]]), held: new Map() },
+    );
+    expect(r.promote.map(c => c.number)).toEqual([2]);
+    expect(r.skipped).toEqual([{ number: 1, file: "SUCCESS.md", holder: "DA-owned state (#296)" }]);
+  });
+
   test("board-ready applies it beside the hold-label filter, from the body it already read", () => {
     const script = readFileSync(join(import.meta.dir, "..", "scripts", "board-ready.ts"), "utf-8");
     expect(script).toContain("withoutDaOwnedFiles(afterLabels, n => fileIssueOf.get(n)?.body)");

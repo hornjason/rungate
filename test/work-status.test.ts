@@ -1372,7 +1372,7 @@ describe("#1853 H4: the candidate list says how many are UNPLACED", () => {
     const order = [none, REST_2434].map(rankableFromRestIssue).sort(readyOrderFor("Engine", new Set())).map(r => r.number);
     expect(order, "the lower number won, so the unblock count was not read").toEqual([2434, 2000]);
     // And the report sorts THIS mapping's output, not a second copy of it.
-    expect(code).toContain("workStatusCandidates(pickable");
+    expect(code).toContain("workStatusCandidates(");
     expect(readFileSync(join(ROOT, "lib", "work-status.ts"), "utf-8")).toContain("pickable.map(rankableFromRestIssue)");
   });
 
@@ -2250,7 +2250,8 @@ describe("#4165: work-status leaves a held issue out of Ready's eligible count a
 
   test("the script prints those lines and takes its candidates from workStatusCandidates", () => {
     const code = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
-    expect(code).toContain("workStatusCandidates(pickable, readHoldLabels(ROOT))");
+    expect(code).toContain("workStatusCandidates(\n  pickable,\n  readHoldLabels(ROOT),");
+    expect(code).toContain("issueFilesReading(i.body ?? \"\", i.fileComments).files");
     expect(code).toContain("for (const line of heldCandidates.daOwnedLines) console.log(line);");
   });
 });

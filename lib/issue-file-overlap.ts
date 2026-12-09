@@ -209,7 +209,9 @@ function pathsOnLine(line: string): string[] {
 function isPath(candidate: string): boolean {
   if (candidate === "" || /\s/.test(candidate)) return false;
   if (candidate.includes("://")) return false; // a URL, not a file
-  if (!candidate.includes("/")) return false;
+  // The three DA-owned root files (#296) sit at the root, so they have no `/`;
+  // every other bare name stays unread, so no other collision reading changes (#4165).
+  if (!candidate.includes("/")) return DA_OWNED_STATE.includes(candidate);
   // A letter, then anything but `/`, then a dot and two to five letters at the
   // end: all of it lies in the last segment, and the extension is the only dot
   // with nothing but letters after it. Read in two steps because the single

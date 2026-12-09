@@ -601,6 +601,14 @@ describe("#4165: a DA-owned file named only in a trusted marked comment is still
     expect(daOwnedAmong(r.files)).toEqual(["SUCCESS.md"]);
   });
 
+  test("a bare root DA-owned name reads; any other bare name still does not", () => {
+    for (const name of ["SUCCESS.md", "PROJECT-STATE.md", "project-state.json"]) {
+      const r = issueFilesReading(none, marked(`<!-- rungate:files -->\n- ${name}\n- README.md`));
+      expect(r.files).toEqual([name]);
+      expect(daOwnedAmong(r.files)).toEqual([name]);
+    }
+  });
+
   test("an ordinary comment list names no DA-owned file (the case can fail)", () => {
     const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- `lib/a.ts`"));
     expect(daOwnedAmong(r.files)).toEqual([]);
