@@ -614,10 +614,25 @@ describe("#4106: the production same-finding verifier reads a unanimous ballot, 
     }
   });
 
-  test("the verifier is only ever put the held thread's key, never the finding's own", () => {
+  test("a ballot is about one thread key: the same finding put against another key is false", () => {
     const verifier = sameFindingVerifierFromBallots(ballotDir(ALL_SAME(A_REWORDED)));
     expect(verifier?.(A_REWORDED, heldKey)).toBe(true);
     expect(verifier?.(A_REWORDED, "some other key")).toBe(false);
+  });
+
+  test("the gate puts the verifier only the held thread's key, never the finding's own", () => {
+    const asked: string[] = [];
+    readAiReviewFindings(
+      payload(A_REWORDED),
+      undefined,
+      null,
+      null,
+      undefined,
+      null,
+      splitDemotionFromThreads(threads, ACCOUNT, lineText, (_f, k) => (asked.push(k), false)),
+    );
+    expect(asked).toEqual([heldKey]);
+    expect(asked).not.toContain(carryKey(A_REWORDED, LINE_TEXT) as string);
   });
 });
 

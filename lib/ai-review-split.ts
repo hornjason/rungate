@@ -87,29 +87,35 @@ const FINDING_ID = /^[0-9a-f]{12}$/;
  */
 export type SameFindingVerifier = (finding: unknown, threadKey: string) => boolean;
 
+/** Names the ballot directory `sameFindingVerifierFromBallots` reads (#4106); unset, none is passed. */
+export const SAME_FINDING_BALLOT_DIR_VAR = "AI_REVIEW_SAME_FINDING_BALLOT_DIR";
+
+/** Equal to `VERIFIER_GROUP_SIZE` in `lib/finding-jury.ts` (a test binds them; this file imports nothing from the jury). */
+export const SAME_FINDING_GROUP_SIZE = 3;
+
 /**
  * #4106: the production `SameFindingVerifier`, read from a ballot directory the
- * review run's verifier group wrote (the directory is named by
- * `AI_REVIEW_SAME_FINDING_BALLOT_DIR`; unset, no verifier is passed and nothing
- * is demoted by it, which is the deployed state until the step that convenes the
- * group lands).
+ * review run's verifier group wrote (named by `SAME_FINDING_BALLOT_DIR_VAR`;
+ * unset, no verifier is passed and nothing is demoted by it, which is the
+ * deployed state until the step that convenes the group lands).
  *
  * One file per verifier, `{ "pairs": [{ "file", "summary", "threadKey", "same" }] }`.
  * It answers `true` only when EXACTLY `SAME_FINDING_GROUP_SIZE` files are there,
  * each parses, and each carries at least one pair for this finding's file and
  * summary against this thread key with every such pair `same === true`. The pair
  * is the identity: a ballot written for a reworded A says nothing about a
- * different defect B at the same line and class. Anything else (no directory, a
+ * different defect B whose summary differs. Anything else (no directory, a
  * missing, extra or unreadable file, a dissent, no pair, `"true"` for `true`) is
  * `false`, so the finding keeps blocking: the direction this gate may be wrong in.
- * Unlike a similarity of wording, no input of the reviewer's own can make it
- * answer `true`; the votes come from separate verifier invocations (#3979).
+ *
+ * Two limits, stated rather than hidden. The pair is (file, summary, thread key),
+ * which is what the verifiers were shown, so a different defect raised under a
+ * summary word-for-word equal to a voted-same one is not told apart. And the files
+ * are counted, not authenticated: three copies of one file read as three voters,
+ * so the directory must be written only by the verifier group's own invocations
+ * and sit where neither the pull request's author nor the reviewer can write
+ * (the step that sets the variable owes that; it is slice 2 of #4106).
  */
-export const SAME_FINDING_BALLOT_DIR_VAR = "AI_REVIEW_SAME_FINDING_BALLOT_DIR";
-
-/** Equal to `VERIFIER_GROUP_SIZE` in `lib/finding-jury.ts` (a test binds them; this file imports nothing from the jury). */
-export const SAME_FINDING_GROUP_SIZE = 3;
-
 export function sameFindingVerifierFromBallots(dir: string | undefined): SameFindingVerifier | undefined {
   if (dir === undefined || dir === "") return undefined;
   type Pair = { file?: unknown; summary?: unknown; threadKey?: unknown; same?: unknown };
