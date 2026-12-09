@@ -1,5 +1,5 @@
 /**
- * Covers SC-1864..SC-1869 (HARNESS-STANDARD.md), #532.
+ * Covers SC-1864..SC-1868 (HARNESS-STANDARD.md), #532.
  *
  * Run `wf_e230fddc-a71` returned nineteen refusals. Several were already
  * resolved: the ship gate RE-RUNS the verify checks, so a refusal banked at
@@ -17,11 +17,9 @@
  *                            local-ui-validated, …          (no evidence-prevalidation)
  *   state.evidencePrevalidation → {"verdict":"PASS", acs: [… all "ok" …]}
  *
- * `workflows/ship.js` cannot import (#69), so it carries an inlined copy of
- * the retirement rule. Both copies are driven here over ONE matrix — the
- * technique test/suite-measurement-parity.test.ts uses for `suiteCurrency`,
- * for the same reason: two copies of a rule is a defect waiting for one of
- * them to drift, and the drift is silent.
+ * The workflow's inlined copy of the retirement rule, and the test that drove
+ * both copies over one matrix, went with the pipeline (ADR-051, CRC-M21); this
+ * file drives the library's rule.
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
@@ -35,43 +33,12 @@ import {
   resolvedCheckNames as libResolved,
   retireSupersededRefusals as libRetire,
 } from "../lib/gate-refusal-currency";
-import { BUNDLE_END, BUNDLE_START } from "../scripts/build-workflow-launch";
 import { writeGateResult } from "../gates/orchestrator";
 import { noGhLogin } from "./helpers/no-gh-login";
 
 const REPO_ROOT = join(import.meta.dir, "..");
-const SHIP = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
 
-
-/**
- * Module scope on purpose. If the markers go missing this throws while the
- * file is loading and every test below fails to run — resolving it lazily
- * and skipping when absent would turn "ship.js lost its retirement rule"
- * into a quiet green run.
- */
-const BLOCK: string = (() => {
-  // The bundled lib region of the launch file, the code a run executes, not a
-  // hand copy in ship.js (#2688, SC-2775; the same shape as #2400's
-  // suiteCurrency). It fails to load if the build stops bundling the module.
-  const launch = readFileSync(join(REPO_ROOT, "workflows", "ship.run.js"), "utf-8");
-  const start = launch.indexOf(BUNDLE_START);
-  const end = launch.indexOf(BUNDLE_END);
-  if (start === -1 || end === -1) {
-    throw new Error("workflows/ship.run.js carries no bundled lib region, so the code a run launches has no retirement rule to test");
-  }
-  return launch.slice(start + BUNDLE_START.length, end);
-})();
-
-const shipCopy = new Function(
-  `${BLOCK}\nreturn { resolvedCheckNames, retireSupersededRefusals, failureCheckName, checksPassedDigest }`,
-)() as {
-  checksPassedDigest: (names: unknown) => string;
-  resolvedCheckNames: (r: unknown) => string[] | null;
-  retireSupersededRefusals: (e: any[], r: unknown) => any[];
-  failureCheckName: (line: unknown, failedChecks: unknown) => string | undefined;
-};
-
-/** One row run through both copies, so neither can be right alone. */
+/** One row per implementation, run through the same cases. */
 const RAW_IMPLS = [
   [
     "lib",
@@ -82,7 +49,6 @@ const RAW_IMPLS = [
       checksPassedDigest: libDigest as any,
     },
   ],
-  ["the launch bundle", shipCopy],
 ] as const;
 
 /**
@@ -442,105 +408,6 @@ describe("#2688: a report that does not say what failed retires nothing", () => 
   }
 });
 
-describe("#532: the inlined copy and the library agree", () => {
-  const MATRIX: Array<{ label: string; report: unknown; ledger: () => any[] }> = [
-    { label: "no report at all", report: undefined, ledger: () => [{ check: "a" }] },
-    { label: "report is null", report: null, ledger: () => [{ check: "a" }] },
-    { label: "checksRun absent", report: { failedChecks: ["a"] }, ledger: () => [{ check: "a" }] },
-    { label: "checksRun not an array", report: { checksRun: 7 }, ledger: () => [{ check: "a" }] },
-    { label: "checksRun empty", report: { checksRun: [] }, ledger: () => [{ check: "a" }] },
-    { label: "failedChecks absent", report: { checksRun: ["a", "b"] }, ledger: () => [{ check: "a" }, { check: "b" }] },
-    { label: "failedChecks not an array", report: { checksRun: ["a"], failedChecks: "a" }, ledger: () => [{ check: "a" }] },
-    // The one relationship the function is about, and the first draft of
-    // this matrix did not have it: a name in BOTH lists. Found by the
-    // battery — dropping the subtraction from the library was predicted to
-    // turn this row red and did not, because no row made the two lists
-    // overlap. Twelve rows, none of them exercising the subtraction.
-    { label: "a name in both lists", report: { checksRun: ["a", "b"], failedChecks: ["a"] }, ledger: () => [{ check: "a" }, { check: "b" }] },
-    { label: "non-string names are ignored", report: { result: "PASS", checksRun: ["a", 3, null, ""], failedChecks: [] }, ledger: () => [{ check: "a" }, { check: "" }] },
-    { label: "a non-string check on the entry", report: { result: "PASS", checksRun: ["a"], failedChecks: [] }, ledger: () => [{ check: 7 }, { check: "a" }] },
-    { label: "duplicate names", report: { result: "PASS", checksRun: ["a", "a"], failedChecks: [] }, ledger: () => [{ check: "a" }, { check: "a" }] },
-    { label: "nothing matches", report: { result: "PASS", checksRun: ["z"], failedChecks: [] }, ledger: () => [{ check: "a" }] },
-    { label: "an empty ledger", report: { result: "PASS", checksRun: ["a"], failedChecks: [] }, ledger: () => [] },
-    // #2691 review round 3: a gate that did not pass and names no failed check.
-    { label: "FAIL naming no failed check", report: { result: "FAIL", checksRun: ["a"], failedChecks: [] }, ledger: () => [{ check: "a" }] },
-  ];
-
-  test("SC-1869: both copies give the same answer on every row", () => {
-    const divergent: string[] = [];
-    for (const row of MATRIX) {
-      const a = row.ledger();
-      const b = row.ledger();
-      const report = gateWrote(row.report);
-      const da = libRetire(a, report as any);
-      const db = shipCopy.retireSupersededRefusals(b, report);
-      const same =
-        JSON.stringify(da) === JSON.stringify(db) &&
-        JSON.stringify(a) === JSON.stringify(b) &&
-        JSON.stringify(libResolved(report as any)) ===
-          JSON.stringify(shipCopy.resolvedCheckNames(report));
-      if (!same) {
-        divergent.push(
-          `${row.label}: lib dropped ${JSON.stringify(da)} leaving ${JSON.stringify(a)}; ` +
-            `ship.js dropped ${JSON.stringify(db)} leaving ${JSON.stringify(b)}`,
-        );
-      }
-    }
-    expect(divergent, `the two copies disagree:\n${divergent.join("\n")}`).toEqual([]);
-    // The matrix is not empty, which is the one way the row above passes for
-    // no reason at all.
-    expect(MATRIX.length).toBeGreaterThanOrEqual(10);
-  });
-
-  test("the matrix can see a divergence", () => {
-    // The instrument. Two copies that agree prove nothing unless a
-    // disagreement would be caught, and the comparison above is exact
-    // equality over JSON — easy to get subtly wrong on `undefined` vs
-    // absent. A deliberately wrong copy must be reported.
-    const wrong = (entries: any[], report: any) => {
-      // The fail-open this whole file exists to rule out: absence read as a
-      // pass, with no `checksRun` witness required.
-      const failed = new Set((report?.failedChecks ?? []) as string[]);
-      const dropped: any[] = [];
-      for (let i = entries.length - 1; i >= 0; i--) {
-        if (typeof entries[i]?.check === "string" && !failed.has(entries[i].check)) {
-          dropped.unshift(entries.splice(i, 1)[0]);
-        }
-      }
-      return dropped;
-    };
-    // Which rows separate them is a fact to be measured, not guessed: the
-    // first draft picked `checksRun absent` by name, and on that row the
-    // fail-open happens to agree because `failedChecks` already holds the
-    // entry. So the matrix is asked how many of its rows can tell them
-    // apart, and the answer has to be more than none.
-    const separating = MATRIX.filter(row => {
-      const a = row.ledger();
-      const b = row.ledger();
-      libRetire(a, gateWrote(row.report) as any);
-      wrong(b, row.report);
-      return JSON.stringify(a) !== JSON.stringify(b);
-    }).map(r => r.label);
-
-    expect(
-      separating,
-      "no row in the matrix can tell the real rule from a fail-open one — it is blind",
-    ).not.toEqual([]);
-    // Named, so a later edit that quietly removes the separating rows shows
-    // up as this list shrinking rather than as nothing at all.
-    expect(separating).toContain("checksRun not an array");
-    expect(separating).toContain("no report at all");
-    // #2688 review: a report naming what it ran but not what it failed says
-    // nothing about which checks passed, so the real rule retires nothing on
-    // it and the fail-open retires everything. Until then this row was where
-    // the two agreed, and this line asserted that they did.
-    expect(separating).toContain("failedChecks absent");
-    // Not `failedChecks not an array`: its value is the string "a", and the
-    // fail-open's `new Set("a")` happens to hold "a", so the two agree there.
-    expect(separating).not.toContain("failedChecks not an array");
-  });
-});
-
 // ── the producer ────────────────────────────────────────────────────────────
 
 /**
@@ -724,46 +591,14 @@ describe("#532: the gate runner records what it measured, not only what it faile
   });
 });
 
-// ── the wiring ──────────────────────────────────────────────────────────────
+// ── the wiring that does not need the pipeline ─────────────────────────────
 
-describe("#532: the retirement runs where it has to", () => {
-  test("gateExit retires before it records, and the block appears once", () => {
-    // Order matters: recording first would bank this gate's own refusals and
-    // then retire them against its own passes, which is a different and
-    // wrong operation.
-    const exit = SHIP.slice(SHIP.indexOf("const gateExit = result =>"));
-    const retireAt = exit.indexOf("retireSupersededRefusals(refusals, result)");
-    const recordAt = exit.indexOf("recordGateRefusal(phaseName, gateName, result)");
-    expect(retireAt, "gateExit does not retire superseded refusals").toBeGreaterThan(-1);
-    expect(recordAt, "gateExit does not record this gate's refusals").toBeGreaterThan(-1);
-    expect(retireAt, "the retirement runs after the recording").toBeLessThan(recordAt);
-
-    // One binding to mutate: the library's, bundled into the launch file.
-    // ship.js holds no copy of either function (#2688).
-    for (const name of ["resolvedCheckNames", "retireSupersededRefusals"]) {
-      expect(SHIP, `ship.js declares its own ${name} again`).not.toContain(`function ${name}(`);
-      expect(BLOCK.split(`function ${name}(`).length - 1, `the launch bundle declares ${name} once`).toBe(1);
-    }
-  });
-
-  test("the gate prompt asks for the names, and forbids reconstructing them", () => {
-    // `checksRun` is the positive witness. An agent that assembled it from
-    // somewhere else would retire refusals the gate never ran, which is the
-    // failure mode worse than the bug.
-    expect(SHIP).toContain("checksRun: { type: 'array', items: { type: 'string' } }");
-    expect(SHIP).toContain("failedChecks: { type: 'array', items: { type: 'string' } }");
-    expect(SHIP).toContain("do NOT reconstruct it from anything");
-    // #2692: the gate's own list of what passed, copied, never rebuilt.
-    expect(SHIP).toContain("checksPassed: { type: 'array', items: { type: 'string' } }");
-    expect(SHIP).toContain("checksPassed: its \\`checksPassed\\` array exactly as it appears");
-    expect(SHIP).toContain("Do NOT build it from\n     checksRun and failedChecks");
-    // #2695 review: and the digest that lets a copy error be caught.
-    expect(SHIP).toContain("checksPassedDigest: { type: 'string' }");
+describe("#532: the gate executor hands the writer the JUnit failures", () => {
+  test("a name the console cut short is still not passed", () => {
     // #2695 review round 2: the gate hands the JUnit report's failed testcases
     // to the writer, so a name the console cut short is still not passed.
     const executor = readFileSync(join(REPO_ROOT, "gates", "gate-executor.ts"), "utf-8");
     expect(executor).toContain("readJunitOutcomes(junitPath)");
     expect(executor).toMatch(/writeGateResult\([^)]*checksRun, junitOutcomes\.failed\)/);
-    expect(SHIP).toContain("checksPassedDigest: its \\`checksPassedDigest\\` string exactly as it\n     appears");
   });
 });

@@ -28,7 +28,6 @@ import { initFixtureRepo, commitFixture } from "./helpers/git-fixture";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const GATE_SUITE = join(REPO_ROOT, "gates", "workflow.test.ts");
-const SHIP_JS = join(REPO_ROOT, "workflows", "ship.js");
 const RECORDER = join(REPO_ROOT, "scripts", "record-build-commit.ts");
 const SHA = "dd242a62aea9371d788abb58f3d26922d5dd6cbc";
 
@@ -243,12 +242,9 @@ describe("#176 local-api-validated: an unmeasured api is a red state", () => {
     // ? 'PASS' : 'SKIP')}`. Presence of a URL in rungate.json became a verdict,
     // so `environments.local.api` was PASS on every run of every configured
     // project and the check below had nothing left to catch.
-    const ship = readFileSync(SHIP_JS, "utf-8");
-    expect(
-      ship.match(/(apiUrl|hasUI)\s*\?\s*'PASS'/g) || [],
-      "ship.js is turning configuration presence back into a verdict",
-    ).toEqual([]);
-
+    // (The half that read workflows/ship.js for that expression went with the
+    // file, ADR-051 / CRC-M21.)
+    //
     // The executing half: the recorder, handed a commit and nothing else,
     // leaves the field alone rather than inventing a value for it.
     plantState({ environments: { local: { tests: "PASS" } } });
