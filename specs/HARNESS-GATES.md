@@ -363,7 +363,7 @@ leaves `smoke = 'PASS'`, which is the one thing the curl does establish.
 - [x] SC-1466: test/gate-check-audit.test.ts contains [no check warns without being on the list, no name on the list has quietly gained an assertion] — the warn-tier list fails in both directions so it cannot outlive what it describes
 - [x] SC-1467: lib/gate-check-audit.ts contains [WARN_TIER_CHECKS, STANDALONE_STUB_NAME] — one binding for the list and a separate category for the placeholder stub whose emptiness is asserted rather than assumed
 - [x] SC-1468: test/gate-check-audit.test.ts contains [the parse count matches the number of test( lines] — the positive control: a parser returning nothing would satisfy the whole audit vacuously
-- [x] SC-1469: workflows/ship.js not contains [s.environments.prod.rebuild = 'PASS'] — a container that answers a health check is recorded as SKIP with a reason rather than as a rebuild that happened
+- [ ] SC-1469: workflows/ship.js not contains [s.environments.prod.rebuild = 'PASS'] — a container that answers a health check is recorded as SKIP with a reason rather than as a rebuild that happened — RETIRED (ADR-051, #4198): see Deliberately not adopted
 - [x] SC-1470: test/gate-check-audit.test.ts contains [the same reading does NOT block when the rebuild says PASS] — the suppression the false verdict was switching off is executed from both sides
 
 ### What was broken to prove it
@@ -515,3 +515,12 @@ which is the row above it.
 - [x] SC-2520: lib/gate-check-audit.ts contains [unassertedWarnPaths,checksThatCannotFail]
 - [x] SC-2521: test/gate-check-audit.test.ts contains [the body-level predicate is blind to a warn-return path,the widened predicate names it]
 - [x] SC-2771: lib/gate-enforcement.ts contains [excludeArchivedRuns] — A run archived under `~/.rungate/.archive` never counts toward a gate's strike threshold.
+
+
+## Deliberately not adopted
+
+| Criterion | Reason in full |
+|---|---|
+| SC-1469 — `workflows/ship.js` not contains `s.environments.prod.rebuild = 'PASS'` | Retired by ADR-051 (#4198, CRC-M21). It read the record-env step of `workflows/ship.js`, which is deleted with the pipeline: a step that no longer exists cannot record a rebuild that did not happen. The gate checks of this spec stay. |
+
+If a lane records a rebuild that did not happen, it is a new criterion with its own evidence.
