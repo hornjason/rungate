@@ -280,6 +280,16 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
     expect(command).toContain("\n7. **Merge pinned:**");
     expect(step("8. **Wait for it:**", 9)).toContain("pin again from step 7");
   });
+  // #4172: a red ai-review-answered owes replies, and the step used to say push.
+  test("the wait step sends a red ai-review-answered to the replies, never a push, and any other red check back to step 7", () => {
+    const wait = step("8. **Wait for it:**", 9);
+    const answered = wait.slice(wait.indexOf("ai-review-answered"));
+    expect(wait).toContain("ai-review-answered");
+    expect(answered).toContain("never push for it");
+    // The repo flag is named in words: the loop's other test refuses a `--repo` span (the loop works on the repository it sits in).
+    expect(answered).toContain("ai-review-reply --pr <PR>");
+    expect(wait).toContain("pin again from step 7");
+  });
   // #3247: closing-references refuses a PR that closes a criterion-bearing
   // issue unless the criterion is ticked or the body says the phrase with the
   // ID straight after it. Workers learned this from a refusal, one CI round

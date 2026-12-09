@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: bfbff8fddd7cdf23
+generated-sha: e2b955dda837e585
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -76,7 +76,10 @@ remote.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `bun bin/rungate.ts pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, push,
-   and pin again from step 7), `closed` (closed without merging: stop and
+   and pin again from step 7; but a line naming only `ai-review-answered (failure` means replies
+   are owed, not code (beside another failed check it says only "reply on each thread": fix that check from step 7 too): list and answer the threads with
+   `bun bin/rungate.ts ai-review-reply --pr <PR>` with this repository's owner/name as its
+   repo flag (`--list` first), never push for it, then run pr-wait again), `closed` (closed without merging: stop and
    say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:
    the line says which) or `held-by-review` (every check passed and the merge
    still waits; read the line's reason for which hold it is. `changes
