@@ -386,6 +386,56 @@ describe("SC-2795: criteria-named does not count a consumer issue short for its 
 });
 
 /**
+ * #4233: a release final's worktree is the last candidate's tag, older than
+ * main. An issue placed during the soak cites a criterion only origin/main's
+ * specs carry, so the tree's own sweep reads it as naming nothing. The producer
+ * records those ids as `namesOnMain`; `criteria-named` counts them named and
+ * says which it took from main. A criterion in neither spec still reads short.
+ */
+describe("#4233: criteria-named counts a criterion added on main after this tree as named", () => {
+  const named = (b: BoardSnapshot) => takeReading(READINGS.find(r => r.name === "criteria-named")!, b);
+
+  test("an issue naming only a criterion origin/main added reads met, and the line names it", () => {
+    const b = completeBoard();
+    b.repoIssues!.push({ number: 50, names: [], servesNone: false, namesOnMain: ["CRC-X1"] });
+    const r = named(b);
+    expect(r.status).toBe("met");
+    expect(r.measured).toBe(b.repoIssues!.length);
+    expect(r.offenders).toEqual([]);
+    expect(r.later).toEqual(["CRC-X1 (#50) — added on main after this tree"]);
+    expect(formatReading(r)).toContain("added on main after this tree (1): CRC-X1");
+  });
+
+  test("the same issue without the origin/main read (as on main itself) reads short", () => {
+    const b = completeBoard();
+    b.repoIssues!.push({ number: 50, names: [], servesNone: false });
+    const r = named(b);
+    expect(r.status).toBe("short");
+    expect(r.offenders.join("\n")).toContain("#50");
+    expect(r.later).toEqual([]);
+  });
+
+  test("an issue naming a criterion neither spec has still reads short", () => {
+    const b = completeBoard();
+    // CRC-X9 is in neither spec, so the producer recorded nothing for #51.
+    b.repoIssues!.push({ number: 51, names: [], servesNone: false, namesOnMain: [] });
+    const r = named(b);
+    expect(r.status).toBe("short");
+    expect(r.offenders.join("\n")).toContain("#51");
+  });
+
+  test("the normaliser keeps namesOnMain and drops junk entries", () => {
+    const b = completeBoard();
+    b.repoIssues!.push({ number: 50, names: [], servesNone: false, namesOnMain: ["CRC-X1"] });
+    const parsed = readSnapshotText(JSON.stringify(b));
+    expect(parsed.board!.repoIssues!.find(i => i.number === 50)!.namesOnMain).toEqual(["CRC-X1"]);
+    const raw = JSON.parse(JSON.stringify(b));
+    raw.repoIssues.find((i: { number: number }) => i.number === 50).namesOnMain = ["", 7, "CRC-X2"];
+    expect(readSnapshotText(JSON.stringify(raw)).board!.repoIssues!.find(i => i.number === 50)!.namesOnMain).toEqual(["CRC-X2"]);
+  });
+});
+
+/**
  * #2223 / E4: the Criteria column across every phase-milestone family.
  *
  * B4's `criteria-field` reads `issues`, the engine family. E4 asks the same

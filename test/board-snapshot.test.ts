@@ -34,6 +34,7 @@ import {
   main as boardSnapshotMain,
   readDeclaredWork,
   plannedByUnmergedAdr,
+  criteriaOnMainOnly,
   type BoardSnapshotGitHub,
   type GitSpawn,
   type ProducedSnapshot,
@@ -2614,9 +2615,9 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
           const pr = await run(argvFor(dir, at, "--pr", "7"), spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] }).gh, forkedGit(dir, prLog), {});
           expect(pr.err).toContain("spec read from HEAD (the PR's tree) at aaaaaaaa");
           expect(pr.code, "HEAD carries the fixture spec, so the PR run must succeed on it").toBe(0);
-          // The spec's source never touches main: only #4159 and #4167 by-path reads of origin/main (and the merge-base) may name it.
+          // The spec's source never touches main: only #4159 and #4167 by-path reads of origin/main (and the merge-base, and #4233's ls-tree of specs/) may name it.
           const mainReads = prLog.filter(a => a.some(x => x.includes("origin/main") || x.startsWith(MAIN_SHA)));
-          expect(mainReads.every(a => (a[0] === "show" && a[1]!.startsWith("origin/main:")) || (a[0] === "merge-base" && a[2] === "origin/main")), JSON.stringify(mainReads)).toBe(true);
+          expect(mainReads.every(a => (a[0] === "show" && a[1]!.startsWith("origin/main:")) || (a[0] === "merge-base" && a[2] === "origin/main") || (a[0] === "ls-tree" && a.includes("origin/main"))), JSON.stringify(mainReads)).toBe(true);
 
           const mainLog: string[][] = [];
           const outside = await run(argvFor(dir, at), spy(CONFORMANT_LIVE, { issues: [carrier, other] }).gh, forkedGit(dir, mainLog), {});
@@ -3249,5 +3250,43 @@ describe("#2951: unreadPlanNamesOpenIssue — an unreadable plan row naming an o
     expect(unreadPlanNamesOpenIssue(plan("| CRC-1 | Fix the parser | lib/a.ts | — | — |\n| bad |"), open)).toBe(true);
     expect(unreadPlanNamesOpenIssue(plan("| CRC-1 | Another title | lib/a.ts | — | — |"), open)).toBe(false);
     expect(unreadPlanNamesOpenIssue([], open)).toBe(false);
+  });
+});
+
+/**
+ * #4233: the producer records which criteria an issue names that only
+ * origin/main's specs state, so a release final's older tree can count them.
+ */
+describe("#4233: criteriaOnMainOnly reads origin/main's specs for ids this tree lacks", () => {
+  const MAIN_SPEC = "# Spec\n\n- [ ] CRC-X1: a thing added on main\n- [ ] CRC-X2: already in the tree\n";
+  const fake = (over: { ls?: { ok: boolean; stdout: string }; files?: Record<string, string> } = {}): GitRunner => args => {
+    const run = (ok: boolean, stdout: string) => ({ ok, stdout, stderr: "", status: ok ? 0 : 1 }) as ReturnType<GitRunner>;
+    if (args[0] === "ls-tree") {
+      const ls = over.ls ?? { ok: true, stdout: "specs/A.md\nspecs/SPEC-TEMPLATE.md\nspecs/notes.txt\n" };
+      return run(ls.ok, ls.stdout);
+    }
+    if (args[0] === "show") {
+      const text = (over.files ?? { "specs/A.md": MAIN_SPEC })[String(args[1]).replace("origin/main:", "")];
+      return text === undefined ? run(false, "") : run(true, text);
+    }
+    return run(false, "");
+  };
+
+  test("returns the ids main states that the tree lacks, and not the ones the tree has", () => {
+    expect(criteriaOnMainOnly(fake(), ["CRC-X2"])).toEqual(["CRC-X1"]);
+  });
+
+  test("on main itself (the tree has every id) it returns nothing", () => {
+    expect(criteriaOnMainOnly(fake(), ["CRC-X1", "CRC-X2"])).toEqual([]);
+  });
+
+  test("an unreadable listing or spec supplies nothing, so the id stays short", () => {
+    expect(criteriaOnMainOnly(fake({ ls: { ok: false, stdout: "" } }), [])).toEqual([]);
+    expect(criteriaOnMainOnly(fake({ files: {} }), [])).toEqual([]);
+  });
+
+  test("a template or a non-markdown path is not a spec", () => {
+    const files = { "specs/SPEC-TEMPLATE.md": "- [ ] CRC-T1: template\n", "specs/notes.txt": "- [ ] CRC-T2: text\n" };
+    expect(criteriaOnMainOnly(fake({ ls: { ok: true, stdout: "specs/SPEC-TEMPLATE.md\nspecs/notes.txt\n" }, files }), [])).toEqual([]);
   });
 });
