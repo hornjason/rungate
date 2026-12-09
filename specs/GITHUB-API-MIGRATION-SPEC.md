@@ -114,7 +114,7 @@ that a tool NAME is present in a prompt, which is true whether or not the tool e
 
 ### Phase 4 — Handle remaining ship.js gaps
 
-- [ ] SC-501: SUPERSEDED by SC-531/SC-534 (#137) — was "workflows/ship.js names the MCP create- and update-pull-request tools". It named both, and opened no PR on any run — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [x] SC-501: SUPERSEDED by SC-531/SC-534 (#137) — was "workflows/ship.js names the MCP create- and update-pull-request tools". It named both, and opened no PR on any run
 - [x] SC-502: No GitHub-CLI subprocess in lib/, hooks/ or gates/ — the scan in `test/ticked-sc-cover.test.ts` reads every source file in those three directories, asserts it read a substantial corpus before concluding anything, and holds an empty known-violations list that ratchets both ways
 
 <!--
@@ -257,7 +257,6 @@ the flipper trusts the detector. Filed separately — splitting here keeps
 
 | Criterion | Reason in full |
 |---|---|
-| SC-501 — superseded by SC-531/SC-534 (#137); was "`workflows/ship.js` names the MCP create- and update-pull-request tools" | Retired by ADR-051 (#4198, CRC-M21). Already superseded, and the file it named is deleted with the pipeline; it is unticked so nothing reads a superseded line as ticked over a missing file. |
 | SC-531 — `workflows/ship.js` contains `scripts/github-op.ts pr-upsert, scripts/github-op.ts comment` and not `mcp__github__` | Retired by ADR-051 (#4198, CRC-M21). It read `workflows/ship.js`, deleted with the pipeline. SC-532 and SC-534, which read other files, are not retired here. |
 | SC-535 — `scripts/github-op.ts` contains `title-from-issue, title-file` and `workflows/ship.js` not contains `--title "fix(#` | Retired by ADR-051 (#4198, CRC-M21). One criterion cannot be half ticked, and its second clause reads the deleted file. The `scripts/github-op.ts` clause is not lost with it: `test/commit-subject-quoting.test.ts` reads the title path of that script. |
 

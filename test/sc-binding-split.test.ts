@@ -854,10 +854,9 @@ describe("SC-1639: the split does not become a second decider", () => {
     const census = uncoveredTickedScs({ specsDir: SPECS, projectRoot: REPO, claimed, scopedKey });
     const residue = unclaimedCensusResidue({ unclaimed: s.unclaimed, census, scopedKey });
 
-    expect(residue.onlyCensus).toEqual([
-      "DA-COMPLIANCE-SPEC.md::SC-440",
-      "DA-COMPLIANCE-SPEC.md::SC-441",
-    ]);
+    // Empty since #4198 (ADR-051): SC-440 and SC-441, the two this named, were
+    // retired and unticked, so they are in neither population.
+    expect(residue.onlyCensus).toEqual([]);
   });
 });
 

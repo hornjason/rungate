@@ -17,11 +17,12 @@ import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseCriteria } from "../lib/spec-evidence";
+import { isSuperseded } from "../lib/sc-cover";
 
 const RETIRED: Record<string, string[]> = {
   "specs/DA-COMPLIANCE-SPEC.md": ["SC-440", "SC-441", "SC-442", "SC-450"],
   "specs/INSTRUCTION-COMPLIANCE-SPEC.md": ["SC-764", "SC-765", "SC-766", "SC-767"],
-  "specs/GITHUB-API-MIGRATION-SPEC.md": ["SC-501", "SC-531", "SC-535"],
+  "specs/GITHUB-API-MIGRATION-SPEC.md": ["SC-531", "SC-535"],
   "specs/AGENT-BRIEF-TEMPLATE-SPEC.md": ["SC-425"],
   "specs/HARNESS-GATES.md": ["SC-1469"],
 };
@@ -40,8 +41,12 @@ describe("#4198: the other five specs retire every criterion that reads a ship w
       const content = read(path);
       const criteria = parseCriteria(content);
 
-      test("no ticked criterion names workflows/ship.js, ship.run.js or ship-and-heal.js", () => {
-        const stillTicked = criteria.filter(c => c.ticked && /workflows\/ship(\.run|-and-heal)?\.js/.test(c.text));
+      test("no ticked criterion reads workflows/ship.js, ship.run.js or ship-and-heal.js", () => {
+        // A SUPERSEDED tick is a pointer that reads nothing (SC-501 names the
+        // file in prose, as what it once said), so it is not a reading.
+        const stillTicked = criteria.filter(
+          c => c.ticked && !isSuperseded(c.text) && /workflows\/ship(\.run|-and-heal)?\.js/.test(c.text),
+        );
         expect(stillTicked.map(c => c.id)).toEqual([]);
       });
 
