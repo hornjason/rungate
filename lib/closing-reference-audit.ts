@@ -573,6 +573,67 @@ export function strayClosingReferences(
     .map(issue => ({ issue, text: quoted.get(issue) ?? null }));
 }
 
+/** An issue the body says `Refs` and GitHub linked as closed anyway (#4180). */
+export interface RefsLinkedConflict {
+  readonly issue: number;
+  /** Every body phrase outside markup that the closing-keyword pattern reads for it; empty when none does. */
+  readonly phrases: readonly string[];
+}
+
+/**
+ * The issues the body says `Refs #N` (or `Ref #N`, any case, outside a code
+ * span or fenced block) for that GitHub's linked set holds in this repository.
+ *
+ * The linked set decides, and the body is read only to say what linked it, as
+ * with `strayClosingReferences`: fleetglass PR #373 said `Refs #140` and
+ * "merging must not close #140", and the second sentence closed #140.
+ */
+export function refsLinkedConflicts(
+  linked: ReadonlySet<number>,
+  body: string,
+  repoNameWithOwner: string,
+): RefsLinkedConflict[] {
+  if (!body || linked.size === 0) return [];
+  const ranges = maskedRanges(body);
+  const live = (index: number) => !ranges.some(r => index >= r.start && index < r.end);
+  const inThisRepo = (repo: string | undefined) => repo === undefined || repo.toLowerCase() === repoNameWithOwner.toLowerCase();
+  const refs = new Set<number>();
+  for (const m of body.matchAll(/\brefs?\b[ \t]*[:(]?[ \t]*([\w.-]+\/[\w.-]+)?#(\d+)\b/gi)) {
+    if (!live(m.index!) || !inThisRepo(m[1])) continue;
+    const issue = Number.parseInt(m[2]!, 10);
+    if (linked.has(issue)) refs.add(issue);
+  }
+  const phrases = new Map<number, string[]>();
+  for (const m of body.matchAll(closingKeywordPattern())) {
+    if (!live(m.index!) || !inThisRepo(m[2])) continue;
+    const issue = Number.parseInt(m[3]!, 10);
+    if (!refs.has(issue)) continue;
+    const list = phrases.get(issue) ?? [];
+    if (!list.includes(m[0])) list.push(m[0]);
+    phrases.set(issue, list);
+  }
+  return [...refs].sort((a, b) => a - b).map(issue => ({ issue, phrases: phrases.get(issue) ?? [] }));
+}
+
+/** The refusal for a body that says `Refs #N` while the merge closes #N. */
+export function refsLinkedMessage(conflicts: readonly RefsLinkedConflict[], prNumber: number): string {
+  const rows = conflicts
+    .map(c =>
+      c.phrases.length > 0
+        ? `  #${c.issue}: linked by the body text ${c.phrases.map(p => `"${p}"`).join(", ")}.`
+        : `  #${c.issue}: linked, and no closing keyword in the body matches it. It is linked in the ` +
+          `Development panel of the pull request: unlink it there.`,
+    )
+    .join("\n");
+  return (
+    `PR #${prNumber} says Refs ${conflicts.map(c => `#${c.issue}`).join(", ")} in its body, and ` +
+    `GitHub links ${conflicts.length === 1 ? "it" : "them"} as closed by this pull request:\n${rows}\n\n` +
+    `Merging closes each of these, against the body's own words. Reword the phrase so no closing ` +
+    `verb (close, fix, resolve) sits before the number, or put it in backticks, then edit the ` +
+    `body: the check re-runs on an edit. If closing it is intended, write "Fixes #N" instead of Refs.`
+  );
+}
+
 /** The most numbers one branch name is asked about, so a pathological name costs a bounded number of calls. */
 export const BRANCH_CANDIDATE_CAP = 8;
 

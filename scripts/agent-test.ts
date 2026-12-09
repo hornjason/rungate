@@ -3,7 +3,7 @@
  * files its diff changes, plus the `bun test` lines `scripts/census-routing.ts`
  * and `scripts/text-dependents.ts` print. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home]
  *
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
@@ -40,8 +40,8 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { homedir, tmpdir } from "os";
 import { join } from "path";
 
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
@@ -144,7 +144,7 @@ if (argv.includes("--print")) {
 // would leave nothing to read a suite from, so the child runs without it.
 const logPath = flag("log") ?? join(mkdtempSync(join(tmpdir(), "rg-agent-test-")), "agent-test.log");
 writeFileSync(logPath, "");
-console.log(`agent-test: log ${logPath} — per-test timeout ${timeoutMs} ms (CI keeps bun's 5000 ms)`);
+console.log(`agent-test: log ${logPath} — per-test timeout ${timeoutMs} ms (CI keeps bun's 5000 ms)${argv.includes("--real-home") ? " — HOME is the real one" : " — HOME is a fixture"}`);
 
 const SUITE_HEADER = /^(\S.*\.[cm]?[jt]sx?):$/; // bun prints `path:` before a file's tests
 const stripTime = (t: string) => t.replace(/ \[[\d.]+m?s\]$/, "");
@@ -216,13 +216,35 @@ async function pump(stream: ReadableStream<Uint8Array>) {
   if (buf) onLine(buf);
 }
 
+/**
+ * #4177: a fixture HOME, so a test that reads `~/.claude/settings.json` reads the same
+ * file on every machine. On a fleet laptop that file holds the user's hooks and permissions;
+ * 3 of one run's 4 failures read it, not the diff. Holds an empty settings file and the real
+ * `.gitconfig` (tests that commit in a temp repo need an identity). `--real-home` runs on
+ * the real one, to see whether a failure depends on it.
+ */
+export function makeFixtureHome(real: string): string {
+  const home = mkdtempSync(join(tmpdir(), "rg-agent-test-home-"));
+  mkdirSync(join(home, ".claude"));
+  writeFileSync(join(home, ".claude", "settings.json"), "{}\n");
+  if (existsSync(join(real, ".gitconfig"))) copyFileSync(join(real, ".gitconfig"), join(home, ".gitconfig"));
+  return home;
+}
+
 async function runSuites(): Promise<{ exitCode: number }> {
   // bun 1.3.14 switches to its quiet reporter for any of these three (checked one by one).
   const { CLAUDECODE: _a, AGENT: _b, REPL_ID: _c, ...env } = process.env;
+  const realHome = env.HOME ?? homedir();
+  const fixtureHome = argv.includes("--real-home") ? undefined : makeFixtureHome(realHome);
+  if (fixtureHome) env.HOME = fixtureHome;
   const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
-  await Promise.all([pump(child.stdout), pump(child.stderr)]);
-  endSuite();
-  return { exitCode: (await child.exited) ?? REFUSED };
+  try {
+    await Promise.all([pump(child.stdout), pump(child.stderr)]);
+    endSuite();
+    return { exitCode: (await child.exited) ?? REFUSED };
+  } finally {
+    if (fixtureHome) rmSync(fixtureHome, { recursive: true, force: true });
+  }
 }
 
 const run = await runSuites();
