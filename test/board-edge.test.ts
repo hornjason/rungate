@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applyEdge, parseEdgeComment, type EdgeDeps, type EdgeIssue } from "../lib/board-edge";
 import { parseHoldRunMarker } from "../lib/hand-edits";
-import { EXIT_REFUSED, main } from "../scripts/board-hold";
+import { EXIT_REFUSED, liveEdgeDeps, main } from "../scripts/board-hold";
 
 /**
  * #4228: a `Blocked-by: #N <reason>` comment from the owner or the pipeline
@@ -86,6 +86,7 @@ describe("#4228: applying an edge", () => {
       ["Blocked-by: nothing", /names no issue/, fakeDeps(ISSUES).deps],
       ["Blocked-by: #3555 self", /cannot be blocked by itself/, fakeDeps(ISSUES).deps],
       ["Blocked-by: #4144", /names no reason/, fakeDeps(ISSUES).deps],
+      ["Unblocked-by: #4144", /Unblocked-by: #4144.*names no reason/, fakeDeps(ISSUES).deps],
       ["Blocked-by: #4144 x", /could not be read.*boom/, fakeDeps(ISSUES, "boom").deps],
     ];
     for (const [body, why, deps] of cases) {
@@ -139,13 +140,50 @@ describe("#4228: the run leaves a marker on each issue, and is red when it canno
     const failing = async () => {
       throw new Error("HTTP 403");
     };
-    expect(await run(env("Blocked-by: #4144 x"), failing)).toBe(EXIT_REFUSED);
-    expect(await run({ ...env("Blocked-by: #4144 x"), RUN_ID: "" }, async () => {})).toBe(EXIT_REFUSED);
+    // Text only the edge path prints, so a fall-through into the hold path (which refuses on its own
+    // missing board id with the same exit code) cannot satisfy these.
+    const errors: string[] = [];
+    const real = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a.join(" "));
+    try {
+      expect(await run(env("Blocked-by: #4144 x"), failing)).toBe(EXIT_REFUSED);
+      expect(await run({ ...env("Blocked-by: #4144 x"), RUN_ID: "" }, async () => {})).toBe(EXIT_REFUSED);
+    } finally {
+      console.error = real;
+    }
+    expect(errors[0]).toContain("Board edge");
+    expect(errors[0]).toContain("marker comment on #3555 was not posted");
+    expect(errors[1]).toContain("is not a run number");
   });
 
   test("a refused edge (no such issue) is red and posts nothing", async () => {
     const posted: number[] = [];
-    expect(await run(env("Blocked-by: #9999 x"), async (_r, i) => void posted.push(i))).toBe(EXIT_REFUSED);
+    const errors: string[] = [];
+    const real = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a.join(" "));
+    try {
+      expect(await run(env("Blocked-by: #9999 x"), async (_r, i) => void posted.push(i))).toBe(EXIT_REFUSED);
+    } finally {
+      console.error = real;
+    }
+    expect(errors[0]).toContain("#9999 does not exist");
     expect(posted).toEqual([]);
+  });
+});
+
+describe("#4228: the live reader maps GitHub's NOT_FOUND to a missing issue", () => {
+  test("a NOT_FOUND error reads as null; any other error propagates", async () => {
+    const notFound = liveEdgeDeps("hornjason/rungate", async () => {
+      throw new Error("Could not resolve to an Issue with the number of 9999.");
+    });
+    expect(await notFound.read(9999)).toBeNull();
+    const boom = liveEdgeDeps("hornjason/rungate", async () => {
+      throw new Error("HTTP 502");
+    });
+    await expect(boom.read(1)).rejects.toThrow("HTTP 502");
+    const ok = liveEdgeDeps("hornjason/rungate", async () => ({
+      repository: { issue: { id: "I_1", blockedBy: { pageInfo: { hasNextPage: false }, nodes: [{ number: 5 }] } } },
+    }));
+    expect(await ok.read(1)).toEqual({ id: "I_1", blockedBy: [5] });
   });
 });

@@ -67,7 +67,7 @@ jobs:
           # each other's bun mid-exec ("Text file busy").
           HOME: ${{ runner.tool_cache }}/bun-home
           USERPROFILE: ${{ runner.tool_cache }}/bun-home
-      - name: Carry out the Hold or Unhold
+      - name: Carry out the Hold, Unhold, Blocked-by or Unblocked-by
         env:
           GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           MARKER_TOKEN: ${{ github.token }}
@@ -78,7 +78,7 @@ jobs:
           COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "::warning title=Board hold::UNMEASURED — RUNGATE_PROJECT_TOKEN is not set, so nothing was held. This run is UNMEASURED, not clean."
+            echo "::warning title=Board hold::UNMEASURED — RUNGATE_PROJECT_TOKEN is not set, so nothing was written. This run is UNMEASURED, not clean."
             exit 1
           fi
           bun scripts/board-hold.ts

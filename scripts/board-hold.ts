@@ -129,9 +129,16 @@ export function liveEdgeDeps(repo: string, graphql: Graphql): EdgeDeps {
   const [owner, name] = repo.split("/");
   return {
     async read(issue): Promise<EdgeIssue | null> {
-      const r = (await graphql(EDGE_QUERY, { owner, name, number: issue })) as {
+      let r: {
         repository?: { issue?: { id?: string; blockedBy?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { number?: number }[] } } | null };
       };
+      try {
+        r = (await graphql(EDGE_QUERY, { owner, name, number: issue })) as typeof r;
+      } catch (e) {
+        // A number that names no issue (or is a pull request) comes back as a GraphQL NOT_FOUND error, not a null.
+        if (/Could not resolve to an Issue with the number of/i.test(String((e as Error).message))) return null;
+        throw e;
+      }
       const i = r.repository?.issue;
       if (i === null || i === undefined) return null;
       if (typeof i.id !== "string") throw new Error(`#${issue} carried no node id`);

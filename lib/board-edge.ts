@@ -97,8 +97,8 @@ export async function applyEdge(input: EdgeInput, deps: EdgeDeps): Promise<EdgeO
   if (comment.target === input.issue) {
     return { status: "refused", why: `#${input.issue} cannot be blocked by itself, so no edge was written` };
   }
-  if (comment.kind === "add" && comment.reason === "") {
-    return { status: "refused", why: `\`Blocked-by: #${comment.target}\` on #${input.issue} names no reason, so no edge was written. Say why after the number.` };
+  if (comment.reason === "") {
+    return { status: "refused", why: `\`${word}: #${comment.target}\` on #${input.issue} names no reason, so no edge was changed. Say why after the number.` };
   }
   let blocked: EdgeIssue | null;
   let blocker: EdgeIssue | null;
