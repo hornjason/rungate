@@ -152,7 +152,15 @@ import {
   AI_REVIEW_RUN_STEP_ID,
   AI_REVIEW_WAIVED_OUTPUT,
   AI_REVIEW_WAIVED_OUTPUT_VALUE,
+  AI_REVIEW_UNCHANGED_CONCLUSION_VAR,
+  AI_REVIEW_UNCHANGED_OF_VAR,
+  AI_REVIEW_UNCHANGED_VAR,
   AI_REVIEW_WAIVED_TITLE,
+  AI_REVIEW_WAIVER_COMMAND,
+  AI_REVIEW_WAIVER_HEAD_VAR,
+  AI_REVIEW_WAIVER_PR_VAR,
+  AI_REVIEW_WAIVER_REPO_VAR,
+  AI_REVIEW_WAIVER_TOKEN_VAR,
   AI_REVIEW_WORKFLOW_FILE,
   buildDisarmScript,
   buildPrepareScript,
@@ -461,7 +469,7 @@ describe("AC-1 (#1242, #1571): a waived review passes, and an armed one is held 
     // The regression this issue is about, performed. Removing the one call is
     // the whole of what the fix adds on the report side, so a case that cannot
     // tell this apart from the real script is not covering it.
-    const mutant = buildReviewRunScript(FIXTURE_VERSION).replace(/^(\s*)record_waiver$/m, "$1:");
+    const mutant = buildReviewRunScript(FIXTURE_VERSION).replace(/^(\s*)record_waiver$/gm, "$1:");
     expect(mutant, "no `record_waiver` call to remove — the mutant is the real script").not.toBe(
       buildReviewRunScript(FIXTURE_VERSION),
     );
@@ -1079,5 +1087,124 @@ describe("AC-7 (#1428): the disarm does not resolve its tool from the reviewer's
       String(disarm.run),
       "the disarm step resolves the CLI from PATH again — #1428 reinstated",
     ).not.toContain(`command -v ${AI_REVIEW_DISARM_CLI}`);
+  });
+});
+
+// ── AC-8 (#4187): the label reaches a BLOCKED read, through one CLI ─────────
+
+/**
+ * A `bunx` that answers for the two commands this route runs. The adjudicator
+ * BLOCKS; the waiver CLI says what `waiver` makes it say, and every call it
+ * receives is appended to `log`, so a case can assert the CLI was asked — and
+ * was NOT asked — rather than infer it from an exit code.
+ */
+function bunxFor(log: string, waiverBody: string): string {
+  return stubBunx(
+    [
+      `case "$2" in`,
+      `  ${AI_REVIEW_WAIVER_COMMAND}) echo "$*" >> "${log}"; ${waiverBody};;`,
+      `  *) echo "${AI_REVIEW_OUTCOME_LINE} BLOCKED"; exit 1;;`,
+      `esac`,
+    ].join("\n"),
+  );
+}
+
+function blockedEnv(
+  waiver: "WAIVE" | "REFUSE",
+  extra: Record<string, string> = {},
+): { env: Record<string, string>; log: string } {
+  const dir = scratchDir();
+  const log = join(dir, "waiver-calls.log");
+  const payload = join(dir, "findings.json");
+  writeFileSync(payload, JSON.stringify({ findings: [{ severity: "blocking" }] }));
+  const body =
+    waiver === "WAIVE"
+      ? `echo "ai-review-waiver: WAIVE fixture"; exit 0`
+      : `echo "ai-review-waiver: REFUSE fixture"; exit 1`;
+  const env: Record<string, string> = {
+    PATH: bunxFor(log, body),
+    AI_REVIEW_MODE: "vertex",
+    AI_REVIEW_ACTION_OUTCOME: "success",
+    [AI_REVIEW_FINDINGS_PATH_VAR]: payload,
+    [AI_REVIEW_OVERRIDE_VAR]: AI_REVIEW_OVERRIDE_VALUE,
+    [AI_REVIEW_WAIVER_TOKEN_VAR]: "ghs_fixture",
+    [AI_REVIEW_WAIVER_REPO_VAR]: "o/r",
+    [AI_REVIEW_WAIVER_PR_VAR]: "4187",
+    [AI_REVIEW_WAIVER_HEAD_VAR]: "deadbeef",
+    ...extra,
+  };
+  return { env, log };
+}
+
+describe("AC-8 (#4187): a blocked read is waived only on the CLI's WAIVE", () => {
+  test("AC-8a: a blocked payload with the label and a WAIVE passes, records it, and names by-hand", () => {
+    const { env, log } = blockedEnv("WAIVE");
+    const r = runScript(buildReviewRunScript(FIXTURE_VERSION), env);
+    expect(r.code, `the waiver stopped passing:\n${r.out}${r.err}`).toBe(0);
+    expect(r.out).toContain(`::warning title=${AI_REVIEW_WAIVED_TITLE}`);
+    expect(r.out).toContain("verify-merge-ref --by-hand");
+    expect(outputs(r.output)[AI_REVIEW_WAIVED_OUTPUT]).toBe(AI_REVIEW_WAIVED_OUTPUT_VALUE);
+    const call = readFileSync(log, "utf-8");
+    expect(call, "the CLI was not handed the payload of the round being decided").toContain(
+      `--payload ${env[AI_REVIEW_FINDINGS_PATH_VAR]}`,
+    );
+    expect(call).toContain("--pr 4187");
+    expect(call).toContain("--head-sha deadbeef");
+  });
+
+  test("AC-8b: the same payload without the label exits non-zero, and the CLI is never asked", () => {
+    const { env, log } = blockedEnv("WAIVE", { [AI_REVIEW_OVERRIDE_VAR]: "false" });
+    const r = runScript(buildReviewRunScript(FIXTURE_VERSION), env);
+    expect(r.code).toBe(AI_REVIEW_REQUIRED_EXIT);
+    expect(existsSync(log), "the waiver CLI ran with no label on the pull request").toBe(false);
+    expect(outputs(r.output)[AI_REVIEW_WAIVED_OUTPUT]).toBeUndefined();
+  });
+
+  test("AC-8c: a REFUSE keeps the exit, records no waiver, and prints the CLI's reason", () => {
+    const { env } = blockedEnv("REFUSE");
+    const r = runScript(buildReviewRunScript(FIXTURE_VERSION), env);
+    expect(r.code).toBe(AI_REVIEW_REQUIRED_EXIT);
+    expect(r.out + r.err).toContain("ai-review-waiver: REFUSE fixture");
+    expect(outputs(r.output)[AI_REVIEW_WAIVED_OUTPUT]).toBeUndefined();
+  });
+
+  test("AC-8d: a waiver CLI that cannot run is a refusal, never a waiver", () => {
+    const first = blockedEnv("WAIVE");
+    const { env } = blockedEnv("WAIVE", { PATH: bunxFor(first.log, "exit 127") });
+    const r = runScript(buildReviewRunScript(FIXTURE_VERSION), env);
+    expect(r.code).toBe(AI_REVIEW_REQUIRED_EXIT);
+    expect(outputs(r.output)[AI_REVIEW_WAIVED_OUTPUT]).toBeUndefined();
+  });
+
+  test("AC-8e: the unchanged-diff repeat of a blocked round reaches the label, with no payload", () => {
+    const unchanged = {
+      [AI_REVIEW_UNCHANGED_VAR]: "yes",
+      [AI_REVIEW_UNCHANGED_OF_VAR]: "2",
+      [AI_REVIEW_UNCHANGED_CONCLUSION_VAR]: "failure",
+    };
+    const waived = blockedEnv("WAIVE", unchanged);
+    const r = runScript(buildReviewRunScript(FIXTURE_VERSION), waived.env);
+    expect(r.code, `${r.out}${r.err}`).toBe(0);
+    expect(outputs(r.output)[AI_REVIEW_WAIVED_OUTPUT]).toBe(AI_REVIEW_WAIVED_OUTPUT_VALUE);
+    expect(readFileSync(waived.log, "utf-8"), "this route has no payload to hand over").not.toContain(
+      "--payload",
+    );
+
+    const bare = blockedEnv("WAIVE", { ...unchanged, [AI_REVIEW_OVERRIDE_VAR]: "false" });
+    const held = runScript(buildReviewRunScript(FIXTURE_VERSION), bare.env);
+    expect(held.code).toBe(AI_REVIEW_REQUIRED_EXIT);
+  });
+
+  test("AC-8f: the committed workflow binds the waiver's facts to the runner's own contexts", () => {
+    const yml = readFileSync(COMMITTED, "utf-8");
+    const bound: Array<[string, string]> = [
+      [AI_REVIEW_WAIVER_TOKEN_VAR, "secrets.GITHUB_TOKEN"],
+      [AI_REVIEW_WAIVER_REPO_VAR, "github.repository"],
+      [AI_REVIEW_WAIVER_PR_VAR, "github.event.pull_request.number"],
+      [AI_REVIEW_WAIVER_HEAD_VAR, "github.event.pull_request.head.sha"],
+    ];
+    for (const [v, expr] of bound) {
+      expect(yml, `${v} is not bound to ${expr}`).toContain(`${v}: \${{ ${expr} }}`);
+    }
   });
 });

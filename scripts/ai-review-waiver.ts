@@ -6,9 +6,9 @@
  *   bunx rungate ai-review-waiver --repo owner/name --pr <n> --head-sha <sha> \
  *     [--payload <findings.json>] [--actors a,b]
  *
- * Gathers the facts through `gh` and hands them to `decideWaiver`
+ * Gathers the facts over REST and hands them to `decideWaiver`
  * (`lib/ai-review-waiver.ts`), which holds every condition. Nothing is decided
- * here. A fact `gh` could not return is passed on as `null`, which the
+ * here. A fact the API could not return is passed on as `null`, which the
  * decision refuses as UNMEASURED: a failed read is never a waiver.
  *
  * `--payload` is the round being decided, not yet in the ledger on the route
