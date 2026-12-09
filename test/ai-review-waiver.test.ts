@@ -75,6 +75,13 @@ describe("decideWaiver (#4187)", () => {
     expect(d).toMatchObject({ waive: false, failed: "b" });
   });
 
+  test("refuses the key-shaped, leak and exposure wordings a security finding also takes (pre-PR review)", () => {
+    for (const text of ["a deploy key is logged", "the ssh key is exposed to the job", "the signing key can leak"]) {
+      const d = decideWaiver(base({ rounds: [round("a1", "one"), round("b2", "two"), round("c3", text)] }));
+      expect(d, text).toMatchObject({ waive: false, failed: "b" });
+    }
+  });
+
   test("refuses rounds on two functions and names condition a", () => {
     const readBlob = (sha: string) => (sha === "b2" ? "function elsewhere() {\n  a;\n  b;\n  c;\n  d;\n  e;\n  f;\n  g;\n}" : SOURCE);
     const d = decideWaiver(base({ readBlob }));

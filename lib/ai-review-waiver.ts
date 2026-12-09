@@ -109,7 +109,7 @@ const BLOCKING = (f: ReviewFinding): boolean =>
  * lets a known security bug past a read review.
  */
 const SECURITY =
-  /secur|secret|credential|token|password|passwd|api[ _-]?key|private[ _-]?key|permission|privilege|authori[sz]|authenticat|\bauth\b|inject|vulnerab|\bxss\b|\bcsrf\b|\bssrf\b|traversal|exfiltrat|escalat|sanitiz|unsafe|\bcve-/i;
+  /secur|secret|credential|token|password|passwd|api[ _-]?key|private[ _-]?key|(signing|ssh|deploy)[ _-]?key|\bleak|expos(e|ing|ure)|permission|privilege|authori[sz]|authenticat|\bauth\b|inject|vulnerab|\bxss\b|\bcsrf\b|\bssrf\b|traversal|exfiltrat|escalat|sanitiz|unsafe|\bcve-/i;
 
 /** Keywords a `name(...) {` line can start with that are not a function. */
 const NOT_A_FUNCTION = new Set(["if", "for", "while", "switch", "catch", "else", "return", "with", "do", "try"]);
