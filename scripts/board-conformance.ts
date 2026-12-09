@@ -768,9 +768,9 @@ function filesDiffer(p: PlacedFiles): string | null {
   return parts.join("; ");
 }
 
-/** A phase whose milestone waits only for this pull request's merge (#4159). */
 /** What a pending-placement line starts with: the stage ladder reads it off a passing reading to name it apart (#4159). */
 export const PENDING_PLACEMENT_MARKER = "PENDING-PLACEMENT";
+/** A phase whose milestone waits only for this pull request's merge (#4159). */
 export const isPendingPlacement = (p: BoardPhase): boolean => p.milestoneState === "update" && p.pendingPlacement !== undefined;
 
 /**

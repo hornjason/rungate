@@ -1340,6 +1340,8 @@ describe("every field the snapshot declares is read by something", () => {
     { field: "BoardCriterion.unknownPlacement", effect: "reading", apply: b => void (b.criteria[0]!.unknownPlacement = "Parked") },
     { field: "BoardPhase.criteria", effect: "reading", apply: b => void (b.phases[1]!.criteria = [...b.phases[1]!.criteria, "SC-9999"]) },
     { field: "BoardPhase.milestoneState", effect: "reading", apply: b => void (b.phases[1]!.milestoneState = "create") },
+    // #4159: the marker keeps an `update` met, so the status does not move; the reading's named pending list does.
+    { field: "BoardPhase.pendingPlacement", effect: "reading", apply: b => void ((b.phases[1]!.milestoneState = "update"), (b.phases[1]!.pendingPlacement = { from: 1, to: 2 })) },
   ];
 
   test("the perturbation list is exactly the declared fields — a new field cannot slip in inert", () => {
@@ -1429,8 +1431,8 @@ describe("every field the snapshot declares is read by something", () => {
         ).toBeNull();
         return;
       }
-      const before = takeReadings(completeBoard()).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}`);
-      const after = takeReadings(board).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}`);
+      const before = takeReadings(completeBoard()).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}:${(r.pending ?? []).length}`);
+      const after = takeReadings(board).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}:${(r.pending ?? []).length}`);
       expect(
         after,
         `perturbing ${p.field} changed no reading's status, numerator or denominator. The field is declared ` +
