@@ -20,7 +20,8 @@
  *
  * AC-11 did NOT move. `~/.claude/settings.json` is machine state no PR
  * carries, and this branch still does not touch it — which is the honest
- * limit of what "registered" means here.
+ * limit of what "registered" means here. AC-11 is asserted only when
+ * RUNGATE_ASSERT_LIVE_USER_SETTINGS=1 names the machine (#4163).
  *
  * ## What was actually missing
  *
