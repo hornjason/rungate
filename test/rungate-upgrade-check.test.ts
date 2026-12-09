@@ -91,6 +91,14 @@ describe("SC-2856: upgrade --check reads the pin against its channel", () => {
     expect(lines.join("\n")).toContain("latest 0.8.54");
   });
 
+  test("SC-2856: a tag missing from the version list still counts, and a pin ahead of the tag says so", async () => {
+    const truncated = await check(consumer("0.8.53"), { distTags: { latest: "0.8.54" }, versions: ["0.8.52", "0.8.53"] });
+    expect(truncated.lines.filter(l => l.startsWith("BEHIND"))).toEqual(["BEHIND — rungate pin 0.8.53, latest 0.8.54: 1 release between"]);
+
+    const ahead = await check(consumer("0.8.55-rc.1"), PACKUMENT);
+    expect(ahead.lines.filter(l => l.startsWith("CURRENT"))).toEqual(["CURRENT — rungate pin 0.8.55-rc.1, latest 0.8.54 (the pin is ahead of the tag; nothing newer is on this channel)"]);
+  });
+
   test("SC-2856: a ^ or ~ on the pin is read as the version it names", async () => {
     expect(readPin(consumer("^0.8.52"))).toBe("0.8.52");
     expect(readPin(consumer("~0.8.52"))).toBe("0.8.52");

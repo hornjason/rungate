@@ -277,17 +277,21 @@ export async function checkUpgrade(opts: { root: string; registry: string }, dep
   if (!tag || !EXACT_VERSION.test(tag)) return unmeasured(`${opts.registry} carries no \`${channel}\` dist-tag for ${PINNED_PACKAGE}, so whether ${PINNED_PACKAGE}@${pin} is current is unknown.`);
 
   const head = `${PINNED_PACKAGE} pin ${pin}, ${channel} ${tag}`;
-  if (Bun.semver.order(pin, tag) >= 0) {
-    out(`CURRENT — ${head}`);
+  const order = Bun.semver.order(pin, tag);
+  if (order >= 0) {
+    out(`CURRENT — ${head}${order > 0 ? " (the pin is ahead of the tag; nothing newer is on this channel)" : ""}`);
     return 0;
   }
-  const between = packument.versions.filter(
-    v =>
-      EXACT_VERSION.test(v) &&
-      (channel === "next" || !v.includes("-")) &&
-      Bun.semver.order(v, pin) > 0 &&
-      Bun.semver.order(v, tag) <= 0,
-  ).length;
+  // The tag always counts, even when the registry's version list omits it or it is itself a prerelease, so a BEHIND line never reads 0 releases between.
+  const between = new Set(
+    [...packument.versions, tag].filter(
+      v =>
+        EXACT_VERSION.test(v) &&
+        (channel === "next" || v === tag || !v.includes("-")) &&
+        Bun.semver.order(v, pin) > 0 &&
+        Bun.semver.order(v, tag) <= 0,
+    ),
+  ).size;
   out(`BEHIND — ${head}: ${between} release${between === 1 ? "" : "s"} between`);
   return 0;
 }
