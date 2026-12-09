@@ -562,6 +562,11 @@ describe("#4165: daOwnedFilesNamed reads the DA-owned root files a Files section
     expect(daOwnedFilesNamed(under("- `test/fixtures/project-state.json`", "- `success.md`", "- `docs/SUCCESS.md`"))).toEqual([]);
   });
 
+  test("a ./ prefix is still the root file; ../ and a deeper path are not", () => {
+    expect(daOwnedFilesNamed(under("- `./SUCCESS.md:5`"))).toEqual(["SUCCESS.md"]);
+    expect(daOwnedFilesNamed(under("- `../SUCCESS.md`", "- `docs/./SUCCESS.md`"))).toEqual([]);
+  });
+
   test("a name inside a longer word is not read", () => {
     expect(daOwnedFilesNamed(under("- `MY-SUCCESS.md`", "- `SUCCESS.mdx`"))).toEqual([]);
   });

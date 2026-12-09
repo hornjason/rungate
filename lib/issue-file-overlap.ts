@@ -102,7 +102,8 @@ export function declaredFiles(body: string): string[] {
 export function daOwnedFilesNamed(body: string): string[] {
   const lines = filesSectionLines(body);
   return DA_OWNED_STATE.filter(name => {
-    const re = new RegExp(`(?<![\\w./-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`);
+    // `./SUCCESS.md` is the root file too; `docs/SUCCESS.md` and `../SUCCESS.md` are not.
+    const re = new RegExp(`(?:(?<![\\w./-])|(?<=(?<![\\w./-])\\./))${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`);
     return lines.some(line => re.test(line));
   });
 }

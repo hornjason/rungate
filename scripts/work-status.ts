@@ -911,7 +911,8 @@ const throughput: Throughput | null = closedReadings?.throughput ?? null;
 // inside its bound. `null` throughput makes the cap `null`, which is
 // UNMEASURED rather than a bound of zero — and UNMEASURED promotes nothing,
 // which is the same direction OVER_BOUND fails in.
-// `COMPLETE`: `candidateRankables` is every pickable issue, which is the
+// `COMPLETE`: `candidateRankables` is every pickable issue not held out of
+// Ready by a hold label or a DA-owned file (#4165), which is the
 // whole of what this report orders — a denominator somebody chose, not a
 // slice handed to this invocation (#1971 round 2).
 const workNext = workNextReading(
