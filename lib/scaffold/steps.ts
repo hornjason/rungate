@@ -81,7 +81,7 @@ import { CLAUDE_CODE_ACTION } from "../claude-code-action";
 import { UPDATE_BOT_LOGIN } from "../github";
 import { GOOGLE_AUTH_ACTION } from "../google-auth-action";
 import { RUNGATE_CONFIG_RELATIVE_PATH, configuredSurfaceBudget, loadComplianceConfig, tryLoadRungateConfig } from "../config-loader";
-import { readBoardInputs } from "../config-readers";
+import { readBoardInputs, readUpgradeChannel } from "../config-readers";
 import { organizeProjectReport } from "../organize";
 import type { ProjectScan, ProjectType, SpecEntry, TestFile, RefFile, DocRoute, Category } from "../generators/types";
 import {
@@ -5212,7 +5212,17 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // #3115, SC-2823, ADR-031 decision 2: the Renovate config, regenerated so a
   // consumer's policy is restated by an upgrade and never drifts from rungate's.
   // Written to .github/, which the workflows directory above already made.
-  regenerateOwned(join(root, RENOVATE_CONFIG_PATH), renovateConfigJson(), RENOVATE_CONFIG_PATH, actions, "regenerate");
+  // SC-2857: the rungate pin follows the consumer's `upgrade.channel`. A typo in
+  // it throws from the one reader; it is refused here, never read as `latest`.
+  let renovateChannel: ReturnType<typeof readUpgradeChannel> | null = null;
+  try {
+    renovateChannel = readUpgradeChannel(root);
+  } catch (e) {
+    actions.push(`REFUSED: ${RENOVATE_CONFIG_PATH}: ${(e as Error).message}`);
+  }
+  if (renovateChannel) {
+    regenerateOwned(join(root, RENOVATE_CONFIG_PATH), renovateConfigJson(renovateChannel.channel), RENOVATE_CONFIG_PATH, actions, "regenerate");
+  }
 
   // #632 AC-14. One line, every scaffold, unconditional. `writeManagedFile`
   // above already reported that the FILE was written; this reports the thing
