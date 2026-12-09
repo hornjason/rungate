@@ -56,7 +56,7 @@ import { parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import { readLiveIssues } from "../lib/live-issues";
 import { placementCoverage } from "../lib/spec-placement";
 import { declaredWorkUnaccounted, type BoardSnapshot } from "./board-conformance";
-import { LIVE_GIT, placementRow, plannedByUnmergedAdr, readDeclaredWork } from "./board-snapshot";
+import { LIVE_GIT, criteriaTickedOnMain, placementRow, plannedByUnmergedAdr, readDeclaredWork } from "./board-snapshot";
 import { resolveRepo } from "./status-view";
 
 /** The author associations whose closed issue a sweep may cite (#2546). */
@@ -213,7 +213,7 @@ export async function main(
   if (coverage.specs.length === 0 && coverage.reading === "UNMEASURED") {
     return refuse(`the specs' placement could not be read (${coverage.unmeasuredReasons.join("; ")})`);
   }
-  const declared = readDeclaredWork(projectRoot, coverage.specs.map(placementRow), planned(projectRoot));
+  const declared = readDeclaredWork(projectRoot, coverage.specs.map(placementRow), planned(projectRoot), criteriaTickedOnMain(coverage.specs.map(placementRow), LIVE_GIT(projectRoot)));
   if (declared.declaredWork === undefined) return refuse("the declared work could not be read: an in-scope spec or project-state.json is unreadable");
 
   const specText = (path: string): string | null => {

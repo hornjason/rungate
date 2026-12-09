@@ -32,7 +32,11 @@ const TREE = "- [ ] SC-9101: ticked on main since\n- [ ] SC-9102: unticked every
 const MAIN_TICKED = "- [x] SC-9101: ticked on main since\n- [ ] SC-9102: unticked everywhere\n- [x] SC-9103: done\n";
 
 const run = (ok: boolean, stdout = ""): GitRun => ({ ok, stdout, stderr: ok ? "" : "fatal: invalid object name 'origin/main'", code: ok ? 0 : 128 });
-const mainShows = (text: string): GitRunner => args => (args[0] === "show" && args[1] === "origin/main:specs/A.md" ? run(true, text) : run(false));
+const mainShows = (text: string, base: string = TREE): GitRunner => args =>
+  args[0] === "merge-base" ? run(true, "basesha\n")
+  : args[0] === "show" && args[1] === "origin/main:specs/A.md" ? run(true, text)
+  : args[0] === "show" && args[1] === "basesha:specs/A.md" ? run(true, base)
+  : run(false);
 const mainUnreadable: GitRunner = () => run(false);
 
 const withTree = <T>(fn: (dir: string) => T): T => {
@@ -85,8 +89,26 @@ describe("#4167: declared-work on a tree older than origin/main", () => {
 
   test("a spec main ticked is read per path: another spec's copy excuses nothing here", () => {
     withTree(dir => {
-      const b = board(dir, args => (args[1] === "origin/main:specs/B.md" ? run(true, MAIN_TICKED) : run(false)));
+      const b = board(dir, args => (args[0] === "merge-base" ? run(true, "basesha") : args[1] === "origin/main:specs/B.md" || args[1] === "basesha:specs/B.md" ? run(true, MAIN_TICKED) : run(false)));
       expect(declaredWorkUnaccounted(b).map(w => w.id)).toEqual(["SC-9101", "SC-9102"]);
+    });
+  });
+});
+
+describe("#4167: a branch that REOPENS a criterion main ticked is newer than main, not older", () => {
+  test("ticked at the merge-base and on main, unticked in the tree, no open issue: still owed", () => {
+    withTree(dir => {
+      const b = board(dir, mainShows(MAIN_TICKED, MAIN_TICKED));
+      expect(criteriaTickedOnMain(ROWS, mainShows(MAIN_TICKED, MAIN_TICKED)).size).toBe(0);
+      expect(declaredWorkUnaccounted(b).map(w => w.id)).toEqual(["SC-9101", "SC-9102"]);
+      expect(takeReading(declaredWork, b).later).toEqual([]);
+    });
+  });
+
+  test("no merge-base: nothing is excused", () => {
+    withTree(() => {
+      const g: GitRunner = args => (args[0] === "merge-base" ? run(false) : mainShows(MAIN_TICKED)(args));
+      expect(criteriaTickedOnMain(ROWS, g).size).toBe(0);
     });
   });
 });

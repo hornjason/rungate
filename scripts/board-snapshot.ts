@@ -509,11 +509,17 @@ export function criteriaTickedOnMain(
   git: GitRunner,
 ): Set<string> {
   const ticked = new Set<string>();
+  // A tree that REOPENED a criterion main ticked (base had it ticked) is newer than main, not older: only a criterion unticked at the merge-base is excused.
+  const mb = git(["merge-base", "HEAD", PLANNED_ADR_REF]);
+  const base = mb.ok ? mb.stdout.trim() : "";
+  if (base === "") return ticked;
   for (const s of specs) {
     if (s.state === "UNREADABLE" || s.state === "NO_CRITERIA") continue;
     const text = readSpecAtMain(git, s.path);
-    if (text === null) continue;
-    for (const c of parseCriteria(text)) if (c.ticked) ticked.add(`${s.path}#${c.id}`);
+    const baseRead = git(["show", `${base}:${s.path}`]);
+    if (text === null || !baseRead.ok) continue;
+    const unticked = new Set(parseCriteria(baseRead.stdout).filter(c => !c.ticked).map(c => c.id));
+    for (const c of parseCriteria(text)) if (c.ticked && unticked.has(c.id)) ticked.add(`${s.path}#${c.id}`);
   }
   return ticked;
 }
