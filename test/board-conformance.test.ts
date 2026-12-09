@@ -932,8 +932,19 @@ describe("the refusals, each proved against the mutant", () => {
       expect(short).toContain("rungate board-mirror --field Criteria --write");
       const met = formatReading(takeReading(coverage, completeBoard()));
       expect(met).not.toContain("Criteria field");
-      const otherShort = formatReading(takeReading(READINGS.find(r => r.name === "blocked-by-edges")!, { ...completeBoard(), issues: [{ number: 1, blockedBy: [9999], criteriaField: null, labels: ["engine"] }] }));
-      expect(otherShort, "another reading's SHORT print carries the Criteria line").not.toContain("Criteria field");
+      const other = takeReading(READINGS.find(r => r.name === "blocked-by-edges")!, { ...completeBoard(), issues: [{ number: 1, blockedBy: [9999], criteriaField: null, labels: ["engine"] }] });
+      // Without this the not-contain below holds vacuously on a MET or UNMEASURED reading.
+      expect(other.status).toBe("short");
+      expect(other.offenders.length).toBeGreaterThan(0);
+      expect(formatReading(other), "another reading's SHORT print carries the Criteria line").not.toContain("Criteria field");
+    });
+
+    test("a planned criterion that is also outside every phase is declared, not planned", () => {
+      const b = withUncovered(true);
+      b.criteria.find(c => c.id === "CRC-M20")!.outside = "Not observable here";
+      const r = takeReading(coverage, b);
+      expect(r.planned).toEqual([]);
+      expect(r.declared).toEqual(["CRC-M20 — Not observable here"]);
     });
   });
 
