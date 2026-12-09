@@ -859,6 +859,8 @@ export const READINGS: readonly ReadingSpec[] = [
     // pull request's head and its merge base, and needs the names to do it.
     offenders: b => uncoveredCriteria(b).map(c => `${c.id} names no open issue on the board`),
     declared: b => b.criteria.filter(c => c.outside !== undefined).map(c => `${c.id} — ${c.outside}`),
+    // #4182: the same line `declared-work` prints, for a criterion whose ADR is in this change.
+    planned: b => plannedCriteria(b).map(w => `${w.id} (${w.source}) — ${w.planned}`),
   },
   {
     name: "blocked-by-edges",
@@ -1340,11 +1342,25 @@ export const OFFENDERS_SHOWN = 10;
 /** The counted criteria no board issue covers and none is recorded true: one decider for `criterion-coverage`'s measure and its offenders. */
 function uncoveredCriteria(b: BoardSnapshot): BoardSnapshot["criteria"] {
   const present = onBoard(b);
+  const planned = new Set(plannedCriteria(b).map(w => w.id));
   return b.criteria.filter(
     c =>
       c.outside === undefined &&
+      // #4182: an ADR this change accepts plans its issue; the merge files it.
+      !planned.has(c.id) &&
       !((typeof c.satisfiedByIssue === "number" && present.has(c.satisfiedByIssue)) || c.recordedTrue === true),
   );
+}
+
+/**
+ * The criterion rows an accepted ADR in this change plans — #4182. Read from
+ * the same `DeclaredWork.planned` mark `declared-work` reads, which
+ * `plannedByUnmergedAdr` sets: one ADR reader, not a second. Only criteria
+ * the engine reading also counts are listed, in the board's own order.
+ */
+function plannedCriteria(b: BoardSnapshot): DeclaredWork[] {
+  const ids = new Set(b.criteria.filter(c => c.outside === undefined).map(c => c.id));
+  return (b.declaredWork ?? []).filter(w => w.kind === "criterion" && w.planned !== undefined && ids.has(w.id));
 }
 
 export function formatReading(r: Reading): string {
@@ -1368,11 +1384,15 @@ export function formatReading(r: Reading): string {
   const only = r.reportOnly === true ? " — report only, not counted in the exit" : "";
   const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${only}${declared}${planned}${graced}${pending}${later}`;
   if (r.offenders.length === 0) return head;
+  // #4182: the reading counts the board field, so an issue body naming the criterion changes nothing.
+  const field = r.name === "criterion-coverage" && r.status === "short"
+    ? "\n             counts each open issue's board Criteria field (the issue body is not read); `rungate board-mirror --field Criteria --write` writes it from the specs"
+    : "";
   const shown = r.offenders.slice(0, OFFENDERS_SHOWN).map(o => `\n               ${o}`).join("");
   const rest = r.offenders.length > OFFENDERS_SHOWN
     ? `\n               … and ${r.offenders.length - OFFENDERS_SHOWN} more`
     : "";
-  return `${head}${shown}${rest}`;
+  return `${head}${field}${shown}${rest}`;
 }
 
 /**
