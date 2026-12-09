@@ -2257,7 +2257,7 @@ describe("#3759: the writer applies the hold filter before every later step", ()
   test("eligible is what withoutHeldLabels kept, read from this project's config", () => {
     // #3884: read once into `holdLabelsNow`, which the incumbent demotion shares.
     expect(script).toContain("const holdLabelsNow = readHoldLabels(root);");
-    expect(script).toContain("const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);");
+    expect(script).toContain("const { kept: afterLabels, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);");
     expect(script).toContain("heldByLabelLines(heldByLabel)");
   });
 });
@@ -2408,7 +2408,7 @@ describe("#4165: a card whose Files section names a DA-owned file is not promote
   test("several files are all named, in the one sentence", () => {
     const two = { 20: `${FILES_H}\n\n- PROJECT-STATE.md\n- \`project-state.json:3\`\n` };
     const { held } = withoutDaOwnedFiles([item(20, 1)], n => two[n as 20]);
-    expect(heldByDaOwnedLines(held)[0]).toContain("names PROJECT-STATE.md, project-state.json, which are DA-owned (#296)");
+    expect(heldByDaOwnedLines(held)[0]).toContain("names project-state.json, PROJECT-STATE.md, which are DA-owned (#296)");
   });
 
   test("board-ready applies it beside the hold-label filter, from the body it already read", () => {

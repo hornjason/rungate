@@ -35,6 +35,7 @@
 
 import { ISSUE_SECTIONS, headingFor, headingOccurrencesOf } from "./issue-shape";
 import { readFences } from "./markdown-fence";
+import { DA_OWNED_STATE } from "./project-state-derivation";
 import { TRUSTED_ASSOCIATIONS, WORKFLOW_BOT_LOGIN, workflowBotAuthored } from "./github";
 
 /** An issue reduced to the thing this file reasons about. */
@@ -84,6 +85,26 @@ export function declaredFiles(body: string): string[] {
     for (const path of pathsOnLine(line)) if (!out.includes(path)) out.push(path);
   }
   return out;
+}
+
+/**
+ * The DA-owned root files (`DA_OWNED_STATE`, #296) a line under the files
+ * heading names — #4165. `declaredFiles` cannot see them: it keeps only a word
+ * with a `/`, and all three sit at the root.
+ *
+ * A name counts as a whole word: not after a path character (so
+ * `test/fixtures/project-state.json` and `docs/SUCCESS.md` are other files) and
+ * not before a word character (`SUCCESS.mdx`), with or without a `:<line>` or
+ * `:<from>-<to>` suffix, inside or outside backticks. Exact and case-sensitive.
+ * Reads only the files section, so a name in prose elsewhere does not count.
+ * Answers in `DA_OWNED_STATE` order, once each.
+ */
+export function daOwnedFilesNamed(body: string): string[] {
+  const lines = filesSectionLines(body);
+  return DA_OWNED_STATE.filter(name => {
+    const re = new RegExp(`(?<![\\w./-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`);
+    return lines.some(line => re.test(line));
+  });
 }
 
 /** The lines under the file-list heading, outside any fenced block. */

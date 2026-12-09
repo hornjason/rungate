@@ -64,6 +64,18 @@ import { join } from "path";
 /** The one spelling of the ownership fact, so no site states it twice. */
 export const PROJECT_STATE_OWNERSHIP = "DA-owned (#296)";
 
+/**
+ * The DA-owned session state (#296, #1515), at the repo root and nowhere
+ * else.
+ *
+ * These are a single shared state document: `project-state.json` is the
+ * source, `PROJECT-STATE.md` is rendered from it, and `SUCCESS.md`'s standing
+ * table moves in the same edit. The one list: the census's `state-write` row
+ * and board-ready's Files-section filter (#4165) both read it from here,
+ * because the published package carries `lib/` and not `scripts/census-routing.ts`.
+ */
+export const DA_OWNED_STATE = ["project-state.json", "PROJECT-STATE.md", "SUCCESS.md"];
+
 export const PROJECT_STATE_DERIVED =
   "Live status + handoff (generated from project-state.json — don't edit directly)";
 

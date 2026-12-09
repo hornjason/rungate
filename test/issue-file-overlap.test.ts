@@ -550,7 +550,7 @@ describe("#4165: daOwnedFilesNamed reads the DA-owned root files a Files section
       daOwnedFilesNamed(
         under("- `SUCCESS.md:5` (the table)", "- PROJECT-STATE.md", "- `project-state.json:12-14`", "- lib/a.ts"),
       ),
-    ).toEqual(["SUCCESS.md", "PROJECT-STATE.md", "project-state.json"]);
+    ).toEqual(["project-state.json", "PROJECT-STATE.md", "SUCCESS.md"]);
   });
 
   test("a name in prose outside the section does not count", () => {

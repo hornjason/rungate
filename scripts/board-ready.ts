@@ -52,6 +52,7 @@ import {
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import {
   heldByLabelLines,
+  heldByDaOwnedLines,
   heldReason,
   holdsReadySlot,
   readyCap,
@@ -62,6 +63,7 @@ import {
   scopedCandidates,
   selectReady,
   withoutHeldLabels,
+  withoutDaOwnedFiles,
   workNextReading,
   type ReadyFileClaims,
 } from "../lib/board-ready-rule";
@@ -1046,8 +1048,12 @@ async function main(): Promise<number> {
   // #3759: a consumer's hold labels keep an issue out of every later step,
   // the expedite lane included, and the skip is named with its label.
   const holdLabelsNow = readHoldLabels(root);
-  const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);
+  const { kept: afterLabels, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);
   for (const line of heldByLabelLines(heldByLabel)) console.log(line);
+  // #4165: a body whose Files section names a DA-owned file (#296) is not a
+  // lane worker's to take. Read from the body this run's pass already holds.
+  const { kept: eligible, held: heldByDaOwned } = withoutDaOwnedFiles(afterLabels, n => fileIssueOf.get(n)?.body);
+  for (const line of heldByDaOwnedLines(heldByDaOwned)) console.log(line);
   // #3884: the Ready cards this run demotes for a hold label free their slots
   // before the promotions are chosen, so the next eligible card is promoted in
   // the SAME run. If a demotion is then skipped (no item id, no Backlog

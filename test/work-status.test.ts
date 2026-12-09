@@ -1372,7 +1372,8 @@ describe("#1853 H4: the candidate list says how many are UNPLACED", () => {
     const order = [none, REST_2434].map(rankableFromRestIssue).sort(readyOrderFor("Engine", new Set())).map(r => r.number);
     expect(order, "the lower number won, so the unblock count was not read").toEqual([2434, 2000]);
     // And the report sorts THIS mapping's output, not a second copy of it.
-    expect(code).toContain("pickable.map(rankableFromRestIssue)");
+    expect(code).toContain("workStatusCandidates(pickable");
+    expect(readFileSync(join(ROOT, "lib", "work-status.ts"), "utf-8")).toContain("pickable.map(rankableFromRestIssue)");
   });
 
   test("the candidates are sorted with readyOrder, so the report shows plan order", () => {

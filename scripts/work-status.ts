@@ -50,6 +50,7 @@ import {
   planSection,
   readySection,
   gateRun,
+  workStatusCandidates,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -87,12 +88,11 @@ import {
   placementOf,
   readyCap,
   readyDepth,
-  rankableFromRestIssue,
   needsCriterionLine,
   workNextReading,
   type Throughput,
 } from "../lib/board-ready-rule";
-import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readReadyFloor } from "../lib/config-readers";
+import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
 import {
@@ -880,7 +880,10 @@ const pickable = open.filter((i: any) =>
 // SC-2741 (#2434): the same two ranking keys the writer reads, so this list
 // is the order `board-ready` would pull in. One mapping, tested against a
 // recorded REST issue in test/work-status.test.ts.
-const candidateRankables = pickable.map(rankableFromRestIssue);
+// #4165: minus what board-ready itself would not move — a hold label, or a
+// DA-owned file in the body's Files section — so this count and list match it.
+const heldCandidates = workStatusCandidates(pickable, readHoldLabels(ROOT));
+const candidateRankables = heldCandidates.candidates;
 // The ENGINE milestone family, from this project's own config (#1943).
 // Without it `Convergence Phase 3` outranked `Pipeline Phase 6` and the
 // report printed the payload above the engine that ships it.
@@ -996,6 +999,7 @@ const active = activeMilestone(
 const scope = readyScopeLines(candidateRankables, active, enginePrefix, workNext.honoured, pickable.length);
 console.log(`\n  Focus: ${active.why}`);
 for (const line of scope.lines) console.log(line);
+for (const line of heldCandidates.daOwnedLines) console.log(line);
 
 // ## What places each candidate — #1853
 //
