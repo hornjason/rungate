@@ -679,3 +679,46 @@ describe("#4106: productionSuppression passes the verifier only where a ballot d
     expect(unnamed?.(REWORDED).demote).toBe(false);
   });
 });
+
+describe("#4226: the split gate also accepts the file:line the `split to #N` reply quotes", () => {
+  // The successor is written against main's line numbers; the finding's line is the PR head's.
+  const MAIN_BODY = `The slash test, ${FILE}:${LINE - 10}-${LINE - 1}.`;
+  const staleBody = { state: "open", author: ACCOUNT, body: MAIN_BODY };
+
+  test("body quotes another range, the pipeline reply quotes the finding's line: demotes, and the reason says the reply", () => {
+    const r = read(threadsText({ issue: staleBody, reply: `split to #3876: ${FILE}:${LINE}` }));
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.detail.join("\n")).toContain("its reply quotes");
+  });
+
+  test("the same reply from another account does not demote", () => {
+    const r = read(threadsText({ issue: staleBody, reply: `split to #3876: ${FILE}:${LINE}`, login: "someone-else" }));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("a reply quoting another line, another file, or no file:line does not demote", () => {
+    for (const reply of [`split to #3876: ${FILE}:${LINE + 300}`, `split to #3876: lib/other.ts:${LINE}`, "split to #3876"]) {
+      expect(read(threadsText({ issue: staleBody, reply })).outcome, reply).toBe("BLOCKED");
+    }
+  });
+
+  test("a reply that quotes the line but names no issue, or another issue than the fetched one, does not demote", () => {
+    const parsed = JSON.parse(threadsText({ issue: staleBody, reply: `split to #9999: ${FILE}:${LINE}` }));
+    expect(read(JSON.stringify(parsed)).outcome).toBe("BLOCKED");
+    // the quote sits in a different reply than the one naming #3876
+    const two = JSON.parse(threadsText({ issue: staleBody }));
+    two[0].replies.push({ body: `${FILE}:${LINE}`, bot: false, login: ACCOUNT });
+    expect(read(JSON.stringify(two)).outcome).toBe("BLOCKED");
+  });
+
+  test("the reply's quote does not revive a closed issue", () => {
+    const r = read(threadsText({ issue: { ...staleBody, state: "closed" }, reply: `split to #3876: ${FILE}:${LINE}` }));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("the body-only case keeps demoting, and its reason names the body", () => {
+    const r = read(threadsText());
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.detail.join("\n")).toContain("its body quotes");
+  });
+});
