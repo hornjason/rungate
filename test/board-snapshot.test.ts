@@ -2626,6 +2626,36 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
         });
       });
 
+
+      // #4233: a tree older than main — an issue placed since cites a criterion only origin/main's spec states.
+      test("#4233: the producer records an id only origin/main states as namesOnMain, and not an id neither spec states", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const mainSpec = `${SPEC}\n- [ ] SC-9100: stated on main after this tree\n`;
+          const base = forkedGit(dir, [], { headSpec: SPEC, mainSpec });
+          // The fork answers every ls-tree with one blob; the specs/ listing at origin/main is the one this case adds.
+          const git = (root: string): GitRunner => args =>
+            args[0] === "ls-tree" && args.includes("origin/main") && args.includes("specs/")
+              ? { ok: true, code: 0, stdout: "specs/FIXTURE-SPEC.md\n", stderr: "" }
+              : base(root)(args);
+          const onMain = iss({ number: 12, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9100" });
+          const chunks: string[] = [];
+          const write = process.stdout.write.bind(process.stdout);
+          process.stdout.write = ((c: string) => (chunks.push(c), true)) as typeof process.stdout.write;
+          try {
+            const code = await boardSnapshotMain(argvFor(dir, at, "--pr", "7"), spy(CONFORMANT_LIVE, { issues: [carrier, other, onMain], closing: [] }).gh, git, {});
+            expect(code).toBe(0);
+          } finally {
+            process.stdout.write = write;
+          }
+          const snap = JSON.parse(chunks.join("")) as ProducedSnapshot;
+          const byNumber = new Map(snap.repoIssues!.map(i => [i.number, i]));
+          expect(byNumber.get(12)).toMatchObject({ names: [], namesOnMain: ["SC-9100"] });
+          // SC-9999 is in neither spec: no namesOnMain, so the reading still counts it short.
+          expect(byNumber.get(10)!.namesOnMain).toBeUndefined();
+          expect(byNumber.get(11)!.namesOnMain).toBeUndefined();
+        });
+      });
       // #4159: the PR adds SC-9004 to phase 0; the board still carries exactly what main's spec derives.
       const HEAD_SPEC_PLUS = SPEC.replace("- [ ] SC-9003: the third thing", "- [ ] SC-9003: the third thing\n- [ ] SC-9004: the fourth thing").replace("SC-9001, SC-9002 |", "SC-9001, SC-9002, SC-9004 |");
       const phasesOf = async (dir: string, at: string, live: Live[], args: string[], env: NodeJS.ProcessEnv, over: { headSpec?: string; mainSpec?: string }) => {
@@ -3260,7 +3290,7 @@ describe("#2951: unreadPlanNamesOpenIssue — an unreadable plan row naming an o
 describe("#4233: criteriaOnMainOnly reads origin/main's specs for ids this tree lacks", () => {
   const MAIN_SPEC = "# Spec\n\n- [ ] CRC-X1: a thing added on main\n- [ ] CRC-X2: already in the tree\n";
   const fake = (over: { ls?: { ok: boolean; stdout: string }; files?: Record<string, string> } = {}): GitRunner => args => {
-    const run = (ok: boolean, stdout: string) => ({ ok, stdout, stderr: "", status: ok ? 0 : 1 }) as ReturnType<GitRunner>;
+    const run = (ok: boolean, stdout: string) => ({ ok, stdout, stderr: "", code: ok ? 0 : 1 }) as ReturnType<GitRunner>;
     if (args[0] === "ls-tree") {
       const ls = over.ls ?? { ok: true, stdout: "specs/A.md\nspecs/SPEC-TEMPLATE.md\nspecs/notes.txt\n" };
       return run(ls.ok, ls.stdout);

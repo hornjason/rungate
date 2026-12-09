@@ -749,7 +749,8 @@ const namesNothing = (b: BoardSnapshot): RepoIssueCriteria[] => {
 };
 const heldBack = (b: BoardSnapshot) => {
   const young = consumerGrace(b);
-  return (i: RepoIssueCriteria): boolean => young.has(i.number) && i.names.length === 0 && !i.servesNone;
+  // #4233: an issue counted named from origin/main is not held back either, or the grace line would name it twice.
+  return (i: RepoIssueCriteria): boolean => young.has(i.number) && i.names.length === 0 && !i.servesNone && (i.namesOnMain ?? []).length === 0;
 };
 
 /**

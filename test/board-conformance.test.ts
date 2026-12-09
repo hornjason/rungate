@@ -424,6 +424,16 @@ describe("#4233: criteria-named counts a criterion added on main after this tree
     expect(r.offenders.join("\n")).toContain("#51");
   });
 
+  test("a young consumer issue counted named from main is not also named as graced", () => {
+    const b = completeBoard();
+    b.repoIssues!.push({ number: 40, names: [], servesNone: false, namesOnMain: ["CRC-X1"] });
+    b.consumerIntake!.issues.push({ number: 40, createdAt: "2026-11-19T00:00:00.000Z", milestone: null, verdict: null });
+    const r = named(b);
+    expect(r.status).toBe("met");
+    expect(r.graced).toEqual([]);
+    expect(r.later).toEqual(["CRC-X1 (#40) — added on main after this tree"]);
+  });
+
   test("the normaliser keeps namesOnMain and drops junk entries", () => {
     const b = completeBoard();
     b.repoIssues!.push({ number: 50, names: [], servesNone: false, namesOnMain: ["CRC-X1"] });
