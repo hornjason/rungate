@@ -334,6 +334,16 @@ describe("#4172: a failing ai-review-answered is a recount a reply started, or r
     expect(printed).toEqual(["STATE red: test (failure)"]);
   });
 
+  test("the window's edges: 299 s after the reply is pending, 300 s is red; a status set at the reply's own second is not older than it; an error status keeps its plain line", () => {
+    const pr = { state: "open", merged: false, mergeable_state: "blocked", head_sha: "abcdef1", base_ref: "main" };
+    const reading = (state: string, statusAt: number, replyAt: number) => ({ pr, checks: { "ai-review-answered": state }, required: ["ai-review-answered"], changesRequested: [] as string[], statusInfo: { "ai-review-answered": { description: DESC, at: statusAt } }, latestReply: replyAt });
+    const at = Date.parse("2026-12-09T03:00:00Z");
+    expect(classify(reading("failure", at - 60_000, at), false, at + 299_000).state).toBeNull();
+    expect(classify(reading("failure", at - 60_000, at), false, at + 300_000).state).toBe("red");
+    expect(classify(reading("failure", at, at), false, at + 5_000).state).toBe("red");
+    expect(classify(reading("error", at - 60_000, at), false, at + 300_000)).toMatchObject({ reason: "ai-review-answered (error)" });
+  });
+
   test("reduceReplies: newest non-Bot reply, null when none; reduceStatusInfo: description and time per context", () => {
     const c = (at: string, reply: boolean, type: string) => ({ in_reply_to_id: reply ? 1 : null, user: { type }, created_at: at });
     expect(reduceReplies([[c("2026-12-09T01:00:00Z", true, "User")], [c("2026-12-09T02:00:00Z", true, "User"), c("2026-12-09T03:00:00Z", true, "Bot"), c("2026-12-09T04:00:00Z", false, "User")]])).toBe(Date.parse("2026-12-09T02:00:00Z"));

@@ -79,7 +79,8 @@ export const RECOUNT_WINDOW_MS = 5 * 60_000;
 
 /** The red reason for one failed check; `ai-review-answered` says reply, not push. */
 function failedReason(r: Reading, n: string): string {
-  if (n !== ANSWERED) return `${n} (${r.checks[n]})`;
+  // `error` is the workflow's own failure to read the replies, which owes no reply: it keeps the plain line.
+  if (n !== ANSWERED || r.checks[n] !== "failure") return `${n} (${r.checks[n]})`;
   const why = r.repliesUnreadable ? `the replies could not be read: ${r.repliesUnreadable}` : r.statusInfo?.[n]?.description;
   return `${n} (${r.checks[n]}${why ? `: ${why}` : ""}): reply on each thread, do not push`;
 }
