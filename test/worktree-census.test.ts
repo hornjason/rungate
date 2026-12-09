@@ -1005,6 +1005,8 @@ describe("#4236: a head the merged PR head moved past only through clean merges 
     expect(stateOf(root, merged)).toBe("MERGED");
     // the one commit was fetched to read it
     expect(git(root, "cat-file", "-t", merged)).toBe("commit");
+    // ...and the worktree's gitdir gained no FETCH_HEAD: objects only
+    expect(existsSync(join(root, ".git", "FETCH_HEAD"))).toBe(false);
   });
 
   test("two clean merges on the remote read MERGED", () => {

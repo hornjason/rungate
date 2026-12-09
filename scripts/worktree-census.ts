@@ -62,7 +62,9 @@
  *   never signals anybody. `pkill` is not in this file and must not be.
  * - **No writes into the worktrees it reads.** Status is taken with
  *   `git --no-optional-locks`, which is what keeps a refresh of the index out
- *   of a directory another session is working in.
+ *   of a directory another session is working in. The one fetch (#4236, a
+ *   merged PR head missing from the object store) adds objects only: it runs
+ *   `--no-write-fetch-head`, so no ref and no file in the worktree changes.
  *
  * Usage:
  *   bun scripts/worktree-census.ts [--repo <dir>] [--older-than 7d]

@@ -186,7 +186,7 @@ export function movedOnlyByCleanMerges(dir: string, head: string, mergedOid: str
 export function headBehindByCleanMerges(dir: string, head: string, mergedOid: string): boolean {
   const have = git(["-C", dir, "cat-file", "-e", `${mergedOid}^{commit}`]);
   if (have.status !== 0) {
-    const fetched = git(["-C", dir, "fetch", "-q", "origin", mergedOid]);
+    const fetched = git(["-C", dir, "fetch", "-q", "--no-write-fetch-head", "origin", mergedOid]);
     if (fetched.status !== 0) return false;
     if (git(["-C", dir, "cat-file", "-e", `${mergedOid}^{commit}`]).status !== 0) return false;
   }
