@@ -1330,7 +1330,8 @@ describe.skipIf(process.env[MUTANT_GUARD] === "1")(
           mutantLib,
           lib
             .replace(BINDING, "    const reject = (_why: string): void => {};")
-            .replace(/from "\.\/markdown-fence"/g, `from ${JSON.stringify(join(root, "lib", "markdown-fence.ts"))}`),
+            .replace(/from "\.\/markdown-fence"/g, `from ${JSON.stringify(join(root, "lib", "markdown-fence.ts"))}`)
+            .replace(/from "\.\/pre-pr-evidence"/g, `from ${JSON.stringify(join(root, "lib", "pre-pr-evidence.ts"))}`),
         );
 
         // ── the mutant suite ───────────────────────────────────────────────
@@ -2465,6 +2466,16 @@ describe("#3557: decomposedBody asks a needs: run row for the run proof, never a
     expect(body).toContain("proved-by: run <date> <command>");
     expect(body).not.toContain("in a declaring position");
     expect(body).not.toContain("The tick comes from the test");
+  });
+  // #4178: the planned-issue writer shares NON_TEST_KINDS, so it shares the defect.
+  test("#4178: a consumer's needs: run row does not name the recorder; a pre-PR artefact row does", () => {
+    const consumer = decomposedBody({ ...r, criterion: "TST-1" }, H, "docs/adr/ADR-009.md", "run");
+    expect(consumer).not.toContain("pre-pr-evidence-reading");
+    expect(consumer).toContain("no rungate tool records this criterion's run yet");
+    for (const id of ["CRC-A1", "CRC-A2"]) {
+      const body = decomposedBody({ ...r, criterion: id }, H, "docs/adr/ADR-009.md", "run");
+      expect(body).toContain("bun scripts/pre-pr-evidence-reading.ts --record");
+    }
   });
   test("needs: measurement and needs: review — no test claim, no tick line", () => {
     for (const kind of ["measurement", "review"]) {
