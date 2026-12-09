@@ -38,6 +38,7 @@ import {
   asIssueFiles,
   collisionsWith,
   contestedFiles,
+  daOwnedFilesNamed,
   declaredFiles,
   fileOverlapGroups,
   overlapLines,
@@ -538,5 +539,35 @@ describe("FO-85: no reader of another issue's files takes the body alone", () =>
     const src = readFileSync(join(ROOT, "lib", "issue-file-overlap.ts"), "utf-8");
     const body = src.slice(src.indexOf("export function asIssueFiles("), src.indexOf("export function collisionsWith("));
     expect(body).not.toContain("declaredFiles(");
+  });
+});
+
+describe("#4165: daOwnedFilesNamed reads the DA-owned root files a Files section names", () => {
+  const under = (...lines: string[]) => `Prose.\n\n${FILES}\n\n${lines.join("\n")}\n`;
+
+  test("a name with a :line, a :from-to or no suffix is read, inside or outside backticks", () => {
+    expect(
+      daOwnedFilesNamed(
+        under("- `SUCCESS.md:5` (the table)", "- PROJECT-STATE.md", "- `project-state.json:12-14`", "- lib/a.ts"),
+      ),
+    ).toEqual(["SUCCESS.md", "PROJECT-STATE.md", "project-state.json"]);
+  });
+
+  test("a name in prose outside the section does not count", () => {
+    const body = `SUCCESS.md is DA-owned.\n\n${FILES}\n\n- \`lib/a.ts\`\n\n## How we will know\n\n- SUCCESS.md moves\n`;
+    expect(daOwnedFilesNamed(body)).toEqual([]);
+  });
+
+  test("a path that merely ends in the name is not the root file, and case matters", () => {
+    expect(daOwnedFilesNamed(under("- `test/fixtures/project-state.json`", "- `success.md`", "- `docs/SUCCESS.md`"))).toEqual([]);
+  });
+
+  test("a name inside a longer word is not read", () => {
+    expect(daOwnedFilesNamed(under("- `MY-SUCCESS.md`", "- `SUCCESS.mdx`"))).toEqual([]);
+  });
+
+  test("#4143's body at origin/main answers [\"SUCCESS.md\"] (recorded fixture)", () => {
+    const body = readFileSync(join(import.meta.dir, "fixtures", "issue-4143-body.md"), "utf-8");
+    expect(daOwnedFilesNamed(body)).toEqual(["SUCCESS.md"]);
   });
 });
