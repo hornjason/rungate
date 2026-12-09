@@ -974,7 +974,6 @@ templates/process/board.md
 templates/process/dry-run.md
 templates/process/work-loop.md
 test/absent-instrument-rule.test.ts
-test/ac-coverage.test.ts
 test/ac-quality.test.ts
 test/action-pin-freshness-schedule.test.ts
 test/action-pin-parity.test.ts
@@ -991,7 +990,6 @@ test/affected-tests.test.ts
 test/agent-brief-template.test.ts
 test/agent-detection-config.test.ts
 test/agent-timings-queued.test.ts
-test/agent-timings.test.ts
 test/agents-md-refs.test.ts
 test/agents-md-sections.test.ts
 test/agents-md-spec-listing.test.ts
@@ -1081,7 +1079,6 @@ test/audit-transcript.test.ts
 test/b2-validator-reply.test.ts
 test/bash-write-guard.test.ts
 test/batch-diagnosis-detail.test.ts
-test/battery-record-currency.test.ts
 test/before-state-unmeasured.test.ts
 test/behavioral-cache-binds-suite.test.ts
 test/behavioral-cache.test.ts
@@ -1089,7 +1086,6 @@ test/behavioral-sc-ratchet.test.ts
 test/behavioral-unmeasured-census.test.ts
 test/blocked-by-write.test.ts
 test/blocking-grades-trust.test.ts
-test/blocking-grades.test.ts
 test/board-command.test.ts
 test/board-conformance-job.test.ts
 test/board-conformance.test.ts
