@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4137-nuc-w138",
+      "paths": [
+        "lib/closing-reference-audit.ts"
+      ],
+      "issue": 4137
+    }
+  ]
+}

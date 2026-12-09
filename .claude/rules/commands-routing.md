@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: 3011d9fce01597e9
+generated-sha: b30d032d94dc73cd
 ---
 
 ## Command Routing
@@ -23,6 +23,7 @@ Generated from the CLI's command registry. Run one as
 | `convert-spec` | Convert an existing document into a testable spec |
 | `audit-specs` | Report which success criteria are matched, unmatched or uncovered |
 | `sync-sc-status` | Tick each criterion a passing test claims, in this project's specs |
+| `junit-failures` | Name the failing cases of a test shard from its JUnit report |
 | `audit-spec-evidence` | Refuse a ticked criterion that does not name what proved it |
 | `plan-spec` | Derive a repo's milestones from each criterion's placement line |
 | `criterion-inventory` | Trace every criterion to the tests, issues and pull requests that name it |

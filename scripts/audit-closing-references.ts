@@ -21,9 +21,11 @@
  *
  * ## What it refuses, and what it deliberately does not
  *
- * Five refusals, in the order the script reaches them. The first three refuse
+ * Six refusals, in the order the script reaches them. The first three refuse
  * whatever `RUNGATE_REQUIRE_CLOSING_REF` says; the last two only when it is
- * the string `true`, and are an annotation otherwise.
+ * the string `true`, and are an annotation otherwise. The sixth, #4134, sits
+ * between 2 and 3 and also refuses whatever the switch says; it is listed
+ * after the five.
  *
  *  1. **An inert reference:** a closing keyword beside an issue number inside
  *     markup the markdown parser does not scan, for an issue GitHub did not
@@ -51,6 +53,16 @@
  *     (RELEASE_CLOSES_CARRIER, #3888): `does not complete` does not excuse it.
  *     The PR title decides that, so a payload with no `title` is UNMEASURED.
  *
+ *  6. **A stray closing reference (#4134):** GitHub's linked set holds an
+ *     issue other than the one the branch names (`w/<N>-<worker>` gives N),
+ *     as when "#4054 closes #4050" in a body closed #4050 beside #4061. The
+ *     refusal quotes the body text that linked it. A `w/<N>-<worker>` branch
+ *     names N from the name alone; any other shape (#4137) names the numbers in
+ *     it that the TRACKER says are open issues (`gh api`, so a date or topic
+ *     number is not one unless it is), and a branch naming none is not
+ *     checked, which the OK line says. A tracker that cannot be read, and no
+ *     `headRefName`, are UNMEASURED.
+ *
  * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
  * just before refusals 4 and 5 are decided: a body that does not show the
  * checkout's test command with its output, or has no `Pre-PR review` section
@@ -73,9 +85,11 @@
  * through REFUSE_EXIT, declared exactly once.
  */
 
+import { spawnSync } from "child_process";
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { join } from "path";
 import {
+  branchIssueCandidates,
   type ClosedIssue,
   type ClosingCriteria,
   closingCriteria,
@@ -89,6 +103,8 @@ import {
   linkedIssuesInThisRepo,
   owesNoClosingReference,
   type PullRequestAuthor,
+  strayClosingMessage,
+  strayClosingReferences,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
@@ -120,6 +136,37 @@ function arg(name: string): string | null {
 function refuse(message: string): never {
   console.error(`CLOSING-REFERENCE REFUSED: ${message}`);
   process.exit(REFUSE_EXIT);
+}
+
+/**
+ * Is `issue` an open issue (not a pull request) in this repository, per the
+ * tracker (#4137)? A 404 is a plain no: the number names nothing. Any other
+ * failure is UNMEASURED and refuses: a tracker that could not be read is not a
+ * branch that names nothing.
+ */
+function openIssueInTracker(repo: string, issue: number, fail: (message: string) => never): boolean {
+  // A timeout leaves `status` null with `error` set: UNMEASURED below, never a hang.
+  const r = spawnSync("gh", ["api", `repos/${repo}/issues/${issue}`], { encoding: "utf-8", timeout: 30_000 });
+  if (r.status !== 0) {
+    const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
+    // 404 (no such number) and 410 (a deleted issue) both mean the number names nothing.
+    if (r.status !== null && /\b(404|410)\b|Not Found|Gone/.test(said)) return false;
+    fail(
+      `the tracker could not be asked whether #${issue}, a number in the branch name, is an open issue in ` +
+        `${repo}, so whether this pull request closes an issue its branch does not name was never read ` +
+        `(${said || `exit ${r.status}`}). UNMEASURED, not clean.`,
+    );
+  }
+  let node: { state?: unknown; pull_request?: unknown };
+  try {
+    node = JSON.parse(String(r.stdout));
+  } catch {
+    return fail(`the tracker's answer for #${issue} in ${repo} is not JSON. UNMEASURED, not clean.`);
+  }
+  if (typeof node.state !== "string") {
+    return fail(`the tracker's answer for #${issue} in ${repo} carries no state string. UNMEASURED, not clean.`);
+  }
+  return node.state === "open" && node.pull_request === undefined;
 }
 
 async function readPayload(): Promise<string> {
@@ -275,6 +322,37 @@ async function main(): Promise<void> {
   });
   const undeclared = commitClosingReferences(commits, repoNameWithOwner).filter(r => !linkedIssues.has(r.issue));
   if (undeclared.length > 0) refuse(commitClosingMessage(undeclared, prNumber));
+
+  // #4134: the issue the branch names is the one this pull request may close.
+  // GitHub's linked set is compared with it; the body is read only to quote
+  // what linked a stray. Refused whatever the switch says: it closes live work.
+  // A branch naming no issue (release, update bot, ADR) is not checked, and the
+  // OK line says so. Absent `headRefName` is NOT READ, like every field above.
+  const headRefName = (pr as { headRefName?: unknown }).headRefName;
+  if (typeof headRefName !== "string" || headRefName === "") {
+    refuse(
+      "the payload carries no headRefName string, so whether this pull request closes an issue its " +
+        "branch does not name was never read. Add `headRefName` to the query (re-scaffold the " +
+        "workflow). UNMEASURED, not clean.",
+    );
+  }
+  // #4134, ruled at round 5 (rule 5): a worker branch `w/<N>-<worker>`, the
+  // dispatcher's own form, certainly names issue N, from the name alone.
+  // #4137: any other shape (`rg/<N>-x`, a topic number, two issues) cannot be
+  // decided from the name, since a date, a topic and an issue number look
+  // alike, so the tracker decides: a number in the branch names an issue when
+  // that issue exists, is open and is not a pull request. A branch naming no
+  // such issue is read exactly as on main.
+  const workerMatch = /^w\/(\d{1,6})-/.exec(headRefName);
+  let branchIssues: number[] = workerMatch ? [Number(workerMatch[1])] : [];
+  // Nothing linked, nothing to refuse, so the tracker is not asked.
+  if (!workerMatch && linkedIssues.size > 0) {
+    branchIssues = branchIssueCandidates(headRefName).filter(n => openIssueInTracker(repoNameWithOwner, n, refuse));
+  }
+  if (branchIssues.length > 0) {
+    const strays = strayClosingReferences(linkedIssues, branchIssues, pr.body, repoNameWithOwner);
+    if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssues, headRefName));
+  }
 
   // SC-2820, ADR-030 decision 1: an ADR with a plan that still says
   // `proposed` cannot be merged, so the owner's merge is never the step that
@@ -570,7 +648,11 @@ async function main(): Promise<void> {
   // doing the thing round 2 found it was not doing.
   const links =
     linkedIssues.size > 0 ? `links ${linkedIssues.size} issue(s)` : "links none and claims none";
-  console.log(`closing references OK: PR #${prNumber} ${links}.`);
+  const strayNote =
+    branchIssues.length === 0
+      ? ` Its branch names no open issue (not w/<N>-<worker>, and no number in it is an open issue in the tracker), so it was not checked for strays (#4134, #4137).`
+      : "";
+  console.log(`closing references OK: PR #${prNumber} ${links}.${strayNote}`);
 }
 
 await main();

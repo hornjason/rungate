@@ -1,4 +1,4 @@
-# generated-sha: 046976c5ec0f3352
+# generated-sha: 62d3b8a3a15121ac
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -200,6 +200,31 @@ jobs:
       - name: Say that this run's per-case durations were not kept
         if: always() && steps.keep-durations.outcome == 'failure'
         run: echo "::warning title=Per-case durations not kept::The upload of rungate-junit-${{ github.run_attempt }}-${{ matrix.shard }} failed, so this run's per-case durations are lost. The suite's own result is unaffected."
+      # #4128. A red shard names its failing cases from its own JUnit report, so
+      # nobody downloads a whole job log to find them. Advisory: it exits 0 on
+      # every branch and never changes the job's result.
+      - name: Name the failing cases
+        if: failure()
+        timeout-minutes: 2
+        env:
+          JUNIT_REPORT: ${{ runner.temp }}/rungate-junit-${{ matrix.shard }}.xml
+        run: |
+          set -uo pipefail
+          report="${JUNIT_REPORT:-}"
+          summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          err="$(mktemp)" || err=/dev/null
+          code=0
+          out="$(bunx rungate@0.8.61 junit-failures "$report" --annotate --summary-file "$summary" 2>"$err")" || code=$?
+          if [ "$code" -ne 0 ]; then
+            why="$(head -c 300 "$err" | tr '\n' ' ')"
+            msg="UNMEASURED: 'bunx rungate@0.8.61 junit-failures' exited $code, so this shard's failing cases were not read (a release older than the command prints unknown command): $why"
+            echo "$msg"
+            printf '%s\n' "### Failing cases" "" "$msg" >> "$summary" || true
+            echo "::warning title=Failing cases UNMEASURED::$msg"
+          else
+            printf '%s\n' "$out"
+          fi
+          exit 0
       # #1190. The aggregate below counts these instead of asking the Actions
       # API: `gh` is a GitHub-hosted-image fact rather than a runner fact, and
       # `actions: read` is a scope a consumer's token has to be granted. A
