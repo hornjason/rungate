@@ -2435,7 +2435,7 @@ describe("#4165: a card whose Files section names a DA-owned file is not promote
     // body AND marked comment, read before workNextReading sees the card
     expect(script).toMatch(/withoutDaOwnedFiles\(\s*afterLabels,\s*n => fileIssueOf\.get\(n\)\?\.body,\s*filesOf,?\s*\)/);
     expect(script.indexOf("readFilesOf(afterLabels")).toBeGreaterThan(-1);
-    expect(script.indexOf("readFilesOf(afterLabels")).toBeLessThan(script.indexOf("workNextReading(eligible"));
+    expect(script.indexOf("readFilesOf(afterLabels")).toBeLessThan(script.indexOf("workNextReading("));
     expect(script).toContain("heldByDaOwnedLines(heldByDaOwned)");
   });
 });
