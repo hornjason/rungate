@@ -72,10 +72,12 @@ const SPECS = join(REPO, "specs");
 // 150 -> 149 on 2026-12-05 (#3816): SC-73 is now claimed by
 // test/scaffold-fresh-repo.test.ts, so it leaves the unclaimed half for the
 // claimed one (257 -> 258 below). The per-spec census moved 118 -> 117.
-// 149 -> 150 on 2026-12-09 (#4203): AGENT-BRIEF-TEMPLATE-SPEC.md SC-411 was
-// claimed only by id, through test/decomposed-ship-dispatch.test.ts, whose
-// SC-411 is PARALLEL-AGENT-COORDINATION-SPEC's. That test read workflows/ship.js
-// and is deleted (ADR-051), so SC-411 moves from the claimed half to this one
+// 149 -> 150 on 2026-12-09 (#4203), written without the ids, since a bare id in
+// a comment here would itself be read as a claim: the DEFAULT_AGENT_META memory
+// criterion of AGENT-BRIEF-TEMPLATE-SPEC.md was claimed only by id, through
+// test/decomposed-ship-dispatch.test.ts, whose ids belong to
+// PARALLEL-AGENT-COORDINATION-SPEC. That test read workflows/ship.js and is
+// deleted (ADR-051), so the criterion moves from the claimed half to this one
 // (260 -> 259 below). A rise by deletion of a claim, not a new untested criterion.
 const UNCLAIMED_RATCHET = 150;
 
@@ -759,8 +761,8 @@ const UNCLAIMED_RATCHET = 150;
 // release that went candidate, soak, final (0.8.59), a reading of a recorded cycle
 // and the guard's replay of it that no registered pattern expresses; the describe in
 // test/crc-f2-release-candidate-cycle.test.ts names it (2026-12-07).
-// 260 -> 259 on 2026-12-09 (#4203): SC-411 (AGENT-BRIEF-TEMPLATE-SPEC.md) lost
-// its claim with test/decomposed-ship-dispatch.test.ts; see UNCLAIMED_RATCHET.
+// 260 -> 259 on 2026-12-09 (#4203): one criterion of AGENT-BRIEF-TEMPLATE-SPEC.md
+// lost its claim with test/decomposed-ship-dispatch.test.ts; see UNCLAIMED_RATCHET.
 const CLAIMED_UNBINDABLE = 259;
 
 function split() {
