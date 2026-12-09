@@ -35,7 +35,7 @@ looks better , quicker and more robust with less tokens probably"
 Each criterion below read the ship pipeline (the workflow, its launch builder or its mode switch),
 which CRC-M20 deletes and no lane runs. It is unticked, not deleted, the way CRC-M19 retired CRC-M18:
 its line stays where it was written, and its proving test is deleted with the file it read in a later row of
-ADR-051's Decomposition. The ADR counted 67 here on `3db39b6a`; 66 are retired. SC-1487 stays ticked: it is already superseded by SC-2775 and reads no file. If a measured
+ADR-051's Decomposition. The ADR counted 67 here on `3db39b6a`; 65 are retired. SC-1487 stays ticked: it is already superseded by SC-2775 and reads no file. SC-621 stays ticked too: `test/harness-standard-security.test.ts` reads only ticked lines of its section, so unticking it turns that test red until the row that deletes the test merges. If a measured
 miss turns up, it is a new criterion with its own evidence, never a re-tick of one of these.
 
 | Criterion | What it asserted |
