@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { readPipelineAccount, readPipelineSince } from "../lib/config-readers";
+import { holdRunMarker } from "../lib/hand-edits";
 import { HAND_EDITS_LIMIT_EXIT, HAND_EDITS_REFUSAL_EXIT, ORDER_TOLERANCE_MS, main, type HandEditsSource } from "../scripts/hand-edits";
 
 /**
@@ -69,7 +70,7 @@ function board(opts: {
             number: n,
             createdAt: "2026-11-01T00:00:00Z",
             userContentEdits: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: i.edits ?? [] },
-            timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: i.events },
+            timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: withRunMarkers(i.events) },
           },
         },
       };
@@ -85,7 +86,27 @@ function board(opts: {
   return { source, asked, eventPages };
 }
 
-const botMove = (at: string) => ({ __typename: "ProjectV2ItemStatusChangedEvent", createdAt: at, actor: actor(BOT), status: "Ready" });
+/**
+ * A pipeline run's write (#4227): GitHub's feed carries the write signed as the
+ * account, and the run's marker, a Bot comment 5s later, accounts for it.
+ */
+const botMove = (at: string) => ({ __typename: "ProjectV2ItemStatusChangedEvent", createdAt: at, actor: actor(BOT), status: "Ready", accountedByRun: true });
+/** The same write with no run behind it: what an agent session signing as the account leaves. */
+const agentMove = (at: string) => ({ __typename: "ProjectV2ItemStatusChangedEvent", createdAt: at, actor: actor(BOT), status: "Ready" });
+
+function withRunMarkers(events: Record<string, unknown>[]): Record<string, unknown>[] {
+  return events.flatMap(e => {
+    if (e.accountedByRun !== true) return [e];
+    const { accountedByRun: _drop, ...event } = e;
+    const marker = {
+      __typename: "IssueComment",
+      createdAt: new Date(Date.parse(String(e.createdAt)) + 5_000).toISOString(),
+      author: actor("github-actions", "Bot"),
+      body: holdRunMarker("777", [`project status ${String(e.status)}`]),
+    };
+    return [event, marker];
+  });
+}
 const labeled = (at: string, who: ReturnType<typeof actor>, name = "engine") => ({
   __typename: "LabeledEvent",
   createdAt: at,
@@ -125,6 +146,18 @@ describe("#1722: the hand-edit reader", () => {
       "  #9001 labeled engine — by hornjason at 2026-11-18T12:00:00Z",
       "  (largest event-time inversion read: 0s of 120s allowed)",
     ]);
+  });
+
+  // #4227: an agent session signs as the pipeline account; no run marker, so it is a hand edit.
+  test("SHORT: a write signed rungate-bot that no run accounts for is named with its signer", async () => {
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z"), agentMove("2026-11-18T12:00:00Z")] }],
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(out.lines[0]).toContain("SHORT — 1 hand edit(s)");
+    expect(out.lines[1]).toBe("  #9001 project status Ready — by rungate-bot (the pipeline account; no pipeline run accounts for it) at 2026-11-18T12:00:00Z");
   });
 
   test("an issue taken out of a family milestone by hand after the window opens is still read, and its edit named", async () => {
