@@ -1029,9 +1029,9 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
     .filter(i => i.blockersRead !== false)
     .map(i => ({ item: i, to: isReady(i) ? READY : BACKLOG }))
     .filter(c => c.to !== c.item.status)
-    .filter(c => c.to !== READY || withoutHeldLabels([c.item], holdLabels).held.length === 0)
-    // #4165: a body naming a DA-owned file (#296) is not promoted here either.
-    .filter(c => c.to !== READY || daOwnedFilesNamed(c.item.body).length === 0);
+    // #4165: no DA-owned (#296) cut here. One decider reads a card's claimed files, body
+    // and trusted marked comment alike: `selectReady`, handed `readReadyFileClaims`' reading.
+    .filter(c => c.to !== READY || withoutHeldLabels([c.item], holdLabels).held.length === 0);
   // #2007: an incumbent outside the focus, which `isReady` alone keeps. A card
   // already changing (blocked, so leaving for Backlog) is not added twice.
   const changing = new Set(readyChanges.map(c => c.item.number));
