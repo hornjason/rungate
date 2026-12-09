@@ -22,7 +22,7 @@ Each criterion below read `test/ship-local-env-clause.test.ts`, which executes t
 local-env clause out of `workflows/ship.js`; the test is deleted with the pipeline. It is unticked, not deleted,
 the way CRC-M19 retired CRC-M18. If a measured miss turns up, it is a new criterion with its own evidence.
 
-The last 11 rows (SC-708 to SC-2487) read `test/config-reaches-ceremony-tier.test.ts` and `test/container-probe-target.test.ts`, which slice marked blocks out of `workflows/ship.js` and execute them; both are deleted with the pipeline (#4203, group 3 of the ship workflow readers), so each criterion lost its only claim.
+The 11 rows between SC-708 and SC-2487 that read `test/config-reaches-ceremony-tier.test.ts` and `test/container-probe-target.test.ts`, which slice marked blocks out of `workflows/ship.js` and execute them; both are deleted with the pipeline (#4203, group 3 of the ship workflow readers), so each criterion lost its only claim.
 
 | Criterion | What it asserted |
 |---|---|

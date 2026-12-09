@@ -63,7 +63,7 @@
       "broken": 10,
       "unmeasured": 7,
       "anchors": 0,
-      "note": "#664's measurement table, moved here from .claude/rules/checks-must-be-able-to-fail.md by #1009 — the rules file now carries zero citations, so its entry is gone rather than zeroed. The three broken ones are the three windows the sweep found that the hand list missed, cited by basename."
+      "note": "#664's measurement table, moved here from .claude/rules/checks-must-be-able-to-fail.md by #1009 — the rules file now carries zero citations, so its entry is gone rather than zeroed. Three of the broken ones are the three windows the sweep found that the hand list missed, cited by basename; the rest broke later, as the tests they cite were deleted."
     },
     "reference/ship-workflow-launch-base.md": {
       "broken": 0,

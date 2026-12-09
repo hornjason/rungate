@@ -3,15 +3,7 @@
     {
       "owner": "w/4203-rg-w455",
       "paths": [
-        "test/commit-prompt-no-issue-title.test.ts",
-        "test/commit-staging-from-git.test.ts",
-        "test/config-reaches-ceremony-tier.test.ts",
-        "test/consumer-ceremony-fixture.test.ts",
-        "test/container-probe-target.test.ts",
         "test/contract.test.ts",
-        "test/decomposed-ship-dispatch.test.ts",
-        "test/decomposition-waves.test.ts",
-        "test/deletion-verdict-relay.test.ts",
         "specs/CONFIG-DIRECTORY-STRUCTURE-SPEC.md",
         "specs/HARNESS-STANDARD.md",
         "specs/PARALLEL-AGENT-COORDINATION-SPEC.md",
