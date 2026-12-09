@@ -16,6 +16,7 @@
  * Relative imports are `../lib/` only, so a test can run a copy from a temp dir.
  */
 import { applyHold, type HoldDeps, type HoldOutcome, type HoldTarget } from "../lib/board-hold";
+import { applyEdge, parseEdgeComment, type EdgeDeps, type EdgeIssue, type EdgeOutcome } from "../lib/board-edge";
 import { moveToColumn } from "../lib/board-intake-move";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { readBoardIdReading, readHoldLabels, readPipelineAccount } from "../lib/config-readers";
@@ -117,10 +118,113 @@ export function livePoster(token: string): MarkerPoster {
   };
 }
 
+const EDGE_QUERY = `query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){
+    issue(number:$number){ id blockedBy(first:100){ pageInfo{ hasNextPage } nodes{ number } } }
+  }
+}`;
+
+/** The live edge deps: one repository's issues and their blocked-by edges, over GraphQL (#4228). */
+export function liveEdgeDeps(repo: string, graphql: Graphql): EdgeDeps {
+  const [owner, name] = repo.split("/");
+  return {
+    async read(issue): Promise<EdgeIssue | null> {
+      const r = (await graphql(EDGE_QUERY, { owner, name, number: issue })) as {
+        repository?: { issue?: { id?: string; blockedBy?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { number?: number }[] } } | null };
+      };
+      const i = r.repository?.issue;
+      if (i === null || i === undefined) return null;
+      if (typeof i.id !== "string") throw new Error(`#${issue} carried no node id`);
+      if (i.blockedBy?.pageInfo?.hasNextPage !== false) throw new Error(`#${issue}'s blocked-by edges run past one page, so they were not read to the end`);
+      return { id: i.id, blockedBy: (i.blockedBy.nodes ?? []).flatMap(n => (typeof n.number === "number" ? [n.number] : [])) };
+    },
+    async add(blockedId, blockerId) {
+      await graphql(
+        `mutation($id:ID!,$by:ID!){ addBlockedBy(input:{issueId:$id,blockingIssueId:$by}){ clientMutationId } }`,
+        { id: blockedId, by: blockerId },
+      );
+    },
+    async remove(blockedId, blockerId) {
+      await graphql(
+        `mutation($id:ID!,$by:ID!){ removeBlockedBy(input:{issueId:$id,blockingIssueId:$by}){ clientMutationId } }`,
+        { id: blockedId, by: blockerId },
+      );
+    },
+  };
+}
+
+/** The report for an edge outcome: the same annotations as a hold, under its own title. */
+function edgeReport(outcome: EdgeOutcome): { lines: string[]; code: number } {
+  if (outcome.status === "applied") return { lines: [`::notice title=Board edge::${outcome.message}`], code: 0 };
+  if (outcome.status === "ignored") return { lines: [`::notice title=Board edge::ignored: ${outcome.why}`], code: 0 };
+  return { lines: [`::error title=Board edge::${outcome.why}`], code: EXIT_REFUSED };
+}
+
+/** A `Blocked-by:` or `Unblocked-by:` comment: write the edge, then leave a marker on each issue whose timeline records it. */
+async function runEdge(
+  env: Record<string, string | undefined>,
+  root: string,
+  repo: string,
+  issue: number,
+  inject: { edgeDeps?: EdgeDeps; poster?: MarkerPoster },
+): Promise<number> {
+  const emit = (o: EdgeOutcome): number => {
+    const r = edgeReport(o);
+    for (const l of r.lines) (r.code === 0 ? console.log : console.error)(l);
+    return r.code;
+  };
+  const rawBoard = (tryLoadRungateConfig(root) as { board?: Record<string, unknown> } | null | undefined)?.board;
+  const rawAccount = rawBoard && typeof rawBoard === "object" ? rawBoard.pipelineAccount : undefined;
+  if (rawAccount !== undefined && (typeof rawAccount !== "string" || rawAccount.trim() === "")) {
+    return emit({
+      status: "refused",
+      why: `the rungate config's \`board.pipelineAccount\` is ${JSON.stringify(rawAccount)}: it must be a non-blank string, or be absent`,
+    });
+  }
+  let deps = inject.edgeDeps;
+  if (deps === undefined) {
+    try {
+      const client = createGitHubClient();
+      deps = liveEdgeDeps(repo, (q, v) => client.graphql(q, v));
+    } catch (e) {
+      return emit({ status: "refused", why: `no GitHub client, so nothing was read or written: ${(e as Error).message}` });
+    }
+  }
+  const outcome = await applyEdge(
+    {
+      issue,
+      body: env.COMMENT_BODY ?? "",
+      author: (env.COMMENT_AUTHOR ?? "").trim(),
+      owner: repo.split("/")[0]!,
+      pipelineAccount: readPipelineAccount(root),
+    },
+    deps,
+  );
+  if (outcome.status !== "applied" || outcome.writes.length === 0) return emit(outcome);
+  const run = (env.RUN_ID ?? "").trim();
+  const token = (env.MARKER_TOKEN ?? "").trim();
+  const unmarked = (why: string): number =>
+    emit({
+      status: "refused",
+      why: `${outcome.message}, but ${why}, so the hand-edit reading will count ${outcome.writes.map(w => `#${w.issue} ${w.wrote}`).join(" and ")} as a hand edit`,
+    });
+  if (!/^\d+$/.test(run)) return unmarked(`RUN_ID ${JSON.stringify(env.RUN_ID)} is not a run number`);
+  const poster = inject.poster ?? (token === "" ? null : livePoster(token));
+  if (poster === null) return unmarked("MARKER_TOKEN (the workflow's GITHUB_TOKEN) is not set");
+  for (const w of outcome.writes) {
+    try {
+      await poster(repo, w.issue, holdRunMarker(run, [w.wrote]));
+    } catch (e) {
+      return unmarked(`the marker comment on #${w.issue} was not posted (${(e as Error).message})`);
+    }
+  }
+  return emit(outcome);
+}
+
 export async function main(
   env: Record<string, string | undefined>,
   root: string,
-  inject: { deps?: HoldDeps; poster?: MarkerPoster } = {},
+  inject: { deps?: HoldDeps; edgeDeps?: EdgeDeps; poster?: MarkerPoster } = {},
 ): Promise<number> {
   const out = (o: HoldOutcome) => {
     const r = report(o);
@@ -132,6 +236,7 @@ export async function main(
   if (!/^[^/\s]+\/[^/\s]+$/.test(repo) || !Number.isInteger(issue) || issue <= 0) {
     return out({ status: "refused", why: `REPO ${JSON.stringify(repo)} and ISSUE ${JSON.stringify(env.ISSUE)} must be owner/name and an issue number. Nothing was read.` });
   }
+  if (parseEdgeComment(env.COMMENT_BODY ?? "") !== null) return runEdge(env, root, repo, issue, inject);
   const board = readBoardIdReading(root);
   if (board.status !== "present") {
     return out({

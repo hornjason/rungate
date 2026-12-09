@@ -11,6 +11,14 @@
 #   Unhold: <reason>   removes the label (board-ready.yml's `unlabeled` top-up
 #                      then decides whether the card goes back to Ready)
 #
+# #4228 — the same run also carries out a dependency comment, so recording one
+# is not a hand edit either (SC-2625):
+#
+#   Blocked-by: #N <reason>    adds the edge "this issue is blocked by #N"
+#   Unblocked-by: #N <reason>  removes it
+#
+# It posts one marker on each issue whose timeline records the edge event.
+#
 # Only the repository owner and `board.pipelineAccount` may hold: the script
 # ignores a comment from anybody else and says so. Whether a hold run's own
 # writes count as hand edits is decided by the marker comment the script posts
@@ -46,7 +54,7 @@ concurrency:
 jobs:
   hold:
     # A pull request is an issue to this event; its comments hold nothing.
-    if: ${{ !github.event.issue.pull_request && (startsWith(github.event.comment.body, 'Hold:') || startsWith(github.event.comment.body, 'Unhold:')) }}
+    if: ${{ !github.event.issue.pull_request && (startsWith(github.event.comment.body, 'Hold:') || startsWith(github.event.comment.body, 'Unhold:') || startsWith(github.event.comment.body, 'Blocked-by:') || startsWith(github.event.comment.body, 'Unblocked-by:')) }}
     runs-on: "ubuntu-24.04"
     steps:
       - uses: actions/checkout@v4
