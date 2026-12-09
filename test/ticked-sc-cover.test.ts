@@ -250,6 +250,10 @@ describe("SC-893 of GITHUB-API-MIGRATION-SPEC.md: gh never reaches a subprocess"
     // runs in the harness's environment, not the command's) has only gh's
     // stored login; `ghAuthToken` asks for it, pinned to github.com.
     "lib/github.ts",
+    // #4074, SC-2855, ADR-050 decision 1: `rungate upgrade` pushes and opens
+    // its pull request as the lane's login, which is whatever gh holds
+    // (`gh auth token`, `gh pr create`); it has no Octokit token of its own.
+    "lib/rungate-upgrade.ts",
   ];
 
   test("no gh subprocess in lib/, hooks/ or gates/ beyond the one known", () => {
@@ -351,10 +355,6 @@ function bareSyncBankViolations(flips: readonly string[], banked: readonly strin
  * change, so the bank cannot excuse its return.
  */
 const BARE_SYNC_BANKED: readonly string[] = [
-  // Claimed by the registry-gating tests (#3991), but deliberately unticked until
-  // the no-network job is green on main (#3977 fix-forward). Delete this line
-  // in the change that ticks it.
-  "SPEC-TO-BOARD-PIPELINE-SPEC.md::SC-2851",
   // Built and claimed by a dedicated test; the tick was never run.
   "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2131",
   "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2132",

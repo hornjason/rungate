@@ -61,6 +61,13 @@
  * | B4 the genuinely pre-#810 `scripts/sync-sc-status.ts` from `origin/main` | 4 | **4** — AC-1, AC-2, AC-3, AC-4 | the live tree: the original's dry-run prints no `Would flip … in RULE-LIFECYCLE…`, the pre-#810 source prints `Would flip 4 SCs` in it |
  * | B5 the intent-report `console.log` removed from the sync's main | 1 | **1** — AC-4 | the live tree: the original prints `SC-1930: … a declaration of intent`, the mutant prints nothing for it |
  *
+ * **AC-4 reads B1-B5 through `--only` since #4129.** Re-run on 2026-12-08 at
+ * that change: B1, B2, B4 and B5 are red in AC-4, and B3 is not (AC-4 was never
+ * its witness: the table names AC-2 and SC-1959). B1 and B2 now red it by
+ * flipping the four, so the `missing` refusal never prints; B5 reds the
+ * positive half (the intent line is gone); B4 is the pre-#810 script, which has
+ * no `--only` at all.
+ *
  * **B1 and B2 are one wire mutated at each end** (#235), and they red
  * overlapping but different sets — which is the evidence the two ends are
  * independent rather than one decider wearing two names. B1 leaves the report
@@ -96,7 +103,7 @@
  * making it from a docstring in a file about something else.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { execFileSync } from "child_process";
+import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -251,16 +258,31 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     // The regression, end to end, through the real command. Reading the
     // binding would assert that a function can refuse; only a run asserts the
     // tree this repository ships is one the command leaves alone.
-    const out = execFileSync("bun", [SYNC_SOURCE, "--dry-run"], {
+    //
+    // Scoped to the four ids with `--only` (#4129): the run measures only
+    // them instead of every credited suite in the tree, which a loaded
+    // machine could not finish inside this 180 s limit (a killed run
+    // failed this case, reading machine load as a defect in the tree).
+    const r = spawnSync("bun", [SYNC_SOURCE, "--dry-run", "--only", CITED.join(",")], {
       cwd: REPO_ROOT,
       encoding: "utf-8",
       stdio: "pipe",
       timeout: 180_000,
     });
+    const out = (r.stdout ?? "") + (r.stderr ?? "");
 
-    // The instrument control FIRST. A script that died prints no flips
-    // either, and silence is indistinguishable from success.
-    expect(out, "the sync printed no summary — this is not a reading").toMatch(/Would flip \d+ SC checkboxes/);
+    // The instrument control FIRST. A script that died, or was killed by the
+    // timeout, prints no flips either, and silence is indistinguishable from
+    // success. Here the control is `selectOnly`'s `missing` refusal: it only
+    // fires when the run reached Step 5, measured all four, and found no
+    // passing test claiming any of them. Credit any one and it is flipped
+    // instead (status 0), which is what this case exists to catch.
+    expect(r.error, `the sync did not finish: ${r.error?.message}`).toBeUndefined();
+    expect(r.status, out).toBe(1);
+    expect(
+      out,
+      "the sync did not reach its refusal — this is not a reading",
+    ).toContain(`--only: ${CITED.join(", ")} are not among the criteria a passing test claims, so nothing was flipped`);
 
     const flipped = out.split("\n").filter(l => l.startsWith("Would flip ") && l.includes(" in "));
     expect(flipped.filter(l => l.includes(SPEC)), `the sync still flips criteria in ${SPEC}`).toEqual([]);

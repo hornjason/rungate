@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4167-nuc-w150",
+      "paths": [
+        "scripts/board-snapshot.ts",
+        "scripts/board-conformance.ts",
+        "docs/guides/RELEASING.md",
+        "test/declared-work-older-tree.test.ts"
+      ],
+      "issue": 4167
+    }
+  ]
+}

@@ -52,9 +52,9 @@ import {
   parseGhPrList,
   readPrePrEvidence,
   renderPrePrEvidenceReading,
-  RUN_PROOF_WINDOW_START,
+  readRunProofWindowStart,
   recordRunProof,
-  RUN_PROOF_RECORD_CONFIG,
+  runProofRecordConfig,
   windowBound,
   windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading.ts";
@@ -132,9 +132,11 @@ function parseArgs(argv: readonly string[]): Args {
     // The recorded command re-takes the cohort in this checkout's repository; another's PRs would not reproduce there.
     refuse("--record cannot be passed with --repo: a run proof is read over this repository's own pull requests");
   }
-  if (out.record) {
-    // Before any fetch: with the check not in CI there is nothing a reading could prove.
-    const notLive = windowStartRefusal(RUN_PROOF_WINDOW_START);
+  // Read from git, in the checkout --project names, and only when recording: a plain reading needs no start.
+  const windowStart = out.record ? readRunProofWindowStart(out.project) : null;
+  if (windowStart !== null) {
+    // Before any fetch: with the start UNMEASURED there is nothing a reading could prove.
+    const notLive = windowStartRefusal(windowStart.start, windowStart.reason);
     if (notLive !== null) refuse(`not recorded: ${notLive}`);
   }
   for (const flag of ["since", "until"] as const) {
@@ -149,9 +151,9 @@ function parseArgs(argv: readonly string[]): Args {
     }
     out[flag] = bound;
   }
-  if (out.record && RUN_PROOF_WINDOW_START !== null && out.since !== undefined && !(Date.parse(out.since) >= Date.parse(RUN_PROOF_WINDOW_START))) {
+  if (windowStart?.start != null && out.since !== undefined && !(Date.parse(out.since) >= Date.parse(windowStart.start))) {
     // Also before any fetch: a window that opens before the check reached CI cannot be recorded, whatever it reads.
-    refuse(`not recorded: the window starts ${out.since}, before the check reached CI at ${RUN_PROOF_WINDOW_START}`);
+    refuse(`not recorded: the window starts ${out.since}, before the check reached CI at ${windowStart.start}`);
   }
   if (out.from === undefined && out.since === undefined) {
     refuse("pass --since <ISO time> to name the window's start, or --from <file> to read a saved one");
@@ -259,7 +261,7 @@ if (args.record) {
   const done = recordRunProof({
     reading,
     page,
-    ...RUN_PROOF_RECORD_CONFIG,
+    ...runProofRecordConfig(args.project),
     // A reading is a dated observation; the day is the day it was taken.
     date: localCalendarDay(),
     specText: readFileSync(join(specsDir, RUN_PROOF_SPEC), "utf8"),

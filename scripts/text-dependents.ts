@@ -133,6 +133,12 @@ if (import.meta.main) {
         `import them are what runs — ${r.helpers.slice(0, 5).join(", ")}`,
     );
   }
+  for (const h of r.hubs) {
+    console.error(
+      `\ntext-dependents: hub ${h.reader} lifts the changed text and ${h.importingTests} tests import it, ` +
+        "so only the tests named for it run; CI's `test` job runs the rest",
+    );
+  }
   if (r.ambiguous.length > 0) {
     const [worst] = r.ambiguous;
     console.error(

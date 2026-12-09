@@ -123,3 +123,40 @@ export function landedOnMain(dir: string, head: string): LandedReading {
   });
   return { ok: true, landed: differing.length === 0, base, paths: paths.length, differing: differing.slice(0, NAMED) };
 }
+
+/**
+ * Did HEAD leave the merged PR head only through clean merges of the base? (#4120)
+ *
+ * True when all three hold: (1) the first-parent chain from `head` down to
+ * `mergedOid` is merge commits only, two parents each; (2) the second parent
+ * of every one is on `origin/<base>` (`mainRef`); (3) each merge's tree is
+ * exactly the tree `git merge-tree --write-tree <first> <second>` produces, so
+ * a conflict resolution, `-s ours` or `-X ours` leaves a different tree and
+ * reads false. Anything else, an unreadable ref or a failed git call is false:
+ * the row stays MERGED_BUT_MOVED.
+ *
+ * It lives here because `scripts/worktree-census.ts` may not ask an ancestry
+ * question (`test/worktree-census.test.ts`), and (1) and (2) are ranges.
+ */
+export function movedOnlyByCleanMerges(dir: string, head: string, mergedOid: string): boolean {
+  const base = mainRef(dir);
+  if (!base) return false;
+  const chainLog = git(["-C", dir, "log", "--first-parent", "--format=%H %P", `${mergedOid}..${head}`]);
+  if (chainLog.status !== 0) return false;
+  const chain = chainLog.out.split("\n").filter(Boolean).map(line => line.trim().split(" "));
+  if (chain.length === 0) return false;
+  for (let i = 0; i < chain.length; i++) {
+    const [hash, first, second, ...rest] = chain[i];
+    if (!first || !second || rest.length > 0) return false; // not a two-parent merge
+    const below = i + 1 < chain.length ? chain[i + 1][0] : mergedOid;
+    if (first !== below) return false; // the chain does not run down to the PR head
+    const extra = git(["-C", dir, "log", "-1", "--format=%H", `${base}..${second}`]);
+    if (extra.status !== 0 || extra.out.trim() !== "") return false;
+    const merged = git(["-C", dir, "merge-tree", "--write-tree", first, second]);
+    const actual = git(["-C", dir, "rev-parse", `${hash}^{tree}`]);
+    if (merged.status !== 0 || actual.status !== 0) return false;
+    const expected = merged.out.split("\n")[0].trim();
+    if (!expected || expected !== actual.out.trim()) return false;
+  }
+  return true;
+}

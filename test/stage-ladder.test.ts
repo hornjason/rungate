@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
-import { BOARD_SNAPSHOT_DIR_ENV, MEASURED_SHORT_MARKER as SCRIPT_MARKER } from "../scripts/board-conformance";
+import { BOARD_SNAPSHOT_DIR_ENV, MEASURED_SHORT_MARKER as SCRIPT_MARKER, PENDING_PLACEMENT_MARKER } from "../scripts/board-conformance";
 import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { generateProjectState } from "../lib/scaffold/steps";
 import { decideLiveBoard, isLiveBoardItem, mergeBaseReadApplies } from "../lib/live-board-items";
@@ -367,6 +367,8 @@ function verifyDoneItems(
   const skippedLive: string[] = [];
   const liveShort: LiveShort[] = [];
   const inherited: string[] = [];
+  // #4159: a pass whose reading named a phase that only the merge will write (pending-placement).
+  const pendingPlacement: string[] = [];
 
   for (const stage of stageList) {
     for (const item of stage.items) {
@@ -408,6 +410,10 @@ function verifyDoneItems(
         const line = timeoutLine({ id: item.id, verify: item.verify! }, live ? REREAD_COMMAND_BUDGET_MS : undefined);
         if (live) liveShort.push({ id: item.id, verify: item.verify!, what: item.what, report: "", ageMs: null, timedOut: line });
         else timedOut.push(line);
+      } else if (r.status === 0) {
+        for (const line of (r.stdout ?? "").split("\n")) {
+          if (line.includes(PENDING_PLACEMENT_MARKER)) pendingPlacement.push(`${item.id}: ${line.trim()}`);
+        }
       } else if (r.status !== 0) {
         const entry = { id: item.id, verify: item.verify!, what: item.what, report: "" };
         entry.report = refusal(entry, r);
@@ -446,7 +452,7 @@ function verifyDoneItems(
     );
   }
   for (const { line } of split.inherited) inherited.push(line);
-  return { checked, failed, deferred, credentialed, unmeasured, timedOut, elapsed, skippedLive, inherited };
+  return { checked, failed, deferred, credentialed, unmeasured, timedOut, elapsed, skippedLive, inherited, pendingPlacement };
 }
 
 /** The pull request's diff, read the way ADR-042 Decision 4 names: `git diff --name-only origin/main...HEAD`. */
@@ -756,6 +762,15 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     expect(r.inherited[0], "the reading issue is not named").toContain("#3668");
   });
 
+  test("pending-placement (#4159): a passing item whose reading names a pending phase is tallied apart from failed and inherited", () => {
+    const r = verifyDoneItems(planted("F1", `echo "${PENDING_PLACEMENT_MARKER} phase 5: milestone description 16 to 18 criteria"; exit 0`), run, noWait);
+    expect(r.failed).toEqual([]);
+    expect(r.inherited).toEqual([]);
+    expect(r.pendingPlacement).toEqual([expect.stringContaining("F1: PENDING-PLACEMENT phase 5: milestone description 16 to 18")]);
+    expect(verifyDoneItems(planted("F1", "echo plain; exit 0"), run, noWait).pendingPlacement, "a plain pass was tallied").toEqual([]);
+    expect(verifyDoneItems(planted("F1", `echo "${PENDING_PLACEMENT_MARKER} x"; exit 1`), run, noWait).pendingPlacement, "a refusal was tallied as pending").toEqual([]);
+  });
+
   test("merge base: an item the merge base reads met is the pull request's own, and fails with that said", () => {
     const { mb } = baseReads({ read: "met", report: "" });
     const r = verifyDoneItems(planted("B2", "exit 1"), run, noWait, undefined, mb);
@@ -1062,8 +1077,9 @@ describe("the live plan", () => {
     } finally {
       mergeBase?.cleanup();
     }
-    const { checked, failed, deferred, credentialed, unmeasured, timedOut, elapsed, skippedLive, inherited } = verdict;
+    const { checked, failed, deferred, credentialed, unmeasured, timedOut, elapsed, skippedLive, inherited, pendingPlacement } = verdict;
     for (const line of inherited) console.log(line);
+    for (const line of pendingPlacement) console.log(`PENDING-PLACEMENT (passes; the merge writes the board): ${line}`);
     console.log(
       `live plan, slowest first takes: ${[...elapsed].sort((a, b) => b.ms - a.ms).slice(0, 6).map((e) => `${e.id} ${e.ms}ms`).join(", ")}`,
     );

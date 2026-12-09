@@ -37,7 +37,7 @@
 import { existsSync, readFileSync } from "fs";
 import { isAbsolute, join } from "path";
 import { parseArgs } from "util";
-import { createGitHubClient, listIssueCommentRows } from "../lib/github";
+import { createGitHubClient, listIssueCommentRows, type GitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
 import { attachFileComments, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
 import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel, readReadyFloor } from "../lib/config-readers";
@@ -756,7 +756,35 @@ const ITEMS_QUERY = `query($project: ID!, $field: String!, $after: String) {
   }
 }`;
 
-export async function main(argv: string[]): Promise<number> {
+/**
+ * What the board holds after a write, by item id (#4185): the field's text and
+ * the Status name, read through `ITEMS_QUERY` — the query the run planned from.
+ * Throws when a page cannot be read, so the caller says UNMEASURED rather than
+ * counting a write nobody saw.
+ */
+export async function readBackCells(
+  client: GitHubClient,
+  project: string,
+  field: string,
+): Promise<Map<string, { cell: string; status: string }>> {
+  const out = new Map<string, { cell: string; status: string }>();
+  let after: string | null = null;
+  for (;;) {
+    const page: any = await client.graphql(ITEMS_QUERY, { project, field, after });
+    const node = page?.node;
+    if (!node?.items?.nodes || !node.items.pageInfo) {
+      throw new Error(`the read-back of ${project} returned no items`);
+    }
+    for (const n of node.items.nodes) {
+      out.set(n.id, { cell: n.fieldValueByName?.text ?? "", status: n.status?.name ?? "" });
+    }
+    if (!node.items.pageInfo.hasNextPage) break;
+    after = node.items.pageInfo.endCursor;
+  }
+  return out;
+}
+
+export async function main(argv: string[], injectedClient?: GitHubClient): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -852,7 +880,7 @@ export async function main(argv: string[]): Promise<number> {
     sourceDescription = `${sweep.specs.filter(s => s.ids.length > 0).length} specs under specs/`;
   }
 
-  const client = createGitHubClient();
+  const client = injectedClient ?? createGitHubClient();
 
   // ── Read every item, and the field we are about to write ─────────────────
   const items: Item[] = [];
@@ -1234,11 +1262,59 @@ export async function main(argv: string[]): Promise<number> {
       );
     }
   }
-  console.log(
-    `\n  wrote ${fieldChanges.length} ${values.field} cell(s)` +
-      (values.ready ? ` and ${readyWritable.length} Status value(s)` : ``),
+  // **A mutation's response is not the board.** On PR #4119 this printed
+  // `wrote 2 Criteria cell(s)` while a read of the board still held both old
+  // values (#4185). Read every written cell back through the query the run
+  // planned from, and count only those that hold the planned value.
+  const plannedCells = fieldChanges.map(c => ({ number: c.item.number, id: c.item.itemId, to: c.to }));
+  const plannedStatus = values.ready
+    ? readyWritable.map(c => ({ number: c.item.number, id: c.item.itemId, to: c.to as string }))
+    : [];
+  if (plannedCells.length === 0 && plannedStatus.length === 0) {
+    // Nothing was written, so there is nothing to read back: a transient board-read
+    // failure must not turn a no-op run red.
+    (values.json ? console.error : console.log)(`\n  wrote 0 of 0 ${values.field} cell(s)`);
+    return 0;
+  }
+  let board: Map<string, { cell: string; status: string }>;
+  try {
+    board = await readBackCells(client, values.project, values.field);
+  } catch (e) {
+    const named = [
+      ...plannedCells.map(c => `#${c.number} ${values.field}`),
+      ...plannedStatus.map(c => `#${c.number} Status`),
+    ];
+    console.error(
+      `board-mirror: UNMEASURED — the board could not be read back after writing (${(e as Error).message}), ` +
+        `so whether these cells took is unknown: ${named.join(", ") || "(none planned)"}.`,
+    );
+    return REFUSAL_EXIT;
+  }
+  let refused = false;
+  const tally = (label: string, planned: { number: number; id: string; to: string }[], pick: "cell" | "status") => {
+    let took = 0;
+    for (const c of planned) {
+      const read = board.get(c.id)?.[pick];
+      if (read === c.to) {
+        took++;
+        continue;
+      }
+      refused = true;
+      console.error(
+        `board-mirror: #${c.number} ${label}: planned "${c.to}", read "${read ?? "(item not on the board)"}" ` +
+          `(read straight after the write, with no retry)`,
+      );
+    }
+    return took;
+  };
+  const tookCells = tally(values.field, plannedCells, "cell");
+  const tookStatus = tally("Status", plannedStatus, "status");
+  // With --json, stdout holds the JSON document alone: the count goes to stderr.
+  (values.json ? console.error : console.log)(
+    `\n  wrote ${tookCells} of ${plannedCells.length} ${values.field} cell(s)` +
+      (values.ready ? ` and ${tookStatus} of ${plannedStatus.length} Status value(s)` : ``),
   );
-  return 0;
+  return refused ? REFUSAL_EXIT : 0;
 }
 
 if (import.meta.main) {

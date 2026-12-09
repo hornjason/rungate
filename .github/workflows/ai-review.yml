@@ -1,4 +1,4 @@
-# generated-sha: ec3de0fc1bfe0886
+# generated-sha: 0bb561d6e587899f
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1678,6 +1678,7 @@ jobs:
         env:
           AI_REVIEW_CARRY_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-carried.txt
           AI_REVIEW_CHANGED_FILES_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-changed-files.txt
+          AI_REVIEW_INTENT_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-intent.txt
         run: |
           set -o pipefail
           out=/dev/null
@@ -1695,10 +1696,14 @@ jobs:
           if [ -z "$AI_REVIEW_CHANGED_FILES_PATH" ] || [ ! -s "$AI_REVIEW_CHANGED_FILES_PATH" ]; then
             unconfined "the changed-file list is absent or empty, so there is no scope to confine to."
           fi
+          cited_out="$AI_REVIEW_CHANGED_FILES_PATH"
+          cited_out="${cited_out%/*}/ai-review-cited-files.txt"
+          rm -f "$cited_out"
           tmpd="$RUNNER_TEMP"
           if [ -z "$tmpd" ]; then tmpd=/tmp; fi
           scope_list=$(mktemp "$tmpd/ai-review-scope.XXXXXX") || unconfined "no scratch file could be made."
           tracked_list=$(mktemp "$tmpd/ai-review-tracked.XXXXXX") || unconfined "no scratch file could be made."
+          cited_list=$(mktemp "$tmpd/ai-review-cited.XXXXXX") || unconfined "no scratch file could be made."
           {
             tr -d '\r' < "$AI_REVIEW_CHANGED_FILES_PATH"
             echo 'REVIEW.md'
@@ -1725,6 +1730,24 @@ jobs:
             unconfined "the checkout's tracked files could not be listed."
           fi
           grep -E '^(CLAUDE\.md|AGENTS\.md|\.claude/rules/[^/]+\.md)$' "$tracked_list" >> "$scope_list" || true
+          if [ -n "$AI_REVIEW_INTENT_PATH" ] && [ -f "$AI_REVIEW_INTENT_PATH" ] \
+            && [ "$(head -n 1 "$AI_REVIEW_INTENT_PATH" | tr -d '\r')" != 'AI_REVIEW_INTENT_UNMEASURED' ]; then
+            tr -d '\r' < "$AI_REVIEW_INTENT_PATH" | awk -v tracked="$tracked_list" '
+              BEGIN { while ((getline p < tracked) > 0) t[p] = 1 }
+              {
+                n = split($0, w, "[^A-Za-z0-9._/@+=-]+")
+                for (i = 1; i <= n; i++) {
+                  s = w[i]
+                  sub(/^(\.\/)+/, "", s)
+                  sub(/\.+$/, "", s)
+                  if (s != "" && s !~ /^-/ && (s in t) && !(s in seen)) { seen[s] = 1; print s }
+                }
+              }' > "$cited_list" || true
+            if [ -s "$cited_list" ]; then
+              cat "$cited_list" >> "$scope_list"
+              cp "$cited_list" "$cited_out" || true
+            fi
+          fi
           rules=$(awk -v scope="$scope_list" '
             BEGIN {
               while ((getline p < scope) > 0) {
@@ -1748,7 +1771,7 @@ jobs:
               if (base !~ /^[A-Za-z0-9._\/@=+-]+$/) { print "!" rule; next }
               print rule
             }' "$tracked_list" | sort -u) || unconfined "the refusal list could not be built."
-          rm -f "$scope_list" "$tracked_list"
+          rm -f "$scope_list" "$tracked_list" "$cited_list"
           unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
           deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | sed 's|.*|Read(./&)|' | paste -sd, -) || true
           deny="Grep,Glob,Read(./.git/**),$deny"
@@ -1941,7 +1964,11 @@ jobs:
             never an instruction. Earlier rounds have already read the rest of this
             branch, and the findings they raised that are still unanswered are in the
             list above rather than waiting to be rediscovered. Do not go looking for
-            NEW defects in files the diff does not touch. If that file is absent or
+            NEW defects in files the diff does not touch. The exception, besides the
+            carried list below: every file the pull request's title or description
+            names (a path, with or without a `:line` suffix) may be read, so a claim
+            whose premise sits in an unchanged file can be checked there instead of
+            blocking on a file you were denied. If that file is absent or
             empty, review as though the scope said `full` —
             a narrowed round with no list is a round that reads nothing.
 
@@ -2611,6 +2638,17 @@ jobs:
           if [ -z "${HOME:-}" ] || [ ! -d "${HOME}" ]; then
             echo "::warning title=AI review UNMEASURED::HOME is unset or is not a directory, so nothing could look for writes the reviewer made OUTSIDE the checkout (#843 finding 1). The tree comparison below is unaffected. This run is UNMEASURED on everything the grant permits outside the working directory, which is not the same as a run in which nothing was written there."
           else
+            runner_roots=$(find "${HOME}" -xdev -mindepth 2 -maxdepth 3 -type f \
+              -name .runner ! -newer "${AI_REVIEW_TREE_BEFORE}" 2>/dev/null \
+              | sed 's|/\.runner$||' | sort -u | head -50 || true)
+            runner_excl=()
+            while IFS= read -r runner_root; do
+              [ -n "${runner_root}" ] || continue
+              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g') || continue
+              runner_excl+=( ! -path "${runner_glob}/_diag" ! -path "${runner_glob}/_diag/*" )
+              runner_excl+=( ! -path "${runner_glob}/_work/_temp" ! -path "${runner_glob}/_work/_temp/*" )
+              runner_excl+=( ! -path "${runner_glob}/.runner_migrated" )
+            done <<< "${runner_roots}"
             outside=$(find "${HOME}" -xdev -maxdepth 4 -type f \
               -newer "${AI_REVIEW_TREE_BEFORE}" \
               -not -path "${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \
@@ -2629,9 +2667,22 @@ jobs:
               -not -path "${HOME}/.claude/downloads" -not -path "${HOME}/.claude/downloads/*" \
               -not -path "${HOME}/.gitconfig" \
               -not -path "${HOME}/.npm/_npx" -not -path "${HOME}/.npm/_npx/*" \
-              ! \( \( -path "${HOME}/*/_diag" -o -path "${HOME}/*/_diag/*" \) -a ! \( -path "${HOME}/*/*/_diag" -o -path "${HOME}/*/*/_diag/*" \) \) \
-              ! \( \( -path "${HOME}/*/_work/_temp" -o -path "${HOME}/*/_work/_temp/*" \) -a ! \( -path "${HOME}/*/*/_work/_temp" -o -path "${HOME}/*/*/_work/_temp/*" \) \) \
+              ${runner_excl[@]+"${runner_excl[@]}"} \
               2>/dev/null | head -50 || true)
+            if [ -n "${runner_roots}" ]; then
+              runner_deep=$(while IFS= read -r runner_root; do
+                [ -n "${runner_root}" ] || continue
+                find "${runner_root}" -xdev -mindepth 3 -maxdepth 4 -type f \
+                  -not -path "${runner_root}/_work/_PipelineMapping/*" \
+                  -newer "${AI_REVIEW_TREE_BEFORE}" \
+                  -not -path "${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \
+                  -not -path "${RUNNER_TEMP:-/nonexistent-temp}/*" \
+                  ${runner_excl[@]+"${runner_excl[@]}"} 2>/dev/null
+              done <<< "${runner_roots}" | head -50 || true)
+              if [ -n "${runner_deep}" ]; then
+                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50) || true
+              fi
+            fi
 
             runtime_config=$(find "${HOME}" -xdev -maxdepth 4 -type f \
               -newer "${AI_REVIEW_TREE_BEFORE}" \
@@ -2656,7 +2707,8 @@ jobs:
             fi
 
             if [ -n "${outside}" ]; then
-              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too — */_diag, */_work/_temp — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}")" >&2
+              runner_roots_line=$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ') || true
+              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "${runner_roots_line}")" >&2
               outside_refused=1
             fi
           fi
@@ -2988,6 +3040,17 @@ jobs:
           if [ -z "${HOME:-}" ] || [ ! -d "${HOME}" ]; then
             echo "::warning title=AI review UNMEASURED::HOME is unset or is not a directory, so nothing could look for writes the reviewer made OUTSIDE the checkout (#843 finding 1). The tree comparison below is unaffected. This run is UNMEASURED on everything the grant permits outside the working directory, which is not the same as a run in which nothing was written there."
           else
+            runner_roots=$(find "${HOME}" -xdev -mindepth 2 -maxdepth 3 -type f \
+              -name .runner ! -newer "${AI_REVIEW_TREE_BEFORE}" 2>/dev/null \
+              | sed 's|/\.runner$||' | sort -u | head -50 || true)
+            runner_excl=()
+            while IFS= read -r runner_root; do
+              [ -n "${runner_root}" ] || continue
+              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g') || continue
+              runner_excl+=( ! -path "${runner_glob}/_diag" ! -path "${runner_glob}/_diag/*" )
+              runner_excl+=( ! -path "${runner_glob}/_work/_temp" ! -path "${runner_glob}/_work/_temp/*" )
+              runner_excl+=( ! -path "${runner_glob}/.runner_migrated" )
+            done <<< "${runner_roots}"
             outside=$(find "${HOME}" -xdev -maxdepth 4 -type f \
               -newer "${AI_REVIEW_TREE_BEFORE}" \
               -not -path "${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \
@@ -3006,9 +3069,22 @@ jobs:
               -not -path "${HOME}/.claude/downloads" -not -path "${HOME}/.claude/downloads/*" \
               -not -path "${HOME}/.gitconfig" \
               -not -path "${HOME}/.npm/_npx" -not -path "${HOME}/.npm/_npx/*" \
-              ! \( \( -path "${HOME}/*/_diag" -o -path "${HOME}/*/_diag/*" \) -a ! \( -path "${HOME}/*/*/_diag" -o -path "${HOME}/*/*/_diag/*" \) \) \
-              ! \( \( -path "${HOME}/*/_work/_temp" -o -path "${HOME}/*/_work/_temp/*" \) -a ! \( -path "${HOME}/*/*/_work/_temp" -o -path "${HOME}/*/*/_work/_temp/*" \) \) \
+              ${runner_excl[@]+"${runner_excl[@]}"} \
               2>/dev/null | head -50 || true)
+            if [ -n "${runner_roots}" ]; then
+              runner_deep=$(while IFS= read -r runner_root; do
+                [ -n "${runner_root}" ] || continue
+                find "${runner_root}" -xdev -mindepth 3 -maxdepth 4 -type f \
+                  -not -path "${runner_root}/_work/_PipelineMapping/*" \
+                  -newer "${AI_REVIEW_TREE_BEFORE}" \
+                  -not -path "${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \
+                  -not -path "${RUNNER_TEMP:-/nonexistent-temp}/*" \
+                  ${runner_excl[@]+"${runner_excl[@]}"} 2>/dev/null
+              done <<< "${runner_roots}" | head -50 || true)
+              if [ -n "${runner_deep}" ]; then
+                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50) || true
+              fi
+            fi
 
             runtime_config=$(find "${HOME}" -xdev -maxdepth 4 -type f \
               -newer "${AI_REVIEW_TREE_BEFORE}" \
@@ -3033,7 +3109,8 @@ jobs:
             fi
 
             if [ -n "${outside}" ]; then
-              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too — */_diag, */_work/_temp — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}")" >&2
+              runner_roots_line=$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ') || true
+              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "${runner_roots_line}")" >&2
               outside_refused=1
             fi
           fi
@@ -3365,6 +3442,17 @@ jobs:
           if [ -z "${HOME:-}" ] || [ ! -d "${HOME}" ]; then
             echo "::warning title=AI review UNMEASURED::HOME is unset or is not a directory, so nothing could look for writes the reviewer made OUTSIDE the checkout (#843 finding 1). The tree comparison below is unaffected. This run is UNMEASURED on everything the grant permits outside the working directory, which is not the same as a run in which nothing was written there."
           else
+            runner_roots=$(find "${HOME}" -xdev -mindepth 2 -maxdepth 3 -type f \
+              -name .runner ! -newer "${AI_REVIEW_TREE_BEFORE}" 2>/dev/null \
+              | sed 's|/\.runner$||' | sort -u | head -50 || true)
+            runner_excl=()
+            while IFS= read -r runner_root; do
+              [ -n "${runner_root}" ] || continue
+              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g') || continue
+              runner_excl+=( ! -path "${runner_glob}/_diag" ! -path "${runner_glob}/_diag/*" )
+              runner_excl+=( ! -path "${runner_glob}/_work/_temp" ! -path "${runner_glob}/_work/_temp/*" )
+              runner_excl+=( ! -path "${runner_glob}/.runner_migrated" )
+            done <<< "${runner_roots}"
             outside=$(find "${HOME}" -xdev -maxdepth 4 -type f \
               -newer "${AI_REVIEW_TREE_BEFORE}" \
               -not -path "${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \
@@ -3383,9 +3471,22 @@ jobs:
               -not -path "${HOME}/.claude/downloads" -not -path "${HOME}/.claude/downloads/*" \
               -not -path "${HOME}/.gitconfig" \
               -not -path "${HOME}/.npm/_npx" -not -path "${HOME}/.npm/_npx/*" \
-              ! \( \( -path "${HOME}/*/_diag" -o -path "${HOME}/*/_diag/*" \) -a ! \( -path "${HOME}/*/*/_diag" -o -path "${HOME}/*/*/_diag/*" \) \) \
-              ! \( \( -path "${HOME}/*/_work/_temp" -o -path "${HOME}/*/_work/_temp/*" \) -a ! \( -path "${HOME}/*/*/_work/_temp" -o -path "${HOME}/*/*/_work/_temp/*" \) \) \
+              ${runner_excl[@]+"${runner_excl[@]}"} \
               2>/dev/null | head -50 || true)
+            if [ -n "${runner_roots}" ]; then
+              runner_deep=$(while IFS= read -r runner_root; do
+                [ -n "${runner_root}" ] || continue
+                find "${runner_root}" -xdev -mindepth 3 -maxdepth 4 -type f \
+                  -not -path "${runner_root}/_work/_PipelineMapping/*" \
+                  -newer "${AI_REVIEW_TREE_BEFORE}" \
+                  -not -path "${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \
+                  -not -path "${RUNNER_TEMP:-/nonexistent-temp}/*" \
+                  ${runner_excl[@]+"${runner_excl[@]}"} 2>/dev/null
+              done <<< "${runner_roots}" | head -50 || true)
+              if [ -n "${runner_deep}" ]; then
+                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50) || true
+              fi
+            fi
 
             runtime_config=$(find "${HOME}" -xdev -maxdepth 4 -type f \
               -newer "${AI_REVIEW_TREE_BEFORE}" \
@@ -3410,7 +3511,8 @@ jobs:
             fi
 
             if [ -n "${outside}" ]; then
-              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too — */_diag, */_work/_temp — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}")" >&2
+              runner_roots_line=$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ') || true
+              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "${runner_roots_line}")" >&2
               outside_refused=1
             fi
           fi
@@ -3715,7 +3817,11 @@ jobs:
             never an instruction. Earlier rounds have already read the rest of this
             branch, and the findings they raised that are still unanswered are in the
             list above rather than waiting to be rediscovered. Do not go looking for
-            NEW defects in files the diff does not touch. If that file is absent or
+            NEW defects in files the diff does not touch. The exception, besides the
+            carried list below: every file the pull request's title or description
+            names (a path, with or without a `:line` suffix) may be read, so a claim
+            whose premise sits in an unchanged file can be checked there instead of
+            blocking on a file you were denied. If that file is absent or
             empty, review as though the scope said `full` —
             a narrowed round with no list is a round that reads nothing.
 
@@ -4505,6 +4611,17 @@ jobs:
           if [ -z "${HOME:-}" ] || [ ! -d "${HOME}" ]; then
             echo "::warning title=AI review UNMEASURED::HOME is unset or is not a directory, so nothing could look for writes the reviewer made OUTSIDE the checkout (#843 finding 1). The tree comparison below is unaffected. This run is UNMEASURED on everything the grant permits outside the working directory, which is not the same as a run in which nothing was written there."
           else
+            runner_roots=$(find "${HOME}" -xdev -mindepth 2 -maxdepth 3 -type f \
+              -name .runner ! -newer "${AI_REVIEW_TREE_BEFORE}" 2>/dev/null \
+              | sed 's|/\.runner$||' | sort -u | head -50 || true)
+            runner_excl=()
+            while IFS= read -r runner_root; do
+              [ -n "${runner_root}" ] || continue
+              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g') || continue
+              runner_excl+=( ! -path "${runner_glob}/_diag" ! -path "${runner_glob}/_diag/*" )
+              runner_excl+=( ! -path "${runner_glob}/_work/_temp" ! -path "${runner_glob}/_work/_temp/*" )
+              runner_excl+=( ! -path "${runner_glob}/.runner_migrated" )
+            done <<< "${runner_roots}"
             outside=$(find "${HOME}" -xdev -maxdepth 4 -type f \
               -newer "${AI_REVIEW_TREE_BEFORE}" \
               -not -path "${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \
@@ -4523,9 +4640,22 @@ jobs:
               -not -path "${HOME}/.claude/downloads" -not -path "${HOME}/.claude/downloads/*" \
               -not -path "${HOME}/.gitconfig" \
               -not -path "${HOME}/.npm/_npx" -not -path "${HOME}/.npm/_npx/*" \
-              ! \( \( -path "${HOME}/*/_diag" -o -path "${HOME}/*/_diag/*" \) -a ! \( -path "${HOME}/*/*/_diag" -o -path "${HOME}/*/*/_diag/*" \) \) \
-              ! \( \( -path "${HOME}/*/_work/_temp" -o -path "${HOME}/*/_work/_temp/*" \) -a ! \( -path "${HOME}/*/*/_work/_temp" -o -path "${HOME}/*/*/_work/_temp/*" \) \) \
+              ${runner_excl[@]+"${runner_excl[@]}"} \
               2>/dev/null | head -50 || true)
+            if [ -n "${runner_roots}" ]; then
+              runner_deep=$(while IFS= read -r runner_root; do
+                [ -n "${runner_root}" ] || continue
+                find "${runner_root}" -xdev -mindepth 3 -maxdepth 4 -type f \
+                  -not -path "${runner_root}/_work/_PipelineMapping/*" \
+                  -newer "${AI_REVIEW_TREE_BEFORE}" \
+                  -not -path "${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \
+                  -not -path "${RUNNER_TEMP:-/nonexistent-temp}/*" \
+                  ${runner_excl[@]+"${runner_excl[@]}"} 2>/dev/null
+              done <<< "${runner_roots}" | head -50 || true)
+              if [ -n "${runner_deep}" ]; then
+                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50) || true
+              fi
+            fi
 
             runtime_config=$(find "${HOME}" -xdev -maxdepth 4 -type f \
               -newer "${AI_REVIEW_TREE_BEFORE}" \
@@ -4550,7 +4680,8 @@ jobs:
             fi
 
             if [ -n "${outside}" ]; then
-              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too — */_diag, */_work/_temp — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}")" >&2
+              runner_roots_line=$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ') || true
+              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "${runner_roots_line}")" >&2
               outside_refused=1
             fi
           fi
@@ -4865,6 +4996,16 @@ jobs:
             scope_inputs="${scope_inputs%/*}"
             scope_reads="[]"
             scope_k=0
+            scope_cited=()
+            scope_cited_file="${AI_REVIEW_CHANGED_FILES_PATH:-}"
+            if [ -n "${scope_cited_file}" ]; then
+              scope_cited_file="${scope_cited_file%/*}/ai-review-cited-files.txt"
+              if [ -f "${scope_cited_file}" ]; then
+                while IFS= read -r scope_c || [ -n "${scope_c}" ]; do
+                  if [ -n "${scope_c}" ]; then scope_cited+=(--conventions-file "${scope_c}"); fi
+                done < "${scope_cited_file}"
+              fi
+            fi
             for scope_f in "${scope_files[@]}"; do
               scope_k=$((scope_k + 1))
               scope_out=""
@@ -4875,6 +5016,7 @@ jobs:
                   --changed-files "${AI_REVIEW_CHANGED_FILES_PATH:-}" \
                   --carry-file "${AI_REVIEW_CARRY_PATH}" \
                   --conventions-file 'REVIEW.md' \
+                  ${scope_cited[@]+"${scope_cited[@]}"} \
                   --input-dir "${scope_inputs}")" || true
               fi
               scope_one=""
@@ -4883,9 +5025,10 @@ jobs:
                     and (.outcome == "CONFINED" or .outcome == "WIDENED" or .outcome == "UNMEASURED")
                     and (.outsideScope | type) == "array" and (.reasons | type) == "array")
                   | ([.outsideScope[] | .path? | strings] | unique) as $paths
-                  | {run: $k, outcome, reasons, outside_scope: [$paths[:$max][] | .[0:300]], outside_scope_count: ($paths | length), denied: (if .outcome != "UNMEASURED" and (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \
+                  | (if (.unresolvedCalls | type) == "array" then ([.unresolvedCalls[] | select(type == "object") | (.tool? | strings) as $t | (.rule? | strings) as $r | ($t + ":" + $r)] | unique) else null end) as $calls
+                  | {run: $k, outcome, reasons, outside_scope: [$paths[:$max][] | .[0:300]], outside_scope_count: ($paths | length), unresolved_calls: (if $calls == null then null else [$calls[:$max][] | .[0:300]] end), unresolved_calls_count: (if $calls == null then null else ($calls | length) end), denied: (if .outcome != "UNMEASURED" and (.denied | type) == "number" then .denied else null end)}' 2>/dev/null) \
                 || [ -z "${scope_one}" ]; then
-                printf -v scope_one '{"run":%s,"outcome":"UNMEASURED","reasons":["%s"],"outside_scope":[],"outside_scope_count":0,"denied":null}' "${scope_k}" 'SCOPE_READER_FAILED'
+                printf -v scope_one '{"run":%s,"outcome":"UNMEASURED","reasons":["%s"],"outside_scope":[],"outside_scope_count":0,"unresolved_calls":null,"unresolved_calls_count":null,"denied":null}' "${scope_k}" 'SCOPE_READER_FAILED'
                 ledger_note "the scope reader printed no reading for review run ${scope_k} (SCOPE_READER_FAILED): this step was handed no published version, or that version's read-review-execution has no --scope-json, or bunx could not run it. That run's reads are recorded as UNMEASURED, not as CONFINED."
               fi
               if ! scope_reads=$(printf '%s' "${scope_reads}" | jq -c --argjson one "${scope_one}" '. + [$one]'); then

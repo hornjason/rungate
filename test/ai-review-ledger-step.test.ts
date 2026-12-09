@@ -75,6 +75,7 @@ import {
   AI_REVIEW_CARRY_SCOPE_KEY,
   AI_REVIEW_CHANGED_FILES_BASENAME,
   AI_REVIEW_CHANGED_FILES_PATH_VAR,
+  AI_REVIEW_CITED_FILES_BASENAME,
   AI_REVIEW_LEDGER_SCOPE_READS_FIELD,
   AI_REVIEW_LEDGER_SCOPE_PATHS_MAX,
   AI_REVIEW_LEDGER_SCOPE_PATH_CHARS,
@@ -314,7 +315,7 @@ interface Rig {
    * without the command or a registry that cannot be reached would. Transcripts in the run lists
    * may spell the checkout `@WORK@` and the findings directory `@PREP@`.
    */
-  scope?: { carry?: string; changedFiles?: string; bunx?: "cli" | "census" | "silent" };
+  scope?: { carry?: string; changedFiles?: string; cited?: string; bunx?: "cli" | "census" | "silent" | "no-unresolved-field" };
   /** The script under test — defaulted, so a mutant runs the identical rig. */
   script?: string;
 }
@@ -490,6 +491,9 @@ function runPersist(rig: Rig = {}) {
         writeFileSync(changedPath, rig.scope.changedFiles);
         scopeEnv[AI_REVIEW_CHANGED_FILES_PATH_VAR] = changedPath;
       }
+      if (rig.scope.cited !== undefined) {
+        writeFileSync(join(prep, AI_REVIEW_CITED_FILES_BASENAME), rig.scope.cited);
+      }
       scopeEnv.GITHUB_WORKSPACE = work;
       scopeEnv[AI_REVIEW_LEDGER_VERSION_VAR] = "0.0.0-scope";
       // The reader runs from a fresh `mktemp -d` under RUNNER_TEMP, so it
@@ -501,6 +505,12 @@ function runPersist(rig: Rig = {}) {
       `printf '%s\\n' "$*" >> ${JSON.stringify(bunxArgvPath)}`,
       ...(rig.scope?.bunx === "cli"
         ? ["shift", `exec bun ${JSON.stringify(join(REPO, "bin", "rungate.ts"))} "$@"`]
+        : rig.scope?.bunx === "no-unresolved-field"
+          ? [
+              // A pin whose reader predates #4145: a real reading, minus the list.
+              "shift",
+              `bun ${JSON.stringify(join(REPO, "bin", "rungate.ts"))} "$@" | tail -n 1 | jq -c 'del(.unresolvedCalls)'`,
+            ]
         : rig.scope?.bunx === "census"
           ? [
               // A pin that predates `--scope-json`: it ignores the flag and
@@ -4079,7 +4089,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     { name: "Read", input: { file_path: "/home/runner/.ssh/config" } },
     { name: "Read", input: { file_path: "@PREP@.kept/ai-review-execution-1.json" } },
   ]);
-  const diff = (bunx: "cli" | "census" | "silent" = "cli") => ({ carry: carry("diff"), changedFiles: "lib/a.ts\n", bunx });
+  const diff = (bunx: "cli" | "census" | "silent" | "no-unresolved-field" = "cli") => ({ carry: carry("diff"), changedFiles: "lib/a.ts\n", bunx });
   const base = { list: [], payload: { findings: [] }, files };
 
   test("LS-1: every run that kept to the changed, carried and conventions files reads CONFINED", () => {
@@ -4088,7 +4098,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     const round = r.rounds![0];
     expect(round[AI_REVIEW_CARRY_SCOPE_KEY]).toBe("diff");
     expect(round[AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
-      { run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0, denied: 0 },
+      { run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0, unresolved_calls: [], unresolved_calls_count: 0, denied: 0 },
     ]);
   });
 
@@ -4096,7 +4106,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     const r = runPersist({ ...base, everyRunList: [confined, widened], scope: diff() });
     expect(r.status, r.stderr).toBe(0);
     const [one, two] = r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD];
-    expect(one).toEqual({ run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0, denied: 0 });
+    expect(one).toEqual({ run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0, unresolved_calls: [], unresolved_calls_count: 0, denied: 0 });
     expect(two.run).toBe(2);
     expect(two.outcome).toBe("WIDENED");
     expect(two.reasons).toEqual([]);
@@ -4136,7 +4146,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     const r = runPersist({ ...base, everyRunList: [refused], scope: diff() });
     expect(r.status, r.stderr).toBe(0);
     expect(r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
-      { run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0, denied: 1 },
+      { run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0, unresolved_calls: [], unresolved_calls_count: 0, denied: 1 },
     ]);
   });
 
@@ -4150,6 +4160,8 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
       reasons: ["EXECUTION_FILE_ABSENT"],
       outside_scope: [],
       outside_scope_count: 0,
+      unresolved_calls: [],
+      unresolved_calls_count: 0,
       denied: null,
     });
     expect(reads[1].outcome).toBe("CONFINED");
@@ -4160,7 +4172,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     expect(r.status, r.stderr).toBe(0);
     expect(r.bunxCalls).toHaveLength(1);
     expect(r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
-      { run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_SCOPE_READER_FAILED], outside_scope: [], outside_scope_count: 0, denied: null },
+      { run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_SCOPE_READER_FAILED], outside_scope: [], outside_scope_count: 0, unresolved_calls: null, unresolved_calls_count: null, denied: null },
     ]);
     expect(r.stdout).toContain(`::warning title=${AI_REVIEW_PERSIST_TITLE}::`);
     expect(r.stdout).toContain(AI_REVIEW_SCOPE_READER_FAILED);
@@ -4170,7 +4182,7 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     const r = runPersist({ ...base, everyRunList: [confined], scope: diff("census") });
     expect(r.status, r.stderr).toBe(0);
     expect(r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
-      { run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_SCOPE_READER_FAILED], outside_scope: [], outside_scope_count: 0, denied: null },
+      { run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_SCOPE_READER_FAILED], outside_scope: [], outside_scope_count: 0, unresolved_calls: null, unresolved_calls_count: null, denied: null },
     ]);
     // Its error annotation was captured, never printed as this step's.
     expect(r.stdout).not.toContain("::error title=Claude review UNMEASURED::");
@@ -4227,6 +4239,52 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     expect(run.outside_scope_count).toBe(AI_REVIEW_LEDGER_SCOPE_PATHS_MAX + 6);
   });
 
+  test("LS-8b (#4145): a run's unresolved calls are kept beside its reasons, named by tool and rule", () => {
+    const odd = sessionOf([
+      { name: "Read", input: { file_path: "@WORK@/lib/a.ts" } },
+      { name: "LS", input: { path: "@WORK@" } },
+      { name: "Read", input: {} },
+      { name: "Glob", input: { pattern: "/etc/*" } },
+    ]);
+    const r = runPersist({ ...base, everyRunList: [odd], scope: diff() });
+    expect(r.status, r.stderr).toBe(0);
+    const run = r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0];
+    expect(run.outcome).toBe("UNMEASURED");
+    expect(run.reasons).toEqual(["UNRESOLVED_CALL"]);
+    expect(run.unresolved_calls).toEqual(["Glob:GLOB_PATTERN_UNRESOLVABLE", "LS:UNKNOWN_TOOL", "Read:NON_STRING_TARGET"]);
+    expect(run.unresolved_calls_count).toBe(3);
+  });
+
+  test("LS-8c (#4145): the list is capped per run and in length, and the count says how many there were", () => {
+    const many = sessionOf([
+      { name: "Read", input: { file_path: "@WORK@/lib/a.ts" } },
+      ...Array.from({ length: AI_REVIEW_LEDGER_SCOPE_PATHS_MAX + 5 }, (_, i) => ({ name: `Tool${String(i).padStart(2, "0")}${"x".repeat(1000)}`, input: {} })),
+    ]);
+    const r = runPersist({ ...base, everyRunList: [many], scope: diff() });
+    expect(r.status, r.stderr).toBe(0);
+    const run = r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0];
+    expect(run.unresolved_calls).toHaveLength(AI_REVIEW_LEDGER_SCOPE_PATHS_MAX);
+    expect(run.unresolved_calls[0]).toHaveLength(AI_REVIEW_LEDGER_SCOPE_PATH_CHARS);
+    expect(run.unresolved_calls_count).toBe(AI_REVIEW_LEDGER_SCOPE_PATHS_MAX + 5);
+  });
+
+  test("LS-8d (#4145): a reader that does not print the list records null, apart from an empty list", () => {
+    const odd = sessionOf([
+      { name: "Read", input: { file_path: "@WORK@/lib/a.ts" } },
+      { name: "LS", input: { path: "@WORK@" } },
+    ]);
+    const old = runPersist({ ...base, everyRunList: [odd], scope: diff("no-unresolved-field") });
+    expect(old.status, old.stderr).toBe(0);
+    const oldRun = old.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0];
+    expect(oldRun.outcome).toBe("UNMEASURED");
+    expect(oldRun.unresolved_calls).toBeNull();
+    expect(oldRun.unresolved_calls_count).toBeNull();
+    const current = runPersist({ ...base, everyRunList: [confined], scope: diff() });
+    const none = current.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0];
+    expect(none.unresolved_calls).toEqual([]);
+    expect(none.unresolved_calls_count).toBe(0);
+  });
+
   test("LS-9: the reader is run from a fresh directory, with the round's scope inputs", () => {
     const r = runPersist({ ...base, everyRunList: [confined], scope: diff() });
     expect(r.bunxCalls).toHaveLength(1);
@@ -4235,6 +4293,16 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     for (const flag of ["--execution-file", "--checkout-root", "--changed-files", "--carry-file", "--conventions-file", "--input-dir"]) {
       expect(call, `the reader was not handed ${flag}`).toContain(flag);
     }
+  });
+
+  test("LS-9b (#4138): each file the description cites is one more --conventions-file; none cited adds none", () => {
+    const cited = runPersist({ ...base, everyRunList: [confined], scope: { ...diff(), cited: "lib/steps.ts\nlib/other.ts\n" } });
+    const call = cited.bunxCalls[0]!;
+    expect(call).toContain("--conventions-file lib/steps.ts");
+    expect(call).toContain("--conventions-file lib/other.ts");
+    expect(call.split("--conventions-file")).toHaveLength(4); // REVIEW.md + two cited
+    const none = runPersist({ ...base, everyRunList: [confined], scope: diff() });
+    expect(none.bunxCalls[0]!.split("--conventions-file")).toHaveLength(2);
   });
 
   function persistBlock(job: string): string {

@@ -9,7 +9,7 @@
       "audit-transcript", "worktree-census", "worktree-sweep",
       "generate-code-map", "prompt-audit",
       "ci-reading", "specs-changed", "revert-rate", "guardrail-rates",
-      "feature-map", "fleet-view"
+      "feature-map", "fleet-view", "junit-failures", "rungate-upgrade"
     ],
     "worktrees": ["claim-files", "verify-merge-ref", "pr-wait"],
     "review": [
