@@ -58,7 +58,6 @@ const FIXTURE_ROOT = join(REPO_ROOT, "test", "fixtures", "consumer-ui-project");
  * the on-disk check actually enforces.
  */
 const SCANNED_FILES = [
-  "test/consumer-ceremony-fixture.test.ts",
   "test/consumer-tier-gated-subsystems.test.ts",
   "test/consumer-tier-downgrade-mutation.test.ts",
   "test/consumer-scope-gate-prevalidation.test.ts",

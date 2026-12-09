@@ -76,10 +76,12 @@ const BANKED: Record<string, number> = {
   "INSTRUCTION-COMPLIANCE-SPEC.md": 11,
   "AGENTS-MD-TEMPLATE-SPEC.md": 10,
   "CONFIG-DRIVEN-TESTING-SPEC.md": 8,
-  // 2 -> 3 on 2026-12-09 (#4203): SC-412 here shares its id with the
-  // PARALLEL-AGENT-COORDINATION-SPEC criterion test/decomposed-ship-dispatch.test.ts
-  // claimed; that test read workflows/ship.js and is deleted (ADR-051), and ids
-  // are claimed unscoped, so this one lost its only cover. Not a new defect.
+  // 2 -> 3 on 2026-12-09 (#4203): the census named SC-412 as newly bare once
+  // test/decomposed-ship-dispatch.test.ts was deleted (it read workflows/ship.js,
+  // ADR-051). That test's ids (SC-411, SC-413) are PARALLEL-AGENT-COORDINATION-SPEC's
+  // but claims are read unscoped, so this spec's SC-411/SC-412 pair rode on it
+  // (SC-411 moved claimed -> unclaimed in test/sc-binding-split.test.ts the same
+  // way). A cover lost by deletion, not a new untested criterion.
   "AGENT-BRIEF-TEMPLATE-SPEC.md": 3,
   // 2 -> 0 on 2026-12-09 (#4198): SC-440 and SC-441 read workflows/ship.js and
   // ship-and-heal.js, which ADR-051 deletes; both are unticked and moved to
