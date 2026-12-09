@@ -2474,7 +2474,7 @@ describe("#3557: decomposedBody asks a needs: run row for the run proof, never a
     expect(consumer).toContain("no rungate tool records this criterion's run yet");
     for (const id of ["CRC-A1", "CRC-A2"]) {
       const body = decomposedBody({ ...r, criterion: id }, H, "docs/adr/ADR-009.md", "run");
-      expect(body).toContain("bun scripts/pre-pr-evidence-reading.ts --record");
+      expect(body).toContain(`bun scripts/pre-pr-evidence-reading.ts --criterion ${id} --record`);
     }
   });
   test("needs: measurement and needs: review — no test claim, no tick line", () => {

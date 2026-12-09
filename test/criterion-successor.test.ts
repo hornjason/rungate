@@ -903,7 +903,7 @@ describe("#3557: a needs: run criterion's successor asks for the run proof, neve
       const p = planSuccessors({ number: 5, names: [id] }, [{ id, source: "specs/FIX.md" }], path => (path === "specs/FIX.md" ? text : null), MILESTONES);
       if ("why" in p) throw new Error(p.why);
       const body = p.file[0]!.body;
-      expect(body).toContain("bun scripts/pre-pr-evidence-reading.ts --record");
+      expect(body).toContain(`bun scripts/pre-pr-evidence-reading.ts --criterion ${id} --record`);
       expect(body).not.toContain("no rungate tool records");
     }
   });
