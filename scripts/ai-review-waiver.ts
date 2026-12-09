@@ -39,6 +39,7 @@ import {
   type WaiverLabelEvent,
   type WaiverRound,
 } from "../lib/ai-review-waiver";
+import { resolveGitHubToken } from "../lib/github";
 
 /** The one exit code for "the waiver is refused". */
 export const WAIVER_REFUSED = 1;
@@ -49,7 +50,7 @@ function arg(name: string): string | undefined {
 }
 
 const API = (process.env.GITHUB_API_URL || "https://api.github.com").replace(/\/$/, "");
-const TOKEN = process.env.GITHUB_TOKEN ?? "";
+const TOKEN = resolveGitHubToken() ?? "";
 
 /**
  * One REST call. REST through `fetch` and not `gh`: this runs in the job's
