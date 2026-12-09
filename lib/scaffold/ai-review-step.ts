@@ -5276,7 +5276,8 @@ export const AI_REVIEW_LEDGER_VERSION_FIELD = "version";
  *
  * `unresolved_calls` (#4145) names each call the reader could not sort, as
  * `<tool>:<rule>` (rules: `UnresolvedCallRule`), distinct and capped like the
- * paths, with `unresolved_calls_count` beside it. It is `null`, never `[]`,
+ * paths, with `unresolved_calls_count` beside it: the count of distinct
+ * entries, not of calls (the reader's `unresolved` is the call count). It is `null`, never `[]`,
  * when the reader did not report the list (a pin that predates #4145), so
  * *not read* stays apart from *none*.
  *
