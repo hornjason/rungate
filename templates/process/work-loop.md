@@ -75,8 +75,8 @@ remote.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `{{CLI}} pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, push,
-   and pin again from step 7; but a line naming `ai-review-answered` means replies
-   are owed, not code: list and answer the threads with
+   and pin again from step 7; but a line naming only `ai-review-answered (failure` means replies
+   are owed, not code (beside another failed check it says only "reply on each thread": fix that check from step 7 too): list and answer the threads with
    `{{CLI}} ai-review-reply --pr <PR>` with this repository's owner/name as its
    repo flag (`--list` first), never push for it, then run pr-wait again), `closed` (closed without merging: stop and
    say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:

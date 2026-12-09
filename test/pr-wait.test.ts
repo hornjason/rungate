@@ -334,6 +334,13 @@ describe("#4172: a failing ai-review-answered is a recount a reply started, or r
     expect(printed).toEqual(["STATE red: test (failure)"]);
   });
 
+  test("a standing ai-review-answered beside another red check says reply, and never 'do not push': a push may be owed", () => {
+    const { printed } = run({ ...base, runs: [["test", "completed", "failure"]], statuses: failing(60), comments: [{ at: ago(90), reply: true }] });
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatch(/^STATE red: test \(failure\), ai-review-answered \(failure: .*\): reply on each thread$/);
+    expect(printed[0]).not.toContain("do not push");
+  });
+
   test("the window's edges: 299 s after the reply is pending, 300 s is red; a status set at the reply's own second is not older than it; an error status keeps its plain line", () => {
     const pr = { state: "open", merged: false, mergeable_state: "blocked", head_sha: "abcdef1", base_ref: "main" };
     const reading = (state: string, statusAt: number, replyAt: number) => ({ pr, checks: { "ai-review-answered": state }, required: ["ai-review-answered"], changesRequested: [] as string[], statusInfo: { "ai-review-answered": { description: DESC, at: statusAt } }, latestReply: replyAt });

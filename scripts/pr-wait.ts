@@ -78,11 +78,12 @@ export const ANSWERED = "ai-review-answered";
 export const RECOUNT_WINDOW_MS = 5 * 60_000;
 
 /** The red reason for one failed check; `ai-review-answered` says reply, not push. */
-function failedReason(r: Reading, n: string): string {
+function failedReason(r: Reading, n: string, alone = true): string {
   // `error` is the workflow's own failure to read the replies, which owes no reply: it keeps the plain line.
   if (n !== ANSWERED || r.checks[n] !== "failure") return `${n} (${r.checks[n]})`;
   const why = r.repliesUnreadable ? `the replies could not be read: ${r.repliesUnreadable}` : r.statusInfo?.[n]?.description;
-  return `${n} (${r.checks[n]}${why ? `: ${why}` : ""}): reply on each thread, do not push`;
+  // Beside another red check (ai-review's blocking finding included) a push may be owed: only the replies are said.
+  return `${n} (${r.checks[n]}${why ? `: ${why}` : ""}): reply on each thread${alone ? ", do not push" : ""}`;
 }
 
 /** One verdict for one reading, or null while the wait should go on. `heldBefore`: the previous reading was already held. `now`: ms, for the recount window. */
@@ -95,7 +96,7 @@ export function classify(r: Reading, heldBefore: boolean, now: number = Date.now
   const at = r.statusInfo?.[ANSWERED]?.at;
   const recounting = r.latestReply != null && at !== undefined && at < r.latestReply && now - r.latestReply < RECOUNT_WINDOW_MS;
   const failed = watched.filter(n => BAD.includes(r.checks[n] ?? "") && !(n === ANSWERED && recounting));
-  if (failed.length) return { state: "red", reason: failed.map(n => failedReason(r, n)).join(", "), held: false };
+  if (failed.length) return { state: "red", reason: failed.map(n => failedReason(r, n, failed.length === 1)).join(", "), held: false };
   if (r.pr.mergeable_state === "dirty") return { state: "blocked", reason: `merge conflict with ${r.pr.base_ref}: rebase`, held: false };
   const green = watched.length > 0 && watched.every(n => PASS.includes(r.checks[n] ?? ""));
   // A requested change holds only a merge GitHub itself reports blocked; on a clean one it is not a hold.
