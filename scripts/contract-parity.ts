@@ -1144,6 +1144,9 @@ export const KNOWN_UNDECLARED_WRITES: Record<string, string> = {
     "project's behalf by design, and it reverts its own write when the edit did not hold",
   "lib/scaffold/steps.ts → CLAUDE.md": "scaffold seeds CLAUDE.md",
   "lib/scaffold/steps.ts → package.json": "scaffold adds scripts",
+  "lib/rungate-upgrade.ts → package.json":
+    "`rungate upgrade` sets the rungate pin on a branch it cut and commits it with bun.lock and the re-scaffold in " +
+    "the same run (`git commit`, SC-2855, #4074); the commit runs through an injected exec, which the reader here cannot follow",
   "scripts/sync-spec-tests.ts → test/spec-compliance-auto.test.ts": "generated test file, regenerated on demand",
   "scripts/generate-spec-template-patterns.ts → specs/SPEC-TEMPLATE.md": "generated spec template",
   "scripts/build-workflow-launch.ts → workflows":

@@ -1259,6 +1259,41 @@ describe("the milestones reading (B1)", () => {
     expect(takeReading(milestones(), ok).status, "`unchanged` everywhere was not met — the control").toBe("met");
   });
 
+  // #4159: pending-placement. The producer marks an `update` phase whose board description is what main's
+  // spec derives; the reading counts it met, names it, and nothing else changes.
+  test("pending-placement: an update phase the producer marked is met and named; unmarked, create, or off a PR it stays short", () => {
+    const pending = completeBoard();
+    pending.phases[1]!.milestoneState = "update";
+    pending.phases[1]!.pendingPlacement = { from: 1, to: 2 };
+    const r = takeReading(milestones(), pending);
+    expect(r.status, "a marked update was not counted").toBe("met");
+    expect(r.pending, "the phase was not named").toEqual([expect.stringContaining("PENDING-PLACEMENT phase 1: milestone description 1 to 2 criteria")]);
+    expect(formatReading(r)).toContain("pending-placement (1)");
+
+    const unmarked = completeBoard();
+    unmarked.phases[1]!.milestoneState = "update";
+    expect(takeReading(milestones(), unmarked).status, "an update with no marker was excused").toBe("short");
+
+    const created = completeBoard();
+    created.phases[1]!.milestoneState = "create";
+    created.phases[1]!.pendingPlacement = { from: 1, to: 2 };
+    expect(takeReading(milestones(), created).status, "a marker on a create was honoured").toBe("short");
+
+    expect(takeReading(milestones(), completeBoard()).pending, "a clean board names nothing pending").toEqual([]);
+  });
+
+  test("pending-placement: the marker survives readSnapshotText on an update phase and is dropped on any other, or malformed", () => {
+    const board = completeBoard();
+    board.phases[1]!.milestoneState = "update";
+    board.phases[1]!.pendingPlacement = { from: 1, to: 2 };
+    expect(readSnapshotText(JSON.stringify(board)).board!.phases[1]!.pendingPlacement).toEqual({ from: 1, to: 2 });
+    (board.phases[1]!.pendingPlacement as unknown) = { from: "one", to: 2 };
+    expect(readSnapshotText(JSON.stringify(board)).board!.phases[1]!.pendingPlacement, "a malformed marker was trusted").toBeUndefined();
+    board.phases[1]!.milestoneState = "rename";
+    board.phases[1]!.pendingPlacement = { from: 1, to: 2 };
+    expect(readSnapshotText(JSON.stringify(board)).board!.phases[1]!.pendingPlacement, "a marker on a rename was kept").toBeUndefined();
+  });
+
   test("a board with no phases is unmeasured, not met", () => {
     const board = completeBoard();
     board.phases = [];
@@ -1305,6 +1340,8 @@ describe("every field the snapshot declares is read by something", () => {
     { field: "BoardCriterion.unknownPlacement", effect: "reading", apply: b => void (b.criteria[0]!.unknownPlacement = "Parked") },
     { field: "BoardPhase.criteria", effect: "reading", apply: b => void (b.phases[1]!.criteria = [...b.phases[1]!.criteria, "SC-9999"]) },
     { field: "BoardPhase.milestoneState", effect: "reading", apply: b => void (b.phases[1]!.milestoneState = "create") },
+    // #4159: the marker keeps an `update` met, so the status does not move; the reading's named pending list does.
+    { field: "BoardPhase.pendingPlacement", effect: "reading", apply: b => void ((b.phases[1]!.milestoneState = "update"), (b.phases[1]!.pendingPlacement = { from: 1, to: 2 })) },
   ];
 
   test("the perturbation list is exactly the declared fields — a new field cannot slip in inert", () => {
@@ -1394,8 +1431,8 @@ describe("every field the snapshot declares is read by something", () => {
         ).toBeNull();
         return;
       }
-      const before = takeReadings(completeBoard()).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}`);
-      const after = takeReadings(board).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}`);
+      const before = takeReadings(completeBoard()).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}:${(r.pending ?? []).length}`);
+      const after = takeReadings(board).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}:${(r.pending ?? []).length}`);
       expect(
         after,
         `perturbing ${p.field} changed no reading's status, numerator or denominator. The field is declared ` +

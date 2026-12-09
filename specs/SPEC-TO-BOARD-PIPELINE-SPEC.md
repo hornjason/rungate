@@ -806,12 +806,16 @@ edit or drop on that pull request.
       placement: Phase 11
       proved-by: test/board-ready-rule.test.ts "SC-2854 (#3912): Ready's depth has a floor at the lanes' total workers (board.readyFloor)"
       fingerprint: be1dd49e
-- [ ] SC-2855: `rungate upgrade <version>`, run in a consumer, sets the rungate pin in `package.json` and `bun.lock`, runs that version's `scaffold . --fix`, opens one pull request labelled `rungate-upgrade` that carries both changes, and files no issue; a version the registry does not serve is refused, and a run that cannot push prints UNMEASURED and names the missing credential (ADR-050) (behavioral)
+- [x] SC-2855: `rungate upgrade <version>`, run in a consumer, sets the rungate pin in `package.json` and `bun.lock`, runs that version's `scaffold . --fix`, opens one pull request labelled `rungate-upgrade` that carries both changes, and files no issue; a version the registry does not serve is refused, and a run that cannot push prints UNMEASURED and names the missing credential (ADR-050) (behavioral)
       needs: test
       placement: Phase 12
-- [ ] SC-2856: `rungate upgrade --check` prints the consumer's pin beside its channel's dist-tag; the channel is `latest`, or `next` when the consumer's committed config opts in; the line reads CURRENT, or BEHIND with the number of releases between, and an unreadable registry reads UNMEASURED (ADR-050) (behavioral)
+      proved-by: test/rungate-upgrade.test.ts "SC-2855: opens one labelled pull request carrying the pin, the lock and the re-scaffold, and files no issue"
+      fingerprint: da73d5ca
+- [x] SC-2856: `rungate upgrade --check` prints the consumer's pin beside its channel's dist-tag; the channel is `latest`, or `next` when the consumer's committed config opts in; the line reads CURRENT, or BEHIND with the number of releases between, and an unreadable registry reads UNMEASURED (ADR-050) (behavioral)
       needs: test
       placement: Phase 12
+      proved-by: test/rungate-upgrade-check.test.ts "SC-2856: upgrade --check reads the pin against its channel"
+      fingerprint: 2abdc167
 - [ ] SC-2857: The generated Renovate rule for the rungate pin follows the consumer's channel, with no weekly schedule and no `minimumReleaseAge` for rungate, because a candidate's soak is its age gate; every other package keeps ADR-031's weekly policy (ADR-050; amends ADR-031 Decision 2) (behavioral)
       needs: test
       placement: Phase 12

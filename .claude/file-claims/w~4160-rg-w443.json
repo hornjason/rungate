@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4160-rg-w443",
+      "paths": [
+        "scripts/update-project-state.ts",
+        "test/update-project-state.test.ts"
+      ],
+      "issue": 4160
+    }
+  ]
+}

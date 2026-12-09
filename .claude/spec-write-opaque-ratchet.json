@@ -61,6 +61,7 @@
     "lib/reporails-cache.ts::path | path: parameter",
     "lib/review-ledger-collect.ts::path | dir: parameter (nested), l: no-initialiser (nested)",
     "lib/runner-home.ts::join(workRoot, WORK_ROOT_OWNER_FILE) | workRoot: parameter",
+    "lib/rungate-upgrade.ts::path | root: parameter (nested)",
     "lib/scaffold/setup-steps.ts::path | root: parameter (nested)",
     "lib/scaffold/setup-steps.ts::where | root: parameter (nested)",
     "lib/scaffold/steps.ts::agentsMdPath | root: parameter (nested)",

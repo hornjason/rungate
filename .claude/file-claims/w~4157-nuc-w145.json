@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4157-nuc-w145",
+      "paths": [
+        "lib/upgrade-reach-reading.ts",
+        "scripts/upgrade-reach-reading.ts",
+        "test/upgrade-reach-reading.test.ts"
+      ],
+      "issue": 4157
+    }
+  ]
+}

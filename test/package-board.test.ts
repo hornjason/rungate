@@ -109,6 +109,7 @@ describe.skipIf(!READ.run)("it runs the board and planning commands a consumer w
       payload,
       JSON.stringify({
         number: 7,
+        headRefName: "fix/a-thing", // names no issue; without it the command refuses before the closing-reference check (#4136)
         title: "fix: a thing",
         body: "a change with no closing reference",
         files: [{ path: "src/a.ts" }],
