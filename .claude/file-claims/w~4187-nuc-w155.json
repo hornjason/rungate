@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4187-nuc-w155",
+      "paths": [
+        "lib/ai-review-waiver.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ai-review-waiver.test.ts",
+        "test/ai-review-waiver-disarm.test.ts"
+      ],
+      "issue": 4187
+    }
+  ]
+}
