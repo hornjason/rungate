@@ -1176,8 +1176,14 @@ describe("#4180: a body that says Refs #N and links #N is refused", () => {
   });
 
   test("Refs to another repository's #140 is not this repository's #140", () => {
-    const r = run(SCRIPT, pr({ body: "Fixes #141\nRefs other-org/other-repo#140\n", closingIssuesReferences: [closes(141), closes(140)] }), THIS_REPO, ON);
+    const r = run(
+      SCRIPT,
+      pr({ body: "Fixes #140\nRefs other-org/other-repo#140\n" }),
+      THIS_REPO,
+      ON,
+    );
     expect(r.err).not.toContain(MARKER);
+    expect(r.code, r.err).toBe(0);
   });
 
   test("a body with both an inert reference and this one gets the inert refusal first", () => {

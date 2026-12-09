@@ -21,11 +21,11 @@
  *
  * ## What it refuses, and what it deliberately does not
  *
- * Six refusals, in the order the script reaches them. The first three refuse
+ * Seven refusals, in the order the script reaches them. The first three refuse
  * whatever `RUNGATE_REQUIRE_CLOSING_REF` says; the last two only when it is
- * the string `true`, and are an annotation otherwise. The sixth, #4134, sits
- * between 2 and 3 and also refuses whatever the switch says; it is listed
- * after the five.
+ * the string `true`, and are an annotation otherwise. The sixth, #4134, and
+ * the seventh, #4180, sit between 2 and 3 (the seventh just before the sixth)
+ * and also refuse whatever the switch says; they are listed after the five.
  *
  *  1. **An inert reference:** a closing keyword beside an issue number inside
  *     markup the markdown parser does not scan, for an issue GitHub did not
