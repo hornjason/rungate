@@ -3,10 +3,9 @@
     {
       "owner": "w/4177-nuc-w156",
       "paths": [
-        "scripts/agent-test.ts",
-        "scripts/census-routing.ts",
+        "lib/text-dependents.ts",
         "scripts/text-dependents.ts",
-        "test/agent-test.test.ts"
+        "test/text-dependents.test.ts"
       ],
       "issue": 4177
     }
