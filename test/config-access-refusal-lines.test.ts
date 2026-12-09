@@ -120,5 +120,7 @@ describe("CONFIG-1 refusal names the counted lines (#4173)", () => {
     expect(scan.counts["workflows/w.js"]).toBe(1);
     const [msg] = configAccessViolations(scan, {}, "CONFIG-2");
     expect(msg).toContain("workflows/w.js:2  const prompt = `Read ${ROOT}/");
+    expect(msg).toContain("scripts/resolve-config.ts");
+    expect(msg).not.toContain("RUNGATE_CONFIG_RELATIVE_PATH");
   });
 });

@@ -3866,9 +3866,12 @@ export function configAccessViolationRecords(
           `${label}: ${file} has ${n} direct config access site(s), ${allowed} allowed. ` +
           `Only ${CONFIG_LOADER} may read the config (ADR-002 D1). Use ` +
           `loadRungateConfig / tryLoadRungateConfig / resolveConfig.${listed}` +
-          ` To only NAME the config file, without reading it (a label, or a diff path ` +
-          `to compare), import RUNGATE_CONFIG_RELATIVE_PATH or ` +
-          `RUNGATE_CONFIG_IGNORE_PATHS from ${CONFIG_LOADER}.`,
+          (file.startsWith("workflows/")
+            ? ` A workflow cannot import (#69): have the prompt read the file ` +
+              `scripts/resolve-config.ts writes into the run's work directory.`
+            : ` To only NAME the config file, without reading it (a label, or a diff path ` +
+              `to compare), import RUNGATE_CONFIG_RELATIVE_PATH or ` +
+              `RUNGATE_CONFIG_IGNORE_PATHS from ${CONFIG_LOADER}.`),
       });
     } else if (n < allowed) {
       out.push({
