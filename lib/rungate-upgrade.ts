@@ -34,10 +34,11 @@
  * returns to the starting branch and deletes the new local branch: it holds
  * nothing but what this run wrote.
  *
- * `--check` (SC-2856) is not this row's.
+ * `--check` (SC-2856) is `checkUpgrade`, below: it reads, and changes nothing.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { readUpgradeChannel } from "./config-readers";
 import { resolveGitHubToken } from "./github";
 import { join, resolve } from "node:path";
 
@@ -170,11 +171,13 @@ export function setPin(root: string, version: string): { old: string[]; changed:
 
 const AUTH_FAILURE = /authentication failed|could not read username|permission denied|\b403\b|denied to|terminal prompts disabled|bad credentials|requires authentication|not logged in|HTTP 401/i;
 
-export function parseArgs(argv: string[]): { version?: string; root?: string; registry?: string; base?: string; error?: string } {
-  const out: { version?: string; root?: string; registry?: string; base?: string; error?: string } = {};
+export function parseArgs(argv: string[]): { version?: string; root?: string; registry?: string; base?: string; check?: boolean; error?: string } {
+  const out: { version?: string; root?: string; registry?: string; base?: string; check?: boolean; error?: string } = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--project-root" || a === "--registry" || a === "--base") {
+    if (a === "--check") {
+      out.check = true;
+    } else if (a === "--project-root" || a === "--registry" || a === "--base") {
       const v = argv[++i];
       if (v === undefined || v.startsWith("--")) return { error: `${a} needs a value` };
       if (a === "--project-root") out.root = v;
@@ -191,7 +194,103 @@ export function parseArgs(argv: string[]): { version?: string; root?: string; re
   return out;
 }
 
-export const USAGE = "rungate upgrade <version> [--project-root <dir>] [--registry <url>] [--base <branch>]";
+export const USAGE = "rungate upgrade <version> [--project-root <dir>] [--registry <url>] [--base <branch>] | rungate upgrade --check [--project-root <dir>] [--registry <url>]";
+
+/** What the registry says about the package: its dist-tags and every version it serves. */
+export interface Packument {
+  distTags: Record<string, string>;
+  versions: string[];
+}
+
+export interface CheckDeps {
+  /** `null` when the registry could not be read or answered something that is not a packument. */
+  readPackument: (registry: string) => Promise<Packument | null>;
+  out: (line: string) => void;
+}
+
+export async function realReadPackument(registry: string): Promise<Packument | null> {
+  try {
+    const res = await fetch(`${registry.replace(/\/+$/, "")}/${PINNED_PACKAGE}`, { signal: AbortSignal.timeout(15_000) });
+    if (res.status !== 200) return null;
+    const body = (await res.json()) as { "dist-tags"?: unknown; versions?: unknown };
+    const tags = body["dist-tags"];
+    if (!tags || typeof tags !== "object" || !body.versions || typeof body.versions !== "object") return null;
+    const distTags: Record<string, string> = {};
+    for (const [k, v] of Object.entries(tags)) if (typeof v === "string") distTags[k] = v;
+    return { distTags, versions: Object.keys(body.versions) };
+  } catch {
+    return null;
+  }
+}
+
+/** The rungate pin in a consumer's package.json: the first section naming it, a range's `^`/`~` dropped; `null` when absent or not an exact version. */
+export function readPin(root: string): string | null {
+  const path = join(root, "package.json");
+  if (!existsSync(path)) return null;
+  let pkg: Record<string, Record<string, unknown> | undefined>;
+  try {
+    pkg = JSON.parse(readFileSync(path, "utf-8"));
+  } catch {
+    return null;
+  }
+  for (const section of DEP_SECTIONS) {
+    const raw = pkg?.[section]?.[PINNED_PACKAGE];
+    if (typeof raw === "string") {
+      const bare = raw.replace(/^[\^~]/, "");
+      return EXACT_VERSION.test(bare) ? bare : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * `rungate upgrade --check` (SC-2856, ADR-050): the consumer's pin beside its
+ * channel's dist-tag, and CURRENT, BEHIND with the releases between, or
+ * UNMEASURED. The channel comes from the one `upgrade.channel` reader (#4148);
+ * a registry that cannot be read is UNMEASURED, never CURRENT.
+ *
+ * "Releases between" counts the versions the registry serves that are newer
+ * than the pin and no newer than the tag; on `latest` a prerelease is not a
+ * release a consumer would take, so it is not counted.
+ */
+export async function checkUpgrade(opts: { root: string; registry: string }, deps: CheckDeps): Promise<number> {
+  const { out } = deps;
+  const unmeasured = (why: string) => {
+    out(`UNMEASURED — ${why}`);
+    return EXIT_UNMEASURED;
+  };
+  const pin = readPin(opts.root);
+  if (pin === null) return unmeasured(`no exact ${PINNED_PACKAGE} pin could be read from ${join(opts.root, "package.json")}, so there is nothing to compare.`);
+
+  let reading;
+  try {
+    reading = readUpgradeChannel(opts.root);
+  } catch (e) {
+    return unmeasured(`the channel could not be read: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const channel = reading.channel;
+  if (reading.unsetLine) out(reading.unsetLine);
+
+  const packument = await deps.readPackument(opts.registry);
+  if (packument === null) return unmeasured(`${opts.registry} could not be read, so whether ${PINNED_PACKAGE}@${pin} is current for \`${channel}\` is unknown.`);
+  const tag = packument.distTags[channel];
+  if (!tag || !EXACT_VERSION.test(tag)) return unmeasured(`${opts.registry} carries no \`${channel}\` dist-tag for ${PINNED_PACKAGE}, so whether ${PINNED_PACKAGE}@${pin} is current is unknown.`);
+
+  const head = `${PINNED_PACKAGE} pin ${pin}, ${channel} ${tag}`;
+  if (Bun.semver.order(pin, tag) >= 0) {
+    out(`CURRENT — ${head}`);
+    return 0;
+  }
+  const between = packument.versions.filter(
+    v =>
+      EXACT_VERSION.test(v) &&
+      (channel === "next" || !v.includes("-")) &&
+      Bun.semver.order(v, pin) > 0 &&
+      Bun.semver.order(v, tag) <= 0,
+  ).length;
+  out(`BEHIND — ${head}: ${between} release${between === 1 ? "" : "s"} between`);
+  return 0;
+}
 
 /** Run an upgrade. Returns the exit code; prints through `deps.out`. */
 export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<number> {
@@ -382,6 +481,16 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
 
 export async function main(argv: string[], env: Record<string, string | undefined> = process.env): Promise<number> {
   const args = parseArgs(argv);
+  if (args.check && !args.error && !args.version && args.base === undefined) {
+    return checkUpgrade(
+      { root: resolve(args.root ?? process.cwd()), registry: args.registry ?? env.RUNGATE_UPGRADE_REGISTRY ?? DEFAULT_REGISTRY },
+      { readPackument: realReadPackument, out: line => console.log(line) },
+    );
+  }
+  if (args.check && !args.error) {
+    console.error(`--check takes no version and no --base\nusage: ${USAGE}`);
+    return EXIT_USAGE;
+  }
   if (args.error || !args.version) {
     console.error(`${args.error ?? "a version is required"}\nusage: ${USAGE}`);
     return EXIT_USAGE;

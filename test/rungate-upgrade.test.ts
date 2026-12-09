@@ -428,7 +428,7 @@ describe("the registry reading and the command", () => {
 
   test("arguments: a version, flags with values, and refusals for the rest", () => {
     expect(parseArgs(["0.8.54", "--registry", "http://r", "--base", "dev"])).toEqual({ version: "0.8.54", registry: "http://r", base: "dev" });
-    expect(parseArgs(["--check"]).error).toContain("unknown flag --check");
+    expect(parseArgs(["--checks"]).error).toContain("unknown flag --checks");
     expect(parseArgs(["1.0.0", "2.0.0"]).error).toContain("unexpected argument");
     expect(parseArgs(["--registry"]).error).toContain("needs a value");
   });
