@@ -487,3 +487,33 @@ describe("#3583: step 7 pushes for a blocking finding and only replies to an adv
     expect(step7(installed)).toMatch(/advisory finding[^.]*reply/i);
   });
 });
+
+// #4179: the merge step said `--squash` for every pull request. A consumer's release PR whose tag
+// sits on a branch commit must merge with `--merge`, or the tagged commit is on no path to main.
+describe("#4179: step 7 squashes an ordinary pull request and merges a release PR the way its guide says", () => {
+  const step7 = (command: string) => structuralCut(command, "7. **Merge pinned:**", { endAnchor: "\n8. " }).replace(/\s+/g, " ");
+  const check = (s: string) => {
+    expect(s, "an ordinary pull request squashes").toMatch(/gh pr merge <PR> --squash --auto --match-head-commit <sha>/);
+    expect(s, "a release PR merges with --merge").toMatch(/release PR .*?gh pr merge <PR> --merge --match-head-commit/);
+    expect(s, "the release guide decides").toMatch(/release guide/);
+    expect(s, "the tag on a branch commit is the case").toMatch(/tag sits on the release branch's commit/);
+    expect(s, "the reason: a squash leaves that commit off main").toMatch(/squash leaves that commit off main/);
+    expect(s, "the release merge is by hand, pinned, never --auto").toMatch(/--merge --match-head-commit <sha>/);
+    expect(s, "no --merge --auto: ai-review-override refuses it").not.toMatch(/--merge --auto/);
+    expect(s, "the guide may say --squash, as for a final").toMatch(/where the guide says `--squash`/);
+    expect(s, "the pin is the by-hand reading").toMatch(/verify-merge-ref --pr <PR> --by-hand/);
+  };
+
+  test("the consumer's rendered step 7 carries both cases", () => {
+    const { root, command } = scaffoldConsumer({});
+    try {
+      check(step7(command));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("this repository's installed copy carries both cases", () => {
+    check(step7(readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8")));
+  });
+});

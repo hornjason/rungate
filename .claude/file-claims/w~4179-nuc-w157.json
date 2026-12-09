@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4179-nuc-w157",
+      "paths": [
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "test/work-loop-command.test.ts"
+      ],
+      "issue": 4179
+    }
+  ]
+}
