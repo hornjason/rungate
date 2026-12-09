@@ -103,6 +103,14 @@ describe("SC-2743: scaffold emits closing-references.yml as an owned workflow", 
     expect(String(step?.run)).toContain("{number, title, body, author, files:");
   });
 
+  // #4134: the branch the pull request is opened from names the one issue it
+  // may close, so the query asks for it and the step forwards it as it came.
+  test("#4134: the query asks for the head branch name, and the step forwards it", () => {
+    const step = (doc.jobs[CLOSING_REFERENCES_JOB].steps as any[]).find(s => s.env?.QUERY);
+    expect(String(step?.env?.QUERY)).toMatch(/\bheadRefName\b/);
+    expect(String(step?.run)).toMatch(/\bheadRefName\b/);
+  });
+
   test("this repository's copy is the generated one, untouched", () => {
     const row = workflowCensus(ROOT).files.find(f => f.name === CLOSING_REFERENCES_WORKFLOW_FILE);
     expect(row?.status, row?.detail).toBe("generated-and-unchanged");

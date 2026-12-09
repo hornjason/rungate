@@ -3797,6 +3797,63 @@ export function buildJunitArtifactStep(indent: string, testCommand: string, leg:
   return `${lines.map(line => `${indent}${line}`).join("\n")}\n`;
 }
 
+/**
+ * #4128. The shell of the step that names a red shard's failing cases. It
+ * holds no `${{ }}` expression — the report path arrives through
+ * `JUNIT_REPORT` — so a test can execute the shipped text.
+ *
+ * Advisory by construction: no branch exits non-zero, and a command that
+ * cannot run (a release older than `junit-failures`, no network) prints
+ * UNMEASURED naming it. Never "0 failing cases".
+ */
+export function buildJunitFailuresScript(version: string): string {
+  const cli = `bunx rungate@${version} junit-failures`;
+  return `set -uo pipefail
+report="\${JUNIT_REPORT:-}"
+summary="\${GITHUB_STEP_SUMMARY:-/dev/null}"
+err="$(mktemp)" || err=/dev/null
+code=0
+out="$(${cli} "$report" --annotate --summary-file "$summary" 2>"$err")" || code=$?
+if [ "$code" -ne 0 ]; then
+  why="$(head -c 300 "$err" | tr '\\n' ' ')"
+  msg="UNMEASURED: '${cli}' exited $code, so this shard's failing cases were not read (a release older than the command prints unknown command): $why"
+  echo "$msg"
+  printf '%s\\n' "### Failing cases" "" "$msg" >> "$summary" || true
+  echo "::warning title=Failing cases UNMEASURED::$msg"
+else
+  printf '%s\\n' "$out"
+fi
+exit 0
+`;
+}
+
+/**
+ * #4128. After the test step of each generated test job, on any failure:
+ * name the failing cases in the job summary and as annotations, read from the
+ * job's own JUnit report. Emitted only where the report is, i.e. for a
+ * `bun test` command.
+ */
+export function buildJunitFailuresStep(indent: string, testCommand: string, leg: string, version: string): string {
+  if (!mayInstrumentJunit(testCommand)) return "";
+  const script = buildJunitFailuresScript(version)
+    .trimEnd()
+    .split("\n")
+    .map(line => `${indent}    ${line}`)
+    .join("\n");
+  const lines = [
+    `# #4128. A red shard names its failing cases from its own JUnit report, so`,
+    `# nobody downloads a whole job log to find them. Advisory: it exits 0 on`,
+    `# every branch and never changes the job's result.`,
+    `- name: Name the failing cases`,
+    `  if: failure()`,
+    `  timeout-minutes: 2`,
+    `  env:`,
+    `    JUNIT_REPORT: ${ciJunitOutfile(leg)}`,
+    `  run: |`,
+  ];
+  return `${lines.map(line => `${indent}${line}`).join("\n")}\n${script}\n`;
+}
+
 export function buildShardMarkerSteps(indent: string): string {
   const M = SHARD_MARKER_ENV;
   const dir = `\${{ runner.temp }}/rungate-shard-marker`;
@@ -4395,7 +4452,7 @@ ${bunStep}
 ${setupBunEnv("        ")}
       - run: bun install${globalTools.step}${ciSetupStep()}${persist.restore}
       - run: ${test.command} --shard=\${{ matrix.shard }}/${shards}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SHARD_LEG))}${trackerTokenEnv}${typecheckStep}${persist.save}
-${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SHARD_LEG)}${buildShardMarkerSteps("      ")}
+${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SHARD_LEG)}${buildJunitFailuresStep("      ", test.command, CI_JUNIT_SHARD_LEG, harnessVersion())}${buildShardMarkerSteps("      ")}
 
   # The aggregate. Named "test" because that is the context branch protection
   # requires; it exists to turn N shard results into the one verdict.
@@ -4503,7 +4560,7 @@ ${bunStep}
 ${setupBunEnv("        ")}
       - run: bun install${globalTools.step}${ciSetupStep()}${persist.restore}
       - run: ${test.command}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SINGLE_LEG))}${trackerTokenEnv}${typecheckStep}${persist.save}
-${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SINGLE_LEG)}`;
+${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SINGLE_LEG)}${buildJunitFailuresStep("      ", test.command, CI_JUNIT_SINGLE_LEG, harnessVersion())}`;
 
   const gatesYml = `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: Gates
