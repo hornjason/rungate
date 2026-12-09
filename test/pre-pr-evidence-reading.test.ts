@@ -718,6 +718,34 @@ describe("the run proof recorder (ADR-046)", () => {
     expect(r.stderr.toString()).not.toContain("gh pr list");
   });
 
+  test("a pin file that exists but holds no pin reads UNMEASURED too", () => {
+    const { dir, git, commit } = repo();
+    mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(dir, PIN_FILE), "run: echo no pin here\n");
+    commit(null, "2026-12-01T10:00:00Z");
+    expect(git("ls-files", PIN_FILE).trim()).toBe(PIN_FILE);
+    const got = readRunProofWindowStart(dir);
+    expect(got.start).toBeNull();
+    expect(got.reason).toContain("holds no `rungate@X.Y.Z` pin");
+  });
+
+  test("a pin file renamed into place reads UNMEASURED: the rename is not when the pin was set", () => {
+    const { dir, git, commit } = repo();
+    mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(dir, ".github", "workflows", "old-name.yml"), "run: bunx rungate@0.0.1 audit\n");
+    commit(null, "2026-12-01T10:00:00Z");
+    git("mv", ".github/workflows/old-name.yml", PIN_FILE);
+    commit(null, "2026-12-02T10:00:00Z", "rename the workflow");
+    const got = readRunProofWindowStart(dir);
+    expect(got.start).toBeNull();
+    expect(got.reason).toContain("was renamed");
+  });
+
+  test("the first-parent log is read without diff bodies, so no diff line is taken for a commit", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "pre-pr-evidence-reading.ts"), "utf8");
+    expect(src.match(/"--no-patch"/g)?.length).toBe(1);
+  });
+
   test("a shallow clone reads UNMEASURED and says so, never a start from the part of the history it holds", () => {
     const { dir, commit } = repo();
     commit("0.0.1", "2026-12-01T10:00:00Z");
@@ -730,16 +758,11 @@ describe("the run proof recorder (ADR-046)", () => {
     expect(got.reason).toContain("shallow");
   });
 
-  test("this repository's history derives the 0.8.54 row the hand-kept table held: 2026-12-03T21:38:15Z (a shallow clone says so by name)", () => {
-    const root = join(import.meta.dir, "..");
+  // A shallow clone cannot measure this: the case is skipped by name there (the reporter lists it as skipped), never passed.
+  const shallowHere = Bun.spawnSync(["git", "-C", join(import.meta.dir, ".."), "rev-parse", "--is-shallow-repository"]).stdout.toString().trim() !== "false";
+  test.skipIf(shallowHere)("this repository's history derives the 0.8.54 row the hand-kept table held: 2026-12-03T21:38:15Z", () => {
     // 88849337 is the 0.8.55 release commit, whose parent still pins 0.8.54 (#3605 had set the start from the same release).
-    const got = readRunProofWindowStart(root, "88849337^");
-    if (got.start === null && got.reason.includes("shallow")) {
-      // Not a pass: this case measured nothing here, and a full clone (CI's fetch-depth: 0) measures it.
-      console.warn(`UNMEASURED in a shallow clone: ${got.reason}`);
-      return;
-    }
-    expect(got).toEqual({ start: "2026-12-03T21:38:15Z" });
+    expect(readRunProofWindowStart(join(import.meta.dir, ".."), "88849337^")).toEqual({ start: "2026-12-03T21:38:15Z" });
   });
 
   test("the config the script spreads into recordRunProof is the derived start and the pinned streak, and the script spreads it", () => {

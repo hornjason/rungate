@@ -384,18 +384,24 @@ export function readRunProofWindowStart(projectRoot: string, rev = "HEAD"): RunP
     return unmeasured(`the clone is shallow, so the commit that set the pin may be past the cut: fetch the full history (git fetch --unshallow)`);
   }
   const pinned = pinAt(projectRoot, rev);
-  if (pinned === null) return unmeasured(`HEAD holds no \`rungate@X.Y.Z\` pin in ${RUN_PROOF_PIN_FILE}`);
+  if (pinned === null) return unmeasured(`${rev} holds no \`rungate@X.Y.Z\` pin in ${RUN_PROOF_PIN_FILE}`);
   // -G finds every first-parent commit whose diff (against its first parent, for a merge) adds or
   // removes a pin line of this version; the setter is the newest whose own file holds the pin
-  // and whose first parent did not.
+  // and whose first parent did not. --no-patch keeps diff bodies out of the output being parsed.
   const log = gitOut(projectRoot, [
-    "log", "--first-parent", "--diff-merges=first-parent", "--format=%H %ct", `-G${pinned.replace(/\./g, "\\.")}`, rev, "--", RUN_PROOF_PIN_FILE,
+    "log", "--first-parent", "--diff-merges=first-parent", "--no-patch", "--format=%H %ct", `-G${pinned.replace(/\./g, "\\.")}`, rev, "--", RUN_PROOF_PIN_FILE,
   ]);
   if (log === null) return unmeasured(`git log over ${RUN_PROOF_PIN_FILE} failed`);
   for (const line of log.split("\n")) {
-    const [sha, seconds] = line.trim().split(" ");
-    if (!sha || !seconds || pinAt(projectRoot, sha) !== pinned || pinAt(projectRoot, `${sha}^`) === pinned) continue;
-    return { start: new Date(Number(seconds) * 1000).toISOString().replace(".000Z", "Z") };
+    const m = /^([0-9a-f]{40}) (\d+)$/.exec(line.trim());
+    if (m === null || pinAt(projectRoot, m[1]!) !== pinned || pinAt(projectRoot, `${m[1]}^`) === pinned) continue;
+    // A rename makes the file's history start at the rename: that commit is not the one that set the pin.
+    const status = gitOut(projectRoot, ["show", "--diff-merges=first-parent", "-M", "--name-status", "--format=", m[1]!]);
+    if (status === null) return unmeasured(`git show ${m[1]} failed`);
+    if (status.split("\n").some(l => /^R\d*\t/.test(l) && l.endsWith(`\t${RUN_PROOF_PIN_FILE}`))) {
+      return unmeasured(`${RUN_PROOF_PIN_FILE} was renamed in ${m[1]}, so its history does not say when the pin was set`);
+    }
+    return { start: new Date(Number(m[2]) * 1000).toISOString().replace(".000Z", "Z") };
   }
   return unmeasured(`no first-parent commit on the checked-out branch set ${RUN_PROOF_PIN_FILE}'s pin to ${pinned}`);
 }
