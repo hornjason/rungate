@@ -19,6 +19,7 @@ import {
   READINGS,
   declaredWorkUnaccounted,
   formatReading,
+  readSnapshotText,
   takeReading,
   type BoardSnapshot,
 } from "../scripts/board-conformance";
@@ -86,6 +87,17 @@ describe("#4167: declared-work on a tree older than origin/main", () => {
     withTree(dir => {
       const b = board(dir, args => (args[1] === "origin/main:specs/B.md" ? run(true, MAIN_TICKED) : run(false)));
       expect(declaredWorkUnaccounted(b).map(w => w.id)).toEqual(["SC-9101", "SC-9102"]);
+    });
+  });
+});
+
+describe("#4167: the mark survives the snapshot file", () => {
+  test("a snapshot saved and read back still excuses the criterion main ticked", () => {
+    withTree(dir => {
+      const saved = JSON.stringify({ ...board(dir, mainShows(MAIN_TICKED)), issues: [], criteria: [], phases: [] });
+      const read = readSnapshotText(saved);
+      expect(read.why).toBeNull();
+      expect(declaredWorkUnaccounted(read.board!).map(w => w.id)).toEqual(["SC-9102"]);
     });
   });
 });
