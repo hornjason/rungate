@@ -40,7 +40,7 @@ miss turns up, it is a new criterion with its own evidence, never a re-tick of o
 
 The last 19 rows (SC-540 to SC-1777) are criteria that named a test, not the workflow: each test read the ship workflow and is deleted with it (#4200, the second group of ship pipeline tests), so the criterion lost its only claim. SC-611 and SC-612 were already unticked and lose nothing further.
 
-The last 5 rows (SC-1461 to SC-2004) are criteria that named a test, not the workflow: `test/decomposition-waves.test.ts` and `test/consumer-ceremony-fixture.test.ts` each slice a marked block out of `workflows/ship.js` and execute it, and both are deleted with the pipeline (#4203, group 3 of the ship workflow readers), so each criterion lost its only claim.
+The 5 rows SC-1461 to SC-2004 are criteria that named a test, not the workflow: `test/decomposition-waves.test.ts` and `test/consumer-ceremony-fixture.test.ts` each slice a marked block out of `workflows/ship.js` and execute it, and both are deleted with the pipeline (#4203, group 3 of the ship workflow readers), so each criterion lost its only claim.
 
 
 | Criterion | What it asserted |

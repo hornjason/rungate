@@ -76,7 +76,11 @@ const BANKED: Record<string, number> = {
   "INSTRUCTION-COMPLIANCE-SPEC.md": 11,
   "AGENTS-MD-TEMPLATE-SPEC.md": 10,
   "CONFIG-DRIVEN-TESTING-SPEC.md": 8,
-  "AGENT-BRIEF-TEMPLATE-SPEC.md": 2,
+  // 2 -> 3 on 2026-12-09 (#4203): SC-412 here shares its id with the
+  // PARALLEL-AGENT-COORDINATION-SPEC criterion test/decomposed-ship-dispatch.test.ts
+  // claimed; that test read workflows/ship.js and is deleted (ADR-051), and ids
+  // are claimed unscoped, so this one lost its only cover. Not a new defect.
+  "AGENT-BRIEF-TEMPLATE-SPEC.md": 3,
   // 2 -> 0 on 2026-12-09 (#4198): SC-440 and SC-441 read workflows/ship.js and
   // ship-and-heal.js, which ADR-051 deletes; both are unticked and moved to
   // the spec's Deliberately not adopted. Down by withdrawal, not by proof.
