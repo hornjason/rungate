@@ -240,6 +240,44 @@ export interface SnapshotPhase {
   criteria: string[];
   /** `milestonePlan`'s verdict verbatim; `unchanged` is the conformant one. */
   milestoneState: "create" | "rename" | "update" | "unchanged";
+  /** #4159: set on a pull request only — see `pendingPlacements`. */
+  pendingPlacement?: { from: number; to: number };
+}
+
+/** origin/main's copy of the spec, or null when it cannot be read: unreadable means nothing is pending. */
+export function readSpecAtMain(git: GitRunner, relPath: string): string | null {
+  const r = git(["show", `${PLANNED_ADR_REF}:${relPath}`]);
+  return r.ok ? r.stdout : null;
+}
+
+/**
+ * #4159: the phases a pull request's own spec diff leaves waiting for the merge to
+ * write their milestone. A phase is pending when its action at head is `update`
+ * (its description is the only thing `plan-spec` would change) AND the same live
+ * board reads `unchanged` against origin/main's spec: the board is exactly what main
+ * derives, so the head's placement change is the whole difference, and the merge's
+ * `specs-placed` write closes it. A board somebody edited to anything else is
+ * `update` against main's spec too, and is not pending. `create` and `rename` are not
+ * pending: they need a milestone or a title change the PR did not place here. Fails
+ * closed: no main copy of the spec, or a phase main does not hold, is nothing pending.
+ */
+export function pendingPlacements(
+  actions: readonly { phase: number; criteria: string[]; action: string }[],
+  mainContent: string | null,
+  live: Parameters<typeof milestonePlan>[1],
+  prefix: string,
+): Map<number, { from: number; to: number }> {
+  const pending = new Map<number, { from: number; to: number }>();
+  if (mainContent === null) return pending;
+  const atMain = new Map(milestonePlan(mainContent, live, prefix).actions.map(a => [a.phase, a]));
+  for (const a of actions) {
+    if (a.action !== "update") continue;
+    const base = atMain.get(a.phase);
+    if (base?.action === "unchanged" && base.criteria.join() !== a.criteria.join()) {
+      pending.set(a.phase, { from: base.criteria.length, to: a.criteria.length });
+    }
+  }
+  return pending;
 }
 
 /**
@@ -1185,6 +1223,11 @@ export async function main(
   };
 
   const { actions } = milestonePlan(content, live, prefix);
+  // #4159: on a pull request only, a phase `plan-spec` would rewrite on merge while the
+  // board still carries what origin/main's spec derives is named pending-placement.
+  const pendingByPhase = inPullRequest
+    ? pendingPlacements(actions, readSpecAtMain(git(root), relative(root, specPath)), live, prefix)
+    : new Map<number, { from: number; to: number }>();
   const snapshotIssues = engine.map(i => ({
     number: i.number,
     blockedBy: [...i.blockedBy],
@@ -1373,7 +1416,12 @@ export async function main(
   const snapshot: ProducedSnapshot = {
     producedAt,
     spec: specArg,
-    phases: actions.map(a => ({ phase: a.phase, criteria: a.criteria, milestoneState: a.action })),
+    phases: actions.map(a => ({
+      phase: a.phase,
+      criteria: a.criteria,
+      milestoneState: a.action,
+      ...(pendingByPhase.has(a.phase) ? { pendingPlacement: pendingByPhase.get(a.phase)! } : {}),
+    })),
     issues: snapshotIssues,
     closedBlockers: [...named].sort((a, b) => a - b),
     openBlockers: [...openOffBoard].sort((a, b) => a - b),

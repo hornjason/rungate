@@ -116,6 +116,14 @@ export interface BoardPhase {
   criteria: string[];
   /** `unchanged` means the live milestone already IS the derived one. */
   milestoneState: "create" | "rename" | "update" | "unchanged" | null;
+  /**
+   * #4159: set by the producer on a pull request only, on a phase whose milestone
+   * description `plan-spec` would rewrite on merge (`update`) while the board still
+   * carries exactly what origin/main's spec derives: the PR's own spec diff moved the
+   * placement and only the merge writes the board. `from` and `to` are the criteria
+   * counts in the board's description and in the head's spec. Absent anywhere else.
+   */
+  pendingPlacement?: { from: number; to: number };
 }
 
 export interface BoardSnapshot {
@@ -605,6 +613,12 @@ export interface Reading {
    */
   graced?: string[];
   /**
+   * Phases counted met because their milestone only waits for this pull request's
+   * merge to be written (#4159, `pending-placement`): named apart from a pass and from
+   * a short. Empty off a pull request, where nothing is pending.
+   */
+  pending?: string[];
+  /**
    * Set (to true, never false) on a report-only reading — #2951. It is
    * printed and emitted like the others and is NOT counted in any exit:
    * `conformant`, the whole-board verdict and `--reading` all ignore it.
@@ -667,6 +681,8 @@ interface ReadingSpec {
   planned?: (board: BoardSnapshot) => string[];
   /** The rows inside a grace window, named — see {@link Reading.graced}. */
   graced?: (board: BoardSnapshot) => string[];
+  /** The phases counted met only because the merge will write their milestone — see {@link Reading.pending}. */
+  pending?: (board: BoardSnapshot) => string[];
   /**
    * Why 0 of 0 is a PASS on this board, or null — #2645. Consulted only when
    * the measure counts nothing, so it can never change a reading that took a
@@ -752,6 +768,11 @@ function filesDiffer(p: PlacedFiles): string | null {
   return parts.join("; ");
 }
 
+/** A phase whose milestone waits only for this pull request's merge (#4159). */
+/** What a pending-placement line starts with: the stage ladder reads it off a passing reading to name it apart (#4159). */
+export const PENDING_PLACEMENT_MARKER = "PENDING-PLACEMENT";
+export const isPendingPlacement = (p: BoardPhase): boolean => p.milestoneState === "update" && p.pendingPlacement !== undefined;
+
 /**
  * The five readings, and the ladder item that owns each one's source.
  *
@@ -775,12 +796,20 @@ export const READINGS: readonly ReadingSpec[] = [
     // `rename` and `update` are a milestone whose title or criteria list
     // has drifted from the table, which is a board saying something the
     // spec does not — the exact thing this command asks about.
+    //
+    // #4159: and an `update` the producer marked `pendingPlacement` — the board is
+    // what main's spec derives and only this pull request's own spec diff moved
+    // the phase, so the merge's `specs-placed` write is what makes it equal.
     measure: b => ({
       measured: b.phases
-        .filter(p => p.milestoneState === "unchanged")
+        .filter(p => p.milestoneState === "unchanged" || isPendingPlacement(p))
         .reduce((n, p) => n + p.criteria.length, 0),
       target: b.phases.reduce((n, p) => n + p.criteria.length, 0),
     }),
+    pending: b =>
+      b.phases
+        .filter(isPendingPlacement)
+        .map(p => `${PENDING_PLACEMENT_MARKER} phase ${p.phase}: milestone description ${p.pendingPlacement!.from} to ${p.pendingPlacement!.to} criteria, written by plan-spec on merge`),
   },
   {
     name: "criterion-coverage",
@@ -1246,14 +1275,15 @@ function takeReadingCounted(spec: ReadingSpec, board: BoardSnapshot | null): Rea
   const declared = spec.declared?.(board) ?? [];
   const planned = spec.planned?.(board) ?? [];
   const graced = spec.graced?.(board) ?? [];
+  const pending = spec.pending?.(board) ?? [];
   if (target === 0) {
     // #2645: a reading may say why counting nothing is a pass HERE. Without a
     // reason the frame's rule stands.
     const done = spec.finished?.(board) ?? null;
-    if (done !== null) return { ...base, status: "met", measured, target, why: done, offenders: [], declared, planned, graced };
-    return { ...base, status: "unmeasured", measured, target, why: "the board carries nothing for this reading to count, so 0 of 0 is not a pass", offenders: [], declared, planned, graced };
+    if (done !== null) return { ...base, status: "met", measured, target, why: done, offenders: [], declared, planned, graced, pending };
+    return { ...base, status: "unmeasured", measured, target, why: "the board carries nothing for this reading to count, so 0 of 0 is not a pass", offenders: [], declared, planned, graced, pending };
   }
-  if (measured >= target) return { ...base, status: "met", measured, target, why: `${measured} of ${target}`, offenders: [], declared, planned, graced };
+  if (measured >= target) return { ...base, status: "met", measured, target, why: `${measured} of ${target}`, offenders: [], declared, planned, graced, pending };
   // Named only here. A met reading never pays for the list, and an
   // UNMEASURED one must not print rows — it did not read the population it
   // would be naming them out of.
@@ -1267,6 +1297,7 @@ function takeReadingCounted(spec: ReadingSpec, board: BoardSnapshot | null): Rea
     declared,
     planned,
     graced,
+    pending,
   };
 }
 
@@ -1314,8 +1345,11 @@ export function formatReading(r: Reading): string {
   // SC-2795: issues still inside a grace window, not counted short.
   const young = r.graced ?? [];
   const graced = young.length === 0 ? "" : `\n             in their first two days, not yet counted (${young.length}): ${young.join(", ")}`;
+  // #4159: counted met, and named: the merge writes these milestones.
+  const waiting = r.pending ?? [];
+  const pending = waiting.length === 0 ? "" : `\n             pending-placement (${waiting.length}): ${waiting.join("; ")}`;
   const only = r.reportOnly === true ? " — report only, not counted in the exit" : "";
-  const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${only}${declared}${planned}${graced}`;
+  const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${only}${declared}${planned}${graced}${pending}`;
   if (r.offenders.length === 0) return head;
   const shown = r.offenders.slice(0, OFFENDERS_SHOWN).map(o => `\n               ${o}`).join("");
   const rest = r.offenders.length > OFFENDERS_SHOWN
@@ -1407,10 +1441,17 @@ const normalisePhase = (v: unknown): BoardPhase | null => {
   if (typeof p.phase !== "number") return null;
   const state = MILESTONE_STATES.find(s => s === p.milestoneState) ?? null;
   if (p.milestoneState !== undefined && p.milestoneState !== null && state === null) return null;
+  // A malformed marker is dropped, never trusted: absent reads the phase as short.
+  const pp = p.pendingPlacement;
+  const pending =
+    state === "update" && pp !== undefined && pp !== null && Number.isInteger(pp.from) && Number.isInteger(pp.to)
+      ? { pendingPlacement: { from: pp.from, to: pp.to } }
+      : {};
   return {
     phase: p.phase,
     criteria: asList<string>(p.criteria).filter(c => typeof c === "string"),
     milestoneState: state,
+    ...pending,
   };
 };
 
