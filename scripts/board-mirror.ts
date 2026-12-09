@@ -1270,6 +1270,12 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
   const plannedStatus = values.ready
     ? readyWritable.map(c => ({ number: c.item.number, id: c.item.itemId, to: c.to as string }))
     : [];
+  if (plannedCells.length === 0 && plannedStatus.length === 0) {
+    // Nothing was written, so there is nothing to read back: a transient board-read
+    // failure must not turn a no-op run red.
+    console.log(`\n  wrote 0 of 0 ${values.field} cell(s)`);
+    return 0;
+  }
   let board: Map<string, { cell: string; status: string }>;
   try {
     board = await readBackCells(client, values.project, values.field);

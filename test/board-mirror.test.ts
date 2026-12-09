@@ -1907,6 +1907,7 @@ describe("#4185: --write counts the cells it read back, not the cells it planned
     afterWrite: (planned: Map<string, string>) => Map<string, string> | "throw",
     extra: string[] = [],
     statusAfter: (planned: Map<string, string>) => Map<string, string> = planned => planned,
+    initial = "",
   ) {
     const root = mkdtempSync(join(tmpdir(), "rungate-bm-4185-"));
     mkdirSync(join(root, "specs"));
@@ -1914,6 +1915,7 @@ describe("#4185: --write counts the cells it read back, not the cells it planned
     const planned = new Map<string, string>();
     const plannedStatus = new Map<string, string>();
     let wrote = false;
+    let boardReads = 0;
     const client: any = {
       graphql: async (query: string, vars: any) => {
         if (query.includes("updateProjectV2ItemFieldValue")) {
@@ -1930,7 +1932,9 @@ describe("#4185: --write counts the cells it read back, not the cells it planned
           const open = [11, 12].map(number => ({ number, body: "", assignees: { totalCount: 0 }, comments: { totalCount: 0 } }));
           return { repository: { pullRequests: none, issues: { ...none, nodes: open } } };
         }
-        if (!wrote) return page([item("A", 11, ""), item("B", 12, "")]);
+        boardReads++;
+        if (initial && boardReads > 1) throw new Error("second board read");
+        if (!wrote) return page([item("A", 11, initial), item("B", 12, initial)]);
         const after = afterWrite(planned);
         if (after === "throw") throw new Error("read-back refused");
         const st = statusAfter(plannedStatus);
@@ -1968,6 +1972,13 @@ describe("#4185: --write counts the cells it read back, not the cells it planned
     expect(r.out).not.toContain("wrote 2");
     expect(r.err).toContain(`#12 Criteria: planned "SC-9", read ""`);
     expect(r.code).toBe(REFUSAL_EXIT);
+  });
+
+  test("a run with nothing to write reads the board once and never refuses on a second read", async () => {
+    const r = await run(p => p, [], p => p, "SC-9");
+    expect(r.code).toBe(0);
+    expect(r.err).not.toContain("could not be read back after writing");
+    expect(r.out).toContain("wrote 0 of 0");
   });
 
   test("a read-back that throws is UNMEASURED, names the cells, never prints the planned count", async () => {
