@@ -328,10 +328,10 @@ export function splitDemotionFromThreads(
     const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true }> = threads
       .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));
-    // #4089: a thread SHARED with other finding keys, or an earlier round's
-    // thread at this finding's file and line text (`anchorOnlyKey` equal), is
-    // selected only where the verifier answers exactly `true` for one of the
-    // keys it holds there. A reply on such a thread cannot be shown to name
+    // #4089: an earlier round's thread at this finding's file and line text
+    // (`anchorOnlyKey` equal) is selected only where the verifier answers
+    // exactly `true` for the one key it holds. A thread SHARED with other finding
+    // keys is never put to the verifier (the ruling below). A reply on such a thread cannot be shown to name
     // this finding without that check (#4062 rulings); with no verifier, a
     // verifier that throws, or any other answer, nothing is selected.
     const anchor = anchorOnlyKey(key);

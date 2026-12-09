@@ -656,9 +656,9 @@ describe("#4106: the production same-finding verifier reads a unanimous ballot, 
       const asked: string[] = [];
       splitDemotionFromThreads(threads, ACCOUNT, lineText, (_f, k) => (asked.push(k), false))(raised);
       const queries = sameFindingQueries(threads, ACCOUNT, [raised], lineText);
-      expect(queries.map(q => q.threadKey)).toEqual(asked);
+      expect(queries.map(q => q.threadKey)).toEqual(asked as string[]);
       expect(queries).toEqual([
-        { file: raised[F.file], summary: raised[F.summary], threadKey: heldKey, heldSummary: A[F.summary] },
+        { file: raised[F.file] as string, summary: raised[F.summary] as string, threadKey: heldKey, heldSummary: A[F.summary] as string },
       ]);
     }
   });
