@@ -3348,7 +3348,38 @@ export const AI_REVIEW_FILE_SHAPED_PATHS: readonly string[] = [
  * `runner-3` and `actions-runner` in the same home. A subtraction keyed on
  * `runner-<n>` would miss the tenth.
  *
- * ## It is emitted ANCHORED, and that is not cosmetic
+ * ## #4166: the anchor moved from "one component below the home" to a runner root
+ *
+ * The one-component anchor below refused a real runner one level deeper, and
+ * the entries named no file the runner writes at its root. Two measurements:
+ * hornjason/fleetglass run 47948103615 (PR #232) failed attempts 1 to 3 on ten
+ * `Runner_*.log` and `Worker_*.log` paths under `pool/slot-3/_diag` to
+ * `slot-7/_diag` in `/home/gharunner`; runs 48077821813, 48078037237 and
+ * 48078115130 (2026-12-08) each failed attempt 1 on `runner-fg1/.runner_migrated`
+ * (`fg2`, `fg3`). Neither is a reviewer write.
+ *
+ * A RUNNER ROOT is a directory one or two levels below the home that holds a
+ * `.runner` file NOT newer than the job's baseline — the runner wrote it at
+ * registration. A `.runner` the job itself wrote makes no root, and is reported
+ * as an outside write like any file. The list above is now RELATIVE to a root
+ * (`_diag`, `_work/_temp`, `.runner_migrated`), emitted by
+ * `runnerRootsScript` as `find` arguments anchored at each root's absolute path.
+ * Nothing else under a root is subtracted, so `<root>/_work/<repo>` stays refused,
+ * and `<root>/_work/_diag/x` stays refused because `_work` holds no marker and
+ * `_diag` is an entry only directly under a root: the bypass below stays shut.
+ * A root's files are read one level past the home walk
+ * (`AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH`), because a pool slot's checkout
+ * `pool/slot-3/_work/<repo>/<file>` is five levels down; a home with no root is
+ * read exactly as before. The refusal text names the roots it read.
+ *
+ * What the rule trusts: the marker's mtime, which a same-uid reviewer can set,
+ * as it can for the `-newer` reading itself. A forged old `.runner` buys the
+ * reviewer a subtraction of `_diag`, `_work/_temp` and `.runner_migrated` in that
+ * directory and nothing else. Pass 2 is unchanged. Everything below this section
+ * describes the pre-#4166 emitter; the one-component clause it names is gone,
+ * and its AC-15 cases now plant a `.runner` first.
+ *
+ * ## (pre-#4166) It was emitted ANCHORED, and that was not cosmetic
  *
  * A star in `find -path` matches a slash, so the two-predicate emission the
  * other two lists use would subtract a `_diag` directory at ANY position, not
@@ -3445,33 +3476,96 @@ export const AI_REVIEW_FILE_SHAPED_PATHS: readonly string[] = [
  * `git checkout --`.
  */
 export const AI_REVIEW_RUNNER_DIAGNOSTIC_PATHS: readonly string[] = [
-  // The Actions runner's own diagnostic logs. The star is the runner's
-  // install directory, which the pool operator names, and it is anchored to
-  // ONE component by the emitter below — see the docblock.
-  "*/_diag",
+  // The Actions runner's own diagnostic logs, RELATIVE TO A RUNNER ROOT (#4166).
+  // Before #4166 this was `*/_diag`, anchored to one component below the home;
+  // the root is now found by its `.runner` file instead, so the entry is the
+  // name below the root and the pool operator's choice of install directory
+  // (`runner-3`, `pool/slot-3`, `actions-runner`) needs no pattern.
+  "_diag",
   // The runner's per-job scratch (#897). Same owner, same argument, measured
   // separately — see "`_work` is not one category" in the docblock.
-  "*/_work/_temp",
+  "_work/_temp",
+  // The marker the runner writes into its own root when it migrates its
+  // settings (#4166: runner-fg1/2/3, 2026-12-08). A FILE, so it is emitted
+  // without the `/*` form — see `AI_REVIEW_RUNNER_FILE_SHAPED_PATHS`.
+  ".runner_migrated",
 ];
 
+/** The entries of `AI_REVIEW_RUNNER_DIAGNOSTIC_PATHS` that name a file (#931's reasoning). */
+export const AI_REVIEW_RUNNER_FILE_SHAPED_PATHS: readonly string[] = [".runner_migrated"];
+
 /**
- * The pass-1 exclusion for one runner-diagnostic entry, anchored to a single
- * path component (#877).
- *
- * `find -path` globs are `fnmatch` without `FNM_PATHNAME`, so a star matches
- * a slash and there is no glob that says "one component". The anchor is
- * therefore a difference of two shapes: the entry's own, minus the entry's
- * own with an extra component in front of it. A path matching both is deeper
- * than the measurement and is NOT subtracted.
- *
- * One exported emitter so there is one binding to mutate. A second copy of
- * this expression at the call site would survive any mutation of this one and
- * both would read as covered.
+ * The file whose presence, written BEFORE the job started, makes its directory
+ * a runner root (#4166). The Actions runner writes it on registration.
  */
-export function runnerDiagnosticExclusion(entry: string): string {
-  const shallow = `-path "\${HOME}/${entry}" -o -path "\${HOME}/${entry}/*"`;
-  const deeper = `-path "\${HOME}/*/${entry}" -o -path "\${HOME}/*/${entry}/*"`;
-  return `    ! \\( \\( ${shallow} \\) -a ! \\( ${deeper} \\) \\) \\`;
+export const AI_REVIEW_RUNNER_ROOT_MARKER = ".runner";
+
+/**
+ * Where a runner root may sit below `$HOME`: one or two levels, which is
+ * `find -mindepth 2 -maxdepth 3` for the marker inside it. A marker directly in
+ * `$HOME` makes no root, and nothing deeper is read.
+ */
+export const AI_REVIEW_RUNNER_ROOT_MARKER_MINDEPTH = 2;
+export const AI_REVIEW_RUNNER_ROOT_MARKER_MAXDEPTH = 3;
+
+/**
+ * A runner root's own files are read one level past the home walk (#4166). The
+ * walk stops at `AI_REVIEW_OUTSIDE_MAXDEPTH` under the home, and a pool slot
+ * two levels down holds its sibling checkouts at `<slot>/_work/<repo>/<file>`,
+ * five levels down: the write the issue asks to stay refused. Only roots are
+ * read deeper, so a home with no runner is read exactly as before.
+ */
+export const AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH = 3;
+
+/**
+ * The pass-1 extension at each runner root: the files exactly
+ * `AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH` below it, newer than the baseline, under
+ * the same subtractions, merged into `outside` (#4166).
+ */
+export function runnerDeepScript(): string {
+  return `  if [ -n "\${runner_roots}" ]; then
+    runner_deep=$(while IFS= read -r runner_root; do
+      [ -n "\${runner_root}" ] || continue
+      find "\${runner_root}" -xdev -mindepth ${AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH} -maxdepth ${AI_REVIEW_RUNNER_ROOT_DEEP_DEPTH} -type f \\
+        -newer "\${${AI_REVIEW_TREE_BEFORE_VAR}}" \\
+        -not -path "\${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \\
+        -not -path "\${RUNNER_TEMP:-/nonexistent-temp}/*" \\
+        \${runner_excl[@]+"\${runner_excl[@]}"} 2>/dev/null
+    done <<< "\${runner_roots}" | head -50 || true)
+    if [ -n "\${runner_deep}" ]; then
+      outside=$(printf '%s\\n%s\\n' "\${outside}" "\${runner_deep}" | sed '/^$/d' | sort -u | head -50)
+    fi
+  fi`;
+}
+
+/**
+ * The bash that finds the runner roots and builds `runner_excl`, the find
+ * arguments that subtract each root's own entries from pass 1 (#4166).
+ *
+ * A root is a directory with a `.runner` file that is NOT newer than the job's
+ * baseline: a marker the reviewer wrote makes no root, and is itself reported.
+ * The subtraction is then anchored at the root's absolute path, so
+ * `<root>/_work/_diag/x` — `_work` holds no marker, `_diag` is not an entry
+ * there — stays refused (AC-15f). `runner_roots` is left set for the refusal
+ * text to name.
+ *
+ * One exported emitter, so there is one binding to mutate.
+ */
+export function runnerRootsScript(): string {
+  const entries = AI_REVIEW_RUNNER_DIAGNOSTIC_PATHS.map(entry =>
+    AI_REVIEW_RUNNER_FILE_SHAPED_PATHS.includes(entry)
+      ? `    runner_excl+=( ! -path "\${runner_glob}/${entry}" )`
+      : `    runner_excl+=( ! -path "\${runner_glob}/${entry}" ! -path "\${runner_glob}/${entry}/*" )`,
+  ).join("\n");
+  return `  runner_roots=$(find "\${HOME}" -xdev -mindepth ${AI_REVIEW_RUNNER_ROOT_MARKER_MINDEPTH} -maxdepth ${AI_REVIEW_RUNNER_ROOT_MARKER_MAXDEPTH} -type f \\
+    -name ${AI_REVIEW_RUNNER_ROOT_MARKER} ! -newer "\${${AI_REVIEW_TREE_BEFORE_VAR}}" 2>/dev/null \\
+    | sed 's|/${AI_REVIEW_RUNNER_ROOT_MARKER.replace(".", "\\.")}$||' | sort -u | head -50 || true)
+  runner_excl=()
+  while IFS= read -r runner_root; do
+    [ -n "\${runner_root}" ] || continue
+    runner_glob=$(printf '%s' "\${runner_root}" | sed 's/[][*?\\\\]/\\\\&/g')
+${entries}
+  done <<< "\${runner_roots}"`;
 }
 
 /**
@@ -12249,7 +12343,9 @@ export function buildDriftScript(opts: { spareDecided?: boolean } = {}): string 
     `${AI_REVIEW_RUNTIME_CONFIG_PATHS.join(", ")} as runtime config reported ` +
     `separately as UNMEASURED (#871) — and those cover every path two ` +
     `measured runs produced (#866). The CI runner's own diagnostics are ` +
-    `subtracted too — ${AI_REVIEW_RUNNER_DIAGNOSTIC_PATHS.join(", ")} — ` +
+    `subtracted too, below each runner root (a directory one or two levels under ` +
+    `\\$HOME holding a .runner file written before this job began) — ` +
+    `${AI_REVIEW_RUNNER_DIAGNOSTIC_PATHS.join(", ")} — ` +
     `because on a pool whose runners share a home directory those are written ` +
     `by SIBLING runner processes building other repositories, continuously ` +
     `and by design (#877). What is left is neither the runtime nor the ` +
@@ -12413,6 +12509,7 @@ fi
 if [ -z "\${HOME:-}" ] || [ ! -d "\${HOME}" ]; then
   echo "::warning title=${AI_REVIEW_UNMEASURED_TITLE}::${noHome}"
 else
+${runnerRootsScript()}
   outside=$(find "\${HOME}" -xdev -maxdepth ${AI_REVIEW_OUTSIDE_MAXDEPTH} -type f \\
     -newer "\${${AI_REVIEW_TREE_BEFORE_VAR}}" \\
     -not -path "\${GITHUB_WORKSPACE:-/nonexistent-workspace}/*" \\
@@ -12430,8 +12527,9 @@ ${[...AI_REVIEW_RUNTIME_INERT_PATHS, ...AI_REVIEW_RUNTIME_CONFIG_PATHS]
         : `    -not -path "\${HOME}/${p}" -not -path "\${HOME}/${p}/*" \\`,
   )
   .join("\n")}
-${AI_REVIEW_RUNNER_DIAGNOSTIC_PATHS.map(runnerDiagnosticExclusion).join("\n")}
+    \${runner_excl[@]+"\${runner_excl[@]}"} \\
     2>/dev/null | head -50 || true)
+${runnerDeepScript()}
 
   # Pass 2: the config half of the floor, reported by name and NOT refused.
   # Matching rather than excluding, so this says what it found instead of
@@ -12459,7 +12557,7 @@ ${AI_REVIEW_RUNTIME_CONFIG_PATHS.map((p, i) => {
   fi
 
   if [ -n "\${outside}" ]; then
-    echo "::error title=${AI_REVIEW_OUTSIDE_TITLE}::${wroteOutside}: $(escape_annotation "\${outside}")" >&2
+    echo "::error title=${AI_REVIEW_OUTSIDE_TITLE}::${wroteOutside}: $(escape_annotation "\${outside}") — runner roots read (#4166): $(escape_annotation "$(printf '%s' "\${runner_roots:-none}" | tr '\\n' ' ')")" >&2
     # The annotation is emitted HERE and the exit is DEFERRED to the end of
     # the step, which is not the same thing as warning. Both readings refuse;
     # exiting here would mean a reviewer that edited the tree AND touched
