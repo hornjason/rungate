@@ -539,6 +539,10 @@ export function criteriaTickedOnMain(
 export function criteriaOnMainOnly(git: GitRunner, treeIds: readonly string[]): string[] {
   const listed = git(["ls-tree", "-r", "--name-only", PLANNED_ADR_REF, "--", "specs/"]);
   if (!listed.ok) return [];
+  // An id the merge-base states was REMOVED by this tree, not added on main after it: only an id absent from the base too is main's addition. No merge-base, no answer.
+  const mb = git(["merge-base", "HEAD", PLANNED_ADR_REF]);
+  const base = mb.ok ? mb.stdout.trim() : "";
+  if (base === "") return [];
   const have = new Set(treeIds);
   const found = new Set<string>();
   for (const path of listed.stdout.split("\n").map(p => p.trim())) {
@@ -546,6 +550,12 @@ export function criteriaOnMainOnly(git: GitRunner, treeIds: readonly string[]): 
     const text = readSpecAtMain(git, path);
     if (text === null) continue;
     for (const id of criterionIdsIn(text)) if (!have.has(id)) found.add(id);
+  }
+  for (const path of listed.stdout.split("\n").map(p => p.trim())) {
+    if (!path.endsWith(".md") || (NOT_A_SPEC as readonly string[]).includes(path)) continue;
+    const atBase = git(["show", `${base}:${path}`]);
+    if (!atBase.ok) continue;
+    for (const id of criterionIdsIn(atBase.stdout)) found.delete(id);
   }
   return [...found];
 }

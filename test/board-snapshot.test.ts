@@ -2635,7 +2635,9 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
           const base = forkedGit(dir, [], { headSpec: SPEC, mainSpec });
           // The fork answers every ls-tree with one blob; the specs/ listing at origin/main is the one this case adds.
           const git = (root: string): GitRunner => args =>
-            args[0] === "ls-tree" && args.includes("origin/main") && args.includes("specs/")
+            args[0] === "merge-base" ? { ok: true, code: 0, stdout: "c".repeat(40) + "\n", stderr: "" }
+            : args[0] === "show" && args[1]!.startsWith("c".repeat(40)) ? { ok: true, code: 0, stdout: SPEC, stderr: "" }
+            :             args[0] === "ls-tree" && args.includes("origin/main") && args.includes("specs/")
               ? { ok: true, code: 0, stdout: "specs/FIXTURE-SPEC.md\n", stderr: "" }
               : base(root)(args);
           const onMain = iss({ number: 12, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9100" });
@@ -3289,11 +3291,16 @@ describe("#2951: unreadPlanNamesOpenIssue — an unreadable plan row naming an o
  */
 describe("#4233: criteriaOnMainOnly reads origin/main's specs for ids this tree lacks", () => {
   const MAIN_SPEC = "# Spec\n\n- [ ] CRC-X1: a thing added on main\n- [ ] CRC-X2: already in the tree\n";
-  const fake = (over: { ls?: { ok: boolean; stdout: string }; files?: Record<string, string> } = {}): GitRunner => args => {
-    const run = (ok: boolean, stdout: string) => ({ ok, stdout, stderr: "", code: ok ? 0 : 1 }) as ReturnType<GitRunner>;
+  const fake = (over: { ls?: { ok: boolean; stdout: string }; files?: Record<string, string>; base?: Record<string, string> } = {}): GitRunner => args => {
+    const run =(ok: boolean, stdout: string) => ({ ok, stdout, stderr: "", code: ok ? 0 : 1 }) as ReturnType<GitRunner>;
     if (args[0] === "ls-tree") {
       const ls = over.ls ?? { ok: true, stdout: "specs/A.md\nspecs/SPEC-TEMPLATE.md\nspecs/notes.txt\n" };
       return run(ls.ok, ls.stdout);
+    }
+    if (args[0] === "merge-base") return run(true, "basesha\n");
+    if (args[0] === "show" && String(args[1]).startsWith("basesha:")) {
+      const t = (over.base ?? {})[String(args[1]).replace("basesha:", "")];
+      return t === undefined ? run(false, "") : run(true, t);
     }
     if (args[0] === "show") {
       const text = (over.files ?? { "specs/A.md": MAIN_SPEC })[String(args[1]).replace("origin/main:", "")];
@@ -3304,6 +3311,16 @@ describe("#4233: criteriaOnMainOnly reads origin/main's specs for ids this tree 
 
   test("returns the ids main states that the tree lacks, and not the ones the tree has", () => {
     expect(criteriaOnMainOnly(fake(), ["CRC-X2"])).toEqual(["CRC-X1"]);
+  });
+
+  test("an id the merge-base states was removed by the tree, not added on main, so it is not returned", () => {
+    expect(criteriaOnMainOnly(fake({ base: { "specs/A.md": MAIN_SPEC } }), ["CRC-X2"])).toEqual([]);
+    expect(criteriaOnMainOnly(fake({ base: { "specs/A.md": "- [ ] CRC-X2: old\n" } }), ["CRC-X2"])).toEqual(["CRC-X1"]);
+  });
+
+  test("no merge-base supplies nothing", () => {
+    const noBase: GitRunner = args => (args[0] === "merge-base" ? ({ ok: false, stdout: "", stderr: "", code: 1 } as ReturnType<GitRunner>) : fake()(args));
+    expect(criteriaOnMainOnly(noBase, ["CRC-X2"])).toEqual([]);
   });
 
   test("on main itself (the tree has every id) it returns nothing", () => {

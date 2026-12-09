@@ -632,7 +632,7 @@ export interface Reading {
    * a short. Empty off a pull request, where nothing is pending.
    */
   pending?: string[];
-  /** Criteria origin/main ticked after the tree read, left out of the count and named (#4167). */
+  /** Criteria origin/main ticked after the tree read, named apart from the figure: a #4167 criterion is left out of the count, a #4233 one is counted as named and listed here too. */
   later?: string[];
   /**
    * Set (to true, never false) on a report-only reading — #2951. It is
