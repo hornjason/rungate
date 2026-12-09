@@ -38,6 +38,7 @@
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { resolveGitHubToken } from "./github";
 import { join, resolve } from "node:path";
 
 /** The package whose pin an upgrade sets. */
@@ -216,7 +217,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   }
 
   // 2. A credential to push and open the pull request.
-  const hasEnvToken = Boolean(deps.env.GH_TOKEN || deps.env.GITHUB_TOKEN);
+  const hasEnvToken = Boolean(resolveGitHubToken(deps.env));
   if (!hasEnvToken && exec("gh", ["auth", "token"], { cwd: root }).code !== 0) {
     out(`UNMEASURED — no credential to push and open a pull request: ${MISSING_CREDENTIAL}. Nothing was changed.`);
     return EXIT_UNMEASURED;
@@ -289,6 +290,14 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     return code;
   };
 
+  // Everything after the cut runs inside one guard: a throw (a full disk, a TMPDIR that is gone) must reach fail(), never leave the branch checked out with edited files.
+  try {
+    return afterCut();
+  } catch (e) {
+    return fail(`FAILED — ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  function afterCut(): number {
   // 4. The pin, then the lock.
   const pin = setPin(root, version);
   if (pin === null) return fail(`REFUSED — ${join(root, "package.json")} declares no ${PINNED_PACKAGE} pin (or cannot be read); there is nothing to upgrade.`);
@@ -368,6 +377,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   goHome();
   out(`${PINNED_PACKAGE} ${version}: opened ${url || "a pull request"} (label ${UPGRADE_LABEL}).`);
   return 0;
+  }
 }
 
 export async function main(argv: string[], env: Record<string, string | undefined> = process.env): Promise<number> {

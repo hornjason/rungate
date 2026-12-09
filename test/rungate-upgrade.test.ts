@@ -233,6 +233,22 @@ describe("rungate upgrade", () => {
     expect(r.calls.filter(x => x.startsWith("git push") || x.startsWith("gh pr create"))).toEqual([]);
   });
 
+  test("SC-2855: a throw after the cut (TMPDIR gone) restores the tree instead of leaving the branch checked out", async () => {
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = join(c.root, "no-such-tmp-dir");
+    try {
+      const r = await run(c.root, "0.8.54");
+      expect(r.code).toBe(EXIT_REFUSED);
+      expect(r.out.join("\n")).toContain("FAILED");
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+    }
+    expect(sh(c.root, "status", "--porcelain")).toBe("");
+    expect(sh(c.root, "branch", "--show-current")).toBe("main");
+    expect(sh(c.root, "branch", "--list", upgradeBranch("0.8.54"))).toBe("");
+  });
+
   test("SC-2855: a lock that does not record the version is a failure, so the pin is never in one file only", async () => {
     const r = await run(c.root, "0.8.54", { lockWrites: false });
     expect(r.code).toBe(EXIT_REFUSED);
