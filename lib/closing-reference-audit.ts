@@ -554,10 +554,11 @@ export interface StrayClosingReference {
  */
 export function strayClosingReferences(
   linked: ReadonlySet<number>,
-  ownIssue: number,
+  ownIssue: number | readonly number[],
   body: string,
   repoNameWithOwner: string,
 ): StrayClosingReference[] {
+  const own = new Set(typeof ownIssue === "number" ? [ownIssue] : ownIssue);
   const ranges = maskedRanges(body);
   const quoted = new Map<number, string>();
   for (const m of body.matchAll(closingKeywordPattern())) {
@@ -567,18 +568,41 @@ export function strayClosingReferences(
     if (!quoted.has(issue)) quoted.set(issue, m[0]);
   }
   return [...linked]
-    .filter(n => n !== ownIssue)
+    .filter(n => !own.has(n))
     .sort((a, b) => a - b)
     .map(issue => ({ issue, text: quoted.get(issue) ?? null }));
+}
+
+/** The most numbers one branch name is asked about, so a pathological name costs a bounded number of calls. */
+export const BRANCH_CANDIDATE_CAP = 8;
+
+/**
+ * The numbers in a branch name that MIGHT name an issue (#4137): each digit run
+ * of one to six digits that stands alone between non-alphanumerics.
+ *
+ * Which of them do is not decidable from the name (a date, a topic number and
+ * an issue number look alike), so this is only the candidate list; the tracker
+ * decides. Dates (`2026-12-08`) and versions (`v1.2.3`) are removed first: they
+ * are the shapes the name DOES settle, and each would cost a call per part.
+ */
+export function branchIssueCandidates(branch: string): number[] {
+  const stripped = branch.replace(/\d{4}-\d{2}-\d{2}/g, " ").replace(/v?\d+(?:\.\d+)+/g, " ");
+  const found: number[] = [];
+  for (const m of stripped.matchAll(/(?<![A-Za-z0-9])(\d{1,6})(?![A-Za-z0-9])/g)) {
+    const n = Number.parseInt(m[1]!, 10);
+    if (n > 0 && !found.includes(n)) found.push(n);
+  }
+  return found.slice(0, BRANCH_CANDIDATE_CAP);
 }
 
 /** The refusal for a pull request that also closes an issue its branch does not name. */
 export function strayClosingMessage(
   strays: readonly StrayClosingReference[],
   prNumber: number,
-  ownIssue: number,
+  ownIssue: number | readonly number[],
   branch: string,
 ): string {
+  const named = (typeof ownIssue === "number" ? [ownIssue] : [...ownIssue]).map(n => `#${n}`).join(", ");
   const rows = strays
     .map(s =>
       s.text !== null
@@ -588,8 +612,8 @@ export function strayClosingMessage(
     )
     .join("\n");
   return (
-    `PR #${prNumber} (branch ${branch}, which names #${ownIssue}) closes an issue other than ` +
-    `#${ownIssue}:\n${rows}\n\n` +
+    `PR #${prNumber} (branch ${branch}, which names ${named}) closes an issue other than ` +
+    `${named}:\n${rows}\n\n` +
     `Merging closes each of these, and a closed issue drops out of the board's open set while the ` +
     `pull request is open. A closing keyword beside another issue's number (including a sentence ` +
     `such as "#4054 closes #4050") links it. Reword it, then edit the body: the check re-runs on ` +
