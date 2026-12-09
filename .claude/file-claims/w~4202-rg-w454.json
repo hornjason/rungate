@@ -1,0 +1,23 @@
+{
+  "claims": [
+    {
+      "owner": "w/4202-rg-w454",
+      "paths": [
+        "test/blocking-grades-trust.test.ts",
+        "test/briefed-agent-model.test.ts",
+        "test/ci-workflow-probe.test.ts",
+        "test/claim-path-safety-parity.test.ts",
+        "test/claim-refusal-kinds.test.ts",
+        "test/cleanup-exit-not-swallowed.test.ts",
+        "test/collect-claim-enforcement.test.ts",
+        "test/collect-claim-ownership.test.ts",
+        "test/collect-refusal-atomicity.test.ts",
+        "specs/INSTRUCTION-COMPLIANCE-SPEC.md",
+        "specs/PARALLEL-AGENT-COORDINATION-SPEC.md",
+        "specs/HARNESS-STANDARD.md",
+        "evals/ai-review-control/base-keeps.txt"
+      ],
+      "issue": 4202
+    }
+  ]
+}
