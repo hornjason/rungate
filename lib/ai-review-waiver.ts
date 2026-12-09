@@ -140,6 +140,24 @@ export function enclosingFunction(source: string, line: number): string | null {
   return null;
 }
 
+/**
+ * The ledger identity `file+text+summary@v1` of a finding. The ledger records
+ * the cited line's text under `text`; a finding that carries none (the
+ * payload of the round being decided) has it read from the blob at the
+ * round's sha. Without it the key falls back to the line NUMBER, and a repeat
+ * that moved lines between rounds would read as a new finding — the direction
+ * that lets a known bug through.
+ */
+function keyOf(f: ReviewFinding, round: WaiverRound, readBlob: WaiverInput["readBlob"]): string | null {
+  let text: unknown = f[AI_REVIEW_LEDGER_FINDING_TEXT];
+  if (typeof text !== "string" || text === "") {
+    const file = asText(f.file);
+    const source = file ? readBlob(round.sha, file) : null;
+    if (source !== null && typeof f.line === "number") text = source.split("\n")[f.line - 1] ?? "";
+  }
+  return carryKey(f, text);
+}
+
 const refuse = (failed: WaiverCondition, reason: string): WaiverDecision => ({ waive: false, failed, reason });
 
 const asText = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -191,7 +209,7 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
   for (const [i, round] of last.entries()) {
     const roundKeys = new Set<string>();
     for (const f of round.findings.filter(BLOCKING)) {
-      const key = carryKey(f, f[AI_REVIEW_LEDGER_FINDING_TEXT]);
+      const key = keyOf(f, round, input.readBlob);
       if (key === null) {
         return refuse("b", `UNMEASURED: a blocking finding in round ${i + 1} has no file and no summary, so whether it repeats cannot be shown`);
       }
@@ -211,7 +229,8 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
   if (input.prComments === null) {
     return refuse("c", "UNMEASURED: the pull request's comments could not be listed, so no waiver marker was read");
   }
-  const owed = new Set(last[last.length - 1].findings.filter(BLOCKING).map(f => carryKey(f, f[AI_REVIEW_LEDGER_FINDING_TEXT])));
+  const lastRound = last[last.length - 1];
+  const owed = new Set(lastRound.findings.filter(BLOCKING).map(f => keyOf(f, lastRound, input.readBlob)));
   const markers = input.prComments.filter(marker);
   if (markers.length === 0) {
     return refuse("c", `no comment on #${input.pr} carries the waiver marker ${AI_REVIEW_WAIVER_MARKER}`);

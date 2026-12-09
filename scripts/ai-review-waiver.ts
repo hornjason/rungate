@@ -1,0 +1,193 @@
+#!/usr/bin/env bun
+/**
+ * Decide whether `ai-review-override` may waive a BLOCKED review (#4187).
+ *
+ * Usage:
+ *   bunx rungate ai-review-waiver --repo owner/name --pr <n> --head-sha <sha> \
+ *     [--payload <findings.json>] [--actors a,b]
+ *
+ * Gathers the facts through `gh` and hands them to `decideWaiver`
+ * (`lib/ai-review-waiver.ts`), which holds every condition. Nothing is decided
+ * here. A fact `gh` could not return is passed on as `null`, which the
+ * decision refuses as UNMEASURED: a failed read is never a waiver.
+ *
+ * `--payload` is the round being decided, not yet in the ledger on the route
+ * that adjudicated it. Without it (the unchanged-diff route, where no review
+ * ran) the ledger's own last round is the one decided.
+ *
+ * `--actors` is the allow-list, comma separated; empty or absent means the
+ * repository owner alone.
+ *
+ * Exit 0 prints one `ai-review-waiver: WAIVE` line. Exit WAIVER_REFUSED prints
+ * one `ai-review-waiver: REFUSE <condition>` line naming the first condition
+ * that failed. Every refusal routes through the one constant.
+ */
+
+import { readFileSync } from "node:fs";
+import {
+  AI_REVIEW_LEDGER_READ,
+  readLedger,
+  selectLedgerComment,
+  type ReviewFinding,
+} from "../lib/ai-review-rounds";
+import {
+  AI_REVIEW_WAIVER_MARKER,
+  AI_REVIEW_WAIVER_WINDOW_MS,
+  citedSuccessors,
+  decideWaiver,
+  type WaiverComment,
+  type WaiverLabelEvent,
+  type WaiverRound,
+} from "../lib/ai-review-waiver";
+
+/** The one exit code for "the waiver is refused". */
+export const WAIVER_REFUSED = 1;
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+const API = (process.env.GITHUB_API_URL || "https://api.github.com").replace(/\/$/, "");
+const TOKEN = process.env.GITHUB_TOKEN ?? "";
+
+/**
+ * One REST call. REST through `fetch` and not `gh`: this runs in the job's
+ * last step, after the reviewer, and a `gh` resolved from a PATH the reviewer
+ * may have written is a reader of the facts the waiver is decided on.
+ */
+async function api(path: string, accept = "application/vnd.github+json"): Promise<{ status: number; body: string; link: string }> {
+  try {
+    const r = await fetch(`${API}/${path}`, {
+      headers: { Accept: accept, ...(TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {}), "X-GitHub-Api-Version": "2022-11-28" },
+    });
+    return { status: r.status, body: await r.text(), link: r.headers.get("link") ?? "" };
+  } catch {
+    return { status: 0, body: "", link: "" };
+  }
+}
+
+/** A paginated REST list, flattened; `null` when any page failed. */
+async function list(path: string): Promise<any[] | null> {
+  const out: any[] = [];
+  for (let page = 1; page <= 30; page++) {
+    const r = await api(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    if (r.status !== 200) return null;
+    try {
+      const rows = JSON.parse(r.body);
+      if (!Array.isArray(rows)) return null;
+      out.push(...rows);
+      if (rows.length < 100 || !/rel="next"/.test(r.link)) return out;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function refuse(failed: string, reason: string): never {
+  console.log(`ai-review-waiver: REFUSE ${failed}: ${reason}`);
+  process.exit(WAIVER_REFUSED);
+}
+
+const repo = arg("repo");
+const pr = Number(arg("pr"));
+const headSha = arg("head-sha") ?? "";
+if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(pr) || pr < 1 || !headSha) {
+  refuse("unmeasured", "usage: ai-review-waiver --repo <owner/name> --pr <n> --head-sha <sha> [--payload <path>] [--actors a,b]");
+}
+const owner = repo.split("/")[0];
+const actorsArg = (arg("actors") ?? "").split(",").map(s => s.trim()).filter(Boolean);
+const allowList = actorsArg.length > 0 ? actorsArg : [owner];
+
+const prComments = await list(`repos/${repo}/issues/${pr}/comments`);
+if (prComments === null) refuse("unmeasured", "the pull request's comments could not be listed");
+
+// The ledger's rounds, then the round being decided when it is not in it yet.
+const selection = selectLedgerComment(
+  prComments.map((x: any) => ({ id: x?.id, body: x?.body, login: x?.user?.login, type: x?.user?.type })),
+);
+if (selection.status !== AI_REVIEW_LEDGER_READ) refuse("a", "no readable ledger comment, so the earlier rounds are not known");
+const ledger = readLedger(selection.comment.body);
+if (ledger.status !== AI_REVIEW_LEDGER_READ) refuse("a", "the ledger comment is unreadable, so the earlier rounds are not known");
+const rounds: WaiverRound[] = ledger.rounds.map(r => ({ sha: r.sha, findings: r.findings }));
+
+const payloadPath = arg("payload");
+if (payloadPath) {
+  let findings: ReviewFinding[];
+  try {
+    const raw = JSON.parse(readFileSync(payloadPath, "utf8"));
+    findings = Array.isArray(raw) ? raw : raw?.findings;
+    if (!Array.isArray(findings)) throw new Error("no findings array");
+  } catch (e) {
+    refuse("unmeasured", `the findings payload could not be read: ${(e as Error).message}`);
+  }
+  const lastLedger = rounds[rounds.length - 1];
+  if (lastLedger?.sha === headSha) rounds.pop();
+  rounds.push({ sha: headSha, findings });
+}
+
+// The blobs are read up front: `decideWaiver` asks for them synchronously, and which
+// ones it asks for is known — each blocking finding's file at its round's sha.
+const blobs = new Map<string, string | null>();
+for (const round of rounds) {
+  for (const file of new Set(round.findings.map(f => (typeof f.file === "string" ? f.file : "")).filter(Boolean))) {
+    const encoded = file.split("/").map(encodeURIComponent).join("/");
+    const r = await api(`repos/${repo}/contents/${encoded}?ref=${round.sha}`, "application/vnd.github.raw");
+    blobs.set(`${round.sha}\0${file}`, r.status === 200 ? r.body : null);
+  }
+}
+const readBlob = (sha: string, file: string): string | null => blobs.get(`${sha}\0${file}`) ?? null;
+
+const events = await list(`repos/${repo}/issues/${pr}/events`);
+const labelEvents: WaiverLabelEvent[] | null =
+  events === null
+    ? null
+    : events.map((e: any) => ({
+        event: String(e?.event ?? ""),
+        label: String(e?.label?.name ?? ""),
+        actor: String(e?.actor?.login ?? ""),
+        createdAt: String(e?.created_at ?? ""),
+      }));
+
+const now = new Date();
+const since = new Date(now.getTime() - AI_REVIEW_WAIVER_WINDOW_MS).toISOString();
+const repoComments = await list(`repos/${repo}/issues/comments?since=${since}`);
+const toComment = (x: any): WaiverComment => ({
+  body: String(x?.body ?? ""),
+  createdAt: String(x?.created_at ?? ""),
+  issueNumber: Number(String(x?.issue_url ?? "").split("/").pop()),
+});
+
+const successors = new Map<number, "open" | "closed" | "missing" | null>();
+for (const c of prComments.map(toComment).filter(c => c.body.includes(AI_REVIEW_WAIVER_MARKER))) {
+  for (const n of citedSuccessors(c.body)) {
+    if (successors.has(n)) continue;
+    const r = await api(`repos/${repo}/issues/${n}`);
+    if (r.status === 404) successors.set(n, "missing");
+    else if (r.status !== 200) successors.set(n, null);
+    else {
+      try {
+        const j = JSON.parse(r.body);
+        successors.set(n, j.pull_request ? "missing" : j.state === "open" ? "open" : "closed");
+      } catch {
+        successors.set(n, null);
+      }
+    }
+  }
+}
+
+const decision = decideWaiver({
+  rounds,
+  readBlob,
+  prComments: prComments.map(toComment),
+  repoMarkerComments: repoComments === null ? null : repoComments.map(toComment).filter(c => c.body.includes(AI_REVIEW_WAIVER_MARKER)),
+  labelEvents,
+  allowList,
+  issueState: n => successors.get(n) ?? null,
+  pr,
+  now,
+});
+
+if (!decision.waive) refuse(decision.failed, decision.reason);
+console.log(`ai-review-waiver: WAIVE ${decision.summary}`);
