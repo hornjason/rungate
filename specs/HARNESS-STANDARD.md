@@ -60,7 +60,6 @@ miss turns up, it is a new criterion with its own evidence, never a re-tick of o
 | SC-586 | `buildCommit` names the commit the PR is opened from, because a stale `buildCommit` is the same defect in… |
 | SC-603 | the Ship regression round's new tip is compared against the reviewed commit after `recommit-ship`, not… |
 | SC-604 | the Ship-round mismatch returns SHIP_FAILED on the path the Verify-side mismatch already uses, and no… |
-| SC-621 | the loop is one marked, reachable region that spawns a fresh review of the new tip and is bounded by a cap… |
 | SC-607 | every spawn goes through the one wrapper that brackets it |
 | SC-608 | no prompt derives a duration from a file timestamp any more |
 | SC-629 | the agent is told how to record a wait, and the grade schema declares the field, so the measurement is not… |
@@ -872,7 +871,7 @@ refusing is still what it does when it cannot. The cap is `MAX_SECURITY_REREVIEW
 set to the same number as `MAX_REGRESSIONS`, because that is how many
 remediation rounds can produce new code in the first place.
 
-- [ ] SC-621: workflows/ship.js contains [REREVIEW-LOOP-START, reReviewDecision, MAX_SECURITY_REREVIEWS] — the loop is one marked, reachable region that spawns a fresh review of the new tip and is bounded by a cap declared once, rather than a second refusal under a new name
+- [x] SC-621: workflows/ship.js contains [REREVIEW-LOOP-START, reReviewDecision, MAX_SECURITY_REREVIEWS] — the loop is one marked, reachable region that spawns a fresh review of the new tip and is bounded by a cap declared once, rather than a second refusal under a new name
 - [x] SC-622: specs/HARNESS-STANDARD.md contains [ran out of attempts, remediation round] — the decision and the measurement behind it are written down here, so the next reader finds the reasoning rather than re-deriving it from a loop
 - [x] SC-623: gates/schema.ts contains [SECURITY_REREVIEW_EXHAUSTED, RookAgentSchema] — the third outcome is a schema member with its own refusal and round count, so an exhausted cycle cannot round-trip through the artefact as either of its neighbours
 - [x] SC-624: test/security-verdict-blocks.test.ts contains [could not build the mutant, with the re-review removed the run still reached the PR step] — the spawn is removed from a copy of the source every run, the run is watched refusing rather than shipping, and a renamed spawn aborts the file instead of passing it
