@@ -601,15 +601,16 @@ describe("ai-review-answered: a reply reads the head's measured round (#4022)", 
   });
 
   // #4234: the round shape fleetglass #470's ledger carries at the head the status
-  // read "no measured round" on (head 3f2359549, rungate 0.8.61): every key the
-  // writer records, none named `measured`, the same head on four rounds.
+  // read "no measured round" on (head 3f2359549, rungate 0.8.61): the sixteen keys its
+  // rounds carry (none named `measured`; the writer can also record `unchanged`,
+  // `remedies_dropped` and `unmeasured`), with three rounds on the one head.
   const REAL_ROUND = (verdict: string, findings: unknown) => ({
     at: "2026-12-09T18:40:00Z",
     sha: HEAD,
     merge: "",
     run: "48355723622",
     attempt: 1,
-    identity: "rungate-ai-review-anchor-v1",
+    identity: "file+text+summary@v1",
     version: "0.8.61",
     round: 2,
     turns: 12,
@@ -641,7 +642,7 @@ describe("ai-review-answered: a reply reads the head's measured round (#4022)", 
     });
   }
 
-  test("control: the same rounds with a null findings payload are still 'no measured round'", () => {
+  test("control: a round with a null findings payload is still 'no measured round'", () => {
     const r = runScript({
       threads: answered(),
       runs: ranOk,
