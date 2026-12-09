@@ -18,6 +18,7 @@ import {
   compareVersions,
   namedIssues,
   pinMoveInPatch,
+  reachProofText,
   readUpgradeReach,
   recordReachProof,
   type ConsumerInput,
@@ -116,6 +117,16 @@ describe("the reading over planted pages", () => {
     expect(r.reading).toBe("SHORT");
   });
 
+  test("two pull requests to one version read the earliest, whatever order they arrive in", () => {
+    const early = { ...mv(10, "0.8.61", "rungate-bot", ["rungate-upgrade"]), mergedAt: "2026-12-08T10:00:00Z" };
+    const late = { ...mv(11, "0.8.61", "someone"), mergedAt: "2026-12-09T10:00:00Z" };
+    const prior = mv(9, "0.8.60", "rungate-bot", ["rungate-upgrade"]);
+    for (const moves of [[prior, early, late], [late, early, prior]]) {
+      const r = readUpgradeReach(input({ consumers: [consumer(FG, moves)] }));
+      expect(r.rows.find((x) => x.version === "0.8.61")).toMatchObject({ value: "UPGRADE", pr: 10 });
+    }
+  });
+
   test("a pin still below a release reads NOT_REACHED, never UPGRADE", () => {
     const r = readUpgradeReach(input({ consumers: [consumer(FG, [mv(1, "0.8.60", "rungate-bot", ["rungate-upgrade"])])] }));
     expect(r.rows.map((x) => x.value)).toEqual(["UPGRADE", "NOT_REACHED"]);
@@ -159,6 +170,13 @@ describe("UNMEASURED is never MET", () => {
     expect(r.reason).toContain("limit of 2");
   });
 
+  test("a release that is not a version, or has no publish time, is UNMEASURED and does not throw", () => {
+    const r = readUpgradeReach({ ...UPGRADED, releases: [...REL, { version: "banana", publishedAt: "2026-12-08T10:00:00Z" }] });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.reason).toContain("banana");
+    expect(readUpgradeReach({ ...UPGRADED, releases: [...REL, { version: "0.8.62", publishedAt: "soon" }] }).reading).toBe("UNMEASURED");
+  });
+
   test("no consumer named", () => {
     expect(readUpgradeReach(input()).reading).toBe("UNMEASURED");
   });
@@ -185,6 +203,9 @@ describe("the mutant: a reading that treats HAND as UPGRADE", () => {
     // The mutant read the rows as UPGRADE where the real one reads HAND, so the case can fail.
     const mutated = mod.readUpgradeReach(TODAY);
     expect(mutated.rows.filter((x) => x.value === "UPGRADE").length).toBeGreaterThan(0);
+    // And the case's own assertion goes red under it: the two HAND rows no longer fail.
+    expect(mutated.failing).not.toContain("hornjason/fleetglass 0.8.61: HAND (#267)");
+    expect(mutated.failing).not.toContain("hornjason/asaCommandCenter 0.8.61: HAND (#2844)");
     expect(readUpgradeReach(TODAY).rows.filter((x) => x.value === "UPGRADE")).toHaveLength(0);
     expect(readUpgradeReach(TODAY).reading).toBe("SHORT");
   });
@@ -259,6 +280,11 @@ describe("recording", () => {
     );
     expect(spec).toContain(`- [x] ${FIXTURE}:`);
     expect(spec).toContain(`proved-by: ${proof}`);
+  });
+
+  test("the recorded command carries the flags a re-run reads differently under", () => {
+    const text = reachProofText(readUpgradeReach(UPGRADED), "2026-12-21", [FG], ["--limit 900", "--lane-login rungate-bot"]);
+    expect(text).toContain(`--consumer ${FG} --limit 900 --lane-login rungate-bot`);
   });
 
   test("a SHORT reading writes nothing", () => {

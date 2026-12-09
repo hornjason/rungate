@@ -219,6 +219,8 @@ export function readUpgradeReach(input: ReachInput): ReachReading {
   const lane = input.laneLogin ?? DEFAULT_LANE_LOGIN;
   if (input.releases === null) return unmeasured(input, "the registry could not be read");
   if (input.consumers.length === 0) return unmeasured(input, "no consumer was named");
+  const garbled = input.releases.find((r) => parseVersion(r.version) === null || Number.isNaN(Date.parse(r.publishedAt)));
+  if (garbled !== undefined) return unmeasured(input, `the registry's release "${garbled.version}" is not a version with a publish time`);
   for (const c of input.consumers) {
     if (c.moves === null) return unmeasured(input, `${c.name}'s pull requests could not be read`);
     if (c.pageFilled) {
@@ -228,7 +230,8 @@ export function readUpgradeReach(input: ReachInput): ReachReading {
   const rows: ReachRow[] = [];
   const issues = new Map<string, number[]>();
   for (const c of input.consumers) {
-    const moves = c.moves!;
+    // Oldest first, so a lookup that takes the first match reads the earliest pull request, never an arbitrary one.
+    const moves = [...c.moves!].sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt));
     const releases = input.releases.filter((r) => c.channel === "next" || parseVersion(r.version)!.pre.length === 0);
     if (releases.length < RELEASES_OWED) {
       return unmeasured(
@@ -288,10 +291,16 @@ export function renderUpgradeReach(r: ReachReading): string {
 // ---------------------------------------------------------------- record
 
 /** The `proved-by:` value: `run <date> <command>`, naming both window ends and every consumer. */
-export function reachProofText(r: ReachReading, date: string, consumerArgs: readonly string[]): string {
+export function reachProofText(
+  r: ReachReading,
+  date: string,
+  consumerArgs: readonly string[],
+  /** Flags that change what a re-run reads (`--limit`, `--lane-login`, a non-default `--registry`), already spelled. */
+  extraArgs: readonly string[] = [],
+): string {
   return (
     `run ${date} bun scripts/upgrade-reach-reading.ts --since ${r.since} --until ${r.until} ` +
-    consumerArgs.map((c) => `--consumer ${c}`).join(" ")
+    [...consumerArgs.map((c) => `--consumer ${c}`), ...extraArgs].join(" ")
   );
 }
 
@@ -306,6 +315,7 @@ export function recordReachProof(input: {
   readonly reading: ReachReading;
   readonly criterion: string;
   readonly consumerArgs: readonly string[];
+  readonly extraArgs?: readonly string[];
   readonly date: string;
   readonly specText: string;
   readonly writer: (content: string, id: string, proof: string) => { wrote: boolean };
@@ -315,7 +325,7 @@ export function recordReachProof(input: {
   if (reading.reading !== "MET") {
     return { refusal: `the reading is ${reading.reading}${reading.reason ? `: ${reading.reason}` : ""}; only MET is recorded` };
   }
-  const proof = reachProofText(reading, input.date, input.consumerArgs);
+  const proof = reachProofText(reading, input.date, input.consumerArgs, input.extraArgs);
   const unwritable = runProofWriteRefusal(input.specText, input.criterion, proof, input.writer);
   if (unwritable !== null) return { refusal: unwritable };
   if (input.flip(input.criterion, proof) === 0) return { refusal: `${input.criterion} is not an unticked criterion` };

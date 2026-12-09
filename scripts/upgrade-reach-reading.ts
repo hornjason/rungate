@@ -7,7 +7,7 @@
  *
  * ```sh
  * bun scripts/upgrade-reach-reading.ts --since 2026-12-03 \
- *   --consumer hornjason/fleetglass --consumer hornjason/asaCommandCenter
+ *   --consumer owner/one --consumer owner/two
  * bun scripts/upgrade-reach-reading.ts --since 2026-12-03 --until 2026-12-20 \
  *   --consumer owner/name@next --limit 200 --record
  * ```
@@ -49,6 +49,7 @@ export const UNMEASURED_EXIT = 1;
 
 const DEFAULT_LIMIT = 200;
 const DEFAULT_REGISTRY = "https://registry.npmjs.org";
+const FILES_PER_PR_LISTED = 100;
 
 function refuse(message: string): never {
   process.stderr.write(`upgrade-reach-reading: UNMEASURED: ${message}\n`);
@@ -132,11 +133,15 @@ function fetchConsumer(repo: string, channel: Channel, since: string, until: str
   const prs = listed as RawPr[];
   const moves: PinMove[] = [];
   for (const pr of prs) {
-    if (!pr.files.some((f) => f.path === "package.json")) continue;
+    // `gh pr list` lists at most 100 files per pull request, so a full list may hide package.json: read the files API then too.
+    if (pr.files.length < FILES_PER_PR_LISTED && !pr.files.some((f) => f.path === "package.json")) continue;
     const files = gh(["api", `repos/${repo}/pulls/${pr.number}/files`, "--paginate", "--slurp"]);
     if (!Array.isArray(files)) return { ...base, moves: null, pageFilled: false };
-    const patch = (files.flat() as { filename: string; patch?: string }[]).find((f) => f.filename === "package.json")?.patch;
-    const move = patch === undefined ? null : pinMoveInPatch(patch);
+    const entry = (files.flat() as { filename: string; patch?: string }[]).find((f) => f.filename === "package.json");
+    if (entry === undefined) continue;
+    // A package.json with no patch (a diff too large to show) is a pin move nobody could read: UNMEASURED, never "did not move".
+    if (entry.patch === undefined) return { ...base, moves: null, pageFilled: false };
+    const move = pinMoveInPatch(entry.patch);
     if (move === null) continue;
     moves.push({
       number: pr.number,
@@ -183,6 +188,12 @@ if (args.record) {
     reading,
     criterion: REACH_CRITERION,
     consumerArgs: args.consumers.map((c) => c.arg),
+    // Everything a re-run reads differently under: the page size, the lane login, and a registry that is not the default.
+    extraArgs: [
+      `--limit ${args.limit}`,
+      `--lane-login ${args.lane}`,
+      ...(args.registry === DEFAULT_REGISTRY ? [] : [`--registry ${args.registry}`]),
+    ],
     date: localCalendarDay(),
     specText: readFileSync(join(specsDir, REACH_SPEC), "utf8"),
     writer: withProofLine,
