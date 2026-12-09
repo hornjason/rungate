@@ -566,8 +566,19 @@ describe("#4165: daOwnedFilesNamed reads the DA-owned root files a Files section
     expect(daOwnedFilesNamed(under("- `MY-SUCCESS.md`", "- `SUCCESS.mdx`"))).toEqual([]);
   });
 
-  test("#4143's body at origin/main answers [\"SUCCESS.md\"] (recorded fixture)", () => {
-    const body = readFileSync(join(import.meta.dir, "fixtures", "issue-4143-body.md"), "utf-8");
+  test("#4143's Files section as filed (recorded 2026-12-09) answers [\"SUCCESS.md\"]", () => {
+    const body = [
+      "Claim 5: SUCCESS.md still checks Claim 5 with a run direct ship mode cannot produce.",
+      "",
+      FILES,
+      "",
+      "- `docs/adr/ADR-050-engine-phase-12-a-consumer-runs-the-current-rungate.md:5` (`updated:`), `:33-40` (Decisions 7-9) and `:42-50`.",
+      "- `SUCCESS.md:5` (`updated:`) and `:61-62` (Claim 5's `Check:` sentence).",
+      "",
+      "## How we will know",
+      "",
+      "- `git grep -n projectRoot -- SUCCESS.md` prints nothing.",
+    ].join("\n");
     expect(daOwnedFilesNamed(body)).toEqual(["SUCCESS.md"]);
   });
 });

@@ -9,9 +9,11 @@
         "lib/board-ready-rule.ts",
         "scripts/board-ready.ts",
         "scripts/work-status.ts",
+        "lib/work-status.ts",
         "test/issue-file-overlap.test.ts",
         "test/board-ready-rule.test.ts",
-        "test/work-status.test.ts"
+        "test/work-status.test.ts",
+        "test/work-status-marked-files.test.ts"
       ],
       "issue": 4165
     }

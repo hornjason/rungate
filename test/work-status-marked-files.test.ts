@@ -216,7 +216,7 @@ describe("#3192: dropping the comment read takes the fixture issue out of the ro
   test("real: in the rows. mutant: out of them", async () => {
     const src = readFileSync(LIB_SRC, "utf-8");
     const relative = [...src.matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]);
-    expect(relative.sort()).toEqual(["github", "issue-shape", "markdown-fence"]);
+    expect(relative.sort()).toEqual(["github", "issue-shape", "markdown-fence", "project-state-derivation"]);
 
     const mutantSrc = src
       .replace(/from "\.\/([^"]+)"/g, (_m, name) => `from "${join(ROOT, "lib", `${name}.ts`)}"`)
