@@ -170,6 +170,7 @@ export const BOARD_PIPELINE_FILES: readonly string[] = [
   "lib/package-closure.ts",
   "lib/package-dispatch.ts",
   "lib/path-probe.ts",
+  "lib/project-state-derivation.ts",
   "lib/rule-promotion.ts",
   "lib/rungate-schema.ts",
   "lib/sc-ids.ts",
