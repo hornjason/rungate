@@ -1,4 +1,4 @@
-# generated-sha: 49db4b466e05e131
+# generated-sha: ad05bffebbf3497b
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -4386,7 +4386,7 @@ jobs:
             if [ "${sf_code}" -eq 0 ] && jq -e 'type == "array"' "${root}/sf-queries.json" >/dev/null 2>&1; then
               cp "${root}/sf-queries.json" "${sf_queries}"
             else
-              echo "::warning title=AI review verifier evidence::the same-finding questions could not be written (exit ${sf_code}): $(escape_annotation "${sf_out}"); none is asked, so no reworded re-raise is demoted this round." >&2
+              echo "::warning title=AI review verifier evidence::the same-finding questions could not be written (exit ${sf_code}): $(escape_annotation "${sf_out}"); none is asked." >&2
             fi
           fi
 
@@ -4437,11 +4437,11 @@ jobs:
 
             One entry per finding and one vote per entry. `real` is a JSON boolean, true or false, never a string. If the list is empty or missing, write {{"ballots": []}}.
 
-            Second, read {4}/same-finding-queries.json. It is a JSON list of questions, each with `file`, `summary`, `threadKey` and `heldSummary`. Each asks whether the finding with that `file` and `summary` (in {5}/findings.json) is the SAME defect as the one the earlier thread was opened for, which `heldSummary` describes: the same defect reworded is the same; a different defect that happens to sit on the same line or in the same class is not. Judge sameness from those two descriptions and the evidence above, nothing else. If the list is empty or missing, write nothing for it. Otherwise write {6}/verifier-1/ai-review-same-finding.json and nothing else besides the ballot above:
+            Second, read {4}/same-finding-queries.json, a JSON list of questions (`file`, `summary`, `threadKey`, `heldSummary`). Each asks whether that finding is the SAME defect as the one `heldSummary` describes: reworded is the same; a different defect on the same line or class is not. If the list is empty or missing, write nothing for it. Else also write {5}/verifier-1/ai-review-same-finding.json:
 
             {{"pairs": [{{"file": "<the question''s file, exactly>", "summary": "<the question''s summary, exactly>", "threadKey": "<the question''s threadKey, exactly>", "same": true}}]}}
 
-            One pair per question, in the order asked. `same` is a JSON boolean, true or false, never a string.', steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir) || '' }}
+            One pair per question. `same` is a JSON boolean.', steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir) || '' }}
       - name: Verify the blocking findings, one independent verifier (2 of 3)
         id: ai-review-verifier-2
         continue-on-error: true
@@ -4472,11 +4472,11 @@ jobs:
 
             One entry per finding and one vote per entry. `real` is a JSON boolean, true or false, never a string. If the list is empty or missing, write {{"ballots": []}}.
 
-            Second, read {4}/same-finding-queries.json. It is a JSON list of questions, each with `file`, `summary`, `threadKey` and `heldSummary`. Each asks whether the finding with that `file` and `summary` (in {5}/findings.json) is the SAME defect as the one the earlier thread was opened for, which `heldSummary` describes: the same defect reworded is the same; a different defect that happens to sit on the same line or in the same class is not. Judge sameness from those two descriptions and the evidence above, nothing else. If the list is empty or missing, write nothing for it. Otherwise write {6}/verifier-2/ai-review-same-finding.json and nothing else besides the ballot above:
+            Second, read {4}/same-finding-queries.json, a JSON list of questions (`file`, `summary`, `threadKey`, `heldSummary`). Each asks whether that finding is the SAME defect as the one `heldSummary` describes: reworded is the same; a different defect on the same line or class is not. If the list is empty or missing, write nothing for it. Else also write {5}/verifier-2/ai-review-same-finding.json:
 
             {{"pairs": [{{"file": "<the question''s file, exactly>", "summary": "<the question''s summary, exactly>", "threadKey": "<the question''s threadKey, exactly>", "same": true}}]}}
 
-            One pair per question, in the order asked. `same` is a JSON boolean, true or false, never a string.', steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir) || '' }}
+            One pair per question. `same` is a JSON boolean.', steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir) || '' }}
       - name: Verify the blocking findings, one independent verifier (3 of 3)
         id: ai-review-verifier-3
         continue-on-error: true
@@ -4507,11 +4507,11 @@ jobs:
 
             One entry per finding and one vote per entry. `real` is a JSON boolean, true or false, never a string. If the list is empty or missing, write {{"ballots": []}}.
 
-            Second, read {4}/same-finding-queries.json. It is a JSON list of questions, each with `file`, `summary`, `threadKey` and `heldSummary`. Each asks whether the finding with that `file` and `summary` (in {5}/findings.json) is the SAME defect as the one the earlier thread was opened for, which `heldSummary` describes: the same defect reworded is the same; a different defect that happens to sit on the same line or in the same class is not. Judge sameness from those two descriptions and the evidence above, nothing else. If the list is empty or missing, write nothing for it. Otherwise write {6}/verifier-3/ai-review-same-finding.json and nothing else besides the ballot above:
+            Second, read {4}/same-finding-queries.json, a JSON list of questions (`file`, `summary`, `threadKey`, `heldSummary`). Each asks whether that finding is the SAME defect as the one `heldSummary` describes: reworded is the same; a different defect on the same line or class is not. If the list is empty or missing, write nothing for it. Else also write {5}/verifier-3/ai-review-same-finding.json:
 
             {{"pairs": [{{"file": "<the question''s file, exactly>", "summary": "<the question''s summary, exactly>", "threadKey": "<the question''s threadKey, exactly>", "same": true}}]}}
 
-            One pair per question, in the order asked. `same` is a JSON boolean, true or false, never a string.', steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir) || '' }}
+            One pair per question. `same` is a JSON boolean.', steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir) || '' }}
       - name: Gather the verifiers' same-finding votes, each from its own directory
         id: ai-review-same-finding-collect
         env:
@@ -4528,12 +4528,12 @@ jobs:
 
           ballots="${AI_REVIEW_BALLOT_DIR:-}"
           if [ -z "${ballots}" ] || [ ! -d "${ballots}" ] || [ -z "${GITHUB_OUTPUT:-}" ]; then
-            echo "::warning title=AI review verifier evidence::the verifiers' ballot directory is unknown; no same-finding vote is read, so no reworded re-raise is demoted this round." >&2
+            echo "::warning title=AI review verifier evidence::the verifiers' ballot directory is unknown; no same-finding vote is read." >&2
             exit 0
           fi
           flat="${ballots}/same-finding"
           if ! mkdir -p "${flat}"; then
-            echo "::warning title=AI review verifier evidence::the same-finding directory could not be made; no same-finding vote is read, so no reworded re-raise is demoted this round." >&2
+            echo "::warning title=AI review verifier evidence::the same-finding directory could not be made; no same-finding vote is read." >&2
             exit 0
           fi
           copied=0
@@ -4544,7 +4544,7 @@ jobs:
             fi
           done
           if ! echo "same_finding_dir=${flat}" >> "${GITHUB_OUTPUT}"; then
-            echo "::warning title=AI review verifier evidence::the same-finding directory could not be published; no same-finding vote is read, so no reworded re-raise is demoted this round." >&2
+            echo "::warning title=AI review verifier evidence::the same-finding directory could not be published; no same-finding vote is read." >&2
             exit 0
           fi
           echo "ai-review same-finding votes: ${copied} of 3 verifier file(s) gathered"

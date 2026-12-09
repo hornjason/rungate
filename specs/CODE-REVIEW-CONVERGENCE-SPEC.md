@@ -3027,6 +3027,8 @@ in this table. That is the second time this document has nearly taken a
 fabricated number from a secondary source, and it is why the `Cited` class
 requires a retrievable primary source rather than a plausible one.
 
+The same-finding vote that demotes a reworded re-raise of a `split to #N` finding (#4106, #4196) rides the three verifiers this section already convenes, with no further invocation and no further spend. The evidence step writes the questions, one for each blocking finding that sits on a thread with an open `split to #N` reply; each verifier answers them in `ai-review-same-finding.json` beside its own ballot; a harness step gathers the three into one flat directory, and the two steps that read the suppression gate name it in `AI_REVIEW_SAME_FINDING_BALLOT_DIR`. A verifier that wrote no file leaves the directory short, and a short directory demotes nothing.
+
 [huang]: https://arxiv.org/abs/2310.01798
 [self]: https://arxiv.org/abs/2404.13076
 [casc]: https://arxiv.org/html/2605.06350v1
