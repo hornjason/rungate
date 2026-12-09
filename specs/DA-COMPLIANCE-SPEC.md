@@ -148,7 +148,7 @@ specs/DA-COMPLIANCE-SPEC.md   -- this spec: criteria tables + baseline scores
 | Criterion | Reason in full |
 |---|---|
 | SC-440 — `workflows/ship.js` GRADE phase does not contain `Grade each agent` | Retired by ADR-051 (#4198, CRC-M21). It read `workflows/ship.js`, which the pipeline deletion removes; ticked, it would assert over a missing file. The grading it protected is done by `lib/transcript-checker.ts` (SC-437 to SC-439), which stay ticked. |
-| SC-441 — `workflows/ship-and-heal.js` contains `COMPLIANCE_LOW` | Retired by ADR-051 (#4198, CRC-M21). It read `workflows/ship-and-heal.js`, the heal loop's launcher, deleted with the pipeline; lane workers never ran it. |
+| SC-441 — `workflows/ship-and-heal.js` contains `COMPLIANCE_LOW` | Retired by ADR-051 (#4198, CRC-M21). It read `workflows/ship-and-heal.js`, the heal loop's launcher, deleted with the pipeline. |
 | SC-442 — `workflows/ship-and-heal.js` contains `gradeResult` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-441. |
 | SC-450 — `workflows/ship-and-heal.js` contains `MAX_HEAL_SPAWNS` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-441. The cap went with the loop it bounded. |
 
