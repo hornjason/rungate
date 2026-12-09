@@ -9065,8 +9065,8 @@ export function buildReviewRunScript(version: string, depth: ReviewDepthDecision
   // because the waiver never arms auto-merge (CRC-F6).
   const blockedWaived =
     `This pull request carries the '${AI_REVIEW_OVERRIDE_LABEL}' label and ` +
-    `the review BLOCKED it, so this check passes on the owner's standing ` +
-    `waiver for a loop of shifting findings; it covers the ai-review check ` +
+    `the review BLOCKED it, so this check passes on the waiver an allow-listed account's label gives ` +
+    `for a loop of shifting findings; it covers the ai-review check ` +
     `only, and test and every other required check must still pass. It does ` +
     `NOT auto-merge: land it with verify-merge-ref --by-hand and a plain ` +
     `merge at that SHA.`;

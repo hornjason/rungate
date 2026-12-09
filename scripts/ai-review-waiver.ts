@@ -134,8 +134,9 @@ const blobs = new Map<string, string | null>();
 for (const round of rounds) {
   for (const file of new Set(round.findings.map(f => (typeof f.file === "string" ? f.file : "")).filter(Boolean))) {
     const encoded = file.split("/").map(encodeURIComponent).join("/");
+    if (round.sha === "") { blobs.set(`\0${file}`, null); continue; }
     const r = await api(`repos/${repo}/contents/${encoded}?ref=${round.sha}`, "application/vnd.github.raw");
-    blobs.set(`${round.sha}\0${file}`, r.status === 200 ? r.body : null);
+    blobs.set(`${round.sha}\0${file}`, r.status === 200 && round.sha !== "" ? r.body : null);
   }
 }
 const readBlob = (sha: string, file: string): string | null => blobs.get(`${sha}\0${file}`) ?? null;

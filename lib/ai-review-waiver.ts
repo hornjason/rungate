@@ -109,7 +109,7 @@ const BLOCKING = (f: ReviewFinding): boolean =>
  * lets a known security bug past a read review.
  */
 const SECURITY =
-  /secur|secret|credential|token|password|passwd|api[ _-]?key|private[ _-]?key|(signing|ssh|deploy)[ _-]?key|\bleak|expos(e|ing|ure)|permission|privilege|authori[sz]|authenticat|\bauth\b|inject|vulnerab|\bxss\b|\bcsrf\b|\bssrf\b|traversal|exfiltrat|escalat|sanitiz|unsafe|\bcve-/i;
+  /secur|secret|credential|token|password|passwd|api[ _-]?key|private[ _-]?key|(signing|ssh|deploy)[ _-]?key|\bleak|expos(e|ing|ure)|permission|privilege|authori[sz]|authenticat|\bauth\b|inject|vulnerab|\bxss\b|\bcsrf\b|\bssrf\b|traversal|exfiltrat|escalat|sanitiz|unsafe|\bcve-|\brce\b|code[ _-]?execution|command[ _-]?injection|arbitrary[ _-]?(code|command)|remote[ _-]?code|\bexec(ute)?\b.*(untrusted|user|branch)|spoof|impersonat|forg(e|ed|ery)|bypass|\bshell\b|eval\(/i;
 
 /** Keywords a `name(...) {` line can start with that are not a function. */
 const NOT_A_FUNCTION = new Set(["if", "for", "while", "switch", "catch", "else", "return", "with", "do", "try"]);
@@ -123,6 +123,26 @@ const FUNCTION_START: RegExp[] = [
 ];
 
 /**
+ * True when a brace-delimited function opened on line index `from` has closed
+ * before line index `to`: the cited line is then top-level code after it, and
+ * must not be attributed to it. A header that opens no brace (an expression
+ * arrow, a Python def) is never reported closed. Braces inside strings are
+ * counted; the cost is a wrong `null`, which the decision treats as unmeasured.
+ */
+function closedBefore(lines: string[], from: number, to: number): boolean {
+  let depth = 0;
+  let opened = false;
+  for (let j = from; j < to; j++) {
+    for (const ch of lines[j]) {
+      if (ch === "{") { depth++; opened = true; }
+      else if (ch === "}") depth--;
+    }
+    if (opened && depth <= 0) return true;
+  }
+  return false;
+}
+
+/**
  * The name of the function the 1-indexed `line` sits in: the nearest line at
  * or above it that opens one. `null` when none does, which the decision
  * treats as unmeasured rather than as "the same function" — two unknowns are
@@ -134,7 +154,7 @@ export function enclosingFunction(source: string, line: number): string | null {
   for (let i = line - 1; i >= 0; i--) {
     for (const re of FUNCTION_START) {
       const m = re.exec(lines[i]);
-      if (m && !NOT_A_FUNCTION.has(m[1])) return m[1];
+      if (m && !NOT_A_FUNCTION.has(m[1])) return closedBefore(lines, i, line - 1) ? null : m[1];
     }
   }
   return null;

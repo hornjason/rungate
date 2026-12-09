@@ -82,6 +82,13 @@ describe("decideWaiver (#4187)", () => {
     }
   });
 
+  test("refuses a code-execution or spoofing wording a security finding also takes (round 2)", () => {
+    for (const text of ["Branch name is interpolated into a run: step, giving remote code execution on the runner", "the actor can be spoofed", "an RCE on the runner"]) {
+      const d = decideWaiver(base({ rounds: [round("a1", "one"), round("b2", "two"), round("c3", text)] }));
+      expect(d, text).toMatchObject({ waive: false, failed: "b" });
+    }
+  });
+
   test("refuses rounds on two functions and names condition a", () => {
     const readBlob = (sha: string) => (sha === "b2" ? "function elsewhere() {\n  a;\n  b;\n  c;\n  d;\n  e;\n  f;\n  g;\n}" : SOURCE);
     const d = decideWaiver(base({ readBlob }));
@@ -153,6 +160,9 @@ describe("helpers", () => {
     expect(enclosingFunction(SOURCE, 2)).toBe("other");
     expect(enclosingFunction("const x = 1;\nconst y = 2;", 2)).toBeNull();
     expect(enclosingFunction(SOURCE, 99)).toBeNull();
+    // top-level code after a closed function belongs to no function (round 2)
+    expect(enclosingFunction("function alpha() {\n  a;\n}\nconst T = [\n  1,\n];", 5)).toBeNull();
+    expect(enclosingFunction("function alpha() {\n  a;\n}\nconst T = [\n  1,\n];", 2)).toBe("alpha");
     expect(enclosingFunction("const f = async (a: number) => {\n  return a;\n}", 2)).toBe("f");
   });
 
