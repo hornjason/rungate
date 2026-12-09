@@ -64,6 +64,8 @@ remote.
 7. **Merge pinned:** `{{CLI}} verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
+   A release PR merges the way the repository's release guide says: when the tag sits on the release branch's commit,
+   use `gh pr merge <PR> --merge --auto --match-head-commit <sha>` instead, because a squash leaves that commit off main and the release cannot be published from it.
    A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
    `ai-review` check with no `Important` thread is carried replies, not a finding: reply to each thread, then `gh run rerun`
    the ai-review run. A blocking finding: push the fix, arm again, then reply and resolve. An advisory

@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: e2b955dda837e585
+generated-sha: 7a7a8f25b82462f0
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -65,6 +65,8 @@ remote.
 7. **Merge pinned:** `bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
+   A release PR merges the way the repository's release guide says: when the tag sits on the release branch's commit,
+   use `gh pr merge <PR> --merge --auto --match-head-commit <sha>` instead, because a squash leaves that commit off main and the release cannot be published from it.
    A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
    `ai-review` check with no `Important` thread is carried replies, not a finding: reply to each thread, then `gh run rerun`
    the ai-review run. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
