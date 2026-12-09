@@ -897,7 +897,7 @@ describe("#3557: a needs: run criterion's successor asks for the run proof, neve
     expect(body).toContain("Name the command that takes the reading, and what it must print for the criterion to be met.");
   });
 
-  test("#4178: a pre-PR artefact criterion (CRC-A1, CRC-A2) still names the recorder", () => {
+  test("#4178: a pre-PR artefact criterion (the rule-checked ones) still names the recorder", () => {
     for (const id of ["CRC-A1", "CRC-A2"]) {
       const text = RUN_SPEC.replaceAll("TST-1", id);
       const p = planSuccessors({ number: 5, names: [id] }, [{ id, source: "specs/FIX.md" }], path => (path === "specs/FIX.md" ? text : null), MILESTONES);
