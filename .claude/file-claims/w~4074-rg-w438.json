@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4074-rg-w438",
+      "paths": [
+        "lib/rungate-upgrade.ts",
+        "lib/cli-commands.ts",
+        "bin/rungate.ts",
+        "test/rungate-upgrade.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
+      ],
+      "issue": 4074
+    }
+  ]
+}
