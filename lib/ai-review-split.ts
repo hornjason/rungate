@@ -200,10 +200,15 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
         if (r === null || typeof r !== "object") continue;
         const reply = r as { body?: unknown; login?: unknown };
         if (typeof reply.login !== "string" || !sameLogin(reply.login, pipelineAccount)) continue;
-        for (const n of splitTargets(reply.body)) {
+        if (typeof reply.body !== "string") continue;
+        // Each `split to #N` owns the text up to the next one, so a reply that
+        // names two issues does not hand each the other's quote.
+        const marks = [...reply.body.matchAll(SPLIT_TO)];
+        marks.forEach((m, i) => {
+          const n = String(m[1]);
           if (!named.includes(n)) named.push(n);
-          (replyTexts[n] ??= []).push(reply.body as string);
-        }
+          (replyTexts[n] ??= []).push((reply.body as string).slice(m.index ?? 0, marks[i + 1]?.index ?? undefined));
+        });
       }
     }
     const issues =
@@ -311,7 +316,7 @@ export function splitDemotionFromThreads(
         const bodyQuotes = quotesFileLine(issue.body, f.file, f.line);
         const replyQuotes = (thread.replyTexts[n] ?? []).some(t => quotesFileLine(t, f.file as string, f.line as number));
         if (!bodyQuotes && !replyQuotes) continue;
-        const quoter = bodyQuotes ? "its body quotes" : "its reply quotes";
+        const quoter = bodyQuotes ? "its body quotes" : "the reply quotes";
         return {
           demote: true,
           reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
