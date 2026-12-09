@@ -927,7 +927,7 @@ describe("the refusals, each proved against the mutant", () => {
 
     test("a short print names the Criteria field and the command that writes it; a met print does not", () => {
       const short = formatReading(takeReading(coverage, withUncovered(false)));
-      expect(short).toContain("board's Criteria field");
+      expect(short).toContain("board Criteria field");
       expect(short).toContain("issue body is not read");
       expect(short).toContain("rungate board-mirror --field Criteria --write");
       const met = formatReading(takeReading(coverage, completeBoard()));
