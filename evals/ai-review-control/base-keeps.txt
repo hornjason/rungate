@@ -1669,15 +1669,7 @@ test/selection-path-safety.test.ts
 test/self-inflicted-ratio.test.ts
 test/setup-bun-per-runner-home.test.ts
 test/ship-and-heal.test.ts
-test/ship-ceremony-tier-floor.test.ts
-test/ship-collect-destination.test.ts
-test/ship-collect-target.test.ts
-test/ship-config-unresolved.test.ts
-test/ship-failure-report.test.ts
-test/ship-gate-refusal-intake.test.ts
 test/ship-launch-scriptpath.test.ts
-test/ship-local-env-clause.test.ts
-test/ship-mcp-migration.test.ts
 test/ship-mode.test.ts
 test/ship-never-writes-main.test.ts
 test/ship-phase-ordering-mutation.test.ts
