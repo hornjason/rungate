@@ -160,7 +160,7 @@ const toComment = (x: any): WaiverComment => ({
 });
 
 const successors = new Map<number, "open" | "closed" | "missing" | null>();
-for (const c of prComments.map(toComment).filter(c => c.body.includes(AI_REVIEW_WAIVER_MARKER))) {
+for (const c of prComments.map(toComment).filter(c => c.body.trimStart().startsWith(AI_REVIEW_WAIVER_MARKER))) {
   for (const n of citedSuccessors(c.body)) {
     if (successors.has(n)) continue;
     const r = await api(`repos/${repo}/issues/${n}`);
@@ -181,7 +181,7 @@ const decision = decideWaiver({
   rounds,
   readBlob,
   prComments: prComments.map(toComment),
-  repoMarkerComments: repoComments === null ? null : repoComments.map(toComment).filter(c => c.body.includes(AI_REVIEW_WAIVER_MARKER)),
+  repoMarkerComments: repoComments === null ? null : repoComments.map(toComment).filter(c => c.body.trimStart().startsWith(AI_REVIEW_WAIVER_MARKER)),
   labelEvents,
   allowList,
   issueState: n => successors.get(n) ?? null,

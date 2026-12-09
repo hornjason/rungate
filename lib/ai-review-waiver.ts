@@ -40,8 +40,8 @@ import { AI_REVIEW_LEDGER_FINDING_TEXT, carryKey } from "./ai-review-rounds";
 import type { ReviewFinding } from "./ai-review-rounds";
 import { AI_REVIEW_OVERRIDE_LABEL, AI_REVIEW_SEVERITIES } from "./scaffold/ai-review-step";
 
-/** The HTML comment that makes a pull request comment a waiver record. */
-export const AI_REVIEW_WAIVER_MARKER = "<!-- rungate:ai-review-waiver:v1 -->";
+/** The visible opening text that makes a pull request comment a waiver record (not an HTML comment: search may not index one; helm note, #4187). */
+export const AI_REVIEW_WAIVER_MARKER = "ai-review waiver:";
 
 /** Rounds the loop must span. */
 export const AI_REVIEW_WAIVER_ROUNDS = 3;
@@ -163,7 +163,7 @@ const refuse = (failed: WaiverCondition, reason: string): WaiverDecision => ({ w
 const asText = (v: unknown): string => (typeof v === "string" ? v : "");
 
 function marker(c: WaiverComment): boolean {
-  return c.body.includes(AI_REVIEW_WAIVER_MARKER);
+  return c.body.trimStart().startsWith(AI_REVIEW_WAIVER_MARKER);
 }
 
 /** The issue numbers a marker comment cites as `successor: #N` / `successor #N`, in order, deduplicated. */
