@@ -895,6 +895,32 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: its citations resolve", () => {
     ).toEqual([]);
   });
 
+  test("Phase 3's row is EXITED on #3755's head and states N and the outcome set of both halves (#4170)", () => {
+    // Phase 3's exit condition asks for N readings with N and the full outcome
+    // set stated. The fourteenth readings (#3723, banked by #3755) are that
+    // reading; the row stayed PENDING, which kept milestone 6 open.
+    const row = readingRows(body!).find(r => r.phase === "3");
+    expect(row, "the Readings-taken table has no phase 3 row").toBeDefined();
+    expect(row!.verdict).toMatch(/^EXITED 2026-12-05$/);
+    expect(row!.pr).toBe("#3755");
+    expect(row!.head).toBe("`eaca66f0fea8fe85e5f482ecf8756102feca88a6`");
+    expect(row!.criteria).toBe("CRC-A4");
+    // N and the outcome set, for each arm of each half.
+    expect(row!.observed).toMatch(/N=3 per arm/);
+    const second = row!.observed.split("**Second half (`stale-doc-line`):**")[1];
+    expect(second, "the second half is stated").toBeDefined();
+    const [secondHalf, firstHalf] = second.split("**First half:**");
+    expect(firstHalf, "the first half is stated").toBeDefined();
+    for (const [name, text] of [["second", secondHalf], ["first", firstHalf]] as const) {
+      expect(text, `${name} half: planted arm outcome set`).toMatch(/DETECTED.{0,6}×3/);
+      expect(text, `${name} half: clean arm outcome set`).toMatch(/QUIET.{0,6}×3/);
+    }
+    // The negative control did not occur, and the limits are named.
+    expect(row!.observed).toMatch(/no arm rests on a single `DETECTED`/);
+    expect(row!.observed).toMatch(/a reading, not a rate/);
+    expect(row!.observed).toMatch(/other `CLAUDE\.md` lines/);
+  });
+
   test("an EXITED row with no evidence is caught, so the case above can fail", () => {
     // Planted, not described. The real table cannot be made to lie on demand,
     // and the previous case passes against a tree where every phase is PENDING
