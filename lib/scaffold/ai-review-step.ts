@@ -3361,7 +3361,7 @@ export const AI_REVIEW_FILE_SHAPED_PATHS: readonly string[] = [
  * A RUNNER ROOT is a directory one or two levels below the home that holds a
  * `.runner` file NOT newer than the job's baseline — the runner wrote it at
  * registration. A `.runner` the job itself wrote makes no root, and is reported
- * as an outside write like any file. The list above is now RELATIVE to a root
+ * as an outside write like any file. The list below is now RELATIVE to a root
  * (`_diag`, `_work/_temp`, `.runner_migrated`), emitted by
  * `runnerRootsScript` as `find` arguments anchored at each root's absolute path.
  * Nothing else under a root is subtracted, so `<root>/_work/<repo>` stays refused,
@@ -3533,7 +3533,7 @@ export function runnerDeepScript(): string {
         \${runner_excl[@]+"\${runner_excl[@]}"} 2>/dev/null
     done <<< "\${runner_roots}" | head -50 || true)
     if [ -n "\${runner_deep}" ]; then
-      outside=$(printf '%s\\n%s\\n' "\${outside}" "\${runner_deep}" | sed '/^$/d' | sort -u | head -50)
+      outside=$(printf '%s\\n%s\\n' "\${outside}" "\${runner_deep}" | sed '/^$/d' | sort -u | head -50) || true
     fi
   fi`;
 }
@@ -3563,7 +3563,7 @@ export function runnerRootsScript(): string {
   runner_excl=()
   while IFS= read -r runner_root; do
     [ -n "\${runner_root}" ] || continue
-    runner_glob=$(printf '%s' "\${runner_root}" | sed 's/[][*?\\\\]/\\\\&/g')
+    runner_glob=$(printf '%s' "\${runner_root}" | sed 's/[][*?\\\\]/\\\\&/g') || continue
 ${entries}
   done <<< "\${runner_roots}"`;
 }
@@ -12557,7 +12557,8 @@ ${AI_REVIEW_RUNTIME_CONFIG_PATHS.map((p, i) => {
   fi
 
   if [ -n "\${outside}" ]; then
-    echo "::error title=${AI_REVIEW_OUTSIDE_TITLE}::${wroteOutside}: $(escape_annotation "\${outside}") — runner roots read (#4166): $(escape_annotation "$(printf '%s' "\${runner_roots:-none}" | tr '\\n' ' ')")" >&2
+    runner_roots_line=$(printf '%s' "\${runner_roots:-none}" | tr '\\n' ' ') || true
+    echo "::error title=${AI_REVIEW_OUTSIDE_TITLE}::${wroteOutside}: $(escape_annotation "\${outside}") — runner roots read (#4166): $(escape_annotation "\${runner_roots_line}")" >&2
     # The annotation is emitted HERE and the exit is DEFERRED to the end of
     # the step, which is not the same thing as warning. Both readings refuse;
     # exiting here would mean a reviewer that edited the tree AND touched

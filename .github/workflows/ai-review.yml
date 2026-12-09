@@ -1,4 +1,4 @@
-# generated-sha: 629afed6e5f3230e
+# generated-sha: 3e7a5b7546473429
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -2644,7 +2644,7 @@ jobs:
             runner_excl=()
             while IFS= read -r runner_root; do
               [ -n "${runner_root}" ] || continue
-              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g')
+              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g') || continue
               runner_excl+=( ! -path "${runner_glob}/_diag" ! -path "${runner_glob}/_diag/*" )
               runner_excl+=( ! -path "${runner_glob}/_work/_temp" ! -path "${runner_glob}/_work/_temp/*" )
               runner_excl+=( ! -path "${runner_glob}/.runner_migrated" )
@@ -2679,7 +2679,7 @@ jobs:
                   ${runner_excl[@]+"${runner_excl[@]}"} 2>/dev/null
               done <<< "${runner_roots}" | head -50 || true)
               if [ -n "${runner_deep}" ]; then
-                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50)
+                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50) || true
               fi
             fi
 
@@ -2706,7 +2706,8 @@ jobs:
             fi
 
             if [ -n "${outside}" ]; then
-              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ')")" >&2
+              runner_roots_line=$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ') || true
+              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "${runner_roots_line}")" >&2
               outside_refused=1
             fi
           fi
@@ -3044,7 +3045,7 @@ jobs:
             runner_excl=()
             while IFS= read -r runner_root; do
               [ -n "${runner_root}" ] || continue
-              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g')
+              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g') || continue
               runner_excl+=( ! -path "${runner_glob}/_diag" ! -path "${runner_glob}/_diag/*" )
               runner_excl+=( ! -path "${runner_glob}/_work/_temp" ! -path "${runner_glob}/_work/_temp/*" )
               runner_excl+=( ! -path "${runner_glob}/.runner_migrated" )
@@ -3079,7 +3080,7 @@ jobs:
                   ${runner_excl[@]+"${runner_excl[@]}"} 2>/dev/null
               done <<< "${runner_roots}" | head -50 || true)
               if [ -n "${runner_deep}" ]; then
-                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50)
+                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50) || true
               fi
             fi
 
@@ -3106,7 +3107,8 @@ jobs:
             fi
 
             if [ -n "${outside}" ]; then
-              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ')")" >&2
+              runner_roots_line=$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ') || true
+              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "${runner_roots_line}")" >&2
               outside_refused=1
             fi
           fi
@@ -3444,7 +3446,7 @@ jobs:
             runner_excl=()
             while IFS= read -r runner_root; do
               [ -n "${runner_root}" ] || continue
-              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g')
+              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g') || continue
               runner_excl+=( ! -path "${runner_glob}/_diag" ! -path "${runner_glob}/_diag/*" )
               runner_excl+=( ! -path "${runner_glob}/_work/_temp" ! -path "${runner_glob}/_work/_temp/*" )
               runner_excl+=( ! -path "${runner_glob}/.runner_migrated" )
@@ -3479,7 +3481,7 @@ jobs:
                   ${runner_excl[@]+"${runner_excl[@]}"} 2>/dev/null
               done <<< "${runner_roots}" | head -50 || true)
               if [ -n "${runner_deep}" ]; then
-                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50)
+                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50) || true
               fi
             fi
 
@@ -3506,7 +3508,8 @@ jobs:
             fi
 
             if [ -n "${outside}" ]; then
-              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ')")" >&2
+              runner_roots_line=$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ') || true
+              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "${runner_roots_line}")" >&2
               outside_refused=1
             fi
           fi
@@ -4611,7 +4614,7 @@ jobs:
             runner_excl=()
             while IFS= read -r runner_root; do
               [ -n "${runner_root}" ] || continue
-              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g')
+              runner_glob=$(printf '%s' "${runner_root}" | sed 's/[][*?\\]/\\&/g') || continue
               runner_excl+=( ! -path "${runner_glob}/_diag" ! -path "${runner_glob}/_diag/*" )
               runner_excl+=( ! -path "${runner_glob}/_work/_temp" ! -path "${runner_glob}/_work/_temp/*" )
               runner_excl+=( ! -path "${runner_glob}/.runner_migrated" )
@@ -4646,7 +4649,7 @@ jobs:
                   ${runner_excl[@]+"${runner_excl[@]}"} 2>/dev/null
               done <<< "${runner_roots}" | head -50 || true)
               if [ -n "${runner_deep}" ]; then
-                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50)
+                outside=$(printf '%s\n%s\n' "${outside}" "${runner_deep}" | sed '/^$/d' | sort -u | head -50) || true
               fi
             fi
 
@@ -4673,7 +4676,8 @@ jobs:
             fi
 
             if [ -n "${outside}" ]; then
-              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ')")" >&2
+              runner_roots_line=$(printf '%s' "${runner_roots:-none}" | tr '\n' ' ') || true
+              echo "::error title=AI review wrote outside the checkout::the reviewer wrote OUTSIDE the checkout, to a path the runtime does not own. The tool grant anchors at the working directory, so this was permitted; on a shared self-hosted runner \$HOME persists between jobs, so a file here reaches another repository's build (#843 finding 1). The runtime's own directories are subtracted before this fires — .claude/.last-cleanup, .claude/cache, .npm/_logs as inert state, and .claude.json, .claude/settings.json, .claude/plugins, .claude/backups, .claude/state, .claude/sessions, .bun/install/cache, .claude/projects, .claude/downloads, .gitconfig, .npm/_npx as runtime config reported separately as UNMEASURED (#871) — and those cover every path two measured runs produced (#866). The CI runner's own diagnostics are subtracted too, below each runner root (a directory one or two levels under \$HOME holding a .runner file written before this job began) — _diag, _work/_temp, .runner_migrated — because on a pool whose runners share a home directory those are written by SIBLING runner processes building other repositories, continuously and by design (#877). What is left is neither the runtime nor the runner. A sibling runner's _work checkout is NOT subtracted: a write there is another repository's source tree and is the finding, not the floor. If this runner is self-hosted, whatever else shares its home has still never been read, and the path below is the reading that would start that. Paths: $(escape_annotation "${outside}") — runner roots read (#4166): $(escape_annotation "${runner_roots_line}")" >&2
               outside_refused=1
             fi
           fi

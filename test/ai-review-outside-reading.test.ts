@@ -1120,6 +1120,16 @@ describe("AC-8 (#866/#871): the runtime's own directories are subtracted", () =>
         expect(outsideLine(r)).toContain(direct);
       });
 
+      test("a .runner three levels down makes no root (the marker depth bound)", () => {
+        const f = fixture();
+        const { path, sha } = runBaseline(f);
+        plantRoot(f, join("a", "b", "c"));
+        const log = plant(f, join("a", "b", "c", "_diag"));
+        const r = runDrift(f, path, sha);
+        expect(r.code, "a marker four components down made a root").not.toBe(0);
+        expect(outsideLine(r)).toContain(log);
+      });
+
       test("the refusal names the runner roots it read", () => {
         const f = fixture();
         const { path, sha } = runBaseline(f);
