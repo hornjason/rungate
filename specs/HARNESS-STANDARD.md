@@ -93,7 +93,7 @@ miss turns up, it is a new criterion with its own evidence, never a re-tick of o
 | SC-689 | the chooser is APPLIED to the tier the phases read, at one site, below the downgrade; a floor that is… |
 | SC-690 | the existing CLI downgrade survives the change, because replacing a broken one-way clamp with a guard that… |
 | SC-853 | a marked guard treats an empty `filesChanged` from a SUCCESSFUL implement as a failure and stops the run.… |
-| SC-854 | ${said}] — the refusal NAMES what the agent said it did. On the measured run `testOutput` explained the… |
+| SC-854 | the refusal "reported success and changed no files" NAMES what the agent said it did; on the measured run `testOutput` explained the… |
 | SC-867 | the refusal moved below the loop rather than gaining a currency term, and exhaustion holding findings… |
 | SC-871 | a run refuses before IMPLEMENT when the issue has an open PR this run is not standing on, and resuming… |
 | SC-872 | the issue number and repo slug are validated before they are interpolated into the lookup command, and… |
