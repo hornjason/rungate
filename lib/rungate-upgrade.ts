@@ -97,13 +97,18 @@ export interface UpgradeOptions {
 }
 
 export function realExec(cmd: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}): ExecResult {
-  const proc = Bun.spawnSync([cmd, ...args], {
-    cwd: opts.cwd,
-    env: { ...process.env, ...(opts.env ?? {}) } as Record<string, string>,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  return { code: proc.exitCode ?? 1, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+  try {
+    const proc = Bun.spawnSync([cmd, ...args], {
+      cwd: opts.cwd,
+      env: { ...process.env, ...(opts.env ?? {}) } as Record<string, string>,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return { code: proc.exitCode ?? 1, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+  } catch (e) {
+    // A binary that is not on PATH throws instead of exiting: report it as a non-zero exit so the caller's failure path restores the tree.
+    return { code: 127, stdout: "", stderr: `could not run ${cmd}: ${e instanceof Error ? e.message : String(e)}` };
+  }
 }
 
 export async function realReadRegistry(registry: string, version: string): Promise<RegistryReading> {
@@ -239,7 +244,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const goHome = () => (detached ? git("checkout", "-q", "--detach", headSha) : git("checkout", "-q", headRef));
 
   // One pull request per version: an open one is the answer.
-  const existing = exec("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url"], { cwd: root });
+  const existing = exec("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url // empty"], { cwd: root });
   if (existing.code === 0 && existing.stdout.trim() !== "") {
     out(`${PINNED_PACKAGE} ${version}: a pull request is already open: ${existing.stdout.trim()}`);
     return 0;

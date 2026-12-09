@@ -112,7 +112,11 @@ async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
     }
     if (cmd === "gh") {
       if (args[0] === "auth") return { code: f.authToken ? 0 : 1, stdout: "", stderr: "" };
-      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: f.openPr ?? "", stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") {
+        // gh prints jq's null as the text "null" unless the query says `// empty`.
+        const empty = args[args.indexOf("-q") + 1]?.endsWith("// empty");
+        return { code: 0, stdout: f.openPr ?? (empty ? "" : "null\n"), stderr: "" };
+      }
       if (args[0] === "label" && args[1] === "create" && f.labelCreateError) return { code: 1, stdout: "", stderr: f.labelCreateError };
       if (args[0] === "label" && args[1] === "list") return { code: 0, stdout: f.labelListed ? `bug\n${UPGRADE_LABEL}\n` : "bug\n", stderr: "" };
       if (args[0] === "pr" && args[1] === "create" && f.prCreateError) return { code: 1, stdout: "", stderr: f.prCreateError };
@@ -330,6 +334,14 @@ describe("rungate upgrade", () => {
       expect(r.out.join("\n")).toContain("not an exact version");
       expect(r.calls).toEqual([]);
     }
+  });
+});
+
+describe("realExec", () => {
+  test("SC-2855: a binary that is not on PATH is a non-zero exit, not a thrown error", () => {
+    const r = realExec("rungate-no-such-binary-4074", []);
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toContain("rungate-no-such-binary-4074");
   });
 });
 
