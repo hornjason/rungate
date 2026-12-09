@@ -382,6 +382,12 @@ export interface DeclaredWork {
    * so until then it is planned, named apart, and never unaccounted.
    */
   planned?: string;
+  /**
+   * origin/main ticks this criterion and the tree being read does not — #4167.
+   * The tree is older than main, so its carrier closing on main is expected:
+   * named apart in {@link Reading.later}, never unaccounted.
+   */
+  tickedOnMain?: true;
 }
 
 /**
@@ -400,7 +406,8 @@ export function declaredWorkUnaccounted(b: BoardSnapshot): DeclaredWork[] {
   // owed — asking for its issue asks for work the spec says cannot start.
   // #2323: a criterion an unmerged ADR plans has no issue YET, because the
   // merge is what files it — owed, but not by anybody who could have filed it.
-  return (b.declaredWork ?? []).filter(w => w.outside === undefined && w.planned === undefined).filter(w =>
+  // #4167: and one main ticked after this tree, whose carrier closed on main.
+  return (b.declaredWork ?? []).filter(w => w.outside === undefined && w.planned === undefined && w.tickedOnMain === undefined).filter(w =>
     w.kind === "criterion" ? !named.has(w.id) : !(typeof w.issue === "number" && open.has(w.issue)),
   );
 }
@@ -618,6 +625,8 @@ export interface Reading {
    * a short. Empty off a pull request, where nothing is pending.
    */
   pending?: string[];
+  /** Criteria origin/main ticked after the tree read, left out of the count and named (#4167). */
+  later?: string[];
   /**
    * Set (to true, never false) on a report-only reading — #2951. It is
    * printed and emitted like the others and is NOT counted in any exit:
@@ -683,6 +692,8 @@ interface ReadingSpec {
   graced?: (board: BoardSnapshot) => string[];
   /** The phases counted met only because the merge will write their milestone — see {@link Reading.pending}. */
   pending?: (board: BoardSnapshot) => string[];
+  /** The criteria main ticked after this tree — see {@link Reading.later}. */
+  later?: (board: BoardSnapshot) => string[];
   /**
    * Why 0 of 0 is a PASS on this board, or null — #2645. Consulted only when
    * the measure counts nothing, so it can never change a reading that took a
@@ -1193,7 +1204,7 @@ export const READINGS: readonly ReadingSpec[] = [
             unknown.map(w => `${w.id} (${w.source}) is placed ${JSON.stringify(w.unknownPlacement)}`).join("; ");
     },
     measure: b => {
-      const total = b.declaredWork!.filter(w => w.outside === undefined && w.planned === undefined).length;
+      const total = b.declaredWork!.filter(w => w.outside === undefined && w.planned === undefined && w.tickedOnMain === undefined).length;
       return { measured: total - declaredWorkUnaccounted(b).length, target: total };
     },
     offenders: b => declaredWorkUnaccounted(b).map(w => `${w.id} (${w.source}) names no open issue`),
@@ -1201,6 +1212,7 @@ export const READINGS: readonly ReadingSpec[] = [
     // Every planned row, parked or not: an ADR about to file an issue for a
     // criterion the spec parks is worth seeing on both lines.
     planned: b => b.declaredWork!.filter(w => w.planned !== undefined).map(w => `${w.id} (${w.source}) — ${w.planned}`),
+    later: b => b.declaredWork!.filter(w => w.tickedOnMain !== undefined).map(w => `${w.id} (${w.source}) — ticked on main after this tree`),
   },
   {
     name: "consumer-intake",
@@ -1276,14 +1288,15 @@ function takeReadingCounted(spec: ReadingSpec, board: BoardSnapshot | null): Rea
   const planned = spec.planned?.(board) ?? [];
   const graced = spec.graced?.(board) ?? [];
   const pending = spec.pending?.(board) ?? [];
+  const later = spec.later?.(board) ?? [];
   if (target === 0) {
     // #2645: a reading may say why counting nothing is a pass HERE. Without a
     // reason the frame's rule stands.
     const done = spec.finished?.(board) ?? null;
-    if (done !== null) return { ...base, status: "met", measured, target, why: done, offenders: [], declared, planned, graced, pending };
-    return { ...base, status: "unmeasured", measured, target, why: "the board carries nothing for this reading to count, so 0 of 0 is not a pass", offenders: [], declared, planned, graced, pending };
+    if (done !== null) return { ...base, status: "met", measured, target, why: done, offenders: [], declared, planned, graced, pending, later };
+    return { ...base, status: "unmeasured", measured, target, why: "the board carries nothing for this reading to count, so 0 of 0 is not a pass", offenders: [], declared, planned, graced, pending, later };
   }
-  if (measured >= target) return { ...base, status: "met", measured, target, why: `${measured} of ${target}`, offenders: [], declared, planned, graced, pending };
+  if (measured >= target) return { ...base, status: "met", measured, target, why: `${measured} of ${target}`, offenders: [], declared, planned, graced, pending, later };
   // Named only here. A met reading never pays for the list, and an
   // UNMEASURED one must not print rows — it did not read the population it
   // would be naming them out of.
@@ -1298,6 +1311,7 @@ function takeReadingCounted(spec: ReadingSpec, board: BoardSnapshot | null): Rea
     planned,
     graced,
     pending,
+    later,
   };
 }
 
@@ -1348,8 +1362,11 @@ export function formatReading(r: Reading): string {
   // #4159: counted met, and named: the merge writes these milestones.
   const waiting = r.pending ?? [];
   const pending = waiting.length === 0 ? "" : `\n             pending-placement (${waiting.length}): ${waiting.join("; ")}`;
+  // #4167: criteria main ticked after this tree, not counted owed.
+  const after = r.later ?? [];
+  const later = after.length === 0 ? "" : `\n             ticked on main after this tree (${after.length}): ${after.map(a => a.split(" ")[0]).join(", ")}`;
   const only = r.reportOnly === true ? " — report only, not counted in the exit" : "";
-  const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${only}${declared}${planned}${graced}${pending}`;
+  const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${only}${declared}${planned}${graced}${pending}${later}`;
   if (r.offenders.length === 0) return head;
   const shown = r.offenders.slice(0, OFFENDERS_SHOWN).map(o => `\n               ${o}`).join("");
   const rest = r.offenders.length > OFFENDERS_SHOWN
@@ -1818,6 +1835,7 @@ function normaliseDeclaredWork(raw: unknown): DeclaredWork | null {
       source: r.source,
       ...placementAnnotation(r),
       ...(typeof r.planned === "string" ? { planned: r.planned } : {}),
+      ...(r.tickedOnMain === true ? { tickedOnMain: true as const } : {}),
     };
   }
   if (r.kind !== "stage-item") return null;

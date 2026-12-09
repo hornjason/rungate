@@ -2614,9 +2614,9 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
           const pr = await run(argvFor(dir, at, "--pr", "7"), spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] }).gh, forkedGit(dir, prLog), {});
           expect(pr.err).toContain("spec read from HEAD (the PR's tree) at aaaaaaaa");
           expect(pr.code, "HEAD carries the fixture spec, so the PR run must succeed on it").toBe(0);
-          // The spec's source never touches main: only #4159's by-path `show` of origin/main's copy may name it.
+          // The spec's source never touches main: only #4159 and #4167 by-path reads of origin/main (and the merge-base) may name it.
           const mainReads = prLog.filter(a => a.some(x => x.includes("origin/main") || x.startsWith(MAIN_SHA)));
-          expect(mainReads.every(a => a[0] === "show" && a[1]!.startsWith("origin/main:")), JSON.stringify(mainReads)).toBe(true);
+          expect(mainReads.every(a => (a[0] === "show" && a[1]!.startsWith("origin/main:")) || (a[0] === "merge-base" && a[2] === "origin/main")), JSON.stringify(mainReads)).toBe(true);
 
           const mainLog: string[][] = [];
           const outside = await run(argvFor(dir, at), spy(CONFORMANT_LIVE, { issues: [carrier, other] }).gh, forkedGit(dir, mainLog), {});
