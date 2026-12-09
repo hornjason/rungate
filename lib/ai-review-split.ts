@@ -82,8 +82,8 @@ const FINDING_ID = /^[0-9a-f]{12}$/;
  * exact value `true`. Wording-similarity is not a verifier (#3586 ruling, #3971
  * round 3). `sameFindingVerifierFromBallots` (#4106) is the production one, and
  * it is passed only where `AI_REVIEW_SAME_FINDING_BALLOT_DIR` names a ballot
- * directory, which no generated step sets yet; deployed, an id still selects
- * nothing.
+ * directory; the generated ai-review-run and ai-review-threads steps set it
+ * (#4196), and it stays inert until the ledger pin carries `same-finding-pairs`.
  */
 export type SameFindingVerifier = (finding: unknown, threadKey: string) => boolean;
 
@@ -96,8 +96,7 @@ export const SAME_FINDING_GROUP_SIZE = 3;
 /**
  * #4106: the production `SameFindingVerifier`, read from a ballot directory the
  * review run's verifier group wrote (named by `SAME_FINDING_BALLOT_DIR_VAR`;
- * unset, no verifier is passed and nothing is demoted by it, which is the
- * deployed state until the step that convenes the group lands).
+ * unset, no verifier is passed and nothing is demoted by it).
  *
  * One file per verifier, `{ "pairs": [{ "file", "summary", "threadKey", "same" }] }`.
  * It answers `true` only when EXACTLY `SAME_FINDING_GROUP_SIZE` files are there,
@@ -212,7 +211,13 @@ export interface SameFindingPairVote {
 export function listSameFindingPairs(dir: string): { votes: SameFindingPairVote[]; unreadable: string[] } {
   const votes: SameFindingPairVote[] = [];
   const unreadable: string[] = [];
-  for (const n of readdirSync(dir).filter(x => x.toLowerCase().endsWith(".json")).sort()) {
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir).filter(x => x.toLowerCase().endsWith(".json")).sort();
+  } catch {
+    unreadable.push(dir);
+  }
+  for (const n of names) {
     try {
       const pairs = (JSON.parse(readFileSync(join(dir, n), "utf8")) as { pairs?: unknown } | null)?.pairs;
       if (!Array.isArray(pairs)) throw new Error("no pairs list");

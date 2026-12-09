@@ -7,8 +7,8 @@
  *
  * `queries` writes the questions the verifier group is asked: for each blocking
  * finding, each open-`split to #N` thread it could be a reworded re-raise of
- * (`sameFindingQueries`). It exits 0 whatever it finds, including when it
- * cannot read its inputs: it writes an empty list and says why, because a vote
+ * (`sameFindingQueries`). It exits 0 whatever it finds, and when it
+ * cannot read its inputs it writes an empty list and says why (an unreadable config or an unwritable --out can still exit non-zero; the step treats that as a warning), because a vote
  * nobody asked for demotes nothing, and a failure here must never block a review.
  *
  * `list` prints each (file, summary, threadKey) pair each ballot voted on, one
