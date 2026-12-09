@@ -498,7 +498,9 @@ describe("#4179: step 7 squashes an ordinary pull request and merges a release P
     expect(s, "the release guide decides").toMatch(/release guide/);
     expect(s, "the tag on a branch commit is the case").toMatch(/tag sits on the release branch's commit/);
     expect(s, "the reason: a squash leaves that commit off main").toMatch(/squash leaves that commit off main/);
-    expect(s, "the pin and --auto stay").toMatch(/--merge --auto --match-head-commit <sha>/);
+    expect(s, "the release merge is by hand, pinned, never --auto").toMatch(/--merge --match-head-commit <sha>/);
+    expect(s, "no --merge --auto: ai-review-override refuses it").not.toMatch(/--merge --auto/);
+    expect(s, "a release PR the guide squashes keeps --squash").toMatch(/the guide says to squash keeps `--squash`/);
   };
 
   test("the consumer's rendered step 7 carries both cases", () => {
