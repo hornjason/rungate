@@ -14,6 +14,12 @@
  *  - when the window opens, and what in it is a hand edit: {@link handEditVerdict};
  *  - how one issue's GraphQL timeline becomes writes: {@link boardWritesOf}.
  *
+ * Since #4227 the account does not settle it alone: lane coordinators, workers,
+ * shepherds and Ops all sign as `rungate-bot`, so a write it signed is the
+ * pipeline's only when a run's marker accounts for it (below). Today only
+ * `board-hold.yml` leaves one; a pipeline write from a run that leaves none
+ * reads as a hand edit until that run posts its own marker.
+ *
  * The network half is `scripts/hand-edits.ts`.
  */
 
@@ -89,7 +95,7 @@ export function excuseHoldRunWrites(writes: readonly BoardWrite[], markers: read
         w =>
           w.holdRun === undefined &&
           w.issue === m.issue &&
-          `${w.kind} ${w.detail}`.toLowerCase() === said.toLowerCase() &&
+          `${w.kind} ${w.detail}`.trim().toLowerCase() === said.toLowerCase() &&
           Date.parse(w.at) <= markerMs &&
           Date.parse(w.at) >= markerMs - HOLD_RUN_WINDOW_MS,
       );
@@ -114,16 +120,22 @@ function sameLogin(a: string, b: string): boolean {
  * True when a person made this write.
  *
  * A Bot actor (`github-actions`, the project automation) is a workflow, not a
- * person. The pipeline account is a User on GitHub, so it is named rather
- * than inferred. A write with no actor is counted as a person's: nothing
- * shows the pipeline made it, and this reading is allowed to be wrong only
- * toward refusing.
+ * person. The pipeline account is a User on GitHub, and since #4227 its login
+ * proves nothing: the lane coordinators, workers, shepherds and Ops all sign
+ * as it. A write it signed is the pipeline's only when a run accounts for it
+ * (`holdRun`, set from a marker only a Bot's comment can be); otherwise it is
+ * a hand edit, named with its signer. A write with no actor is counted as a
+ * person's: nothing shows the pipeline made it, and this reading is allowed to
+ * be wrong only toward refusing.
+ *
+ * `pipelineAccount` no longer clears a write by itself; it stays in the
+ * signature because {@link handEditVerdict} still opens its window on the
+ * account's run-accounted writes.
  */
-export function isPersonWrite(w: BoardWrite, pipelineAccount: string): boolean {
+export function isPersonWrite(w: BoardWrite, _pipelineAccount: string): boolean {
   if (w.holdRun !== undefined) return false;
   if (w.actor === null) return true;
-  if (w.actorType === "Bot") return false;
-  return !sameLogin(w.actor, pipelineAccount);
+  return w.actorType !== "Bot";
 }
 
 /**
@@ -174,14 +186,6 @@ export function handEditVerdict(
   }
   const sinceMs = Date.parse(since);
   if (writes === null) return { status: "unmeasured", why: unreadable ?? "the board writes were not read" };
-  if (!writes.some(w => w.actor !== null && sameLogin(w.actor, account) && Date.parse(w.at) >= sinceMs)) {
-    return {
-      status: "unmeasured",
-      why:
-        `no board write signed by ${account} since ${since} was found on these issues, so the window has not ` +
-        `opened and nothing can be certified yet`,
-    };
-  }
   const edits = writes
     .filter(w => Date.parse(w.at) >= sinceMs && isPersonWrite(w, account))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.issue - b.issue))
@@ -190,9 +194,20 @@ export function handEditVerdict(
       const who = w.actor === null ? "an unattributed actor" : w.actor;
       return `#${w.issue} ${what} — by ${who} at ${w.at}`;
     });
-  return edits.length === 0
-    ? { status: "met", since, read: writes.length }
-    : { status: "short", since, read: writes.length, edits };
+  // A hand edit already read is named even while the window is closed (#4227): a write the
+  // pipeline account signed with no run behind it is one, and it must not hide behind UNMEASURED.
+  if (edits.length > 0) return { status: "short", since, read: writes.length, edits };
+  // The window opens on a write the account signed AND a run accounts for. A write the account
+  // signed alone could be an agent session's, so it opens nothing.
+  if (!writes.some(w => w.actor !== null && sameLogin(w.actor, account) && w.holdRun !== undefined && Date.parse(w.at) >= sinceMs)) {
+    return {
+      status: "unmeasured",
+      why:
+        `no board write signed by ${account} since ${since} that a pipeline run accounts for was found on these ` +
+        `issues, so the window has not opened and nothing can be certified yet`,
+    };
+  }
+  return { status: "met", since, read: writes.length };
 }
 
 type Node = Record<string, unknown>;
