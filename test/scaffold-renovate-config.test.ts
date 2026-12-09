@@ -78,13 +78,13 @@ function securityPrOpens(c: RenovateConfig): boolean {
 }
 
 /** Scaffold a throwaway consumer and return the file the scaffold wrote there, or null. */
-function written(): string | null {
+function written(upgrade?: Record<string, unknown>): string | null {
   const root = mkdtempSync(join(tmpdir(), "rg-renovate-"));
   try {
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
     writeFileSync(
       join(root, ".claude", "rungate", "config.json"),
-      JSON.stringify({ project: "fixture", repo: "fixture/fixture", ci: { bunVersion: "1.3.14" }, test: { command: "bun test" } }),
+      JSON.stringify({ project: "fixture", repo: "fixture/fixture", ci: { bunVersion: "1.3.14" }, test: { command: "bun test" }, ...(upgrade ? { upgrade } : {}) }),
     );
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", devDependencies: { rungate: "0.8.49" } }));
     createCiWorkflows(root, [], { force: true });
@@ -264,5 +264,72 @@ describe("#3115, Renovate config (its OSV clause is #3521's): the file is owned,
     expect(line).toStartWith("UNMEASURED: the Renovate GitHub App on o/n");
     expect(line).toContain("https://github.com/apps/renovate");
     expect(renovateAppStep({ kind: "UNMEASURED", why: "x" })).toContain("the repository");
+  });
+});
+
+/**
+ * Covers SC-2857 (SPEC-TO-BOARD-PIPELINE-SPEC.md): the rungate pin's rule follows
+ * the consumer's channel, with no weekly schedule and no minimumReleaseAge for
+ * rungate; every other package keeps ADR-031's weekly policy (ADR-050).
+ * Each case reads the file the scaffold WROTE into a consumer whose committed
+ * config sets `upgrade.channel`, not the builder's return value.
+ */
+describe("SC-2857: the rungate pin's Renovate rule follows the consumer's channel and has no weekly window", () => {
+  const nextText = written({ channel: "next" });
+  const nextConfig: RenovateConfig = nextText ? JSON.parse(nextText) : { packageRules: [] };
+  const latestText = written({ channel: "latest" });
+  const latestConfig: RenovateConfig = latestText ? JSON.parse(latestText) : { packageRules: [] };
+
+  test("a consumer on `next` follows the next tag; a consumer on `latest`, and one that sets nothing, follows no other tag", () => {
+    for (const type of ["major", "minor", "patch"] as const) {
+      expect(effective(nextConfig, npm("rungate", type)).followTag, type).toBe("next");
+      expect(effective(latestConfig, npm("rungate", type)).followTag, type).toBeUndefined();
+      expect(effective(config, npm("rungate", type)).followTag, type).toBeUndefined();
+    }
+    expect(effective(nextConfig, npm("lodash", "minor")).followTag).toBeUndefined();
+  });
+
+  test("the rungate pin has no weekly schedule and no minimumReleaseAge, on either channel", () => {
+    for (const c of [nextConfig, latestConfig, config]) {
+      for (const type of ["minor", "patch"] as const) {
+        const r = effective(c, npm("rungate", type));
+        expect(r.schedule, type).toBeUndefined();
+        expect(r.minimumReleaseAge, type).toBeUndefined();
+      }
+    }
+  });
+
+  test("every other package keeps the weekly schedule and the three-day age, on either channel", () => {
+    for (const c of [nextConfig, latestConfig]) {
+      const r = effective(c, npm("lodash", "minor"));
+      expect(r.schedule).toEqual(["before 6am on monday"]);
+      expect(r.minimumReleaseAge).toBe("3 days");
+      expect(effective(c, { dep: "node", type: "minor", manager: "dockerfile", datasource: "docker" }).schedule).toEqual(["before 6am on monday"]);
+      expect(effective(c, npm("bun", "patch")).schedule).toEqual(["before 6am on monday"]);
+    }
+  });
+
+  test("the pin keeps its own labelled pull request and Renovate never merges it", () => {
+    const r = effective(nextConfig, npm("rungate", "minor"));
+    expect(r.groupName).toBe("rungate");
+    expect(r.addLabels).toContain(RUNGATE_UPGRADE_LABEL);
+    expect(r.automerge).toBe(false);
+  });
+
+  test("a channel that is not latest or next is refused, and no Renovate config is written", () => {
+    expect(written({ channel: "beta" })).toBeNull();
+  });
+
+  test("the check can fail: a config that restores the weekly rule or the age gate for rungate is caught", () => {
+    const mutant = structuredClone(buildRenovateConfig("next"));
+    for (const rule of mutant.packageRules as Record<string, unknown>[]) {
+      if (rule.schedule || rule.minimumReleaseAge) delete rule.matchPackageNames;
+    }
+    const r = effective(mutant, npm("rungate", "minor"));
+    expect(r.schedule).toEqual(["before 6am on monday"]);
+    expect(r.minimumReleaseAge).toBe("3 days");
+    const real = effective(buildRenovateConfig("next"), npm("rungate", "minor"));
+    expect(real.schedule).toBeUndefined();
+    expect(real.minimumReleaseAge).toBeUndefined();
   });
 });
