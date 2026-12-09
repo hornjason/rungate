@@ -389,7 +389,7 @@ export function readRunProofWindowStart(projectRoot: string, rev = "HEAD"): RunP
   // removes a pin line of this version; the setter is the newest whose own file holds the pin
   // and whose first parent did not. --no-patch keeps diff bodies out of the output being parsed.
   const log = gitOut(projectRoot, [
-    "log", "--first-parent", "--diff-merges=first-parent", "--no-patch", "--format=%H %ct", `-G${pinned.replace(/\./g, "\\.")}`, rev, "--", RUN_PROOF_PIN_FILE,
+    "log", "--first-parent", "--diff-merges=first-parent", "--no-patch", "--format=%H %ct", `-G${pinned.replace(/[\\.]/g, "\\$&")}`, rev, "--", RUN_PROOF_PIN_FILE,
   ]);
   if (log === null) return unmeasured(`git log over ${RUN_PROOF_PIN_FILE} failed`);
   for (const line of log.split("\n")) {
