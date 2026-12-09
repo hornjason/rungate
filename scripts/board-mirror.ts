@@ -1274,10 +1274,13 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
   try {
     board = await readBackCells(client, values.project, values.field);
   } catch (e) {
-    const named = [...plannedCells, ...plannedStatus].map(c => `#${c.number}`);
+    const named = [
+      ...plannedCells.map(c => `#${c.number} ${values.field}`),
+      ...plannedStatus.map(c => `#${c.number} Status`),
+    ];
     console.error(
       `board-mirror: UNMEASURED — the board could not be read back after writing (${(e as Error).message}), ` +
-        `so whether these cells took is unknown: ${[...new Set(named)].join(", ") || "(none planned)"}.`,
+        `so whether these cells took is unknown: ${named.join(", ") || "(none planned)"}.`,
     );
     return REFUSAL_EXIT;
   }
@@ -1292,7 +1295,8 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
       }
       refused = true;
       console.error(
-        `board-mirror: #${c.number} ${label}: planned "${c.to}", read "${read ?? "(item not on the board)"}"`,
+        `board-mirror: #${c.number} ${label}: planned "${c.to}", read "${read ?? "(item not on the board)"}" ` +
+          `(read straight after the write, with no retry)`,
       );
     }
     return took;

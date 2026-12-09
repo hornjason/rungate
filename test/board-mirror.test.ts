@@ -1972,9 +1972,9 @@ describe("#4185: --write counts the cells it read back, not the cells it planned
 
   test("a read-back that throws is UNMEASURED, names the cells, never prints the planned count", async () => {
     const r = await run(() => "throw");
-    expect(r.err).toContain("UNMEASURED");
-    expect(r.err).toContain("#11");
-    expect(r.err).toContain("#12");
+    expect(r.err).toContain("could not be read back after writing");
+    expect(r.err).toContain("#11 Criteria");
+    expect(r.err).toContain("#12 Criteria");
     expect(r.out).not.toContain("wrote");
     expect(r.code).toBe(REFUSAL_EXIT);
   });
