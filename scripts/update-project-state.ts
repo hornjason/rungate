@@ -29,7 +29,6 @@ import {
   sessionDatingViolations,
   sessionPlaceholderViolations,
 } from "../lib/project-state-shape";
-import { commitClosingReferences } from "../lib/closing-reference-audit";
 import { localCalendarDay } from "../lib/local-calendar-day";
 import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { openImprovements, stageLadderViolations, type Stage } from "../lib/stage-ladder";
@@ -48,6 +47,18 @@ const STATE_MD = join(ROOT, "PROJECT-STATE.md");
 const CHECK = process.argv.slice(2).includes("--check");
 /** `--new-session`: append session N+1, its mechanical parts read from git (#4092). */
 const NEW_SESSION = process.argv.slice(2).includes("--new-session");
+// #4160: an unknown flag, `--help` included, is no request to run: it prints usage before any state is read or written.
+// `--skip-tests` is documented in the header and passed by ProjectStateSync.hook.ts and the generated pre-commit hook; it is accepted and changes nothing here.
+const UNKNOWN_FLAGS = process.argv.slice(2).filter(a => a !== "--check" && a !== "--new-session" && a !== "--skip-tests");
+if (UNKNOWN_FLAGS.length > 0) {
+  console.error(`project-state: unknown argument${UNKNOWN_FLAGS.length === 1 ? "" : "s"}: ${UNKNOWN_FLAGS.join(" ")}`);
+  console.error("usage: bun scripts/update-project-state.ts [--check | --new-session] [--skip-tests]");
+  console.error("  (no flag)       render PROJECT-STATE.md from project-state.json and stamp today");
+  console.error("  --check         compare the markdown with a render of the record, write nothing");
+  console.error("  --new-session   append session N+1, its PRs and closed issues read from git and GitHub");
+  console.error("project-state: nothing was read or written.");
+  process.exit(PROJECT_STATE_REFUSE_EXIT);
+}
 const SPECS_DIR = join(ROOT, "specs");
 
 interface SC { id: string; what: string; done: boolean }
@@ -482,12 +493,37 @@ function bothZones(at: Date): string {
 }
 
 /**
+ * The issues pull request `pr` closed, as GitHub records them (#4160): its
+ * `closingIssuesReferences`, the same link its merge acted on. A squash
+ * commit's message is the subject and the PR's commit list, not the PR body,
+ * so the `Closes #N` line is usually not in it, and a subject's own
+ * `(#issue) (#pr)` shape is no closing keyword. Another repository's issue is
+ * not this one's: it is told apart by the PR's own address. Returns why it
+ * could not read them, as a string, when `gh` fails or answers in no known
+ * shape: a day written from a partial reading would list too few and look right.
+ */
+function prClosedIssues(pr: number): number[] | string {
+  const r = spawnSync("gh", ["pr", "view", String(pr), "--json", "url,closingIssuesReferences"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 });
+  if (r.status !== 0 || r.error) return `gh could not say which issues PR #${pr} closed: ${(r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`}`;
+  let read: { url?: unknown; closingIssuesReferences?: unknown };
+  try { read = JSON.parse(r.stdout); } catch { return `gh answered for PR #${pr} in no JSON`; }
+  if (typeof read.url !== "string" || !Array.isArray(read.closingIssuesReferences)) return `gh's answer for PR #${pr} has no url or closingIssuesReferences`;
+  const repoUrl = read.url.replace(/\/pull\/\d+$/, "");
+  const issues: number[] = [];
+  for (const ref of read.closingIssuesReferences as { number?: unknown; url?: unknown }[]) {
+    if (typeof ref?.number !== "number" || typeof ref.url !== "string") return `gh's answer for PR #${pr} holds a closing reference with no number or url`;
+    if (ref.url === `${repoUrl}/issues/${ref.number}` && ref.number > 0) issues.push(ref.number);
+  }
+  return issues;
+}
+
+/**
  * `--new-session` (#4092): append session N+1 to `state`, or return why it
  * cannot, with `state` untouched.
  *
  * Written from git: the number, the date, `prs_merged` (the `(#N)` in each
  * first-parent subject on origin/main after the previous session's `base`,
- * oldest first), `issues_closed` (those commits' closing keywords) and two
+ * oldest first), `issues_closed` (what GitHub records those PRs closed) and two
  * items, MERGED and FIRST MERGE. Left to the writer, as
  * {@link SESSION_PLACEHOLDER}: the heading's summary clause, `summary` and
  * `suite`, and every narrative item. `--check` refuses while any remains.
@@ -534,8 +570,13 @@ function startNewSession(state: ProjectState, today: string): string | null {
   const seenPrs = new Set<number>();
   const merges = (commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number })[]).filter(c => !seenPrs.has(c.pr) && !!seenPrs.add(c.pr));
   if (merges.length === 0) return `no pull request merged on origin/main after ${prev.base.slice(0, 8)}, session ${prev.number}'s base`;
-  // An empty repository name: only a bare `#N` is this repository's, as `owner/other#N` is not.
-  const closed = [...new Set(commitClosingReferences(commits, "").map(r => r.issue))].filter(n => n > 0); // "Fixes #0" is no issue
+  // #4160: what GitHub records each PR closed, never a keyword read from a squash subject or commit list.
+  const closed: number[] = [];
+  for (const m of merges) {
+    const r = prClosedIssues(m.pr);
+    if (typeof r === "string") return r;
+    for (const n of r) if (!closed.includes(n)) closed.push(n);
+  }
 
   const day = (c: { at: Date }) => localCalendarDay(c.at, MERGE_DAY_ZONE);
   const first = merges.find(c => day(c) === today);

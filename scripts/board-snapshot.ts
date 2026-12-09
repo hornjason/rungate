@@ -240,6 +240,44 @@ export interface SnapshotPhase {
   criteria: string[];
   /** `milestonePlan`'s verdict verbatim; `unchanged` is the conformant one. */
   milestoneState: "create" | "rename" | "update" | "unchanged";
+  /** #4159: set on a pull request only — see `pendingPlacements`. */
+  pendingPlacement?: { from: number; to: number };
+}
+
+/** origin/main's copy of the spec, or null when it cannot be read: unreadable means nothing is pending. */
+export function readSpecAtMain(git: GitRunner, relPath: string): string | null {
+  const r = git(["show", `${PLANNED_ADR_REF}:${relPath}`]);
+  return r.ok ? r.stdout : null;
+}
+
+/**
+ * #4159: the phases a pull request's own spec diff leaves waiting for the merge to
+ * write their milestone. A phase is pending when its action at head is `update`
+ * (its description is the only thing `plan-spec` would change) AND the same live
+ * board reads `unchanged` against origin/main's spec: the board is exactly what main
+ * derives, so the head's placement change is the whole difference, and the merge's
+ * `specs-placed` write closes it. A board somebody edited to anything else is
+ * `update` against main's spec too, and is not pending. `create` and `rename` are not
+ * pending: they need a milestone or a title change the PR did not place here. Fails
+ * closed: no main copy of the spec, or a phase main does not hold, is nothing pending.
+ */
+export function pendingPlacements(
+  actions: readonly { phase: number; criteria: string[]; action: string }[],
+  mainContent: string | null,
+  live: Parameters<typeof milestonePlan>[1],
+  prefix: string,
+): Map<number, { from: number; to: number }> {
+  const pending = new Map<number, { from: number; to: number }>();
+  if (mainContent === null) return pending;
+  const atMain = new Map(milestonePlan(mainContent, live, prefix).actions.map(a => [a.phase, a]));
+  for (const a of actions) {
+    if (a.action !== "update") continue;
+    const base = atMain.get(a.phase);
+    if (base?.action === "unchanged" && base.criteria.join() !== a.criteria.join()) {
+      pending.set(a.phase, { from: base.criteria.length, to: a.criteria.length });
+    }
+  }
+  return pending;
 }
 
 /**
@@ -383,6 +421,8 @@ export function readDeclaredWork(
   specs: readonly { path: string; state: SpecPlacementRow["state"]; deferred?: boolean; board?: { scope: string } }[],
   /** Criteria an ADR this change accepts plans, from {@link plannedByUnmergedAdr} — #2323. */
   planned: ReadonlyMap<string, string> = new Map(),
+  /** `path#id` of criteria origin/main ticks, from {@link criteriaTickedOnMain} — #4167. */
+  tickedOnMain: ReadonlySet<string> = new Set(),
 ): { declaredWork?: DeclaredWork[] } {
   const work: DeclaredWork[] = [];
   for (const s of specs) {
@@ -403,7 +443,15 @@ export function readDeclaredWork(
     for (const c of parseCriteria(content)) {
       if (!c.ticked) {
         const adr = planned.get(c.id);
-        work.push({ kind: "criterion", id: c.id, source: s.path, ...outsidePhases(placed.get(c.id)), ...(adr === undefined ? {} : { planned: adr }) });
+        work.push({
+          kind: "criterion",
+          id: c.id,
+          source: s.path,
+          ...outsidePhases(placed.get(c.id)),
+          ...(adr === undefined ? {} : { planned: adr }),
+          // #4167: this tree is older than main, which ticked it since.
+          ...(tickedOnMain.has(`${s.path}#${c.id}`) ? { tickedOnMain: true as const } : {}),
+        });
       }
     }
   }
@@ -443,6 +491,38 @@ export function readDeclaredWork(
 
 /** The ref an ADR's acceptance is read against: the main every reading here is about. */
 export const PLANNED_ADR_REF = "origin/main";
+
+/**
+ * The criteria origin/main ticks in the in-scope specs, as `path#id` — #4167.
+ *
+ * A tree older than main (a release final's worktree is the last candidate's
+ * tag) leaves `- [ ]` a criterion main ticked during the soak, and its carrier
+ * closed on main. The test is "ticked at origin/main", not "the carrier closed
+ * after this tree's base": it reads no closed issue, and excuses only work main
+ * shows as done.
+ *
+ * Fails closed: a spec whose copy at origin/main cannot be read contributes
+ * nothing, so every criterion of it stays counted as before.
+ */
+export function criteriaTickedOnMain(
+  specs: readonly { path: string; state: SpecPlacementRow["state"] }[],
+  git: GitRunner,
+): Set<string> {
+  const ticked = new Set<string>();
+  // A tree that REOPENED a criterion main ticked (base had it ticked) is newer than main, not older: only a criterion unticked at the merge-base is excused.
+  const mb = git(["merge-base", "HEAD", PLANNED_ADR_REF]);
+  const base = mb.ok ? mb.stdout.trim() : "";
+  if (base === "") return ticked;
+  for (const s of specs) {
+    if (s.state === "UNREADABLE" || s.state === "NO_CRITERIA") continue;
+    const text = readSpecAtMain(git, s.path);
+    const baseRead = git(["show", `${base}:${s.path}`]);
+    if (text === null || !baseRead.ok) continue;
+    const unticked = new Set(parseCriteria(baseRead.stdout).filter(c => !c.ticked).map(c => c.id));
+    for (const c of parseCriteria(text)) if (c.ticked && unticked.has(c.id)) ticked.add(`${s.path}#${c.id}`);
+  }
+  return ticked;
+}
 
 /**
  * Criteria planned by an ADR this tree accepts, or grows — #2323, #2366.
@@ -1185,6 +1265,11 @@ export async function main(
   };
 
   const { actions } = milestonePlan(content, live, prefix);
+  // #4159: on a pull request only, a phase `plan-spec` would rewrite on merge while the
+  // board still carries what origin/main's spec derives is named pending-placement.
+  const pendingByPhase = inPullRequest
+    ? pendingPlacements(actions, readSpecAtMain(git(root), relative(root, specPath)), live, prefix)
+    : new Map<number, { from: number; to: number }>();
   const snapshotIssues = engine.map(i => ({
     number: i.number,
     blockedBy: [...i.blockedBy],
@@ -1350,7 +1435,12 @@ export async function main(
   const declared =
     placements.specPlacements === undefined
       ? {}
-      : readDeclaredWork(root, placements.specPlacements, plannedByUnmergedAdr(root, git(root)));
+      : readDeclaredWork(
+          root,
+          placements.specPlacements,
+          plannedByUnmergedAdr(root, git(root)),
+          criteriaTickedOnMain(placements.specPlacements, git(root)),
+        );
 
   // #2223 / E4. Emitted only when the column was actually queried: no board,
   // a mismatched field, or a failed read all omit the key, and
@@ -1373,7 +1463,12 @@ export async function main(
   const snapshot: ProducedSnapshot = {
     producedAt,
     spec: specArg,
-    phases: actions.map(a => ({ phase: a.phase, criteria: a.criteria, milestoneState: a.action })),
+    phases: actions.map(a => ({
+      phase: a.phase,
+      criteria: a.criteria,
+      milestoneState: a.action,
+      ...(pendingByPhase.has(a.phase) ? { pendingPlacement: pendingByPhase.get(a.phase)! } : {}),
+    })),
     issues: snapshotIssues,
     closedBlockers: [...named].sort((a, b) => a - b),
     openBlockers: [...openOffBoard].sort((a, b) => a - b),

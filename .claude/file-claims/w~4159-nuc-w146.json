@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4159-nuc-w146",
+      "paths": [
+        "test/board-snapshot.test.ts"
+      ],
+      "issue": 4159
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4173-nuc-w151",
+      "paths": [
+        "lib/conformity.ts",
+        "test/config-access-refusal-lines.test.ts"
+      ],
+      "issue": 4173
+    }
+  ]
+}

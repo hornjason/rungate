@@ -2578,7 +2578,7 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       const HEAD_SHA = "a".repeat(40);
       const MAIN_SHA = "b".repeat(40);
       /** A git whose HEAD carries the fixture spec and whose origin/main carries a file that is no spec at all. */
-      const forkedGit = (dir: string, log: string[][], over: { headShow?: { ok: boolean } } = {}) => (_root: string): GitRunner => args => {
+      const forkedGit = (dir: string, log: string[][], over: { headShow?: { ok: boolean }; headSpec?: string; mainSpec?: string } = {}) => (_root: string): GitRunner => args => {
         log.push([...args]);
         const res = (stdout: string, okay = true) => ({ ok: okay, code: okay ? 0 : 128, stdout, stderr: okay ? "" : "fatal: boom" });
         if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return res(`${realpathSync(dir)}\n`);
@@ -2586,7 +2586,9 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
         if (args[0] === "rev-parse" && args[1] === "origin/main") return res(`${MAIN_SHA}\n`);
         if (args[0] === "ls-tree") return res("blob\0");
         if (args[0] === "show") {
-          if (args[1]!.startsWith(HEAD_SHA)) return over.headShow?.ok === false ? res("", false) : res(SPEC);
+          if (args[1]!.startsWith(HEAD_SHA)) return over.headShow?.ok === false ? res("", false) : res(over.headSpec ?? SPEC);
+          // #4159: the one read of main a PR run makes, by path, for the pending-placement comparison.
+          if ((args[1]!.startsWith("origin/main:") || args[1]!.startsWith(MAIN_SHA)) && over.mainSpec !== undefined) return res(over.mainSpec);
           return res("# not a spec\n");
         }
         return res("");
@@ -2612,12 +2614,71 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
           const pr = await run(argvFor(dir, at, "--pr", "7"), spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] }).gh, forkedGit(dir, prLog), {});
           expect(pr.err).toContain("spec read from HEAD (the PR's tree) at aaaaaaaa");
           expect(pr.code, "HEAD carries the fixture spec, so the PR run must succeed on it").toBe(0);
-          expect(prLog.flat().some(a => a.includes("origin/main") || a.startsWith(MAIN_SHA))).toBe(false);
+          // The spec's source never touches main: only #4159 and #4167 by-path reads of origin/main (and the merge-base) may name it.
+          const mainReads = prLog.filter(a => a.some(x => x.includes("origin/main") || x.startsWith(MAIN_SHA)));
+          expect(mainReads.every(a => (a[0] === "show" && a[1]!.startsWith("origin/main:")) || (a[0] === "merge-base" && a[2] === "origin/main")), JSON.stringify(mainReads)).toBe(true);
 
           const mainLog: string[][] = [];
           const outside = await run(argvFor(dir, at), spy(CONFORMANT_LIVE, { issues: [carrier, other] }).gh, forkedGit(dir, mainLog), {});
           expect(outside.err).toContain("spec read from origin/main at bbbbbbbb");
           expect(outside.code, "origin/main's copy is no spec, so reading it must refuse").not.toBe(0);
+        });
+      });
+
+      // #4159: the PR adds SC-9004 to phase 0; the board still carries exactly what main's spec derives.
+      const HEAD_SPEC_PLUS = SPEC.replace("- [ ] SC-9003: the third thing", "- [ ] SC-9003: the third thing\n- [ ] SC-9004: the fourth thing").replace("SC-9001, SC-9002 |", "SC-9001, SC-9002, SC-9004 |");
+      const phasesOf = async (dir: string, at: string, live: Live[], args: string[], env: NodeJS.ProcessEnv, over: { headSpec?: string; mainSpec?: string }) => {
+        const chunks: string[] = [];
+        const write = process.stdout.write.bind(process.stdout);
+        process.stdout.write = ((c: string) => (chunks.push(c), true)) as typeof process.stdout.write;
+        const realError = console.error;
+        const errs: string[] = [];
+        console.error = (...a: unknown[]) => void errs.push(a.join(" "));
+        try {
+          const code = await boardSnapshotMain(argvFor(dir, at, ...args), spy(live, { issues: [carrier, other], closing: [10] }).gh, forkedGit(dir, [], over), env);
+          expect(code, errs.join("\n")).toBe(0);
+        } finally {
+          console.error = realError;
+          process.stdout.write = write;
+        }
+        return (JSON.parse(chunks.join("")) as ProducedSnapshot).phases;
+      };
+
+      test("#4159: a PR that adds a criterion to a phase marks it pending-placement, from 2 to 3; the same run outside a PR does not", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const over = { headSpec: HEAD_SPEC_PLUS, mainSpec: SPEC };
+          const inPr = await phasesOf(dir, at, CONFORMANT_LIVE, ["--pr", "7"], {}, over);
+          expect(inPr.find(p => p.phase === 0)).toMatchObject({ milestoneState: "update", pendingPlacement: { from: 2, to: 3 } });
+          expect(inPr.find(p => p.phase === 1)?.pendingPlacement, "the untouched phase was marked").toBeUndefined();
+          // Outside a PR the spec is main's own and the board matches it: nothing changes, nothing is pending.
+          const outside = await phasesOf(dir, at, CONFORMANT_LIVE, [], {}, { headSpec: HEAD_SPEC_PLUS, mainSpec: SPEC });
+          expect(outside.every(p => p.milestoneState === "unchanged")).toBe(true);
+          expect(outside.some(p => p.pendingPlacement !== undefined)).toBe(false);
+        });
+      });
+
+      test("#4159: a board description changed by hand to a wrong count is update and NOT pending", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const hand: Live[] = [{ ...CONFORMANT_LIVE[0]!, description: BODY(["SC-9001", "SC-9002", "SC-9099"]) }, CONFORMANT_LIVE[1]!];
+          const inPr = await phasesOf(dir, at, hand, ["--pr", "7"], {}, { headSpec: HEAD_SPEC_PLUS, mainSpec: SPEC });
+          expect(inPr.find(p => p.phase === 0)?.milestoneState).toBe("update");
+          expect(inPr.find(p => p.phase === 0)?.pendingPlacement, "a hand edit was excused").toBeUndefined();
+        });
+      });
+
+      test("#4159: origin/main's spec unreadable, or main's spec equal to the head's, marks nothing", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const stale: Live[] = [{ ...CONFORMANT_LIVE[0]!, description: BODY(["SC-9001"]) }, CONFORMANT_LIVE[1]!];
+          // main unreadable ("# not a spec" parses to no phases).
+          const unreadable = await phasesOf(dir, at, stale, ["--pr", "7"], {}, {});
+          expect(unreadable.find(p => p.phase === 0)?.milestoneState).toBe("update");
+          expect(unreadable.some(p => p.pendingPlacement !== undefined), "an unreadable main excused a short").toBe(false);
+          // main's spec is the head's: the board is short against both, so this PR did not move it.
+          const same = await phasesOf(dir, at, stale, ["--pr", "7"], {}, { mainSpec: SPEC });
+          expect(same.some(p => p.pendingPlacement !== undefined), "a short the PR did not cause was excused").toBe(false);
         });
       });
 
