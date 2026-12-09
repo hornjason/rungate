@@ -1005,7 +1005,7 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
       if (tests.length > HUB_IMPORTING_TESTS) {
         hubs.push({ reader: cur, importingTests: tests.length });
         const stem = (cur.split("/").pop() as string).replace(/\.[cm]?[jt]sx?$/, "");
-        ups = ups.filter(up => !TEST_FILE.test(up) || (up.split("/").pop() as string).startsWith(stem));
+        ups = ups.filter(up => !TEST_FILE.test(up) || (up.split("/").pop() as string).includes(stem));
       }
     }
     for (const up of ups) queue.push(up);

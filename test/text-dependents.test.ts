@@ -999,6 +999,8 @@ describe("#4177: a hub reader routes the tests named for it and is reported", ()
         "export const decl = /^const probeTarget = config\\.probe \\|\\| null$/m.exec(S);\n",
     );
     put(root, "test/hubby.test.ts", 'import { decl } from "../lib/hubby";\nexport const d = decl;\n');
+    // named for the hub by containing its stem, not only by starting with it
+    put(root, "test/lib-hubby-contract.test.ts", 'import { decl } from "../lib/hubby";\nexport const d = decl;\n');
     for (let i = 0; i < importing; i++) {
       put(root, `test/other-${i}.test.ts`, 'import { S } from "../lib/hubby";\nexport const s = S;\n');
     }
@@ -1008,13 +1010,14 @@ describe("#4177: a hub reader routes the tests named for it and is reported", ()
   test("over the limit: only the test named for the hub runs, and the hub is named", () => {
     const r = textDependents(hubFixture(HUB_IMPORTING_TESTS + 1), touching(7));
     expect(r.tests).toContain("test/hubby.test.ts");
+    expect(r.tests, "a test whose name contains the hub's stem was dropped").toContain("test/lib-hubby-contract.test.ts");
     expect(r.tests.filter(t => t.startsWith("test/other-")), "an unrelated importer of the hub was routed").toEqual([]);
-    expect(r.hubs).toEqual([{ reader: "lib/hubby.ts", importingTests: HUB_IMPORTING_TESTS + 2 }]);
+    expect(r.hubs).toEqual([{ reader: "lib/hubby.ts", importingTests: HUB_IMPORTING_TESTS + 3 }]);
   });
 
   test("at the limit: every importing test runs and nothing is reported", () => {
-    const r = textDependents(hubFixture(HUB_IMPORTING_TESTS - 1), touching(7));
-    expect(r.tests.filter(t => t.startsWith("test/other-")).length).toBe(HUB_IMPORTING_TESTS - 1);
+    const r = textDependents(hubFixture(HUB_IMPORTING_TESTS - 2), touching(7));
+    expect(r.tests.filter(t => t.startsWith("test/other-")).length).toBe(HUB_IMPORTING_TESTS - 2);
     expect(r.hubs).toEqual([]);
   });
 });

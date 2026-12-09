@@ -3,6 +3,8 @@
     {
       "owner": "w/4177-nuc-w156",
       "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts",
         "lib/text-dependents.ts",
         "scripts/text-dependents.ts",
         "test/text-dependents.test.ts"
