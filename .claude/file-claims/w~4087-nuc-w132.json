@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4087-nuc-w132",
+      "paths": [
+        "test/incident-cases.test.ts",
+        "lib/incident-cases.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "evals/incident-cases/cases.json",
+        "evals/incident-cases/confirmations.json"
+      ],
+      "issue": 4087
+    }
+  ]
+}

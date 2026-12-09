@@ -43,7 +43,7 @@ function tmp(): string {
   return d;
 }
 
-function row(causedBy: number, where: string[], confirmedBy: string | null = "jason"): IncidentCase {
+function row(causedBy: number, where: string[], confirmedBy: string | null = "hornjason"): IncidentCase {
   return { causedBy, incident: `defect from #${causedBy}`, where, fixedBy: causedBy + 1, fixKind: "fix-forward", confirmedBy };
 }
 const setOf = (...rows: IncidentCase[]) => parseIncidentCases(JSON.stringify({ cases: rows }));
@@ -416,6 +416,7 @@ function project(rows: IncidentCase[], payloads: Record<number, string>, baselin
   const root = tmp();
   mkdirSync(join(root, "evals/incident-cases"), { recursive: true });
   writeFileSync(join(root, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }));
+  writeFileSync(join(root, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, commit: "c", authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }));
   if (baseline !== null) writeFileSync(join(root, BASELINE_PATH), JSON.stringify(baseline));
   git(root, "init", "-q");
   git(root, "add", "-A");

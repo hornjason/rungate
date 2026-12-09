@@ -22,11 +22,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
+  CONFIRMATIONS_PATH,
   INCIDENT_CASES_PATH,
+  confirmationProblems,
   incidentCandidates,
   parseIncidentCases,
+  readConfirmationRecord,
+  readConfirmationRecords,
   readIncidentCases,
   revertOf,
+  type ConfirmationRecord,
   type CandidateInput,
   type CandidateReading,
   type IncidentCase,
@@ -169,16 +174,19 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
     }
   });
 
-  test("CRC-M1: incidents are an eval — the committed set holds case 2991 and reads UNMEASURED until a person's confirmation lands (#4087)", () => {
-    // confirmedBy stays null here: an agent never fills it in. The
-    // confirmation (issuecomment-7517737064) is carried by #4087.
+  test("CRC-M1: incidents are an eval — the committed set holds case 2991, and a recorded GitHub-verified commit by a named person wrote its confirmedBy (#4087)", () => {
     const r = readIncidentCases(ROOT);
-    expect(r.reading, "evals/incident-cases/cases.json").toBe("UNMEASURED");
+    expect(r.reading, "evals/incident-cases/cases.json").toBe("MEASURED");
     if (r.reading === "REFUSED") return;
     const row = r.rows.find(c => c.causedBy === 2991);
     expect(row?.fixedBy).toBe(3255);
     expect(row?.fixKind).toBe("fix-forward");
-    expect(row?.confirmedBy).toBeNull();
+    expect(row?.confirmedBy).not.toBeNull();
+    const records = readConfirmationRecords(ROOT);
+    expect(Array.isArray(records) ? "" : records.problem, CONFIRMATIONS_PATH).toBe("");
+    const recs = Array.isArray(records) ? records : [];
+    expect(recs.length, "no confirmation record was read").toBeGreaterThan(0);
+    expect(confirmationProblems(r.rows, recs)).toEqual([]);
   });
 
   test("the committed set is readable", () => {
@@ -187,6 +195,62 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
     // added by hand is.
     const r = readIncidentCases(ROOT);
     expect(r.reading === "REFUSED" ? r.problems : [], "evals/incident-cases/cases.json").toEqual([]);
+  });
+});
+
+describe("#4087: a person, not an agent, wrote confirmedBy", () => {
+  const confirmed = (confirmedBy: string): IncidentCase => ({ ...row(), confirmedBy }) as unknown as IncidentCase;
+  const rec = (over: Partial<ConfirmationRecord> = {}): ConfirmationRecord => ({
+    causedBy: 101,
+    fixedBy: 140,
+    commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
+    authorLogin: "hornjason",
+    committerLogin: "web-flow",
+    verified: true,
+    reason: "valid",
+    ...over,
+  });
+
+  test("a verified commit by a named confirmer is accepted", () => {
+    expect(confirmationProblems([confirmed("hornjason")], [rec()])).toEqual([]);
+  });
+
+  test("a row with no confirmedBy has nothing to prove", () => {
+    expect(confirmationProblems([row() as unknown as IncidentCase], [])).toEqual([]);
+  });
+
+  test("an agent-authored commit is refused, even when it writes a confirmer's name", () => {
+    const p = confirmationProblems([confirmed("hornjason")], [rec({ authorLogin: "rungate-bot", committerLogin: "rungate-bot" })]);
+    expect(p.join("\n")).toContain("was authored by rungate-bot, not by hornjason");
+  });
+
+  test("an agent account is refused even if it were on the list", () => {
+    const p = confirmationProblems([confirmed("rungate-bot")], [rec({ authorLogin: "rungate-bot" })], ["rungate-bot"]);
+    expect(p.join("\n")).toContain("an agent account");
+  });
+
+  test("an unsigned commit is refused: its author field is whatever git config said", () => {
+    const p = confirmationProblems([confirmed("hornjason")], [rec({ verified: false, reason: "unsigned" })]);
+    expect(p.join("\n")).toContain("not GitHub-verified (unsigned)");
+  });
+
+  test("a name off the confirmers list is refused", () => {
+    expect(confirmationProblems([confirmed("someone")], [rec({ authorLogin: "someone" })]).join("\n")).toContain("not one of the named confirmers");
+  });
+
+  test("a confirmed row with no record is refused, and so is a record for another row", () => {
+    expect(confirmationProblems([confirmed("hornjason")], []).join("\n")).toContain("has no record");
+    expect(confirmationProblems([confirmed("hornjason")], [rec({ causedBy: 999 })]).join("\n")).toContain("has no record");
+  });
+
+  test("the record is read from GitHub's reply through an injected runner, and a failed read is null", () => {
+    const calls: string[][] = [];
+    const reply = JSON.stringify({ commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
+    const r = readConfirmationRecord(140, 150, "abc", args => { calls.push(args); return reply; });
+    expect(r).toEqual({ causedBy: 140, fixedBy: 150, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
+    expect(calls[0]?.[1]).toBe("repos/hornjason/rungate/commits/abc");
+    expect(readConfirmationRecord(140, 150, "abc", () => { throw new Error("no network"); })).toBeNull();
+    expect(readConfirmationRecord(140, 150, "abc", () => "not json")).toBeNull();
   });
 });
 
@@ -944,5 +1008,44 @@ describe("#1658: the live readers", () => {
 
   test("a ref that does not exist throws rather than reading as no history", async () => {
     await expect(LIVE_SOURCES.history(repoWithHistory(), "no-such-ref")).rejects.toThrow();
+  });
+});
+
+describe("#4087: the production reader refuses a confirmed row its record does not prove", () => {
+  const write = (dir: string, rows: unknown[], recs?: unknown[]) => {
+    mkdirSync(join(dir, "evals/incident-cases"), { recursive: true });
+    writeFileSync(join(dir, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }));
+    if (recs) writeFileSync(join(dir, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: recs }));
+  };
+  const good = { causedBy: 101, fixedBy: 140, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+
+  test("a confirmed row with no records file is REFUSED", () => {
+    const d = tempDir();
+    write(d, [row({ confirmedBy: "hornjason" })]);
+    expect(readIncidentCases(d).reading).toBe("REFUSED");
+  });
+
+  test("a confirmed row with a passing record is MEASURED", () => {
+    const d = tempDir();
+    write(d, [row({ confirmedBy: "hornjason" })], [good]);
+    expect(readIncidentCases(d).reading).toBe("MEASURED");
+  });
+
+  test("a second confirmed row for the same cause is not proved by the first row's record", () => {
+    const d = tempDir();
+    write(d, [row({ confirmedBy: "hornjason" }), row({ confirmedBy: "hornjason", fixedBy: 141 })], [good]);
+    const r = readIncidentCases(d);
+    expect(r.reading).toBe("REFUSED");
+    if (r.reading === "REFUSED") expect(r.problems.join("\n")).toContain("has no record");
+  });
+});
+
+describe("#4087: a malformed confirmations file refuses, it does not throw", () => {
+  test("a null record is a REFUSED reading", () => {
+    const d = tempDir();
+    mkdirSync(join(d, "evals/incident-cases"), { recursive: true });
+    writeFileSync(join(d, "evals/incident-cases/cases.json"), JSON.stringify({ cases: [row({ confirmedBy: "hornjason" })] }));
+    writeFileSync(join(d, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: [null] }));
+    expect(readIncidentCases(d).reading).toBe("REFUSED");
   });
 });

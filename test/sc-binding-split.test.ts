@@ -754,7 +754,7 @@ const UNCLAIMED_RATCHET = 149;
 // release that went candidate, soak, final (0.8.59), a reading of a recorded cycle
 // and the guard's replay of it that no registered pattern expresses; the describe in
 // test/crc-f2-release-candidate-cycle.test.ts names it (2026-12-07).
-const CLAIMED_UNBINDABLE = 260;
+const CLAIMED_UNBINDABLE = 261;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
