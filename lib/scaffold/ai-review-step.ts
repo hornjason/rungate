@@ -271,6 +271,22 @@ export const AI_REVIEW_OVERRIDE_VAR = "AI_REVIEW_OVERRIDE";
 export const AI_REVIEW_OVERRIDE_VALUE = "true";
 
 /**
+ * #4187. The facts the waiver of a BLOCKED read is decided on, bound into the
+ * run-report step by the runner. The CLI that decides (`ai-review-waiver`)
+ * gathers everything else itself over REST, so a step the reviewer could write
+ * to is never a reader of them. `ACTORS` is the allow-list of accounts whose
+ * label applies the waiver; empty means the repository owner alone.
+ */
+export const AI_REVIEW_WAIVER_TOKEN_VAR = "AI_REVIEW_WAIVER_TOKEN";
+export const AI_REVIEW_WAIVER_REPO_VAR = "AI_REVIEW_WAIVER_REPO";
+export const AI_REVIEW_WAIVER_PR_VAR = "AI_REVIEW_WAIVER_PR";
+export const AI_REVIEW_WAIVER_HEAD_VAR = "AI_REVIEW_WAIVER_HEAD_SHA";
+export const AI_REVIEW_WAIVER_ACTORS_VAR = "AI_REVIEW_WAIVER_ACTORS";
+
+/** The CLI the job runs to decide a blocked read's waiver. */
+export const AI_REVIEW_WAIVER_COMMAND = "ai-review-waiver";
+
+/**
  * The `pull_request` activity types `AI_REVIEW_WORKFLOW_FILE` subscribes to —
  * the three GitHub defaults, PLUS the two the waiver needs (#1207).
  *
@@ -9045,6 +9061,16 @@ export function buildReviewRunScript(version: string, depth: ReviewDepthDecision
   // The waiver's own sentence: what was waived, and by what. A warning that
   // does not say what happened is a warning nobody can act on
   // (`.claude/rules/config-access.md`).
+  // #4187: what a waived BLOCKED read says. It names the landing route
+  // because the waiver never arms auto-merge (CRC-F6).
+  const blockedWaived =
+    `This pull request carries the '${AI_REVIEW_OVERRIDE_LABEL}' label and ` +
+    `the review BLOCKED it, so this check passes on the owner's standing ` +
+    `waiver for a loop of shifting findings; it covers the ai-review check ` +
+    `only, and test and every other required check must still pass. It does ` +
+    `NOT auto-merge: land it with verify-merge-ref --by-hand and a plain ` +
+    `merge at that SHA.`;
+
   const skippedWaived =
     `This pull request carries the '${AI_REVIEW_OVERRIDE_LABEL}' label, so ` +
     `the refusal above is WAIVED and this check passes having measured ` +
@@ -9267,6 +9293,30 @@ record_waiver() {
   fi
 }
 
+# #4187. May the override label waive a review that READ and BLOCKED?
+#
+# Called from the two routes that end blocked (the adjudicated payload, and
+# the unchanged diff repeating a blocked round) and only when the label is on.
+# Returns 0 for a waiver and non-zero for a refusal; it never exits, so the
+# caller's own refusal is the one exit this script already has.
+#
+# THE DECISION IS NOT MADE HERE. The CLI reads the ledger, the label's
+# \`labeled\` event, the marker comment and the 24-hour count over REST and
+# applies \`decideWaiver\`; this function only runs it and prints what it said.
+# A CLI that could not run (no registry, no bun) is a refusal, never a waiver.
+# \`\$1\` is the findings payload of the round being decided, or empty on the
+# unchanged-diff route where no review ran.
+try_waive_blocked() {
+  local payload="\${1:-}" waiver_out waiver_code=0
+  waiver_out="$(${AI_REVIEW_FRESH_CWD} && GITHUB_TOKEN="\${${AI_REVIEW_WAIVER_TOKEN_VAR}:-}" bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version} ${AI_REVIEW_WAIVER_COMMAND} --repo "\${${AI_REVIEW_WAIVER_REPO_VAR}:-}" --pr "\${${AI_REVIEW_WAIVER_PR_VAR}:-}" --head-sha "\${${AI_REVIEW_WAIVER_HEAD_VAR}:-}"\${payload:+ --payload "\${payload}"} --actors "\${${AI_REVIEW_WAIVER_ACTORS_VAR}:-}" 2>&1)" || waiver_code=$?
+  if [ "\${waiver_code}" = 0 ]; then
+    echo "::warning title=${AI_REVIEW_WAIVED_TITLE}::$(escape_annotation "${blockedWaived} \${waiver_out}")"
+    return 0
+  fi
+  echo "::error title=${AI_REVIEW_UNMEASURED_TITLE}::$(escape_annotation "The '${AI_REVIEW_OVERRIDE_LABEL}' label does not waive this blocked review: \${waiver_out}")" >&2
+  return 1
+}
+
 # CRC-M13 (#3132). What the reviewer READ, said apart from what it WROTE.
 # Called from the two routes that have no findings payload and from nowhere
 # else, once per review run, over the merge step's every-run list.
@@ -9349,6 +9399,13 @@ if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
   unchanged_round="\${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}"
   if [ "\${${AI_REVIEW_UNCHANGED_CONCLUSION_VAR}:-}" = success ]; then
     echo "::notice title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
+    exit 0
+  fi
+  # #4187. The repeat of a BLOCKED round reaches the label too, or a re-run
+  # could never get past the hold above. No payload: no review ran, so the
+  # ledger's own last round is the one decided.
+  if [ "\${${AI_REVIEW_OVERRIDE_VAR}:-}" = "${AI_REVIEW_OVERRIDE_VALUE}" ] && try_waive_blocked ""; then
+    record_waiver
     exit 0
   fi
   echo "::error title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
@@ -9692,6 +9749,13 @@ ${roundTranscriptsShell("round_execs", "    ")}
         verdict="${AI_REVIEW_OUTCOME_LINE}\${verdict%%\$'\\n'*}"
         echo "::notice title=${AI_REVIEW_ADJUDICATED_TITLE}::$(escape_annotation "\${verdict}") — ${adjudicatedEvidence}"
         if [ "\${adjudicated}" = 0 ]; then
+          exit 0
+        fi
+        # #4187. A blocked READ, and the one place the label is read for one.
+        # Only a loop of shifting findings is waived, and the CLI decides that;
+        # a refusal falls through to the exit below, unchanged.
+        if [ "\${${AI_REVIEW_OVERRIDE_VAR}:-}" = "${AI_REVIEW_OVERRIDE_VALUE}" ] && try_waive_blocked "\${${AI_REVIEW_FINDINGS_PATH_VAR}}"; then
+          record_waiver
           exit 0
         fi
         exit ${AI_REVIEW_REQUIRED_EXIT}
@@ -15329,6 +15393,13 @@ export function buildReviewRunStep(
     // literal `true` or `false` so no label text reaches the step. See
     // `AI_REVIEW_OVERRIDE_LABEL` for why this is a label and not a variable.
     `    ${AI_REVIEW_OVERRIDE_VAR}: \${{ contains(github.event.pull_request.labels.*.name, '${AI_REVIEW_OVERRIDE_LABEL}') }}`,
+    // #4187. What the waiver of a BLOCKED read is decided on. The token is
+    // the workflow's own, read-only to the facts it gathers.
+    `    ${AI_REVIEW_WAIVER_TOKEN_VAR}: \${{ secrets.GITHUB_TOKEN }}`,
+    `    ${AI_REVIEW_WAIVER_REPO_VAR}: \${{ github.repository }}`,
+    `    ${AI_REVIEW_WAIVER_PR_VAR}: \${{ github.event.pull_request.number }}`,
+    `    ${AI_REVIEW_WAIVER_HEAD_VAR}: \${{ github.event.pull_request.head.sha }}`,
+    `    ${AI_REVIEW_WAIVER_ACTORS_VAR}: \${{ vars.RUNGATE_AI_REVIEW_WAIVER_ACTORS }}`,
     `  run: |`,
     ...runBody(buildReviewRunScript(version, depth)),
   ];
