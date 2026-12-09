@@ -907,10 +907,14 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: its citations resolve", () => {
     expect(row!.criteria).toBe("CRC-A4");
     // N and the outcome set, for each arm of each half.
     expect(row!.observed).toMatch(/N=3 per arm/);
-    expect(row!.observed).toMatch(/DETECTED.{0,6}×3/);
-    expect(row!.observed).toMatch(/QUIET.{0,6}×3/);
-    expect(row!.observed, "both halves are stated").toMatch(/\*\*First half:\*\*/);
-    expect(row!.observed, "both halves are stated").toMatch(/\*\*Second half \(`stale-doc-line`\):\*\*/);
+    const second = row!.observed.split("**Second half (`stale-doc-line`):**")[1];
+    expect(second, "the second half is stated").toBeDefined();
+    const [secondHalf, firstHalf] = second.split("**First half:**");
+    expect(firstHalf, "the first half is stated").toBeDefined();
+    for (const [name, text] of [["second", secondHalf], ["first", firstHalf]] as const) {
+      expect(text, `${name} half: planted arm outcome set`).toMatch(/DETECTED.{0,6}×3/);
+      expect(text, `${name} half: clean arm outcome set`).toMatch(/QUIET.{0,6}×3/);
+    }
     // The negative control did not occur, and the limits are named.
     expect(row!.observed).toMatch(/no arm rests on a single `DETECTED`/);
     expect(row!.observed).toMatch(/a reading, not a rate/);
