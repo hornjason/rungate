@@ -81,9 +81,9 @@ specs/DA-COMPLIANCE-SPEC.md   -- this spec: criteria tables + baseline scores
 - [x] SC-437: lib/transcript-checker.ts contains [evaluateCriteria] (consolidated from grade-agents)
 - [x] SC-438: lib/transcript-checker.ts contains [evaluateCriteria]
 - [x] SC-439: lib/transcript-checker.ts contains [parseToolCalls]
-- [x] SC-440: workflows/ship.js GRADE phase does not contain [Grade each agent] (LLM prompt removed)
-- [x] SC-441: workflows/ship-and-heal.js contains [COMPLIANCE_LOW]
-- [x] SC-442: workflows/ship-and-heal.js contains [gradeResult]
+- [ ] SC-440: workflows/ship.js GRADE phase does not contain [Grade each agent] (LLM prompt removed) — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [ ] SC-441: workflows/ship-and-heal.js contains [COMPLIANCE_LOW] — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [ ] SC-442: workflows/ship-and-heal.js contains [gradeResult] — RETIRED (ADR-051, #4198): see Deliberately not adopted
 - [ ] SC-443: lib/observability-types.ts exists
 - [ ] SC-444: lib/observability-types.ts contains [TraceSignal]
 - [ ] SC-445: lib/observability-types.ts contains [fixableBy]
@@ -91,7 +91,7 @@ specs/DA-COMPLIANCE-SPEC.md   -- this spec: criteria tables + baseline scores
 - [ ] SC-447: gates/prompt-health.ts contains [agentType]
 - [ ] SC-448: gates/prompt-health.ts has no [transcript] (static only, not runtime)
 - [x] SC-449: test/unit/agent-audit.test.ts exists (grading test coverage)
-- [x] SC-450: workflows/ship-and-heal.js contains [MAX_HEAL_SPAWNS]
+- [ ] SC-450: workflows/ship-and-heal.js contains [MAX_HEAL_SPAWNS] — RETIRED (ADR-051, #4198): see Deliberately not adopted
 
 ## Grading Scale
 
@@ -141,3 +141,15 @@ specs/DA-COMPLIANCE-SPEC.md   -- this spec: criteria tables + baseline scores
 | Q-05 | Total tool calls <= 30 | 100% |
 
 > Note: Baseline uses fixture transcripts representing ideal compliant sessions. Real session baselines will be captured when the audit is run on production transcripts. DA-05 (Update PROJECT-STATE at milestones) scored 0% because the DA fixture session is a scope-only session with no milestone edits.
+
+
+## Deliberately not adopted
+
+| Criterion | Reason in full |
+|---|---|
+| SC-440 — `workflows/ship.js` GRADE phase does not contain `Grade each agent` | Retired by ADR-051 (#4198, CRC-M21). It read `workflows/ship.js`, which the pipeline deletion removes; ticked, it would assert over a missing file. The grading it protected is done by `lib/transcript-checker.ts` (SC-437 to SC-439), which stay ticked. |
+| SC-441 — `workflows/ship-and-heal.js` contains `COMPLIANCE_LOW` | Retired by ADR-051 (#4198, CRC-M21). It read `workflows/ship-and-heal.js`, the heal loop's launcher, deleted with the pipeline; lane workers never ran it. |
+| SC-442 — `workflows/ship-and-heal.js` contains `gradeResult` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-441. |
+| SC-450 — `workflows/ship-and-heal.js` contains `MAX_HEAL_SPAWNS` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-441. The cap went with the loop it bounded. |
+
+If a measured miss turns up in how a lane worker is graded, it is a new criterion with its own evidence.

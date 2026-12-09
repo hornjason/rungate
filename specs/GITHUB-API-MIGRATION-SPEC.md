@@ -114,7 +114,7 @@ that a tool NAME is present in a prompt, which is true whether or not the tool e
 
 ### Phase 4 — Handle remaining ship.js gaps
 
-- [x] SC-501: SUPERSEDED by SC-531/SC-534 (#137) — was "workflows/ship.js names the MCP create- and update-pull-request tools". It named both, and opened no PR on any run
+- [ ] SC-501: SUPERSEDED by SC-531/SC-534 (#137) — was "workflows/ship.js names the MCP create- and update-pull-request tools". It named both, and opened no PR on any run — RETIRED (ADR-051, #4198): see Deliberately not adopted
 - [x] SC-502: No GitHub-CLI subprocess in lib/, hooks/ or gates/ — the scan in `test/ticked-sc-cover.test.ts` reads every source file in those three directories, asserts it read a substantial corpus before concluding anything, and holds an empty known-violations list that ratchets both ways
 
 <!--
@@ -178,7 +178,7 @@ D-8 allowlists it; the test seam and the exfiltration guard are the same rule.
 
 - [x] SC-529: scripts/github-op.ts contains [upsertPR, addComment, addLabels, createIssue] — one script, every operation a workflow step needs
 - [x] SC-530: lib/github.ts contains [upsertPR, createIssue, updateIssue] — the upsert lives in the library, not in the script, so it is testable without a subprocess
-- [x] SC-531: workflows/ship.js contains [scripts/github-op.ts pr-upsert, scripts/github-op.ts comment] and not contains [mcp__github__]
+- [ ] SC-531: workflows/ship.js contains [scripts/github-op.ts pr-upsert, scripts/github-op.ts comment] and not contains [mcp__github__] — RETIRED (ADR-051, #4198): see Deliberately not adopted
 - [x] SC-532: workflows/prove.js contains [scripts/github-op.ts issue-get, scripts/github-op.ts issue-label] and not contains [mcp__github__]
 - [x] SC-533: test/github-op.test.ts contains [action: "updated", positive integer, no stub matched] — upsert does not re-create, a malformed issue number is refused rather than coerced, and every request is asserted against a real server
 - [x] SC-534: test/workflow-mcp-tools.test.ts contains [grantedServers, mcpServersReferenced] — a workflow prompt may not name an MCP server no role grants
@@ -189,7 +189,7 @@ Moving from structured tool arguments to a command line introduced three hazards
 that the MCP form did not have. All three were raised by security review of the
 first commit and all three were real.
 
-- [x] SC-535: scripts/github-op.ts contains [title-from-issue, title-file] and workflows/ship.js not contains [--title "fix(#] — an issue title is written by whoever files the issue, and it never crosses a shell
+- [ ] SC-535: scripts/github-op.ts contains [title-from-issue, title-file] and workflows/ship.js not contains [--title "fix(#] — an issue title is written by whoever files the issue, and it never crosses a shell — RETIRED (ADR-051, #4198): see Deliberately not adopted
 - [x] SC-536: hooks/lib/utils.ts contains [OP_CLOSE, github-op] — the close guard follows the harness onto `github-op.ts issue-update --state closed`, instead of being walked around by it
 - [x] SC-538: lib/github.ts contains [REPO_SEGMENT, is not a GitHub owner or repository name] — a repo slug cannot steer the request path. Measured, not assumed: `--repo "../x"` reached `GET /x/issues/7`, outside `/repos/` entirely
 - [x] SC-537: workflows/prove.js contains [HEREDOC-SAFE-START, heredocSafe] and test/workflow-security-integration.test.ts contains [loadHeredocSafe] — the proof body cannot break out of its quoted heredoc, proven by executing the extracted helper rather than grepping for it
@@ -251,3 +251,14 @@ the flipper trusts the detector. Filed separately — splitting here keeps
 - [x] SC-A1: No `gh` CLI calls remain in lib/, hooks/, or gates/ after Phase 2 complete (behavioral)
 - [x] SC-A2: No `PUT /labels` (replace-all) used anywhere — only POST (additive) (behavioral)
 - [x] SC-2765: scripts/probe-forge-behaviour.ts contains [forgeBehaviourReading] — Every forge behaviour listed in a committed inventory has a live probe reading CONFIRMED, CHANGED or UNMEASURED, and a tool that cites an unlisted behaviour turns the suite red.
+
+
+## Deliberately not adopted
+
+| Criterion | Reason in full |
+|---|---|
+| SC-501 — superseded by SC-531/SC-534 (#137); was "`workflows/ship.js` names the MCP create- and update-pull-request tools" | Retired by ADR-051 (#4198, CRC-M21). Already superseded, and the file it named is deleted with the pipeline; it is unticked so nothing reads a superseded line as ticked over a missing file. |
+| SC-531 — `workflows/ship.js` contains `scripts/github-op.ts pr-upsert, scripts/github-op.ts comment` and not `mcp__github__` | Retired by ADR-051 (#4198, CRC-M21). It read `workflows/ship.js`, deleted with the pipeline. SC-532 and SC-534, which read other files, are not retired here. |
+| SC-535 — `scripts/github-op.ts` contains `title-from-issue, title-file` and `workflows/ship.js` not contains `--title "fix(#` | Retired by ADR-051 (#4198, CRC-M21). One criterion cannot be half ticked, and its second clause reads the deleted file. The `scripts/github-op.ts` clause is not lost with it: `test/commit-subject-quoting.test.ts` reads the title path of that script. |
+
+If a PR or issue title is again seen crossing a shell, it is a new criterion with its own evidence.
