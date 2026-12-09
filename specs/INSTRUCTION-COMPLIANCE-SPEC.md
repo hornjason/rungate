@@ -1592,7 +1592,6 @@ out of scope here.
 | SC-765 — `workflows/ship.js` contains `violationIds` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-764: the grade schema it read is in the deleted file. |
 | SC-766 — `workflows/ship.js` contains `gradeSummaryDisagreements` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-764. |
 | SC-767 — `workflows/ship.js` must NOT contain `If no transcripts found` | Retired by ADR-051 (#4198, CRC-M21). A prompt that no longer exists cannot instruct an agent to report emptiness as success; the criterion has nothing left to forbid. |
-
 | SC-768 — `test/blocking-grades-trust.test.ts` contains `ship.js actually records the roles it spawns` | Retired by ADR-051 (#4202, CRC-M21). The test executed the AGENT-TIMING block out of `workflows/ship.js` and read `SPAWNED_ROLES` back from it; it is deleted with the pipeline, so its tick would sit over a missing file. |
 | SC-773 — `test/blocking-grades-trust.test.ts` contains `the binding feeds the block it is read by` | Retired by ADR-051 (#4202, CRC-M21), for the same reason as SC-768: it traced `skipGrade` through `workflows/ship.js`'s real binding into its decision block. |
 
