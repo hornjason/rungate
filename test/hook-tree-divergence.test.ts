@@ -134,7 +134,8 @@
  * this file were confirmed byte-identical to the measured source by sha256.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, readdirSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 
 import { loadRungateConfig } from "../lib/config-loader";
@@ -144,7 +145,7 @@ import {
   IncompleteScopeReadingError,
   REGISTRATION_SCOPES,
 } from "../lib/hook-scopes";
-import { homePath, liveTreeCensus, liveWrongTree } from "./helpers/user-settings";
+import { assertedHome, assertedTreeCensus, assertedWrongTree, homePath, liveUserSettingsOptedIn } from "./helpers/user-settings";
 import {
   type EnvReading,
   pathSpelling,
@@ -473,8 +474,9 @@ describe("#713 SC-2: which TREE a registration names, which nothing else asks", 
   test("the live registrations: every hook this repo owns is wired to this repo's copy", () => {
     // Enforced in CI. The committed `.claude/settings.json` is always
     // readable, so this makes a real claim on a runner; the machine scopes
-    // are folded in when they exist and the scopes that were read are
-    // asserted, so a run that could read nothing cannot pass quietly.
+    // are folded in only when RUNGATE_ASSERT_LIVE_USER_SETTINGS=1 names them
+    // (#4163), and the scopes that were read are asserted, so a run that
+    // could read nothing cannot pass quietly.
     // Through the settings helper (#2792): it reads every scope
     // `settingsScopePaths` lists, raw, runs `wrongTreeViolations` over their
     // commands, and returns the violations with each command withheld. The
@@ -482,7 +484,7 @@ describe("#713 SC-2: which TREE a registration names, which nothing else asks", 
     // what a second opinion about which scopes exist costs.
     const owned = ownedHooks();
     expect(owned.length, "this repo owns no hooks, so the scan compares nothing").toBeGreaterThan(10);
-    const { read: names, missing, commands, violations: v } = liveWrongTree(ROOT, owned);
+    const { read: names, missing, commands, violations: v } = assertedWrongTree(ROOT, owned);
     expect(
       names,
       `no settings scope was readable (missing: ${missing.join(", ")}), so this read nothing`,
@@ -1277,10 +1279,11 @@ describe("#713 point 4: the tree the settings REGISTER is the tree the repo TEST
   });
 
   test("the live reading: every registration on THIS machine, resolved rather than spelled", () => {
-    // Machine state, and the case that makes CI witness the subject rather
-    // than skip it. On a runner `~/.claude/settings.json` does not exist, the
-    // reading is UNMEASURED, and the refusal is asserted. On a machine that
-    // has one, the ratchet holds the line in both directions.
+    // The case that makes CI witness the subject rather than skip it. Unless
+    // RUNGATE_ASSERT_LIVE_USER_SETTINGS=1 names this machine (#4163) the user
+    // scopes read as absent, as on a runner: the reading is UNMEASURED and the
+    // refusal is asserted. Opted in, the ratchet holds the line in both
+    // directions on the machine's own registrations.
     const registry = (loadRungateConfig(ROOT) as { hooks: { command?: string }[] }).hooks.map(h =>
       String(h?.command ?? h),
     );
@@ -1296,7 +1299,7 @@ describe("#713 point 4: the tree the settings REGISTER is the tree the repo TEST
 
     // Through the settings helper (#2792): the census on the raw scopes,
     // every reading's command withheld.
-    const census = liveTreeCensus(ROOT, registry, owned);
+    const census = assertedTreeCensus(ROOT, registry, owned);
 
     if (census.reading === "UNMEASURED") {
       expect(
@@ -1334,5 +1337,77 @@ describe("#713 point 4: the tree the settings REGISTER is the tree the repo TEST
         `nobody lowers is a number nobody can interpret ` +
         `(.claude/rules/checks-must-be-able-to-fail.md).`,
     ).toEqual([]);
+  });
+});
+
+/**
+ * #4163 — the two live readings above assert on the machine's own user
+ * settings only when `RUNGATE_ASSERT_LIVE_USER_SETTINGS=1` names it. Without
+ * it a laptop that registers hooks through `RUNGATE_HOOKS_DIR` read red on
+ * every branch. These plant the file, so the branch's half of each assertion
+ * (project scope) stays witnessed and the machine's half is shown to switch
+ * on and off.
+ */
+describe("#4163: the machine's user settings are asserted only on opt-in", () => {
+  const OPT_IN = { RUNGATE_ASSERT_LIVE_USER_SETTINGS: "1" };
+  const planted = (): string => {
+    const home = mkdtempSync(join(tmpdir(), "rg-4163-home-"));
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({
+        env: { RUNGATE_HOOKS_DIR: "/elsewhere/hooks" },
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "Bash",
+              hooks: [{ type: "command", command: "bun ${RUNGATE_HOOKS_DIR}/TopLevelCdGuard.hook.ts" }],
+            },
+          ],
+        },
+      }),
+    );
+    return home;
+  };
+  const registry = (): string[] =>
+    (loadRungateConfig(ROOT) as { hooks: { command?: string }[] }).hooks.map(h => String(h?.command ?? h));
+
+  test("only the exact value 1 opts in", () => {
+    expect(liveUserSettingsOptedIn({})).toBe(false);
+    expect(liveUserSettingsOptedIn({ RUNGATE_ASSERT_LIVE_USER_SETTINGS: "" })).toBe(false);
+    expect(liveUserSettingsOptedIn({ RUNGATE_ASSERT_LIVE_USER_SETTINGS: "0" })).toBe(false);
+    expect(liveUserSettingsOptedIn(OPT_IN)).toBe(true);
+    expect(assertedHome({}, "/some/home")).not.toBe("/some/home");
+    expect(assertedHome(OPT_IN, "/some/home")).toBe("/some/home");
+  });
+
+  test("the wrong-tree reading sees the planted user registration only on opt-in", () => {
+    const home = planted();
+    try {
+      const owned = ownedHooks();
+      const off = assertedWrongTree(ROOT, owned, {}, home);
+      const on = assertedWrongTree(ROOT, owned, OPT_IN, home);
+      expect(off.read, "project scope must still be read with no opt-in").toContain("project-settings");
+      expect(off.read).not.toContain("user-settings");
+      expect(on.read).toContain("user-settings");
+      expect(on.commands, "the planted registration was not counted").toBeGreaterThan(off.commands);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("the tree census reports the planted RUNGATE_HOOKS_DIR registration as foreign only on opt-in", () => {
+    const home = planted();
+    try {
+      const off = assertedTreeCensus(ROOT, registry(), ownedHooks(), {}, home);
+      const on = assertedTreeCensus(ROOT, registry(), ownedHooks(), OPT_IN, home);
+      expect(off.foreign, "no opt-in, yet the machine's registration was read").toEqual([]);
+      expect(
+        on.foreign.map(f => f.spelling),
+        "opted in, and the planted registration outside this checkout was not found",
+      ).toContain("RUNGATE_HOOKS_DIR");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
