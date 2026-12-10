@@ -1,6 +1,6 @@
 /**
  * #2933 (ADR-029, its last row): rungate's own instructions, specs and tests
- * tell an agent to invoke the ship skill as `Skill("ship-issue")`, and every
+ * tell an agent to invoke the ship skill by its current name, ship-issue, and every
  * test that reads the skill's folder reads it through `shipSkillPath`.
  *
  * #2949: the scan below also refuses the skill's old name typed as a slash

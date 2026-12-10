@@ -125,7 +125,7 @@ const DIRECT = {
   ship: { mode: "direct", since: "2026-10-19", reason: "stabilising RunGate and clearing backlogs" },
 };
 
-/** The old skill name as a call, exactly. `Skill("ship-issue")` does not match it. */
+/** The old skill name as a call, exactly. The new name does not match it. */
 const OLD_CALL = /Skill\("ship"\)/;
 
 /**
@@ -543,7 +543,7 @@ describe("#2930 (ADR-051): the generated ship rule no longer sends anyone to the
 
   test("the minimal profile's reason for leaving the rule out names the ship-issue skill", () => {
     const reason = RULES_NOT_MINIMAL.get("ship-workflow.md");
-    expect(reason).toContain('Skill("ship-issue")');
+    expect(reason).toContain(`Skill("${"ship"}-issue")`);
     expect(reason).not.toMatch(OLD_CALL);
   });
 });

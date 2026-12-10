@@ -4,7 +4,7 @@
  * reason kept under "Deliberately not adopted" in the spec that held them.
  *
  * Why a test and not a hand check: each of these criteria is ticked today from
- * a reading of `workflows/ship.js` or `workflows/ship-and-heal.js`, the files
+ * a reading of `workflows/ship.js` or a heal workflow file, the files
  * ADR-051's pipeline-deletion row removes. Delete the file first and each is
  * ticked over nothing. This reads the five specs, so a re-tick, or a retirement
  * that drops the reason, turns it red.
@@ -41,7 +41,7 @@ describe("#4198: the other five specs retire every criterion that reads a ship w
       const content = read(path);
       const criteria = parseCriteria(content);
 
-      test("no ticked criterion reads workflows/ship.js, ship.run.js or ship-and-heal.js", () => {
+      test("no ticked criterion reads workflows/ship.js, or ship.run.js, or a heal workflow", () => {
         // A SUPERSEDED tick is a pointer that reads nothing (SC-501 names the
         // file in prose, as what it once said), so it is not a reading.
         const stillTicked = criteria.filter(

@@ -75,10 +75,22 @@ function retiredRegion(lines: string[]): { rows: Set<number>; ids: Set<string> }
 /** Lines that may name a retired thing, per file, with the reason. */
 const ALLOWED: Record<string, { max: number; reason: string }> = {
   "specs/HARNESS-STANDARD.md": {
+    max: 4,
+    reason:
+      "SC-2819 is a ticked criterion whose own text names the skill call it concerns, and a " +
+      "criterion's text is Jason's to change, not a sweep's; the other three lines are the #664 " +
+      "fixed-window record, which test/fixed-window-record.test.ts pins byte for byte against " +
+      "reference/check-failure-worked-instances.md (an exempt folder)",
+  },
+  "test/fixed-window-record.test.ts": {
+    max: 1,
+    reason: "the pinned site list of the #664 fixed-window record; it must match the exempt reference file byte for byte",
+  },
+  "test/fixtures/ac-set-664.json": {
     max: 1,
     reason:
-      "SC-2819 is a ticked criterion whose own text names the old skill call it forbids; " +
-      "a criterion's text is Jason's to change, not a sweep's",
+      "the committed #664 AC set: a recorded command that named a test file of the retired pipeline, " +
+      "read by test/evidence-664-replay.test.ts and its siblings, and 'never regenerated' by the spec",
   },
 };
 
