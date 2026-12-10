@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4283-rg-w477",
+      "paths": [
+        "scripts/guardrail-rates.ts",
+        "lib/cli-commands.ts",
+        "test/guardrail-rates.test.ts"
+      ],
+      "issue": 4283
+    }
+  ]
+}
