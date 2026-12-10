@@ -50,6 +50,12 @@ The 6 rows from SC-2058 to SC-2063 read `test/wave-claim-propagation.test.ts`, w
 | SC-2062 | the widened claim guard does not buy the regression green |
 | SC-2063 | the fixture is built in a temp tree and names no run's files |
 
+SC-1535 lost its only claim when #4210 (group 10 of the ship workflow readers, #4260) deleted its `pathRefusal parity` case from `test/workflow-security-integration.test.ts`, which drove the inlined decider in `workflows/ship.js` against the library's; the library cases stay. It is unticked, not deleted, and listed here so the readout reads it as retired and not as a fall in ticked criteria (#4271).
+
+| Criterion | What it asserted |
+|---|---|
+| SC-1535 | the inlined path-safety decider in `ship.js` is driven against the library's over the same corpus |
+
 ## Problem Statement
 
 When multiple agents work in parallel on independent issues, they may modify the same files — producing merge conflicts that waste agent work or silently break code. Session 2026-09-22 demonstrated this: Streams A (#560) and B (#559) both modified `ship.js` and `prove.js` independently. The merge succeeded because the designs converged, but divergent changes would have discarded one agent's work entirely.

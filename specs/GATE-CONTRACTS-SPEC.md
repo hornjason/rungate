@@ -12,6 +12,15 @@ board-scope: deferred
 
 # Gate Contracts
 
+## Deliberately not adopted
+
+Each criterion below is unticked, not deleted, the way CRC-M19 retired CRC-M18 (CRC-M21, ADR-051). The readout's `criteria-progress` row excuses an unticked criterion only when its id is the first cell of a row here (#4271), so a retirement told in prose alone reads as a fall in ticked criteria. If a measured miss turns up, it is a new criterion with its own evidence.
+
+| Criterion | What it asserted |
+|---|---|
+| SC-1545 | `ship.js` produces the list and `run-gate.ts` persists it; `test/worktree-repo-gate.test.ts` kept its library cases and lost this one (#4210) |
+| SC-1719 | the answer describes the tree it is about: the two `ship.js` sites #274 named are re-measured against source on every run; retired with `ship.js` (#4213) |
+
 ## Problem Statement
 
 The `gates/` directory has 7,456 lines across 22 files (11 source, 11 test). Three modules are substantial: `run-gate.ts` (936 lines), `orchestrator.ts` (569 lines), `ship-orchestrator.ts` (363 lines). HARNESS-GATES.md defines gate concepts but doesn't specify the code contracts — what each gate function takes as input, what it returns, what constitutes pass/fail, and how gates chain together.
