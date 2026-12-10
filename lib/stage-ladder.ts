@@ -459,6 +459,10 @@ export function shortDifference(head: string | undefined, base: string | undefin
   for (const [end, m] of [["head", h], ["merge base", b]] as const) {
     for (const [name, offenders] of m) if (offenders.length === 0) return `${name} names no issue at the ${end}, so a count alone cannot tell this shortfall from another`;
   }
+  // `formatReading` prints ten offenders and then "… and N more": the same ten and the same N can hide a different tail, so a cut list proves nothing.
+  for (const [end, m] of [["head", h], ["merge base", b]] as const) {
+    for (const [name, offenders] of m) if (offenders.some((o) => /^… and \d+ more$/.test(o))) return `${name} lists only some of its issues at the ${end} ("… and N more"), so the same short cannot be shown`;
+  }
   for (const [name, hOff] of h) {
     const bOff = b.get(name);
     if (bOff === undefined) return `${name} is SHORT at the head and not SHORT at the merge base (unmeasured or met there)`;

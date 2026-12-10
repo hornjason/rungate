@@ -315,6 +315,15 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
       expect(own[0]?.note, why).toMatch(note);
       expect(own[0]?.note, "the note names what differed, not 'a different reason'").not.toContain("a different reason");
     }
+    // Base short in two readings, head short in one of them with the other UNMEASURED: a subset check would excuse it.
+    const two = `${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}\nSHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`;
+    const oneOfTwo = `UNMEASURED  criteria-field-all   board unread\n             x  [F2]\nSHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`;
+    expect(inheritedBy(oneOfTwo, two).inherited, "a short the head reads UNMEASURED was excused").toEqual([]);
+    expect(inheritedBy(oneOfTwo, two).own[0]?.note).toMatch(/SHORT at the merge base and not SHORT at the head/);
+    // A cut offender list ("… and N more") with the same shown ten and the same N can hide a different tail.
+    const ten = Array.from({ length: 10 }, (_, i) => `#${4000 + i} has no Criteria field`);
+    expect(inheritedBy(fieldShort("x", [...ten, "… and 2 more"]), fieldShort("x", [...ten, "… and 2 more"])).inherited, "a truncated list was excused").toEqual([]);
+    expect(inheritedBy(fieldShort("x", [...ten, "… and 2 more"]), fieldShort("x", [...ten, "… and 2 more"])).own[0]?.note).toMatch(/and N more/);
     // The same short at both ends, nothing else changed: the control the cases above vary from.
     expect(inheritedBy(base, base).inherited.length).toBe(1);
   });
