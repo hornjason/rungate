@@ -40,6 +40,9 @@ miss turns up, it is a new criterion with its own evidence, never a re-tick of o
 
 The last 19 rows (SC-540 to SC-1777) are criteria that named a test, not the workflow: each test read the ship workflow and is deleted with it (#4200, the second group of ship pipeline tests), so the criterion lost its only claim. SC-611 and SC-612 were already unticked and lose nothing further.
 
+The 5 rows SC-1461 to SC-2004 are criteria that named a test, not the workflow: `test/decomposition-waves.test.ts` and `test/consumer-ceremony-fixture.test.ts` each slice a marked block out of `workflows/ship.js` and execute it, and both are deleted with the pipeline (#4203, group 3 of the ship workflow readers), so each criterion lost its only claim.
+
+
 | Criterion | What it asserted |
 |---|---|
 | SC-503 | the token was `ac.length`, which the file has never contained; the limit is a named constant, so asserting… |
@@ -137,6 +140,11 @@ The last 19 rows (SC-540 to SC-1777) are criteria that named a test, not the wor
 | SC-1851 | the prompt carries both commands, forbids a typed verdict and names none of the flags the recorder refuses |
 | SC-1852 | the api and ui clauses reach the local-env clause, one producer of the wording, and no config file named |
 | SC-1853 | the call site measures the worktree, not main |
+| SC-1461 | a dependent sub-issue waits for its foundation: dependsOn produces topological waves, executed against both copies |
+| SC-1462 | independent sub-issues still run in parallel, the positive control on the plan and on the dispatcher's measured spawn order |
+| SC-1463 | a dependency cycle is refused and spawns no agent at all |
+| SC-1464 | the inline copy of the wave planner and the library agree over a twelve-case matrix |
+| SC-2004 | the consumer fixture is read through the harness's own loader and the pipeline's four tier statements are extracted and executed over it |
 | SC-610 | AC-1 is enforced by parsing ship.js rather than grepping it, so converting one call site of thirty-nine does not pass |
 | SC-646 | the AC-COVERAGE block is extracted from ship.js by marker and executed, and a rename aborts the file rather than passing it |
 | SC-654 | the regression fixture is read from disk, copied verbatim out of the failing run's journal, not written from imagination |
@@ -4600,7 +4608,7 @@ ambiguous-mention accounting. Worth recording that the full clean-env run
 carrying those five failures **exited 0**, which is #168 — the verdict was read
 off the `12203 pass / 5 fail` summary, not off the exit code.
 
-- [x] SC-2004: test/consumer-ceremony-fixture.test.ts contains [loadRungateConfig(FIXTURE_ROOT), the chain resolves the fixture's XS/LIGHT discovery to STANDARD] — the consumer fixture is read through the harness's own loader and ship.js's four tier statements are extracted and EXECUTED over it, rather than the test asserting that a file it wrote contains what it wrote
+- [ ] SC-2004: test/consumer-ceremony-fixture.test.ts contains [loadRungateConfig(FIXTURE_ROOT), the chain resolves the fixture's XS/LIGHT discovery to STANDARD] — the consumer fixture is read through the harness's own loader and ship.js's four tier statements are extracted and EXECUTED over it, rather than the test asserting that a file it wrote contains what it wrote
 - [x] SC-2005: test/helpers/consumer-ship-sites.ts contains [loadRungateConfig(FIXTURE_ROOT)] — the consumer config is one fact in one place; run wf_536df065-969 had two worktrees independently typing a consumer config into TypeScript with different contents, and a fixture that disagrees with itself cannot be the thing a consumer run is compared against
 - [x] SC-2006: test/consumer-tier-gated-subsystems.test.ts contains [scanAssertions(selfSource).readingCeremonyTier] — the prohibition on reading the tier back is COUNTED rather than left as a comment, with a positive control held in the helper so the scan is not satisfied or defeated by its own text
 - [x] SC-2007: test/consumer-tier-downgrade-mutation.test.ts contains [could not build the mutant: ${label} appears ${hits} times] — the downgrade, the floor call and the tier raise are each located exactly once before anything is removed, and the builder THROWS when one of them moves; a mutation harness that silently returns an unmutated copy reports green over a mutation that never happened
@@ -6509,10 +6517,10 @@ parallel on a dependency the scheduler could not read is the fail-open shape
 reproduce `wf_92dbb346-949` exactly while reporting that it had ordered the
 work.
 
-- [x] SC-1461: test/decomposition-waves.test.ts contains [a dependent sub-issue waits for its foundation, dependsOn produces topological waves] — executed against both copies, with the wave boundary carrying one line per barrier naming what it waited for (AC-5)
-- [x] SC-1462: test/decomposition-waves.test.ts contains [independent sub-issues still run in parallel, no dependsOn means ONE wave containing everything, independent sub-issues still overlap in the dispatcher itself] — the positive control, asserted on the plan and on the dispatcher's measured spawn order so a scheduler that serialises everything cannot pass
-- [x] SC-1463: test/decomposition-waves.test.ts contains [a dependency cycle is refused, a cycle refuses the dispatch and spawns no agent at all] — a cycle refuses loudly with an empty plan rather than deadlocking or falling back to parallel (AC-4)
-- [x] SC-1464: test/decomposition-waves.test.ts contains [the inline copy and the library agree, assertMarkedBlockReachable] — a twelve-case matrix run through both copies, with a case asserting the matrix is not all refusals, and the inline block's position read off the parse rather than matched as text
+- [ ] SC-1461: test/decomposition-waves.test.ts contains [a dependent sub-issue waits for its foundation, dependsOn produces topological waves] — executed against both copies, with the wave boundary carrying one line per barrier naming what it waited for (AC-5)
+- [ ] SC-1462: test/decomposition-waves.test.ts contains [independent sub-issues still run in parallel, no dependsOn means ONE wave containing everything, independent sub-issues still overlap in the dispatcher itself] — the positive control, asserted on the plan and on the dispatcher's measured spawn order so a scheduler that serialises everything cannot pass
+- [ ] SC-1463: test/decomposition-waves.test.ts contains [a dependency cycle is refused, a cycle refuses the dispatch and spawns no agent at all] — a cycle refuses loudly with an empty plan rather than deadlocking or falling back to parallel (AC-4)
+- [ ] SC-1464: test/decomposition-waves.test.ts contains [the inline copy and the library agree, assertMarkedBlockReachable] — a twelve-case matrix run through both copies, with a case asserting the matrix is not all refusals, and the inline block's position read off the parse rather than matched as text
 - [ ] SC-1465: workflows/ship.js contains [WAVE-DISPATCH-START, dependsOn:] — the schema has a field for the answer and the prompt names that field, so the ordering instruction has somewhere to land
 
 ### What was broken to prove it
