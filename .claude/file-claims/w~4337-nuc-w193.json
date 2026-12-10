@@ -5,7 +5,8 @@
       "paths": [
         "scripts/agent-test.ts",
         "test/agent-test.test.ts",
-        ".claude/commands/work-loop.md"
+        ".claude/commands/work-loop.md",
+        "lib/scaffold/process-files.ts"
       ],
       "issue": 4337
     }
