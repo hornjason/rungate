@@ -162,7 +162,7 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
     const spawn = body.indexOf("agent(");
     expect(spawn, "no agent( call between the gate and the interpolation").toBeGreaterThan(-1);
     expect(body.slice(0, spawn), "something closes or precedes the spawn inside the gate").toMatch(
-      /^\s*(await\s+)?$/,
+      /^\s*(const\s+upResult\s*=\s*)?(await\s+)?$/,
     );
   });
 
@@ -219,5 +219,44 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
       "make prove-up",
     );
     expect(resolveWith({ port: 7776, rebuildCommand: "make rebuild" })?.proveUpCommand).toBeUndefined();
+  });
+
+  describe("#4298 round 4: a UI skip with no container is UNMEASURED", () => {
+    const src = readFileSync(join(ROOT, "workflows/prove.js"), "utf-8");
+    const slice = (from: string, to: string) => {
+      const a = src.indexOf(from);
+      const b = src.indexOf(to, a);
+      if (a < 0 || b < 0) throw new Error(`prove.js lost its anchor ${from}`);
+      return src.slice(a, b);
+    };
+    const fns = new Function(
+      `${slice("function containerReadsHealthy", "const QUINN_SCHEMA")}\n${slice("function computeVerdict", "let { verdict, failCount")}\nreturn { containerReadsHealthy, computeVerdict };`,
+    )() as {
+      containerReadsHealthy: (r: unknown) => boolean;
+      computeVerdict: (c: unknown[], ui?: boolean) => { verdict: string };
+    };
+    const results = [
+      { scId: "SC-1", verdict: "PASS" },
+      { scId: "SC-2", verdict: "SKIP" },
+    ];
+
+    test("a SKIP with the container never up is INCONCLUSIVE, not PROVEN", () => {
+      expect(fns.computeVerdict(results, true).verdict).toBe("INCONCLUSIVE");
+      expect(fns.computeVerdict(results, false).verdict).toBe("PROVEN");
+      expect(fns.computeVerdict([{ scId: "SC-1", verdict: "FAIL" }, ...results], true).verdict).toBe("UNPROVEN");
+    });
+
+    test("a start that is issued but never reads healthy is not started", () => {
+      expect(fns.containerReadsHealthy({ httpCode: "000" })).toBe(false);
+      expect(fns.containerReadsHealthy({ httpCode: "502" })).toBe(false);
+      expect(fns.containerReadsHealthy(undefined)).toBe(false);
+      expect(fns.containerReadsHealthy({ httpCode: "200" })).toBe(true);
+    });
+
+    test("proveContainerStarted is assigned from the health read only, and feeds the verdict", () => {
+      const assigns = src.match(/proveContainerStarted = [^\n]+/g) ?? [];
+      expect(assigns.filter((a) => !a.startsWith("proveContainerStarted = false") && !a.includes("containerReadsHealthy(upResult)"))).toEqual([]);
+      expect(src.match(/computeVerdict\(allCriteriaResults, needsQuinn && !proveContainerStarted\)/g)?.length).toBe(2);
+    });
   });
 });

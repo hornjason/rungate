@@ -80,6 +80,21 @@ const REPRODUCER_SCHEMA = {
   required: ['verdict', 'criteriaResults', 'reproduced'],
 }
 
+const CONTAINER_UP_SCHEMA = {
+  type: 'object',
+  properties: {
+    httpCode: { type: 'string' },
+    output: { type: 'string' },
+  },
+  required: ['httpCode'],
+}
+
+// The container is up only when a health read says so: a start that was issued
+// and never read healthy is not a started container (#4298)
+function containerReadsHealthy(upResult) {
+  return /^[23]\d\d$/.test(String(upResult?.httpCode ?? '').trim())
+}
+
 const QUINN_SCHEMA = {
   type: 'object',
   properties: {
@@ -434,13 +449,14 @@ let latestAfter = { evidence: reproducerResult?.afterEvidence, observer: 'reprod
 let quinnResults = null
 
 // Spawn Quinn for UI ACs if needed
+// Set only from a health read that sees the container up, never from issuing the start (#4298)
+let proveContainerStarted = false
 const needsQuinn = issueData.hasUIACs ||
   (reproducerResult?.quinnNeeded && reproducerResult.quinnNeeded.length > 0)
 
 if (needsQuinn) {
   log('UI ACs detected — starting prove container with prod data, then spawning Quinn')
 
-  let proveContainerStarted = false
   // Start prove container with prod data (config-driven)
   if (!containerConfig) {
     log(configResolved ? 'WARN: No container config in the resolved config — skipping prove container' : 'WARN: config UNRESOLVED, so the container config is UNMEASURED — skipping prove container')
@@ -452,15 +468,16 @@ if (needsQuinn) {
     const proveHealthPath = containerConfig.healthPath || '/'
 
     if (proveUpCmd && proveHost && provePort) {
-      await agent(`
+      const upResult = await agent(`
 You have ONE task: start the prove container with prod data. Run this EXACT command and report the output:
 
 ( cd ${shellQuote(PROJECT_ROOT)} && ${proveUpCmd} ) 2>&1 | tail -20
 
 After it completes, verify the container is up: curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}
-Report the output.
-      `, { label: 'prove-container-up', phase: 'Validate' })
-      proveContainerStarted = true
+Report the output, and the HTTP status code you read as httpCode (000 if the curl failed).
+      `, { label: 'prove-container-up', phase: 'Validate', schema: CONTAINER_UP_SCHEMA })
+      proveContainerStarted = containerReadsHealthy(upResult)
+      if (!proveContainerStarted) log(`WARN: prove container start issued but its health read was not 2xx/3xx (httpCode ${upResult?.httpCode ?? 'none'})`)
     } else {
       log('WARN: container config lacks proveUpCommand, a host or a port — skipping prove container (no rebuild command is used in its place)')
     }
@@ -682,7 +699,9 @@ function selfHealCommitScript(dir, subject) {
 }
 // ──── SELF-HEAL-COMMIT-END ────
 
-function computeVerdict(criteriaResults) {
+// uiUnmeasured: UI criteria were due a Quinn run and the container never came up,
+// so a SKIP among the results is UNMEASURED (the schema's INCONCLUSIVE), never PROVEN (#4298)
+function computeVerdict(criteriaResults, uiUnmeasured = false) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
   const psc = criteriaResults.filter(cr => cr.verdict === 'PASS' || cr.verdict === 'SKIP').length
   let v
@@ -690,13 +709,15 @@ function computeVerdict(criteriaResults) {
     v = 'INCONCLUSIVE'
   } else if (fc > 0) {
     v = 'UNPROVEN'
+  } else if (uiUnmeasured && criteriaResults.some(cr => cr.verdict === 'SKIP')) {
+    v = 'INCONCLUSIVE'
   } else {
     v = 'PROVEN'
   }
   return { verdict: v, failCount: fc, passSkipCount: psc }
 }
 
-let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults)
+let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, needsQuinn && !proveContainerStarted)
 log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
 
 // ── Self-heal loop: on UNPROVEN, spawn Marcus to fix, re-prove ──
@@ -772,7 +793,7 @@ Output your verdict, criteriaResults, reproduced, gaps, afterEvidence.
     latestAfter = { evidence: revalidateResult.afterEvidence, observer: 'reproducer' }
   }
 
-  const recomputed = computeVerdict(allCriteriaResults)
+  const recomputed = computeVerdict(allCriteriaResults, needsQuinn && !proveContainerStarted)
   verdict = recomputed.verdict
   failCount = recomputed.failCount
   passSkipCount = recomputed.passSkipCount
