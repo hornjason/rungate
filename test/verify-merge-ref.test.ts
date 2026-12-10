@@ -1241,6 +1241,11 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     commit('Revert "The pull request\'s change (#5)"', 7);
     g(checkout, ["push", "-q", "origin", "rg/planted"]);
     head = g(checkout, ["rev-parse", "HEAD"]);
+    // A base that really holds a revert, for the case where the base IS what is read.
+    g(checkout, ["checkout", "-q", "-b", "reverted-base", "main"]);
+    commit('Revert "The third change (#3)" (#4)', 9);
+    g(checkout, ["push", "-q", "origin", "reverted-base"]);
+    g(checkout, ["checkout", "-q", "rg/planted"]);
   });
   afterAll(() => {
     try { rmSync(root, { recursive: true, force: true }); } catch {}
@@ -1262,11 +1267,18 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     expect(r.out).toBe(head);
   }, 120_000);
 
+  test("a revert that IS on the base opens the breaker, so the base is read and not merely not-HEAD", () => {
+    const r = asked({ baseRefName: "reverted-base" }, "base-reverted");
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("BREAKER_OPEN");
+    expect(r.out).toBe("");
+  }, 120_000);
+
   test("a base the remote cannot give, or one the PR does not name, is UNMEASURED and refuses", () => {
     for (const [name, payload] of [["base-gone", { baseRefName: "no-such-branch" }], ["base-unnamed", {}]] as const) {
       const r = asked(payload, name);
       expect(r.code, `${name}: ${r.err}`).toBe(REFUSE_EXIT);
-      expect(r.err, name).toContain("UNMEASURED: the breaker was not read");
+      expect(r.err, name).toContain("UNMEASURED: the breaker was not read (the pull request's base");
       expect(r.out, name).toBe("");
     }
   }, 120_000);

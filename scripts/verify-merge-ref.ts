@@ -772,7 +772,9 @@ export function main(argv: string[]): number {
       : null;
     if (floor === null) {
       console.error(
-        "UNMEASURED: the breaker was not read (lib/approval-floor.ts failed), so whether this merge needs a person's approval is unknown. " +
+        "UNMEASURED: the breaker was not read (" +
+          (baseRead ? "lib/approval-floor.ts failed" : `the pull request's base \`${pj.baseRefName ?? "(unnamed)"}\` could not be fetched from ${remote}`) +
+          "), so whether this merge needs a person's approval is unknown. " +
           "A reading nobody took is not a breaker that is shut." + (accept ? "" : " `--accept-unreviewed --reason \"<why>\"` waives it."),
       );
       if (!accept) return REFUSE_EXIT;
