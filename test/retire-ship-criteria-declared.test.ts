@@ -1,10 +1,10 @@
 /**
  * #4280: the ship pipeline's `workflows/ship.js contains [...]` criteria
- * stay retired. The criterion this serves is the one in CODE-REVIEW-CONVERGENCE-SPEC.md
- * numbered CRC-M21, and this file does NOT claim it yet: eight surviving test
- * files still claim ten retired ids in a declaring position (RESIDUAL_CLAIMS
- * below). The residual sweep ADR-051 files separately empties that list; the
- * change that does adds the declaring claim here and ticks the criterion.
+ * stay retired.
+ *
+ * Covers CRC-M21 (CODE-REVIEW-CONVERGENCE-SPEC.md). #4288 swept the eight test
+ * files that still claimed ten retired ids in a declaring position, so the
+ * last CRC-M21 case below holds with no banked exceptions.
  *
  * ADR-051 deleted `workflows/ship.js` and its siblings. A criterion that says
  * the file contains a string can no longer be true, so each one is unticked,
@@ -102,7 +102,7 @@ describe("the ship criteria stay retired (#4280)", () => {
     expect(lines.length, "no criterion says a ship workflow file contains anything").toBeGreaterThan(70);
   });
 
-  test("no ticked criterion says a ship workflow file contains something", () => {
+  test("CRC-M21: no ticked criterion says a ship workflow file contains something", () => {
     const ticked = lines.filter(l => l.ticked).map(l => `${l.specFile}::${l.id}`);
     expect(
       ticked,
@@ -110,7 +110,7 @@ describe("the ship criteria stay retired (#4280)", () => {
     ).toEqual([]);
   });
 
-  test("every unticked one has a row under Deliberately not adopted in its own spec", () => {
+  test("CRC-M21: every unticked one has a row under Deliberately not adopted in its own spec", () => {
     const sections = new Map(specs.map(s => [s.file, notAdoptedSection(s.content)]));
     const missing = lines
       .filter(l => !l.ticked)
@@ -119,25 +119,7 @@ describe("the ship criteria stay retired (#4280)", () => {
     expect(missing, "retired with no recorded reason: add a row to its spec's Deliberately not adopted").toEqual([]);
   });
 
-  // The files under test/ and gates/ that still claim a retired id in a declaring
-  // position, found by #4280 after #4219 and left to ADR-051's residual sweep (the
-  // issue says not to widen into it). Both ways: a new claim fails, and so does an
-  // entry nobody claims any more. Empty this, then claim the criterion here and tick it.
-  const RESIDUAL_CLAIMS: string[] = [
-    "HARNESS-GATES.md::SC-1469 @ test/audit-specs-lossless.test.ts",
-    "HARNESS-STANDARD.md::SC-543 @ test/sc-drift.test.ts",
-    "HARNESS-STANDARD.md::SC-589 @ test/record-build-commit.test.ts",
-    "HARNESS-STANDARD.md::SC-621 @ test/harness-standard-security.test.ts",
-    "HARNESS-STANDARD.md::SC-629 @ test/unit/test-suite-guard.test.ts",
-    "HARNESS-STANDARD.md::SC-642 @ test/test-suite-budget.test.ts",
-    "HARNESS-STANDARD.md::SC-643 @ test/test-suite-budget.test.ts",
-    "HARNESS-STANDARD.md::SC-644 @ test/test-suite-budget.test.ts",
-    "HARNESS-STANDARD.md::SC-867 @ test/stale-fail-rereview.test.ts",
-    "HARNESS-STANDARD.md::SC-871 @ test/prior-work-detection.test.ts",
-  ];
-
-  // "<spec>::<id> @ <dir>/<file>": the key AND the file, so a new file claiming an
-  // already-banked id is a fresh claim, not the banked one.
+  // "<spec>::<id> @ <dir>/<file>": the key AND the file the claim sits in.
   const stillClaimed = () => {
     const retired = new Set(lines.map(l => scopedKey(l.specFile, l.id)));
     const declarations = specs
@@ -157,19 +139,35 @@ describe("the ship criteria stay retired (#4280)", () => {
     return [...new Set(out)].sort();
   };
 
-  test("no file under test/ or gates/ claims a retired id beyond the banked residual", () => {
-    const fresh = stillClaimed().filter(k => !RESIDUAL_CLAIMS.includes(k));
+  test("CRC-M21: no file under test/ or gates/ claims a retired id in a declaring position", () => {
     expect(
-      fresh,
+      stillClaimed(),
       "a test claims a retired criterion in a declaring position: move the id out of it " +
-        "(.claude/rules/claiming-sc-coverage.md) or delete the test; do not add it to RESIDUAL_CLAIMS",
+        "(.claude/rules/claiming-sc-coverage.md) or delete the test",
     ).toEqual([]);
   });
 
-  test("the banked residual carries no slack: each entry is still claimed", () => {
-    const still = new Set(stillClaimed());
-    const slack = RESIDUAL_CLAIMS.filter(k => !still.has(k));
-    expect(slack, "no longer claimed: delete these from RESIDUAL_CLAIMS in the same change").toEqual([]);
+  // findTestFilesForSCs drops every site of an id that has an unrun (test.todo
+  // or test.skip) title, so the case above cannot see a claim beside one. This reads the
+  // todo titles itself, so a retired id named in one is not a blind spot.
+  test("CRC-M21: no unrun (todo or skip) title names a retired id", () => {
+    const ids = [...new Set(lines.map(l => l.id))];
+    const walk = (d: string): string[] =>
+      readdirSync(d, { withFileTypes: true }).flatMap(e =>
+        e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".ts") ? [join(d, e.name)] : [],
+      );
+    const out: string[] = [];
+    for (const dir of ["test", "gates"]) {
+      for (const f of walk(join(REPO, dir))) {
+        const src = readFileSync(f, "utf-8");
+        for (const m of src.matchAll(/\.(?:todo|skip)\(\s*["'`]([^"'`]*)["'`]/g)) {
+          for (const id of ids) {
+            if (new RegExp(`(^|[^A-Za-z0-9-])${id}(?![A-Za-z0-9-])`).test(m[1]!)) out.push(`${id} @ ${f.slice(REPO.length + 1)}`);
+          }
+        }
+      }
+    }
+    expect(out.sort(), "a todo title names a retired id: take the id out of the title").toEqual([]);
   });
 
   describe("planted", () => {
