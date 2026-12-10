@@ -302,14 +302,19 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     splitInherited([{ id: "F2", report: "F2 exited 1", measured: head }], () => ({ read: "short", report: "r", measured: base }), "deadbeefcafe");
 
   test("SC-2850: an UNMEASURED row in another reading, or a count that moved, does not void the same short (#4339)", () => {
-    const base = `${mets}\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`;
-    const unrelated = `${mets}\nUNMEASURED  files-drift          #3525, #3525 carry no readable "Files this will change"\n             files  [F9]\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`;
+    const drift = 'UNMEASURED  files-drift          #3525, #3525 carry no readable "Files this will change"\n             files  [F9]';
+    const base = `${mets}\n${drift}\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`;
+    const unrelated = `${mets}\n${drift}\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`;
     const moved = `${mets.replace("94 of 94", "95 of 95")}\n${fieldShort("27 of 28 — 1 short", ["#4314 has no Criteria field"])}`;
     for (const [why, head] of [["an unrelated UNMEASURED row", unrelated], ["a moved count", moved]] as const) {
       const { own, inherited } = inheritedBy(head, base);
       expect(own, `${why} failed the pull request`).toEqual([]);
       expect(inherited.length, why).toBe(1);
     }
+    // The same UNMEASURED row at the head only: main does not name it, so this diff added a reading it cannot measure.
+    const headOnly = inheritedBy(unrelated, `${mets}\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`);
+    expect(headOnly.inherited, "a reading only the head could not measure was excused").toEqual([]);
+    expect(headOnly.own[0]?.note).toMatch(/files-drift is UNMEASURED at the head and the merge base does not read it/);
   });
 
   test("SC-2850: a different offender set, an UNMEASURED short reading, or a count with no issue is not the same short (#4339)", () => {

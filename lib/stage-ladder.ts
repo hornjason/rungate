@@ -454,8 +454,8 @@ function shortfallOf(why: string): string {
  * is not specific to one cause (an unmeasured board, a crash, a file the diff
  * added and a short board all exit non-zero), so the two are compared on the
  * SHORT readings alone: each reading's name and the issues it names. A reading
- * that is UNMEASURED, a count that moved, or any other reading's row decides
- * nothing; a SHORT reading the other end does not read SHORT (UNMEASURED or
+ * that is UNMEASURED at both ends (a reading main cannot read either), a count that moved, or any other reading's row decides
+ * nothing; a head UNMEASURED reading the merge base does not name at all is this diff's own and voids the excuse; a SHORT reading the other end does not read SHORT (UNMEASURED or
  * absent there) is a different short. A reading that names no issue cannot tell
  * one shortfall from another, so a command whose stdout is empty or whose short
  * reading names no issue is never the same short.
@@ -468,6 +468,9 @@ export function shortDifference(head: string | undefined, base: string | undefin
   const measured = (s: string) => new Set([...s.matchAll(/^(?:MET|SHORT)\s+(\S+)/gm)].map((m) => m[1]));
   const baseMeasured = measured(base);
   for (const name of unmeasured(head)) if (baseMeasured.has(name)) return `${name} is UNMEASURED at the head and was measured at the merge base: this diff broke how it is read`;
+  // A head UNMEASURED reading the merge base does not name at all is this diff's own (it added a reading it cannot measure); one main also reads UNMEASURED is inherited and decides nothing.
+  const baseNamed = new Set([...base.matchAll(/^(?:MET|SHORT|UNMEASURED)\s+(\S+)/gm)].map((m) => m[1]));
+  for (const name of unmeasured(head)) if (!baseNamed.has(name)) return `${name} is UNMEASURED at the head and the merge base does not read it: this diff added a reading it cannot measure`;
   const headNamed = new Set([...head.matchAll(/^(?:MET|SHORT|UNMEASURED)\s+(\S+)/gm)].map((m) => m[1]));
   for (const name of baseMeasured) if (!headNamed.has(name)) return `${name} was measured at the merge base and the head's output does not name it: this diff dropped the reading`;
   const h = shortReadingsOf(head);
