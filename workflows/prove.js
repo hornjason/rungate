@@ -459,6 +459,8 @@ You have ONE task: start the prove container with prod data. Run this EXACT comm
 After it completes, verify the container is up: curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}
 Report the output.
       `, { label: 'prove-container-up', phase: 'Validate' })
+    } else {
+      log('WARN: container config lacks proveUpCommand, a host or a port — skipping prove container (no rebuild command is used in its place)')
     }
   }
 

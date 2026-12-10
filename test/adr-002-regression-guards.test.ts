@@ -146,10 +146,24 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
     // The nearest `if (` before the interpolation must test that const.
     const before = src.slice(0, at);
     const gate = before.slice(before.lastIndexOf("if ("));
-    expect(gate, "the agent spawn is not inside a gate on the command").toMatch(
-      new RegExp(`^if \\(${name}\\b`),
+    // The condition is a plain conjunction led by the command: no `||`, negation or comparison
+    // can make the gate pass when the command is absent.
+    const cond = gate.match(/^if \(([^{]*)\)\s*\{/);
+    expect(cond, "the gate is not a plain `if (...) {` block").not.toBeNull();
+    const terms = cond![1].split("&&").map((t) => t.trim());
+    expect(terms[0], "the gate's first term is not the command itself").toBe(name);
+    for (const t of terms) {
+      expect(t, `gate term ${t} is not a plain identifier`).toMatch(/^\w+$/);
+    }
+
+    // The spawn is the first statement in that block: no closing brace or statement end
+    // between the gate's `{` and the `agent(` call, so the call is inside the gate.
+    const body = gate.slice(gate.indexOf("{") + 1);
+    const spawn = body.indexOf("agent(");
+    expect(spawn, "no agent( call between the gate and the interpolation").toBeGreaterThan(-1);
+    expect(body.slice(0, spawn), "something closes or precedes the spawn inside the gate").toMatch(
+      /^\s*(await\s+)?$/,
     );
-    expect(gate.slice(0, gate.indexOf("agent(")), "the gate and spawn are not adjacent").not.toMatch(/\bif \(.*\bif \(/s);
   });
 
   test("a container block without rebuildCommand resolves to undefined, not a default", () => {
