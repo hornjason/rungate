@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4254-nuc-w171",
+      "paths": [
+        "lib/revert-rate.ts",
+        "scripts/revert-rate.ts",
+        "test/revert-rate.test.ts"
+      ],
+      "issue": 4254
+    }
+  ]
+}
