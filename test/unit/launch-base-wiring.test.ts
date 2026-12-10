@@ -280,8 +280,8 @@ describe("SC-2181: the reply shape is declared, and the refusal is terminal", ()
    * The seam that was needed to make the rest of the suite runnable, and the
    * thing that stops it being a bypass.
    *
-   * Every synthetic run in `test/workflow-contracts.test.ts` and
-   * `test/terminal-failure-reason.test.ts` drives ship.js with a
+   * Every synthetic run in `test/workflow-contracts.test.ts` (and, until #4208
+   * deleted it, `test/terminal-failure-reason.test.ts`) drives ship.js with a
    * `projectRoot` under `/tmp` that has never been a repository, because no
    * case before #644 needed it to be. They now override the `launch-base`
    * label with a `SAME_CHECKOUT` reading — the harness saying "assume the
