@@ -25,6 +25,7 @@ import {
   ProdSchema,
   ProjectHarnessSchema,
   TestSchema,
+  forbiddenContainerCommands,
 } from "./rungate-schema";
 
 export interface ComplianceRule {
@@ -110,7 +111,18 @@ export const ResolvedConfigSchema = ProjectHarnessSchema.partial()
     apiUrl: z.string().optional(),
     uiUrl: z.string().optional(),
   })
-  .passthrough();
+  .passthrough()
+  // #4314: a container command the consumer's own `forbiddenCommands` forbids
+  // would reach an agent prompt (workflows/prove.js). Refuse the config.
+  .superRefine((config, ctx) => {
+    for (const hit of forbiddenContainerCommands(config)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["container", hit.key],
+        message: `\`${hit.command}\` runs \`${hit.forbidden}\`, which forbiddenCommands forbids an agent to run`,
+      });
+    }
+  });
 
 export type ResolvedConfig = z.infer<typeof ResolvedConfigSchema>;
 
