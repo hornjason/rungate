@@ -1,0 +1,22 @@
+{
+  "claims": [
+    {
+      "owner": "w/4219-rg-w476",
+      "paths": [
+        "workflows/ship.js",
+        "workflows/ship.run.js",
+        "workflows/ship-and-heal.js",
+        "workflows/batch-ship.js",
+        "scripts/build-workflow-launch.ts",
+        "test/workflow-launch-build.test.ts",
+        "test/ship-launch-scriptpath.test.ts",
+        "test/ship-and-heal.test.ts",
+        "test/spec-compliance.test.ts",
+        "test/adr-002-regression-guards.test.ts",
+        "test/config-access-conformity.test.ts",
+        "test/ticked-sc-cover.test.ts"
+      ],
+      "issue": 4219
+    }
+  ]
+}
