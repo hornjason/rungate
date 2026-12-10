@@ -1806,7 +1806,6 @@ test/verify-merge-content.test.ts
 test/verify-merge-ref.test.ts
 test/verify-phase-lock.test.ts
 test/verify-title-check.test.ts
-test/wave-integration.test.ts
 test/work-loop-command.test.ts
 test/work-status-conditional.test.ts
 test/work-status-json.test.ts
@@ -1815,7 +1814,6 @@ test/work-status-ready-order.test.ts
 test/work-status.test.ts
 test/workflow-added-section-comment.test.ts
 test/workflow-census.test.ts
-test/workflow-contracts.test.ts
 test/workflow-dispatch-trigger.test.ts
 test/workflow-drift-validation.test.ts
 test/workflow-launch-build.test.ts

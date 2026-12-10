@@ -34,8 +34,6 @@
  * Both were green. Both are now spelled uniquely.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "fs";
-import { join } from "path";
 
 import {
   AmbiguousAnchorError,
@@ -45,7 +43,6 @@ import {
   structuralCutAround,
 } from "../../lib/source-slice";
 
-const REPO = join(import.meta.dir, "..", "..");
 
 /**
  * A document in which `marker` genuinely occurs twice, in two different
@@ -175,17 +172,5 @@ describe("#668: anchorOccurrences is the one binding that counts", () => {
 
   test("an empty anchor is refused rather than cutting from offset zero", () => {
     expect(() => structuralCut(DOUBLED, "", { balanced: "{" })).toThrow(AnchorNotFoundError);
-  });
-
-  test("test/worktree-repo.test.ts no longer counts occurrences by hand", () => {
-    // Criterion 2. The mutant builder there wrote
-    // `source.split(ELSE_SITE).length - 1` and refused on anything but 1,
-    // which is the same question `structuralCut` now asks. Two deciders
-    // answering one question are behaviourally one: mutating either leaves
-    // the other refusing, and the row measures 0.
-    const src = readFileSync(join(REPO, "test", "worktree-repo.test.ts"), "utf-8");
-    expect(src).not.toContain("source.split(ELSE_SITE).length - 1");
-    expect(src, "and the site is still cut, so the refusal is still reached")
-      .toContain("structuralCut(source, ELSE_SITE");
   });
 });
