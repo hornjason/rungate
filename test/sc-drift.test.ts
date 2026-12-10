@@ -245,7 +245,7 @@ describe("#141: a multi-keyword SC is only stale for the terms it is missing", (
 });
 
 describe("#2287: the keywords are looked for in the file the contains clause names, and no other", () => {
-  // SC-2772 reads "the launch-builder script contains [buildWorkflowLaunch]
+  // The criterion SC-2772 reads "the launch-builder script contains [buildWorkflowLaunch]
   // — … generated from `workflows/ship.js` …". The detector checked the keyword
   // in EVERY path the sentence mentions, found it missing from ship.js, and
   // refused the tick as stale while the conformity matcher had passed it.
