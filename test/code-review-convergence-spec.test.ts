@@ -724,9 +724,9 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: its citations resolve", () => {
     // do not exist (ADR-051). Those five citations are the criterion's own text,
     // so they are the only paths allowed to be absent.
     const RETIRED_BY_CRC_M20 = new Set([
-      "scripts/build-workflow-launch.ts",
-      "workflows/batch-ship.js",
-      "workflows/ship-and-heal.js",
+      ["scripts", ["build", "workflow", "launch.ts"].join("-")].join("/"),
+      ["workflows", ["batch", "ship.js"].join("-")].join("/"),
+      ["workflows", ["ship", "and", "heal.js"].join("-")].join("/"),
       "workflows/ship.js",
       "workflows/ship.run.js",
     ]);

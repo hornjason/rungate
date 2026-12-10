@@ -56,6 +56,7 @@ export interface DriftDetail {
   statement: string;
   path: string;   // The file path that doesn't exist; for a glob, the glob no file matches (#3032)
   glob?: true;    // The path is a glob that matched nothing (#3032)
+  present?: true; // The criterion says the path does not exist, and it does (CRC-M20)
 }
 
 export interface StaleDetail {
@@ -68,7 +69,65 @@ export interface StaleDetail {
 
 /** One DRIFTED line of the report, the form the CLI prints. */
 export function driftLine(specFile: string, d: DriftDetail): string {
+  if (d.present) return `  ${d.scId} in ${specFile}: says ${d.path} does not exist but the file is there`;
   return `  ${d.scId} in ${specFile}: references ${d.path} but ${d.glob ? "no file matches it" : "file does not exist"}`;
+}
+
+/**
+ * The paths a criterion says do not exist (CRC-M20): a run of backticked paths
+ * joined by commas or `and`, then `do not exist` / `does not exist`. Such a
+ * path is the opposite check: absent is the pass, present is the drift. The
+ * detector read every listed path as one the criterion needs, so a criterion
+ * that retires files could never be ticked while they were gone.
+ */
+export function absentPaths(statement: string): Set<string> {
+  const out = new Set<string>();
+  // One left-to-right character walk, no repeated-whitespace patterns
+  // (CodeQL: polynomial regular expression).
+  const s = statement;
+  const ws = (p: number): number => {
+    while (p < s.length && /\s/.test(s[p]!)) p++;
+    return p;
+  };
+  const word = (p: number, w: string): boolean =>
+    s.startsWith(w, p) && (p + w.length >= s.length || !/\w/.test(s[p + w.length]!));
+  /** The end of a `, ` / `, and ` / ` and ` separator at p, or -1. */
+  const separator = (p: number): number => {
+    const q = ws(p);
+    if (s[q] === ",") {
+      const r = ws(q + 1);
+      if (word(r, "and") && ws(r + 3) > r + 3) return ws(r + 3);
+      return r;
+    }
+    if (q > p && word(q, "and") && ws(q + 3) > q + 3) return ws(q + 3);
+    return -1;
+  };
+  let i = s.indexOf("`");
+  while (i >= 0 && i < s.length) {
+    const run: string[] = [];
+    let at = i;
+    let end = i;
+    for (;;) {
+      if (s[at] !== "`") break;
+      const close = s.indexOf("`", at + 1);
+      if (close < at + 2) break;
+      run.push(s.slice(at + 1, close));
+      end = close + 1;
+      const next = separator(end);
+      if (next < 0) break;
+      at = next;
+    }
+    const v = ws(end);
+    if (run.length > 0 && v > end && (word(v, "do") || word(v, "does"))) {
+      const after = ws(v + (word(v, "do") ? 2 : 4));
+      if (after > v + (word(v, "do") ? 2 : 4) && word(after, "not")) {
+        const e2 = ws(after + 3);
+        if (e2 > after + 3 && word(e2, "exist")) for (const p of run) out.add(p);
+      }
+    }
+    i = s.indexOf("`", Math.max(end, i + 1));
+  }
+  return out;
 }
 
 /** One STALE line of the report, the form the CLI prints. */
@@ -477,8 +536,16 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
       // of the clauses that name it (`keywordsFor`); a path only mentioned in
       // prose is checked for existence alone.
       const paths = extractFilePaths(statement);
+      const absent = absentPaths(statement);
       for (const path of paths) {
         const fullPath = join(projectRoot, path);
+        if (absent.has(path)) {
+          if (existsSync(fullPath)) {
+            if (!drifted.has(specFile)) drifted.set(specFile, []);
+            drifted.get(specFile)!.push({ scId, statement, path, present: true });
+          }
+          continue;
+        }
         if (!existsSync(fullPath)) {
           if (!drifted.has(specFile)) {
             drifted.set(specFile, []);

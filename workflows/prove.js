@@ -271,8 +271,11 @@ log(`Goal: "${issueData.issueTitle}" — UI ACs: ${issueData.hasUIACs ? 'yes' : 
 // is the subprocess boundary: it understands every supported layout,
 // normalises the keys, and refuses rather than returning an empty object.
 const projectConfigResult = await agent(`
-Run exactly this and report the result:
+Run exactly these two commands in order and report the result of the second
+(the first clears a file a previous run left in this work directory, so a
+refused config leaves nothing behind for a later step to read):
 
+rm -f ${RESOLVED_CONFIG_PATH}
 bun ${HARNESS_ROOT}/scripts/resolve-config.ts --project ${shellQuote(PROJECT_ROOT)} --out ${RESOLVED_CONFIG_PATH}
 
 It writes this project's resolved rungate config to that path and prints the
@@ -296,6 +299,7 @@ state from one that configures no container.
     uiUrl: { type: 'string' },
     container: { type: 'object', properties: {
       port: { type: 'number' },
+      rebuildCommand: { type: 'string' },
       proveUpCommand: { type: 'string' },
       proveDownCommand: { type: 'string' },
       healthPath: { type: 'string' },
@@ -308,7 +312,9 @@ if (!configResolved) {
   log(`Config UNRESOLVED at ${PROJECT_ROOT} — container and page config are UNMEASURED, not absent`)
 }
 const projectConfig = projectConfigResult || {}
-const containerConfig = projectConfig.container || null
+// A config the resolver refused (a container command the consumer's
+// forbiddenCommands forbids, #4314) is never read from the agent's report.
+const containerConfig = configResolved ? (projectConfig.container || null) : null
 
 // ════════════════════════════════════════════════════════════
 // PHASE 2: VERIFY-DEPLOYED — Confirm fix is on main
@@ -577,21 +583,9 @@ Report verdict, criteriaResults and afterEvidence.
   `, { label: 'quinn-prove', phase: 'Validate', schema: QUINN_SCHEMA })
 
   // Merge Quinn results into allCriteriaResults (replace SKIPs from B3)
-  if (quinnResults?.criteriaResults) {
-    const quinnMap = new Map(quinnResults.criteriaResults.map(cr => [cr.scId, cr]))
-    allCriteriaResults = allCriteriaResults.map(cr => {
-      if (cr.verdict === 'SKIP' && quinnMap.has(cr.scId)) {
-        return quinnMap.get(cr.scId)
-      }
-      return cr
-    })
-    // Add any Quinn results for ACs not in B3 output
-    for (const qr of quinnResults.criteriaResults) {
-      if (!allCriteriaResults.some(cr => cr.scId === qr.scId)) {
-        allCriteriaResults.push(qr)
-      }
-    }
-  }
+  // A reply with no criteriaResults leaves the reproducer's SKIPs in place;
+  // computeVerdict reads those as unmeasured (#4308).
+  allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, reproducerResult?.quinnNeeded || [])
   latestAfter = foldQuinnAfterEvidence(latestAfter, quinnResults)
   log(`Quinn: ${quinnResults?.verdict || 'no result'}`)
 }
@@ -712,25 +706,93 @@ function selfHealCommitScript(dir, subject) {
 }
 // ──── SELF-HEAL-COMMIT-END ────
 
-// uiUnmeasured: UI criteria were due a Quinn run and the container never came up,
-// so a SKIP among the results is UNMEASURED (the schema's INCONCLUSIVE), never PROVEN (#4298)
-function computeVerdict(criteriaResults, uiUnmeasured = false) {
+// ──── PROVE-VERDICT-START ────
+// #4308: a criterion nobody measured is not proven. A SKIP row (the
+// reproducer's "requires Quinn" that Quinn never replaced, or Quinn's own), and
+// a criterion the reproducer owed to Quinn that no row passes, both make the
+// run INCONCLUSIVE. A FAIL still wins, so self-heal still runs. Extracted and
+// executed by test/prove-workflow-evidence.test.ts.
+//
+// quinnNeeded is free text from the reproducer ("AC-2" or "AC-2: renders X"),
+// so each entry is read as its leading token, the id.
+function mergeQuinnCriteria(rows, quinnRows, owed = []) {
+  const owedIds = new Set(quinnIds(owed))
+  if (!Array.isArray(quinnRows)) return rows
+  // Duplicate ids in Quinn's reply: a FAIL is never dropped behind a later PASS.
+  const quinnMap = new Map()
+  for (const cr of quinnRows) {
+    const had = quinnMap.get(cr.scId)
+    if (!had || (had.verdict !== 'FAIL' && (cr.verdict === 'FAIL' || cr.verdict === 'PASS'))) quinnMap.set(cr.scId, cr)
+  }
+  // Quinn replaces a SKIP, and a Quinn FAIL overrides a reproducer PASS: a UI
+  // failure is never dropped behind a pass for the same criterion.
+  const merged = rows.map(cr => {
+    const q = quinnMap.get(cr.scId)
+    return (q && (cr.verdict === 'SKIP' || q.verdict === 'FAIL' || (q.verdict === 'SKIP' && owedIds.has(cr.scId)))) ? q : cr
+  })
+  // Add any Quinn results for ACs not in B3 output
+  for (const qr of quinnMap.values()) {
+    if (!merged.some(cr => cr.scId === qr.scId)) merged.push(qr)
+  }
+  return merged
+}
+
+// Self-heal re-validation: fresh rows replace earlier ones by id. A row the
+// reproducer did not re-measure was measured against code that has since
+// changed: a FAIL stays FAIL, a PASS becomes SKIP (not measured after the fix),
+// so an omission, or a SKIP over an earlier PASS, is INCONCLUSIVE, never PROVEN.
+function mergeRevalidated(prev, fresh) {
+  if (!Array.isArray(fresh)) return prev
+  const prevMap = new Map(prev.map(cr => [cr.scId, cr]))
+  // A fresh SKIP does not clear an earlier FAIL: it is not a re-measurement.
+  const out = fresh.map(cr => (cr.verdict === 'SKIP' && prevMap.get(cr.scId)?.verdict === 'FAIL') ? prevMap.get(cr.scId) : cr)
+  for (const cr of prev) {
+    if (out.some(o => o.scId === cr.scId)) continue
+    out.push(cr.verdict === 'PASS' ? { scId: cr.scId, verdict: 'SKIP', evidence: 'not re-measured after the self-heal fix' } : cr)
+  }
+  return out
+}
+
+// quinnNeeded is free text: "AC-2", "AC-2: prose", or a list "AC-2, AC-3".
+// Read every id before a colon, split on whitespace, comma, semicolon, "and".
+function quinnIds(entries) {
+  const ids = []
+  for (const e of (entries || [])) {
+    const head = String(e).split(":")[0]
+    for (const tok of head.split(/[\s,;]+/)) {
+      const t = tok.replace(/\.$/, "")
+      if (/^[A-Za-z]+-\d/.test(t)) ids.push(t)
+    }
+    if (!ids.length || !/^[A-Za-z]+-\d/.test(head.trim().split(/[\s,;]+/)[0])) { const f = head.trim().split(/[\s,;]+/)[0]; if (f && !ids.includes(f) && !/^[A-Za-z]+-\d/.test(f)) ids.push(f) }
+  }
+  return ids
+}
+
+function computeVerdict(criteriaResults, requiredIds) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
   const psc = criteriaResults.filter(cr => cr.verdict === 'PASS' || cr.verdict === 'SKIP').length
+  const required = quinnIds(requiredIds)
+  const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
+    required.some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
   let v
   if (criteriaResults.length === 0) {
     v = 'INCONCLUSIVE'
   } else if (fc > 0) {
     v = 'UNPROVEN'
-  } else if (uiUnmeasured && criteriaResults.some(cr => cr.verdict === 'SKIP')) {
+  } else if (unmeasured) {
     v = 'INCONCLUSIVE'
   } else {
     v = 'PROVEN'
   }
   return { verdict: v, failCount: fc, passSkipCount: psc }
 }
+// ──── PROVE-VERDICT-END ────
 
-let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, needsQuinn && !proveContainerStarted)
+// The criteria the reproducer sent to Quinn: they must each carry a PASS row
+// at every verdict, including the recompute after self-heal re-validation.
+const quinnOwedIds = reproducerResult?.quinnNeeded || []
+
+let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, quinnOwedIds)
 log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
 
 // ── Self-heal loop: on UNPROVEN, spawn Marcus to fix, re-prove ──
@@ -792,7 +854,7 @@ Run: git -C ${shellQuote(PROJECT_ROOT || '.')} rev-parse --short HEAD
 ## Instructions
 1. For CODE ACs: run evidence commands (grep, bun test, curl) against current code.
 2. For UI/OUTCOME ACs: output SKIP with reason "B3 limitation: no browser tools — requires Quinn".
-3. Focus on the previously failed criteria — verify the fix resolved them.
+3. Re-measure EVERY criterion, not only the previously failed ones: the fix may have broken another. A criterion you leave out is recorded as not measured.
 4. Read ${PROVE_PROMPT} for the afterEvidence format, then report
    afterEvidence: the after-state you observed in THIS re-validation, and
    where (local or prod). Leave it out if you observed none — never carry over
@@ -802,11 +864,11 @@ Output your verdict, criteriaResults, reproduced, gaps, afterEvidence.
   `, { label: `self-heal-validate-${selfHealIteration}`, phase: 'Verdict', schema: REPRODUCER_SCHEMA })
 
   if (revalidateResult?.criteriaResults) {
-    allCriteriaResults = revalidateResult.criteriaResults
+    allCriteriaResults = mergeRevalidated(allCriteriaResults, revalidateResult.criteriaResults)
     latestAfter = { evidence: revalidateResult.afterEvidence, observer: 'reproducer' }
   }
 
-  const recomputed = computeVerdict(allCriteriaResults, needsQuinn && !proveContainerStarted)
+  const recomputed = computeVerdict(allCriteriaResults, quinnOwedIds)
   verdict = recomputed.verdict
   failCount = recomputed.failCount
   passSkipCount = recomputed.passSkipCount

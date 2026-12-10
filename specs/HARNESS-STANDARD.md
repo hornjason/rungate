@@ -475,7 +475,7 @@ If Discovery returns >6 ACs, the issue MUST be decomposed before implementation:
 2. Group ACs by spec phase (≤6 per group)
 3. Create sub-issues — one per phase, each referencing the parent issue and spec section
 4. Rescope the parent issue to Phase 1 only
-5. Continue shipping Phase 1; subsequent phases ship as separate `Skill("ship-issue")` runs, one per phase
+5. Continue shipping Phase 1; subsequent phases ship as separate runs of the ship skill (retired, ADR-051), one per phase
 
 This is not a judgment call. If AC count > 6, decomposition is mandatory and automatic.
 
@@ -494,7 +494,7 @@ This is not a judgment call. If AC count > 6, decomposition is mandatory and aut
 
 ---
 
-## 4. EXECUTION — `Skill("ship-issue")` BUILD step
+## 4. EXECUTION — the ship skill's BUILD step (retired, ADR-051)
 
 **Purpose:** Build the thing. TDD. Deploy.
 
@@ -1153,7 +1153,7 @@ was a strict PREFIX of `SHIPPED_AND_PROVEN`, which matters because every reader
 of a ship status in this repo is a substring match:
 `["DONE","SHIPPED","PROVEN"].includes(...)` in `lib/promote-outputs.ts`,
 `toContain("SHIPPED")` beside `not.toContain("SHIPPED_WITH")` in
-`test/ship-and-heal.test.ts`. A status that is a prefix of another is a status
+the heal workflow's test (deleted, ADR-051). A status that is a prefix of another is a status
 that gets read as the other one. The same collision sat between `SHIPPED` and
 `ALREADY_SHIPPED`, the prior-work short circuit's genuinely-complete status:
 two words differing by a prefix, one meaning done and one meaning not-done-yet.
@@ -1568,7 +1568,7 @@ instead of the text.
 binding is executed; the WIRING is asserted by reading ship.js's source. A
 mutation that changes `if (coverageGaps.length > 0)` to `if (false)` leaves
 every source-text assertion satisfied and is not caught. Closing that needs the
-negative-control run — a planted uncovered issue driven through `Skill("ship-issue")`
+negative-control run — a planted uncovered issue driven through the ship skill (retired, ADR-051)
 — which is the next item and not this one.
 
 ---
@@ -4409,7 +4409,7 @@ commit and are recorded for the reader, not asserted.
 Eight anchors are still comment-anchored, and all eight are deliberate: they
 are `sliceBetween` section markers, where the banner comment IS the section
 boundary being named. `HEAL_JS.indexOf("GRADE")` is the one that is not — it
-lands on a comment at `workflows/ship-and-heal.js:132` while the ordering it
+lands on a comment at line 132 of the heal workflow (deleted, ADR-051) while the ordering it
 asserts is about code, which is #273's defect still live in a neighbouring
 test. It is recorded here rather than fixed, because the fix is a different
 test's contract.
@@ -4426,10 +4426,10 @@ test's contract.
 | `phase('Prove')` | `SHIP_CODE` | workflows/ship.js:4544 | code |
 | `label: 'grade'` | `SHIP_JS` | workflows/ship.js:4107 | code |
 | `phase('Ship')` | `SHIP_JS` | workflows/ship.js:4310 | code |
-| `GRADE` | `HEAL_JS` | workflows/ship-and-heal.js:132 | comment |
-| `'SHIPPED'` | `HEAL_JS` | workflows/ship-and-heal.js:255 | code |
-| `label: 'remediate'` | `HEAL_JS` | workflows/ship-and-heal.js:377 | code |
-| `` await agent(` `` | `HEAL_JS` | workflows/ship-and-heal.js:67 | code |
+| `GRADE` | `HEAL_JS` | the heal workflow (deleted, ADR-051), line 132 | comment |
+| `'SHIPPED'` | `HEAL_JS` | the heal workflow, line 255 | code |
+| `label: 'remediate'` | `HEAL_JS` | the heal workflow, line 377 | code |
+| `` await agent(` `` | `HEAL_JS` | the heal workflow, line 67 | code |
 | `PHASE 5: VALIDATE` | `SHIP_JS` | workflows/ship.js:2224 | comment |
 | `PHASE 6: COMMIT` | `SHIP_JS` | workflows/ship.js:2371 | comment |
 | `PHASE 7: VERIFY` | `SHIP_JS` | workflows/ship.js:3033 | comment |
@@ -4905,7 +4905,7 @@ FEEDBACK    → ratings.jsonl + memories + docs + closed issue
 | RESEARCH | `Skill("Research")` / Context7 MCP | Only when unknowns exist |
 | PLANNING | `Skill("grill-with-docs")` | M+ size |
 | PLANNING | `Skill("to-prd")` → `Skill("to-issues")` | L size |
-| EXECUTION | `Skill("ship-issue")` → `Skill("tdd")` → `Skill("simplify")` → `npx fallow` | Always |
+| EXECUTION | the ship skill (retired, ADR-051) → `Skill("tdd")` → `Skill("simplify")` → `npx fallow` | Always |
 | VERIFICATION | verify workflow + Quinn + Rook | Always — Rook every cycle, Quinn when there is a UI |
 | ITERATION | (built into this standard) | When verification fails |
 | FEEDBACK | `Skill("doc-hygiene")` | Always — docs must match what shipped |
@@ -9567,7 +9567,7 @@ arguments UNQUOTED into shell command text inside agent prompts — `repo` at 6
 sites, `issueRepo` at 11, `harnessRoot` at 44 and `projectRoot` at 33 — and
 the only check any of them had was that `repo` was present.
 
-Not a live exploit, and this section does not claim one: `Skill("ship-issue")`
+Not a live exploit, and this section does not claim one: the ship skill (retired, ADR-051)
 derives the slug from `git remote get-url origin`. What makes it worth fixing
 is that **the same file already does the opposite thing one function away.**
 `isSafeBranchName` runs before a branch reaches a `git push`, and

@@ -1338,6 +1338,64 @@ describe("#4180: a body that says Refs #N and links #N is refused", () => {
   });
 });
 
+describe("#4303: a release candidate's PR refers to its version's open release issue and closes nothing", () => {
+  const stubDir = join(scratch, "stub-release");
+  mkdirSync(stubDir, { recursive: true });
+  // `gh api repos/<r>/issues/<n>`: STUB_STATE and STUB_TITLE describe the issue; STUB_FAIL is a server error.
+  writeFileSync(
+    join(stubDir, "gh"),
+    [
+      "#!/bin/sh",
+      '[ -n "$STUB_FAIL" ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }',
+      'echo "{\\"state\\":\\"$STUB_STATE\\",\\"title\\":\\"$STUB_TITLE\\"}"',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const pr = (title: string) => JSON.stringify({ number: 4310, title, body: "Refs #4191\n", closingIssuesReferences: [], files: [{ path: "package.json" }] });
+  const tracked = (script: string, title: string, env: Record<string, string>) =>
+    run(script, pr(title), THIS_REPO, { ...ON, PATH: `${stubDir}:${process.env.PATH}`, STUB_STATE: "open", STUB_TITLE: "Release 0.8.63: ships x", ...env });
+
+  test("a candidate referring to its open release issue exits 0; the final's title is refused", () => {
+    const ok = tracked(SCRIPT, "chore(release): 0.8.63-rc.0", {});
+    expect(ok.code, ok.err).toBe(0);
+    expect(tracked(SCRIPT, "chore(release): 0.8.63", {}).code).toBe(REFUSE_EXIT);
+  });
+
+  test("the final, a closed issue and another title are each refused NO_ISSUE", () => {
+    const cases: [string, Record<string, string>][] = [
+      ["chore(release): 0.8.63", {}],
+      ["chore(release): 0.8.63-rc.0", { STUB_STATE: "closed" }],
+      ["chore(release): 0.8.63-rc.0", { STUB_TITLE: "Fix a thing" }],
+    ];
+    for (const [title, env] of cases) {
+      const r = tracked(SCRIPT, title, env);
+      expect(r.code, r.out).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("CLOSING-REFERENCE REFUSED");
+    }
+  });
+
+  test("a tracker that cannot be read is UNMEASURED and refused", () => {
+    const r = tracked(SCRIPT, "chore(release): 0.8.63-rc.0", { STUB_FAIL: "1" });
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("UNMEASURED");
+  });
+
+  test("a mutant that drops the -rc.N check lets the final through, so the final case above is the -rc.N check's", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "closing-reference-audit.ts"), "utf-8");
+    const needle = String.raw`-rc\.\d+(?![\w.])/i.exec`;
+    expect(src.split(needle).length - 1).toBe(1);
+    const lib = join(scratch, "mutant-lib.ts");
+    writeFileSync(lib, src.replace(needle, String.raw`(?:-rc\.\d+)?(?![\w.])/i.exec`).replace(/from "\.\/([^"]+)"/g, (_m, p: string) => `from ${JSON.stringify(join(LIB_DIR, `${p}.ts`))}`));
+    const script = readFileSync(SCRIPT, "utf-8").replace(/from "\.\.\/lib\/closing-reference-audit"/, `from ${JSON.stringify(lib)}`).replace(/from "\.\.\/lib\/([^"]+)"/g, (_m, p: string) => `from ${JSON.stringify(join(LIB_DIR, `${p}.ts`))}`);
+    const mutant = join(scratch, "mutant-release.ts");
+    writeFileSync(mutant, script);
+    const r = tracked(mutant, "chore(release): 0.8.63", {});
+    expect(r.err, r.out).not.toContain("UNMEASURED");
+    expect(r.code, r.err).toBe(0);
+  });
+});
+
 /**
  * Covers SC-2820 (SPEC-TO-BOARD-PIPELINE-SPEC.md), #2921, ADR-030 decision 1.
  *

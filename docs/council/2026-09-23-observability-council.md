@@ -34,7 +34,7 @@ Six implementation files and three specs doing scattered parts of observability.
 
 1. **Phase 0** — Scorer validation: run evaluateCriteria() on 5 transcripts, compare to human judgment
 2. **Phase 1** — lib/grade-agents.ts: deterministic grading replacing LLM prompt in GRADE
-3. **Phase 2** — COMPLIANCE_LOW in ship-and-heal, single hill-climb iteration
+3. **Phase 2** — COMPLIANCE_LOW in the heal workflow, single hill-climb iteration
 4. **Phase 3** — gates/prompt-health.ts: static lint for file refs, hardcoded paths
 5. **Phase 4** — TraceSignal type + routing config
 
@@ -43,7 +43,7 @@ Six implementation files and three specs doing scattered parts of observability.
 - SC-A: lib/grade-agents.ts exists
 - SC-B: lib/grade-agents.ts contains evaluateCriteria() and parseToolCalls()
 - SC-C: workflows/ship.js GRADE phase does not contain LLM grading prompt
-- SC-D: workflows/ship-and-heal.js contains COMPLIANCE_LOW
+- SC-D: the heal workflow contains COMPLIANCE_LOW
 - SC-E: lib/observability-types.ts contains TraceSignal and fixableBy
 - SC-F: gates/prompt-health.ts exists (static lint, no transcript)
 - SC-G: tests/grade-agents.test.ts exists

@@ -1,4 +1,4 @@
-# generated-sha: 7363c01385ad2bd9
+# generated-sha: e79acd6995df2bba
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -702,7 +702,7 @@ jobs:
                   replay_out=$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_THREADS_PATH="${replay_threads}" AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" AI_REVIEW_SPLIT_REPLAY=1 bunx rungate@0.8.62 ai-review-findings "${replay_payload}" 2>&1) || replay_rc=$?
                   case "${replay_rc}:${replay_out}" in
                     0:*"ai-review findings replay: split gate only"*"ai-review findings outcome: CLEAN"*) prior=success; replay_note="round ${last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
-                    *) echo "::notice title=AI review diff digest::the replay of round ${last_round} still reads blocked (exit ${replay_rc}: $(printf '%s\n' "${replay_out}" | grep -F -m1 'ai-review findings outcome:' || echo 'no outcome line')), so its blocking verdict is repeated as before." ;;
+                    *) echo "::notice title=AI review diff digest::the replay of round ${last_round} still reads blocked (exit ${replay_rc}: $(printf '%s\n' "${replay_out}" | grep -F -m1 'ai-review findings outcome:' || echo 'no outcome line')), so its blocking verdict is repeated as before. Counted: $(printf '%s\n' "${replay_out}" | grep -F '::error' | grep -oE 'finding [0-9]+ is [^ ]+ at [^;]{0,120}' | paste -sd'|' - | grep . || echo 'the reader named no finding')" ;;
                   esac
                 fi
               fi
@@ -5730,6 +5730,12 @@ jobs:
           RUNGATE_REQUIRE_AI_REVIEW: ${{ vars.RUNGATE_REQUIRE_AI_REVIEW }}
           AI_REVIEW_EVENT: ${{ github.event_name }}
           AI_REVIEW_OVERRIDE: ${{ contains(github.event.pull_request.labels.*.name, 'ai-review-override') }}
+          AI_REVIEW_WAIVER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AI_REVIEW_WAIVER_REPO: ${{ github.repository }}
+          AI_REVIEW_WAIVER_PR: ${{ github.event.pull_request.number }}
+          AI_REVIEW_WAIVER_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AI_REVIEW_WAIVER_MERGE_SHA: ${{ github.sha }}
+          AI_REVIEW_WAIVER_ACTORS: ${{ vars.RUNGATE_AI_REVIEW_WAIVER_ACTORS }}
         run: |
           set -uo pipefail
 
@@ -5777,6 +5783,17 @@ jobs:
             fi
           }
 
+          try_waive_blocked() {
+            local payload="${1:-}" waiver_out waiver_code=0
+            waiver_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && GITHUB_TOKEN="${AI_REVIEW_WAIVER_TOKEN:-}" bunx rungate@0.8.62 ai-review-waiver --repo "${AI_REVIEW_WAIVER_REPO:-}" --pr "${AI_REVIEW_WAIVER_PR:-}" --head-sha "${AI_REVIEW_WAIVER_HEAD_SHA:-}" --merge-sha "${AI_REVIEW_WAIVER_MERGE_SHA:-}"${payload:+ --payload "${payload}"} --actors "${AI_REVIEW_WAIVER_ACTORS:-}" 2>&1)" || waiver_code=$?
+            if [ "${waiver_code}" = 0 ]; then
+              echo "::warning title=AI review WAIVED::$(escape_annotation "This pull request carries the 'ai-review-override' label and the review BLOCKED it, so this check passes on the waiver an allow-listed account's label gives for a loop of shifting findings; it covers the ai-review check only, and test and every other required check must still pass. It does NOT auto-merge: land it with verify-merge-ref --by-hand and a plain merge at that SHA. ${waiver_out}")"
+              return 0
+            fi
+            echo "::error title=AI review UNMEASURED::$(escape_annotation "The 'ai-review-override' label does not waive this blocked review: ${waiver_out}")" >&2
+            return 1
+          }
+
           report_reading() {
             reading_files=("${AI_REVIEW_EXECUTION_FILE:-}")
             if [ -n "${AI_REVIEW_EVERY_RUN_LIST:-}" ]; then
@@ -5803,6 +5820,10 @@ jobs:
             unchanged_round="${AI_REVIEW_UNCHANGED_OF:-?}"
             if [ "${AI_REVIEW_UNCHANGED_CONCLUSION:-}" = success ]; then
               echo "::notice title=diff unchanged since round $(escape_annotation "${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round ${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
+              exit 0
+            fi
+            if [ "${AI_REVIEW_OVERRIDE:-}" = "true" ] && try_waive_blocked ""; then
+              record_waiver
               exit 0
             fi
             echo "::error title=diff unchanged since round $(escape_annotation "${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round ${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
@@ -5917,6 +5938,10 @@ jobs:
                   verdict="ai-review findings outcome:${verdict%%$'\n'*}"
                   echo "::notice title=AI review adjudicated::$(escape_annotation "${verdict}") — read from the findings payload by 'bunx rungate@0.8.62 ai-review-findings', whose exit code is this step's. This annotation is the only one this job emits that an unread payload cannot produce — the branch is entered on the outcome line and nothing else — so a run carrying this title had a review AND a verdict on it. Its ABSENCE on a green run is not a clean review: it means no payload was written, or the action skipped itself on its own workflow-validation guard, or the step died before the reading — none of which measured anything."
                   if [ "${adjudicated}" = 0 ]; then
+                    exit 0
+                  fi
+                  if [ "${AI_REVIEW_OVERRIDE:-}" = "true" ] && try_waive_blocked "${AI_REVIEW_FINDINGS_PATH}"; then
+                    record_waiver
                     exit 0
                   fi
                   exit 1

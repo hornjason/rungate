@@ -26,7 +26,7 @@ sequence" below is run once for each.
 | Worktree branches off | `origin/main` | the last candidate's tag, `vX.Y.Z-rc.N` (step 2) |
 | Published to | `next`; `latest` does not move | `latest` |
 | Step 6 reads | `release-wait.ts --version X.Y.Z-rc.N` | `release-wait.ts --version X.Y.Z` |
-| Release issue and PR | its own, `Fixes #<issue>` | its own, `Fixes #<issue>` |
+| Release issue and PR | the version's one issue; the PR says `Refs #<issue>` and closes nothing | the same issue; the PR says `Fixes #<issue>` |
 
 **The candidate.** `release.yml` publishes a prerelease with `--tag next`, and
 `scripts/release-guard.ts --phase dist-tag` decides that, so `latest` still
@@ -130,11 +130,20 @@ after it runs. An `exit` leaves only the subshell, never your terminal. Keep
 the wrapper when you copy a step.
 
 ```bash
-# 0. File the release issue. The release PR must say `Fixes #N`, or
-#    closing-references refuses it. File from ~/Projects/rungate, without
-#    --repo. The body needs the sections the filing gate asks for and the line
-#    "This serves no criterion: a release." #2195 is a worked example.
-#    File one per cut: a candidate's PR and the final's PR each close one.
+# 0. File the release issue, titled `Release X.Y.Z: ...`. File from
+#    ~/Projects/rungate, without --repo. The body needs the sections the filing
+#    gate asks for and the line "This serves no criterion: a release." #2195 is
+#    a worked example.
+#    File ONE per version, not one per cut (#4303). The candidate's PR (every
+#    -rc.N) says `Refs #N` and closes nothing: closing-references owes no
+#    closing reference to a `chore(release): X.Y.Z-rc.N` PR whose body says
+#    `Refs #N` for an open issue titled `Release X.Y.Z...`. The final's PR says
+#    `Fixes #N` and closes it. A final, a closed issue or another title is
+#    refused as any PR closing no issue is, and an issue the tracker cannot
+#    read is UNMEASURED and refused. No new filing and no hand reopen. As with
+#    the #3888 rule below, this holds from the rungate release that carries
+#    #4303 and once the workflow's pin is on it; an earlier pin still refuses a
+#    candidate's PR that closes nothing.
 #    Never close an issue that carries a criterion (#3750, #3768 did): the
 #    carrier is the criterion's only open issue, and closing it leaves
 #    board-conformance F2 reading "names no open issue" until somebody reopens
@@ -160,6 +169,10 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    in the launch directory, which may be the shared checkout, and `${WT:?}`
 #    refuses an empty value, not a wrong one.
 #      BRANCH=w/<N>-<worker>; WT=/absolute/path/of/your/worktree; export BRANCH WT
+#    A final whose `rg/release-XYZ` is already on origin from an earlier
+#    attempt (`git ls-remote --heads origin rg/release-XYZ` prints a line) sets
+#    BRANCH=rg/release-XYZ-final instead, and step 2 cuts it at the candidate's
+#    tag. Never delete or force-push the old branch.
 
 # 2. Branch off main in a worktree (never the primary checkout), and install.
 #    This is where the two cuts part. A candidate branches off origin/main. A
@@ -269,18 +282,21 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 ( set -euo pipefail
   : "${BRANCH:?}" "${WT:?}"
   cd "$WT"
+  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # first, so a 4b that stops anywhere before the reader leaves no earlier accepted SHA for step 5 (#4313)
   git diff --quiet || git commit -am "release: X.Y.Z"   # a clean tree (a re-run of 4b) skips the commit
   git push -u origin "$BRANCH"
   git fetch -q origin main
   git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml \
     || { echo "UNMEASURED: the branch's rehearsal differs from main's, which the guard checked: no tag"; exit 1; }
+  BEFORE=$(gh run list --workflow release-rehearsal.yml --branch "$BRANCH" \
+          --limit 1 --json databaseId --jq '.[0].databaseId // 0')   # the newest run before the dispatch (#4313)
   gh workflow run release-rehearsal.yml --ref "$BRANCH"
   HEAD_SHA=$(git rev-parse HEAD)
   RUN=""
   for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
     RUN=$(gh run list --workflow release-rehearsal.yml --branch "$BRANCH" \
           --limit 5 --json databaseId,headSha \
-          --jq "map(select(.headSha == \"$HEAD_SHA\")) | .[0].databaseId // empty") || RUN=""
+          --jq "map(select(.headSha == \"$HEAD_SHA\" and .databaseId > $BEFORE)) | .[0].databaseId // empty") || RUN=""
     [ -n "$RUN" ] && break
     sleep 10
   done
@@ -363,14 +379,16 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    the standing line accepts while `next` names it. After a final publishes,
 #    its PR is where that line stops naming the candidate.
 
-# 8. Open the PR, labelled when you open it, closing the step-0 issue
+# 8. Open the PR, labelled when you open it. A final closes the step-0 issue;
+#    a candidate only refers to it.
 gh pr create -R hornjason/rungate --label ai-review-override \
-  --title "chore(release): X.Y.Z — <what it ships>" --body-file <file>
-#    The body says `Fixes #<step-0 issue>`. For each SC-N the issue cites, it
-#    also says "does not complete SC-N", one phrase per id. A release PR must
-#    name the closing keyword itself: closing-references exempts only a session
-#    record and a dependency bump (`owesNoClosingReference`,
-#    lib/closing-reference-audit.ts), so a release PR without one is refused.
+  --title "chore(release): X.Y.Z[-rc.N] — <what it ships>" --body-file <file>
+#    A final's body says `Fixes #<step-0 issue>`. For each SC-N the issue cites,
+#    it also says "does not complete SC-N", one phrase per id. A candidate's body
+#    says `Refs #<step-0 issue>` instead and closes nothing (#4303), and only while its files are the bump, SUCCESS.md and the workflow pins. Every other release PR, a final included, must name the closing keyword itself.
+#    Beyond that one case closing-references exempts only a session record and
+#    a dependency bump (`owesNoClosingReference`,
+#    lib/closing-reference-audit.ts), so any other release PR without a closing keyword is refused.
 
 # 9. Merge BY HAND once `test` passes. Never --auto on this label.
 #    `--by-hand`, because the label refuses the arming mode (WAIVED_REVIEW,
