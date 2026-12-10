@@ -285,7 +285,9 @@ if (!configResolved) {
   log(`Config UNRESOLVED at ${PROJECT_ROOT} — container and page config are UNMEASURED, not absent`)
 }
 const projectConfig = projectConfigResult || {}
-const containerConfig = projectConfig.container || null
+// A config the resolver refused (a container command the consumer's
+// forbiddenCommands forbids, #4314) is never read from the agent's report.
+const containerConfig = configResolved ? (projectConfig.container || null) : null
 
 // ════════════════════════════════════════════════════════════
 // PHASE 2: VERIFY-DEPLOYED — Confirm fix is on main

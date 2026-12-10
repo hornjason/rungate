@@ -111,11 +111,17 @@ export interface ForbiddenContainerCommand {
  * to an agent. The config loader refuses such a config, so the command
  * never reaches a prompt.
  *
- * A command runs an entry when the entry's words appear in order, each a whole
- * word, in the command: `cd x && make rebuild` and `make -C app rebuild` both
- * run `make rebuild`, and `make rebuild-docs` does not. Quoting is not read
- * (`echo make rebuild` is refused too), on purpose: a guard that misreads
- * quoting fails open, and a false refusal costs one config edit.
+ * It matches the command STRING only. A wrapper (`./scripts/prove-up.sh`, or a
+ * make target that calls the forbidden one) is not seen: the guard closes the
+ * direct path, and a consumer's wrappers stay the consumer's to vet.
+ *
+ * A command runs an entry when, within one shell segment (split at `&&`, `||`,
+ * `;`, `|`, newline), the entry's words appear in order as whole tokens, with
+ * anything between them and quotes dropped: `cd x && make rebuild`,
+ * `make -C ~/app rebuild` and `make "rebuild"` all run `make rebuild`;
+ * `make rebuild-docs` does not. `echo make rebuild` is refused too, on
+ * purpose: a guard that misreads quoting fails open, and a false refusal costs
+ * one config edit.
  */
 export function forbiddenContainerCommands(config: {
   container?: Partial<Record<string, unknown>> | null;
@@ -126,11 +132,21 @@ export function forbiddenContainerCommands(config: {
   for (const key of AGENT_RUN_CONTAINER_KEYS) {
     const command = config.container?.[key];
     if (typeof command !== "string") continue;
+    const segments = command
+      .split(/&&|\|\||[;|\n]/)
+      .map((segment) => segment.replace(/["'`]/g, " ").split(/[\s()]+/).filter(Boolean));
     for (const forbidden of forbiddenList) {
-      const words = forbidden.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-      // `(?![\w.-])` so `make rebuild-docs` is not `make rebuild`.
-      const pattern = new RegExp(`(?<![\\w.-])${words.join("(?:\\s+(?:[\\w.=:/-]+\\s+)*?)")}(?![\\w.-])`);
-      if (pattern.test(command)) {
+      const words = forbidden.split(/\s+/);
+      const runs = segments.some((tokens) => {
+        let at = 0;
+        for (const word of words) {
+          at = tokens.indexOf(word, at);
+          if (at === -1) return false;
+          at += 1;
+        }
+        return true;
+      });
+      if (runs) {
         found.push({ key, command, forbidden });
         break;
       }

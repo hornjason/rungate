@@ -10,7 +10,7 @@
  * cautionary case: source-text existence assertions survived mutation).
  */
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -127,13 +127,50 @@ describe("container commands the consumer forbids", () => {
     expect(loadRungateConfig(dir).container?.proveUpCommand).toBe("make test-up");
   });
 
-  for (const command of ["make rebuild", "cd app && make rebuild", "make -C app rebuild"]) {
+  const spellings = [
+    "make rebuild",
+    "cd app && make rebuild",
+    "make -C app rebuild",
+    "make -C ~/app rebuild",
+    "make -C $APP rebuild",
+    'make -C "my app" rebuild',
+    'make "rebuild"',
+    "make -j$(nproc) rebuild",
+    "bash -c 'make rebuild'",
+  ];
+  for (const command of spellings) {
     test(`proveUpCommand \`${command}\` is refused, naming the key and the entry`, () => {
       const dir = write("bad", ddbShaped({ ...forbidden, container: { proveUpCommand: command } }));
-      expect(() => loadRungateConfig(dir)).toThrow(/container\.proveUpCommand|proveUpCommand/);
+      expect(() => loadRungateConfig(dir)).toThrow(/proveUpCommand/);
       expect(() => loadRungateConfig(dir)).toThrow(/runs `make rebuild`/);
     });
   }
+
+  test("the same refusal in the directory layout, and scripts/resolve-config.ts exits non-zero writing nothing", () => {
+    const projectDir = join(TMP, "dirlayout");
+    const configDir = join(projectDir, ".claude", "rungate");
+    mkdirSync(configDir, { recursive: true });
+    const config = ddbShaped({ ...forbidden, container: { proveUpCommand: "make rebuild" } });
+    writeFileSync(join(configDir, "config.json"), JSON.stringify(config));
+    writeFileSync(join(configDir, "roles.json"), "{}");
+    writeFileSync(join(configDir, "hooks.json"), "[]");
+    writeFileSync(join(configDir, "compliance.json"), "{}");
+    const out = join(TMP, "out", "resolved.json");
+
+    const ran = Bun.spawnSync(
+      ["bun", join(import.meta.dir, "..", "scripts", "resolve-config.ts"), "--project", projectDir, "--out", out],
+      { stderr: "pipe", stdout: "pipe" },
+    );
+
+    expect(ran.exitCode).not.toBe(0);
+    expect(ran.stderr.toString()).toContain("runs `make rebuild`");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("prove.js reads the container block only from a config the resolver accepted", () => {
+    const source = readFileSync(join(import.meta.dir, "..", "workflows", "prove.js"), "utf8");
+    expect(source).toMatch(/const containerConfig = configResolved \? \(projectConfig\.container \|\| null\) : null/);
+  });
 
   test("proveDownCommand and rebuildCommand are refused the same way", () => {
     for (const key of ["proveDownCommand", "rebuildCommand"]) {

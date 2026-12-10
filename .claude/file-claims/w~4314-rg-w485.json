@@ -5,7 +5,8 @@
       "paths": [
         "lib/rungate-schema.ts",
         "lib/config-loader.ts",
-        "test/config-resolution.test.ts"
+        "test/config-resolution.test.ts",
+        "workflows/prove.js"
       ],
       "issue": 4314
     }
