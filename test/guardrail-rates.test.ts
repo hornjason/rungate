@@ -449,7 +449,7 @@ describe("#3231 guardrail: the command", () => {
     }
   }, CASE_TIMEOUT);
 
-  // #4283 / CRC-F5: a pull request worktree's HEAD is the PR's own branch, so a bare run
+  // #4283: a pull request worktree's HEAD is the PR's own branch, so a bare run
   // would report the branch's rates as main's. It refuses instead of defaulting.
   test("GR-20: a run with no --ref is refused, names --ref and why, and reads nothing", () => {
     // `pr` carries a revert main lacks: a HEAD default would read it and print a reading.
