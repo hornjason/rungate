@@ -246,6 +246,14 @@ describe("RELEASING.md step 4b: the poll is bounded by a run id recorded before 
     expect(rehearsalPollBounded(step4b)).toEqual({ ok: true, why: "" });
   });
 
+  test("step 4b clears an earlier accepted-SHA marker before any exit that precedes the reader", () => {
+    const lines = step4b.split("\n");
+    const clear = lines.findIndex((l) => /^\s*rm -f "\$\(git rev-parse --git-path release-rehearsal-accepted\)"/.test(l));
+    const firstExit = lines.findIndex((l) => /UNMEASURED: the branch's rehearsal differs/.test(l));
+    expect(clear).toBeGreaterThan(-1);
+    expect(clear).toBeLessThan(firstExit);
+  });
+
   test("the no-run UNMEASURED exit (no tag) is kept", () => {
     expect(step4b).toContain('echo "UNMEASURED: no rehearsal run for $HEAD_SHA');
   });
