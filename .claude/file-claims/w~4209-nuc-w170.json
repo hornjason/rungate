@@ -3,15 +3,10 @@
     {
       "owner": "w/4209-nuc-w170",
       "paths": [
-        "test/unit/launch-base-wiring.test.ts",
         "test/unit/root-canonicality.test.ts",
-        "test/unit/run-branch-wiring.test.ts",
         "test/unit/workflow-state-guard.test.ts",
         "test/unit/worktree-isolation.test.ts",
-        "test/validate-workflow-tdz.test.ts",
-        "test/verify-deletion-enforcement.test.ts",
-        "test/verify-fanout.test.ts",
-        "test/wave-claim-propagation.test.ts"
+        "test/validate-workflow-tdz.test.ts"
       ],
       "issue": 4209
     }
