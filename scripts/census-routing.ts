@@ -337,11 +337,17 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     // `.claude/rules/` file the scaffold generates carries a count derived
     // from a scan, so adding two documents to `reference/` made `scaffold .
     // --fix` rewrite a tracked file. Local census said green; CI did not.
+    //
+    // `commands-routed` is here because it counts the always-loaded surface
+    // (`excluded === null` entries, with a floor): scoping a rule behind
+    // `paths:` or adding one moves that count. #4273 passed its targeted tests
+    // and went red only in CI (#4323).
     event: "added or edited CLAUDE.md, AGENTS.md or a .claude/rules/ doc",
     tests: [
       "test/rule-provenance.test.ts",
       "test/instruction-surface-budget.test.ts",
       "test/harness-fixed-point.test.ts",
+      "test/commands-routed.test.ts",
     ],
     fires: c =>
       isMarkdown(c.path) &&

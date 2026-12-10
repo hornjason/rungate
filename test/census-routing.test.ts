@@ -2537,3 +2537,23 @@ describe("#4093: the line census-routing prints carries the local test budget", 
     expect(src).not.toMatch(/--timeout\s+\d/);
   });
 });
+
+describe("#4323: a rule doc diff routes the test that counts the always-loaded surface", () => {
+  // `test/commands-routed.test.ts` keeps the surface entries with `excluded === null`
+  // and requires a floor of them; a `paths:` key added to a `.claude/rules/` doc takes
+  // it out of the surface. #4273 passed its targeted tests and went red only in CI.
+  test("adding `paths:` to a .claude/rules/ doc routes test/commands-routed.test.ts", () => {
+    const { tests } = censusTestsFor([
+      change({
+        path: ".claude/rules/some-rule.md",
+        added: ["paths:", '  - "lib/**"'],
+      }),
+    ]);
+    expect(tests).toContain("test/commands-routed.test.ts");
+  });
+
+  test("editing CLAUDE.md routes it too, since the surface count reads that file", () => {
+    const { tests } = censusTestsFor([change({ path: "CLAUDE.md", added: ["- a line"] })]);
+    expect(tests).toContain("test/commands-routed.test.ts");
+  });
+});
