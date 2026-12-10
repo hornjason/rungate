@@ -294,8 +294,10 @@ function retiredAt(statement: string, start: number, end: number): boolean {
     const open = statement.lastIndexOf("`", start);
     if (close !== -1 && statement.slice(open, close).includes("[...]")) return true;
   }
+  // "fails if `x` does not exist" requires x: a condition is no retirement (review of #4306).
+  if (/\b(?:if|when|unless|whether)\s*[`*"']*$/i.test(statement.slice(0, start))) return false;
   const tail = statement.slice(end);
-  const gone = /\bdo(?:es)? not exist\b/.exec(tail);
+  const gone =/\bdo(?:es)? not exist\b/.exec(tail);
   if (!gone) return false;
   let between = tail.slice(0, gone.index).replace(/`/g, "");
   for (const other of extractFilePaths(between)) between = between.replace(other, " ");

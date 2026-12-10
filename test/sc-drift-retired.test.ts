@@ -73,6 +73,11 @@ describe("a path a criterion says is gone reads retired, not drifted (#4306)", (
     expect(retiredPaths("`lib/a.ts` exports `x` and `lib/b.ts` does not exist")).toEqual(["lib/b.ts"]);
   });
 
+  test("a condition on the path's absence is no retirement", () => {
+    expect(retiredPaths("the check fails if `lib/x.ts` does not exist")).toEqual([]);
+    expect(retiredPaths("the check passes when `lib/x.ts` does not exist")).toEqual([]);
+  });
+
   test("a path that exists is no more retired for the criterion saying it does not", () => {
     mkdirSync(join(TEMP_DIR, "lib"), { recursive: true });
     writeFileSync(join(TEMP_DIR, "lib", "here.ts"), "x");
