@@ -11,7 +11,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from "os";
 import { basename, join, resolve } from "path";
 
-import { GENERATED_HOOKS } from "../lib/scaffold/steps";
+import { createGitHooks, GENERATED_HOOKS } from "../lib/scaffold/steps";
 
 setDefaultTimeout(30_000);
 
@@ -138,5 +138,24 @@ describe("rungate install-hooks (#4292)", () => {
     expect(run.status).toBe(1);
     expect(run.out).not.toContain("CREATED");
     expect(readdirSync(join(root, ".git", "hooks"))).toEqual([]);
+  });
+
+  test("createGitHooks with core.hooksPath set writes no file and reports SKIP (#4299)", () => {
+    const root = tempRepo();
+    expect(spawnSync("git", ["-C", root, "config", "core.hooksPath", ".githooks"]).status).toBe(0);
+    const actions: string[] = [];
+    createGitHooks(root, actions);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toStartWith("SKIP: hooks not installed");
+    expect(actions[0]).toContain(".githooks");
+    expect(readdirSync(join(root, ".git", "hooks"))).toEqual([]);
+  });
+
+  test("createGitHooks with core.hooksPath pointing at .git/hooks itself still installs", () => {
+    const root = tempRepo();
+    expect(spawnSync("git", ["-C", root, "config", "core.hooksPath", join(root, ".git", "hooks")]).status).toBe(0);
+    const actions: string[] = [];
+    createGitHooks(root, actions);
+    expect(actions.every((a) => a.startsWith("CREATED"))).toBe(true);
   });
 });

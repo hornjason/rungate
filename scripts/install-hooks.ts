@@ -19,7 +19,7 @@ import { spawnSync } from "child_process";
 import { existsSync, statSync } from "fs";
 import { dirname, isAbsolute, join, resolve } from "path";
 
-import { createGitHooks } from "../lib/scaffold/steps";
+import { createGitHooks, HOOKS_NOT_INSTALLED } from "../lib/scaffold/steps";
 
 /** The one refusal status; every refusal goes through `refuse`. */
 const REFUSE_EXIT = 1;
@@ -65,17 +65,9 @@ if (!existsSync(join(root, ".git", "hooks"))) {
   refuse(`${root} has no .git/hooks folder, so no hook was written. Run it from the root of a git checkout.`);
 }
 
-// `core.hooksPath` redirects git away from `.git/hooks`: a hook written there
-// never runs, and reporting CREATED would be the silent success this command exists to end.
-const hooksPath = spawnSync("git", ["-C", root, "config", "--get", "core.hooksPath"], { encoding: "utf-8" });
-if (hooksPath.status !== 0 && hooksPath.status !== 1) {
-  // `git config --get` exits 1 only for an absent key; anything else is a read that failed.
-  refuse(`git could not read core.hooksPath for ${root} (exit ${hooksPath.status ?? "none"}), so no hook was written: ${hooksPath.stderr.trim()}`);
-}
-if (hooksPath.status === 0 && hooksPath.stdout.trim()) {
-  refuse(`core.hooksPath is set to ${hooksPath.stdout.trim()}, so git never runs hooks from ${root}/.git/hooks and no hook was written. Unset it (git config --unset core.hooksPath) or install the hooks there by hand.`);
-}
-
 const actions: string[] = [];
 createGitHooks(root, actions);
 for (const line of actions) console.log(line);
+// `createGitHooks` asks git for the live folder and writes nothing when git runs hooks elsewhere (core.hooksPath).
+const notInstalled = actions.find((line) => line.startsWith(HOOKS_NOT_INSTALLED));
+if (notInstalled) refuse(notInstalled);
