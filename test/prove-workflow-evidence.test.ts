@@ -651,6 +651,8 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
     expect(computeVerdict(skipped, ["AC-2"]).verdict).toBe("INCONCLUSIVE");
     expect(computeVerdict(mergeRevalidated(prev, [{ scId: "AC-3", verdict: "PASS" }]), []).verdict).toBe("UNPROVEN");
     expect(mergeRevalidated(prev, undefined)).toBe(prev);
+    const failSkip = mergeRevalidated([{ scId: "AC-2", verdict: "FAIL" }], [{ scId: "AC-2", verdict: "SKIP" }]);
+    expect(computeVerdict(failSkip, ["AC-2"]).verdict).toBe("UNPROVEN");
   });
   test("quinnNeeded lists: every id is owed a PASS", () => {
     const rows = [{ scId: "AC-2", verdict: "PASS" }];

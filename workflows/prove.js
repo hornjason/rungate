@@ -694,7 +694,9 @@ function mergeQuinnCriteria(rows, quinnRows) {
 // so an omission, or a SKIP over an earlier PASS, is INCONCLUSIVE, never PROVEN.
 function mergeRevalidated(prev, fresh) {
   if (!Array.isArray(fresh)) return prev
-  const out = fresh.slice()
+  const prevMap = new Map(prev.map(cr => [cr.scId, cr]))
+  // A fresh SKIP does not clear an earlier FAIL: it is not a re-measurement.
+  const out = fresh.map(cr => (cr.verdict === 'SKIP' && prevMap.get(cr.scId)?.verdict === 'FAIL') ? prevMap.get(cr.scId) : cr)
   for (const cr of prev) {
     if (out.some(o => o.scId === cr.scId)) continue
     out.push(cr.verdict === 'PASS' ? { scId: cr.scId, verdict: 'SKIP', evidence: 'not re-measured after the self-heal fix' } : cr)
