@@ -226,7 +226,7 @@ export function rehearsalPollBounded(step: string): { ok: boolean; why: string }
   const record = lines.findIndex(
     (l) => /^\s*BEFORE=\$\(gh run list --workflow release-rehearsal\.yml/.test(l),
   );
-  const recordBlock = record === -1 ? "" : lines.slice(record, record + 3).join("\n");
+  const recordBlock = record === -1 ? "" : lines.filter((_, i) => i >= record && i < record + 3).join("\n");
   if (record === -1 || record > dispatch) return { ok: false, why: "BEFORE is not recorded before the dispatch" };
   if (!/--json databaseId/.test(recordBlock) || !/\.databaseId \/\/ 0/.test(recordBlock)) {
     return { ok: false, why: "BEFORE does not read the highest databaseId, defaulting to 0" };
