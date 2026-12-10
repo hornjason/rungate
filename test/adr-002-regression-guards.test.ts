@@ -124,10 +124,12 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
   // the guard reads it (#4298).
 
   test("prove.js starts its container from proveUpCommand only, never rebuildCommand", () => {
-    const src = code("workflows/prove.js");
+    // The config-resolution schema declares the key (main's #4325 keeps the
+    // property so the resolver does not drop it); any other mention is a use.
+    const src = code("workflows/prove.js").replace(/^\s*rebuildCommand:\s*\{\s*type:\s*'string'\s*\},?\s*$/m, "");
     expect(
       src,
-      "prove.js names rebuildCommand: a consumer without proveUpCommand would get its rebuild command run by an agent",
+      "prove.js uses rebuildCommand: a consumer without proveUpCommand would get its rebuild command run by an agent",
     ).not.toMatch(/rebuildCommand/);
   });
 
