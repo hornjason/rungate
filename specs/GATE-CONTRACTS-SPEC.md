@@ -1869,6 +1869,14 @@ survives, and the remainder is recorded here rather than left to be found.
 
 SC-1719 is retired, unticked the way CRC-M19 retired CRC-M18 (CRC-M21, ADR-051, #4213): the test that re-measured the two `ship.js` sites the answer describes read the file CRC-M20 deletes, and it was deleted with it. SC-1718 and SC-1720 keep their tests. If a measured miss turns up, it is a new criterion with its own evidence, never a re-tick of this one.
 
+### Deliberately not adopted
+
+The readout's `criteria-progress` row excuses an unticked criterion only when its id is the first cell of a row here (#4271).
+
+| Criterion | What it asserted |
+|---|---|
+| SC-1719 | the answer describes the tree it is about: the two `ship.js` sites #274 named are re-measured against source on every run; retired with `ship.js` (CRC-M21, ADR-051, #4213) |
+
 ### What was broken to prove it (SC-1718..SC-1720)
 
 Over the tests in `test/gate-env-expressibility.test.ts` as they stood before
