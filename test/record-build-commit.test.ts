@@ -206,7 +206,7 @@ describe("#166: the write merges, it does not replace", () => {
 });
 
 /**
- * #173 — SC-587, SC-588, SC-589, SC-590.
+ * #173 — SC-587, SC-588, SC-590.
  *
  * The recorder does not only record a commit. It also writes `agents.quinn`
  * and the whole of `environments.local`, and two of the values it wrote were
