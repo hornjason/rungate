@@ -107,10 +107,14 @@ function repo(name: string, preCommit: string | null): string {
 }
 
 /** The hook, run the way a session runs it: from inside the project. */
-function runHook(cwd: string, env: Record<string, string> = {}) {
+function runHook(
+  cwd: string,
+  env: Record<string, string> = {},
+  session: NodeJS.ProcessEnv = process.env,
+) {
   // A session's opt-in to the folder sync (#3067) would run it against every
   // fixture, which has no HEAD commit and prints a line no case asks about.
-  const { RUNGATE_FOLDER_SYNC: _optIn, ...inherited } = process.env;
+  const { RUNGATE_FOLDER_SYNC: _optIn, ...inherited } = session;
   const r = spawnSync('bun', [HOOK], { cwd, encoding: 'utf-8', env: { ...inherited, ...env } });
   return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
@@ -231,16 +235,10 @@ describe('#3729: a stale managed hook is reinstalled at session start', () => {
     });
     expect(control.stdout ?? '', 'the control never ran the folder sync').toMatch(/Folder sync/);
 
-    const before = process.env.RUNGATE_FOLDER_SYNC;
-    process.env.RUNGATE_FOLDER_SYNC = 'true';
-    try {
-      const r = runHook(dir, { ...CURRENT_TREE });
-      expect(r.code, r.err).toBe(0);
-      expect(r.out).not.toMatch(/Folder sync/);
-    } finally {
-      if (before === undefined) delete process.env.RUNGATE_FOLDER_SYNC;
-      else process.env.RUNGATE_FOLDER_SYNC = before;
-    }
+    // `session` stands for the environment of a session that opted in.
+    const r = runHook(dir, { ...CURRENT_TREE }, { ...process.env, RUNGATE_FOLDER_SYNC: 'true' });
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).not.toMatch(/Folder sync/);
   });
 
   test('a stale pre-push and pre-commit are rewritten to the generator output, and said so', () => {
