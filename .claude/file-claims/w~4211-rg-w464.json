@@ -4,12 +4,10 @@
       "owner": "w/4211-rg-w464",
       "paths": [
         "gates/workflow.test.ts",
-        "test/adr-002-regression-guards.test.ts",
         "test/audit-specs-lossless.test.ts",
         "test/census-routing.test.ts",
         "test/collect-rollback-atomicity.test.ts",
         "test/compound-sc-clauses.test.ts",
-        "test/config-access-conformity.test.ts",
         "test/config-access-mentions.test.ts"
       ],
       "issue": 4211
