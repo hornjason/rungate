@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: b30d032d94dc73cd
+generated-sha: fa19941a4a244c8f
 ---
 
 ## Command Routing
@@ -69,3 +69,4 @@ Generated from the CLI's command registry. Run one as
 | `ai-review-reply` | List the finding threads that owe a reply, or post one reply to one |
 | `record-ai-review-unmeasured` | Record which kind of unmeasured each AI-review round was |
 | `read-review-execution` | Read what an AI review run did — tool calls, reviews posted; refuse on UNMEASURED |
+| `same-finding-pairs` | Write the same-finding questions the verifier group votes on, or list the pairs its ballots voted on |
