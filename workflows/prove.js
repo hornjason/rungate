@@ -542,7 +542,7 @@ Report verdict, criteriaResults and afterEvidence.
   // Merge Quinn results into allCriteriaResults (replace SKIPs from B3)
   // A reply with no criteriaResults leaves the reproducer's SKIPs in place;
   // computeVerdict reads those as unmeasured (#4308).
-  allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults)
+  allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, reproducerResult?.quinnNeeded || [])
   latestAfter = foldQuinnAfterEvidence(latestAfter, quinnResults)
   log(`Quinn: ${quinnResults?.verdict || 'no result'}`)
 }
@@ -672,7 +672,8 @@ function selfHealCommitScript(dir, subject) {
 //
 // quinnNeeded is free text from the reproducer ("AC-2" or "AC-2: renders X"),
 // so each entry is read as its leading token, the id.
-function mergeQuinnCriteria(rows, quinnRows) {
+function mergeQuinnCriteria(rows, quinnRows, owed = []) {
+  const owedIds = new Set(quinnIds(owed))
   if (!Array.isArray(quinnRows)) return rows
   // Duplicate ids in Quinn's reply: a FAIL is never dropped behind a later PASS.
   const quinnMap = new Map()
@@ -684,7 +685,7 @@ function mergeQuinnCriteria(rows, quinnRows) {
   // failure is never dropped behind a pass for the same criterion.
   const merged = rows.map(cr => {
     const q = quinnMap.get(cr.scId)
-    return (q && (cr.verdict === 'SKIP' || q.verdict === 'FAIL')) ? q : cr
+    return (q && (cr.verdict === 'SKIP' || q.verdict === 'FAIL' || (q.verdict === 'SKIP' && owedIds.has(cr.scId)))) ? q : cr
   })
   // Add any Quinn results for ACs not in B3 output
   for (const qr of quinnMap.values()) {

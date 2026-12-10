@@ -616,7 +616,7 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
   type R = { scId: string; verdict: string; evidence?: string };
   const { computeVerdict, mergeQuinnCriteria, mergeRevalidated } = proveBlock<{
     computeVerdict: (rows: R[], ids?: string[]) => { verdict: string };
-    mergeQuinnCriteria: (rows: R[], quinn: R[] | undefined | null) => R[];
+    mergeQuinnCriteria: (rows: R[], quinn: R[] | undefined | null, owed?: string[]) => R[];
     mergeRevalidated: (prev: R[], fresh: R[] | undefined) => R[];
   }>("PROVE-VERDICT", "{ computeVerdict, mergeQuinnCriteria, mergeRevalidated }");
   const b3 = [
@@ -633,6 +633,13 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
   test("Quinn replies SKIP for the UI criterion: INCONCLUSIVE; replies PASS: PROVEN", () => {
     expect(computeVerdict(mergeQuinnCriteria(b3, [{ scId: "AC-2", verdict: "SKIP" }]), owed).verdict).toBe("INCONCLUSIVE");
     expect(computeVerdict(mergeQuinnCriteria(b3, [{ scId: "AC-2", verdict: "PASS" }]), owed).verdict).toBe("PROVEN");
+  });
+  test("Quinn SKIPs an owed criterion the reproducer PASSed: INCONCLUSIVE; a SKIP for one not owed leaves the PASS", () => {
+    const rows = [{ scId: "AC-2", verdict: "PASS" }];
+    const merged = mergeQuinnCriteria(rows, [{ scId: "AC-2", verdict: "SKIP" }], owed);
+    expect(merged[0].verdict).toBe("SKIP");
+    expect(computeVerdict(merged, owed).verdict).toBe("INCONCLUSIVE");
+    expect(mergeQuinnCriteria(rows, [{ scId: "AC-2", verdict: "SKIP" }], [])[0].verdict).toBe("PASS");
   });
   test("Quinn FAILs the UI criterion: UNPROVEN, also over a reproducer PASS for the same id", () => {
     const afterQuinn = mergeQuinnCriteria(b3, [{ scId: "AC-2", verdict: "FAIL" }]);
@@ -680,6 +687,6 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
     expect(computeVerdict(rows, ["AC-3: other page"]).verdict).toBe("INCONCLUSIVE");
   });
   test("prove.js merges through it, not by an inline copy", () => {
-    expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults)");
+    expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, reproducerResult?.quinnNeeded || [])");
   });
 });
