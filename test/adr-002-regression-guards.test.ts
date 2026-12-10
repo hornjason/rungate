@@ -164,7 +164,7 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
     const spawn = body.indexOf("agent(");
     expect(spawn, "no agent( call between the gate and the interpolation").toBeGreaterThan(-1);
     expect(body.slice(0, spawn), "something closes or precedes the spawn inside the gate").toMatch(
-      /^\s*(const\s+upResult\s*=\s*)?(await\s+)?$/,
+      /^\s*(proveStartIssued\s*=\s*true\s*)?(const\s+upResult\s*=\s*)?(await\s+)?$/,
     );
   });
 
@@ -256,8 +256,12 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
 
     test("a responder already answering before the start is not counted as started, and the start is gated on a free address", () => {
       expect(src).toContain("label: 'prove-container-preflight'");
-      expect(src).toMatch(/if \(proveUpCmd && proveAddressFree && proveHost && provePort\) \{\n\s+const upResult = await agent/);
+      expect(src).toMatch(/if \(proveUpCmd && proveAddressFree && proveHost && provePort\) \{\n\s+proveStartIssued = true\n\s+const upResult = await agent/);
       expect(src).toMatch(/proveAddressFree = preHealth !== null && !containerReadsHealthy\(preHealth\)/);
+    });
+
+    test("prove-down runs only when this run issued a start, not for a responder the preflight refused", () => {
+      expect(src).toMatch(/if \(containerConfig && proveStartIssued\) \{\n\s+const proveDownCmd/);
     });
 
     test("proveContainerStarted is assigned from the health read only, and gates Quinn", () => {

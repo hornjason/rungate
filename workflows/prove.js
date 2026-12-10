@@ -465,6 +465,7 @@ let quinnResults = null
 // Spawn Quinn for UI ACs if needed
 // Set only from a health read that sees the container up, never from issuing the start (#4298)
 let proveContainerStarted = false
+let proveStartIssued = false
 const needsQuinn = issueData.hasUIACs ||
   (reproducerResult?.quinnNeeded && reproducerResult.quinnNeeded.length > 0)
 
@@ -498,6 +499,7 @@ ${proveHealthCurl}
     }
 
     if (proveUpCmd && proveAddressFree && proveHost && provePort) {
+      proveStartIssued = true
       const upResult = await agent(`
 You have ONE task: start the prove container with prod data. Run this EXACT command and report the output:
 
@@ -1143,7 +1145,7 @@ Create the directory if it doesn't exist: mkdir -p ${HOME}/.claude/MEMORY/LEARNI
 log(`Telemetry logged — prove #${ISSUE}: ${verdict}`)
 
 // Cleanup: stop prove container (config-driven)
-if (containerConfig) {
+if (containerConfig && proveStartIssued) {
   const proveDownCmd = containerConfig.proveDownCommand || 'echo "no prove-down command configured"'
   await agent(`
 Run: ( cd ${shellQuote(PROJECT_ROOT)} && ${proveDownCmd} ) 2>&1 || true
