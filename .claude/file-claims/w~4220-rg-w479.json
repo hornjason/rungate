@@ -15,7 +15,8 @@
         "test/filing-cap-override.test.ts",
         "test/issue-filing-gate.test.ts",
         "test/filing-plan.test.ts",
-        "test/ticked-sc-cover.test.ts"
+        "test/ticked-sc-cover.test.ts",
+        "lib/rungate-schema.ts"
       ],
       "issue": 4220
     }
