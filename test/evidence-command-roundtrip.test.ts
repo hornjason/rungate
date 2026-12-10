@@ -375,6 +375,14 @@ describe("#614 SC-2055: rewrite provenance — both forms, at every rewriting si
     })).toThrow(/authoredCommand/);
   });
 
+  test("the gate executor's rewrite site records both forms and assigns nothing behind the recorder", () => {
+    // The ship.js rewrite sites went with the ship workflow (#4217, ADR-051);
+    // this is the half of the old site count that never read it.
+    const gateSource = readFileSync(join(REPO, "gates", "gate-executor.ts"), "utf-8");
+    expect(gateSource).toContain('recordEvidenceRewrite(ac.evidenceMethod, "normalize-git-refs"');
+    expect([...gateSource.matchAll(/ac\.evidenceMethod\.command\s*=/g)].map(m => m[0])).toEqual([]);
+  });
+
   test("the pre-validator's rewrite records both forms too", async () => {
     // Executed, not grepped — the producing side of the same claim (#235).
     const results = await prevalidateEvidence(

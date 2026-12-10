@@ -26,41 +26,16 @@
  *     code span and GitHub closed #644 three seconds after the merge.
  *     Backticks are not an escape.
  *
- * WHY THIS FILE EXECUTES RATHER THAN GREPS. A source-text assertion that
- * `shellQuote(` appears on the line cannot tell a correct application from
- * `shellQuote(title) + '"'`, and it is satisfied by the identifier appearing
- * in a comment. So the composition is extracted from ship.js and RUN, with a
- * stub `git` on PATH recording argv — the property is "exactly one command
- * ran, and its message is the title verbatim", which is not expressible as a
- * substring check.
+ * ## What is left of this file
  *
- * ONE DECIDER: `shellQuote` and the commit line are both lifted out of
- * `workflows/ship.js` itself and evaluated. Re-implementing either here would
- * be two deciders that agree, and a mutation of ship.js's copy would leave
- * this file green (`.claude/rules/checks-must-be-able-to-fail.md`, fourth
- * shape).
- *
- * ## What #706 changed about this file, and why the cases stayed
- *
- * #696's fix left the title in the prompt, quoted. #706 took it out: the
- * subject is composed by `scripts/github-op.ts commit-subject` from the API
- * into a file, and the agent runs `git commit -F <quoted path>`. The title
- * crosses neither a shell nor the agent's context.
- *
- * So the line under test changed shape, and the fixtures did not. Every
- * hostile title below is still composed — through `lib/commit-subject.ts`,
- * which is now the only composer in the tree — written to the file ship.js's
- * own path expression names, and run through a real shell against a stub
- * `git`. The claim is simply stronger than it was: not "the quoting holds"
- * but "there is no quoting for a title to defeat, because the title is not
- * on the command line at all", and the message git received is read back out
- * of the file to prove it arrived whole.
- *
- * `workflows/ship.js`'s inline copy of the subject builder is gone with the
- * call it existed for, so #696's parity case has nothing left to compare.
- * What replaces it is a case asserting the copy has not come back — see
- * AC-6 — and that is the honest successor: a comparator over a second copy
- * is worse than not having the second copy.
+ * #706 took the title out of the COMMIT prompt: the subject is composed by
+ * `scripts/github-op.ts commit-subject` from the API into a file, and the
+ * agent runs `git commit -F <quoted path>`. `lib/commit-subject.ts` is the
+ * only composer in the tree. The cases that ran the shell line and the stub
+ * `git` read `workflows/ship.js` and were deleted with it (#4217, ADR-051).
+ * What stays is the library: the closing-keyword neutraliser (AC-3) and the
+ * scan that keeps a second composer from reappearing (AC-6), which no longer
+ * has a ship.js to read.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -206,8 +181,8 @@ describe("AC-6: one position composes a commit subject, and ship.js is not one",
    * copies that nothing compares is #621 exactly — three files named the
    * project's test command, nothing compared them, and every ship run
    * reported `SHIP_PASSED_SUITE_FAILED`. The scan is what keeps a second
-   * copy from reappearing, and it reads `workflows/ship.js` along with the
-   * other two precisely because ship.js is where one came from.
+   * copy from reappearing. It read `workflows/ship.js` as well, because
+   * that is where one came from, until ship.js was deleted (#4217).
    */
   /**
    * One fixture per dimension the two copies could disagree on, which is a

@@ -590,9 +590,9 @@ describe("#1086: the failure is real, against a real shell and a real git", () =
 describe("#1086: every inline shellQuote is the one in lib/workflow-security.ts", () => {
   // `workflows/*.js` cannot import (#69), so each file that builds a shell
   // command carries its own copy. Four unanchored copies is how two of them
-  // end up disagreeing about a backslash a year from now. Since #2734,
-  // ship.js's is the library's own, carried into workflows/ship.run.js by the
-  // launch bundle, and the other three keep their inline blocks.
+  // end up disagreeing about a backslash a year from now. ship.js's was the
+  // library's own (#2734); the bundle assertions that read it went with the
+  // ship workflow (#4217), and the other three keep their inline blocks.
 
   test("the population is the files that build shell commands", () => {
     expect(QUOTING_WORKFLOWS.length, "no workflow carries an inline quoter").toBeGreaterThanOrEqual(3);
