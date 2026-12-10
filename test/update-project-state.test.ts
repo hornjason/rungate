@@ -1517,10 +1517,14 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(s.sessions[0].items.find((i: string) => i.startsWith("MERGED:"))).toContain("5 PRs");
   });
 
-  it("#4276: a commit matching neither form is the only thing named as left out; squash PRs are not", () => {
+  it("#4276: only the commit matching neither form (the fixture's bare 'session 10' state commit) is named as left out; squash PRs are not", () => {
     const r = run("--new-session");
     expect(r.status, r.out).toBe(0);
-    expect(r.out).not.toContain("left out");
+    const line = r.out.split("\n").find(l => l.includes("left out"));
+    expect(line, r.out).toBeDefined();
+    expect(line).toContain("session 10");
+    expect(line, "a squash PR is counted, not left out").not.toContain("Add a");
+    expect(line).toContain("1 first-parent commit(s)");
   });
 
   it("#4276 MUTANT: without the merge-commit form a merge-commit PR is left out of prs_merged", () => {
