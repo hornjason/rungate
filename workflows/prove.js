@@ -766,15 +766,19 @@ function computeVerdict(criteriaResults, requiredIds) {
 // no id cannot be matched to a row, so it adds nothing: it is not read as its
 // first word, which no row could ever carry. quinnNeeded keeps quinnIds' reading.
 const CRITERION_ID = '[A-Za-z]+(?:-[A-Za-z0-9]+)*-[A-Za-z]*\\d+[A-Za-z0-9]*'
-const CRITERION_SEP = '(?:,|\\band\\b|&|/|\\+)'
+const CRITERION_SEP = '(?:,\\s*and\\b|,|\\band\\b|&|/|\\+)'
 const CRITERION_LEAD = new RegExp(`^(${CRITERION_ID}(?:\\s*${CRITERION_SEP}\\s*${CRITERION_ID})*)`, 'i')
 function criterionLeadIds(text) {
   const body = String(text).replace(/^[\s>*_`#+-]*(?:\[[ xX]\]\s*)?(?:\d+[.)]\s+)?[*_`]*/, '')
   const m = body.match(CRITERION_LEAD)
   return m ? m[1].match(new RegExp(CRITERION_ID, 'gi')) || [] : []
 }
+// The issue's own criteria are the anchor: when they yield no id (absent, empty,
+// or no entry opens with one) the required set is empty, whatever quinnNeeded
+// says, and computeVerdict reads an empty set INCONCLUSIVE (#4321 review).
 function requiredCriterionIds(successCriteria, quinnNeeded) {
-  return [...(successCriteria || []).flatMap(criterionLeadIds), ...(quinnNeeded || [])]
+  const fromIssue = (successCriteria || []).flatMap(criterionLeadIds)
+  return fromIssue.length ? [...fromIssue, ...(quinnNeeded || [])] : []
 }
 // ──── PROVE-VERDICT-END ────
 

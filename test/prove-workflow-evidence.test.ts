@@ -734,6 +734,7 @@ describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE
     expect(requiredCriterionIds(["AC-1 AND AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
     expect(requiredCriterionIds(["AC-1 + AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
     expect(requiredCriterionIds(["AC-1, AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
+    expect(requiredCriterionIds(["AC-2, AC-3, and AC-4: all three render"], [])).toEqual(["AC-2", "AC-3", "AC-4"]);
     expect(requiredCriterionIds(["SC-12 keeps SC-413's guard: x"], [])).toEqual(["SC-12"]);
     const one = [{ scId: "CRC-M21", verdict: "PASS" }];
     expect(computeVerdict(one, requiredCriterionIds(["CRC-M21 and CRC-M22: x"], [])).verdict).toBe("INCONCLUSIVE");
@@ -761,9 +762,12 @@ describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE
     expect(computeVerdict([{ scId: "AC-1", verdict: "FAIL" }], []).verdict).toBe("UNPROVEN");
     expect((computeVerdict(pass, ["AC-1"]) as { reason?: string }).reason).toBeNull();
   });
-  test("quinnNeeded alone still supplies a required id when successCriteria has none", () => {
+  test("quinnNeeded alone does not stand in for criteria the issue read never yielded", () => {
     const rows = [{ scId: "AC-1", verdict: "PASS" }];
-    expect(computeVerdict(rows, requiredCriterionIds(undefined, ["AC-1"])).verdict).toBe("PROVEN");
+    for (const c of [undefined, [], ["no id here"]]) {
+      expect(requiredCriterionIds(c, ["AC-1"])).toEqual([]);
+      expect(computeVerdict(rows, requiredCriterionIds(c, ["AC-1"])).verdict).toBe("INCONCLUSIVE");
+    }
   });
   test("both call sites pass the required set, built at the start of the run", () => {
     expect(PROVE_SOURCE).toContain("computeVerdict(allCriteriaResults, requiredIds)");
