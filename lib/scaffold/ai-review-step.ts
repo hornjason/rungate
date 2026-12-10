@@ -4706,7 +4706,7 @@ if [ "@{prior}" = failure ] && [ "@{blocking}" = yes ]; then
         # line: finding N is SEVERITY at FILE:LINE: SUMMARY), joined by |, or says it named none.
         case "@{replay_rc}:@{replay_out}" in
           0:*"@REPLAYMARKER@"*"@OUTCOME@ CLEAN"*) prior=success; replay_note="round @{last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
-          *) echo "::notice title=AI review diff digest::the replay of round @{last_round} still reads blocked (exit @{replay_rc}: $(printf '%s\n' "@{replay_out}" | grep -F -m1 '@OUTCOME@' || echo 'no outcome line')), so its blocking verdict is repeated as before. Findings: $(printf '%s\n' "@{replay_out}" | grep -F '::error' | grep -oE 'finding [0-9]+ is [^ ]+ at [^;]{0,120}' | paste -sd'|' - | grep . || echo 'the reader named no finding')" ;;
+          *) echo "::notice title=AI review diff digest::the replay of round @{last_round} still reads blocked (exit @{replay_rc}: $(printf '%s\n' "@{replay_out}" | grep -F -m1 '@OUTCOME@' || echo 'no outcome line')), so its blocking verdict is repeated as before. Counted: $(printf '%s\n' "@{replay_out}" | grep -F '::error' | grep -oE 'finding [0-9]+ is [^ ]+ at [^;]{0,120}' | paste -sd'|' - | grep . || echo 'the reader named no finding')" ;;
         esac
       fi
     fi

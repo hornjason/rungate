@@ -1,4 +1,4 @@
-# generated-sha: fa1e7bb356a26407
+# generated-sha: e79acd6995df2bba
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -702,7 +702,7 @@ jobs:
                   replay_out=$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_THREADS_PATH="${replay_threads}" AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" AI_REVIEW_SPLIT_REPLAY=1 bunx rungate@0.8.62 ai-review-findings "${replay_payload}" 2>&1) || replay_rc=$?
                   case "${replay_rc}:${replay_out}" in
                     0:*"ai-review findings replay: split gate only"*"ai-review findings outcome: CLEAN"*) prior=success; replay_note="round ${last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
-                    *) echo "::notice title=AI review diff digest::the replay of round ${last_round} still reads blocked (exit ${replay_rc}: $(printf '%s\n' "${replay_out}" | grep -F -m1 'ai-review findings outcome:' || echo 'no outcome line')), so its blocking verdict is repeated as before. Findings: $(printf '%s\n' "${replay_out}" | grep -F '::error' | grep -oE 'finding [0-9]+ is [^ ]+ at [^;]{0,120}' | paste -sd'|' - | grep . || echo 'the reader named no finding')" ;;
+                    *) echo "::notice title=AI review diff digest::the replay of round ${last_round} still reads blocked (exit ${replay_rc}: $(printf '%s\n' "${replay_out}" | grep -F -m1 'ai-review findings outcome:' || echo 'no outcome line')), so its blocking verdict is repeated as before. Counted: $(printf '%s\n' "${replay_out}" | grep -F '::error' | grep -oE 'finding [0-9]+ is [^ ]+ at [^;]{0,120}' | paste -sd'|' - | grep . || echo 'the reader named no finding')" ;;
                   esac
                 fi
               fi
