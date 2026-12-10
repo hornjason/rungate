@@ -711,11 +711,14 @@ describe("#4344: structured criterion ids — a criterion with no PASS row is IN
 
 describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
   type R = { scId: string; verdict: string; evidence?: string };
-  const { computeVerdict, mergeQuinnCriteria, mergeRevalidated } = proveBlock<{
+  const { computeVerdict: decide, mergeQuinnCriteria, mergeRevalidated } = proveBlock<{
     computeVerdict: (rows: R[], ids?: string[], criteria?: { id: string; text: string }[]) => { verdict: string };
     mergeQuinnCriteria: (rows: R[], quinn: R[] | undefined | null, owed?: string[]) => R[];
     mergeRevalidated: (prev: R[], fresh: R[] | undefined) => R[];
   }>("PROVE-VERDICT", "{ computeVerdict, mergeQuinnCriteria, mergeRevalidated }");
+  // The issue names AC-1 unless a case passes its own list: no list at all is INCONCLUSIVE.
+  const computeVerdict = (rows: R[], ids?: string[], criteria = [{ id: "AC-1", text: "x" }]) =>
+    decide(rows, ids, criteria);
   const b3 = [
     { scId: "AC-1", verdict: "PASS", evidence: "bun test exited 0" },
     { scId: "AC-2", verdict: "SKIP", evidence: "B3 limitation: no browser tools — requires Quinn" },
@@ -771,7 +774,7 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
   test("every owed id is owed its own PASS row (ids are plain strings, compared whole)", () => {
     const rows = [{ scId: "AC-2", verdict: "PASS" }];
     expect(computeVerdict(rows, ["AC-2", "AC-3"]).verdict).toBe("INCONCLUSIVE");
-    expect(computeVerdict([...rows, { scId: "AC-3", verdict: "PASS" }], ["AC-2", "AC-3"]).verdict).toBe("PROVEN");
+    expect(computeVerdict([...rows, { scId: "AC-3", verdict: "PASS" }], ["AC-2", "AC-3"], [{ id: "AC-2", text: "x" }]).verdict).toBe("PROVEN");
     expect(computeVerdict(rows, ["AC-2."]).verdict).toBe("INCONCLUSIVE");
   });
   test("#4344: the code-read criteria are owed whatever the read-issue agent listed", () => {
