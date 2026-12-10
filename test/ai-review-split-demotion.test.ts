@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, chmodSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -8,7 +8,9 @@ import {
   SAME_FINDING_BALLOT_DIR_VAR,
   SAME_FINDING_GROUP_SIZE,
   findingId,
+  listSameFindingPairs,
   quotesFileLine,
+  sameFindingQueries,
   sameFindingVerifierFromBallots,
   splitDemotionFromThreads,
   splitTargets,
@@ -633,6 +635,52 @@ describe("#4106: the production same-finding verifier reads a unanimous ballot, 
     );
     expect(asked).toEqual([heldKey]);
     expect(asked).not.toContain(carryKey(A_REWORDED, LINE_TEXT) as string);
+  });
+
+  // #4196: the reader counts every `.json` entry whatever its case.
+  test("a directory holding verifier-1.json, verifier-2.json and verifier-3.JSON reads three ballots", () => {
+    const dir = ballotDir(ALL_SAME(A_REWORDED));
+    renameSync(join(dir, "verifier-3.json"), join(dir, "verifier-3.JSON"));
+    expect(sameFindingVerifierFromBallots(dir)?.(A_REWORDED, heldKey)).toBe(true);
+  });
+
+  test("a fourth verifier-4.JSON is counted, so a group of four is not read as three", () => {
+    const dir = ballotDir(ALL_SAME(A_REWORDED));
+    writeFileSync(join(dir, "verifier-4.JSON"), JSON.stringify(vote(A_REWORDED, true)));
+    expect(sameFindingVerifierFromBallots(dir)?.(A_REWORDED, heldKey)).toBe(false);
+  });
+
+  // #4196: the questions the verifier group is asked are the ones the gate would put to a verifier.
+  test("sameFindingQueries asks exactly the thread key the gate asks, for the reworded A and for B", () => {
+    for (const raised of [A_REWORDED, B_OTHER]) {
+      const asked: string[] = [];
+      splitDemotionFromThreads(threads, ACCOUNT, lineText, (_f, k) => (asked.push(k), false))(raised);
+      const queries = sameFindingQueries(threads, ACCOUNT, [raised], lineText);
+      expect(queries.map(q => q.threadKey)).toEqual(asked as string[]);
+      expect(queries).toEqual([
+        { file: raised[F.file] as string, summary: raised[F.summary] as string, threadKey: heldKey, heldSummary: A[F.summary] as string },
+      ]);
+    }
+  });
+
+  test("sameFindingQueries asks nothing without a pipeline account, an open split reply, or a readable list", () => {
+    expect(sameFindingQueries(threads, null, [A_REWORDED], lineText)).toEqual([]);
+    expect(sameFindingQueries(null, ACCOUNT, [A_REWORDED], lineText)).toEqual([]);
+    const unsplit = threads.replace("split to #3876", "will look");
+    expect(sameFindingQueries(unsplit, ACCOUNT, [A_REWORDED], lineText)).toEqual([]);
+    expect(sameFindingQueries(threads, ACCOUNT, [A], lineText)).toEqual([]); // its own key is never asked
+  });
+
+  test("the pair listing prints every pair each ballot voted on, case-blind, and names an unreadable one", () => {
+    const dir = ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, false), "{not json"]);
+    renameSync(join(dir, "verifier-2.json"), join(dir, "verifier-2.JSON"));
+    const { votes, unreadable } = listSameFindingPairs(dir);
+    expect(votes.map(v => [v.ballot, v.same])).toEqual([
+      ["verifier-1.json", true],
+      ["verifier-2.JSON", false],
+    ]);
+    expect(votes[0]).toMatchObject({ file: FILE, summary: A_REWORDED[F.summary], threadKey: heldKey });
+    expect(unreadable).toEqual(["verifier-3.json"]);
   });
 });
 

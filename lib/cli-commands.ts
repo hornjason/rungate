@@ -682,6 +682,18 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "UNRESOLVED_CALL or NO_READ_IN_SCOPE; --scope-json prints only that reading as one JSON line, takes no " +
       "census and exits 0)",
   },
+  // #4196 (slice 2 of #4106): the generated `ai-review` job runs in a consumer's
+  // repository, which holds no copy of rungate's sources, so the evidence step
+  // reaches the question writer through this registry. `--root` is a flag the
+  // script owns, so there is no `projectRootFlag`.
+  "same-finding-pairs": {
+    script: "scripts/same-finding-pairs.ts",
+    summary: "Write the same-finding questions the verifier group votes on, or list the pairs its ballots voted on",
+    usage:
+      "rungate same-finding-pairs queries --findings <findings.json> --threads <threads.json> --root <checkout> " +
+      "--out <queries.json>   |   rungate same-finding-pairs list <ballot-dir>   (an unreadable " +
+      "input writes an empty question list and says why)",
+  },
 };
 
 /** The commands the AGENTS.md generator may publish to a consumer. */

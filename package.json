@@ -71,6 +71,7 @@
     "scripts/ai-review-reply.ts",
     "scripts/record-ai-review-unmeasured.ts",
     "scripts/read-review-execution.ts",
+    "scripts/same-finding-pairs.ts",
     "scripts/finding-promotion.ts",
     "scripts/claim-files.ts",
     "scripts/arbitrate-finding.ts",
