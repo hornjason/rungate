@@ -43,7 +43,7 @@
  * | population | #910, 2026-10-21 00:00 | #1035, re-measured |
  * |---|---|---|
  * | test files reading the monolith by path | 7 files, 8 failures | **5 files, 6 failures** — `config-trackable` and `unit/bash-tool-guard` had stopped needing it |
- * | agent PROMPTS naming it | 11, across `ship.js`, `prove.js`, `ship-and-heal.js` | 11, all repointed at the run's `resolved-config.json` |
+ * | agent PROMPTS naming it | 11, across `ship.js`, `prove.js`, the heal workflow | 11, all repointed at the run's `resolved-config.json` |
  *
  * The five test files now go through `lib/config-loader.ts` and
  * `lib/config-readers.ts`, which is what ADR-001's D1 asked for in the first
