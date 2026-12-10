@@ -282,6 +282,43 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     }
   });
 
+  // #4339: the compare is the SHORT reading's name and offenders, not the whole output.
+  const fieldShort = (count: string, offenders: string[]) =>
+    `SHORT       criteria-field-all   ${count}\n             every done issue carries a Criteria field  [F2]\n${offenders.map((o) => `               ${o}`).join("\n")}`;
+  const mets = "MET         criterion-coverage   94 of 94\n             every criterion is placed  [B1]";
+  const inheritedBy = (head: string, base: string) =>
+    splitInherited([{ id: "F2", report: "F2 exited 1", measured: head }], () => ({ read: "short", report: "r", measured: base }), "deadbeefcafe");
+
+  test("SC-2850: an UNMEASURED row in another reading, or a count that moved, does not void the same short (#4339)", () => {
+    const base = `${mets}\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`;
+    const unrelated = `${mets}\nUNMEASURED  files-drift          #3525, #3525 carry no readable "Files this will change"\n             files  [F9]\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`;
+    const moved = `${mets.replace("94 of 94", "95 of 95")}\n${fieldShort("27 of 28 — 1 short", ["#4314 has no Criteria field"])}`;
+    for (const [why, head] of [["an unrelated UNMEASURED row", unrelated], ["a moved count", moved]] as const) {
+      const { own, inherited } = inheritedBy(head, base);
+      expect(own, `${why} failed the pull request`).toEqual([]);
+      expect(inherited.length, why).toBe(1);
+    }
+  });
+
+  test("SC-2850: a different offender set, an UNMEASURED short reading, or a count with no issue is not the same short (#4339)", () => {
+    const base = fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"]);
+    const cases: [string, string, RegExp][] = [
+      ["another issue is short", fieldShort("26 of 27 — 1 short", ["#4400 has no Criteria field"]), /different issues/],
+      ["an extra issue is short", fieldShort("25 of 27 — 2 short", ["#4314 has no Criteria field", "#4400 has no Criteria field"]), /different issues/],
+      ["the same reading is UNMEASURED at the head", "UNMEASURED  criteria-field-all   board unread\n             x  [F2]", /no SHORT reading/],
+      ["the head is short in another reading only", `SHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`, /not SHORT at the merge base/],
+      ["a count with no issue named", "SHORT       criteria-field-all   26 of 27 — 1 short\n             x  [F2]", /names no issue/],
+    ];
+    for (const [why, head, note] of cases) {
+      const { own, inherited } = inheritedBy(head, base);
+      expect(inherited, `${why} was excused`).toEqual([]);
+      expect(own[0]?.note, why).toMatch(note);
+      expect(own[0]?.note, "the note names what differed, not 'a different reason'").not.toContain("a different reason");
+    }
+    // The same short at both ends, nothing else changed: the control the cases above vary from.
+    expect(inheritedBy(base, base).inherited.length).toBe(1);
+  });
+
   test("SC-2850: what two takes are compared on is the whole stdout, not stderr and not the report's last ten lines", () => {
     // Twelve reading lines: the criterion-coverage block is cut from a ten-line excerpt, and stderr's provenance line differs.
     const lines = Array.from({ length: 12 }, (_, i) => `boardReading ${i}\n  detail ${i}`).join("\n");
