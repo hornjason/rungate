@@ -422,20 +422,31 @@ export function mergeBaseReadingOf(
 }
 
 /** The SHORT readings of a board-conformance stdout: reading name to the issues it names (sorted). A reading's offenders are its lines indented 15 columns or more; the count in its header is not part of it. */
-export function shortReadingsOf(stdout: string): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  let current: string[] | null = null;
+export function shortReadingsOf(stdout: string): Map<string, ShortReading> {
+  const out = new Map<string, ShortReading>();
+  let current: ShortReading | null = null;
   for (const line of stdout.split("\n")) {
-    const header = /^(MET|SHORT|UNMEASURED)\s+(\S+)/.exec(line);
+    const header = /^(MET|SHORT|UNMEASURED)\s+(\S+)\s*(.*)$/.exec(line);
     if (header) {
-      current = header[1] === "SHORT" ? [] : null;
+      current = header[1] === "SHORT" ? { offenders: [], shortfall: shortfallOf(header[3]), reportOnly: false } : null;
       if (current) out.set(header[2], current);
     } else if (current && /^ {15,}\S/.test(line)) {
-      current.push(line.trim());
+      current.offenders.push(line.trim());
+    } else if (current && /^ {13}\S.*\[\S+\] — report only/.test(line)) {
+      current.reportOnly = true;
     }
   }
-  for (const offenders of out.values()) offenders.sort();
+  for (const r of out.values()) r.offenders.sort();
   return out;
+}
+
+/** What one SHORT reading says: the issues it names, how short it is, and whether the item counts it. */
+export type ShortReading = { offenders: string[]; shortfall: string; reportOnly: boolean };
+
+/** How short a reading is, from its header text: "N of M" is M - N (a moved total with the same shortfall is the same short), anything else is its text whole. */
+function shortfallOf(why: string): string {
+  const m = /(\d+) of (\d+)/.exec(why);
+  return m ? `${Number(m[2]) - Number(m[1])} short` : why.trim();
 }
 
 /**
@@ -457,16 +468,18 @@ export function shortDifference(head: string | undefined, base: string | undefin
   if (h.size === 0) return "the head's stdout carries no SHORT reading (it is unmeasured or not a board reading)";
   if (b.size === 0) return "the merge base's stdout carries no SHORT reading";
   for (const [end, m] of [["head", h], ["merge base", b]] as const) {
-    for (const [name, offenders] of m) if (offenders.length === 0) return `${name} names no issue at the ${end}, so a count alone cannot tell this shortfall from another`;
+    for (const [name, { offenders }] of m) if (offenders.length === 0) return `${name} names no issue at the ${end}, so a count alone cannot tell this shortfall from another`;
   }
   // `formatReading` prints ten offenders and then "… and N more": the same ten and the same N can hide a different tail, so a cut list proves nothing.
   for (const [end, m] of [["head", h], ["merge base", b]] as const) {
-    for (const [name, offenders] of m) if (offenders.some((o) => /^… and \d+ more$/.test(o))) return `${name} lists only some of its issues at the ${end} ("… and N more"), so the same short cannot be shown`;
+    for (const [name, { offenders }] of m) if (offenders.some((o) => /^… and \d+ more$/.test(o))) return `${name} lists only some of its issues at the ${end} ("… and N more"), so the same short cannot be shown`;
   }
   for (const [name, hOff] of h) {
     const bOff = b.get(name);
     if (bOff === undefined) return `${name} is SHORT at the head and not SHORT at the merge base (unmeasured or met there)`;
-    if (hOff.join("\n") !== bOff.join("\n")) return `${name} names different issues: head ${hOff.join("; ")} | merge base ${bOff.join("; ")}`;
+    if (hOff.reportOnly !== bOff.reportOnly) return `${name} is counted at one end and report-only at the other (head ${hOff.reportOnly ? "report-only" : "counted"}, merge base ${bOff.reportOnly ? "report-only" : "counted"})`;
+    if (hOff.shortfall !== bOff.shortfall) return `${name} is ${hOff.shortfall} at the head and ${bOff.shortfall} at the merge base: the shortfall moved`;
+    if (hOff.offenders.join("\n") !== bOff.offenders.join("\n")) return `${name} names different issues: head ${hOff.offenders.join("; ")} | merge base ${bOff.offenders.join("; ")}`;
   }
   for (const name of b.keys()) if (!h.has(name)) return `${name} is SHORT at the merge base and not SHORT at the head (unmeasured or met there)`;
   return null;

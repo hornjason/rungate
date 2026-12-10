@@ -304,7 +304,7 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     const base = fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"]);
     const cases: [string, string, RegExp][] = [
       ["another issue is short", fieldShort("26 of 27 — 1 short", ["#4400 has no Criteria field"]), /different issues/],
-      ["an extra issue is short", fieldShort("25 of 27 — 2 short", ["#4314 has no Criteria field", "#4400 has no Criteria field"]), /different issues/],
+      ["an extra issue is short", fieldShort("25 of 27 — 2 short", ["#4314 has no Criteria field", "#4400 has no Criteria field"]), /different issues|shortfall moved/],
       ["the same reading is UNMEASURED at the head", "UNMEASURED  criteria-field-all   board unread\n             x  [F2]", /no SHORT reading/],
       ["the head is short in another reading only", `SHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`, /not SHORT at the merge base/],
       ["a count with no issue named", "SHORT       criteria-field-all   26 of 27 — 1 short\n             x  [F2]", /names no issue/],
@@ -324,6 +324,16 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     const ten = Array.from({ length: 10 }, (_, i) => `#${4000 + i} has no Criteria field`);
     expect(inheritedBy(fieldShort("x", [...ten, "… and 2 more"]), fieldShort("x", [...ten, "… and 2 more"])).inherited, "a truncated list was excused").toEqual([]);
     expect(inheritedBy(fieldShort("x", [...ten, "… and 2 more"]), fieldShort("x", [...ten, "… and 2 more"])).own[0]?.note).toMatch(/and N more/);
+    // The shortfall moved with the same issues named: more is owed at the head than at main.
+    const moreOwed = inheritedBy(fieldShort("24 of 27 — 3 short", ["#4314 has no Criteria field"]), base);
+    expect(moreOwed.inherited, "a moved shortfall was excused").toEqual([]);
+    expect(moreOwed.own[0]?.note).toMatch(/shortfall moved/);
+    // Counted at the head, report-only at main: the same text, a different reading.
+    const reportOnly = base.replace("[F2]", "[F2] — report only, not counted in the exit");
+    const counted = inheritedBy(base, reportOnly);
+    expect(counted.inherited, "a report-only short at main excused a counted one").toEqual([]);
+    expect(counted.own[0]?.note).toMatch(/report-only/);
+    expect(inheritedBy(reportOnly, reportOnly).inherited.length, "report-only at both ends is the same short").toBe(1);
     // The same short at both ends, nothing else changed: the control the cases above vary from.
     expect(inheritedBy(base, base).inherited.length).toBe(1);
   });
