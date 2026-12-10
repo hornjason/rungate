@@ -7,7 +7,7 @@
  * Extracted per SCAFFOLD-DECOMPOSITION-SPEC to keep scaffold-project.ts
  * as orchestrator-only (under 200 lines).
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, statSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, statSync } from "fs";
 import { readdirSorted } from "../readdir-sorted";
 import { fileExtensions } from "../file-extensions";
 import { join, basename, dirname, relative, resolve, sep } from "path";
@@ -6008,9 +6008,39 @@ export const GENERATED_HOOKS: ReadonlyArray<GeneratedHook> = [
   },
 ];
 
+export const HOOKS_NOT_INSTALLED = "SKIP: hooks not installed";
+
+/**
+ * Where git really runs hooks from, or why that could not be read. `core.hooksPath`
+ * redirects git away from `.git/hooks`: a hook written there never runs, and
+ * CREATED would be a silent success (#4292, #4299).
+ */
+function liveHooksFolder(root: string): { dir: string } | { error: string } {
+  const r = Bun.spawnSync(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-path", "hooks"], { timeout: 5_000 });
+  if (r.exitCode !== 0) return { error: r.stderr.toString().trim() || `git exited ${r.exitCode}` };
+  return { dir: r.stdout.toString().trim() };
+}
+
+function sameFolder(a: string, b: string): boolean {
+  const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  return real(a) === real(b);
+}
+
 export function createGitHooks(root: string, actions: string[]): void {
   const hooksDir = join(root, ".git", "hooks");
   if (!existsSync(hooksDir)) return;
+
+  const live = liveHooksFolder(root);
+  // A folder that is not a git repository has no config to redirect its hooks: nothing to ask.
+  const notRepo = "error" in live && /not a git repository/i.test(live.error);
+  if ("error" in live && !notRepo) {
+    actions.push(`${HOOKS_NOT_INSTALLED}: git could not name its hooks folder for ${root} (${live.error}), so no hook was written`);
+    return;
+  }
+  if (!notRepo && "dir" in live && !sameFolder(live.dir, hooksDir)) {
+    actions.push(`${HOOKS_NOT_INSTALLED}: git runs hooks from ${live.dir} (core.hooksPath), not ${hooksDir}, so the hooks were not installed. Unset core.hooksPath or install them there by hand`);
+    return;
+  }
 
   const { chmodSync } = require("fs");
 

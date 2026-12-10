@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4292-nuc-w174",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "bin/rungate.ts",
+        "test/scaffold-git-hooks.test.ts"
+      ],
+      "issue": 4292
+    }
+  ]
+}
