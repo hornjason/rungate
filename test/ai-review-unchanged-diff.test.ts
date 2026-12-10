@@ -573,12 +573,22 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     replyBy?: string;
     issue?: { state?: string; body?: string; user?: { login: string } } | null;
     graphql?: "ok" | "errors";
+    /** A second blocking finding in the round, with no thread of its own. */
+    second?: boolean;
   }
+
+  const other = {
+    [f.severity]: blocking,
+    [f.file]: "src/other.ts",
+    [f.line]: 9,
+    [f.summary]: "the other path never closes its handle",
+    [f.failureScenario]: "a long run exhausts descriptors",
+  };
 
   /** A blocked round 1 at this diff, the threads and the issue a fresh round would read. */
   function plant(rig: Rig, p: Plant = {}) {
     const d0 = digestAt(rig, rig.merge0, rig.base0);
-    ledger(rig.dir, [entry(d0, { findings: [raised] })]);
+    ledger(rig.dir, [entry(d0, { findings: p.second ? [raised, other] : [raised] })]);
     writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
     const comments = [{ body: threadBody(raised, carryKey(raised, LINE_TEXT)), author: { __typename: "Bot", login: "github-actions[bot]" } }];
     if (p.reply !== null) comments.push({ body: p.reply ?? "split to #99", author: { __typename: "User", login: p.replyBy ?? ACCOUNT } });
@@ -629,6 +639,42 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     const r = decide(rig);
     expect(r.outputs).toMatchObject({ unchanged: "yes", conclusion: "failure" });
     expect(existsSync(join(rig.dir, "bunx-argv.txt"))).toBe(true); // it was replayed, and said BLOCKED
+  });
+
+  test("#4307: a replay that still blocks names the finding that blocks, by file:line and its first words", () => {
+    const rig = makeRig();
+    plant(rig, { reply: null });
+    const r = decide(rig);
+    expect(r.outputs.conclusion).toBe("failure");
+    expect(r.stdout).toContain(`Blocking: finding 0 is ${blocking} at ${FILE}:${LINE}: the cut list is not paginated`);
+    expect(r.stdout).not.toContain("the reader named no finding");
+  });
+
+  test("#4307: a replay that blocks on two findings names both", () => {
+    const rig = makeRig();
+    plant(rig, { reply: null, second: true });
+    const r = decide(rig);
+    expect(r.outputs.conclusion).toBe("failure");
+    expect(r.stdout).toContain(`Blocking: finding 0 is ${blocking} at ${FILE}:${LINE}: the cut list is not paginated`);
+    expect(r.stdout).toContain(`|finding 1 is ${blocking} at src/other.ts:9: the other path never closes its handle`);
+  });
+
+  test("#4307: a replay whose output names no finding says so, and the red is still repeated", () => {
+    const rig = makeRig();
+    plant(rig);
+    const r = withBunx(rig, "bunx-silent", `echo "${AI_REVIEW_SPLIT_REPLAY_MARKER}"; echo "${AI_REVIEW_OUTCOME_LINE} BLOCKED"; exit 1`);
+    expect(r.outputs.conclusion).toBe("failure");
+    expect(r.stdout).toContain("still reads blocked (exit 1");
+    expect(r.stdout).toContain("Blocking: the reader named no finding");
+  });
+
+  test("#4307: the CLEAN path names no blocking finding", () => {
+    const rig = makeRig();
+    plant(rig);
+    const r = decide(rig);
+    expect(r.outputs.conclusion).toBe("success");
+    expect(r.stdout).not.toContain("Blocking:");
+    expect(r.stdout).not.toContain("the reader named no finding");
   });
 
   test("every leg of the split still has to hold: a reply by another login, a closed issue, an issue that quotes another line, an unfetched issue", () => {
@@ -715,6 +761,14 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     expect(real.split(call).length - 1).toBe(1);
     plant(rig);
     expect(decide(rig, real.replace(call, "false ")).outputs.conclusion).toBe("failure");
+    // #4307, what was broken: the extraction of the findings' words. The red is unchanged, and the naming is gone.
+    const naming = "grep -oE 'finding [0-9]+ is";
+    expect(real.split(naming).length - 1).toBe(1);
+    plant(rig, { reply: null });
+    const mutant = decide(rig, real.replace(naming, "grep -oE 'xfinding [0-9]+ is"));
+    expect(mutant.outputs.conclusion).toBe("failure");
+    expect(mutant.stdout).not.toContain("Blocking: finding 0");
+    expect(mutant.stdout).toContain("Blocking: the reader named no finding");
     // The reader runs in replay mode, set on that one command.
     expect(real).toContain(`${AI_REVIEW_SPLIT_REPLAY_VAR}=1 bunx`);
   });
