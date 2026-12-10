@@ -641,16 +641,23 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
     expect(computeVerdict(overPass, owed).verdict).toBe("UNPROVEN");
     expect(computeVerdict(b3, owed).verdict).toBe("INCONCLUSIVE");
   });
-  test("self-heal re-validation: an omitted criterion is kept, a SKIP never erases a PASS, a FAIL still fails", () => {
+  test("self-heal re-validation: omitted or SKIPped PASS is not PROVEN, a FAIL still fails", () => {
     const prev = [{ scId: "AC-1", verdict: "FAIL" }, { scId: "AC-2", verdict: "PASS" }, { scId: "AC-3", verdict: "PASS" }];
-    const merged = mergeRevalidated(prev, [{ scId: "AC-1", verdict: "PASS" }, { scId: "AC-2", verdict: "SKIP" }]);
-    expect(merged.map(r => r.scId + ":" + r.verdict).sort()).toEqual(["AC-1:PASS", "AC-2:PASS", "AC-3:PASS"]);
-    expect(computeVerdict(merged, ["AC-2"]).verdict).toBe("PROVEN");
-    const omitted = mergeRevalidated(prev, [{ scId: "AC-3", verdict: "PASS" }]);
-    expect(computeVerdict(omitted, []).verdict).toBe("UNPROVEN");
+    const all = mergeRevalidated(prev, [{ scId: "AC-1", verdict: "PASS" }, { scId: "AC-2", verdict: "PASS" }, { scId: "AC-3", verdict: "PASS" }]);
+    expect(computeVerdict(all, []).verdict).toBe("PROVEN");
+    const omitted = mergeRevalidated(prev, [{ scId: "AC-1", verdict: "PASS" }]);
+    expect(computeVerdict(omitted, []).verdict).toBe("INCONCLUSIVE");
+    const skipped = mergeRevalidated(prev, [{ scId: "AC-1", verdict: "PASS" }, { scId: "AC-2", verdict: "SKIP" }, { scId: "AC-3", verdict: "PASS" }]);
+    expect(computeVerdict(skipped, ["AC-2"]).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict(mergeRevalidated(prev, [{ scId: "AC-3", verdict: "PASS" }]), []).verdict).toBe("UNPROVEN");
     expect(mergeRevalidated(prev, undefined)).toBe(prev);
-    expect(computeVerdict([{ scId: "AC-2", verdict: "PASS" }], ["AC-2, AC-3"]).verdict).toBe("PROVEN");
-    expect(computeVerdict([{ scId: "AC-2", verdict: "PASS" }], ["AC-2."]).verdict).toBe("PROVEN");
+  });
+  test("quinnNeeded lists: every id is owed a PASS", () => {
+    const rows = [{ scId: "AC-2", verdict: "PASS" }];
+    expect(computeVerdict(rows, ["AC-2, AC-3"]).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([...rows, { scId: "AC-3", verdict: "PASS" }], ["AC-2, AC-3"]).verdict).toBe("PROVEN");
+    expect(computeVerdict(rows, ["AC-2."]).verdict).toBe("PROVEN");
+    expect(computeVerdict(rows, ["the banner: renders"]).verdict).toBe("INCONCLUSIVE");
   });
   test("prove.js re-validates through mergeRevalidated", () => {
     expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeRevalidated(allCriteriaResults, revalidateResult.criteriaResults)");

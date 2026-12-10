@@ -688,23 +688,39 @@ function mergeQuinnCriteria(rows, quinnRows) {
   return merged
 }
 
-// Self-heal re-validation: fresh rows replace earlier ones by id, but a row the
-// reproducer did not re-measure (omitted, or SKIP over an earlier PASS) is kept,
-// so an omission never turns into PROVEN nor erases Quinn's PASS.
+// Self-heal re-validation: fresh rows replace earlier ones by id. A row the
+// reproducer did not re-measure was measured against code that has since
+// changed: a FAIL stays FAIL, a PASS becomes SKIP (not measured after the fix),
+// so an omission, or a SKIP over an earlier PASS, is INCONCLUSIVE, never PROVEN.
 function mergeRevalidated(prev, fresh) {
   if (!Array.isArray(fresh)) return prev
-  const prevMap = new Map(prev.map(cr => [cr.scId, cr]))
-  const out = fresh.map(cr => (cr.verdict === 'SKIP' && prevMap.get(cr.scId)?.verdict === 'PASS') ? prevMap.get(cr.scId) : cr)
+  const out = fresh.slice()
   for (const cr of prev) {
-    if (!out.some(o => o.scId === cr.scId)) out.push(cr)
+    if (out.some(o => o.scId === cr.scId)) continue
+    out.push(cr.verdict === 'PASS' ? { scId: cr.scId, verdict: 'SKIP', evidence: 'not re-measured after the self-heal fix' } : cr)
   }
   return out
+}
+
+// quinnNeeded is free text: "AC-2", "AC-2: prose", or a list "AC-2, AC-3".
+// Read every id before a colon, split on whitespace, comma, semicolon, "and".
+function quinnIds(entries) {
+  const ids = []
+  for (const e of (entries || [])) {
+    const head = String(e).split(":")[0]
+    for (const tok of head.split(/[\s,;]+/)) {
+      const t = tok.replace(/\.$/, "")
+      if (/^[A-Za-z]+-\d/.test(t)) ids.push(t)
+    }
+    if (!ids.length || !/^[A-Za-z]+-\d/.test(head.trim().split(/[\s,;]+/)[0])) { const f = head.trim().split(/[\s,;]+/)[0]; if (f && !ids.includes(f) && !/^[A-Za-z]+-\d/.test(f)) ids.push(f) }
+  }
+  return ids
 }
 
 function computeVerdict(criteriaResults, requiredIds) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
   const psc = criteriaResults.filter(cr => cr.verdict === 'PASS' || cr.verdict === 'SKIP').length
-  const required = (requiredIds || []).map(id => String(id).trim().split(/[\s:,;]/)[0].replace(/\.$/, "")).filter(Boolean)
+  const required = quinnIds(requiredIds)
   const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
     required.some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
   let v
@@ -787,7 +803,7 @@ Run: git -C ${shellQuote(PROJECT_ROOT || '.')} rev-parse --short HEAD
 ## Instructions
 1. For CODE ACs: run evidence commands (grep, bun test, curl) against current code.
 2. For UI/OUTCOME ACs: output SKIP with reason "B3 limitation: no browser tools — requires Quinn".
-3. Focus on the previously failed criteria — verify the fix resolved them.
+3. Re-measure EVERY criterion, not only the previously failed ones: the fix may have broken another. A criterion you leave out is recorded as not measured.
 4. Read ${PROVE_PROMPT} for the afterEvidence format, then report
    afterEvidence: the after-state you observed in THIS re-validation, and
    where (local or prod). Leave it out if you observed none — never carry over
