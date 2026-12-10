@@ -718,15 +718,16 @@ function mergeRevalidated(prev, fresh) {
 
 // quinnNeeded is free text: "AC-2", "AC-2: prose", or a list "AC-2, AC-3".
 // Read every id before a colon, split on whitespace, comma, semicolon, "and".
+function isCriterionToken(t) { return new RegExp('^' + CRITERION_ID + '$', 'i').test(String(t).replace(/\.$/, '')) }
 function quinnIds(entries) {
   const ids = []
   for (const e of (entries || [])) {
     const head = String(e).split(":")[0]
     for (const tok of head.split(/[\s,;]+/)) {
       const t = tok.replace(/\.$/, "")
-      if (/^[A-Za-z]+-\d/.test(t)) ids.push(t)
+      if (isCriterionToken(t)) ids.push(t)
     }
-    if (!ids.length || !/^[A-Za-z]+-\d/.test(head.trim().split(/[\s,;]+/)[0])) { const f = head.trim().split(/[\s,;]+/)[0]; if (f && !ids.includes(f) && !/^[A-Za-z]+-\d/.test(f)) ids.push(f) }
+    if (!ids.length || !isCriterionToken(head.trim().split(/[\s,;]+/)[0])) { const f = head.trim().split(/[\s,;]+/)[0]; if (f && !ids.includes(f) && !isCriterionToken(f)) ids.push(f) }
   }
   return ids
 }
@@ -777,8 +778,12 @@ function criterionLeadIds(text) {
 // or no entry opens with one) the required set is empty, whatever quinnNeeded
 // says, and computeVerdict reads an empty set INCONCLUSIVE (#4321 review).
 function requiredCriterionIds(successCriteria, quinnNeeded) {
-  const fromIssue = (successCriteria || []).flatMap(criterionLeadIds)
-  return fromIssue.length ? [...fromIssue, ...(quinnNeeded || [])] : []
+  // An entry that opens with no id cannot be matched to a row either, so one
+  // such entry fails the whole set closed: its criterion would otherwise go
+  // unmeasured beside measured ones and the run read PROVEN.
+  const perEntry = (successCriteria || []).map(criterionLeadIds)
+  if (perEntry.length === 0 || perEntry.some(ids => ids.length === 0)) return []
+  return [...perEntry.flat(), ...(quinnNeeded || [])]
 }
 // ──── PROVE-VERDICT-END ────
 
@@ -788,7 +793,8 @@ function requiredCriterionIds(successCriteria, quinnNeeded) {
 const requiredIds = requiredCriterionIds(issueData.successCriteria, reproducerResult?.quinnNeeded)
 
 let { verdict, failCount, passSkipCount, reason: verdictReason } = computeVerdict(allCriteriaResults, requiredIds)
-log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total${verdictReason ? ' — ' + verdictReason : ''}`)
+log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
+if (verdictReason) log('Verdict reason: ' + verdictReason)
 
 // ── Self-heal loop: on UNPROVEN, spawn Marcus to fix, re-prove ──
 let selfHealIteration = 0

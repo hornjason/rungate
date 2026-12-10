@@ -762,6 +762,16 @@ describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE
     expect(computeVerdict([{ scId: "AC-1", verdict: "FAIL" }], []).verdict).toBe("UNPROVEN");
     expect((computeVerdict(pass, ["AC-1"]) as { reason?: string }).reason).toBeNull();
   });
+  test("one id-less entry among id-bearing ones fails the whole set closed (#4321 review)", () => {
+    expect(requiredCriterionIds(["AC-1: x", "The banner renders on load"], [])).toEqual([]);
+    const rows = [{ scId: "AC-1", verdict: "PASS" }];
+    expect(computeVerdict(rows, requiredCriterionIds(["AC-1: x", "The banner renders"], [])).verdict).toBe("INCONCLUSIVE");
+  });
+  test("a quinnNeeded list reads every id, including CRC-M21 shaped ones", () => {
+    const rows = [{ scId: "AC-2", verdict: "PASS" }];
+    expect(computeVerdict(rows, ["AC-2, CRC-M21"]).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([...rows, { scId: "CRC-M21", verdict: "PASS" }], ["AC-2, CRC-M21"]).verdict).toBe("PROVEN");
+  });
   test("quinnNeeded alone does not stand in for criteria the issue read never yielded", () => {
     const rows = [{ scId: "AC-1", verdict: "PASS" }];
     for (const c of [undefined, [], ["no id here"]]) {
