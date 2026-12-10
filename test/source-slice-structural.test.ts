@@ -73,7 +73,16 @@ import {
 
 const ROOT = join(import.meta.dir, "..");
 const SLICE_SOURCE = readFileSync(join(ROOT, "lib/source-slice.ts"), "utf-8");
-const SHIP_SOURCE = readFileSync(join(ROOT, "workflows/ship.js"), "utf-8");
+// A stand-in for a workflow-sized source file: the guard's subject is the cut, not any one file.
+const WORKFLOW_LIKE = [
+  "const head = 1;",
+  "for (const t of gradeResult.timing) {",
+  "  const queued = t.queuedSeconds ? ` (queued ${t.queuedSeconds}s)` : '';",
+  "  log(`TIMING: ${t.agent} = ${t.seconds}s${queued}`);",
+  "}",
+  "const tail = 2;",
+  "",
+].join("\n");
 
 // ── AC-1: the cut runs from the anchor to a structural end ───────────
 
@@ -96,7 +105,7 @@ describe("#664 AC-1: a cut ends where the construct ends", () => {
   });
 
   test("a normal cut is strictly shorter than the whole document", () => {
-    const whole = SHIP_SOURCE;
+    const whole = WORKFLOW_LIKE;
     const cut = structuralCut(whole, "for (const t of gradeResult.timing)", { balanced: "{" });
     expect(cut.length).toBeGreaterThan(0);
     expect(cut.length).toBeLessThan(whole.length);
@@ -226,13 +235,13 @@ describe("#664 AC-3: the before-and-after shape is cut structurally on both side
     // — so it named a region by whichever the search reached first. #668
     // made that a refusal; before it, this cut answered about the orphan
     // line while the case was named after the wait.
-    const cut = structuralCutAround(SHIP_SOURCE, "TIMING: ${t.agent} = ${t.seconds}s${queued}", {
+    const cut = structuralCutAround(WORKFLOW_LIKE, "TIMING: ${t.agent} = ${t.seconds}s${queued}", {
       startAnchor: "for (const t of gradeResult.timing)",
       end: { balanced: "{" },
     });
     expect(cut).toContain("queuedSeconds");
     expect(cut).toContain("TIMING: ${t.agent}");
-    expect(cut.length).toBeLessThan(SHIP_SOURCE.length);
+    expect(cut.length).toBeLessThan(WORKFLOW_LIKE.length);
   });
 
   test("a region that does not contain the anchor refuses rather than answering about the wrong code", () => {
