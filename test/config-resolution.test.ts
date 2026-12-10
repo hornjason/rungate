@@ -10,7 +10,7 @@
  * cautionary case: source-text existence assertions survived mutation).
  */
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -109,6 +109,96 @@ describe("schema declares the keys the harness reads", () => {
 
   test("a container block with a mistyped port is rejected, not silently dropped", () => {
     expect(() => parseProjectHarness(ddbShaped({ container: { port: "7776" } }))).toThrow();
+  });
+});
+
+// ── #4314 — a forbidden command never reaches a prove-container prompt ─────
+describe("container commands the consumer forbids", () => {
+  const forbidden = { forbiddenCommands: ["make rebuild"] };
+  const write = (name: string, config: Record<string, unknown>): string => {
+    const projectDir = join(TMP, name);
+    mkdirSync(join(projectDir, ".claude"), { recursive: true });
+    writeFileSync(join(projectDir, ".claude", "rungate.json"), JSON.stringify(config));
+    return projectDir;
+  };
+
+  test("proveUpCommand survives resolution when nothing forbids it", () => {
+    const dir = write("ok", ddbShaped({ ...forbidden, container: { proveUpCommand: "make test-up" } }));
+    expect(loadRungateConfig(dir).container?.proveUpCommand).toBe("make test-up");
+  });
+
+  const spellings = [
+    "make rebuild",
+    "cd app && make rebuild",
+    "make -C app rebuild",
+    "make -C ~/app rebuild",
+    "make -C $APP rebuild",
+    'make -C "my app" rebuild',
+    'make "rebuild"',
+    "make -j$(nproc) rebuild",
+    "bash -c 'make rebuild'",
+    "make rebuild>/tmp/prove.log",
+    "make rebuild&",
+    "ma''ke rebuild",
+    "/usr/bin/make rebuild",
+    "make re\\\nbuild",
+    "make 'rebuild'>/dev/null 2>&1",
+  ];
+  for (const command of spellings) {
+    test(`proveUpCommand \`${command}\` is refused, naming the key and the entry`, () => {
+      const dir = write("bad", ddbShaped({ ...forbidden, container: { proveUpCommand: command } }));
+      expect(() => loadRungateConfig(dir)).toThrow(/proveUpCommand/);
+      expect(() => loadRungateConfig(dir)).toThrow(/runs `make rebuild`/);
+    });
+  }
+
+  test("the same refusal in the directory layout, and scripts/resolve-config.ts exits non-zero writing nothing", () => {
+    const projectDir = join(TMP, "dirlayout");
+    const configDir = join(projectDir, ".claude", "rungate");
+    mkdirSync(configDir, { recursive: true });
+    const config = ddbShaped({ ...forbidden, container: { proveUpCommand: "make rebuild" } });
+    writeFileSync(join(configDir, "config.json"), JSON.stringify(config));
+    writeFileSync(join(configDir, "roles.json"), "{}");
+    writeFileSync(join(configDir, "hooks.json"), "[]");
+    writeFileSync(join(configDir, "compliance.json"), "{}");
+    const out = join(TMP, "out", "resolved.json");
+
+    const ran = Bun.spawnSync(
+      ["bun", join(import.meta.dir, "..", "scripts", "resolve-config.ts"), "--project", projectDir, "--out", out],
+      { stderr: "pipe", stdout: "pipe" },
+    );
+
+    expect(ran.exitCode).not.toBe(0);
+    expect(ran.stderr.toString()).toContain("runs `make rebuild`");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("prove.js reads the container block only from a config the resolver accepted", () => {
+    const source = readFileSync(join(import.meta.dir, "..", "workflows", "prove.js"), "utf8");
+    expect(source).toMatch(/const containerConfig = configResolved \? \(projectConfig\.container \|\| null\) : null/);
+  });
+
+  test("prove.js clears a stale resolved-config.json before resolving, and its report schema declares rebuildCommand", () => {
+    const source = readFileSync(join(import.meta.dir, "..", "workflows", "prove.js"), "utf8");
+    expect(source).toContain("rm -f ${RESOLVED_CONFIG_PATH}");
+    expect(source).toMatch(/rebuildCommand: \{ type: 'string' \}/);
+  });
+
+  test("proveDownCommand and rebuildCommand are refused the same way", () => {
+    for (const key of ["proveDownCommand", "rebuildCommand"]) {
+      const dir = write(`bad-${key}`, ddbShaped({ ...forbidden, container: { [key]: "make rebuild" } }));
+      expect(() => loadRungateConfig(dir)).toThrow(/runs `make rebuild`/);
+    }
+  });
+
+  test("a different command that only shares a prefix is allowed", () => {
+    const dir = write("prefix", ddbShaped({ ...forbidden, container: { proveUpCommand: "make rebuild-docs" } }));
+    expect(loadRungateConfig(dir).container?.proveUpCommand).toBe("make rebuild-docs");
+  });
+
+  test("with no forbiddenCommands declared nothing is refused", () => {
+    const dir = write("none", ddbShaped({ container: { proveUpCommand: "make rebuild" } }));
+    expect(loadRungateConfig(dir).container?.proveUpCommand).toBe("make rebuild");
   });
 });
 
