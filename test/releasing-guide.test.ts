@@ -188,7 +188,7 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
   });
 
   test("the guard can fail: a step that reads the pair with no `:?` is caught", () => {
-    const bad = GUIDE.replace(/\n {2}: "\$\{BRANCH:\?\}" "\$\{WT:\?\}"\n {2}cd "\$WT"\n {2}git diff/, '\n  cd "$WT"\n  git diff');
+    const bad = GUIDE.replace(/\n {2}: "\$\{BRANCH:\?\}" "\$\{WT:\?\}"\n {2}cd "\$WT"\n(?: {2}rm -f [^\n]*\n)? {2}git diff/, '\n  cd "$WT"\n  git diff');
     expect(bad).not.toBe(GUIDE);
     expect(unguardedSteps(bad).unguarded).toEqual(["4b"]);
   });
@@ -249,9 +249,12 @@ describe("RELEASING.md step 4b: the poll is bounded by a run id recorded before 
   test("step 4b clears an earlier accepted-SHA marker before any exit that precedes the reader", () => {
     const lines = step4b.split("\n");
     const clear = lines.findIndex((l) => /^\s*rm -f "\$\(git rev-parse --git-path release-rehearsal-accepted\)"/.test(l));
-    const firstExit = lines.findIndex((l) => /UNMEASURED: the branch's rehearsal differs/.test(l));
     expect(clear).toBeGreaterThan(-1);
-    expect(clear).toBeLessThan(firstExit);
+    for (const re of [/git commit -am/, /git push -u/, /UNMEASURED: the branch.s rehearsal differs/, /gh workflow run release-rehearsal\.yml/]) {
+      const at = lines.findIndex((l) => re.test(l));
+      expect(at).toBeGreaterThan(-1);
+      expect(clear).toBeLessThan(at);
+    }
   });
 
   test("the no-run UNMEASURED exit (no tag) is kept", () => {

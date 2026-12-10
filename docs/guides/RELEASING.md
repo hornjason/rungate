@@ -282,8 +282,8 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 ( set -euo pipefail
   : "${BRANCH:?}" "${WT:?}"
   cd "$WT"
+  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # first, so a 4b that stops anywhere before the reader leaves no earlier accepted SHA for step 5 (#4313)
   git diff --quiet || git commit -am "release: X.Y.Z"   # a clean tree (a re-run of 4b) skips the commit
-  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # a 4b that stops before the reader leaves no earlier accepted SHA for step 5 (#4313)
   git push -u origin "$BRANCH"
   git fetch -q origin main
   git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml \
