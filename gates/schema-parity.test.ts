@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
-import { THRESHOLD_OPS, EVIDENCE_METHOD_TYPES, SUITE_MEASUREMENT_FIELDS } from "./schema";
+import { SUITE_MEASUREMENT_FIELDS } from "./schema";
 import { parseTestResults } from "./run-gate";
 import { stripJsComments } from "../lib/strip-js-comments";
 
@@ -352,27 +352,5 @@ describe("#550: a timed-out failure keeps its own explanation", () => {
     const fail = parseTestResults(ordinary).find(r => r.result === "FAIL");
     expect(fail!.detail).toContain("Invalid enum value");
     expect(fail!.detail).toContain("statement too short");
-  });
-});
-
-describe("GI-5: DISCOVERY_SCHEMA enum parity with schema.ts", () => {
-  const shipSource = readFileSync(join(GATES_DIR, "..", "workflows", "ship.js"), "utf-8");
-
-  test("DISCOVERY_SCHEMA threshold.op has enum matching THRESHOLD_OPS", () => {
-    const opEnumMatch = shipSource.match(/op:\s*\{\s*type:\s*'string'\s*,\s*enum:\s*\[([^\]]+)\]/);
-    expect(opEnumMatch, "threshold.op must have enum constraint in DISCOVERY_SCHEMA").toBeTruthy();
-    const ops = opEnumMatch![1].split(",").map(s => s.trim().replace(/'/g, ""));
-    expect(ops.sort()).toEqual([...THRESHOLD_OPS].sort());
-  });
-
-  test("DISCOVERY_SCHEMA evidenceMethod.type has enum matching EVIDENCE_METHOD_TYPES", () => {
-    const discoveryBlock = shipSource.slice(
-      shipSource.indexOf("const DISCOVERY_SCHEMA"),
-      shipSource.indexOf("const DISCOVERY_SCHEMA") + 3000
-    );
-    const evidenceMethodMatch = discoveryBlock.match(/evidenceMethod:\s*\{[^}]*properties:\s*\{[^}]*type:\s*\{\s*type:\s*'string'\s*,\s*enum:\s*\[([^\]]+)\]/s);
-    expect(evidenceMethodMatch, "evidenceMethod.type must have enum constraint in DISCOVERY_SCHEMA").toBeTruthy();
-    const types = evidenceMethodMatch![1].split(",").map(s => s.trim().replace(/'/g, ""));
-    expect(types.sort()).toEqual([...EVIDENCE_METHOD_TYPES].sort());
   });
 });

@@ -94,7 +94,6 @@ describe("#141: the generator resolves to the repo it lives in", () => {
     // candidates existed.
     const p = resolveSyncPaths(REPO_ROOT);
     expect(existsSync(p.specsDir)).toBe(true);
-    expect(existsSync(p.shipPath)).toBe(true);
     expect(existsSync(p.provePath)).toBe(true);
   });
 });

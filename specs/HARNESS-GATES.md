@@ -257,7 +257,7 @@ The `~/.rungate/` directory accumulates workflow state slugs with no archival me
 - [ ] GI-2: DISCOVERY_SCHEMA threshold.op has enum constraint matching schema.ts values
 - [ ] GI-3: DISCOVERY_SCHEMA evidenceMethod.type has enum constraint matching schema.ts values
 - [ ] GI-4: Enum values exported as const arrays from schema.ts (single source of truth)
-- [ ] GI-5: schema-parity.test.ts asserts DISCOVERY_SCHEMA enums match Zod enums
+- [ ] GI-5: schema-parity.test.ts asserts DISCOVERY_SCHEMA enums match Zod enums — RETIRED (ADR-051, #4218): see Deliberately not adopted
 - [ ] GI-6: Heal agent write prompts in ship.js route through writeWorkflowState() (not Write tool)
 - [ ] GI-7: SCHEMA-GUIDE.md references validated write path (not Write tool)
 - [ ] GI-8: writeWorkflowState() and workflow.test.ts use same parse strictness
@@ -526,5 +526,6 @@ which is the row above it.
 | SC-1584 | Retired by ADR-051 (#4206, CRC-M21), as SC-1583 was: its test is deleted with the pipeline it executed. It asserted a FAIL is a FAIL and a SKIP from the agent keeps its own reason, through the injected `quinnVerdictFor` rather than a reimplementation. |
 | SC-1585 | Retired by ADR-051 (#4206, CRC-M21), as SC-1583 was. It asserted no container Quinn is a SKIP that says which case it was: unreachable and unconfigured are told apart. |
 | SC-1586 | Retired by ADR-051 (#4206, CRC-M21), as SC-1583 was. It asserted every reachable record satisfies prod-quinn-pass's contract, over the whole input matrix with PASS and FAIL both required to occur in it. |
+| GI-5 | Retired by ADR-051 (#4218, CRC-M21). It was never ticked: its only reader, the `GI-5` block of `gates/schema-parity.test.ts`, sliced `DISCOVERY_SCHEMA` out of `workflows/ship.js` and compared its two enums with `THRESHOLD_OPS` and `EVIDENCE_METHOD_TYPES`. The block is deleted with the file it read, and the rest of that test file stays. |
 
 If a lane records a rebuild that did not happen, it is a new criterion with its own evidence.
