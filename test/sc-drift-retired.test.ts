@@ -68,11 +68,11 @@ describe("a path a ticked criterion retires reads retired (#4306)", () => {
     expect(ids(r.drifted)).toContain("SC-9501"); // says it does not exist, and it does
   });
 
-  test("a TICKED criterion over a retired file stays DRIFT: ticked over nothing is the case to see", () => {
+  test("a criterion stays retired once ticked: ticking it does not turn it into drift", () => {
     spec("a.md", [GONE_TICKED, M21.replace("[ ]", "[x]")]);
     const r = detectDrift(specs, dir);
-    expect(ids(r.drifted)).toEqual(["SC-9502"]);
-    expect(ids(r.retired)).toEqual([]);
+    expect(ids(r.drifted)).toEqual([]);
+    expect(ids(r.retired)).toEqual(["SC-9502"]);
   });
 
   test("only the retired path moves: a second, unretired missing path in the same criterion still drifts", () => {

@@ -3,10 +3,8 @@
     {
       "owner": "w/4306-nuc-w184",
       "paths": [
-        "scripts/detect-sc-drift.ts",
-        "test/sc-drift-retired.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        ".claude/behavioral-ratchet/CRC-M21.json"
+        "scripts/sync-sc-status.ts",
+        "test/ticked-sc-cover.test.ts"
       ],
       "issue": 4306
     }

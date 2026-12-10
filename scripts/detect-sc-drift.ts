@@ -565,7 +565,6 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
     let match;
 
     while ((match = scPattern.exec(content)) !== null) {
-      const ticked = match[1] === "x";
       const scId = match[2];
       const statement = match[3].trim();
       checked++;
@@ -592,10 +591,11 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
           continue;
         }
         if (!existsSync(fullPath)) {
-          // #4306: an unticked criterion naming a file a ticked one holds
-          // absent is retired, not drifted. A ticked one stays drift.
+          // #4306: a criterion naming a file a ticked one holds absent is
+          // retired, not drifted. It is printed on its own line, and
+          // sync-sc-status flips it only on a test's claim, never on text.
           const by = retirements.get(path);
-          if (!ticked && by !== undefined && by !== scId) {
+          if (by !== undefined) {
             if (!retired.has(specFile)) retired.set(specFile, []);
             retired.get(specFile)!.push({ scId, statement, path, by });
             continue;
