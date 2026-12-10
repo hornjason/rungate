@@ -302,9 +302,19 @@ export function closingCriteria(root: string): ClosingCriteria | null {
   // never attributed (AI review of #2115): a tick could not say which spec's
   // box to tick, so it is not demanded here either.
   const unambiguous = new Set(sweep.ids);
-  const unticked = [...new Set(sweep.specs.flatMap(s => s.unticked))].filter(id => unambiguous.has(id));
+  // A criterion a spec tables as retired is owed no tick (#4296): drop, per
+  // spec, the ids that spec's own "Deliberately not adopted" table lists. Per
+  // spec on purpose: an id tabled in one spec and still unticked in another
+  // that states it stays owed there. `ids` is untouched, so naming a retired
+  // criterion still answers the criterion question.
+  // The subtraction is made where `unticked` is produced (`specCriteriaIn`), so
+  // every reader of it agrees (AI review of #4296).
+  const owed = sweep.specs.flatMap(s => s.unticked);
+  const unticked = [...new Set(owed)].filter(id => unambiguous.has(id));
   return { ids: answerableIds(sweep), unticked };
 }
+
+export { tabledIds } from "./board-mirror";
 
 /**
  * The criteria a closing check reads from the checkout (#2061, #2005): every

@@ -7,9 +7,13 @@
  * and verified. `closingIssuesReferences` is empty.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   CLOSING_KEYWORDS,
+  closingCriteria,
   closingRequirement,
   closingRequirementMessage,
   inertClosingMessage,
@@ -373,5 +377,58 @@ describe("#4104: the release-carrier refusal gives each carrier the remedy that 
     expect(refs).not.toContain("For #3967");
     expect(reword).toContain("#3967");
     expect(reword).not.toContain("#3768");
+  });
+});
+
+describe("#4296: a criterion a spec tables as retired is not owed a tick", () => {
+  const roots: string[] = [];
+  afterAll(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })));
+
+  /** A checkout whose specs are the given name → text pairs. */
+  const checkout = (specs: Record<string, string>): string => {
+    const root = mkdtempSync(join(tmpdir(), "closing-retired-"));
+    roots.push(root);
+    mkdirSync(join(root, "specs"));
+    for (const [name, text] of Object.entries(specs)) writeFileSync(join(root, "specs", name), text);
+    return root;
+  };
+
+  // The shape of specs/GATE-CONTRACTS-SPEC.md's SC-1719: a table row under
+  // "Deliberately not adopted" and the criterion line left unchecked.
+  const RETIRED_SPEC = [
+    "# Fixture",
+    "",
+    "## Deliberately not adopted",
+    "",
+    "| Criterion | What it asserted |",
+    "|---|---|",
+    "| SC-9201 | a thing that was retired |",
+    "",
+    "## Success Criteria",
+    "",
+    "- [ ] SC-9201: retired, left unchecked",
+    "- [ ] SC-9202: still owed",
+    "- [x] SC-9203: ticked",
+    "",
+  ].join("\n");
+
+  test("a tabled retired id leaves unticked; an untabled unticked id stays; ids keeps both", () => {
+    const c = closingCriteria(checkout({ "RETIRED-SPEC.md": RETIRED_SPEC }))!;
+    expect(c.unticked).toEqual(["SC-9202"]);
+    expect(c.ids).toContain("SC-9201");
+    expect(c.ids).toContain("SC-9202");
+  });
+
+  test("an id tabled in one spec but unticked and untabled in another that states it stays unticked", () => {
+    const tableOnly = "# A\n\n## Deliberately not adopted\n\n| SC-9301 | retired here |\n";
+    const stater = "# B\n\n- [ ] SC-9301: owed here\n";
+    const c = closingCriteria(checkout({ "A-SPEC.md": tableOnly, "B-SPEC.md": stater }))!;
+    expect(c.unticked).toEqual(["SC-9301"]);
+    expect(c.ids).toContain("SC-9301");
+  });
+
+  test("a row outside the heading does not retire the id", () => {
+    const text = "# C\n\n## Other\n\n| SC-9401 | not under the heading |\n\n- [ ] SC-9401: owed\n";
+    expect(closingCriteria(checkout({ "C-SPEC.md": text }))!.unticked).toEqual(["SC-9401"]);
   });
 });
