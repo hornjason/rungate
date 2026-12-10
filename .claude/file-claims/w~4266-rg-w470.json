@@ -1,0 +1,21 @@
+{
+  "claims": [
+    {
+      "owner": "w/4266-rg-w470",
+      "paths": [
+        "scripts/worker-context.ts",
+        "test/worker-context.test.ts",
+        "lib/generators/agents-md.ts",
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".claude/rules/agent-principles.md",
+        ".claude/rules/docs-routing.md",
+        ".claude/rules/ship-workflow.md",
+        ".claude/rules/parallel-sessions.md",
+        ".claude/rules/key-files.md",
+        ".claude/rules/incident-cases.md"
+      ],
+      "issue": 4266
+    }
+  ]
+}
