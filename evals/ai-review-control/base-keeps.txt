@@ -1513,7 +1513,6 @@ test/prior-branch-closing-keyword.test.ts
 test/prior-branch-currency.test.ts
 test/prior-branch-merged-detection.test.ts
 test/prior-branch-preservation-exclusion.test.ts
-test/prior-branch-push-target.test.ts
 test/prior-branch-reference.test.ts
 test/prior-branch-remotes.test.ts
 test/prior-branch-subject-reading.test.ts
@@ -1522,7 +1521,6 @@ test/prior-pr-prose-reference.test.ts
 test/prior-work-detection.test.ts
 test/probe-forge-behaviour.test.ts
 test/process-rules.test.ts
-test/prod-quinn-record.test.ts
 test/product-hook-migration.test.ts
 test/project-state-currency.test.ts
 test/project-state-derivation.test.ts
@@ -1542,17 +1540,13 @@ test/published-deps.test.ts
 test/reachability-refusals.test.ts
 test/record-build-commit.test.ts
 test/record-security-verdict.test.ts
-test/recorder-command-executed.test.ts
 test/release-guard.test.ts
 test/release-run-evidence.test.ts
 test/release-wait.test.ts
 test/rendered-surface.test.ts
 test/reporails-cache.test.ts
 test/report-provenance.test.ts
-test/reported-path-refusal-case-census.test.ts
-test/reported-path-refusal.test.ts
 test/restore-battery-record.test.ts
-test/resume-replays-terminal.test.ts
 test/retired-names.test.ts
 test/revert-rate.test.ts
 test/review-circuit-breaker.test.ts
