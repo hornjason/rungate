@@ -1,0 +1,21 @@
+{
+  "claims": [
+    {
+      "owner": "w/4288-rg-w482",
+      "paths": [
+        "test/audit-specs-lossless.test.ts",
+        "test/sc-drift.test.ts",
+        "test/record-build-commit.test.ts",
+        "test/harness-standard-security.test.ts",
+        "test/unit/test-suite-guard.test.ts",
+        "test/test-suite-budget.test.ts",
+        "test/stale-fail-rereview.test.ts",
+        "test/prior-work-detection.test.ts",
+        "test/retire-ship-criteria-declared.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        ".claude/behavioral-ratchet/CRC-M21.json"
+      ],
+      "issue": 4288
+    }
+  ]
+}
