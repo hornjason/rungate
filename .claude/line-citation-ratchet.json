@@ -63,7 +63,7 @@
       "broken": 13,
       "unmeasured": 4,
       "anchors": 0,
-      "note": "#664's measurement table, moved here from .claude/rules/checks-must-be-able-to-fail.md by #1009 — the rules file now carries zero citations, so its entry is gone rather than zeroed. Three of the broken ones are the three windows the sweep found that the hand list missed, cited by basename; the rest broke later, as the tests they cite were deleted."
+      "note": "#664's measurement table, moved here from .claude/rules/checks-must-be-able-to-fail.md by #1009 — the rules file now carries zero citations, so its entry is gone rather than zeroed. Three of the broken ones are the three windows the sweep found that the hand list missed, cited by basename; the rest broke later, as the tests they cite were deleted (#4208: test/suite-measurement-parity.test.ts one more, and the merge of #4207 one more)."
     },
     "reference/ship-workflow-launch-base.md": {
       "broken": 0,
@@ -104,7 +104,7 @@
       "broken": 17,
       "unmeasured": 50,
       "anchors": 0,
-      "note": "The largest live population, mostly #664's measurement tables. #4206 moved one from unmeasured to broken: test/recorder-command-executed.test.ts went with the ship pipeline."
+      "note": "The largest live population, mostly #664's measurement tables. #4206 moved one from unmeasured to broken: test/recorder-command-executed.test.ts went with the ship pipeline; #4208 moved one more: test/suite-measurement-parity.test.ts (the merge of #4207's rows left the totals at 17 and 50)."
     },
     "specs/HOOK-ARCHITECTURE-SPEC.md": {
       "broken": 0,
