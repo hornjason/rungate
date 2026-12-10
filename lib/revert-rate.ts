@@ -217,7 +217,7 @@ export const runGit: GitRunner = (root, args) => {
     encoding: "utf-8",
   });
   if (r.error) return { status: -1, out: "", err: r.error.message };
-  return { status: r.status ?? -1, out: r.stdout ?? "", err: (r.stderr ?? "").trim() };
+  return { status: r.status ?? -1, out: r.stdout ?? "", err: oneLine(r.stderr ?? "") };
 };
 
 /**
