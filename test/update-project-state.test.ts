@@ -1323,12 +1323,21 @@ describe("update-project-state: --new-session (#4092)", () => {
   /** #4160: a `gh` that answers from files in the temp root, first on PATH, so the run never reaches GitHub. */
   const ghEnv = (): NodeJS.ProcessEnv => ({ ...process.env, PATH: `${join(t.root, "fakebin")}:${process.env.PATH}`, FAKE_GH_DIR: join(t.root, "fakegh") });
   /** What GitHub records PR `pr` closed: `closes` are this repository's issues, `other` another repository's. */
-  const fakePr = (pr: number, closes: number[], other: number[] = []) => {
+  const fakePr = (pr: number, closes: number[], other: number[] = [], title?: string) => {
     const refs = [
       ...closes.map(n => ({ number: n, url: `https://github.com/o/r/issues/${n}` })),
       ...other.map(n => ({ number: n, url: `https://github.com/o/other/issues/${n}` })),
     ];
-    writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, closingIssuesReferences: refs }));
+    writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, closingIssuesReferences: refs, ...(title === undefined ? {} : { title }) }));
+  };
+  /** First-parent commits added after the fixture's origin/main, which then moves to the last; HEAD stays where it was. */
+  const landOnOrigin = (commits: Array<[message: string, at: number]>): string[] => {
+    const head = g.git("rev-parse", "HEAD");
+    g.git("reset", "-q", "--hard", origin);
+    const shas = commits.map(([message, at]) => commitAt(message, at));
+    g.setOriginMain(shas[shas.length - 1]!);
+    g.git("reset", "-q", "--hard", head);
+    return shas;
   };
   const run = (...args: string[]) => {
     const r = spawnSync("bun", [t.script, ...args], { cwd: t.root, encoding: "utf-8", timeout: 20000, env: ghEnv() });
@@ -1486,6 +1495,44 @@ describe("update-project-state: --new-session (#4092)", () => {
     const m = runMutant("if (ref.url === `${repoUrl}/issues/${ref.number}` && ref.number > 0)", "if (ref.number > 0)", "--new-session");
     expect(m.status, m.out).toBe(0);
     expect(read().session.issues_closed, "the mutant lists 7").toEqual([55, 7, 56]);
+  });
+
+  it("#4276: a PR merged with a merge commit is listed with its title, its closed issues, and a commit matching neither form is named as left out", () => {
+    const [, , direct] = landOnOrigin([
+      ["Merge pull request #104 from o/feat-d\n\nAdd d title", C_AT() + 10 * MIN],
+      ["Merge pull request #105 from o/feat-e", C_AT() + 20 * MIN],
+      ["direct push to main", C_AT() + 30 * MIN],
+    ]);
+    fakePr(104, [57]);
+    fakePr(105, [58], [], "Title from the PR for e");
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    const s = read();
+    expect(s.session.prs_merged, "oldest first, squash and merge-commit PRs together").toEqual([101, 102, 103, 104, 105]);
+    expect(s.session.issues_closed, "the closing-references read serves the merge-commit PRs too").toEqual([55, 56, 57, 58]);
+    expect(r.out, "the body's first line is the subject").toContain("#104 Add d title");
+    expect(r.out, "an empty body falls back to the PR's own title").toContain("#105 Title from the PR for e");
+    expect(r.out, "named, never dropped silently").toContain(`left out`);
+    expect(r.out).toContain(`${direct!.slice(0, 8)} direct push to main`);
+    expect(s.sessions[0].items.find((i: string) => i.startsWith("MERGED:"))).toContain("5 PRs");
+  });
+
+  it("#4276: a commit matching neither form is the only thing named as left out; squash PRs are not", () => {
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).not.toContain("left out");
+  });
+
+  it("#4276 MUTANT: without the merge-commit form a merge-commit PR is left out of prs_merged", () => {
+    landOnOrigin([["Merge pull request #104 from o/feat-d\n\nAdd d title", C_AT() + 10 * MIN]]);
+    fakePr(104, [57]);
+    const before = read();
+    const m = runMutant("/^Merge pull request #(\\d+) from \\S+/", "/^NEVER MATCHES (\\d+)/", "--new-session");
+    expect(m.status, m.out).toBe(0);
+    expect(read().session.prs_merged, "the mutant drops it").toEqual([101, 102, 103]);
+    put(before); // the same input again, for the real script
+    expect(run("--new-session").status).toBe(0);
+    expect(read().session.prs_merged, "the real script lists 104").toEqual([101, 102, 103, 104]);
   });
 
   it("#4160: an unknown flag, --help included, prints usage and exits non-zero without reading or writing state", () => {
