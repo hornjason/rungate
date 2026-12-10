@@ -3218,9 +3218,11 @@ Recorded because each one invalidates a naive reading of the criteria above.
 - [ ] CRC-M20: The ship pipeline is retired (2026-12-08, ADR-051): `workflows/ship.js`, `workflows/ship.run.js`, `workflows/ship-and-heal.js`, `workflows/batch-ship.js` and `scripts/build-workflow-launch.ts` do not exist, `lib/ship-mode.ts` has no `"harness"` mode, and no file outside `docs/adr`, `docs/research`, `reference` and retired criterion lines names the launch path, `ship-and-heal`, `batch-ship` or `Skill("ship-issue")`. Every lane gate in ADR-051 Decision 3 still exists. (behavioral)
       needs: test
       placement: Phase 5
-- [ ] CRC-M21: Each criterion that says `workflows/ship.js contains [...]` is retired the way CRC-M19 retired CRC-M18: unticked, its proving test deleted with the file it read, and its reason kept under Deliberately not adopted in the spec that held it (2026-12-08, ADR-051). (behavioral)
+- [x] CRC-M21: Each criterion that says `workflows/ship.js contains [...]` is retired the way CRC-M19 retired CRC-M18: unticked, its proving test deleted with the file it read, and its reason kept under Deliberately not adopted in the spec that held it (2026-12-08, ADR-051). (behavioral)
       needs: test
       placement: Phase 5
+      proved-by: test/retire-ship-criteria-declared.test.ts "CRC-M21: no ticked criterion says a ship workflow file contains something"
+      fingerprint: 7a739d2c
 - [x] CRC-B14: A reviewer run that failed before its first model call is run once more; a run that reached the model and failed, or was cut short, is reported as it is today, and a round is never measured as a pass from fewer runs than planned (Jason, 2026-11-27, ADR-030).
       needs: test
       placement: Phase 2

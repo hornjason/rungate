@@ -1,0 +1,7 @@
+{
+  "id": "CRC-M21",
+  "issue": 4306,
+  "date": "2026-12-10",
+  "unmeasured": true,
+  "reason": "is ticked by test/retire-ship-criteria-declared.test.ts, which reads the spec's own criterion lines and refuses a ticked one that says a ship workflow file contains something; the tick itself needed detectDrift to read the retired workflows/ship.js as gone, not drifted (test/sc-drift-retired.test.ts)."
+}
