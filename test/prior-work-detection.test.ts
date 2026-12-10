@@ -1,5 +1,5 @@
 /**
- * Covers SC-868, SC-869, SC-870, SC-871 (HARNESS-STANDARD.md). SC-872's block went with ship.js (ADR-051, #4206).
+ * Covers SC-868, SC-869, SC-870 (HARNESS-STANDARD.md). SC-872's block went with ship.js (ADR-051, #4206).
  *
  * #223 — issue #209 was shipped TWICE. Measured cost of the one occurrence:
  * 45 minutes, 20 agents, 911k tokens, and two divergent open PRs for one
@@ -267,7 +267,7 @@ describe("#223 SC-870: a prior branch is found by its commits, not only its name
  * It is "an open PR exists for this issue that this run is NOT working on",
  * which is exactly what run 2 of #209 could not see.
  */
-describe("#223 SC-871: an open PR this run is not on stops it before implementing", () => {
+describe("#223: an open PR this run is not on stops it before implementing", () => {
   const OPEN_PR = { prNumber: 219, branch: "worktree-wf_5e3ed885-98c-9" };
   const ON_PR_BRANCH = {
     branch: "worktree-wf_5e3ed885-98c-9",

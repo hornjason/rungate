@@ -263,7 +263,7 @@ describe("#2287: the keywords are looked for in the file the contains clause nam
   });
 
   test("each of several contains clauses is checked against its own file (review, #2291)", () => {
-    // SC-543's shape: `lib/a.ts contains [x] and workflows/b.js contains [y(z)]`.
+    // The shape of the retired ship criterion: `lib/a.ts contains [x] and workflows/b.js contains [y(z)]`.
     // Binding only the FIRST clause left the second file checked for nothing.
     writeFileSync(join(TEMP_DIR, "scripts", "first.ts"), "export const alpha = 1;\n");
     writeFileSync(join(TEMP_DIR, "workflows", "second.js"), "nothing here\n");
