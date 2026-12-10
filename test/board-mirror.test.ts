@@ -965,6 +965,13 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
     expect(heldByCap.map(x => x.item.number)).toEqual([5, 9]);
   });
 
+  test("#4165: a card whose claimed files (body or marked comment) are DA-owned is not written to Ready", () => {
+    const claims = { filesOf: new Map([[1, ["lib/a.ts", "SUCCESS.md"]], [2, ["lib/b.ts"]]]), held: new Map<string, string>() };
+    const { readyWritable, selection } = splitReadyChanges([promote(1), promote(2)], 2, 0, "Zqengine", null, FOCUS0, claims);
+    expect(readyWritable.map(x => x.item.number)).toEqual([2]);
+    expect(selection.skipped.map(s => s.number)).toEqual([1]);
+  });
+
   test("a full lane promotes nothing", () => {
     const { readyWritable, heldByCap } = splitReadyChanges([promote(1), promote(2)], 2, 2, "Zqengine", null, FOCUS0, null);
     expect(readyWritable).toEqual([]);

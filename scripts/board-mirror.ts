@@ -39,7 +39,7 @@ import { isAbsolute, join } from "path";
 import { parseArgs } from "util";
 import { createGitHubClient, listIssueCommentRows, type GitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
-import { attachFileComments, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
+import { attachFileComments, daOwnedFilesNamed, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
 import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel, readReadyFloor } from "../lib/config-readers";
 import {
   ghWithoutGhToken,
@@ -1029,6 +1029,8 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
     .filter(i => i.blockersRead !== false)
     .map(i => ({ item: i, to: isReady(i) ? READY : BACKLOG }))
     .filter(c => c.to !== c.item.status)
+    // #4165: no DA-owned (#296) cut here. One decider reads a card's claimed files, body
+    // and trusted marked comment alike: `selectReady`, handed `readReadyFileClaims`' reading.
     .filter(c => c.to !== READY || withoutHeldLabels([c.item], holdLabels).held.length === 0);
   // #2007: an incumbent outside the focus, which `isReady` alone keeps. A card
   // already changing (blocked, so leaving for Backlog) is not added twice.
@@ -1191,7 +1193,11 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
       console.log(`    Focus: ${active.why}`);
       // Held cards the writer never promotes are not named as pullable (#3759); a card
       // already in Ready stays named, since it stays there.
-      const namable = writable.filter(i => i.status === READY || withoutHeldLabels([i], holdLabels).held.length === 0);
+      const namable = writable.filter(
+        i =>
+          i.status === READY ||
+          (withoutHeldLabels([i], holdLabels).held.length === 0 && daOwnedFilesNamed(i.body).length === 0),
+      );
       for (const line of mirrorNamingLines(namable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(`  ${line}`);
       console.log(`    depth: ${cap ?? "UNMEASURED"}. ${selection.why}`);
       // Under `--ready` only (#1962, round 2): this run did attempt a Ready

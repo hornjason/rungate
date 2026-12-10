@@ -4702,9 +4702,11 @@ if [ "@{prior}" = failure ] && [ "@{blocking}" = yes ]; then
       if [ -s "@{replay_threads}" ]; then
         replay_rc=0
         replay_out=$(@FRESHCWD@ && @THREADSVAR@="@{replay_threads}" @ROOTVAR@="@{GITHUB_WORKSPACE:-}" @REPLAYVAR@=1 bunx @BUNXSPEC@ @COMMAND@ "@{replay_payload}" 2>&1) || replay_rc=$?
+        # #4307: a replay still blocked names each finding the reader still counts (its ::error
+        # line: finding N is SEVERITY at FILE:LINE: SUMMARY), joined by |, or says it named none.
         case "@{replay_rc}:@{replay_out}" in
           0:*"@REPLAYMARKER@"*"@OUTCOME@ CLEAN"*) prior=success; replay_note="round @{last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
-          *) echo "::notice title=AI review diff digest::the replay of round @{last_round} still reads blocked (exit @{replay_rc}: $(printf '%s\n' "@{replay_out}" | grep -F -m1 '@OUTCOME@' || echo 'no outcome line')), so its blocking verdict is repeated as before." ;;
+          *) echo "::notice title=AI review diff digest::the replay of round @{last_round} still reads blocked (exit @{replay_rc}: $(printf '%s\n' "@{replay_out}" | grep -F -m1 '@OUTCOME@' || echo 'no outcome line')), so its blocking verdict is repeated as before. Counted: $(printf '%s\n' "@{replay_out}" | grep -F '::error' | grep -oE 'finding [0-9]+ is [^ ]+ at [^;]{0,120}' | paste -sd'|' - | grep . || echo 'the reader named no finding')" ;;
         esac
       fi
     fi
