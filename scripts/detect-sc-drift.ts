@@ -26,7 +26,21 @@ export interface DriftResult {
   drifted: Map<string, DriftDetail[]>;  // SCs referencing nonexistent files
   stale: Map<string, StaleDetail[]>;    // SCs with missing keywords
   unmeasured: Map<string, UnmeasuredDetail[]>;
+  retired: Map<string, RetiredDetail[]>; // Unticked SCs naming a path a ticked SC retired (#4306); not drift
   checked: number;                       // Total SCs checked
+}
+
+/** An unticked criterion that names a file a ticked criterion says is gone (#4306). */
+export interface RetiredDetail {
+  scId: string;
+  statement: string;
+  path: string;  // The absent file
+  by: string;    // The ticked criterion that says the file does not exist
+}
+
+/** One RETIRED line of the report, the form the CLI prints. */
+export function retiredLine(specFile: string, d: RetiredDetail): string {
+  return `  ${d.scId} in ${specFile}: names ${d.path}, which ${d.by} says does not exist and is gone`;
 }
 
 /** A clause whose keywords were checked nowhere, because its file is not one this reader reads (#2969). */
@@ -126,6 +140,26 @@ export function absentPaths(statement: string): Set<string> {
       }
     }
     i = s.indexOf("`", Math.max(end, i + 1));
+  }
+  return out;
+}
+
+/**
+ * The paths the TICKED criteria in one spec's text say do not exist, each
+ * mapped to the criterion that says so (#4306). A tick means that
+ * criterion's proving test passed, so the file is held absent; no sentence of
+ * any other criterion is read to decide anything, which is the whole design:
+ * three review rounds on a reading of `[...]` spans and condition words each
+ * found the next gap. First criterion to retire a path wins.
+ */
+export function retiredPathsOf(content: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const pattern = new RegExp(`^- \\[x\\] (${SC_ID_SOURCE}):\\s*(.+)$`, "gm");
+  let m;
+  while ((m = pattern.exec(content)) !== null) {
+    const statement = m[2]!.trim();
+    const absent = absentPaths(statement);
+    for (const p of extractFilePaths(statement)) if (absent.has(p) && !out.has(p)) out.set(p, m[1]!);
   }
   return out;
 }
@@ -484,11 +518,12 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
   const drifted = new Map<string, DriftDetail[]>();
   const stale = new Map<string, StaleDetail[]>();
   const unmeasured = new Map<string, UnmeasuredDetail[]>();
+  const retired = new Map<string, RetiredDetail[]>();
   let checked = 0;
   let tree: string[] | null = null;  // Walked once, at the first glob (#3032)
 
   if (!existsSync(specsDir)) {
-    return { drifted, stale, unmeasured, checked };
+    return { drifted, stale, unmeasured, retired, checked };
   }
 
   // Every spec, including the ones in subdirectories (#158, missed by #225).
@@ -505,6 +540,15 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
   // narrower view was the one holding the brakes.
   const specFiles = collectSpecFiles(specsDir);
 
+  // #4306: every path a ticked criterion, in any spec, says does not exist and
+  // that is absent on disk. Present means the retiring criterion's own drift.
+  const retirements = new Map<string, string>();
+  for (const specFile of specFiles) {
+    for (const [p, by] of retiredPathsOf(readFileSync(join(specsDir, specFile), "utf-8"))) {
+      if (!retirements.has(p) && !existsSync(join(projectRoot, p))) retirements.set(p, by);
+    }
+  }
+
   for (const specFile of specFiles) {
     const specPath = join(specsDir, specFile);
     const content = readFileSync(specPath, "utf-8");
@@ -517,12 +561,13 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
     // with no drift gate at all. That is the same failure the docblock above
     // records for subdirectory specs, arriving a second time by prefix, and
     // `SC-\d+` could see neither an anti-criterion nor a `CRC-` id.
-    const scPattern = new RegExp(`^- \\[[ x]\\] (${SC_ID_SOURCE}):\\s*(.+)$`, "gm");
+    const scPattern = new RegExp(`^- \\[([ x])\\] (${SC_ID_SOURCE}):\\s*(.+)$`, "gm");
     let match;
 
     while ((match = scPattern.exec(content)) !== null) {
-      const scId = match[1];
-      const statement = match[2].trim();
+      const ticked = match[1] === "x";
+      const scId = match[2];
+      const statement = match[3].trim();
       checked++;
 
       // A clause bound to a file this reader does not read is checked
@@ -547,6 +592,14 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
           continue;
         }
         if (!existsSync(fullPath)) {
+          // #4306: an unticked criterion naming a file a ticked one holds
+          // absent is retired, not drifted. A ticked one stays drift.
+          const by = retirements.get(path);
+          if (!ticked && by !== undefined && by !== scId) {
+            if (!retired.has(specFile)) retired.set(specFile, []);
+            retired.get(specFile)!.push({ scId, statement, path, by });
+            continue;
+          }
           if (!drifted.has(specFile)) {
             drifted.set(specFile, []);
           }
@@ -613,7 +666,7 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
     }
   }
 
-  return { drifted, stale, unmeasured, checked };
+  return { drifted, stale, unmeasured, retired, checked };
 }
 
 // --- Main (only runs when executed directly) ---
@@ -649,6 +702,16 @@ if (isDirectExecution) {
         console.log(staleLine(specFile, detail));
         totalStale++;
       }
+    }
+    console.log();
+  }
+
+  // #4306: a path a ticked criterion retired is named on its own line, never
+  // folded into the drift count or dropped from the report.
+  if (result.retired.size > 0) {
+    console.log("RETIRED (names a file a ticked criterion says does not exist; not drift):");
+    for (const [specFile, details] of result.retired) {
+      for (const detail of details) console.log(retiredLine(specFile, detail));
     }
     console.log();
   }
