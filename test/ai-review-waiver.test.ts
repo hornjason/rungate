@@ -501,10 +501,29 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     const a = "const f = (x) => x\nawait g()\nnew Foo()";
     expect(functionAt("lib/x.ts", a, 2)).toMatchObject({ status: "outside" });
     expect(prefix.functionAt("lib/x.ts", a, 2)).toMatchObject({ status: "in", name: "f" });
-    const gt = await mutant('&& prev.t !== ">")', ")");
+    const gt = await mutant('(prev.t !== ">" || !closesGeneric(toks, idx - 1))', "(prev.t !== \">\" || true)");
     const b = "type H = () => Promise<void>\nbar()\nbaz()";
     expect(functionAt("lib/x.ts", b, 2)).toMatchObject({ status: "outside" });
     expect(gt.functionAt("lib/x.ts", b, 2)).toMatchObject({ status: "in" });
+  });
+
+  test("round 3: a line ending in a comparison > or a prefix word runs on into the next line", async () => {
+    const cmp = "function host(a, b) {\n  const gt = (x, y) => x >\n    y\n  return gt(a, b)\n}";
+    expect(functionAt("lib/x.ts", cmp, 3)).toMatchObject({ status: "in", name: "gt" });
+    const noGeneric = await mutant('(prev.t !== ">" || !closesGeneric(toks, idx - 1))', "(prev.t !== \">\")");
+    expect(noGeneric.functionAt("lib/x.ts", cmp, 3)).toMatchObject({ status: "in", name: "host" });
+    const aw = "function host() {\n  const run = async () => await\n    fetchIt()\n  return run\n}";
+    expect(functionAt("lib/x.ts", aw, 3)).toMatchObject({ status: "in", name: "run" });
+    const noOperand = await mutant(" || NEEDS_OPERAND.has(prev.t)", "");
+    expect(noOperand.functionAt("lib/x.ts", aw, 3)).toMatchObject({ status: "in", name: "host" });
+  });
+
+  test("round 3: a heritage callee named like a declaration word is still a heritage call", async () => {
+    const m = await mutant('if (t.t === "extends") sawExtends = true;', 'if (t.t === "type") break;\n      if (t.t === "extends") sawExtends = true;');
+    for (const src of ["class A extends mixins.type(B) {\n  field = 1;\n}", "class A extends type(B) {\n  field = 1;\n}", "class A extends Model.declare(B) {\n  field = 1;\n}"]) {
+      expect(functionAt("lib/x.ts", src, 2), src).toMatchObject({ status: "outside" });
+    }
+    expect(m.functionAt("lib/x.ts", "class A extends type(B) {\n  field = 1;\n}", 2)).toMatchObject({ status: "in", name: "type" });
   });
 
   test("a ternary branch arrow is anonymous", async () => {

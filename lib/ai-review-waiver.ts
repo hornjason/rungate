@@ -175,8 +175,8 @@ const STATEMENT_START = new Set(["const", "let", "var", "export", "import", "cla
  * they cannot continue the line above, and `void` ends a line in `() => void`.
  */
 const OPERATOR_WORDS = new Set(["in", "of", "instanceof", "as", "satisfies"]);
-/** Words that open a statement or a declaration: the heritage scan never crosses one. */
-const DECLARATION_WORDS = new Set(["const", "let", "var", "function", "type", "interface", "enum", "import", "export", "return", "abstract", "declare"]);
+/** Prefix words that need an operand: a line ending in one always runs on into the next line. */
+const NEEDS_OPERAND = new Set(["new", "await", "typeof", "delete"]);
 /** Punctuation that, opening a line, continues the expression above it. */
 const LINE_CONTINUERS = new Set([".", "?", ":", "+", "-", "*", "/", "%", "&", "|", "^", "<", ">", "=", ",", "=>"]);
 const ID_START =/[A-Za-z_$#\u0080-￿]/;
@@ -297,6 +297,19 @@ function matchBack(toks: Tok[], at: number): number {
   return -1;
 }
 
+/** True when the `>` at `at` closes a `<` opened earlier in the same expression (a generic), not a comparison. */
+function closesGeneric(toks: Tok[], at: number): boolean {
+  let depth = 0;
+  for (let k = at; k >= 0; k--) {
+    const t = toks[k];
+    if (t.kind !== "p") continue;
+    if (t.t === ">") depth++;
+    else if (t.t === "<") { depth--; if (depth === 0) return true; }
+    else if (t.t === ";" || t.t === "{" || t.t === "}" || t.t === "=>") return false;
+  }
+  return false;
+}
+
 /** Tokens a return-type annotation may end in; a `:` straight before `{` is a label or a ternary, never one. */
 function endsAType(t: Tok): boolean {
   return t.kind === "id" || t.kind === "lit" || t.t === ">" || t.t === "]";
@@ -392,13 +405,13 @@ export function functionSpans(src: string): FunctionSpan[] {
     }
     // `class A extends mixin(B) {`: the `)` closes a call in the heritage clause, and the `{` opens a class body.
     // Only when the scan reaches the `class` keyword: a conditional type's `extends` on an earlier
-    // semicolon-free line is not a heritage clause, and the scan stops at a declaration word.
+    // semicolon-free line is not a heritage clause, since no `class` sits before it without a brace.
+    // The callee itself may be named `type`, `declare` or `export`, so no word stops the scan.
     let sawExtends = false;
     for (let k = q; k >= 0; k--) {
       const t = toks[k];
       if (t.kind === "p" && [";", "{", "}"].includes(t.t)) break;
       if (t.kind !== "id") continue;
-      if (DECLARATION_WORDS.has(t.t)) break;
       if (t.t === "extends") sawExtends = true;
       if (t.t === "class") {
         if (sawExtends) return null;
@@ -432,8 +445,9 @@ export function functionSpans(src: string): FunctionSpan[] {
     // A line that opens with `(`, `[` or a template could be either, so it is not guessed.
     if (idx > 0 && t.line > toks[idx - 1].line && pending.length > 0 && pending[pending.length - 1].depth === stack.length && !CLOSERS.has(t.t)) {
       const prev = toks[idx - 1];
-      // A line ending in `>` is not guessed to continue: it ends `Promise<void>` far more often than a comparison.
-      const midExpression = (prev.kind === "p" && !CLOSERS.has(prev.t) && prev.t !== ">") || (prev.kind === "id" && OPERATOR_WORDS.has(prev.t));
+      // A line ending in `>` closes a generic (`Promise<void>`) when a `<` opened it on this arrow's own
+      // line run; otherwise it is a comparison and the expression runs on.
+      const midExpression = (prev.kind === "p" && !CLOSERS.has(prev.t) && (prev.t !== ">" || !closesGeneric(toks, idx - 1))) || (prev.kind === "id" && (OPERATOR_WORDS.has(prev.t) || NEEDS_OPERAND.has(prev.t)));
       const continues = (t.kind === "p" && LINE_CONTINUERS.has(t.t)) || (t.kind === "id" && OPERATOR_WORDS.has(t.t));
       // `++y` and `--y` on a new line start a statement, `+ y` continues one: two signs in a row are not guessed.
       const next = toks[idx + 1];
