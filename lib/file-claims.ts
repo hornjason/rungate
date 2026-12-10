@@ -279,9 +279,17 @@ export function syncRemedy(owner: string): string {
   return `bun scripts/claim-files.ts --sync --owner ${owner}`;
 }
 
-/** The paths of `claim` that `root` does not have. `existsSync`, so a zero-byte file and a directory both count as there. */
+/**
+ * The paths of `claim` that `root` does not have. `existsSync`, so a zero-byte file and a directory both count as there.
+ * A path counts as there when the tree has it as written OR as the reader matches it (`normaliseRepoPath`: a `:12` suffix,
+ * backslashes, `./`, case), because a claim the reader treats as covering a file must not be dropped for its spelling.
+ */
 export function missingPaths(claim: FileClaim, root: string): string[] {
-  return claim.paths.filter(p => !existsSync(join(root, p)));
+  return claim.paths.filter(p => {
+    if (existsSync(join(root, p))) return false;
+    const n = normaliseRepoPath(p);
+    return n === null || !existsSync(join(root, n));
+  });
 }
 
 /** One line per claimed path `root` does not have, each naming the command that drops it. */

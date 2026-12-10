@@ -29,6 +29,7 @@ import {
   claimCovers,
   claimFilePath,
   missingClaimLines,
+  missingPaths,
   syncRemedy,
   contention,
   liveClaims,
@@ -1190,6 +1191,18 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
       expect(readFileSync(join(dir, claimFilePath("w/2-y")), "utf-8")).toBe(other);
       // Nothing left to drop: the claim is not touched and the command says so.
       expect(sync(dir, "--owner", "w/1-x").stdout).toContain("dropped 0 path(s)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("missingPaths keeps a claim the reader matches to a file the tree has, whatever its spelling (ai-review round 1)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg4309-spell-"));
+    try {
+      mkdirSync(join(dir, "lib"), { recursive: true });
+      writeFileSync(join(dir, "lib", "a.ts"), "");
+      const claim: FileClaim = { owner: "w/9-x", paths: ["lib/a.ts:12", "lib\\a.ts", "./lib/a.ts", "Lib/A.ts", "lib/gone.ts:3"] } as FileClaim;
+      expect(missingPaths(claim, dir)).toEqual(["lib/gone.ts:3"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
