@@ -282,6 +282,87 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     }
   });
 
+  // #4339: shortDifference is reached from the required `test` job: the live-plan case in
+  // test/stage-ladder.test.ts hands verifyDoneItems the merge-base reader, and verifyDoneItems
+  // splits the still-short items through splitInherited, which calls shortDifference.
+  test("SC-2850: the live-plan gate reaches shortDifference through splitInherited and the merge-base reader (#4339)", () => {
+    const gate = readFileSync(join(ROOT, "test/stage-ladder.test.ts"), "utf-8");
+    const lib = readFileSync(join(ROOT, "lib/stage-ladder.ts"), "utf-8");
+    expect(gate, "the live-plan case no longer passes the merge base to verifyDoneItems").toContain("verifyDoneItems(stages, run, ms => Bun.sleepSync(ms), liveBoard, mergeBase)");
+    expect(gate, "verifyDoneItems no longer splits the short items through splitInherited").toContain("splitInherited(measuredShort, mergeBase.read, mergeBase.base)");
+    expect(gate, "the merge-base reader is not built from mergeBaseItemReader").toContain("mergeBaseItemReader({");
+    expect(lib, "splitInherited no longer decides with shortDifference").toContain("shortDifference(item.measured, m.measured)");
+  });
+
+  // #4339: the compare is the SHORT reading's name and offenders, not the whole output.
+  const fieldShort = (count: string, offenders: string[]) =>
+    `SHORT       criteria-field-all   ${count}\n             every done issue carries a Criteria field  [F2]\n${offenders.map((o) => `               ${o}`).join("\n")}`;
+  const mets = "MET         criterion-coverage   94 of 94\n             every criterion is placed  [B1]";
+  const inheritedBy = (head: string, base: string) =>
+    splitInherited([{ id: "F2", report: "F2 exited 1", measured: head }], () => ({ read: "short", report: "r", measured: base }), "deadbeefcafe");
+
+  test("SC-2850: an UNMEASURED row in another reading, or a count that moved, does not void the same short (#4339)", () => {
+    const drift = 'UNMEASURED  files-drift          #3525, #3525 carry no readable "Files this will change"\n             files  [F9]';
+    const base = `${mets}\n${drift}\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`;
+    const unrelated = `${mets}\n${drift}\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`;
+    const moved = `${mets.replace("94 of 94", "95 of 95")}\n${fieldShort("27 of 28 — 1 short", ["#4314 has no Criteria field"])}`;
+    for (const [why, head] of [["an unrelated UNMEASURED row", unrelated], ["a moved count", moved]] as const) {
+      const { own, inherited } = inheritedBy(head, base);
+      expect(own, `${why} failed the pull request`).toEqual([]);
+      expect(inherited.length, why).toBe(1);
+    }
+    // The same UNMEASURED row at the head only: main does not name it, so this diff added a reading it cannot measure.
+    const headOnly = inheritedBy(unrelated, `${mets}\n${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}`);
+    expect(headOnly.inherited, "a reading only the head could not measure was excused").toEqual([]);
+    expect(headOnly.own[0]?.note).toMatch(/files-drift is UNMEASURED at the head and the merge base does not read it/);
+  });
+
+  test("SC-2850: a different offender set, an UNMEASURED short reading, or a count with no issue is not the same short (#4339)", () => {
+    const base = fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"]);
+    const cases: [string, string, RegExp][] = [
+      ["another issue is short", fieldShort("26 of 27 — 1 short", ["#4400 has no Criteria field"]), /different issues/],
+      ["an extra issue is short", fieldShort("25 of 27 — 2 short", ["#4314 has no Criteria field", "#4400 has no Criteria field"]), /different issues|shortfall moved/],
+      ["the same reading is UNMEASURED at the head", "UNMEASURED  criteria-field-all   board unread\n             x  [F2]", /no SHORT reading|UNMEASURED at the head/],
+      ["the head is short in another reading only", `SHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`, /not SHORT at the merge base|does not name it/],
+      ["a count with no issue named", "SHORT       criteria-field-all   26 of 27 — 1 short\n             x  [F2]", /names no issue/],
+    ];
+    for (const [why, head, note] of cases) {
+      const { own, inherited } = inheritedBy(head, base);
+      expect(inherited, `${why} was excused`).toEqual([]);
+      expect(own[0]?.note, why).toMatch(note);
+      expect(own[0]?.note, "the note names what differed, not 'a different reason'").not.toContain("a different reason");
+    }
+    // Base short in two readings, head short in one of them with the other UNMEASURED: a subset check would excuse it.
+    const two = `${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}\nSHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`;
+    const oneOfTwo = `UNMEASURED  criteria-field-all   board unread\n             x  [F2]\nSHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`;
+    expect(inheritedBy(oneOfTwo, two).inherited, "a short the head reads UNMEASURED was excused").toEqual([]);
+    expect(inheritedBy(oneOfTwo, two).own[0]?.note).toMatch(/UNMEASURED at the head|SHORT at the merge base and not SHORT at the head/);
+    // A cut offender list ("… and N more") with the same shown ten and the same N can hide a different tail.
+    const ten = Array.from({ length: 10 }, (_, i) => `#${4000 + i} has no Criteria field`);
+    expect(inheritedBy(fieldShort("x", [...ten, "… and 2 more"]), fieldShort("x", [...ten, "… and 2 more"])).inherited, "a truncated list was excused").toEqual([]);
+    expect(inheritedBy(fieldShort("x", [...ten, "… and 2 more"]), fieldShort("x", [...ten, "… and 2 more"])).own[0]?.note).toMatch(/and N more/);
+    // A reading main measured that the head cannot read, beside the same short: this diff broke it.
+    const brokenRead = inheritedBy(`UNMEASURED  criterion-coverage   board unread\n             c  [B1]\n${base}`, `${mets}\n${base}`);
+    expect(brokenRead.inherited, "a reading broken by the diff was excused").toEqual([]);
+    expect(brokenRead.own[0]?.note).toMatch(/criterion-coverage is UNMEASURED at the head/);
+    // A reading main measured that the head's output no longer names at all: this diff dropped it.
+    const dropped = inheritedBy(base, `${mets}\n${base}`);
+    expect(dropped.inherited, "a reading dropped by the diff was excused").toEqual([]);
+    expect(dropped.own[0]?.note).toMatch(/criterion-coverage was measured at the merge base and the head's output does not name it/);
+    // The shortfall moved with the same issues named: more is owed at the head than at main.
+    const moreOwed = inheritedBy(fieldShort("24 of 27 — 3 short", ["#4314 has no Criteria field"]), base);
+    expect(moreOwed.inherited, "a moved shortfall was excused").toEqual([]);
+    expect(moreOwed.own[0]?.note).toMatch(/shortfall moved/);
+    // Counted at the head, report-only at main: the same text, a different reading.
+    const reportOnly = base.replace("[F2]", "[F2] — report only, not counted in the exit");
+    const counted = inheritedBy(base, reportOnly);
+    expect(counted.inherited, "a report-only short at main excused a counted one").toEqual([]);
+    expect(counted.own[0]?.note).toMatch(/report-only/);
+    expect(inheritedBy(reportOnly, reportOnly).inherited.length, "report-only at both ends is the same short").toBe(1);
+    // The same short at both ends, nothing else changed: the control the cases above vary from.
+    expect(inheritedBy(base, base).inherited.length).toBe(1);
+  });
+
   test("SC-2850: what two takes are compared on is the whole stdout, not stderr and not the report's last ten lines", () => {
     // Twelve reading lines: the criterion-coverage block is cut from a ten-line excerpt, and stderr's provenance line differs.
     const lines = Array.from({ length: 12 }, (_, i) => `boardReading ${i}\n  detail ${i}`).join("\n");
