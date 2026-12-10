@@ -523,8 +523,8 @@ which is the row above it.
 |---|---|
 | SC-1469 — `workflows/ship.js` not contains `s.environments.prod.rebuild = 'PASS'` | Retired by ADR-051 (#4198, CRC-M21). It read the record-env step of `workflows/ship.js`, which is deleted with the pipeline: a step that no longer exists cannot record a rebuild that did not happen. The gate checks of this spec stay. |
 | SC-1583 — `test/prod-quinn-record.test.ts` contains `a container Quinn PASS records PASS` | Retired by ADR-051 (#4206, CRC-M21). The test sliced the record-env step out of `workflows/ship.js` and executed it, and is deleted with the pipeline, so the criterion lost its only claim: a container Quinn PASS recorded as PASS, with no skip reason. |
-| SC-1584 | a FAIL is a FAIL and a SKIP from the agent keeps its own reason, through the injected `quinnVerdictFor` rather than a reimplementation |
-| SC-1585 | no container Quinn is a SKIP that says which case it was: unreachable and unconfigured are told apart |
-| SC-1586 | every reachable record satisfies prod-quinn-pass's contract, over the whole input matrix with PASS and FAIL both required to occur in it |
+| SC-1584 | Retired by ADR-051 (#4206, CRC-M21), as SC-1583 was: its test is deleted with the pipeline it executed. It asserted a FAIL is a FAIL and a SKIP from the agent keeps its own reason, through the injected `quinnVerdictFor` rather than a reimplementation. |
+| SC-1585 | Retired by ADR-051 (#4206, CRC-M21), as SC-1583 was. It asserted no container Quinn is a SKIP that says which case it was: unreachable and unconfigured are told apart. |
+| SC-1586 | Retired by ADR-051 (#4206, CRC-M21), as SC-1583 was. It asserted every reachable record satisfies prod-quinn-pass's contract, over the whole input matrix with PASS and FAIL both required to occur in it. |
 
 If a lane records a rebuild that did not happen, it is a new criterion with its own evidence.

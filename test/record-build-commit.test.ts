@@ -4,7 +4,6 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { assertMarkedBlockReachable, enclosingChain, UNCONDITIONAL_TERMINATORS } from "../lib/reachability";
 import {
   PRESERVED_VERDICTS,
   PRESERVE_MEASURED_ENVIRONMENTS,

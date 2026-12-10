@@ -1,5 +1,5 @@
 /**
- * Covers SC-868, SC-869, SC-870, SC-871, SC-872 (HARNESS-STANDARD.md).
+ * Covers SC-868, SC-869, SC-870, SC-871 (HARNESS-STANDARD.md). SC-872's block went with ship.js (ADR-051, #4206).
  *
  * #223 — issue #209 was shipped TWICE. Measured cost of the one occurrence:
  * 45 minutes, 20 agents, 911k tokens, and two divergent open PRs for one
