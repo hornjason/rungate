@@ -18,6 +18,9 @@ import {
   placementOf,
   readyOccupancy,
   rankableFromRestIssue,
+  heldByDaOwnedLines,
+  withoutDaOwnedFiles,
+  withoutHeldLabels,
   readyOrderFor,
   scopedCandidates,
   undispatchableRemedy,
@@ -744,6 +747,31 @@ export function scopeNamingLines(
   const drawn = [...scoped.inScope].sort(readyOrderFor(enginePrefix, honoured));
   const unplaced = drawn.filter(r => placementOf(r, enginePrefix, honoured).tier === "UNPLACED").map(r => r.number);
   return namedScopeLines(unplaced, scoped.outOfScope.map(r => ({ number: r.number, labels: heldOutBy(r.labels) })));
+}
+
+/**
+ * The candidates `work-status` ranks, filtered the way `board-ready` filters
+ * its own (#4165): a configured hold label (`withoutHeldLabels`, #3759) and a
+ * DA-owned file in the body's Files section (`withoutDaOwnedFiles`) each keep
+ * an issue out, so the eligible count and list match what a run would move.
+ * `pickable` is the REST issues (body and labels attached); `daOwnedLines` is
+ * the shared sentence for each issue held for its files.
+ */
+export function workStatusCandidates(
+  pickable: readonly any[],
+  holdLabels: readonly string[],
+  // The files an issue names, body or trusted marked comment (`issueFilesReading`).
+  filesOf?: (issue: any) => readonly string[],
+): { candidates: Rankable[]; daOwnedLines: string[] } {
+  const byNumber = new Map<number, any>(pickable.map(i => [i.number as number, i]));
+  const bodies = new Map<number, string>(pickable.map(i => [i.number as number, typeof i.body === "string" ? i.body : ""]));
+  const { kept } = withoutHeldLabels(pickable.map(rankableFromRestIssue), holdLabels);
+  const { kept: candidates, held } = withoutDaOwnedFiles(
+    kept,
+    n => bodies.get(n),
+    filesOf === undefined ? undefined : n => filesOf(byNumber.get(n)),
+  );
+  return { candidates, daOwnedLines: heldByDaOwnedLines(held) };
 }
 
 /**
