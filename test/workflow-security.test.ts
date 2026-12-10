@@ -257,9 +257,9 @@ describe("validate-workflow.ts", () => {
   const { join } = require("path");
   const VALIDATOR = join(import.meta.dir, "..", "scripts", "validate-workflow.ts");
 
-  test("passes on current ship.js (no false positives)", () => {
-    const shipJs = join(import.meta.dir, "..", "workflows", "ship.js");
-    const result = execSync(`bun run ${VALIDATOR} ${shipJs}`, { encoding: "utf-8" });
+  test("passes on current prove.js (no false positives)", () => {
+    const proveJs = join(import.meta.dir, "..", "workflows", "prove.js");
+    const result = execSync(`bun run ${VALIDATOR} ${proveJs}`, { encoding: "utf-8" });
     expect(result).toContain("PASSED");
   });
 
@@ -289,8 +289,8 @@ let MY_VAR = "hello"
 /**
  * Covers AC-1, AC-3a and AC-6 of #585 (Phase 1).
  *
- * `scripts/validate-workflow.ts` runs on `workflows/ship.js` in CI and passed
- * it, after which ship.js died at runtime on
+ * `scripts/validate-workflow.ts` runs on every `workflows/*.js` in CI and passed
+ * `workflows/ship.js`, which died at runtime on
  * `Cannot access 'SINGLE_WORKTREE_EXEMPT' before initialization`. The detector
  * recognised a "usage" only when the line ASSIGNED to the name, and only when
  * the line was indented, so a module-scope READ at column zero — the shape
@@ -308,7 +308,7 @@ let MY_VAR = "hello"
 describe("validate-workflow.ts — TDZ reads at any column (#585)", () => {
   const REPO_ROOT = joinPath(import.meta.dir, "..");
   const VALIDATOR = joinPath(REPO_ROOT, "scripts", "validate-workflow.ts");
-  const SHIP_JS = joinPath(REPO_ROOT, "workflows", "ship.js");
+  const PROVE_JS = joinPath(REPO_ROOT, "workflows", "prove.js");
   const source = readFileSync(VALIDATOR, "utf-8");
 
   let WORK = "";
@@ -448,7 +448,7 @@ describe("validate-workflow.ts — TDZ reads at any column (#585)", () => {
 
   // ── AC-6: no false positive on a deferred forward reference ────────────
 
-  test("AC-6: a function body may reference a const declared below it, and real ship.js is clean", () => {
+  test("AC-6: a function body may reference a const declared below it, and real prove.js is clean", () => {
     const deferred = fixture(
       "forward-ref-in-function.js",
       [
@@ -468,14 +468,14 @@ describe("validate-workflow.ts — TDZ reads at any column (#585)", () => {
     expect(fixtureRun.code, fixtureRun.out).toBe(0);
 
     // The same run, against the real file. #585's whole subject is a detector
-    // that is green on ship.js; widening it must not buy red on ship.js.
-    const ship = run(VALIDATOR, SHIP_JS);
-    expect(ship.out, "the widened detector reports a TDZ in real ship.js").not.toContain("TDZ:");
+    // that is green on a real workflow; widening it must not buy red on one (prove.js).
+    const real = run(VALIDATOR, PROVE_JS);
+    expect(ship.out, "the widened detector reports a TDZ in real prove.js").not.toContain("TDZ:");
     expect(ship.code, ship.out).toBe(0);
     expect(ship.out).toContain("PASSED");
 
-    // …and the clean verdict has to be a verdict about something. ship.js has
-    // no textual forward reference at all, so "no TDZ in ship.js" is green
+    // …and the clean verdict has to be a verdict about something. A real workflow may have
+    // no textual forward reference at all, so "no TDZ" is green
     // even when every brace is misread as module scope — measured. The only
     // part of this output that moves when the scan stops reading the file is
     // its own coverage, so that is what is asserted.
@@ -489,7 +489,7 @@ describe("validate-workflow.ts — TDZ reads at any column (#585)", () => {
     expect(coverage, `the TDZ check reported no coverage at all:\n${ship.out}`).not.toBeNull();
     const declared = Number(coverage![1]);
     const references = Number(coverage![2]);
-    expect(declared, "the scan tracked no declarations in ship.js").toBeGreaterThan(0);
+    expect(declared, "the scan tracked no declarations in prove.js").toBeGreaterThan(0);
     expect(
       references,
       "every reference the scan found was a declaration — it read no uses, " +
