@@ -3,7 +3,7 @@ description: This project ships DIRECTLY as of 2026-10-19 — do not route work 
 paths:
   - ".claude/commands/**"
   - "scripts/check-launch-base.ts"
-generated-sha: 5c11db6ea06eb938
+generated-sha: e46150fbfd5905a7
 ---
 
 ## Direct-ship mode, since 2026-10-19
@@ -12,7 +12,7 @@ generated-sha: 5c11db6ea06eb938
 
 Shipping an issue without the ship workflow is the current, declared policy of
 this project. Do not call `Skill("ship-issue")` and do not invoke
-`Workflow({ scriptPath: "workflows/ship.run.js" })`. If another document tells you
+the ship workflow's launch script (retired by ADR-051). If another document tells you
 to, that document is out of date and this one is not: the mode is declared in
 `.claude/rungate/config.json` under `ship`, and this file is generated from it, so a
 re-scaffold restates it rather than reverting it.

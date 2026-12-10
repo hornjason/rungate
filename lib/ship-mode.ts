@@ -215,7 +215,7 @@ description: This project ships DIRECTLY as of ${policy.since} — do not route 
 
 Shipping an issue without the ship workflow is the current, declared policy of
 this project. Do not call \`Skill("ship-issue")\` and do not invoke
-\`Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" })\`. If another document tells you
+the ship workflow's launch script (retired by ADR-051). If another document tells you
 to, that document is out of date and this one is not: the mode is declared in
 \`${CONFIG_PATH}\` under \`ship\`, and this file is generated from it, so a
 re-scaffold restates it rather than reverting it.
