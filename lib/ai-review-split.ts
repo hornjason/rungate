@@ -393,7 +393,12 @@ export function splitDemotionFromThreads(
         if (confirmed) mine.push({ thread, byId: carries });
       }
     }
-    if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone" };
+    // #4340: a split reply on any thread holding this key (alone or shared) or
+    // on a thread selected above is a split ATTEMPT; the caller prints the
+    // reason of a refused one.
+    const splitReplied =
+      threads.some(t => t.named.length > 0 && t.keys.includes(key)) || mine.some(m => m.thread.named.length > 0);
+    if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone", splitReplied };
     for (const { thread, byId, byCheck } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
@@ -412,7 +417,11 @@ export function splitDemotionFromThreads(
         };
       }
     }
-    return { demote: false, reason: "no pipeline-account `split to #N` reply names an open issue that quotes this file:line" };
+    return {
+      demote: false,
+      reason: "no pipeline-account `split to #N` reply names an open issue that quotes this file:line",
+      splitReplied,
+    };
   };
 }
 
