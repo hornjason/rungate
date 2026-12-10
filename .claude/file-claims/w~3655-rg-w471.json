@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/3655-rg-w471",
+      "paths": [
+        "test/crc-c2-open-finding-blocks-merge.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3655
+    }
+  ]
+}
