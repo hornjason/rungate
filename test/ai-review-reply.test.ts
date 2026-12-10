@@ -105,6 +105,10 @@ function run(
     runs?: object[];
     /** The call that lists the runs fails. */
     runsFail?: boolean;
+    /** The call that reads the head sha fails. */
+    headFails?: boolean;
+    /** The ledger holds no measured round for the head. */
+    noRound?: boolean;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-reply-"));
@@ -126,6 +130,20 @@ function run(
     writeFileSync(join(dir, "before.json"), JSON.stringify(graphql(before)));
     writeFileSync(join(dir, "after.json"), JSON.stringify(graphql(after)));
     writeFileSync(join(dir, "runs.json"), JSON.stringify({ workflow_runs: opts.runs ?? [RUN_FINISHED] }));
+    // The ledger comment holding a measured round for the head: what makes a success run cover it.
+    writeFileSync(
+      join(dir, "comments.json"),
+      JSON.stringify([
+        {
+          id: 1,
+          body:
+            "<!-- rungate:ai-review-ledger:v1 -->\n```json\n" +
+            JSON.stringify({ rounds: opts.noRound ? [] : [{ round: 1, sha: HEAD, findings: [], verdict: "pass" }] }) +
+            "\n```",
+          user: { login: "github-actions[bot]", type: "Bot" },
+        },
+      ]),
+    );
     writeFileSync(join(dir, "commits.json"), JSON.stringify([{ sha: "a".repeat(40) }, { sha: REMOVER }]));
     writeFileSync(
       join(dir, "remover.json"),
@@ -151,7 +169,8 @@ case "$*" in
   *pulls/7/commits*) cat "$D/commits.json" ;;
   *repos/o/r/commits/*) cat "$D/remover.json" ;;
   *repos/o/r/contents/*) echo 'const newLine = 2;' ;;
-  *pulls/7*) echo ${HEAD} ;;
+  *issues/7/comments*) cat "$D/comments.json" ;;
+  *pulls/7\\ --jq\\ .head.sha) ${opts.headFails ? 'echo "HTTP 404" >&2; exit 1' : `echo ${HEAD}`} ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 `;
@@ -226,13 +245,32 @@ describe("ai-review-reply --list (#3848)", () => {
   test("an open thread a person already replied to prints a resolve line", () => {
     const r = run(["--list"], { threads: [{ title: "Replied but open", replies: [{ body: "Intentional: x" }] }] });
     expect(r.code).toBe(0);
-    expect(r.out.trim()).toBe("T0 lib/x.ts:10 Replied but open resolve (replied)");
+    expect(r.out.trim()).toBe("T0 lib/x.ts:10 Replied but open resolve (answered)");
   });
 
   test("a run list that cannot be read refuses as UNMEASURED and never prints the all-clear", () => {
     const r = run(["--list"], { threads: [], runsFail: true });
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("UNMEASURED");
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  // The status refuses these heads (answeredStatus); --list reads the same facts and must not print the all-clear.
+  test.each([
+    ["a run that ended failure", { runs: [{ name: "AI Review", status: "completed", conclusion: "failure", id: 4 }] }],
+    ["a run that was cancelled", { runs: [{ name: "AI Review", status: "completed", conclusion: "cancelled", id: 4 }] }],
+    ["a success run with no measured round", { noRound: true }],
+  ])("a head covered by no review (%s) is refused as UNMEASURED, not listed clear", (_why, opts) => {
+    const r = run(["--list"], { threads: [], ...opts });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  test("a head sha that cannot be read refuses as UNMEASURED", () => {
+    const r = run(["--list"], { threads: [], headFails: true });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("head sha was not read");
     expect(r.out).not.toContain("no thread owes a reply");
   });
 

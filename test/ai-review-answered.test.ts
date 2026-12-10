@@ -415,7 +415,7 @@ esac
   }
 }
 
-const graphqlThreads = (threads: AnsweredThread[]) => ({
+const graphqlThreads = (threads: AnsweredThread[], isResolved = true) => ({
   data: {
     repository: {
       pullRequest: {
@@ -425,7 +425,7 @@ const graphqlThreads = (threads: AnsweredThread[]) => ({
             id: `T${i}`,
             path: "a.ts",
             line: 3,
-            isResolved: true,
+            isResolved,
             comments: {
               nodes: [
                 { body: t.body, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: t.commitOid } },
@@ -476,6 +476,28 @@ describe("ai-review-answered: the script sets the status", () => {
       trigger: "reply",
     });
     expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+  });
+
+  // #4289 (CRC-B8): the job log prints the same lines `ai-review-reply --list` does, open-but-answered threads included.
+  test("the job log names an open thread that owes no reply as a resolve line, and the status stays success", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered but open", { replies: [person("ok")] })], false),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+    });
+    expect(r.out).toContain("T0 a.ts:3 Answered but open resolve (answered)");
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("control: the same thread, resolved, adds no line to the log", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered but open", { replies: [person("ok")] })], true),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+    });
+    expect(r.out).not.toContain("resolve (");
   });
 
   test("an unreadable thread list sets error, and exits 0 because the status carries the reading", () => {

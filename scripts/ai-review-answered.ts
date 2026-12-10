@@ -292,7 +292,7 @@ export function readHeadReviewState(repo: string, sha: string): ReturnType<typeo
 }
 
 /** What the head's `AI Review` runs and the ledger say about whether it was reviewed. */
-function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { reason: string } {
+export function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { reason: string } {
   const runs = gh(["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`]);
   if (runs.status !== 0) return { reason: "the head's AI Review runs could not be listed" };
   let completedConclusions: string[];

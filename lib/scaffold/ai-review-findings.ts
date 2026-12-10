@@ -2375,7 +2375,9 @@ export function openFindingLines(threads: readonly AnsweredThread[], citedText?:
       lines.push(owingLine(t, form));
       continue;
     }
-    const body = typeof t.body === "string" ? t.body : "";
+    // A thread whose body was not read cannot be shown not to be a finding.
+    if (typeof t.body !== "string") return { status: "UNMEASURED", reason: `thread ${t.id ?? `#${index}`} carried no body` };
+    const body = t.body;
     const finding =
       body.includes(`<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `) || body.includes(`<!-- ${AI_REVIEW_THREAD_UNKEYED_MARKER} -->`);
     if (!finding) continue;
@@ -2384,7 +2386,7 @@ export function openFindingLines(threads: readonly AnsweredThread[], citedText?:
     }
     if (t.isResolved) continue;
     const commit = removed.get(index);
-    lines.push(owingLine(t, commit === undefined ? "resolve (replied)" : `resolve (answered by ${commit.slice(0, 7)})`));
+    lines.push(owingLine(t, commit === undefined ? "resolve (answered)" : `resolve (answered by ${commit.slice(0, 7)})`));
   }
   return { status: "MEASURED", lines };
 }

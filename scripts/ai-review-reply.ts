@@ -31,11 +31,12 @@ import { spawnSync } from "node:child_process";
 
 import { replyDisposition } from "../lib/finding-reply-disposition";
 import {
+  answeredStatus,
   openFindingLines,
   owedReplies,
   populationDeclared,
 } from "../lib/scaffold/ai-review-findings";
-import { citedTextReader, readHeadReviewState, readThreads } from "./ai-review-answered";
+import { citedTextReader, readHead, readHeadReviewState, readThreads } from "./ai-review-answered";
 
 /** The one exit code for every refusal. */
 export const REPLY_REFUSED = 1;
@@ -130,38 +131,53 @@ function refuse(message: string): number {
   return REPLY_REFUSED;
 }
 
+/**
+ * `--list` (#4289, CRC-B8). The all-clear prints only for a head whose review
+ * finished AND covered it, and whose finding threads are all answered and
+ * resolved. Every read that fails refuses with its reason; none falls through.
+ *
+ * Order matters: the head's run state is read BEFORE the threads, so a thread
+ * the finished review posted is in the list read after it.
+ */
+function listMode(args: Extract<Args, { mode: "list" }>): number {
+  const headSha = gh(["api", `repos/${args.repo}/pulls/${args.pr}`, "--jq", ".head.sha"]);
+  const sha = headSha.stdout.trim();
+  if (headSha.status !== 0 || !/^[0-9a-f]{40}$/.test(sha)) {
+    return refuse("the head sha was not read, so whether its review finished is UNMEASURED");
+  }
+  const state = readHeadReviewState(args.repo, sha);
+  if ("reason" in state) return refuse(`UNMEASURED: ${state.reason}`);
+  if (state.state === "unfinished") {
+    return refuse(`the head's review has not finished on ${sha}: ${state.why}. Threads may still be posted; list again when it has.`);
+  }
+  // What the status reads: a review that ended failure, or success with no measured round, covers nothing.
+  const facts = readHead(args.repo, args.pr, sha);
+  if ("reason" in facts) return refuse(`UNMEASURED: AI Review not read: ${facts.reason}`);
+  const covered = answeredStatus({ trigger: "review", threads: [], head: facts, headSha: sha });
+  if (covered.write && covered.state !== "success") return refuse(`UNMEASURED: ${covered.description}`);
+  const read = readThreads(args.repo, args.pr);
+  if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
+  const open = openFindingLines(read.threads, citedTextReader(args.repo, args.pr, sha));
+  if (open.status === "UNMEASURED") return refuse(`UNMEASURED: threads not read: ${open.reason}`);
+  if (open.lines.length === 0) console.log("ai-review-reply: no thread owes a reply.");
+  for (const line of open.lines) console.log(line);
+  return 0;
+}
+
 export function main(argv: string[]): number {
   const args = parseArgs(argv);
   if ("error" in args) return refuse(args.error);
 
+  if (args.mode === "list") return listMode(args);
+
   const read = readThreads(args.repo, args.pr);
   if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
-  // CRC-B18: the same reader the status uses, so --list and the status read one decision.
+  // CRC-B18: the same reader the status uses, so a reply and the status read one decision.
   const headSha = gh(["api", `repos/${args.repo}/pulls/${args.pr}`, "--jq", ".head.sha"]);
   const citedText =
     headSha.status === 0 && /^[0-9a-f]{40}$/.test(headSha.stdout.trim())
       ? citedTextReader(args.repo, args.pr, headSha.stdout.trim())
       : undefined;
-
-  if (args.mode === "list") {
-    // #4289 (CRC-B8): the all-clear is printed only for a head whose review
-    // finished and whose threads are all answered and resolved. Every read
-    // that fails refuses with its reason; none falls through to the all-clear.
-    if (headSha.status !== 0 || !/^[0-9a-f]{40}$/.test(headSha.stdout.trim())) {
-      return refuse("the head sha was not read, so whether its review finished is UNMEASURED");
-    }
-    const sha = headSha.stdout.trim();
-    const state = readHeadReviewState(args.repo, sha);
-    if ("reason" in state) return refuse(`UNMEASURED: ${state.reason}`);
-    if (state.state === "unfinished") {
-      return refuse(`the head's review has not finished on ${sha}: ${state.why}. Threads may still be posted; list again when it has.`);
-    }
-    const open = openFindingLines(read.threads, citedText);
-    if (open.status === "UNMEASURED") return refuse(`UNMEASURED: threads not read: ${open.reason}`);
-    if (open.lines.length === 0) console.log("ai-review-reply: no thread owes a reply.");
-    for (const line of open.lines) console.log(line);
-    return 0;
-  }
 
   const before = owedReplies(read.threads, citedText);
   if (before.status === "UNMEASURED") return refuse(`replies not read: ${before.reason}`);
