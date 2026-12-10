@@ -24,7 +24,7 @@
  * the guard must not match it.
  */
 import { describe, test, expect } from "bun:test";
-import { readFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { stripJsComments } from "../lib/strip-js-comments";
 import { resolveConfig } from "../lib/config-loader";
@@ -99,17 +99,73 @@ describe("no bare catch remains around scanner.ts's config read", () => {
 
 // ── Guard 3 — safety-critical, and the reason #314 is filed ───────────────
 
-describe("a consumer that omits container.rebuildCommand gets no invented default", () => {
+describe("the container rebuild command never reaches an agent unguarded", () => {
   /**
-   * The rebuild command once reached an agent prompt in `workflows/ship.js`
-   * (#314, #1031). ADR-051 (#4211) retired that workflow, and with it the two
-   * tests that read its source: the spawn gated on `if (rebuildCmd)`, and no
-   * `${rebuildCmd}` interpolation. NOT retired with it: `workflows/prove.js`
-   * still falls back to `containerConfig.rebuildCommand` and interpolates it
-   * into an agent prompt (`proveUpCmd`); no test here reads that file.
-   * What stays below is the half that lives in `lib/`: a consumer that omits
-   * the key resolves to `undefined`, never to an invented default.
+   * `workflows/ship.js` interpolates `container.rebuildCommand` into an agent
+   * prompt verbatim, as that agent's sole instruction:
+   *
+   *   You have ONE task: rebuild the test container. Run this EXACT command
+   *   cd ${PROJECT_ROOT} && ${rebuildCmd} 2>&1 | tail -20
+   *
+   * DailyBriefDashboard's CLAUDE.md forbids agents running `make rebuild`
+   * absolutely — worktree rebuilds use stale config and silently destroy
+   * in-flight changes, and its Makefile exits 1 from a worktree path.
+   *
+   * `lib/rungate-schema.ts` carries that warning as a comment. A comment is not
+   * a guard, which is the entire subject of
+   * `.claude/rules/checks-must-be-able-to-fail.md`. Two things are asserted:
+   * the spawn is gated on the key being present, and a consumer that omits the
+   * key resolves to `undefined` rather than to any default.
    */
+  // ADR-051 row 22 deletes workflows/ship.js; until then these guard it, and after it they have nothing to read (#4211).
+  const SHIP_PRESENT = existsSync(join(ROOT, "workflows/ship.js"));
+  const SHIP = SHIP_PRESENT ? code("workflows/ship.js") : "";
+  const shipTest = SHIP_PRESENT ? test : test.skip;
+
+  shipTest("the rebuild agent spawn is enclosed by an if (rebuildCmd) guard", () => {
+    const decl = SHIP.indexOf("const rebuildCmd");
+    expect(decl, "ship.js no longer declares rebuildCmd").toBeGreaterThan(-1);
+
+    const guard = SHIP.indexOf("if (rebuildCmd)", decl);
+    const prompt = SHIP.indexOf("ONE task: rebuild the test container", decl);
+
+    expect(guard, "the if (rebuildCmd) guard is gone").toBeGreaterThan(-1);
+    expect(prompt, "the rebuild prompt is gone — if it moved, move this guard with it").toBeGreaterThan(-1);
+    expect(
+      guard,
+      "the rebuild agent prompt is no longer inside the if (rebuildCmd) guard",
+    ).toBeLessThan(prompt);
+  });
+
+  /**
+   * This used to read "the interpolation appears only after the guard", and
+   * it asserted that at least one `${rebuildCmd}` interpolation existed.
+   *
+   * #1031 removed the interpolation, which makes the old assertion require
+   * the presence of the thing this guard worries about. The property it was
+   * reaching for is unchanged and now holds more strongly: the command's
+   * TEXT reaches no prompt at all. `rebuildCmd` survives only as the boolean
+   * the `if` above tests.
+   *
+   * Why that is stronger rather than lateral: the value ship.js holds is the
+   * setup agent's restatement of a config file it cannot read (#69), not the
+   * file. Reading the command out of `resolved-config.json` at execution
+   * time is the only version in which the command an agent runs is the
+   * command the operator wrote.
+   */
+  shipTest("the rebuild command's text reaches no prompt — it is read from the resolved config", () => {
+    expect(
+      [...SHIP.matchAll(/\$\{rebuildCmd\}/g)].length,
+      "ship.js interpolates the restated rebuild command into a prompt again (#1031)",
+    ).toBe(0);
+
+    const prompt = SHIP.indexOf("ONE task: rebuild the test container");
+    expect(SHIP.indexOf("c.container.rebuildCommand"), "the rebuild step no longer reads the command from a file").toBeGreaterThan(-1);
+    expect(
+      SHIP.indexOf("resolved-config.json", prompt),
+      "the rebuild prompt no longer names resolved-config.json, so where the command comes from is unstated",
+    ).toBeGreaterThan(prompt);
+  });
 
   test("a container block without rebuildCommand resolves to undefined, not a default", () => {
     const TMP = mkdtempSync(join(tmpdir(), "rungate-adr002-guard3-"));
