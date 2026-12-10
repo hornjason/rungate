@@ -12,7 +12,10 @@
         "HARNESS.md",
         "README.md",
         "lib/issue-filing-gate.ts",
-        "test/filing-cap-override.test.ts"
+        "test/filing-cap-override.test.ts",
+        "test/issue-filing-gate.test.ts",
+        "test/filing-plan.test.ts",
+        "test/ticked-sc-cover.test.ts"
       ],
       "issue": 4220
     }

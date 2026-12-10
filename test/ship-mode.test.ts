@@ -146,20 +146,38 @@ function ruleFor(config: Record<string, unknown> | null): string {
   return rule.content;
 }
 
-describe("#911 AC-1: an absent ship block is byte-identical to the pre-#911 generator", () => {
-  // Two changes since: the launch path (#2288), because `workflows/ship.js`
-  // is over the Workflow tool's script cap, and the skill's name with its
-  // fallback (#2930). These two cases pin "the pre-#911 body with only those
-  // changed", so any other drift is still caught.
-  test("the harness body is the pre-#911 one with only the launch path (#2288) and the skill's name and fallback (#2930) changed", () => {
+describe("#911 AC-1 (ADR-051): the harness mode is gone; an absent ship block is the implied direct policy", () => {
+  test("the pre-#911 body is the file an old consumer holds: its sha is the recorded one, and no generator renders it any more", () => {
     expect(bodySha(PRE_911_BODY)).toBe(PRE_911_BODY_SHA);
-    expect(currentHarnessBody(PRE_911_BODY)).not.toBe(PRE_911_BODY);
-    expect(shipWorkflowRule({ mode: "harness" })).toBe(currentHarnessBody(PRE_911_BODY));
+    for (const config of [null, {}, DIRECT]) {
+      expect(bodySha(ruleFor(config))).not.toBe(PRE_911_BODY_SHA);
+    }
   });
 
-  test("absent config, absent ship block and an explicit harness mode all render that same body", () => {
-    for (const config of [null, {}, { project: "x" }, { ship: { mode: "harness" } }]) {
-      expect(bodySha(ruleFor(config))).toBe(bodySha(currentHarnessBody(PRE_911_BODY)));
+  test("SHIP_MODES is exactly [direct]", () => {
+    expect([...SHIP_MODES]).toEqual(["direct"]);
+  });
+
+  test("absent config, absent ship block and no ship key all render the same implied-direct body", () => {
+    const implied = shipWorkflowRule(resolveShipPolicy(null));
+    for (const config of [null, {}, { project: "x" }]) {
+      expect(bodySha(ruleFor(config))).toBe(bodySha(implied));
+    }
+    expect(ruleFor(null)).toBe(ruleFor({}));
+    expect(ruleFor(null)).toContain(PIPELINE_RETIRED_ON);
+    expect(ruleFor(null)).toContain(PIPELINE_RETIRED_REASON);
+    for (const phrase of PROHIBITIONS) expect(ruleFor(null)).not.toContain(phrase);
+  });
+
+  test('"harness" in config is REFUSED by name, citing ADR-051, and is not read as direct', () => {
+    for (const ship of [{ mode: "harness" }, { mode: "harness", since: "2026-10-19", reason: "x" }]) {
+      let resolved: unknown = "nothing was returned";
+      expect(() => {
+        resolved = resolveShipPolicy({ ship });
+      }).toThrow(ShipModeError);
+      expect(resolved).toBe("nothing was returned");
+      expect(() => resolveShipPolicy({ ship })).toThrow(/ADR-051/);
+      expect(() => ruleFor({ ship })).toThrow(ShipModeError);
     }
   });
 
@@ -184,32 +202,34 @@ describe("#911 AC-1: an absent ship block is byte-identical to the pre-#911 gene
     expect(ruleBody(live).startsWith(ruleBody(expected))).toBe(true);
   });
 
-  test("DEFAULT_SHIP_MODE is harness, and absent resolves to it carrying no date or reason", () => {
-    expect(DEFAULT_SHIP_MODE).toBe("harness");
-    expect(resolveShipPolicy(null)).toEqual({ mode: "harness" });
-    expect(resolveShipPolicy({})).toEqual({ mode: "harness" });
+  test("DEFAULT_SHIP_MODE is direct, and absent resolves to it marked implied, with the retirement's date and reason", () => {
+    const implied = { mode: "direct", since: PIPELINE_RETIRED_ON, reason: PIPELINE_RETIRED_REASON, implied: true };
+    expect(DEFAULT_SHIP_MODE).toBe("direct");
+    expect(resolveShipPolicy(null)).toEqual(implied);
+    expect(resolveShipPolicy({})).toEqual(implied);
+    // A declaration is not implied: only an absent block is.
+    expect(resolveShipPolicy(DIRECT).implied).toBeUndefined();
   });
 });
 
-describe('#911 AC-2: "harness" forbids direct shipping and "direct" does not', () => {
+describe("#911 AC-2: a rule is a substantial direct-ship document, and no rule forbids direct shipping", () => {
   // The non-vacuity guard for this whole describe: two empty strings are
   // byte-identical and contain no prohibition either, so both renderings are
   // established as real documents before anything is asserted about absence.
-  const harness = ruleFor(null);
+  const implied = ruleFor(null);
   const direct = ruleFor(DIRECT);
 
   test("both renderings are substantial documents, not empty strings", () => {
-    expect(harness.length).toBeGreaterThan(400);
+    expect(implied.length).toBeGreaterThan(400);
     expect(direct.length).toBeGreaterThan(400);
-    expect(harness).not.toBe(direct);
+    expect(implied).not.toBe(direct);
   });
 
-  test("the harness rule forbids direct shipping, in those words", () => {
-    for (const phrase of PROHIBITIONS) expect(harness).toContain(phrase);
-  });
-
-  test("the direct rule contains none of those prohibitions", () => {
-    for (const phrase of PROHIBITIONS) expect(direct).not.toContain(phrase);
+  test("the implied rule contains none of the prohibitions, and nor does the declared one", () => {
+    for (const phrase of PROHIBITIONS) {
+      expect(implied).not.toContain(phrase);
+      expect(direct).not.toContain(phrase);
+    }
   });
 
   test("the direct rule states the configured date and reason", () => {
@@ -316,8 +336,9 @@ describe("#925: the direct-ship lane instructs a close the AUDIT'S OWN reader re
     expect(step).toContain("attributed to nobody");
   });
 
-  test("the harness-mode rule is untouched by this — it has no such lane", () => {
-    expect(closeStep(ruleFor(null))).toBe("");
+  test("an absent ship block renders the same close step, since the implied policy is direct", () => {
+    expect(closeStep(ruleFor(null))).not.toBe("");
+    expect(closeStep(ruleFor(null))).toBe(closeStep(direct));
   });
 });
 
@@ -325,6 +346,8 @@ describe("#911 AC-3: an unreadable ship block REFUSES rather than defaulting", (
   const unusable: Array<[string, unknown]> = [
     ["a typo'd mode", { mode: "dierct" }],
     ["a mode from another vocabulary", { mode: "manual" }],
+    ["the retired harness mode (ADR-051)", { mode: "harness" }],
+    ["the retired harness mode with a date and reason", { mode: "harness", since: "2026-10-19", reason: "because" }],
     ["an empty-string mode", { mode: "" }],
     ["a non-string mode", { mode: true }],
     ["a block declaring no mode at all", {}],
@@ -365,7 +388,7 @@ describe("#911 AC-3: an unreadable ship block REFUSES rather than defaulting", (
       }).toThrow(ShipModeError);
       // The second half is the one that survives the cheapest wrong fix: a
       // silent fallback makes the throw disappear AND makes this value a
-      // harness policy, so the case is red either way.
+      // policy, so the case is red either way.
       expect(resolved).toBe("nothing was returned");
     });
   }
@@ -460,14 +483,27 @@ If Skill("harness") or Skill("goal") fails, fall back to Skill("ship") with the 
     }
   });
 
-  test("the same existing consumer with no ship block gets the launch path (#2288), the skill's name and fallback (#2930), and nothing else", () => {
+  test("the same existing consumer with no ship block gets the implied-direct rule, with no prohibition left in it", () => {
     const { root, rulePath } = existingConsumer(undefined);
     try {
       const before = readFileSync(rulePath, "utf-8");
       generateAgentsMdContent(root, "code", []);
       const after = readFileSync(rulePath, "utf-8");
-      expect(ruleBody(after)).toBe(currentHarnessBody(ruleBody(before)));
+      expect(ruleBody(after)).not.toBe(ruleBody(before));
+      expect(ruleBody(after)).toBe(ruleBody(shipWorkflowRule(resolveShipPolicy(null))));
+      for (const phrase of PROHIBITIONS) expect(after).not.toContain(phrase);
       expect(declaredSha(after)).toBe(bodySha(after));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('an existing consumer that still declares mode "harness" refuses the whole scaffold and leaves the file alone', () => {
+    const { root, rulePath } = existingConsumer({ mode: "harness" });
+    try {
+      const before = readFileSync(rulePath, "utf-8");
+      expect(() => generateAgentsMdContent(root, "code", [])).toThrow(/ADR-051/);
+      expect(readFileSync(rulePath, "utf-8")).toBe(before);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -485,25 +521,17 @@ If Skill("harness") or Skill("goal") fails, fall back to Skill("ship") with the 
   });
 });
 
-describe("#2930: the generated ship rule names the ship-issue skill, and says what to do without it", () => {
-  const harness = ruleFor(null);
+describe("#2930 (ADR-051): the generated ship rule no longer sends anyone to the retired skill or its launch script", () => {
   const direct = ruleFor(DIRECT);
 
-  test("the harness rule calls the ship-issue skill, and never the old name", () => {
-    expect(harness).toContain('Skill("ship-issue")  →  Workflow');
-    expect(harness).not.toMatch(OLD_CALL);
-  });
-
-  test("on a machine without the skill, the harness rule says to launch the workflow directly, with the issue number", () => {
-    const line = harness.split("\n").find(l => l.includes('Skill("ship-issue") is not available'));
-    expect(line, "no line says what to do when the skill is missing").toBeDefined();
-    expect(line).toContain(`Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" })`);
-    expect(line).toContain("issue number");
-  });
-
-  test("the direct rule names the ship-issue skill where it says not to call it, and never the old name", () => {
-    expect(direct).toContain('Do not call `Skill("ship-issue")`');
-    expect(direct).not.toMatch(OLD_CALL);
+  test("no rule names the ship-issue skill, the old skill name, or the launch script ADR-051 deleted", () => {
+    for (const rule of [direct, ruleFor(null)]) {
+      expect(rule.length).toBeGreaterThan(400);
+      expect(rule).not.toContain("ship-issue");
+      expect(rule).not.toMatch(OLD_CALL);
+      expect(rule).not.toContain("ship.run.js");
+      expect(rule).not.toContain("workflows/ship.js");
+    }
   });
 
   // Review round 1 of #2937: until ADR-029 step 1 the skill is installed on
@@ -594,11 +622,10 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
     expect(reviewStep).not.toContain('"$TMPDIR/');
   });
 
-  test("the close step keeps its number, and the harness rule carries none of this", () => {
+  test("the close step keeps its number, and an absent ship block renders the same steps as a declared direct one", () => {
     expect(steps).toContain("\n6. **Let the PR close the issue");
-    const harness = ruleFor(null);
-    expect(harness).not.toContain("fresh-context subagent");
-    expect(harness).not.toContain("verbatim output");
+    const implied = structuralCut(ruleFor(null), "## What to do instead", { endAnchor: "\n## " });
+    expect(implied).toBe(steps);
   });
 });
 
