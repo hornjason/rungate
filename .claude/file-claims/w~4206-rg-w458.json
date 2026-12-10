@@ -1,0 +1,19 @@
+{
+  "claims": [
+    {
+      "owner": "w/4206-rg-w458",
+      "paths": [
+        "test/prior-branch-push-target.test.ts",
+        "test/prior-branch-remotes.test.ts",
+        "test/prior-work-detection.test.ts",
+        "test/prod-quinn-record.test.ts",
+        "test/record-build-commit.test.ts",
+        "test/recorder-command-executed.test.ts",
+        "test/reported-path-refusal.test.ts",
+        "test/resume-replays-terminal.test.ts",
+        "test/run-attribution.test.ts"
+      ],
+      "issue": 4206
+    }
+  ]
+}
