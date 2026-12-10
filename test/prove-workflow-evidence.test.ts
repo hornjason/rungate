@@ -606,7 +606,7 @@ describe("#4308: computeVerdict never calls an unmeasured criterion PROVEN", () 
   });
 
   test("both call sites pass the criteria Quinn was owed and the issue's structured criteria", () => {
-    const call = "computeVerdict(allCriteriaResults, quinnOwedIds, issueData.successCriteria)";
+    const call = "computeVerdict(allCriteriaResults, quinnOwedIds, issueData.successCriteria || [])";
     expect(PROVE_SOURCE).toContain(call);
     expect(PROVE_SOURCE).not.toMatch(/computeVerdict\(allCriteriaResults\)/);
     expect(PROVE_SOURCE.match(/computeVerdict\(allCriteriaResults, /g)?.length).toBe(2);
@@ -630,6 +630,13 @@ describe("#4344: structured criterion ids — a criterion with no PASS row is IN
   }>("PROVE-VERDICT", "{ computeVerdict, owedIdsOf }");
   const pass = (scId: string): Row => ({ scId, verdict: "PASS", evidence: "ran" });
   const crit = (id: string, text = "does a thing"): Crit => ({ id, text });
+
+  test("a read-issue reply with no successCriteria field reaches computeVerdict as [] (INCONCLUSIVE), and the comment names the cause", () => {
+    expect(computeVerdict([pass("AC-1")], [], []).verdict).toBe("INCONCLUSIVE");
+    // both call sites default the field; the INCONCLUSIVE comment carries the missing/unreadable ids
+    expect(PROVE_SOURCE.match(/computeVerdict\(allCriteriaResults, quinnOwedIds, issueData\.successCriteria \|\| \[\]\)/g)?.length).toBe(2);
+    expect(PROVE_SOURCE).toContain("No PASS row for: ${missing.join(', ')}");
+  });
 
   test("round 11: AC-2 and AC-3 as two criteria, only AC-2 has a PASS row: INCONCLUSIVE naming AC-3", () => {
     const got = computeVerdict([pass("AC-2")], [], [crit("AC-2", "renders"), crit("AC-3", "shows")]);

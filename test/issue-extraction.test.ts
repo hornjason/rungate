@@ -329,6 +329,16 @@ describe("#4344: extractSuccessCriteria hands out a structured id with each crit
     ]);
   });
 
+  test("a second id clause after 'and', in parentheses or after a space still reads id null (#4344 review)", () => {
+    expect(entries([
+      "- [ ] AC-2: renders and AC-3: shows",
+      "- [ ] AC-2: renders (AC-3: shows)",
+      "- [ ] AC-2: renders AC-3: shows",
+    ]).map(e => e.id)).toEqual([null, null, null]);
+    // a colon-free mention of another id is not a second clause
+    expect(entries(["- [ ] AC-2: renders as AC-3 does"]).map(e => e.id)).toEqual(["AC-2"]);
+  });
+
   test("entries and criteria are the same list, in the same order", () => {
     const got = extractSuccessCriteria(body(["- [ ] SC-1: a", "- [ ] b", "- [ ] SC-3: c"]));
     expect(got.entries.map(e => e.text)).toEqual(got.criteria);

@@ -852,7 +852,7 @@ function computeVerdict(criteriaResults, requiredIds = [], criteria) {
 }
 // ──── PROVE-VERDICT-END ────
 
-let { verdict, failCount, passSkipCount, missing, unreadable } = computeVerdict(allCriteriaResults, quinnOwedIds, issueData.successCriteria)
+let { verdict, failCount, passSkipCount, missing, unreadable } = computeVerdict(allCriteriaResults, quinnOwedIds, issueData.successCriteria || [])
 log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
 if (missing.length) log(`Criteria with no PASS row: ${missing.join(', ')}`)
 if (unreadable.length) log(`Criteria with no readable id: ${unreadable.join(' | ')}`)
@@ -930,7 +930,7 @@ Output your verdict, criteriaResults, reproduced, gaps, afterEvidence.
     latestAfter = { evidence: revalidateResult.afterEvidence, observer: 'reproducer' }
   }
 
-  const recomputed = computeVerdict(allCriteriaResults, quinnOwedIds, issueData.successCriteria)
+  const recomputed = computeVerdict(allCriteriaResults, quinnOwedIds, issueData.successCriteria || [])
   verdict = recomputed.verdict
   missing = recomputed.missing
   unreadable = recomputed.unreadable
@@ -1164,11 +1164,15 @@ If it exits non-zero, report the failure — do NOT fall back to gh.
   `, { label: 'unproven-comment', phase: 'Output' })
   log('UNPROVEN — issue remains open')
 } else {
+  // #4344: say which criterion was unmeasured, never only "could not reproduce".
+  const inconclusiveBody = 'Prove verdict: INCONCLUSIVE — could not reproduce. Manual investigation needed.' +
+    (missing.length ? ` No PASS row for: ${missing.join(', ')}.` : '') +
+    (unreadable.length ? ` No readable id for: ${unreadable.join(' | ').replace(/\s+/g, ' ').slice(0, 300)}.` : '')
   await agent(`
 Post an inconclusive comment:
 
 bun --cwd ${shellQuote(HARNESS_ROOT)} scripts/github-op.ts comment --repo ${ISSUE_REPO} --issue ${ISSUE} \\
-  --body "Prove verdict: INCONCLUSIVE — could not reproduce. Manual investigation needed."
+  --body ${shellQuote(inconclusiveBody)}
 
 If it exits non-zero, report the failure — do NOT fall back to gh.
   `, { label: 'inconclusive-comment', phase: 'Output' })
