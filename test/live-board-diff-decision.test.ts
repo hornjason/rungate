@@ -305,7 +305,7 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     const cases: [string, string, RegExp][] = [
       ["another issue is short", fieldShort("26 of 27 — 1 short", ["#4400 has no Criteria field"]), /different issues/],
       ["an extra issue is short", fieldShort("25 of 27 — 2 short", ["#4314 has no Criteria field", "#4400 has no Criteria field"]), /different issues|shortfall moved/],
-      ["the same reading is UNMEASURED at the head", "UNMEASURED  criteria-field-all   board unread\n             x  [F2]", /no SHORT reading/],
+      ["the same reading is UNMEASURED at the head", "UNMEASURED  criteria-field-all   board unread\n             x  [F2]", /no SHORT reading|UNMEASURED at the head/],
       ["the head is short in another reading only", `SHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`, /not SHORT at the merge base/],
       ["a count with no issue named", "SHORT       criteria-field-all   26 of 27 — 1 short\n             x  [F2]", /names no issue/],
     ];
@@ -319,11 +319,15 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     const two = `${fieldShort("26 of 27 — 1 short", ["#4314 has no Criteria field"])}\nSHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`;
     const oneOfTwo = `UNMEASURED  criteria-field-all   board unread\n             x  [F2]\nSHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`;
     expect(inheritedBy(oneOfTwo, two).inherited, "a short the head reads UNMEASURED was excused").toEqual([]);
-    expect(inheritedBy(oneOfTwo, two).own[0]?.note).toMatch(/SHORT at the merge base and not SHORT at the head/);
+    expect(inheritedBy(oneOfTwo, two).own[0]?.note).toMatch(/UNMEASURED at the head|SHORT at the merge base and not SHORT at the head/);
     // A cut offender list ("… and N more") with the same shown ten and the same N can hide a different tail.
     const ten = Array.from({ length: 10 }, (_, i) => `#${4000 + i} has no Criteria field`);
     expect(inheritedBy(fieldShort("x", [...ten, "… and 2 more"]), fieldShort("x", [...ten, "… and 2 more"])).inherited, "a truncated list was excused").toEqual([]);
     expect(inheritedBy(fieldShort("x", [...ten, "… and 2 more"]), fieldShort("x", [...ten, "… and 2 more"])).own[0]?.note).toMatch(/and N more/);
+    // A reading main measured that the head cannot read, beside the same short: this diff broke it.
+    const brokenRead = inheritedBy(`UNMEASURED  criterion-coverage   board unread\n             c  [B1]\n${base}`, `${mets}\n${base}`);
+    expect(brokenRead.inherited, "a reading broken by the diff was excused").toEqual([]);
+    expect(brokenRead.own[0]?.note).toMatch(/criterion-coverage is UNMEASURED at the head/);
     // The shortfall moved with the same issues named: more is owed at the head than at main.
     const moreOwed = inheritedBy(fieldShort("24 of 27 — 3 short", ["#4314 has no Criteria field"]), base);
     expect(moreOwed.inherited, "a moved shortfall was excused").toEqual([]);

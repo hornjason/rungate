@@ -463,6 +463,11 @@ function shortfallOf(why: string): string {
 export function shortDifference(head: string | undefined, base: string | undefined): string | null {
   if (head === undefined || head === "") return "the head recorded no stdout, so its reading cannot be compared";
   if (base === undefined || base === "") return "the merge base recorded no stdout, so its reading cannot be compared";
+  // A reading main measured (MET or SHORT) that the head cannot read is this diff's own breakage, whatever else matches.
+  const unmeasured = (s: string) => new Set([...s.matchAll(/^UNMEASURED\s+(\S+)/gm)].map((m) => m[1]));
+  const measured = (s: string) => new Set([...s.matchAll(/^(?:MET|SHORT)\s+(\S+)/gm)].map((m) => m[1]));
+  const baseMeasured = measured(base);
+  for (const name of unmeasured(head)) if (baseMeasured.has(name)) return `${name} is UNMEASURED at the head and was measured at the merge base: this diff broke how it is read`;
   const h = shortReadingsOf(head);
   const b = shortReadingsOf(base);
   if (h.size === 0) return "the head's stdout carries no SHORT reading (it is unmeasured or not a board reading)";
