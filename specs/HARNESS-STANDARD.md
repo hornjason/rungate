@@ -2220,7 +2220,7 @@ never listed.
 - [x] SC-1425: lib/scope-denylist.ts contains [export function denylistViolations] — a plan claiming a denied file is refused by name and the in-scope sub-issue in the same plan keeps every file it asked for so the refusal cannot be satisfied by emitting nothing
 - [ ] SC-1426: test/scope-denylist.test.ts contains [SC-1426: ship.js's inlined copy and the library agree] — the workflow cannot import so the decision exists twice and both copies are run over one shared matrix because an extracted function that never matched its inlined copy is how computeACHash drifted
 
-#### What was broken to prove it (SC-1423..1426)
+#### What was broken to prove it (SC-1423..1426; the ship.js and bundle cases, and SC-1426, were retired in #4207)
 
 Run and counted over `test/scope-denylist.test.ts` (43 tests). Each mutation
 was applied to BOTH copies, since changing one alone is caught by the parity
@@ -12149,7 +12149,7 @@ destroys a peer's checkout state.
 - [ ] SC-2118: test/run-branch-restore-exits.test.ts contains [silence is UNMEASURED, on both paths] — the shell and the reading are one binding used by the finalize step and both exits, the failing path is asserted to attempt no delete and to say so, and an empty reply is asserted to read UNMEASURED rather than clean
 
 What was broken to prove the cases fail, run and counted rather than
-asserted, over `test/run-branch-restore-exits.test.ts` (17 tests). Every
+asserted, over `test/run-branch-restore-exits.test.ts` (17 tests; the file was deleted with the ship pipeline readers, #4207). Every
 count predicted before the battery ran, and **the baseline row was read
 before any mutation row** — an instrument that has stopped reporting takes
 the baseline down with it, and that is the row nobody mutates anything to
