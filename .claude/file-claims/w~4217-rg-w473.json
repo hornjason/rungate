@@ -1,0 +1,21 @@
+{
+  "claims": [
+    {
+      "owner": "w/4217-rg-w473",
+      "paths": [
+        "scripts/contract-parity.ts",
+        "test/helpers/ship-block.ts",
+        "test/helpers/consumer-ship-sites.ts",
+        "test/evidence-command-roundtrip.test.ts",
+        "test/files-changed-shape-mutation.test.ts",
+        "test/workflow-prompt-top-level-cd.test.ts",
+        "test/evidence-command-shell-mutation.test.ts",
+        "test/commit-subject-quoting.test.ts",
+        "test/consumer-no-rebuild-delegation.test.ts",
+        "test/contract-parity.test.ts",
+        "test/contract-parity-derivation.test.ts"
+      ],
+      "issue": 4217
+    }
+  ]
+}
