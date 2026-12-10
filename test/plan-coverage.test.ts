@@ -20,15 +20,11 @@
  * line away. The argument and both counter-arguments live in
  * `lib/plan-coverage.ts`, which is where someone will come to reverse it.
  *
- * ## Why a parity matrix
+ * ## Where the decision lives
  *
- * `ship.js` runs in a sandbox with no imports (#69), so the decision exists
- * twice — `lib/plan-coverage.ts` and a marked block in the workflow. Every
- * case below runs over BOTH, so drift is red rather than invisible. The
- * inlined copy sits inside the SCOPE-DENYLIST block on purpose: `normalisePath`
- * decides whether two spellings are one file, and a second copy of that
- * decision would agree on every input anyone has and diverge on the one that
- * matters.
+ * The workflow that once carried an inlined copy of this check was retired
+ * (ADR-051), and the parity matrix that held the copy to the library with it:
+ * every case below runs over `lib/plan-coverage.ts` alone.
  *
  * ## The cheapest wrong fix, named before the repair
  *
@@ -88,59 +84,15 @@
  * `workflows/ship.js` were confirmed byte-identical by sha256 after each row.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "fs";
-import { join } from "path";
 
 import {
-  type PlanCoverageReading,
   type PlanSubIssue,
   planCoverage,
   planCoverageRefusal,
 } from "../lib/plan-coverage";
-import { BUNDLE_END, BUNDLE_START } from "../scripts/build-workflow-launch";
 
-const REPO = join(import.meta.dir, "..");
-const shipSource = readFileSync(join(REPO, "workflows", "ship.js"), "utf-8");
-
-const launchSource = readFileSync(join(REPO, "workflows", "ship.run.js"), "utf-8");
-
-/**
- * Module scope on purpose. A missing marker throws and every case in the file
- * fails to load, rather than skipping — which would turn "ship.js lost its
- * coverage check" into a quiet green.
- */
-const inlined = (() => {
-  // Since #2404 the launch file runs lib/plan-coverage.ts's own code, bundled
-  // with the deny-list it imports `normalisePath` from.
-  const start = launchSource.indexOf(BUNDLE_START);
-  const end = launchSource.indexOf(BUNDLE_END);
-  if (start === -1 || end === -1) {
-    throw new Error("workflows/ship.run.js carries no bundled lib region — the build stopped bundling plan-coverage");
-  }
-  const body = launchSource.slice(start + BUNDLE_START.length, end);
-  // One notion of "same path": the bundle defines normalisePath once, from
-  // lib/scope-denylist.ts, and planCoverage calls that one.
-  const definitions = body.match(/^function normalisePath\(/gm) ?? [];
-  if (definitions.length !== 1) {
-    throw new Error(`the launch file's bundle defines normalisePath ${definitions.length} times — two notions of "same path"`);
-  }
-  const fns = new Function(`${body}\nreturn { planCoverage, planCoverageRefusal, normalisePath }`)();
-  for (const name of ["planCoverage", "planCoverageRefusal", "normalisePath"]) {
-    if (typeof fns[name] !== "function") {
-      throw new Error(`the launch file's bundle does not define ${name}`);
-    }
-  }
-  return fns as {
-    planCoverage: typeof planCoverage;
-    planCoverageRefusal: typeof planCoverageRefusal;
-    normalisePath: (p: string) => string;
-  };
-})();
-
-/** Every case runs over both copies, so a divergence is a failure here. */
 const IMPLS: [string, typeof planCoverage, typeof planCoverageRefusal][] = [
   ["lib/plan-coverage.ts", planCoverage, planCoverageRefusal],
-  ["workflows/ship.js (inlined)", inlined.planCoverage, inlined.planCoverageRefusal],
 ];
 
 /** #1585's shape: the file the issue was about, allocated to nobody. */
@@ -311,43 +263,3 @@ for (const [name, coverage, refusal] of IMPLS) {
     });
   });
 }
-
-describe("#751 AC-5: the bundled code and the library agree, and the matrix is not comparing nothing", () => {
-  const MATRIX: [string[], PlanSubIssue[]][] = [
-    [DISCOVERED_1585, PLAN_1585],
-    [DISCOVERED_1585, PLAN_COMPLETE],
-    [[], PLAN_COMPLETE],
-    [DISCOVERED_1585, []],
-    [["./lib/a.ts"], [{ filesToModify: ["lib/a.ts"] }]],
-    [["lib/a.ts", "lib/a.ts"], [{ filesToModify: ["lib/b.ts"] }]],
-  ];
-
-  test("every matrix row produces an identical reading from both copies", () => {
-    for (const [discovered, plan] of MATRIX) {
-      const a: PlanCoverageReading = planCoverage(discovered, plan);
-      const b: PlanCoverageReading = inlined.planCoverage(discovered, plan);
-      expect(b, `ship.js and lib disagree on ${JSON.stringify({ discovered, plan })}`).toEqual(a);
-      expect(inlined.planCoverageRefusal(b)).toEqual(planCoverageRefusal(a));
-    }
-  });
-
-  test("the matrix contains rows that disagree with each other", () => {
-    // Without this the agreement case is satisfied by two functions that
-    // both return the same constant for every input.
-    const readings = MATRIX.map(([d, p]) => JSON.stringify(planCoverage(d, p)));
-    expect(new Set(readings).size, "every matrix row produces the same reading").toBeGreaterThan(3);
-  });
-
-  test("ship.js calls the check it defines, with discovery's list and the plan", () => {
-    // A perfect binding nobody calls is #530's shape. The block can be
-    // flawless while the decomposition branch never consults it.
-    expect(
-      shipSource,
-      "ship.js defines planCoverage and never calls it from the decomposition branch",
-    ).toContain("planCoverageRefusal(planCoverage(discovery.filesToModify, decompResult.subIssues))");
-    expect(
-      shipSource,
-      "the refusal is computed and never logged, so a run would fall through silently",
-    ).toContain("log(coverageRefusal)");
-  });
-});
