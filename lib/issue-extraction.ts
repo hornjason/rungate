@@ -107,8 +107,20 @@ export interface GoalReading {
   skippedBanner: boolean;
 }
 
+/** One criterion with the id it states for itself, or `null` when it states no single one. */
+export interface CriterionEntry {
+  id: string | null;
+  text: string;
+}
+
 export interface CriteriaReading {
   criteria: string[];
+  /**
+   * The same list as `criteria`, each with its id as a field (#4344), so no
+   * later step reads an id out of the text. A line with no single id is kept
+   * with `id: null`, never dropped: prove.js reads it as unmeasured.
+   */
+  entries: CriterionEntry[];
   /** Where they came from, so "none found" can say which question it answered. */
   source: "success-criteria-section" | "none";
   /** Non-null when what was found cannot be briefed — see `isPlaceholder`. */
@@ -243,7 +255,7 @@ export function isPlaceholder(text: string): boolean {
 export function extractSuccessCriteria(body: string): CriteriaReading {
   const section = successCriteriaSection(stripCodeBlocks(body));
   if (section === null) {
-    return { criteria: [], source: "none", refusal: null };
+    return { criteria: [], entries: [], source: "none", refusal: null };
   }
 
   const criteria: string[] = [];
@@ -257,13 +269,14 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
   }
 
   if (criteria.length === 0) {
-    return { criteria, source: "success-criteria-section", refusal: null };
+    return { criteria, entries: [], source: "success-criteria-section", refusal: null };
   }
 
   const fake = criteria.filter(isPlaceholder);
   if (fake.length === criteria.length) {
     return {
       criteria: [],
+      entries: [],
       source: "success-criteria-section",
       refusal:
         `every acceptance criterion read from this issue is a placeholder — ` +
@@ -273,7 +286,20 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
     };
   }
 
-  return { criteria, source: "success-criteria-section", refusal: null };
+  return { criteria, entries: criteria.map(criterionEntry), source: "success-criteria-section", refusal: null };
+}
+
+/**
+ * The id a criterion line states for itself: its first token, whole
+ * (`SC-12`, `AC-2.1`), when that token is followed by a colon, with the
+ * author's bold markers allowed. A line that opens with a list of ids, or that
+ * carries a second `ID:` clause, states no single id and reads `null`:
+ * handing out the first would drop the rest from what is owed a PASS.
+ */
+export function criterionEntry(text: string): CriterionEntry {
+  const head = /^\**([A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*)\**:/.exec(text);
+  const second = head && /[;,.]\s*\**[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*\**:/.test(text.slice(head[0].length));
+  return { id: head && !second ? head[1]! : null, text };
 }
 
 /** Does this blockquote carry a marker that makes it harness metadata? */

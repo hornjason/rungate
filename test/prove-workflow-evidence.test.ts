@@ -605,10 +605,96 @@ describe("#4308: computeVerdict never calls an unmeasured criterion PROVEN", () 
     expect(computeVerdict([code]).verdict).toBe("PROVEN");
   });
 
-  test("both call sites pass the criteria Quinn was owed", () => {
-    expect(PROVE_SOURCE).toContain("computeVerdict(allCriteriaResults, quinnOwedIds)");
+  test("both call sites pass the criteria Quinn was owed and the issue's structured criteria", () => {
+    const call = "computeVerdict(allCriteriaResults, quinnOwedIds, issueData.successCriteria)";
+    expect(PROVE_SOURCE).toContain(call);
     expect(PROVE_SOURCE).not.toMatch(/computeVerdict\(allCriteriaResults\)/);
-    expect(PROVE_SOURCE.match(/computeVerdict\(allCriteriaResults, quinnOwedIds\)/g)?.length).toBe(2);
+    expect(PROVE_SOURCE.match(/computeVerdict\(allCriteriaResults, /g)?.length).toBe(2);
+    expect(PROVE_SOURCE.split(call).length - 1).toBe(2);
+  });
+});
+
+/**
+ * #4344 (successor of #4321, PR #4333): every success criterion reaches
+ * computeVerdict with its id as a structured field, and each is owed a PASS
+ * row. No step pulls an id out of an entry's prose, so there is no prose shape
+ * to find: the shapes four review rounds found are cases below.
+ */
+describe("#4344: structured criterion ids — a criterion with no PASS row is INCONCLUSIVE, never PROVEN", () => {
+  type Row = { scId: string; verdict: string; evidence?: string };
+  type Crit = { id: string; text: string };
+  type Verdict = { verdict: string; missing: string[]; unreadable: string[] };
+  const { computeVerdict, owedIdsOf } = proveBlock<{
+    computeVerdict: (rows: Row[], owed?: string[], criteria?: Crit[]) => Verdict;
+    owedIdsOf: (quinnNeeded?: unknown) => string[];
+  }>("PROVE-VERDICT", "{ computeVerdict, owedIdsOf }");
+  const pass = (scId: string): Row => ({ scId, verdict: "PASS", evidence: "ran" });
+  const crit = (id: string, text = "does a thing"): Crit => ({ id, text });
+
+  test("round 11: AC-2 and AC-3 as two criteria, only AC-2 has a PASS row: INCONCLUSIVE naming AC-3", () => {
+    const got = computeVerdict([pass("AC-2")], [], [crit("AC-2", "renders"), crit("AC-3", "shows")]);
+    expect(got.verdict).toBe("INCONCLUSIVE");
+    expect(got.missing).toEqual(["AC-3"]);
+    expect(computeVerdict([pass("AC-2"), pass("AC-3")], [], [crit("AC-2"), crit("AC-3")]).verdict).toBe("PROVEN");
+  });
+
+  test("round 11: a criterion nobody listed in quinnNeeded and with no row is not dropped from the required set", () => {
+    // Today's required set is quinnNeeded alone: [] owed, AC-1 passes, AC-2 has no row → PROVEN.
+    expect(computeVerdict([pass("AC-1")], [], [crit("AC-1"), crit("AC-2")]).verdict).toBe("INCONCLUSIVE");
+  });
+
+  test("round 9: 'AC-1, 2, and 3' and 'AC-2.1' are whole ids, so each is owed its own row", () => {
+    // A reader that gave AC-1 for "AC-1, 2, and 3" would owe only AC-1; AC-2.1 is not AC-2.
+    expect(computeVerdict([pass("AC-2")], [], [crit("AC-2.1", "x")]).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([pass("AC-2.1")], [], [crit("AC-2.1", "x")]).verdict).toBe("PROVEN");
+    const three = [crit("AC-1"), crit("AC-2"), crit("AC-3")];
+    expect(computeVerdict([pass("AC-1")], [], three).missing).toEqual(["AC-2", "AC-3"]);
+  });
+
+  test("a criterion the reader cannot give an id is reported, and the verdict is INCONCLUSIVE", () => {
+    const got = computeVerdict([pass("AC-1")], [], [crit("AC-1"), crit("", "AC-1, 2, and 3: the panels render")]);
+    expect(got.verdict).toBe("INCONCLUSIVE");
+    expect(got.unreadable).toEqual(["AC-1, 2, and 3: the panels render"]);
+    expect(computeVerdict([pass("AC-1")], [], [{ id: "  ", text: "x" } as Crit]).verdict).toBe("INCONCLUSIVE");
+  });
+
+  test("an empty successCriteria array is INCONCLUSIVE by its length; a FAIL still wins; no criteria argument keeps the old reading", () => {
+    expect(computeVerdict([pass("AC-1")], [], []).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([{ scId: "AC-1", verdict: "FAIL" }], [], []).verdict).toBe("UNPROVEN");
+    expect(computeVerdict([pass("AC-1")]).verdict).toBe("PROVEN");
+  });
+
+  test("a SKIP row is not a PASS row for a criterion, and a FAIL still wins over a missing one", () => {
+    expect(computeVerdict([{ scId: "AC-1", verdict: "SKIP" }], [], [crit("AC-1")]).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([{ scId: "AC-1", verdict: "FAIL" }], [], [crit("AC-1"), crit("AC-2")]).verdict).toBe("UNPROVEN");
+  });
+
+  test("quinnNeeded is read from the schema's id field, never from the entry's prose", () => {
+    expect(owedIdsOf([{ id: "AC-2", reason: "AC-3 too: renders" }])).toEqual(["AC-2"]);
+    const owed = owedIdsOf([{ id: "AC-2", reason: "renders" }, { id: "AC-3", reason: "shows" }]);
+    expect(computeVerdict([pass("AC-2")], owed).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([pass("AC-2"), pass("AC-3")], owed).verdict).toBe("PROVEN");
+    // An entry with no id (a bare string, or an empty id) is unreadable, never dropped.
+    const bad = owedIdsOf(["AC-2: renders", { id: "", reason: "x" }]);
+    expect(computeVerdict([pass("AC-2")], bad).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([pass("AC-2")], bad).unreadable.length).toBe(2);
+  });
+
+  test("the schemas ask for ids as structured fields", () => {
+    const schemas = proveBlock<{ ISSUE_SCHEMA: any; REPRODUCER_SCHEMA: any }>(
+      "PROVE-SCHEMAS", "{ ISSUE_SCHEMA, REPRODUCER_SCHEMA }",
+    );
+    const sc = schemas.ISSUE_SCHEMA.properties.successCriteria.items;
+    expect(sc.type).toBe("object");
+    expect(sc.required).toEqual(expect.arrayContaining(["id", "text"]));
+    const qn = schemas.REPRODUCER_SCHEMA.properties.quinnNeeded.items;
+    expect(qn.type).toBe("object");
+    expect(qn.required).toContain("id");
+  });
+
+  test("no step reads an id out of prose: quinnIds is gone", () => {
+    expect(PROVE_SOURCE).not.toContain("quinnIds(");
+    expect(PROVE_SOURCE).not.toMatch(/split\(":"\)\[0\]/);
   });
 });
 
@@ -671,22 +757,17 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
   test("an unowed SKIP row alone makes the run INCONCLUSIVE", () => {
     expect(computeVerdict([{ scId: "AC-1", verdict: "PASS" }, { scId: "AC-9", verdict: "SKIP" }], []).verdict).toBe("INCONCLUSIVE");
   });
-  test("quinnNeeded lists: every id is owed a PASS", () => {
+  test("every owed id is owed its own PASS row (ids are plain strings, compared whole)", () => {
     const rows = [{ scId: "AC-2", verdict: "PASS" }];
-    expect(computeVerdict(rows, ["AC-2, AC-3"]).verdict).toBe("INCONCLUSIVE");
-    expect(computeVerdict([...rows, { scId: "AC-3", verdict: "PASS" }], ["AC-2, AC-3"]).verdict).toBe("PROVEN");
-    expect(computeVerdict(rows, ["AC-2."]).verdict).toBe("PROVEN");
-    expect(computeVerdict(rows, ["the banner: renders"]).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict(rows, ["AC-2", "AC-3"]).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([...rows, { scId: "AC-3", verdict: "PASS" }], ["AC-2", "AC-3"]).verdict).toBe("PROVEN");
+    expect(computeVerdict(rows, ["AC-2."]).verdict).toBe("INCONCLUSIVE");
   });
   test("prove.js re-validates through mergeRevalidated", () => {
     expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeRevalidated(allCriteriaResults, revalidateResult.criteriaResults)");
   });
-  test("quinnNeeded entries carrying prose are read by their leading id", () => {
-    const rows = [{ scId: "AC-2", verdict: "PASS" }];
-    expect(computeVerdict(rows, ["AC-2: renders the banner"]).verdict).toBe("PROVEN");
-    expect(computeVerdict(rows, ["AC-3: other page"]).verdict).toBe("INCONCLUSIVE");
-  });
-  test("prove.js merges through it, not by an inline copy", () => {
-    expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, reproducerResult?.quinnNeeded || [])");
+  test("prove.js merges through it, not by an inline copy, with the owed ids read from the id field", () => {
+    expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, quinnOwedIds)");
+    expect(PROVE_SOURCE).toContain("const quinnOwedIds = owedIdsOf(reproducerResult?.quinnNeeded)");
   });
 });
