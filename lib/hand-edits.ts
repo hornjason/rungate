@@ -82,6 +82,27 @@ function isActionsBot(actor: string | null, actorType: string | null): boolean {
 }
 
 /**
+ * The edge writes a `Blocked-by:` / `Unblocked-by:` run makes (#4228): the
+ * blocked issue's timeline records `blocked-by added|removed #N`, the
+ * blocker's records the mirror `blocking added|removed #M`. `board-hold.yml`
+ * posts the marker on each issue, listing the one event it caused there.
+ */
+export const EDGE_WRITE_KINDS: readonly string[] = ["blocked-by added", "blocked-by removed", "blocking added", "blocking removed"];
+
+/**
+ * The kinds of write a marker may excuse: a hold run's label and Status
+ * writes, and a run's edge writes. A marker naming any other kind (a
+ * milestone, a title) excuses nothing.
+ */
+export const MARKER_EXCUSABLE_KINDS: ReadonlySet<string> = new Set([
+  "labeled",
+  "unlabeled",
+  "project status",
+  "body edited", // a run that rewrites a body (#4227's fixture); none does today
+  ...EDGE_WRITE_KINDS,
+]);
+
+/**
  * Mark the writes a successful hold run made. A marker excuses at most the
  * writes it lists, one each, on its own issue, in the {@link HOLD_RUN_WINDOW_MS}
  * before it; a write no marker lists stays a person's.
@@ -94,6 +115,7 @@ export function excuseHoldRunWrites(writes: readonly BoardWrite[], markers: read
       const hit = out.find(
         w =>
           w.holdRun === undefined &&
+          MARKER_EXCUSABLE_KINDS.has(w.kind) &&
           w.issue === m.issue &&
           `${w.kind} ${w.detail}`.trim().toLowerCase() === said.toLowerCase() &&
           Date.parse(w.at) <= markerMs &&

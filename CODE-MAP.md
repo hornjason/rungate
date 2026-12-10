@@ -2,8 +2,8 @@
 doc-type: code-map
 status: generated
 updated: 2026-12-10
-scanned-at-sha: 757f2630
-scanned-files: 608 cd834c11
+scanned-at-sha: 9f58cdeb
+scanned-files: 608 0722e642
 generator: rungate/scripts/generate-code-map.ts
 ---
 
