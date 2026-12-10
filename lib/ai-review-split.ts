@@ -84,8 +84,8 @@ const FINDING_ID = /^[0-9a-f]{12}$/;
  * exact value `true`. Wording-similarity is not a verifier (#3586 ruling, #3971
  * round 3). `sameFindingVerifierFromBallots` (#4106) is the production one, and
  * it is passed only where `AI_REVIEW_SAME_FINDING_BALLOT_DIR` names a ballot
- * directory, which no generated step sets yet; deployed, an id still selects
- * nothing.
+ * directory; the generated ai-review-run and ai-review-threads steps set it
+ * (#4196), and it stays inert until the ledger pin carries `same-finding-pairs`.
  */
 export type SameFindingVerifier = (finding: unknown, threadKey: string) => boolean;
 
@@ -98,8 +98,7 @@ export const SAME_FINDING_GROUP_SIZE = 3;
 /**
  * #4106: the production `SameFindingVerifier`, read from a ballot directory the
  * review run's verifier group wrote (named by `SAME_FINDING_BALLOT_DIR_VAR`;
- * unset, no verifier is passed and nothing is demoted by it, which is the
- * deployed state until the step that convenes the group lands).
+ * unset, no verifier is passed and nothing is demoted by it).
  *
  * One file per verifier, `{ "pairs": [{ "file", "summary", "threadKey", "same" }] }`.
  * It answers `true` only when EXACTLY `SAME_FINDING_GROUP_SIZE` files are there,
@@ -123,7 +122,9 @@ export function sameFindingVerifierFromBallots(dir: string | undefined): SameFin
   type Pair = { file?: unknown; summary?: unknown; threadKey?: unknown; same?: unknown };
   const ballots: Pair[][] | null = (() => {
     try {
-      const files = readdirSync(dir).filter(n => n.endsWith(".json")).sort();
+      // Every `.json` entry counts whatever its case (#4196): a `verifier-4.JSON` is a
+      // fourth voter, and a filter that skipped it would read the group as three.
+      const files = readdirSync(dir).filter(n => n.toLowerCase().endsWith(".json")).sort();
       if (files.length !== SAME_FINDING_GROUP_SIZE) return null;
       return files.map(n => {
         const parsed: unknown = JSON.parse(readFileSync(join(dir, n), "utf8"));
@@ -144,6 +145,94 @@ export function sameFindingVerifierFromBallots(dir: string | undefined): SameFin
       return mine.length > 0 && mine.every(p => p.same === true);
     });
   };
+}
+
+/** One question the verifier group is asked: is `file`/`summary` the finding the thread `threadKey` holds? */
+export interface SameFindingQuery {
+  file: string;
+  summary: string;
+  threadKey: string;
+  /** The summary the held thread's finding was posted under: the key's third part. */
+  heldSummary: string;
+}
+
+/**
+ * #4196: the questions `sameFindingVerifierFromBallots` can only answer if a
+ * ballot holds them. For each finding, every thread `splitDemotionFromThreads`
+ * would put to its verifier: a single-key thread with an open pipeline-account
+ * `split to #N` reply, not the finding's own key, whose file and line text equal
+ * the finding's (#4089), or whose id the finding's `carries` names (#3979). One
+ * selection rule in one place is not possible (the gate selects inline), so a
+ * test asks both and compares.
+ *
+ * A finding with no key, a list that cannot be read, or no account asks nothing.
+ */
+export function sameFindingQueries(
+  text: string | null,
+  pipelineAccount: string | null,
+  findings: readonly unknown[],
+  lineTextFor: (finding: never) => string | undefined,
+): SameFindingQuery[] {
+  if (pipelineAccount === null || pipelineAccount.trim() === "") return [];
+  const threads = splitThreads(text, pipelineAccount);
+  if (typeof threads === "string") return [];
+  const out: SameFindingQuery[] = [];
+  for (const finding of findings) {
+    const f = finding as { file?: unknown; summary?: unknown; carries?: unknown };
+    if (typeof f?.file !== "string" || typeof f?.summary !== "string") continue;
+    const key = carryKey(finding, lineTextFor(finding as never));
+    if (key === null) continue;
+    const anchor = anchorOnlyKey(key);
+    for (const thread of threads) {
+      const held = thread.keys[0];
+      if (thread.keys.length !== 1 || held === undefined || held === key || thread.named.length === 0) continue;
+      const byAnchor = anchor !== null && anchorOnlyKey(held) === anchor;
+      const byId = typeof f.carries === "string" && FINDING_ID.test(f.carries) && findingId(held) === f.carries;
+      if (!byAnchor && !byId) continue;
+      if (out.some(q => q.file === f.file && q.summary === f.summary && q.threadKey === held)) continue;
+      out.push({ file: f.file, summary: f.summary, threadKey: held, heldSummary: held.split("\u0000")[2] ?? "" });
+    }
+  }
+  return out;
+}
+
+/** One line of the evidence: what one verifier voted on one (file, summary, threadKey) pair. */
+export interface SameFindingPairVote {
+  ballot: string;
+  file: unknown;
+  summary: unknown;
+  threadKey: unknown;
+  same: unknown;
+}
+
+/**
+ * Every pair every ballot in `dir` voted on, in file order, for the pair-listing
+ * script. Reads the same entries the reader counts (case-blind). An unreadable
+ * file is reported, not skipped: a listing that hid it would read as a smaller group.
+ */
+export function listSameFindingPairs(dir: string): { votes: SameFindingPairVote[]; unreadable: string[] } {
+  const votes: SameFindingPairVote[] = [];
+  const unreadable: string[] = [];
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir).filter(x => x.toLowerCase().endsWith(".json")).sort();
+  } catch {
+    unreadable.push(dir);
+  }
+  for (const n of names) {
+    try {
+      const pairs = (JSON.parse(readFileSync(join(dir, n), "utf8")) as { pairs?: unknown } | null)?.pairs;
+      if (!Array.isArray(pairs)) throw new Error("no pairs list");
+      for (const p of pairs) {
+        if (p === null || typeof p !== "object") continue;
+        const q = p as Record<string, unknown>;
+        votes.push({ ballot: n, file: q.file, summary: q.summary, threadKey: q.threadKey, same: q.same });
+      }
+    } catch {
+      unreadable.push(n);
+    }
+  }
+  return { votes, unreadable };
 }
 
 function sameLogin(a: string, b: string): boolean {
@@ -250,10 +339,10 @@ export function splitDemotionFromThreads(
     const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true }> = threads
       .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));
-    // #4089: a thread SHARED with other finding keys, or an earlier round's
-    // thread at this finding's file and line text (`anchorOnlyKey` equal), is
-    // selected only where the verifier answers exactly `true` for one of the
-    // keys it holds there. A reply on such a thread cannot be shown to name
+    // #4089: an earlier round's thread at this finding's file and line text
+    // (`anchorOnlyKey` equal) is selected only where the verifier answers
+    // exactly `true` for the one key it holds. A thread SHARED with other finding
+    // keys is never put to the verifier (the ruling below). A reply on such a thread cannot be shown to name
     // this finding without that check (#4062 rulings); with no verifier, a
     // verifier that throws, or any other answer, nothing is selected.
     const anchor = anchorOnlyKey(key);
