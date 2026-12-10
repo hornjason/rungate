@@ -605,10 +605,10 @@ describe("#4308: computeVerdict never calls an unmeasured criterion PROVEN", () 
     expect(computeVerdict([code]).verdict).toBe("PROVEN");
   });
 
-  test("both call sites pass the criteria Quinn was owed", () => {
-    expect(PROVE_SOURCE).toContain("computeVerdict(allCriteriaResults, quinnOwedIds)");
+  test("both call sites pass the required set", () => {
+    expect(PROVE_SOURCE).toContain("computeVerdict(allCriteriaResults, requiredIds)");
     expect(PROVE_SOURCE).not.toMatch(/computeVerdict\(allCriteriaResults\)/);
-    expect(PROVE_SOURCE.match(/computeVerdict\(allCriteriaResults, quinnOwedIds\)/g)?.length).toBe(2);
+    expect(PROVE_SOURCE.match(/computeVerdict\(allCriteriaResults, requiredIds\)/g)?.length).toBe(2);
   });
 });
 
@@ -688,5 +688,47 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
   });
   test("prove.js merges through it, not by an inline copy", () => {
     expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, reproducerResult?.quinnNeeded || [])");
+  });
+});
+
+/**
+ * #4321 (split out of #4317/#4308): the set every verdict must see a PASS row
+ * for is the issue's own successCriteria, plus what the reproducer sent to
+ * Quinn. It is not read from the reproducer's quinnNeeded alone.
+ */
+describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE", () => {
+  type R = { scId: string; verdict: string };
+  const { computeVerdict, requiredCriterionIds } = proveBlock<{
+    computeVerdict: (rows: R[], ids?: string[]) => { verdict: string };
+    requiredCriterionIds: (successCriteria: string[] | undefined, quinnNeeded: string[] | undefined) => string[];
+  }>("PROVE-VERDICT", "{ computeVerdict, requiredCriterionIds }");
+  const criteria = ["AC-1: the code path", "AC-2: the banner renders"];
+
+  test("a criterion with no row and no quinnNeeded entry is INCONCLUSIVE, not PROVEN", () => {
+    const rows = [{ scId: "AC-1", verdict: "PASS" }];
+    expect(computeVerdict(rows, requiredCriterionIds(criteria, [])).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict(rows, requiredCriterionIds(criteria, undefined)).verdict).toBe("INCONCLUSIVE");
+  });
+  test("every criterion carrying a PASS row is PROVEN", () => {
+    const rows = [{ scId: "AC-1", verdict: "PASS" }, { scId: "AC-2", verdict: "PASS" }];
+    expect(computeVerdict(rows, requiredCriterionIds(criteria, [])).verdict).toBe("PROVEN");
+  });
+  test("a FAIL still wins so self-heal still runs", () => {
+    const rows = [{ scId: "AC-1", verdict: "FAIL" }];
+    expect(computeVerdict(rows, requiredCriterionIds(criteria, [])).verdict).toBe("UNPROVEN");
+  });
+  test("the union keeps quinnNeeded ids that successCriteria does not name", () => {
+    const rows = [{ scId: "AC-1", verdict: "PASS" }, { scId: "AC-2", verdict: "PASS" }];
+    expect(computeVerdict(rows, requiredCriterionIds(criteria, ["AC-3"])).verdict).toBe("INCONCLUSIVE");
+  });
+  test("no criteria read from the issue: only quinnNeeded is required, as before", () => {
+    const rows = [{ scId: "AC-1", verdict: "PASS" }];
+    expect(computeVerdict(rows, requiredCriterionIds(undefined, undefined)).verdict).toBe("PROVEN");
+  });
+  test("both call sites pass the required set, built at the start of the run", () => {
+    expect(PROVE_SOURCE).toContain("computeVerdict(allCriteriaResults, requiredIds)");
+    expect(PROVE_SOURCE.match(/computeVerdict\(allCriteriaResults, requiredIds\)/g)?.length).toBe(2);
+    expect(PROVE_SOURCE).not.toContain("quinnOwedIds");
+    expect(PROVE_SOURCE).toContain("requiredCriterionIds(issueData.successCriteria, reproducerResult?.quinnNeeded)");
   });
 });

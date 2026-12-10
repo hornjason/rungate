@@ -749,13 +749,21 @@ function computeVerdict(criteriaResults, requiredIds) {
   }
   return { verdict: v, failCount: fc, passSkipCount: psc }
 }
+
+// #4321: the criteria every verdict needs a PASS row for. They come from the
+// issue's own successCriteria, not from the reproducer's free-text quinnNeeded
+// alone: a criterion nobody measured and nobody named there is still owed.
+function requiredCriterionIds(successCriteria, quinnNeeded) {
+  return [...(successCriteria || []), ...(quinnNeeded || [])]
+}
 // ──── PROVE-VERDICT-END ────
 
-// The criteria the reproducer sent to Quinn: they must each carry a PASS row
-// at every verdict, including the recompute after self-heal re-validation.
-const quinnOwedIds = reproducerResult?.quinnNeeded || []
+// Each of these must carry a PASS row at every verdict, including the
+// recompute after self-heal re-validation. Built once, from the issue's
+// criteria read at the start of the run plus what the reproducer sent to Quinn.
+const requiredIds = requiredCriterionIds(issueData.successCriteria, reproducerResult?.quinnNeeded)
 
-let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, quinnOwedIds)
+let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, requiredIds)
 log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
 
 // ── Self-heal loop: on UNPROVEN, spawn Marcus to fix, re-prove ──
@@ -831,7 +839,7 @@ Output your verdict, criteriaResults, reproduced, gaps, afterEvidence.
     latestAfter = { evidence: revalidateResult.afterEvidence, observer: 'reproducer' }
   }
 
-  const recomputed = computeVerdict(allCriteriaResults, quinnOwedIds)
+  const recomputed = computeVerdict(allCriteriaResults, requiredIds)
   verdict = recomputed.verdict
   failCount = recomputed.failCount
   passSkipCount = recomputed.passSkipCount
