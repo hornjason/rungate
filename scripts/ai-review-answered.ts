@@ -41,8 +41,7 @@ import {
   type AnsweredHeadFacts,
   type AnsweredThread,
   type CitedTextReader,
-  owedReplies,
-  owingLine,
+  openFindingLines,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
 import { AI_REVIEW_WORKFLOW_NAME } from "../lib/scaffold/ai-review-unmeasured-workflow";
@@ -132,6 +131,8 @@ export function readThreads(repo: string, pr: number): { threads: AnsweredThread
         // #3848: the id a reply is posted against, and where the thread sits.
         id: typeof node?.id === "string" ? node.id : null,
         path: typeof node?.path === "string" ? node.path : null,
+        // #4289: an open thread blocks the merge whether or not it owes a reply.
+        isResolved: typeof node?.isResolved === "boolean" ? node.isResolved : null,
         line: typeof node?.line === "number" ? node.line : typeof node?.originalLine === "number" ? node.originalLine : null,
         // A null thread keeps its slot with a null body, so the readers count
         // it as unread rather than skipping it.
@@ -262,6 +263,34 @@ export function headCovered(
   );
 }
 
+/**
+ * #4289: whether the head's `AI Review` has finished, from the run list the
+ * status reads. `unfinished` names why: a run still queued or running, or no
+ * run at all (not started, or the list holds none for this sha). A completed run
+ * beside an unfinished one (a re-run) is unfinished: its threads may still come.
+ */
+export function headReviewState(listJson: string): { state: "finished" | "unfinished"; why: string } | { reason: string } {
+  let list: any[];
+  try {
+    list = JSON.parse(listJson).workflow_runs;
+  } catch {
+    return { reason: "the list of the head's AI Review runs was not readable" };
+  }
+  if (!Array.isArray(list)) return { reason: "the list of the head's AI Review runs was not readable" };
+  const runs = list.filter(r => r?.name === AI_REVIEW_WORKFLOW_NAME);
+  if (runs.length === 0) return { state: "unfinished", why: "no AI Review run exists for it yet" };
+  const open = runs.filter(r => r?.status !== "completed");
+  if (open.length > 0) return { state: "unfinished", why: `an AI Review run is ${String(open[0]?.status ?? "unknown")}` };
+  return { state: "finished", why: "" };
+}
+
+/** Read the head's run list and classify it, or say why it could not be read. */
+export function readHeadReviewState(repo: string, sha: string): ReturnType<typeof headReviewState> {
+  const runs = gh(["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`]);
+  if (runs.status !== 0) return { reason: "the head's AI Review runs could not be listed" };
+  return headReviewState(runs.stdout);
+}
+
 /** What the head's `AI Review` runs and the ledger say about whether it was reviewed. */
 function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { reason: string } {
   const runs = gh(["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`]);
@@ -365,9 +394,13 @@ export function main(argv: string[]): number {
   // from the same `owedReplies` reading the status was decided on.
   const citedText = citedTextReader(args.repo, args.pr, args.sha);
   if ("threads" in read) {
-    const reading = owedReplies(read.threads, citedText);
+    // #4289: every thread that still blocks the merge, `resolve (...)` ones
+    // included: the same lines `ai-review-reply --list` prints.
+    const reading = openFindingLines(read.threads, citedText);
     if (reading.status === "MEASURED") {
-      for (const o of reading.owing) console.log(owingLine(read.threads[o.index]!, o.form));
+      for (const line of reading.lines) console.log(line);
+    } else {
+      console.log(`ai-review-answered: open threads not read: ${reading.reason}`);
     }
   }
   const head = readHead(args.repo, args.pr, args.sha);
