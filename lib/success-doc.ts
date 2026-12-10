@@ -177,6 +177,13 @@ export interface SuccessDoc {
   standingRows: number[];
   /** Lines still carrying the placeholder marker, by 1-based line number. */
   placeholderLines: number[];
+  /**
+   * 0-based line of each claim's heading, parallel to `claims` (#4256). Kept
+   * beside `claims`, not in it, so two claim forms still parse to equal claims.
+   */
+  claimLines: number[];
+  /** 0-based lines of the standing-table rows counted in `standingRows`. */
+  standingRowLines: number[];
 }
 
 /**
@@ -216,6 +223,8 @@ export function parseSuccessDoc(text: string): SuccessDoc {
   const claims: SuccessClaim[] = [];
   const standingRows: number[] = [];
   const placeholderLines: number[] = [];
+  const claimLines: number[] = [];
+  const standingRowLines: number[] = [];
   const lines = text.split(/\r?\n/); // a CRLF file reads as an LF one (#2868)
 
   let current: SuccessClaim | null = null;
@@ -244,6 +253,7 @@ export function parseSuccessDoc(text: string): SuccessDoc {
     if (heading) {
       current = { number: Number(heading[1]), statement: heading[2].trim(), howItFails: null };
       claims.push(current);
+      claimLines.push(i);
       continue;
     }
     const fails = FALSIFIABILITY.exec(line.trim());
@@ -267,9 +277,12 @@ export function parseSuccessDoc(text: string): SuccessDoc {
     // under a later section cannot be borrowed by an earlier claim.
     if (/^#{1,6}\s/.test(line)) current = null;
     const row = STANDING_ROW.exec(line.trim());
-    if (row && (section === null || STANDING_SECTIONS.test(section))) standingRows.push(Number(row[1]));
+    if (row && (section === null || STANDING_SECTIONS.test(section))) {
+      standingRows.push(Number(row[1]));
+      standingRowLines.push(i);
+    }
   }
-  return { claims, standingRows, placeholderLines };
+  return { claims, standingRows, placeholderLines, claimLines, standingRowLines };
 }
 
 /** What a reading of SUCCESS.md established, and what it could not. */
@@ -851,4 +864,122 @@ export function isPristineSeed(text: string, template: string): boolean {
   const norm = (t: string) =>
     t.replace(/^owner:.*$/m, "owner:").replace(/^updated:.*$/m, "updated:").trim();
   return norm(text) === norm(template);
+}
+
+/** What `appendClaim` returns: the new text, or the reasons it wrote nothing. */
+export type AppendClaimResult = { ok: true; text: string } | { ok: false; violations: string[] };
+
+/**
+ * Compare two readings of one file without letting a shifted line number or
+ * a changed count read as a new violation: the placeholder and residue
+ * messages quote both, and appending moves every line below the insertion.
+ * `appendClaim` checks the block for both directly, so neither is lost.
+ */
+function sameKind(violation: string): string {
+  return violation
+    .replace(/^SUCCESS\.md still carries \d+ placeholder marker\(s\).*$/s, "PLACEHOLDERS")
+    .replace(/^SUCCESS\.md still carries \d+ passage\(s\).*$/s, "RESIDUE");
+}
+
+/**
+ * #4256: add one claim to a SUCCESS.md that already exists, so a consumer's
+ * ADR can put its claims in through `create-success --add-claim` and not by
+ * hand. Pure; takes the text, the block and the template.
+ *
+ * Two things are inserted, and nothing else is touched: the block, before the
+ * heading that ends the last claim (or at the end of the file), and a standing
+ * row `| N | untested | — |` after the table's last row. The row is needed, not
+ * a courtesy: `successViolations` refuses a claim with no row, so a bare block
+ * could never pass the check below. Every byte of the original stays, in
+ * order, and deleting the two inserted runs gives the original back.
+ *
+ * Refuses, and writes nothing, when:
+ * - the block is not exactly one claim, or holds a `#` or `##` heading;
+ * - its number is not the file's highest claim number plus one;
+ * - the block carries a placeholder marker or a passage of the template;
+ * - the result has a violation the original file did not have.
+ */
+export function appendClaim(text: string, block: string, template: string): AppendClaimResult {
+  const refuse = (...v: string[]): AppendClaimResult => ({ ok: false, violations: v });
+
+  const trimmed = block.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/\s+$/, "");
+  const parsed = parseSuccessDoc(trimmed);
+  if (parsed.claims.length !== 1 || parsed.claimLines[0] !== 0) {
+    return refuse(
+      `the block must start with one claim ("### Claim N — …" or "N. **…**") and hold only ` +
+        `that claim; it holds ${parsed.claims.length} claim(s)` +
+        (parsed.claims.length === 1 ? `, and the first is not on its first line.` : `.`),
+    );
+  }
+  const blockLines = trimmed.split("\n");
+  const { roles: blockRoles } = readFences(blockLines);
+  if (blockLines.some((l, i) => blockRoles[i] !== "fence" && blockRoles[i] !== "code" && /^#{1,2}\s/.test(l))) {
+    return refuse(`the block holds a "#" or "##" heading, which would start a new section of SUCCESS.md.`);
+  }
+
+  const have = successClaimNumbers(text);
+  const next = (have[have.length - 1] ?? 0) + 1;
+  const given = parsed.claims[0]!.number;
+  if (given !== next) {
+    return refuse(
+      `the block is claim ${given}, but the file's highest claim is ${next - 1}, so the next is ${next}.`,
+    );
+  }
+
+  const own: string[] = [];
+  if (parsed.placeholderLines.length > 0) {
+    own.push(`the block carries a "${PLACEHOLDER_MARKER}" marker on line(s) ${parsed.placeholderLines.join(", ")} of the block.`);
+  }
+  const residue = template === TEMPLATE_MISSING || template === NO_RESIDUE_CHECK ? [] : templateResidue(trimmed, template);
+  if (residue.length > 0) {
+    own.push(`the block still carries ${residue.length} passage(s) from the generator's template: ${JSON.stringify(residue[0]!.slice(0, 70))}.`);
+  }
+  if (own.length > 0) return refuse(...own);
+
+  const lines = text.split("\n");
+  const doc = parseSuccessDoc(text);
+  const cr = lines.some(l => l.endsWith("\r")) ? "\r" : "";
+
+  // Where the block goes: before the first heading after the last claim that
+  // is not itself a claim, else at the end of the file (before its final newline).
+  let at = lines.length;
+  if (lines[lines.length - 1] === "") at -= 1;
+  const lastClaim = doc.claimLines.length > 0 ? doc.claimLines[doc.claimLines.length - 1]! : -1;
+  if (lastClaim >= 0) {
+    const { roles } = readFences(lines);
+    for (let i = lastClaim + 1; i < lines.length; i++) {
+      if (roles[i] === "fence" || roles[i] === "code") continue;
+      if (/^#{1,3}\s/.test(lines[i]!) && !CLAIM_FORMS[0]!.test(lines[i]!)) {
+        at = i;
+        break;
+      }
+    }
+  }
+  const inserted = [...(at > 0 && lines[at - 1]!.trim() !== "" ? [""] : []), ...blockLines.map(l => l.replace(/\r$/, "")), ...(at < lines.length && lines[at]!.trim() !== "" ? [""] : [])]
+    .map(l => l + cr);
+
+  const edits: Array<{ at: number; lines: string[] }> = [{ at, lines: inserted }];
+  if (doc.standingRowLines.length > 0) {
+    const first = doc.standingRowLines[0]!;
+    const last = doc.standingRowLines[doc.standingRowLines.length - 1]!;
+    let width = 3;
+    for (let i = first; i >= 0; i--) {
+      if (/^\|[\s:|-]+\|\s*$/.test(lines[i]!.trim())) {
+        width = lines[i]!.trim().replace(/^\||\|$/g, "").split("|").length;
+        break;
+      }
+    }
+    const cells = [String(next), "untested", ...Array(Math.max(0, width - 2)).fill("—")].slice(0, Math.max(width, 1));
+    edits.push({ at: last + 1, lines: [`| ${cells.join(" | ")} |${cr}`] });
+  }
+  // Later position first, so the earlier index is still where it was measured.
+  edits.sort((a, b) => b.at - a.at);
+  const out = [...lines];
+  for (const e of edits) out.splice(e.at, 0, ...e.lines);
+  const result = out.join("\n");
+
+  const before = new Set(successViolations(text, template).violations.map(sameKind));
+  const added = successViolations(result, template).violations.filter(v => !before.has(sameKind(v)));
+  if (added.length > 0) return refuse(...added);
+  return { ok: true, text: result };
 }

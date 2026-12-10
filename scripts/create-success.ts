@@ -18,7 +18,7 @@
 import { existsSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
-import { seedFromTemplate } from "../lib/success-doc";
+import { appendClaim, readSuccessTemplate, seedFromTemplate, TEMPLATE_MISSING } from "../lib/success-doc";
 import { localCalendarDay } from "../lib/local-calendar-day";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -84,6 +84,47 @@ if (present && stat && !stat.isFile() && !stat.isSymbolicLink()) {
       `meant that, so the removal is something you did rather than something this did.`,
   );
   process.exit(1);
+}
+
+// `--add-claim <file>` (#4256): append one claim to the SUCCESS.md that is
+// already there, for a consumer whose ADR adds claims after the file exists.
+// It is its own path: it never seeds, never replaces, and refuses `--force`.
+if (process.argv.includes("--add-claim")) {
+  const fail = (msg: string): never => {
+    console.error(`create-success: --add-claim ${msg}`);
+    process.exit(1);
+  };
+  const blockFile = arg("add-claim");
+  if (blockFile === null) fail("needs the path of a file holding the claim block.");
+  if (force) fail("cannot be combined with --force: --force replaces the whole file, --add-claim keeps it.");
+  if (!present) fail(`found no ${target}. Run create-success with no flag first to seed one.`);
+  if (!stat!.isFile()) {
+    fail(`will not write through ${target}: it is a symlink, not a regular file.`);
+  }
+  const template = readSuccessTemplate();
+  if (template === TEMPLATE_MISSING) {
+    fail(
+      `cannot check the result: templates/SUCCESS-TEMPLATE.md is not in this installation. ` +
+        `See test/package-closure.test.ts.`,
+    );
+  }
+  let block: string;
+  try {
+    block = readFileSync(resolve(blockFile!), "utf-8");
+  } catch (e) {
+    block = fail(`could not read ${blockFile}: ${(e as Error).message}`);
+  }
+  const result = appendClaim(readFileSync(target, "utf-8"), block, template);
+  if (!result.ok) {
+    console.error(
+      `create-success: --add-claim refused, and wrote nothing:\n` +
+        result.violations.map(v => `  - ${v}`).join("\n"),
+    );
+    process.exit(1);
+  }
+  writeFileSync(target, result.text);
+  console.log(`Added the claim in ${blockFile} to ${target}, with a standing row marked untested.`);
+  process.exit(0);
 }
 
 if (present && !force) {
