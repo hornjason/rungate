@@ -1799,8 +1799,8 @@ The test environment itself, through the `container` block declared by
 | `container.healthPath` | the path a probe calls to decide it came up |
 | `container.hosts` | where to look for it |
 
-`workflows/ship.js@"const containerConfig = projectConfig.container"` reads it, and on STANDARD+ runs the rebuild happens
-and container Quinn is pointed at `http://<host>:<port>`. Before the schema
+`workflows/ship.js` (retired 2026-12-08, ADR-051, #4219) read it; on STANDARD+ the rebuild ran
+and container Quinn was pointed at `http://<host>:<port>`. Before the schema
 change the key existed in prompts and in no validator, so a config that went
 through zod lost it — the block was there, and the container path rested on a
 key the validator removed.
@@ -1824,8 +1824,8 @@ configure `prod.rebuild: "<cmd>"` and `forbiddenCommands: ["<cmd>"]` at the
 same time and nothing notices the contradiction — the brief tells the agent
 never to run it while the config declares it as this project's rebuild.
 `container.rebuildCommand` reaches an agent-run rebuild step at
-`workflows/ship.js@"const rebuildCmd = containerConfig.rebuildCommand"`, so a consumer that puts its production command behind that key
-has armed exactly the thing its own rules forbid, and no check looks.
+the rebuild step of `workflows/ship.js` (retired, ADR-051, #4219), so a consumer that put its production command behind that key
+had armed exactly the thing its own rules forbid, and no check looked.
 
 That citation used to name an interpolation of the value into the prompt
 text. #1031 removed the interpolation — the step now reads the command out of
@@ -1843,7 +1843,7 @@ forbid the agent from running it.
 
 **That site is gone.** #183 replaced it. All three arms of the production
 record now write `SKIP` with a reason naming what was not measured
-(`workflows/ship.js@"s.environments.prod.smoke = 'PASS';"`, `workflows/ship.js@"s.environments.prod.smokeSkipReason = 'test container not running';"`, `workflows/ship.js@"prod = {rebuild:'SKIP',rebuildSkipReason:'no container'"`), the health-check arm says in so many words
+(the production-record arms of `workflows/ship.js`, which is retired: ADR-051, #4219, and its source citations went with it), the health-check arm says in so many words
 that a 200 means a container answered and not that it was built from this
 commit, and `container-has-fix` compares the image revision against HEAD. The
 honest value #274 asked for is the value the code writes.
@@ -1941,7 +1941,7 @@ correct. The only citations that stayed true are the ones something executed.
 
 ### The form
 
-    `workflows/ship.js@"const containerConfig = projectConfig.container"`
+    `gates/gate-executor.ts@"export async function executeGate(input: GateExecutorInput)"`
 
 `lib/source-anchor.ts` resolves it, and resolution is **total**: not-found and
 found-twice are both refusals. The second one carries more weight than it

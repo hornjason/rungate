@@ -45,7 +45,6 @@ import { localCalendarDay } from "../lib/local-calendar-day";
  */
 export interface SyncPaths {
   specsDir: string;
-  shipPath: string;
   provePath: string;
   outputPath: string;
 }
@@ -53,7 +52,6 @@ export interface SyncPaths {
 export function resolveSyncPaths(root: string): SyncPaths {
   return {
     specsDir: resolve(root, "specs"),
-    shipPath: resolve(root, "workflows/ship.js"),
     provePath: resolve(root, "workflows/prove.js"),
     outputPath: resolve(root, "test/spec-compliance-auto.test.ts"),
   };

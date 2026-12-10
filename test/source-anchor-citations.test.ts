@@ -212,10 +212,11 @@ describe("#514: every citation in GATE-CONTRACTS-SPEC still names a site", () =>
     // number below it. A regex that stopped matching turns this row green
     // over a document full of broken citations, which is the whole failure
     // mode — and a floor set below the real count means a citation can be
-    // deleted without anything saying so. Measured at 9: the seven
-    // converted in #514, one of which was a parenthetical naming three
-    // sites. Adding one is a one-line bump here.
-    expect(cites.length, "anchor citations have gone missing from the spec").toBeGreaterThanOrEqual(9);
+    // deleted without anything saying so. Measured at 5 (2026-12-10): the
+    // ones into `workflows/ship.js` went with that file (#4219, ADR-051),
+    // leaving four sites and the example in "The form". Adding one is a
+    // one-line bump here.
+    expect(cites.length, "anchor citations have gone missing from the spec").toBeGreaterThanOrEqual(5);
     expect(citationFailures(ROOT, SPEC)).toEqual([]);
 
     // Every one of the seven points into a real file, and more than one file

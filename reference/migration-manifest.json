@@ -6,7 +6,8 @@
     {
       "source": "~/.claude/workflows/ship.js",
       "dest": "workflows/ship.js",
-      "migrated": true
+      "migrated": false,
+      "note": "Removed 2026-12-10 (#4219, ADR-051): the ship pipeline is retired (CRC-M20). Recover with git show bf992c600^:workflows/ship.js."
     },
     {
       "source": "~/.claude/workflows/prove.js",
@@ -21,7 +22,8 @@
     {
       "source": "~/.claude/workflows/batch-ship.js",
       "dest": "workflows/batch-ship.js",
-      "migrated": true
+      "migrated": false,
+      "note": "Removed 2026-12-10 (#4219, ADR-051): the ship pipeline is retired (CRC-M20). Recover with git show bf992c600^:workflows/batch-ship.js."
     },
     {
       "source": "~/.claude/workflows/verify.js",
@@ -325,7 +327,8 @@
     {
       "source": "~/.claude/test/spec-compliance.test.ts",
       "dest": "test/spec-compliance.test.ts",
-      "migrated": true
+      "migrated": false,
+      "note": "Removed 2026-12-10 (#4219, ADR-051): it graded workflows/ship.js, which is retired. Recover with git show bf992c600^:test/spec-compliance.test.ts."
     },
     {
       "source": "~/.claude/test/spec-compliance-auto.test.ts",
