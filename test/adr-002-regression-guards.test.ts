@@ -253,9 +253,16 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
       expect(fns.containerReadsHealthy({ httpCode: "200" })).toBe(true);
     });
 
+    test("the start agent reports no httpCode; a second agent reads health, and a failed start skips that read", () => {
+      const up = slice("const CONTAINER_UP_SCHEMA", "// The container's own state");
+      expect(up).not.toContain("httpCode");
+      expect(src).toMatch(/const healthResult = upResult \? await agent\(/);
+      expect(src).toContain("label: 'prove-container-health'");
+    });
+
     test("proveContainerStarted is assigned from the health read only, and feeds the verdict", () => {
       const assigns = src.match(/proveContainerStarted = [^\n]+/g) ?? [];
-      expect(assigns.filter((a) => !a.startsWith("proveContainerStarted = false") && !a.includes("containerReadsHealthy(upResult)"))).toEqual([]);
+      expect(assigns.filter((a) => !a.startsWith("proveContainerStarted = false") && !a.includes("containerReadsHealthy(healthResult)"))).toEqual([]);
       expect(src.match(/computeVerdict\(allCriteriaResults, needsQuinn && !proveContainerStarted\)/g)?.length).toBe(2);
     });
   });

@@ -83,8 +83,16 @@ const REPRODUCER_SCHEMA = {
 const CONTAINER_UP_SCHEMA = {
   type: 'object',
   properties: {
-    httpCode: { type: 'string' },
     output: { type: 'string' },
+  },
+  required: ['output'],
+}
+
+// The container's own state, read by a second agent that did not start it (#4298)
+const CONTAINER_HEALTH_SCHEMA = {
+  type: 'object',
+  properties: {
+    httpCode: { type: 'string' },
   },
   required: ['httpCode'],
 }
@@ -473,11 +481,16 @@ You have ONE task: start the prove container with prod data. Run this EXACT comm
 
 ( cd ${shellQuote(PROJECT_ROOT)} && ${proveUpCmd} ) 2>&1 | tail -20
 
-After it completes, verify the container is up: curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}
-Report the output, and the HTTP status code you read as httpCode (000 if the curl failed).
+Report the command output. Do not judge whether the container came up: that is read separately.
       `, { label: 'prove-container-up', phase: 'Validate', schema: CONTAINER_UP_SCHEMA })
-      proveContainerStarted = containerReadsHealthy(upResult)
-      if (!proveContainerStarted) log(`WARN: prove container start issued but its health read was not 2xx/3xx (httpCode ${upResult?.httpCode ?? 'none'})`)
+      // The start agent's word is never the evidence: a second agent reads the container's own health endpoint (#4298)
+      const healthResult = upResult ? await agent(`
+You have ONE task: read the prove container's health. Run exactly this and report the status code as httpCode (000 if curl failed). Start nothing.
+
+curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}
+      `, { label: 'prove-container-health', phase: 'Validate', schema: CONTAINER_HEALTH_SCHEMA }) : null
+      proveContainerStarted = containerReadsHealthy(healthResult)
+      if (!proveContainerStarted) log(`WARN: prove container start issued but its own health read was not 2xx/3xx (httpCode ${healthResult?.httpCode ?? 'none'})`)
     } else {
       log('WARN: container config lacks proveUpCommand, a host or a port — skipping prove container (no rebuild command is used in its place)')
     }
