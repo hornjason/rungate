@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import {
   boardWritesOf,
   excuseHoldRunWrites,
@@ -431,5 +434,89 @@ describe("#4227: a pipeline-account write counts as the pipeline's only when a r
     const v = handEditVerdict([write({ actor: "github-actions", actorType: "Bot" })], ID, null);
     expect(v.status).toBe("unmeasured");
     expect(v.status === "unmeasured" && v.why).toContain("that a pipeline run accounts for");
+  });
+});
+
+/**
+ * #4228: a `Blocked-by:` / `Unblocked-by:` run's edge writes are excused by
+ * the marker it leaves, like a hold run's. Six agent edges (#3555, #3525
+ * against #4144; #3693 against #4145) read SHORT on 2026-12-09 for want of one.
+ */
+describe("#4228: an edge a run wrote and left a marker for", () => {
+  const OWNER = "hornjason";
+  const ID = { account: BOT, since: "2026-11-18T10:00:00Z" };
+  const pageOf = (nodes: unknown[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+  const edge = (typename: string, field: string, n: number, at: string, actor = OWNER) => ({
+    __typename: typename,
+    createdAt: at,
+    actor: { __typename: "User", login: actor },
+    [field]: { number: n },
+  });
+  const added = (at: string, actor = OWNER) => edge("BlockedByAddedEvent", "blockingIssue", 4144, at, actor);
+  const marker = (at: string, wrote: string[], by = { __typename: "Bot", login: "github-actions" }) => ({
+    __typename: "IssueComment",
+    createdAt: at,
+    author: by,
+    body: holdRunMarker("321", wrote),
+  });
+  const piped = write({ kind: "milestoned", at: "2026-11-18T10:30:00Z" }); // opens the window
+  const verdictOf = (nodes: unknown[]) => {
+    const r = boardWritesOf({
+      number: 3555,
+      createdAt: "2026-11-16T00:00:00Z",
+      userContentEdits: pageOf([]),
+      timelineItems: pageOf(nodes),
+    });
+    if (!("writes" in r)) throw new Error(r.why);
+    return handEditVerdict([piped, ...r.writes], ID, null);
+  };
+
+  test("an edge whose run's marker lists it is the pipeline's, not a hand edit", () => {
+    const v = verdictOf([added("2026-12-09T10:00:00Z"), marker("2026-12-09T10:00:04Z", ["blocked-by added #4144"])]);
+    expect(v.status).toBe("met");
+  });
+
+  test("the blocker's mirror event, `blocking added #N`, is excused by its own marker", () => {
+    const mirror = edge("BlockingAddedEvent", "blockedIssue", 3555, "2026-12-09T10:00:00Z");
+    expect(verdictOf([mirror, marker("2026-12-09T10:00:04Z", ["blocking added #3555"])]).status).toBe("met");
+    expect(verdictOf([mirror]).status).toBe("short");
+  });
+
+  test("the same edge with no marker is a hand edit, and is named", () => {
+    const v = verdictOf([added("2026-12-09T10:00:00Z")]);
+    expect(v.status === "short" && v.edits).toEqual(["#3555 blocked-by added #4144 — by hornjason at 2026-12-09T10:00:00Z"]);
+  });
+
+  test("a marker listing a different edge, or a removal, excuses nothing", () => {
+    expect(verdictOf([added("2026-12-09T10:00:00Z"), marker("2026-12-09T10:00:04Z", ["blocked-by added #9999"])]).status).toBe("short");
+    expect(verdictOf([added("2026-12-09T10:00:00Z"), marker("2026-12-09T10:00:04Z", ["blocked-by removed #4144"])]).status).toBe("short");
+  });
+
+  test("a marker a person posts excuses no edge", () => {
+    const forged = marker("2026-12-09T10:00:04Z", ["blocked-by added #4144"], { __typename: "User", login: OWNER });
+    expect(verdictOf([added("2026-12-09T10:00:00Z"), forged]).status).toBe("short");
+  });
+
+  test("a marker lists only kinds a run writes: a milestone it names is still a hand edit", () => {
+    const ms = { __typename: "MilestonedEvent", createdAt: "2026-12-09T10:00:00Z", actor: { __typename: "User", login: OWNER }, milestoneTitle: "X" };
+    expect(verdictOf([ms, marker("2026-12-09T10:00:04Z", ["milestoned X"])]).status).toBe("short");
+  });
+
+  test("a mutant that drops the edge kinds from the marker excuse reads the first case SHORT", async () => {
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "hand-edits.ts"), "utf8");
+    const needle = "  ...EDGE_WRITE_KINDS,\n";
+    expect(src.split(needle).length - 1).toBe(1);
+    const dir = mkdtempSync(join(tmpdir(), "hand-edits-mutant-"));
+    try {
+      const file = join(dir, "hand-edits.ts");
+      writeFileSync(file, src.replace(needle, ""));
+      const mutant = (await import(file)) as typeof import("../lib/hand-edits");
+      const w = write({ kind: "blocked-by added", detail: "#4144", actor: OWNER, actorType: "User", holdRun: undefined, at: "2026-12-09T10:00:00Z", issue: 3555 });
+      const m = { issue: 3555, run: "321", wrote: ["blocked-by added #4144"], at: "2026-12-09T10:00:04Z" };
+      expect(isPersonWrite(excuseHoldRunWrites([w], [m])[0]!, BOT)).toBe(false);
+      expect(mutant.isPersonWrite(mutant.excuseHoldRunWrites([w], [m])[0]!, BOT)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
