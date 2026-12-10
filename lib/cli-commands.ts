@@ -661,6 +661,16 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate ai-review-reply --repo <owner/name> --pr <n> (--list | --thread <id> " +
       "--word <Fixed|Wrong|Intentional|Unimportant> --reason <text> [--population <N>,<M> --search <text>])",
   },
+  // #4187: run by the generated `ai-review` job in a consumer's repository,
+  // through `bunx rungate@<pin>`, when the override label is on a pull request
+  // whose review BLOCKED. Every argument is a flag and nothing reads the tree.
+  "ai-review-waiver": {
+    script: "scripts/ai-review-waiver.ts",
+    summary: "Decide whether the override label may waive a blocked AI review",
+    usage:
+      "rungate ai-review-waiver --repo <owner/name> --pr <n> --head-sha <sha> " +
+      "[--payload <findings.json>] [--actors <login>,<login>]",
+  },
   "record-ai-review-unmeasured": {
     script: "scripts/record-ai-review-unmeasured.ts",
     summary: "Record which kind of unmeasured each AI-review round was",

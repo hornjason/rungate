@@ -70,6 +70,7 @@
     "scripts/ai-review-merge-drafts.ts",
     "scripts/ai-review-answered.ts",
     "scripts/ai-review-reply.ts",
+    "scripts/ai-review-waiver.ts",
     "scripts/record-ai-review-unmeasured.ts",
     "scripts/read-review-execution.ts",
     "scripts/same-finding-pairs.ts",
