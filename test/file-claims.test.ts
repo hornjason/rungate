@@ -1201,7 +1201,11 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
     try {
       mkdirSync(join(dir, "lib"), { recursive: true });
       writeFileSync(join(dir, "lib", "a.ts"), "");
-      const claim: FileClaim = { owner: "w/9-x", paths: ["lib/a.ts:12", "lib\\a.ts", "./lib/a.ts", "Lib/A.ts", "lib/gone.ts:3"] } as FileClaim;
+      writeFileSync(join(dir, "lib", "MixedCase.ts"), "");
+      const claim: FileClaim = {
+        owner: "w/9-x",
+        paths: ["lib/a.ts:12", "lib\\a.ts", "./lib/a.ts", "Lib/A.ts", "lib/MixedCase.ts:7", "lib\\MixedCase.ts", "lib/gone.ts:3"],
+      } as FileClaim;
       expect(missingPaths(claim, dir)).toEqual(["lib/gone.ts:3"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

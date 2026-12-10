@@ -287,6 +287,9 @@ export function syncRemedy(owner: string): string {
 export function missingPaths(claim: FileClaim, root: string): string[] {
   return claim.paths.filter(p => {
     if (existsSync(join(root, p))) return false;
+    // `normaliseRepoPath` lowercases, which would miss a mixed-case file: try the case-preserving spelling first.
+    const kept = p.trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/:\d+(?::\d+)?$/, "").split("/").filter(s => s !== "" && s !== ".").join("/");
+    if (kept !== "" && existsSync(join(root, kept))) return false;
     const n = normaliseRepoPath(p);
     return n === null || !existsSync(join(root, n));
   });
