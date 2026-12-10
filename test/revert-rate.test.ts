@@ -748,7 +748,9 @@ describe("CRC-E9: the tier standing is a reading — the window, N, each tier's 
       expect(r.unmeasuredReasons.length).toBeGreaterThan(0);
       for (const reason of r.unmeasuredReasons) expect(reason).not.toContain("\n");
     }
-    expect(tip.unmeasuredReasons.join("; ")).toContain(`${TWO_LINE_ERR.split("\n")[0]} / Stopping at filesystem boundary`);
+    for (const r of [tip, rate]) {
+      expect(r.unmeasuredReasons.join("; ")).toContain(`${TWO_LINE_ERR.split("\n")[0]} / Stopping at filesystem boundary`);
+    }
   });
 
   test("TS-6: a merge the classifier refuses counts toward no tier, and the reading counts it apart", () => {
