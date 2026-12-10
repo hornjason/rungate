@@ -382,10 +382,10 @@ gh pr create -R hornjason/rungate --label ai-review-override \
   --title "chore(release): X.Y.Z[-rc.N] — <what it ships>" --body-file <file>
 #    A final's body says `Fixes #<step-0 issue>`. For each SC-N the issue cites,
 #    it also says "does not complete SC-N", one phrase per id. A candidate's body
-#    says `Refs #<step-0 issue>` instead and closes nothing (#4303). Beyond that
-#    one case closing-references exempts only a session record and a dependency
-#    bump (`owesNoClosingReference`, lib/closing-reference-audit.ts), so any
-#    other release PR without a closing keyword is refused.
+#    says `Refs #<step-0 issue>` instead and closes nothing (#4303). A release PR must name the closing keyword itself.
+#    Beyond that one case closing-references exempts only a session record and
+#    a dependency bump (`owesNoClosingReference`,
+#    lib/closing-reference-audit.ts), so any other release PR without a closing keyword is refused.
 
 # 9. Merge BY HAND once `test` passes. Never --auto on this label.
 #    `--by-hand`, because the label refuses the arming mode (WAIVED_REVIEW,

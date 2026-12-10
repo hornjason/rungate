@@ -320,7 +320,7 @@ export interface ReleaseRefIssue {
 export function isReleaseCandidateRef(prTitle: string | null, refs: readonly ReleaseRefIssue[]): boolean {
   const version = releaseCandidateVersion(prTitle);
   if (version === null) return false;
-  const titled = new RegExp(`^Release\\s+v?${version.replace(/\./g, "\\.")}(?![\\d.]*\\d)`, "i");
+  const titled = new RegExp(`^Release\\s+v?${version.replace(/[\\.]/g, "\\$&")}(?![\\d.]*\\d)`, "i");
   return refs.some(r => r.state === "open" && titled.test(r.title.trim()));
 }
 
