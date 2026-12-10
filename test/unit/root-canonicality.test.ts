@@ -1,6 +1,7 @@
 /**
- * #1129 — the roots reach `workflows/ship.js` unresolved, so a containment
- * check compares a symlink against a realpath.
+ * #1129 — the roots reached the ship workflow unresolved, so a containment
+ * check compared a symlink against a realpath. The workflow-reading cases
+ * went with the workflow (ADR-051, #4209); the library cases stay.
  *
  * ## The bug, exhibited rather than described
  *
@@ -42,14 +43,13 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 
 import { canonicalRoot, harnessRootFor } from "../../lib/paths";
 import { launchBaseReading, launchBaseRefusal } from "../../lib/launch-base";
 
-const REPO_ROOT = join(import.meta.dir, "..", "..");
 const made: string[] = [];
 
 afterAll(() => {
@@ -83,18 +83,6 @@ function twoNamedRepo(): { canonical: string; linked: string } {
   const linked = join(base, "linked-name");
   symlinkSync(canonical, linked); // explicitly ours, never the platform's
   return { canonical, linked };
-}
-
-/** `collectDestination`, pulled out of ship.js and EXECUTED (#155's pattern). */
-function loadCollectDestination(): (d: unknown, p?: string, h?: string) => string | null {
-  const src = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
-  const a = src.indexOf("// ──── COLLECT-DESTINATION-START ────");
-  const b = src.indexOf("// ──── COLLECT-DESTINATION-END ────");
-  if (a < 0 || b < 0) throw new Error("COLLECT-DESTINATION markers not found in ship.js");
-  return new Function("PROJECT_ROOT", "HARNESS_ROOT", `${src.slice(a, b)}\nreturn collectDestination`)(
-    "/unused",
-    "/unused",
-  );
 }
 
 describe("#1129: canonicalRoot is the one place a root is resolved", () => {
@@ -248,99 +236,5 @@ describe("#1129: launchBaseReading can report a non-canonical root", () => {
     // not. Collapsing them would hand the operator a remedy that cannot work.
     const r = launchBaseReading(canonical, canonical, join(canonical, "absent"));
     expect(r.reading).toBe("UNMEASURED");
-  });
-});
-
-describe("#1129: what canonical roots do and do not fix in ship.js", () => {
-  const collectDestination = loadCollectDestination();
-
-  test("witness A: a canonical worktree under a SYMLINKED root was refused, and canonical roots fix it", () => {
-    const { canonical, linked } = twoNamedRepo();
-    const worktree = `${canonical}/.claude/worktrees/wf_a-1`;
-
-    // Before: the root is the name a person types, the worktree path is what
-    // `git worktree list` reports — git resolves, the operator does not.
-    expect(collectDestination(worktree, linked, linked)).toBeNull();
-
-    // After: the roots are canonicalised at the caller, so the sandboxed
-    // string compare only ever sees one spelling.
-    const root = canonicalRoot(linked);
-    expect(collectDestination(worktree, root, root)).toBe(worktree);
-  });
-
-  test("witness B: a SYMLINKED target under canonical roots stays refused — the boundary, asserted", () => {
-    const { canonical, linked } = twoNamedRepo();
-    const linkedWorktree = `${linked}/.claude/worktrees/wf_a-1`;
-    const root = canonicalRoot(canonical);
-
-    // Canonicalising the roots cannot reach this one: the target string is
-    // reported by an agent (#155) and is never seen outside the sandbox,
-    // which has no filesystem to resolve it with. Asserted so the PR cannot
-    // quietly imply a coverage it does not have — this is what the
-    // SYMLINK-HINT refusal in ship.js still covers.
-    expect(collectDestination(linkedWorktree, root, root)).toBeNull();
-  });
-
-  /**
-   * Why a non-normalised root is REFUSED and not waved through.
-   *
-   * It was suggested during review that a trailing slash or a relative
-   * segment should be *accepted*, on the grounds that no symlink is
-   * involved. No symlink is involved — and containment breaks anyway, which
-   * is the only thing that decides it. `collectDestination` builds
-   * `${projectRoot}/.claude/worktrees` by concatenation and compares with
-   * `startsWith`, so `<root>/` yields a doubled separator and `<root>/./`
-   * keeps the dot literally; the paths `git worktree list` reports are
-   * canonical and match neither.
-   *
-   * Accepting those spellings would let the run start and then refuse its
-   * own agent worktrees — #1129 exactly, reached by a different spelling.
-   * A gate that passes an input the thing downstream cannot use is a false
-   * negative, and in a containment path that is the expensive direction.
-   *
-   * Each row proves its own premise rather than asserting it: `resolve()`
-   * must actually change the spelling, or the case is not testing what it
-   * claims. An earlier version of this measurement built the paths with
-   * `join()`, which normalises `.` and `..` silently — two rows passed while
-   * measuring the canonical path twice.
-   */
-  for (const [label, spell] of [
-    ["a trailing slash", (r: string) => `${r}/`],
-    ["a dot segment", (r: string) => r.replace(/\/([^/]+)$/, "/./$1")],
-    ["a traversal segment", (r: string) => `${r}/.git/..`],
-  ] as const) {
-    test(`${label} breaks containment, which is why the gate refuses it`, () => {
-      const { canonical } = twoNamedRepo();
-      const worktree = `${canonical}/.claude/worktrees/wf_a-1`;
-      const root = spell(canonical);
-
-      expect(resolve(root), `${label} must really be non-normalised`).not.toBe(root);
-      expect(collectDestination(worktree, root, root)).toBeNull();
-
-      // And the gate catches it before the run spends anything.
-      expect(launchBaseReading(canonical, root).reading).toBe("NON_CANONICAL_ROOT");
-    });
-  }
-
-  test("the control: canonical root, canonical target, unchanged", () => {
-    const { canonical } = twoNamedRepo();
-    const worktree = `${canonical}/.claude/worktrees/wf_a-1`;
-    const root = canonicalRoot(canonical);
-    expect(collectDestination(worktree, root, root)).toBe(worktree);
-  });
-});
-
-describe("#1129: the sandbox constraint is unchanged", () => {
-  test("no workflow gains a filesystem call", () => {
-    // Acceptance 4. The fix is at the caller precisely BECAUSE it cannot be
-    // here; a later edit that "simplifies" it back into the workflow would
-    // not run in the sandbox at all (#69).
-    const src = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
-    const block = src.slice(
-      src.indexOf("// ──── COLLECT-DESTINATION-START ────"),
-      src.indexOf("// ──── COLLECT-DESTINATION-END ────"),
-    );
-    expect(block).not.toContain("realpathSync");
-    expect(block).not.toContain("require(");
   });
 });

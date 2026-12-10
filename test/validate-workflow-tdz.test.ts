@@ -32,7 +32,6 @@ import { join } from "path";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const VALIDATOR = join(REPO_ROOT, "scripts", "validate-workflow.ts");
-const SHIP_PATH = join(REPO_ROOT, "workflows", "ship.js");
 
 const validatorSource = readFileSync(VALIDATOR, "utf-8");
 
@@ -277,7 +276,7 @@ describe("AC-3: an indented usage and one at column zero are the same finding", 
 //   - the name-class pair and the lowercase/`$` cases WITNESS the widening.
 //     They also go green under the naive one-character widening, so they do
 //     not protect against it. Saying so is the point.
-//   - every control pair below, and AC-6's real-ship.js case, are what catch
+//   - every control pair below is what catches
 //     the naive widening: each one is a correct file that the naive detector
 //     refuses.
 
@@ -512,126 +511,6 @@ describe("AC-4 / SC-2164: the widened detector does not report a correct file", 
   }
 });
 
-// ── AC-5: the defect that actually shipped, rebuilt ──
-//
-// The crash was not a textual read above a `const`. `SINGLE_WORKTREE_EXEMPT`
-// is read inside `auditWorktreeClaims`, which sits in the same marked block as
-// the declaration — so moving the block moves both, and no line-order
-// comparison can see anything wrong. What breaks is REACHABILITY: a decomposed
-// run calls `runDecomposedShip` at module scope, that call reaches
-// `auditWorktreeClaims` during module evaluation, and the `const` has not been
-// initialised yet.
-//
-// The mutant relocates the whole COLLECT-CLAIM block — extracted by the same
-// markers `test/collect-claim-enforcement.test.ts` uses — to below the
-// module-scope call, which is exactly where it sat before the hand-fix.
-
-describe("AC-5: the relocated COLLECT-CLAIM block is refused; real ship.js is not", () => {
-  const START = "// ──── COLLECT-CLAIM-START ────";
-  const END = "// ──── COLLECT-CLAIM-END ────";
-  const CALL = "implementResult = await runDecomposedShip(mDecomposition.subIssues)";
-
-  function relocatedMutant(): string {
-    const src = readFileSync(SHIP_PATH, "utf-8");
-    const s = src.indexOf(START);
-    const e = src.indexOf(END);
-    if (s < 0 || e < 0) {
-      throw new Error("could not build the mutant: COLLECT-CLAIM markers not found in ship.js");
-    }
-    const block = src.slice(s, e + END.length);
-    const rest = src.slice(0, s) + src.slice(e + END.length);
-    const ci = rest.indexOf(CALL);
-    if (ci < 0) {
-      throw new Error("could not build the mutant: the module-scope runDecomposedShip call moved");
-    }
-    if (rest.indexOf(CALL, ci + 1) !== -1) {
-      throw new Error("could not build the mutant: the runDecomposedShip call appears more than once");
-    }
-    const after = rest.indexOf("\n", ci) + 1;
-    const out = `${rest.slice(0, after)}\n${block}\n${rest.slice(after)}`;
-    const p = join(DIR, "ship-collect-claim-relocated.js");
-    writeFileSync(p, out);
-    return p;
-  }
-
-  test("the mutant is refused naming SINGLE_WORKTREE_EXEMPT and real ship.js exits 0", () => {
-    const mutantShip = relocatedMutant();
-
-    const refused = runValidator(mutantShip);
-    expect(refused.out).toContain("SINGLE_WORKTREE_EXEMPT");
-    expect(refused.code).toBe(1);
-
-    // Same run, same validator: the real file must not be caught by the thing
-    // that catches the mutant, or the mutant proves nothing.
-    const real = runValidator(SHIP_PATH);
-    expect(real.out).toContain("PASSED");
-    expect(real.code).toBe(0);
-  });
-
-  test("the refusal is removable — REFUSE_EXIT=0 still reports it and exits 0", () => {
-    const mutantShip = relocatedMutant();
-    const mutated = runValidator(mutantShip, MUTANT_VALIDATOR);
-    expect(mutated.out).toContain("SINGLE_WORKTREE_EXEMPT");
-    expect(mutated.code).toBe(0);
-  });
-});
-
-// ── AC-4: the live camelCase hazard, rebuilt on the real ship.js ──
-//
-// `let primaryBranchBefore = ''` sits beside the worktree registry with a
-// docblock saying why: `terminalFailure` reads it, and `terminalFailure` is
-// reachable from phases that run long before `establishRunRef` assigns it.
-// Moving the declaration to where it is assigned — the position a reader who
-// had not been told would put it — is a real TDZ on the exit path, and it is
-// the exact shape this validator could not see before #598.
-
-describe("AC-4 / SC-2163: the relocated primaryBranchBefore declaration is refused", () => {
-  const DECL = "let primaryBranchBefore = ''";
-  const ASSIGN = "  primaryBranchBefore =";
-
-  function relocatedDeclarationMutant(): string {
-    const src = readFileSync(SHIP_PATH, "utf-8");
-    const decls = src.split(`${DECL}\n`).length - 1;
-    if (decls !== 1) {
-      throw new Error(
-        `could not build the mutant: the primaryBranchBefore declaration appears ${decls} times`,
-      );
-    }
-    const assigns = src.split(`\n${ASSIGN}`).length - 1;
-    if (assigns !== 1) {
-      throw new Error(
-        `could not build the mutant: the primaryBranchBefore assignment appears ${assigns} times`,
-      );
-    }
-    const without = src.replace(`${DECL}\n`, "");
-    const at = without.indexOf(ASSIGN);
-    const lineStart = without.lastIndexOf("\n", at) + 1;
-    const p = join(DIR, "ship-primary-branch-relocated.js");
-    writeFileSync(p, `${without.slice(0, lineStart)}${DECL}\n${without.slice(lineStart)}`);
-    return p;
-  }
-
-  test("the mutant is refused naming primaryBranchBefore and real ship.js exits 0", () => {
-    const refused = runValidator(relocatedDeclarationMutant());
-    expect(refused.out).toContain("primaryBranchBefore");
-    // Not merely "a violation": the finding has to be the reachability one,
-    // because a line-order comparison cannot see this and reporting it for
-    // the wrong reason would read identically.
-    expect(refused.out).toContain("reached from the module-scope call to");
-    expect(refused.code).toBe(1);
-
-    const real = runValidator(SHIP_PATH);
-    expect(real.out).toContain("PASSED");
-    expect(real.code).toBe(0);
-  });
-
-  test("the refusal is removable — REFUSE_EXIT=0 still reports it and exits 0", () => {
-    const mutated = runValidator(relocatedDeclarationMutant(), MUTANT_VALIDATOR);
-    expect(mutated.out).toContain("primaryBranchBefore");
-    expect(mutated.code).toBe(0);
-  });
-});
-
 // ── AC-6: no false positive on a deferred forward reference ──
 //
 // A hoisted function may legitimately name a `const` declared below it: the
@@ -681,12 +560,6 @@ describe("AC-6: a forward reference called after the declaration is not reported
       ["const READY = 1", "console.log(READY)", ""].join("\n"),
     );
   });
-
-  test("real workflows/ship.js reports zero violations", () => {
-    const r = runValidator(SHIP_PATH);
-    expect(r.out).toContain("no temporal dead zone issues");
-    expect(r.code).toBe(0);
-  });
 });
 
 // ── Coverage: a clean verdict over a file nothing was read from looks exactly
@@ -705,49 +578,6 @@ describe("SC-2165 / SC-2166: the TDZ scan reports its own coverage", () => {
       refs: Number(m?.[3]),
     };
   }
-
-  test("ship.js's clean verdict carries non-zero tracked declarations and references", () => {
-    const c = coverage(runValidator(SHIP_PATH).out);
-    expect(c.tracked).toBeGreaterThan(10);
-    expect(c.refs).toBeGreaterThan(50);
-  });
-
-  // #598: the widening is what makes this number worth reading. A PASS over
-  // 62 SCREAMING_SNAKE names and a PASS over 141 names of every shape print
-  // the same word, and the count is the only part of the output that can say
-  // which one happened.
-  test("the widening is visible in the count, and the untracked ones are NAMED", () => {
-    const out = runValidator(SHIP_PATH).out;
-    const c = coverage(out);
-
-    // The pre-#598 class found 62 module declarations in this file. Anything
-    // at or below that is a scan that has stopped reading past the old class.
-    expect(c.tracked).toBeGreaterThan(62);
-    expect(c.found).toBeGreaterThanOrEqual(c.tracked);
-
-    // Every name the scan declined is listed, not counted. ship.js has ten,
-    // each a module-scope const that is also a parameter somewhere above it.
-    const dropped = c.found - c.tracked;
-    if (dropped > 0) {
-      const named = (c.line.split("NOT checked: ")[1] || "").split(", ").filter(Boolean);
-      expect(named.length).toBe(dropped);
-      expect(named).toContain("testCommand");
-    }
-  });
-
-  // Found by predicting a battery row and getting 0: making `bumpBindings`
-  // count default values as bindings — `function f(projectRoot = PROJECT_ROOT)`
-  // — drops HARNESS_ROOT and PROJECT_ROOT from ship.js's tracked set, and
-  // nothing in this file noticed. A widening is allowed to cost nothing; it is
-  // NOT allowed to pay for itself by quietly dropping names the check has
-  // tracked since before #598.
-  test("no name the pre-#598 class covered has been dropped from ship.js", () => {
-    const c = coverage(runValidator(SHIP_PATH).out);
-    const named = (c.line.split("NOT checked: ")[1] || "").split(", ").filter(Boolean);
-    // Premise: the list is populated, or this asserts nothing about anything.
-    expect(named.length).toBeGreaterThan(0);
-    expect(named.filter((n) => PRE_598_NAME_CLASS.test(n))).toEqual([]);
-  });
 
   test("a file whose names are all re-bound says so instead of reporting nothing", () => {
     // The state this exists to make visible: a scan that checked NOTHING and
