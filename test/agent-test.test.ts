@@ -206,6 +206,8 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   test("a text-dependents exit of 2 prints UNMEASURED for that router, distinct from an empty selection", () => {
     const dir = textFixture();
+    // #4337: an unreadable merge base is itself named UNMEASURED, so this fixture has one.
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
     const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-stub-")), "text-dependents.ts");
     dirs.push(join(stub, ".."));
     writeFileSync(stub, 'console.error("text-dependents: UNMEASURED — stub"); process.exit(2);\n');
