@@ -75,7 +75,7 @@ describe("decideWaiver (#4187, #4316)", () => {
   test("waives: 3 rounds on one function, 3 different findings, a successor for the last, the owner's label, 0 waivers today", () => {
     const d = decideWaiver(base());
     expect(d.waive).toBe(true);
-    expect((d as { summary: string }).summary).toContain("buildReviewRunScript#0");
+    expect((d as { summary: string }).summary).toContain("lib/x.ts::buildReviewRunScript");
   });
 
   describe("a. one named function, every round", () => {
@@ -267,12 +267,10 @@ describe("functionAt (the span scanner)", () => {
     expect(at(src, 7)).toMatchObject({ status: "outside" });
   });
 
-  test("two same-named functions are two functions", () => {
+  test("a file holding two functions of one name is UNMEASURED, since an ordinal would move across commits", () => {
     const src = "class A {\n  run() {\n    return 1;\n  }\n}\nclass B {\n  run() {\n    return 2;\n  }\n}";
-    const first = at(src, 3);
-    const second = at(src, 8);
-    expect(first).toMatchObject({ status: "in", name: "run" });
-    expect((first as { id: string }).id).not.toBe((second as { id: string }).id);
+    expect(at(src, 3)).toMatchObject({ status: "unmeasured" });
+    expect(at(src, 8)).toMatchObject({ status: "unmeasured" });
   });
 
   test("an unbalanced source, a non-script file and a line past the end are UNMEASURED", () => {

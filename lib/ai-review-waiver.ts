@@ -164,7 +164,11 @@ const CONTROL = new Set(["if", "for", "while", "switch", "catch", "with"]);
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "yield", "await"]);
 /** A word that can only start a statement: seeing one at an expression arrow's own depth ends the arrow (no semicolon). */
 const STATEMENT_START = new Set(["const", "let", "var", "export", "import", "class", "interface", "enum", "if", "for", "while", "switch", "try", "throw", "return"]);
-const ID_START = /[A-Za-z_$#\u0080-￿]/;
+/** Words that join two expressions: a line ending in or starting with one does not end the statement. */
+const OPERATOR_WORDS = new Set(["typeof", "await", "new", "void", "in", "of", "instanceof", "delete", "as", "satisfies", "yield"]);
+/** Punctuation that, opening a line, continues the expression above it. */
+const LINE_CONTINUERS = new Set([".", "?", ":", "+", "-", "*", "/", "%", "&", "|", "^", "<", ">", "=", ",", "=>"]);
+const ID_START =/[A-Za-z_$#\u0080-￿]/;
 const ID_PART = /[A-Za-z0-9_$\u0080-￿]/;
 
 class Unbalanced extends Error {}
@@ -316,7 +320,17 @@ function nameFromAssignment(toks: Tok[], hdrStart: number): string | null {
   let k = hdrStart - 1;
   if (k >= 0 && toks[k].t === "async") k--;
   if (k < 1) return null;
-  if (toks[k].t === ":" && toks[k - 1].kind === "id") return toks[k - 1].t;
+  if (toks[k].t === ":" && toks[k - 1].kind === "id") {
+    // `flag ? noop : (e) => {}` names the branch of a ternary, not a property: it is anonymous.
+    for (let m = k - 2; m >= 0; m--) {
+      const t = toks[m];
+      if (t.kind !== "p") continue;
+      if (CLOSERS.has(t.t)) { m = matchBack(toks, m); if (m < 0) return null; continue; }
+      if (t.t === "?") return null;
+      if ([";", "{", ",", "(", "["].includes(t.t)) break;
+    }
+    return toks[k - 1].t;
+  }
   if (toks[k].t !== "=") return null;
   for (let m = k - 1; m >= 0; m--) {
     const t = toks[m];
@@ -365,6 +379,12 @@ export function functionSpans(src: string): FunctionSpan[] {
       q--;
       if (q < 0) return null;
     }
+    // `class A extends mixin(B) {`: the `)` closes a call in the heritage clause, and the `{` opens a class body.
+    for (let k = q; k >= 0; k--) {
+      const t = toks[k];
+      if (t.kind === "p" && [";", "{", "}"].includes(t.t)) break;
+      if (t.kind === "id" && t.t === "extends") return null;
+    }
     const nameTok = toks[q];
     if (nameTok.kind === "id") {
       if (CONTROL.has(nameTok.t)) return null;
@@ -387,6 +407,18 @@ export function functionSpans(src: string): FunctionSpan[] {
     const t = toks[idx];
     const last = idx > 0 ? toks[idx - 1].line : t.line;
     if (t.kind === "id" && STATEMENT_START.has(t.t)) endPending(stack.length - 1, last);
+    // An expression arrow with no `;` ends where automatic semicolon insertion ends it: at a
+    // line break, unless the line before ends mid-expression or this one continues it.
+    // A line that opens with `(`, `[` or a template could be either, so it is not guessed.
+    if (idx > 0 && t.line > toks[idx - 1].line && pending.length > 0 && pending[pending.length - 1].depth === stack.length && !CLOSERS.has(t.t)) {
+      const prev = toks[idx - 1];
+      const midExpression = (prev.kind === "p" && !CLOSERS.has(prev.t)) || (prev.kind === "id" && OPERATOR_WORDS.has(prev.t));
+      const continues = (t.kind === "p" && LINE_CONTINUERS.has(t.t)) || (t.kind === "id" && OPERATOR_WORDS.has(t.t));
+      if (!midExpression && !continues) {
+        if (t.t === "(" || t.t === "[" || t.t === "tpl") throw new Unbalanced(`line ${t.line} opens with ${t.t} after an arrow body, which may continue it`);
+        endPending(stack.length - 1, last);
+      }
+    }
     if (t.kind !== "p") continue;
     if (t.t === ";" || t.t === ",") {
       // An expression arrow ends at a `;` or `,` on its own depth.
@@ -422,8 +454,8 @@ export type FunctionReading =
 /**
  * The named function the 1-indexed `line` of `source` sits in, by its span:
  * the innermost NAMED function whose header-to-end range holds the line.
- * `id` is `name#k`, k counting same-named functions in file order, so two
- * methods called `run` are two functions. `outside` is a determinate answer
+ * `id` is the name; a file holding two functions of one name is `unmeasured`
+ * (an ordinal moves when one is deleted). `outside` is a determinate answer
  * (top-level code, or only an anonymous callback); `unmeasured` means the
  * scanner could not read the file and nothing is known.
  */
@@ -441,8 +473,12 @@ export function functionAt(file: string, source: string, line: number): Function
   const holding = named.filter(s => s.start <= line && line <= s.end).sort((x, y) => (x.end - x.start) - (y.end - y.start));
   if (holding.length === 0) return { status: "outside" };
   const s = holding[0];
-  const ordinal = named.filter(o => o.name === s.name).indexOf(s);
-  return { status: "in", id: `${s.name}#${ordinal}`, name: s.name as string, start: s.start, end: s.end };
+  // Two functions of one name cannot be told apart across commits (an ordinal moves when one is
+  // deleted), so a file holding two is not read: UNMEASURED, never a guess.
+  if (named.filter(o => o.name === s.name).length > 1) {
+    return { status: "unmeasured", why: `${file} holds more than one function named ${s.name}, so which one a line sits in is not stable across commits` };
+  }
+  return { status: "in", id: s.name as string, name: s.name as string, start: s.start, end: s.end };
 }
 
 // ── 2. a successor key per finding ──────────────────────────────────────────
