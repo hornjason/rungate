@@ -39,7 +39,7 @@ import { isAbsolute, join } from "path";
 import { parseArgs } from "util";
 import { createGitHubClient, listIssueCommentRows, type GitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
-import { attachFileComments, daOwnedFilesNamed, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
+import { attachFileComments, daOwnedAmong, daOwnedFilesNamed, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
 import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel, readReadyFloor } from "../lib/config-readers";
 import {
   ghWithoutGhToken,
@@ -1196,7 +1196,10 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
       const namable = writable.filter(
         i =>
           i.status === READY ||
-          (withoutHeldLabels([i], holdLabels).held.length === 0 && daOwnedFilesNamed(i.body).length === 0),
+          (withoutHeldLabels([i], holdLabels).held.length === 0 &&
+            daOwnedFilesNamed(i.body).length === 0 &&
+            // #4193: a DA-owned file named only in a trusted marked comment is held out too.
+            daOwnedAmong(fileClaims?.filesOf.get(i.number) ?? []).length === 0),
       );
       for (const line of mirrorNamingLines(namable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(`  ${line}`);
       console.log(`    depth: ${cap ?? "UNMEASURED"}. ${selection.why}`);
