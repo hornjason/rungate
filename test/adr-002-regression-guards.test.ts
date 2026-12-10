@@ -24,7 +24,7 @@
  * the guard must not match it.
  */
 import { describe, test, expect } from "bun:test";
-import { existsSync, readFileSync } from "fs";
+import { readFileSync } from "fs";
 import { join } from "path";
 import { stripJsComments } from "../lib/strip-js-comments";
 import { resolveConfig } from "../lib/config-loader";
@@ -117,13 +117,9 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
    * the spawn is gated on the key being present, and a consumer that omits the
    * key resolves to `undefined` rather than to any default.
    */
-  // ADR-051 row 22 deletes workflows/ship.js; until then these guard it, and after it they have nothing to read (#4211).
-  // Skip only once ADR-051 row 22 has deleted every ship workflow; a lone rename of ship.js still fails on the read below.
-  const SHIP_PRESENT = ["ship.js", "ship.run.js", "ship-and-heal.js"].some((f) => existsSync(join(ROOT, "workflows", f)));
-  const SHIP = SHIP_PRESENT ? code("workflows/ship.js") : "";
-  const shipTest = SHIP_PRESENT ? test : test.skip;
+  const SHIP = code("workflows/ship.js");
 
-  shipTest("the rebuild agent spawn is enclosed by an if (rebuildCmd) guard", () => {
+  test("the rebuild agent spawn is enclosed by an if (rebuildCmd) guard", () => {
     const decl = SHIP.indexOf("const rebuildCmd");
     expect(decl, "ship.js no longer declares rebuildCmd").toBeGreaterThan(-1);
 
@@ -154,7 +150,7 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
    * time is the only version in which the command an agent runs is the
    * command the operator wrote.
    */
-  shipTest("the rebuild command's text reaches no prompt — it is read from the resolved config", () => {
+  test("the rebuild command's text reaches no prompt — it is read from the resolved config", () => {
     expect(
       [...SHIP.matchAll(/\$\{rebuildCmd\}/g)].length,
       "ship.js interpolates the restated rebuild command into a prompt again (#1031)",

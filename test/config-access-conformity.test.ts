@@ -162,10 +162,7 @@ describe("SC-1429: the scanners read code, and enough of it", () => {
     // true forever and still fail if the scanner starts blanking literals.
     const got = scanPromptConfigAccess(REPO);
     expect(got.filesScanned, "no workflows were read").toBeGreaterThan(0);
-    expect(got.bytesScanned, "the workflows were read as empty").toBeGreaterThan(
-      // ship.js goes in ADR-051 row 22 (#4211); the workflows left scan to ~83,000 bytes.
-      ["ship.js", "ship.run.js", "ship-and-heal.js"].some((f) => existsSync(join(REPO, "workflows", f))) ? 100_000 : 50_000,
-    );
+    expect(got.bytesScanned, "the workflows were read as empty").toBeGreaterThan(100_000);
 
     const planted = scanPromptConfigAccess(project({
       "workflows/ship.js": [
