@@ -6,7 +6,7 @@
  * reading measures it (`needs: measurement`, ADR-034).
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -27,7 +27,7 @@ const WINDOW = { since: "2026-11-01T00:00:00.000Z", until: "2026-12-01T00:00:00.
 function breakerOf(revert: string, incident: string): BreakerReading {
   const verdict = revert === "ROSE" || incident === "ROSE" ? "TRIPPED" : revert === "HELD" && incident === "HELD" ? "HELD" : "UNMEASURED";
   return readBreaker({
-    verdict, unmeasuredReasons: [], commands: [], ref: "HEAD", sha: HEAD, previous: WINDOW, current: WINDOW,
+    verdict, unmeasuredReasons: [], commands: [], ref: "main", sha: HEAD, previous: WINDOW, current: WINDOW,
     revert: { trend: revert }, incident: { trend: incident },
   } as unknown as GuardrailReading);
 }
@@ -118,7 +118,7 @@ describe("ADR-049: the command a pin spawns", () => {
   test("it prints one reading as JSON for a guardrail file, and exits 1 for one it cannot read", () => {
     const file = join(dir, "open.json");
     writeFileSync(file, JSON.stringify({
-      verdict: "TRIPPED", unmeasuredReasons: [], commands: [], ref: "HEAD", sha: HEAD, previous: WINDOW, current: WINDOW,
+      verdict: "TRIPPED", unmeasuredReasons: [], commands: [], ref: "main", sha: HEAD, previous: WINDOW, current: WINDOW,
       revert: { trend: "ROSE" }, incident: { trend: "HELD" },
     }));
     const ok = quiet(() => main(["--author", "rungate-bot", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", file]));
@@ -127,6 +127,9 @@ describe("ADR-049: the command a pin spawns", () => {
     const bad = quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", join(dir, "nope.json")]));
     expect(bad.code, "a guardrail nobody could read exited zero").toBe(1);
     expect(quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "{}", "--guardrail-file", file])).code).toBe(1);
+    const onHead = join(dir, "on-head.json");
+    writeFileSync(onHead, readFileSync(file, "utf-8").replace('"ref":"main"', '"ref":"HEAD"'));
+    expect(quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", onHead])).code, "a reading taken on HEAD was accepted").toBe(1);
     rmSync(dir, { recursive: true, force: true });
   });
 

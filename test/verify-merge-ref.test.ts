@@ -585,7 +585,7 @@ function plantGuardrail(file: string, trends: { revert: string; incident: string
     : trends.revert === "HELD" && trends.incident === "HELD" ? "HELD" : "UNMEASURED";
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({
-    verdict, unmeasuredReasons: [], commands: [], ref: "HEAD", sha: OPEN_HEAD,
+    verdict, unmeasuredReasons: [], commands: [], ref: "main", sha: OPEN_HEAD,
     previous: window, current: window,
     revert: { trend: trends.revert }, incident: { trend: trends.incident },
   }));

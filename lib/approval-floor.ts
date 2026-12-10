@@ -136,7 +136,12 @@ function flag(argv: readonly string[], name: string): string | undefined {
 
 /** Take the guardrail reading: from a file when given, else from `scripts/guardrail-rates.ts`. */
 function guardrailOf(root: string, file: string | undefined, ref?: string): GuardrailReading {
-  if (file !== undefined) return JSON.parse(readFileSync(file, "utf-8")) as GuardrailReading;
+  if (file !== undefined) {
+    const given = JSON.parse(readFileSync(file, "utf-8")) as GuardrailReading;
+    // #4278: a reading taken on HEAD is the PR's own branch at a pin; a file is no way round the guard.
+    if (given.ref === "HEAD") throw new Error("the guardrail reading was taken on HEAD, the pull request's own branch: read it on the base (--ref)");
+    return given;
+  }
   const script = join(import.meta.dir, "..", "scripts", "guardrail-rates.ts");
   // #4278: the window is read on the ref the caller names (the pull request's
   // base), never on the checkout's HEAD, which at a pin is the PR's own branch:
