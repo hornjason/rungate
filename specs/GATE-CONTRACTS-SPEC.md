@@ -1864,12 +1864,16 @@ told explicitly not to touch this file; that instruction is why the split
 survives, and the remainder is recorded here rather than left to be found.
 
 - [x] SC-1718: test/gate-env-expressibility.test.ts contains [the written answer names both ports - the verdict token and the record-env site] — AC-6's four elements, asserted over the prose rather than over a summary of it, because an answer nobody can check is the thing #274 asked for instead of a check
-- [x] SC-1719: test/gate-env-expressibility.test.ts contains [the answer describes the tree it is about - not the tree it was written from] — the two sites #274 named are re-measured against source on every run, so the day one of them moves this section stops being true quietly
+- [ ] SC-1719: test/gate-env-expressibility.test.ts contains [the answer describes the tree it is about - not the tree it was written from] — the two sites #274 named are re-measured against source on every run, so the day one of them moves this section stops being true quietly
 - [x] SC-1720: test/gate-env-expressibility.test.ts contains [the gate checks' own loader is still monolith-only - and the suite check returns before asserting] — the gap the answer records, asserted as a fact about the source so closing it turns this red and whoever closes it has to update the written answer
+
+SC-1719 is retired, unticked the way CRC-M19 retired CRC-M18 (CRC-M21, ADR-051, #4213): the test that re-measured the two `ship.js` sites the answer describes read the file CRC-M20 deletes, and it was deleted with it. SC-1718 and SC-1720 keep their tests. If a measured miss turns up, it is a new criterion with its own evidence, never a re-tick of this one.
 
 ### What was broken to prove it (SC-1718..SC-1720)
 
-Over the three tests in `test/gate-env-expressibility.test.ts`. Predictions
+Over the tests in `test/gate-env-expressibility.test.ts` as they stood before
+#4213 retired SC-1719: the rows below that mutate `ship.js` are a historical
+record, and nothing runs them now. Predictions
 written before the battery ran; two rows missed and both are recorded.
 
 | Mutation | Predicted | Red |
@@ -1904,8 +1908,8 @@ the file can pass without the section, which is what the row was for.
 ## Citing source by what it says, not by where it sits (#514)
 
 This document cited seven source locations by line number. Three sat under
-`test/gate-env-expressibility.test.ts` SC-1719, which checks them rather than
-believing them; keeping that green cost three hand edits of five numbers
+`test/gate-env-expressibility.test.ts` SC-1719 (retired in #4213 with the
+file it read), which checked them rather than believing them; keeping that green cost three hand edits of five numbers
 across two PRs, because every insertion into `workflows/ship.js` moves them.
 
 The other four had no guard, and this is the measurement the issue predicted
