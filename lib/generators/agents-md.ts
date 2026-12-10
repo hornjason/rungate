@@ -335,6 +335,48 @@ ${repoLine}${makeTargets}
  */
 export { isHarnessItself };
 
+/**
+ * The paths that load each rule this repository would otherwise load at
+ * launch for every worker (#4266). A worker starts near 50k of its 120k, and
+ * `bun scripts/worker-context.ts` reads which share is rungate's own. Only
+ * the harness itself is scoped: a consumer's layout is not known here, so a
+ * consumer's copy keeps loading at launch, as it did.
+ */
+export const HARNESS_RULE_SCOPES: Readonly<Record<string, readonly string[]>> = {
+  "docs-routing.md": ["docs/**", "specs/**", "reference/**"],
+  "parallel-sessions.md": [
+    ".claude/file-claims/**",
+    "specs/sc-reservations.json",
+    "scripts/claim-files.ts",
+    "scripts/verify-merge-ref.ts",
+    "scripts/pr-wait.ts",
+    "scripts/worktree-census.ts",
+    "scripts/report-provenance.ts",
+  ],
+  "key-files.md": [
+    "project-state.json",
+    "PROJECT-STATE.md",
+    "SUCCESS.md",
+    "package.json",
+    "tsconfig.json",
+    "CODE-MAP.md",
+  ],
+  "ship-workflow.md": [
+    ".claude/commands/**",
+    "workflows/ship.js",
+    "workflows/ship.run.js",
+    "scripts/check-launch-base.ts",
+  ],
+};
+
+/** Insert a `paths:` list after the frontmatter's `description:` line, for the harness only. */
+export function withHarnessScope(root: string, filename: string, content: string): string {
+  const paths = HARNESS_RULE_SCOPES[filename];
+  if (!paths || !isHarnessItself(root)) return content;
+  const block = `paths:\n${paths.map(p => `  - "${p}"`).join("\n")}\n`;
+  return content.replace(/^(description: .*\n)/m, `$1${block}`);
+}
+
 export function generateScopedRules(scan: ProjectScan): GeneratedRule[] {
   const {
     keyFiles,
@@ -1037,5 +1079,5 @@ again.
 `,
   });
 
-  return rules;
+  return rules.map(r => ({ ...r, content: withHarnessScope(scan.root, r.filename, r.content) }));
 }
