@@ -747,6 +747,22 @@ describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE
     const rows = [{ scId: "AC-1", verdict: "PASS" }];
     expect(computeVerdict(rows, requiredCriterionIds(["AC-1: x", "AC-UI-2: y"], [])).verdict).toBe("INCONCLUSIVE");
   });
+  test("mergeQuinnCriteria runs before the top-level consts are initialised and must not read them (#4321 review TDZ)", () => {
+    const from = PROVE_SOURCE.indexOf("function mergeQuinnCriteria(");
+    const to = PROVE_SOURCE.indexOf("const CRITERION_ID");
+    expect(from).toBeGreaterThan(-1);
+    expect(to).toBeGreaterThan(from);
+    // Only the text before the first criterion const: calling it here is what line 551 does at run time.
+    const early = new Function(`${PROVE_SOURCE.slice(from, to)}\nreturn { mergeQuinnCriteria, quinnIds };`)() as {
+      mergeQuinnCriteria: (rows: R[], quinn: R[] | undefined, owed?: string[]) => R[];
+      quinnIds: (e: string[]) => string[];
+    };
+    expect(early.quinnIds(["AC-2, CRC-M21"])).toEqual(["AC-2", "CRC-M21"]);
+    expect(() => early.mergeQuinnCriteria([], undefined, ["AC-2"])).not.toThrow();
+  });
+  test("a semicolon separates ids in a criterion lead, as it does in quinnNeeded", () => {
+    expect(requiredCriterionIds(["AC-2; AC-3: x"], [])).toEqual(["AC-2", "AC-3"]);
+  });
   test("a criterion that opens with no id adds no required id, not its first word", () => {
     expect(requiredCriterionIds(["The banner renders on load"], [])).toEqual([]);
     const rows = [{ scId: "AC-1", verdict: "PASS" }];

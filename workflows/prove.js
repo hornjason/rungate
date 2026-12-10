@@ -718,7 +718,9 @@ function mergeRevalidated(prev, fresh) {
 
 // quinnNeeded is free text: "AC-2", "AC-2: prose", or a list "AC-2, AC-3".
 // Read every id before a colon, split on whitespace, comma, semicolon, "and".
-function isCriterionToken(t) { return new RegExp('^' + CRITERION_ID + '$', 'i').test(String(t).replace(/\.$/, '')) }
+// A hoisted function, not a top-level const read at run time: quinnIds runs (line ~551) before the const below is initialised.
+function criterionIdSource() { return '[A-Za-z]+(?:-[A-Za-z0-9]+)*-[A-Za-z]*\\d+[A-Za-z0-9]*' }
+function isCriterionToken(t) { return new RegExp('^' + criterionIdSource() + '$', 'i').test(String(t).replace(/\.$/, '')) }
 function quinnIds(entries) {
   const ids = []
   for (const e of (entries || [])) {
@@ -766,8 +768,8 @@ function computeVerdict(criteriaResults, requiredIds) {
 // "**"): "AC-2", "AC-2: x", "CRC-M21 and CRC-M22: x". An entry that opens with
 // no id cannot be matched to a row, so it adds nothing: it is not read as its
 // first word, which no row could ever carry. quinnNeeded keeps quinnIds' reading.
-const CRITERION_ID = '[A-Za-z]+(?:-[A-Za-z0-9]+)*-[A-Za-z]*\\d+[A-Za-z0-9]*'
-const CRITERION_SEP = '(?:,\\s*and\\b|,|\\band\\b|&|/|\\+)'
+const CRITERION_ID = criterionIdSource()
+const CRITERION_SEP = '(?:,\\s*and\\b|,|;|\\band\\b|&|/|\\+)'
 const CRITERION_LEAD = new RegExp(`^(${CRITERION_ID}(?:\\s*${CRITERION_SEP}\\s*${CRITERION_ID})*)`, 'i')
 function criterionLeadIds(text) {
   const body = String(text).replace(/^[\s>*_`#+-]*(?:\[[ xX]\]\s*)?(?:\d+[.)]\s+)?[*_`]*/, '')
