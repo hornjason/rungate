@@ -1,0 +1,19 @@
+{
+  "claims": [
+    {
+      "owner": "w/4207-nuc-w169",
+      "paths": [
+        "test/run-branch-restore-exits.test.ts",
+        "test/run-branch-start.test.ts",
+        "test/scope-denylist.test.ts",
+        "test/security-verdict-blocks.test.ts",
+        "test/slug-derivation.test.ts",
+        "test/source-slice-structural.test.ts",
+        "test/spec-compliance-config.test.ts",
+        "test/stale-fail-rereview.test.ts",
+        "test/strip-js-comments.test.ts"
+      ],
+      "issue": 4207
+    }
+  ]
+}
