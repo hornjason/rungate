@@ -12,8 +12,7 @@
         "test/stale-fail-rereview.test.ts",
         "test/prior-work-detection.test.ts",
         "test/retire-ship-criteria-declared.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        ".claude/behavioral-ratchet/CRC-M21.json"
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 4288
     }
