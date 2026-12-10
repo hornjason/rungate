@@ -257,7 +257,8 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
     test("a responder already answering before the start is not counted as started, and the start is gated on a free address", () => {
       expect(src).toContain("label: 'prove-container-preflight'");
       expect(src).toMatch(/if \(proveUpCmd && proveAddressFree && proveHost && provePort\) \{\n\s+proveStartIssued = true\n\s+const upResult = await agent/);
-      expect(src).toMatch(/proveAddressFree = preHealth !== null && !containerReadsHealthy\(preHealth\)/);
+      expect(src).toMatch(/proveAddressFree = typeof preHealth\?\.httpCode === 'number' && !containerReadsHealthy\(preHealth\)/);
+      expect(src).not.toMatch(/proveAddressFree = preHealth !== null/);
     });
 
     test("prove-down runs only when this run issued a start, not for a responder the preflight refused", () => {

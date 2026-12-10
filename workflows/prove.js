@@ -494,8 +494,8 @@ You have ONE task: read what already answers on the prove container's address. R
 
 ${proveHealthCurl}
       `, { label: 'prove-container-preflight', phase: 'Validate', schema: CONTAINER_HEALTH_SCHEMA })
-      proveAddressFree = preHealth !== null && !containerReadsHealthy(preHealth)
-      if (!proveAddressFree) log(`WARN: ${preHealth === null ? 'the pre-start health read returned nothing' : 'a responder already answers on the prove container address before the start'} — a container this run did not start is not evidence, so it is not counted as started`)
+      proveAddressFree = typeof preHealth?.httpCode === 'number' && !containerReadsHealthy(preHealth)
+      if (!proveAddressFree) log(`WARN: ${typeof preHealth?.httpCode !== 'number' ? 'the pre-start health read returned no status code' : 'a responder already answers on the prove container address before the start'} — a container this run did not start is not evidence, so it is not counted as started`)
     }
 
     if (proveUpCmd && proveAddressFree && proveHost && provePort) {
