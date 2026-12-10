@@ -65,6 +65,13 @@ if (!existsSync(join(root, ".git", "hooks"))) {
   refuse(`${root} has no .git/hooks folder, so no hook was written. Run it from the root of a git checkout.`);
 }
 
+// `core.hooksPath` redirects git away from `.git/hooks`: a hook written there
+// never runs, and reporting CREATED would be the silent success this command exists to end.
+const hooksPath = spawnSync("git", ["-C", root, "config", "--get", "core.hooksPath"], { encoding: "utf-8" });
+if (hooksPath.status === 0 && hooksPath.stdout.trim()) {
+  refuse(`core.hooksPath is set to ${hooksPath.stdout.trim()}, so git never runs hooks from ${root}/.git/hooks and no hook was written. Unset it (git config --unset core.hooksPath) or install the hooks there by hand.`);
+}
+
 const actions: string[] = [];
 createGitHooks(root, actions);
 for (const line of actions) console.log(line);

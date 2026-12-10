@@ -120,4 +120,14 @@ describe("rungate install-hooks (#4292)", () => {
     expect(run.status).toBe(1);
     expect(run.err).toContain(".git/hooks");
   });
+
+  test("a checkout whose core.hooksPath redirects git is refused and nothing is written", () => {
+    const root = tempRepo();
+    expect(spawnSync("git", ["-C", root, "config", "core.hooksPath", ".githooks"]).status).toBe(0);
+    const run = installHooks(root);
+    expect(run.status).toBe(1);
+    expect(run.err).toContain("core.hooksPath");
+    expect(run.out).not.toContain("CREATED");
+    expect(readdirSync(join(root, ".git", "hooks"))).toEqual([]);
+  });
 });
