@@ -601,10 +601,10 @@ describe("#4165: a DA-owned file named only in a trusted marked comment is still
     expect(daOwnedAmong(r.files)).toEqual(["SUCCESS.md"]);
   });
 
-  test("a bare root DA-owned name reads; any other bare name still does not", () => {
+  test("a bare root DA-owned name reads in a marked comment, next to another bare root name (#4193)", () => {
     for (const name of ["SUCCESS.md", "PROJECT-STATE.md", "project-state.json"]) {
       const r = issueFilesReading(none, marked(`<!-- rungate:files -->\n- ${name}\n- README.md`));
-      expect(r.files).toEqual([name]);
+      expect(r.files).toEqual([name, "README.md"]);
       expect(daOwnedAmong(r.files)).toEqual([name]);
     }
   });
@@ -621,5 +621,40 @@ describe("#4165: a DA-owned file named only in a trusted marked comment is still
   test("an ordinary comment list names no DA-owned file (the case can fail)", () => {
     const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- `lib/a.ts`"));
     expect(daOwnedAmong(r.files)).toEqual([]);
+  });
+});
+
+describe("#4193: a marked comment's lines read a bare root name with an extension; prose keeps the slash rule", () => {
+  const marked = (body: string) =>
+    [{ body, user: { login: "rungate-bot" }, author_association: "OWNER", created_at: "2026-12-09T00:00:00Z" }] as any;
+  const none = "## Files this will change\n\nNot named yet\n";
+
+  test("a trusted marked comment listing SUCCESS.md yields SUCCESS.md, and README.md too", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- SUCCESS.md\n- README.md\n- `lib/a.ts`"));
+    expect(r.files).toEqual(["SUCCESS.md", "README.md", "lib/a.ts"]);
+    expect(daOwnedAmong(r.files)).toEqual(["SUCCESS.md"]);
+  });
+
+  test("a prose line naming SUCCESS.md in a body's Files section is still not a path for declaredFiles", () => {
+    expect(declaredFiles("## Files this will change\n\nSee SUCCESS.md for the rule.\n- README.md\n")).toEqual([]);
+  });
+
+  test("a prose line in a marked comment (more than one word, no list item) is not read", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- see SUCCESS.md for why\n- lib/a.ts"));
+    expect(r.files).toEqual(["lib/a.ts"]);
+  });
+
+  test("an extension-less or URL bare word in a marked line still reads nothing", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- Makefile\n- https://x.io/a.md\n- e.g."));
+    expect(r.files).toEqual([]);
+  });
+
+  test("two cards whose marked comments both name README.md collide on it", () => {
+    const issue = (number: number): any => ({
+      number,
+      body: none,
+      fileComments: marked("<!-- rungate:files -->\n- README.md"),
+    });
+    expect(fileOverlapGroups([issue(1), issue(2)]).map(c => c.file)).toEqual(["README.md"]);
   });
 });
