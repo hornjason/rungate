@@ -497,8 +497,8 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     script: "scripts/guardrail-rates.ts",
     summary: "Revert and incident rates over a window and the one before it, and whether either rose",
     usage:
-      "rungate guardrail-rates [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] [--ref <ref>] [--project-root <dir>] [--json]   " +
-      "(a reading always exits 0, UNMEASURED naming why; a bad argument exits 2)",
+      "rungate guardrail-rates [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] --ref <ref> [--project-root <dir>] [--json]   " +
+      "(a reading always exits 0, UNMEASURED naming why; a bad argument, a missing --ref included, exits 2)",
   },
   // Reads a `gh pr view`-shaped payload on stdin, which the dispatcher passes
   // through (`stdio: "inherit"`), or `--fixture` offline.

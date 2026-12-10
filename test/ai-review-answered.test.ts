@@ -600,6 +600,59 @@ describe("ai-review-answered: a reply reads the head's measured round (#4022)", 
     expect(r.status!.description).toContain("no measured round");
   });
 
+  // #4234: the round shape fleetglass #470's ledger carries at the head the status
+  // read "no measured round" on (head 3f2359549, rungate 0.8.61): the sixteen keys its
+  // rounds carry (none named `measured`; the writer can also record `unchanged`,
+  // `remedies_dropped` and `unmeasured`), with three rounds on the one head.
+  const REAL_ROUND = (verdict: string, findings: unknown) => ({
+    at: "2026-12-09T18:40:00Z",
+    sha: HEAD,
+    merge: "",
+    run: "48355723622",
+    attempt: 1,
+    identity: "file+text+summary@v1",
+    version: "0.8.61",
+    round: 2,
+    turns: 12,
+    verdict,
+    review_scope: "full",
+    scope_reads: 3,
+    digest: "d",
+    base: OLD,
+    findings,
+    posted: 0,
+  });
+  const realLedger = (rounds: unknown[]) => ({
+    id: 1,
+    body: `<!-- rungate:ai-review-ledger:v1 -->\n\`\`\`json\n${JSON.stringify({ truncated: 0, rounds })}\n\`\`\``,
+    user: { login: "github-actions[bot]", type: "Bot" },
+  });
+
+  for (const oldGh of [false, true]) {
+    test(`rounds in the writer's own shape, verdict PASS, on a success run: covered (oldGh ${oldGh})`, () => {
+      const r = runScript({
+        threads: answered(),
+        runs: ranOk,
+        comments: [[other], [realLedger([REAL_ROUND("BLOCK", [{}]), REAL_ROUND("PASS", []), REAL_ROUND("PASS", [{}, {}])])]],
+        trigger: "reply",
+        oldGh,
+      });
+      expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+      expect(r.status!.description).not.toContain("no measured round");
+    });
+  }
+
+  test("control: a round with a null findings payload is still 'no measured round'", () => {
+    const r = runScript({
+      threads: answered(),
+      runs: ranOk,
+      comments: [[other], [realLedger([REAL_ROUND("PASS", null)])]],
+      trigger: "reply",
+    });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("no measured round");
+  });
+
   test("a comments read that fails says the ledger was not read, and why, not 'no review ran'", () => {
     const r = runScript({ threads: answered(), runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "reply", commentsFail: true });
     expect(r.status).toMatchObject({ state: "error" });

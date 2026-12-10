@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4227-rg-w451",
+      "paths": [
+        "lib/hand-edits.ts",
+        "scripts/hand-edits.ts",
+        "test/hand-edits.test.ts",
+        "test/hand-edits-script.test.ts"
+      ],
+      "issue": 4227
+    }
+  ]
+}

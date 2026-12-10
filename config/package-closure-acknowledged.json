@@ -68,11 +68,6 @@
     },
     {
       "file": "gates/schema-parity.test.ts",
-      "violation": "gates/schema-parity.test.ts reads join(GATES_DIR, \"..\", \"workflows\", \"ship.js\") at runtime -> workflows/ship.js, which files[] does not publish",
-      "reason": "A development test that ships only because gates/ publishes whole; it reads the repo's own workflows/ and gates/ and is run from a checkout, never from the tarball."
-    },
-    {
-      "file": "gates/schema-parity.test.ts",
       "violation": "gates/schema-parity.test.ts: join(GATES_DIR, name) has an argument derived from this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "A development test that ships only because gates/ publishes whole; it reads the repo's own workflows/ and gates/ and is run from a checkout, never from the tarball."
     },

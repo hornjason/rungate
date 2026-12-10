@@ -101,7 +101,7 @@ describe("no bare catch remains around scanner.ts's config read", () => {
 
 describe("the container rebuild command never reaches an agent unguarded", () => {
   /**
-   * `workflows/ship.js` interpolates `container.rebuildCommand` into an agent
+   * `workflows/ship.js` (retired, #4219) interpolated `container.rebuildCommand` into an agent
    * prompt verbatim, as that agent's sole instruction:
    *
    *   You have ONE task: rebuild the test container. Run this EXACT command
@@ -117,52 +117,9 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
    * the spawn is gated on the key being present, and a consumer that omits the
    * key resolves to `undefined` rather than to any default.
    */
-  const SHIP = code("workflows/ship.js");
-
-  test("the rebuild agent spawn is enclosed by an if (rebuildCmd) guard", () => {
-    const decl = SHIP.indexOf("const rebuildCmd");
-    expect(decl, "ship.js no longer declares rebuildCmd").toBeGreaterThan(-1);
-
-    const guard = SHIP.indexOf("if (rebuildCmd)", decl);
-    const prompt = SHIP.indexOf("ONE task: rebuild the test container", decl);
-
-    expect(guard, "the if (rebuildCmd) guard is gone").toBeGreaterThan(-1);
-    expect(prompt, "the rebuild prompt is gone — if it moved, move this guard with it").toBeGreaterThan(-1);
-    expect(
-      guard,
-      "the rebuild agent prompt is no longer inside the if (rebuildCmd) guard",
-    ).toBeLessThan(prompt);
-  });
-
-  /**
-   * This used to read "the interpolation appears only after the guard", and
-   * it asserted that at least one `${rebuildCmd}` interpolation existed.
-   *
-   * #1031 removed the interpolation, which makes the old assertion require
-   * the presence of the thing this guard worries about. The property it was
-   * reaching for is unchanged and now holds more strongly: the command's
-   * TEXT reaches no prompt at all. `rebuildCmd` survives only as the boolean
-   * the `if` above tests.
-   *
-   * Why that is stronger rather than lateral: the value ship.js holds is the
-   * setup agent's restatement of a config file it cannot read (#69), not the
-   * file. Reading the command out of `resolved-config.json` at execution
-   * time is the only version in which the command an agent runs is the
-   * command the operator wrote.
-   */
-  test("the rebuild command's text reaches no prompt — it is read from the resolved config", () => {
-    expect(
-      [...SHIP.matchAll(/\$\{rebuildCmd\}/g)].length,
-      "ship.js interpolates the restated rebuild command into a prompt again (#1031)",
-    ).toBe(0);
-
-    const prompt = SHIP.indexOf("ONE task: rebuild the test container");
-    expect(SHIP.indexOf("c.container.rebuildCommand"), "the rebuild step no longer reads the command from a file").toBeGreaterThan(-1);
-    expect(
-      SHIP.indexOf("resolved-config.json", prompt),
-      "the rebuild prompt no longer names resolved-config.json, so where the command comes from is unstated",
-    ).toBeGreaterThan(prompt);
-  });
+  // The two tests that read `workflows/ship.js` for the `if (rebuildCmd)` gate
+  // and for the absence of a `${rebuildCmd}` interpolation went with that file
+  // (#4219, ADR-051): the pipeline that held the rebuild step is retired.
 
   test("a container block without rebuildCommand resolves to undefined, not a default", () => {
     const TMP = mkdtempSync(join(tmpdir(), "rungate-adr002-guard3-"));

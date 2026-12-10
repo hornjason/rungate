@@ -244,38 +244,7 @@ describe("#217 SC-859: the refusal reaches the gate, it is not merely computed",
   });
 });
 
-describe("#217 SC-859: ship.js refuses rather than rewriting the AC", () => {
-  const shipSource = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
-
-  test("the silent threshold rewrite is gone", () => {
-    // A silently repaired AC is a changed acceptance criterion nobody
-    // reviewed. Asserted on the LOG LINE the repair emitted, because that
-    // string is what a reader of a past run actually saw.
-    expect(
-      shipSource,
-      "ship.js still rewrites a 'contains' threshold into '>= 1' behind the user's back",
-    ).not.toContain("returns count, changed 'contains'");
-  });
-
-  test("the evidence-type upgrade only changes a threshold it changed the command for", () => {
-    // P1-4 appends `| wc -l` to satisfy the evidence-type ratio, and a
-    // threshold must follow a command it actually rewrote. The `grep -c`
-    // branch leaves the command alone, so rewriting its threshold there was
-    // the same unreviewed edit wearing the upgrade's hat — and it made the
-    // measured AC from wf_5e3ed885-98c unreachable by the refuser.
-    const start = shipSource.indexOf("P1-4: Enforce evidence-type-ratio");
-    const block = shipSource.slice(start, shipSource.indexOf("DECOMPOSE_REQUIRED gate", start));
-    expect(start, "the P1-4 block moved or was renamed").toBeGreaterThan(-1);
-    const rewriteAt = block.indexOf("op = '>='");
-    const elseAt = block.indexOf("| wc -l | tr -d");
-    expect(rewriteAt, "the threshold rewrite is gone from the branch that appends | wc -l")
-      .toBeGreaterThan(elseAt);
-    expect(
-      block.slice(0, elseAt),
-      "the grep -c branch still rewrites a threshold whose command it did not touch",
-    ).not.toContain("op = '>='");
-  });
-
+describe("#217: the refuser is defined once", () => {
   test("the refuser has exactly one definition", () => {
     const lib = readFileSync(join(REPO_ROOT, "lib", "evidence-satisfiability.ts"), "utf-8");
     expect(lib.match(/export function satisfiabilityRefusal\b/g) ?? []).toHaveLength(1);

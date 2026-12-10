@@ -13,7 +13,7 @@
  * |---|---|---|---|
  * | `command-parity` | `.claude/rungate/config.json` | `AGENTS.md`, `ci.yml`, the scaffold | #621 |
  * | `toolchain-parity` | `.bun-version` / `ci.bunVersion` | every workflow's `setup-bun`, the running runtime | #622, #622b, #622c |
- * | `transport-parity` | the evidence-command transport | `workflows/ship.run.js`'s bundled copy and `workflows/ship.js`'s call sites | #614, #600 |
+ * | `transport-parity` | the evidence-command transport | `lib/evidence-command-transport.ts`'s round trip through a shell | #614, #600 |
  * | `probe-honesty` | an external tool's absence | a check reading one boolean | #597 |
  * | `field-reachability` | whatever writes the shared state | every gate that reads it | #530, #611 |
  * | `write-accountability` | code that writes a tracked file | git, and the managed-file table | #624 |
@@ -87,7 +87,6 @@ import {
 import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION } from "../lib/google-auth-action";
 import { acPayloadReadExpression, acPayloadShellArgument } from "../lib/evidence-command-transport";
-import { BUNDLE_END, BUNDLE_START } from "./build-workflow-launch";
 import { testCommandDecision } from "../lib/test-command";
 import {
   AGENTS_MD,
@@ -533,25 +532,25 @@ export function toolchainParity(root: string, running: string = Bun.version): Ca
 // ── category 3: transport parity ────────────────────────────────────────────
 //
 // ENFORCED LIMIT, because this is the one category in this file that EXECUTES
-// rather than reads: proving two transports agree means RUNNING both, so it
-// evaluates the bundled lib region of the inspected tree's `workflows/ship.run.js`
-// through `new Function` and spawns one `bun -e`. `--root` chooses that tree,
-// so on a foreign root this category would compile code the caller named.
+// rather than reads: it spawns one `bun -e` over the library transport. Until
+// the ship workflow was deleted (#4217, ADR-051) it also evaluated the bundled
+// lib region of the inspected tree's launch file through `new Function`, and
+// `--root` chose that tree, so on a foreign root it would have compiled code
+// the caller named.
 //
 // The first draft of this file wrote that limit down as prose — "first-party
 // by assumption, do not point it at a tree you would not run `bun test` in" —
 // and a security review was right to flag it. A stated assumption nothing
-// executes is this repository's own named defect, and writing it two lines
-// above the `new Function` that ignores it is that defect at its purest.
+// executes is this repository's own named defect.
 //
-// So it is a refusal now. `transportIsFirstParty` is the single binding that
+// So it is a refusal. `transportIsFirstParty` is the single binding that
 // decides, and a foreign root reports UNMEASURED — never PASS, which is the
-// distinction AC-4 exists for. Nothing is lost by this: AC-5 drives its
-// `git archive` export through `commandParity`, which only reads.
+// distinction AC-4 exists for. The refusal stays after the launch-file read
+// went: the remaining probe still runs this tree's library, and a reading of
+// another tree would be a reading of nothing.
 //
-// `test/evidence-command-roundtrip.test.ts` has extracted and executed the
-// same block since #614, and still does. The difference is that a test has no
-// `--root`: it can only ever mean this tree.
+// `test/evidence-command-roundtrip.test.ts` drives the same library round trip,
+// and has no `--root`: it can only ever mean this tree.
 
 /**
  * A payload built to be destroyed by a shell.
@@ -598,13 +597,13 @@ export function transportParity(root: string): CategoryReport {
   // LIMIT above: a foreign root is a tree whose code this category would run.
   if (!transportIsFirstParty(root)) {
     return categoryReport("transport-parity", TRANSPORT_TITLE, {
-      visible: 3,
+      visible: 1,
       sites: [],
       violations: [],
       unmeasured: [
         unmeasurable(
           "unresolved-source",
-          "workflows/ship.run.js — the launch bundle's transport",
+          "lib/evidence-command-transport.ts — the round trip",
           `transport parity executes the inspected tree's own code, so it is measured only against ${REPO_ROOT}; ` +
             `${root} is a different tree and nothing in it was compiled or run`,
         ),
@@ -648,78 +647,8 @@ export function transportParity(root: string): CategoryReport {
     }
   }
 
-  // 2. The transport the launch file runs, driven over the same payload: the
-  //    bundled lib region of the committed workflows/ship.run.js, read from
-  //    the file rather than rebuilt from lib/, so an edit to the launch file
-  //    is what this measures (#2730 review). ship.js held a hand copy until
-  //    SC-2775 wave 6b.
-  const shipPath = join(root, "workflows", "ship.js");
-  const launchPath = join(root, "workflows", "ship.run.js");
-  if (!existsSync(shipPath)) {
-    unmeasured.push(unmeasurable("absent-file", "workflows/ship.js", `workflows/ship.js does not exist under ${root}`));
-  } else {
-    const shipSource = readFileSync(shipPath, "utf-8");
-    try {
-      const launchSource = readFileSync(launchPath, "utf-8");
-      const start = launchSource.indexOf(BUNDLE_START);
-      const end = launchSource.indexOf(BUNDLE_END);
-      if (start === -1 || end < start) throw new Error("workflows/ship.run.js carries no bundled lib region");
-      const launched = new Function(
-        `${launchSource.slice(start + BUNDLE_START.length, end)}\nreturn { acPayloadShellArgument, acPayloadReadExpression }`,
-      )() as {
-        acPayloadShellArgument: (acs: unknown) => string;
-        acPayloadReadExpression: () => string;
-      };
-      const launchedArgument = launched.acPayloadShellArgument(acs);
-      sites.push({
-        site: "workflows/ship.run.js — the launch bundle's transport",
-        value: launchedArgument === argument ? "byte-identical to the library" : launchedArgument,
-      });
-      if (launchedArgument !== argument || launched.acPayloadReadExpression() !== acPayloadReadExpression()) {
-        violations.push(
-          `the launch bundle's transport disagrees with lib/evidence-command-transport.ts on the same payload`,
-        );
-      }
-    } catch (e) {
-      unmeasured.push(
-        unmeasurable("unresolved-source", "workflows/ship.run.js — the launch bundle's transport", firstLine(e)),
-      );
-    }
-
-    // 3. The call sites. The payload must sit AFTER the closing quote of the
-    //    `bun -e "…"` program as a single-quoted argument; interpolating it
-    //    into the program is the #614 defect itself.
-    const writeAcCalls = [...shipSource.matchAll(/writeACs\(/g)].length;
-    const argumentUses = [...shipSource.matchAll(/\$\{acPayloadShellArgument\(/g)].length;
-    const readUses = [...shipSource.matchAll(/\$\{acPayloadReadExpression\(\)\}/g)].length;
-    const interpolated = [...shipSource.matchAll(/JSON\.stringify\(\s*discovery\.acs/g)].length;
-    if (writeAcCalls === 0) {
-      unmeasured.push(
-        unmeasurable("unresolved-source", "workflows/ship.js — the writeACs call sites", "no writeACs call was found"),
-      );
-    } else {
-      sites.push({
-        site: "workflows/ship.js — the writeACs call sites",
-        value: `${writeAcCalls} call(s), ${argumentUses} single-quoted payload argument(s), ${readUses} argv read(s)`,
-      });
-      if (argumentUses < writeAcCalls || readUses < writeAcCalls) {
-        violations.push(
-          `workflows/ship.js has ${writeAcCalls} writeACs call(s) but ${argumentUses} single-quoted payload ` +
-            `argument(s) and ${readUses} argv read(s) — a call that does not use both is carrying agent-authored ` +
-            `text where a shell looks (#614)`,
-        );
-      }
-      if (interpolated > 0) {
-        violations.push(
-          `workflows/ship.js interpolates discovery.acs into a prompt ${interpolated} time(s); inside a double-quoted ` +
-            `shell string a \`$\` is expanded, which is #614 verbatim`,
-        );
-      }
-    }
-  }
-
   return categoryReport("transport-parity", TRANSPORT_TITLE, {
-    visible: 3,
+    visible: 1,
     sites,
     violations,
     unmeasured,
@@ -1149,9 +1078,6 @@ export const KNOWN_UNDECLARED_WRITES: Record<string, string> = {
     "the same run (`git commit`, SC-2855, #4074); the commit runs through an injected exec, which the reader here cannot follow",
   "scripts/sync-spec-tests.ts → test/spec-compliance-auto.test.ts": "generated test file, regenerated on demand",
   "scripts/generate-spec-template-patterns.ts → specs/SPEC-TEMPLATE.md": "generated spec template",
-  "scripts/build-workflow-launch.ts → workflows":
-    "the generated ship launch file (#2287, ADR-017): whoever edits workflows/ship.js rebuilds and commits " +
-    "workflows/ship.run.js in the same pull request, and test/workflow-launch-build.test.ts refuses a stale one",
   "scripts/nightly-review.ts → .github":
     "the repository-owned nightly review workflow (#1667): whoever changes its generator or the PR reviewer it " +
     "borrows from re-runs `write` and commits .github/workflows/nightly-review.yml in the same pull request, and " +

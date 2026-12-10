@@ -720,7 +720,19 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: its citations resolve", () => {
   test("every repo path the spec cites exists", () => {
     // A spec that says a mechanism shipped, naming a file that is not there,
     // is the drift this document exists to prevent — pointed the other way.
-    const missing = citedPaths(body!).filter(p => !existsSync(join(REPO, p)));
+    // CRC-M20 and CRC-M21 name the ship pipeline files they delete, and say they
+    // do not exist (ADR-051). Those five citations are the criterion's own text,
+    // so they are the only paths allowed to be absent.
+    const RETIRED_BY_CRC_M20 = new Set([
+      "scripts/build-workflow-launch.ts",
+      "workflows/batch-ship.js",
+      "workflows/ship-and-heal.js",
+      "workflows/ship.js",
+      "workflows/ship.run.js",
+    ]);
+    const missing = citedPaths(body!).filter(
+      p => !RETIRED_BY_CRC_M20.has(p) && !existsSync(join(REPO, p)),
+    );
     expect(
       missing,
       `${SPEC} cites ${missing.length} path(s) that do not exist. Either the artefact moved ` +

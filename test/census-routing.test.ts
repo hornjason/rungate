@@ -1790,7 +1790,6 @@ describe("#1547: the routed set is complete over the census of the test populati
       "test/scratch-cleanup.test.ts",
       "test/consumer-no-rebuild-delegation.test.ts",
       "test/ai-review-runner-shell-parity.test.ts",
-      "test/unit/ambiguous-anchor.test.ts",
     ]) {
       expect(
         population,
@@ -1820,19 +1819,23 @@ describe("#1547: the routed set is complete over the census of the test populati
   // the router would have run the suite, and the check that is supposed to
   // notice the suite was missing could not see it to ask.
   test("the population reaches suites in subdirectories of test/", () => {
-    const population = testPopulationCensusSuites(REPO);
-    const nested = population.filter(p => p.slice("test/".length).includes("/"));
-    expect(
-      nested,
-      "no suite below the top level of test/ is in the population. test/unit/ holds 67 " +
-        "suites and test/unit/ambiguous-anchor.test.ts scans test/ recursively for " +
-        "structuralCut call sites, so the walk in testPopulationCensusSuites has stopped " +
-        "descending and every census suite under a subdirectory is unseen",
-    ).not.toEqual([]);
-    expect(
-      nested,
-      "the live member this case was written for is no longer derived",
-    ).toContain("test/unit/ambiguous-anchor.test.ts");
+    // The live member this case was written for, test/unit/ambiguous-anchor.test.ts,
+    // lost its test/ scan when ADR-051 (#4208) retired the ship.js readers, so the
+    // walk's depth is read on a planted tree instead of the live one.
+    const root = mkdtempSync(join(tmpdir(), "rg-census-depth-"));
+    try {
+      mkdirSync(join(root, "test", "unit"), { recursive: true });
+      writeFileSync(
+        join(root, "test", "unit", "zz-planted.test.ts"),
+        'const ROOT = join(import.meta.dir, "..", "..");\nreaddirSync(join(ROOT, "test"));\n',
+      );
+      expect(
+        testPopulationCensusSuites(root),
+        "a census suite one directory below test/ is not derived: the walk has stopped descending",
+      ).toEqual(["test/unit/zz-planted.test.ts"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   // C3. CONTROL on the widening a recursive walk buys. `test/fixtures/` holds

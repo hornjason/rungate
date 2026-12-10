@@ -76,8 +76,18 @@ const BANKED: Record<string, number> = {
   "INSTRUCTION-COMPLIANCE-SPEC.md": 11,
   "AGENTS-MD-TEMPLATE-SPEC.md": 10,
   "CONFIG-DRIVEN-TESTING-SPEC.md": 8,
-  "AGENT-BRIEF-TEMPLATE-SPEC.md": 2,
-  "DA-COMPLIANCE-SPEC.md": 2,
+  // 2 -> 3 on 2026-12-09 (#4203), written without the ids, since a bare id here
+  // would itself be read as a claim: the census named one more criterion of this
+  // spec bare once test/decomposed-ship-dispatch.test.ts was deleted (it read
+  // workflows/ship.js, ADR-051). That test's ids belong to
+  // PARALLEL-AGENT-COORDINATION-SPEC, but claims are read unscoped, so this
+  // spec's two adjacent brief criteria rode on it; one moved from claimed to
+  // unclaimed in test/sc-binding-split.test.ts the same way. A cover lost by
+  // deletion, not a new untested criterion.
+  "AGENT-BRIEF-TEMPLATE-SPEC.md": 3,
+  // 2 -> 0 on 2026-12-09 (#4198): SC-440 and SC-441 read workflows/ship.js and
+  // ship-and-heal.js, which ADR-051 deletes; both are unticked and moved to
+  // the spec's Deliberately not adopted. Down by withdrawal, not by proof.
   "HOOK-ARCHITECTURE-SPEC.md": 1,
 };
 

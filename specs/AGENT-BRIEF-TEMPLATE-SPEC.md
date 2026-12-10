@@ -156,7 +156,7 @@ Sections not listed default to `identity`. The field is set in `agentMeta` in sc
 
 - [x] SC-423: .claude/agents/marcus.md frontmatter has tiers
 - [x] SC-424: lib/rule-registry.ts exists
-- [x] SC-425: workflows/ship.js contains [briefedAgent]
+- [ ] SC-425: workflows/ship.js contains [briefedAgent] — RETIRED (ADR-051, #4198): see Deliberately not adopted
 - [x] SC-426: lib/rule-registry.ts contains [reinforcement]
 - [x] SC-427: lib/create-brief.ts contains [tiers, agentMeta] — `agentMeta` and the tier map live in the brief factory now, not in scaffold-project.ts
 - [x] SC-428: lib/rule-registry.ts contains [identity]
@@ -293,3 +293,12 @@ were confirmed byte-identical to the measured source afterwards by
 - The `_shared.md` partial is a convention, not a framework — simple file inclusion, not a template engine
 - Keep templates readable as standalone markdown — someone should be able to read `templates/agent-briefs/marcus.md` and understand what the brief will look like
 - Don't over-engineer variable substitution — `${VAR}` string replacement is sufficient, no need for Handlebars/Mustache
+
+
+## Deliberately not adopted
+
+| Criterion | Reason in full |
+|---|---|
+| SC-425 — `workflows/ship.js` contains `briefedAgent` | Retired by ADR-051 (#4198, CRC-M21). `briefedAgent` was the helper by which `workflows/ship.js` spawned a role with its brief; the file is deleted with the pipeline. The briefs and `lib/rule-registry.ts` (SC-423, SC-424, SC-426 onward) stay ticked. |
+
+If a lane spawns a role without its brief, it is a new criterion with its own evidence.

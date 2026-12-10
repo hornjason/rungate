@@ -574,3 +574,113 @@ test("beta is the red one", () => { expect(1).toBe(2); });
     expect(r.out).toContain("NOISE-LINE");
   });
 });
+
+/**
+ * #4257: a push whose every target ref is a `refs/heads/wip/` parking ref is
+ * admitted without the conformity run, so a worker that hands off mid-row can
+ * park its work on the remote. Any other ref, alone or beside a parking ref,
+ * is checked exactly as before.
+ */
+describe("#4257: a wip/ parking ref is admitted without the conformity run", () => {
+  const ZERO_SHA = "0000000000000000000000000000000000000000";
+  const SKIP_LINE = "conformity run skipped";
+  const PARKING_TEST = `refs/heads/wip/w/1-x`;
+
+  function push(repo: { root: string; sha: string }, script: string, refs: string[]): Run {
+    const path = join(repo.root, `hook-wip-${Math.abs(hash(script))}.sh`);
+    writeFileSync(path, script, { mode: 0o755 });
+    const r = spawnSync("sh", [path], {
+      cwd: repo.root,
+      encoding: "utf-8",
+      input: refs.map((ref) => `${ref} ${repo.sha} ${ref} ${ZERO_SHA}\n`).join(""),
+      timeout: 120_000,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    });
+    return { code: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  }
+  const red = (name: string) => plant(name, { suite: FAILING_SUITE });
+
+  test("a red commit pushed only to a wip/ ref exits 0 and says the run was skipped", () => {
+    const r = push(red("wip-only"), prePushHookScript(), [PARKING_TEST]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(SKIP_LINE);
+    expect(r.out.split("\n").filter((l) => l.includes(SKIP_LINE))).toHaveLength(1);
+    expect(r.out).not.toContain("Conformity tests failed");
+  });
+
+  test("two wip/ refs in one push are both parking refs", () => {
+    const r = push(red("wip-two"), prePushHookScript(), [PARKING_TEST, "refs/heads/wip/w/2-y"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(SKIP_LINE);
+  });
+
+  test.each([
+    ["a normal branch", ["refs/heads/w/1-x"]],
+    ["a wip/ ref and a normal branch together", [PARKING_TEST, "refs/heads/w/1-x"]],
+    ["a normal branch and a wip/ ref together", ["refs/heads/w/1-x", PARKING_TEST]],
+    ["a branch whose name only contains wip", ["refs/heads/w/1-wipe"]],
+    ["a top-level wipe/ branch", ["refs/heads/wipe/x"]],
+    ["a tag under wip/", ["refs/tags/wip/x"]],
+  ])("a red commit pushed to %s is refused", (_name, refs) => {
+    const r = push(red("wip-refused"), prePushHookScript(), refs);
+    expect(r.code).toBe(REFUSES);
+    expect(r.out).toContain("Conformity tests failed against the commits being pushed");
+    expect(r.out).not.toContain(SKIP_LINE);
+  });
+
+  test("a green commit to a normal branch still runs the suite and says it passed", () => {
+    const r = push(plant("wip-green", { suite: PASSING_SUITE }), prePushHookScript(), ["refs/heads/w/1-x"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("conformity suite passed");
+    expect(r.out).not.toContain(SKIP_LINE);
+  });
+
+  test("MUTATION: matching any ref that contains wip (not the prefix) admits w/1-wipe", () => {
+    const anchor = `index($3, "refs/heads/wip/") != 1`;
+    const mutant = mutate(anchor, `index($3, "wip") == 0`);
+    const r = push(red("wip-substring"), mutant, ["refs/heads/w/1-wipe"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(SKIP_LINE);
+    // and the real hook refuses the same push
+    expect(push(red("wip-substring-real"), prePushHookScript(), ["refs/heads/w/1-wipe"]).code).toBe(REFUSES);
+  });
+
+  test("MUTATION: skipping when ANY ref is a parking ref admits the mixed push", () => {
+    const anchor = `[ "$nonwip" -eq 0 ]`;
+    const mutant = mutate(anchor, `[ "$nonwip" -ge 0 ]`);
+    const r = push(red("wip-mixed"), mutant, [PARKING_TEST, "refs/heads/w/1-x"]);
+    expect(r.code).toBe(0);
+    expect(push(red("wip-mixed-real"), prePushHookScript(), [PARKING_TEST, "refs/heads/w/1-x"]).code).toBe(REFUSES);
+  });
+
+  test("CI does not run on a push to a wip/ ref: the push trigger is main only", () => {
+    const ci = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ci.yml"), "utf-8");
+    expect(ci).toMatch(/\n {2}push:\n {4}branches:\n {6}- "main"\n/);
+  });
+});
+
+describe("#4257: the buffered push input keeps its edge cases", () => {
+  function pushRaw(repo: { root: string; sha: string }, script: string, input: string): Run {
+    const path = join(repo.root, `hook-raw-${Math.abs(hash(script))}.sh`);
+    writeFileSync(path, script, { mode: 0o755 });
+    const r = spawnSync("sh", [path], {
+      cwd: repo.root, encoding: "utf-8", input, timeout: 120_000,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    });
+    return { code: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  }
+
+  test("a push that sends no ref lines (everything up to date) is allowed, as before", () => {
+    const r = pushRaw(plant("wip-empty", { suite: FAILING_SUITE }), prePushHookScript(), "");
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("could not be checked out");
+    expect(r.out).not.toContain("Conformity tests failed");
+  });
+
+  test("a refused push names the parking ref a worker can use instead", () => {
+    const repo = plant("wip-hint", { suite: FAILING_SUITE });
+    const r = pushRaw(repo, prePushHookScript(), `refs/heads/w/1-x ${repo.sha} refs/heads/w/1-x ${"0".repeat(40)}\n`);
+    expect(r.code).toBe(REFUSES);
+    expect(r.out).toContain("git push origin HEAD:refs/heads/wip/<branch>");
+  });
+});

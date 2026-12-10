@@ -17,38 +17,50 @@
  * ## Why the refusal lives here and not in the zod schema
  *
  * The obvious place to reject `"mode": "dierct"` is `ProjectHarnessSchema`,
- * as `z.enum(["harness", "direct"])`. That is the wrong place, and the reason
+ * as `z.enum(["direct"])`. That is the wrong place, and the reason
  * is the one `.claude/rules/config-access.md` names: `lib/scanner.ts`'s
  * `loadHarnessConfig` wraps its read in `catch {}` and returns `null`. A zod
  * throw from a typo'd mode would be swallowed there and read as *no config*,
- * which resolves to `"harness"` — **a typo that silently reinstates the
- * harness is precisely the failure #911 exists to stop.** So `ShipSchema`
+ * which resolves to the default — **a typo that silently reads as no
+ * declaration is precisely the failure #911 exists to stop.** So `ShipSchema`
  * takes `mode` as a plain string and this module is the single decider, with
  * a message that names the offending value and the modes that exist.
  */
 
 import { RUNGATE_CONFIG_RELATIVE_PATH } from "./config-loader";
 
-/** The declared ship modes. There is no third, and no silent fallback. */
-export const SHIP_MODES = ["harness", "direct"] as const;
+/**
+ * The declared ship modes. One, and no silent fallback.
+ *
+ * ADR-051 (2026-12-08) retired the ship pipeline and with it the `"harness"`
+ * mode. A config that still says `"harness"` is refused by name (see
+ * `resolveShipPolicy`), never read as `"direct"`.
+ */
+export const SHIP_MODES = ["direct"] as const;
 
 export type ShipMode = (typeof SHIP_MODES)[number];
 
-/**
- * What a project with no `ship` block gets.
- *
- * Absent means `"harness"` so every consumer scaffolded before #911 is
- * byte-identical after it. That is asserted, not asserted-by-comment — see
- * `test/ship-mode.test.ts`.
- */
-export const DEFAULT_SHIP_MODE: ShipMode = "harness";
+/** What a project with no `ship` block gets: the only mode there is (ADR-051). */
+export const DEFAULT_SHIP_MODE: ShipMode = "direct";
+
+/** The day the pipeline was retired, and so the `since` an absent `ship` block reads. */
+export const PIPELINE_RETIRED_ON = "2026-12-08";
+
+/** The `reason` an absent `ship` block reads. */
+export const PIPELINE_RETIRED_REASON = "the ship pipeline was retired by ADR-051";
 
 export interface ShipPolicy {
   mode: ShipMode;
-  /** The day the project went direct, `YYYY-MM-DD`. Present iff `direct`. */
-  since?: string;
-  /** Why, in the project's own words. Present iff `direct`. */
-  reason?: string;
+  /** The day the project went direct, `YYYY-MM-DD`. */
+  since: string;
+  /** Why, in the project's own words. */
+  reason: string;
+  /**
+   * True when the project wrote no `ship` block, so `since` and `reason` are
+   * ours and not a declaration it made. Anything that is earned by declaring
+   * `direct` (the filing allowance) must not be earned by this.
+   */
+  implied?: boolean;
 }
 
 /** Thrown rather than defaulted. A config that says something unreadable is not a config that says nothing. */
@@ -105,7 +117,9 @@ function nonEmptyString(value: unknown): value is string {
  */
 export function resolveShipPolicy(harnessConfig: Record<string, unknown> | null | undefined): ShipPolicy {
   const raw = harnessConfig?.ship;
-  if (raw === undefined || raw === null) return { mode: DEFAULT_SHIP_MODE };
+  if (raw === undefined || raw === null) {
+    return { mode: DEFAULT_SHIP_MODE, since: PIPELINE_RETIRED_ON, reason: PIPELINE_RETIRED_REASON, implied: true };
+  }
 
   if (typeof raw !== "object" || Array.isArray(raw)) {
     refuse(`\`ship\` must be an object, got ${Array.isArray(raw) ? "an array" : typeof raw}`);
@@ -121,16 +135,22 @@ export function resolveShipPolicy(harnessConfig: Record<string, unknown> | null 
     );
   }
 
+  if (mode === "harness") {
+    refuse(
+      `\`ship.mode\` is "harness", a mode ADR-051 retired on ${PIPELINE_RETIRED_ON} along with the ship pipeline it ran. ` +
+        `This is NOT read as "direct" on purpose: set \`ship.mode\` to "direct" with a \`since\` and a \`reason\`, ` +
+        `or delete the \`ship\` block to get "${DEFAULT_SHIP_MODE}"`,
+    );
+  }
+
   if (!(SHIP_MODES as readonly unknown[]).includes(mode)) {
     refuse(
       `\`ship.mode\` is ${JSON.stringify(mode)}, which is not a ship mode. ` +
         `Valid modes: ${SHIP_MODES.map(m => `"${m}"`).join(", ")}. ` +
         `This is NOT defaulted to "${DEFAULT_SHIP_MODE}" on purpose — a typo that silently ` +
-        `reinstates the harness is the defect #911 exists to stop`,
+        `reads as no declaration is the defect #911 exists to stop`,
     );
   }
-
-  if (mode === "harness") return { mode: "harness" };
 
   // "direct" without a date and a reason is the bare permission #911 says the
   // next agent re-litigates. The whole defect being fixed is an agent unable
@@ -162,49 +182,13 @@ export function resolveShipPolicy(harnessConfig: Record<string, unknown> | null 
 }
 
 /**
- * The file a ship run is launched from (#2288, ADR-017).
- *
- * `workflows/ship.js` is the source people edit and tests read, and it is
- * over the Workflow tool's script cap, so it cannot be launched.
- * `scripts/build-workflow-launch.ts` writes this file from it with the
- * comments removed. Every documented `scriptPath` names this one, and
- * `test/ship-launch-scriptpath.test.ts` holds it equal to the build's path.
- */
-export const SHIP_LAUNCH_SCRIPT = "workflows/ship.run.js";
-
-/**
  * The generated body of `.claude/rules/ship-workflow.md`.
  *
- * One binding, so there is one thing to mutate and the two modes cannot drift
- * into two renderers. The `"harness"` arm is byte-identical to what the
- * generator emitted before #911 except for the launch path #2288 changed and
- * the skill's new name, with a line for a machine without it, from #2930
- * (ADR-029). `test/ship-mode.test.ts` pins it to that pre-#911 body by the
- * body's recorded sha, applying only those changes, so a reformat here is
- * caught. This repository's own rule file is compared with whichever mode
- * it declares, which is direct today.
+ * One binding, so there is one thing to mutate. The `"harness"` arm that
+ * once sat beside this one (#911) went with the ship pipeline it described
+ * (ADR-051, 2026-12-08).
  */
 export function shipWorkflowRule(policy: ShipPolicy): string {
-  if (policy.mode === "harness") {
-    return `---
-description: All implementation work must go through the ship workflow — never spawn agents directly
----
-
-## Ship Workflow Required
-
-When shipping an issue or implementing code changes, use the ship workflow:
-
-\`\`\`
-Skill("ship-issue")  →  Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" })
-\`\`\`
-
-**NEVER spawn Marcus, Quinn, or Rook directly with the Agent tool.** The ship workflow captures transcripts, runs compliance grading, and enforces gates. Spawning agents directly bypasses all measurement.
-
-If Skill("harness") or Skill("goal") fails, fall back to Skill("ship-issue") with the issue number.
-If Skill("ship-issue") is not available, invoke Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" }) directly with the issue number.
-`;
-  }
-
   return `---
 description: This project ships DIRECTLY as of ${policy.since} — do not route work through the ship workflow
 ---
@@ -213,12 +197,12 @@ description: This project ships DIRECTLY as of ${policy.since} — do not route 
 
 **This project is in direct-ship mode as of ${policy.since}: ${policy.reason}.**
 
-Shipping an issue without the ship workflow is the current, declared policy of
-this project. Do not call \`Skill("ship-issue")\` and do not invoke
-\`Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" })\`. If another document tells you
-to, that document is out of date and this one is not: the mode is declared in
-\`${CONFIG_PATH}\` under \`ship\`, and this file is generated from it, so a
-re-scaffold restates it rather than reverting it.
+Shipping an issue without the ship workflow is the policy of this project, and
+the only one there is: ADR-051 retired the ship workflow, its launch script and
+its skill, so there is nothing to call. If another document tells you to run
+them, that document is out of date and this one is not: the mode is declared in
+\`${CONFIG_PATH}\` under \`ship\` (or left to default), and this file is
+generated from it, so a re-scaffold restates it rather than reverting it.
 
 You do not need to escalate to ask whether the bypass is legitimate. The date
 and the reason above are the answer.
@@ -259,10 +243,10 @@ and the reason above are the answer.
    \`issue-audit.yml\` records the issue as closed with no ship record — the
    lane's own output becomes the audit's finding (#925).
 
-## This is temporary, and reversible in one line
+## There is no harness mode
 
-Set \`ship.mode\` back to \`"harness"\` in \`${CONFIG_PATH}\` and re-scaffold.
-Nothing about the harness has been removed: \`workflows/ship.js\` still works,
-and \`Skill("ship-issue")\` launches it where that skill is installed.
+ADR-051 (${PIPELINE_RETIRED_ON}) removed it. A \`ship.mode\` of \`"harness"\` in
+\`${CONFIG_PATH}\` is refused by name, and a project with no \`ship\` block
+reads as this one.
 `;
 }
