@@ -284,8 +284,9 @@ describe("ai-review-reply --list (#3848)", () => {
   });
 
   test("an unfinished head whose threads cannot be read refuses with the unfinished line (#4347)", () => {
-    const r = run(["--list"], { threads: [], runs: [{ name: "AI Review", status: "in_progress", conclusion: null, id: 2 }], threadsFail: true });
+    const r = run(["--list"], { threads: [{ title: "Open one" }], runs: [{ name: "AI Review", status: "in_progress", conclusion: null, id: 2 }], threadsFail: true });
     expect(r.code).toBe(1);
+    expect(r.out).not.toContain("T0");
     expect(r.out).toContain("has not finished");
     expect(r.out).not.toContain("no thread owes a reply");
   });
