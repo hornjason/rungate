@@ -4,7 +4,7 @@
  *
  * Covers CRC-M21 (CODE-REVIEW-CONVERGENCE-SPEC.md). #4288 swept the eight test
  * files that still claimed ten retired ids in a declaring position, so the
- * third case below holds with no banked exceptions.
+ * last CRC-M21 case below holds with no banked exceptions.
  *
  * ADR-051 deleted `workflows/ship.js` and its siblings. A criterion that says
  * the file contains a string can no longer be true, so each one is unticked,
