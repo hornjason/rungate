@@ -363,8 +363,6 @@ export const HARNESS_RULE_SCOPES: Readonly<Record<string, readonly string[]>> = 
   ],
   "ship-workflow.md": [
     ".claude/commands/**",
-    "workflows/ship.js",
-    "workflows/ship.run.js",
     "scripts/check-launch-base.ts",
   ],
 };

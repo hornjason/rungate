@@ -2,10 +2,8 @@
 description: This project ships DIRECTLY as of 2026-10-19 — do not route work through the ship workflow
 paths:
   - ".claude/commands/**"
-  - "workflows/ship.js"
-  - "workflows/ship.run.js"
   - "scripts/check-launch-base.ts"
-generated-sha: ea5c80477d1dbe54
+generated-sha: e46150fbfd5905a7
 ---
 
 ## Direct-ship mode, since 2026-10-19
@@ -14,7 +12,7 @@ generated-sha: ea5c80477d1dbe54
 
 Shipping an issue without the ship workflow is the current, declared policy of
 this project. Do not call `Skill("ship-issue")` and do not invoke
-`Workflow({ scriptPath: "workflows/ship.run.js" })`. If another document tells you
+the ship workflow's launch script (retired by ADR-051). If another document tells you
 to, that document is out of date and this one is not: the mode is declared in
 `.claude/rungate/config.json` under `ship`, and this file is generated from it, so a
 re-scaffold restates it rather than reverting it.
@@ -61,8 +59,8 @@ and the reason above are the answer.
 ## This is temporary, and reversible in one line
 
 Set `ship.mode` back to `"harness"` in `.claude/rungate/config.json` and re-scaffold.
-Nothing about the harness has been removed: `workflows/ship.js` still works,
-and `Skill("ship-issue")` launches it where that skill is installed.
+The ship workflow files were retired by ADR-051 (2026-12-08), so the mode
+switch alone no longer brings a launch path back.
 
 ## Project-owned: when the harness IS in use, check the launch base first
 

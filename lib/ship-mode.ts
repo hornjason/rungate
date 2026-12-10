@@ -215,7 +215,7 @@ description: This project ships DIRECTLY as of ${policy.since} — do not route 
 
 Shipping an issue without the ship workflow is the current, declared policy of
 this project. Do not call \`Skill("ship-issue")\` and do not invoke
-\`Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" })\`. If another document tells you
+the ship workflow's launch script (retired by ADR-051). If another document tells you
 to, that document is out of date and this one is not: the mode is declared in
 \`${CONFIG_PATH}\` under \`ship\`, and this file is generated from it, so a
 re-scaffold restates it rather than reverting it.
@@ -262,7 +262,7 @@ and the reason above are the answer.
 ## This is temporary, and reversible in one line
 
 Set \`ship.mode\` back to \`"harness"\` in \`${CONFIG_PATH}\` and re-scaffold.
-Nothing about the harness has been removed: \`workflows/ship.js\` still works,
-and \`Skill("ship-issue")\` launches it where that skill is installed.
+The ship workflow files were retired by ADR-051 (2026-12-08), so the mode
+switch alone no longer brings a launch path back.
 `;
 }
