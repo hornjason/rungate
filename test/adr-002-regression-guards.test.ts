@@ -249,6 +249,11 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
       expect(src).toContain("label: 'prove-container-health'");
     });
 
+    test("no started container records a SKIP row inside the needsQuinn block, so the verdict reads UI criteria as unmeasured", () => {
+      const block = slice("if (needsQuinn) {\n  log('UI ACs detected", "// Upload Quinn screenshots");
+      expect(block).toMatch(/if \(!proveContainerStarted\) \{\n\s+allCriteriaResults = \[\.\.\.allCriteriaResults, \{ scId: 'UI-UNMEASURED', verdict: 'SKIP'/);
+    });
+
     test("proveContainerStarted is assigned from the health read only, and gates Quinn", () => {
       const assigns = src.match(/proveContainerStarted = [^\n]+/g) ?? [];
       expect(assigns.filter((a) => !a.startsWith("proveContainerStarted = false") && !a.includes("containerReadsHealthy(healthResult)"))).toEqual([]);

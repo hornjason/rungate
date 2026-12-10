@@ -586,6 +586,12 @@ Report verdict, criteriaResults and afterEvidence.
   // A reply with no criteriaResults leaves the reproducer's SKIPs in place;
   // computeVerdict reads those as unmeasured (#4308).
   allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, reproducerResult?.quinnNeeded || [])
+  // No container, so no UI criterion was measured, whether or not the reproducer
+  // emitted a SKIP row or listed one in quinnNeeded: record that as a SKIP row
+  // of its own, which computeVerdict reads as unmeasured and self-heal keeps (#4298)
+  if (!proveContainerStarted) {
+    allCriteriaResults = [...allCriteriaResults, { scId: 'UI-UNMEASURED', verdict: 'SKIP', evidence: 'prove container not started: UI criteria were not measured' }]
+  }
   latestAfter = foldQuinnAfterEvidence(latestAfter, quinnResults)
   log(`Quinn: ${quinnResults?.verdict || 'no result'}`)
 }
