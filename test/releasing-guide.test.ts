@@ -312,7 +312,10 @@ export function threadsBeforeMerge(step: string): string {
   if (!/comments\.nodes\[1:\]/.test(loop) || !/index\(\$me\)/.test(loop)) {
     return "the resolve loop is not limited to threads the worker replied on";
   }
-  if (/index\(\$me\)\) \| not/.test(loop)) return "the resolve loop selects unanswered threads";
+  if (/index\(\$me\)\)?\s*\|\s*not/.test(loop)) return "the resolve loop selects unanswered threads";
+  // The stop reads the complement: open threads with NO reply from the worker.
+  const left = lines.slice(at(/^\s*LEFT=/), stop).join("\n");
+  if (!/index\(\$me\)\) \| not/.test(left)) return "the stop does not read the threads the worker has not replied on";
   return "";
 }
 
@@ -346,6 +349,18 @@ describe("RELEASING.md step 9: answered threads are resolved and an unanswered o
     const mutant = step9.replace(/select\(\[\.comments\.nodes\[1:\]\[\]\.author\.login\] \| index\(\$me\)\) \| /, "");
     expect(mutant).not.toBe(step9);
     expect(threadsBeforeMerge(mutant)).toBe("the resolve loop is not limited to threads the worker replied on");
+  });
+
+  test("the guard can fail: flipping the resolve loop to unanswered threads is caught", () => {
+    const mutant = step9.replace(/select\(\[\.comments\.nodes\[1:\]\[\]\.author\.login\] \| index\(\$me\)\)/, "select([.comments.nodes[1:][].author.login] | index($me) | not)");
+    expect(mutant).not.toBe(step9);
+    expect(threadsBeforeMerge(mutant)).toBe("the resolve loop selects unanswered threads");
+  });
+
+  test("the guard can fail: a stop that reads the same filter as the loop is caught", () => {
+    const mutant = step9.replace(/\| index\(\$me\)\) \| not\) \| \.id' "\$T"\)/, "| index($me)) | .id' \"$T\")");
+    expect(mutant).not.toBe(step9);
+    expect(threadsBeforeMerge(mutant)).toBe("the stop does not read the threads the worker has not replied on");
   });
 
   test("the guard can fail: dropping the stop is caught", () => {
