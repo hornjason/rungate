@@ -12,9 +12,10 @@
  *
  * ## The budget
  *
- * 405,000 bytes (400,000 until #4196, which adds the same-finding vote: the evidence
- * questions, three prompt paragraphs and a collect step, about 5.5 KB). The limit is 512,000, so the budget
- * leaves 107,000 bytes between a red test here and a workflow GitHub will not
+ * 406,000 bytes (400,000 until #4196, which adds the same-finding vote: the evidence
+ * questions, three prompt paragraphs and a collect step, about 5.5 KB; 405,000 until #4312, which adds
+ * the re-run's previous-attempt read to the unchanged-diff compare, 421 bytes). The limit is 512,000, so the budget
+ * leaves 106,000 bytes between a red test here and a workflow GitHub will not
  * run. Both the committed file and the generator's own output for this
  * repository's config are held to it: the committed one is what GitHub reads,
  * and the generator's is what the next re-scaffold writes.
@@ -92,7 +93,7 @@ import { siblingClosure } from "./helpers/ai-review-scaffold-modules";
 const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
 
 /** The budget both the committed workflow and the generator's output must stay under. */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 405_000;
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 406_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");
