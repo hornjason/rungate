@@ -1,7 +1,7 @@
 /**
  * Covers SC-1815..SC-1821 (GATE-CONTRACTS-SPEC.md), #514.
  *
- * `specs/GATE-CONTRACTS-SPEC.md` cited seven source locations by LINE NUMBER.
+ * `specs/GATE-CONTRACTS-SPEC.md` cited seven source locations (five remain after #4219 retired the ship.js ones) by LINE NUMBER.
  * Three of them sat under `test/gate-env-expressibility.test.ts` SC-1719,
  * which checks them rather than believing them; keeping that green cost three
  * hand edits of five numbers across two PRs, because every insertion into
@@ -219,7 +219,7 @@ describe("#514: every citation in GATE-CONTRACTS-SPEC still names a site", () =>
     expect(cites.length, "anchor citations have gone missing from the spec").toBeGreaterThanOrEqual(5);
     expect(citationFailures(ROOT, SPEC)).toEqual([]);
 
-    // Every one of the seven points into a real file, and more than one file
+    // Every one of the five points into a real file, and more than one file
     // is cited — so a single working citation cannot carry the row.
     expect(new Set(cites.map(c => c.path)).size).toBeGreaterThanOrEqual(4);
   });

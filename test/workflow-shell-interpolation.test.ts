@@ -230,8 +230,9 @@ function genericNames(): Set<string> {
 describe("#1103: every agent-derived interpolation in a workflow prompt is classified", () => {
   test("the derivation still finds agent-derived bindings at all", () => {
     // The way a computed census dies silently: the derivation stops matching
-    // and every file below reports clean over an empty set. Measured at 76
-    // members in prove.js (26 measured when ship.js, its first subject, was retired); asserted as a floor.
+    // and every file below reports clean over an empty set. Measured at 26
+    // agent-derived names in prove.js on 2026-12-10, after ship.js, the census's first subject, was
+    // retired (ADR-051, #4219); asserted as a floor of 15.
     const members = agentDerivedNames(sourceOf("prove.js"));
     expect(
       members.size,

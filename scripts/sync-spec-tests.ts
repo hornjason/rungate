@@ -195,12 +195,12 @@ function generateTest(claims: Claim[]): string {
       `// and "ship" against a file containing them 196 and 264 times.`,
       `//`,
       `// Hand-written spec-compliance checks live in`,
-      `// test/spec-compliance-config.test.ts and test/spec-compliance.test.ts.`,
+      `// test/spec-compliance-config.test.ts.`,
       ``,
     ].join("\n");
   }
 
-  const shipClaims = claims.filter(c => c.target === "ship" || c.target === "both");
+  // No ship claims: workflows/ship.js is retired (ADR-051, #4219), so nothing is left to grade.
   const proveClaims = claims.filter(c => c.target === "prove" || c.target === "both");
 
   const lines: string[] = [
@@ -219,36 +219,15 @@ function generateTest(claims: Claim[]): string {
     `// included.`,
     `//`,
     `// Resolved from THIS file's own location, not from the implicit`,
-    `// module-relative root (#190). These cases grade workflows/ship.js, and`,
+    `// module-relative root (#190). These cases grade workflows/prove.js, and`,
     `// the implicit root honours HARNESS_ROOT — so a run with it set read a`,
-    `// different checkout's ship.js than the one this file was generated`,
+    `// different checkout's prove.js than the one this file was generated`,
     `// from. A generated test grading a tree it does not belong to reports`,
     `// failures that exist in nobody's checkout.`,
     `const HR = harnessRootFor(join(import.meta.dir, ".."));`,
-    `const SHIP_JS = readFileSync(join(HR, "workflows/ship.js"), "utf-8");`,
     `const PROVE_JS = readFileSync(join(HR, "workflows/prove.js"), "utf-8");`,
     ``,
   ];
-
-  if (shipClaims.length > 0) {
-    lines.push(`describe("auto-spec: ship.js claims from HARNESS-SKILL-CHAIN.md", () => {`);
-    for (const claim of shipClaims) {
-      const testName = `${claim.id}: ${claim.claim}`.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-      lines.push(`  // Spec line ${claim.spec_line}: ${claim.context}`);
-      if (claim.assertion_type === "port") {
-        lines.push(`  test("${testName}", () => {`);
-        lines.push(`    expect(SHIP_JS).toContain("${claim.search_term}");`);
-        lines.push(`  });`);
-      } else {
-        lines.push(`  test("${testName}", () => {`);
-        lines.push(`    expect(SHIP_JS.toLowerCase()).toContain("${claim.search_term.toLowerCase()}");`);
-        lines.push(`  });`);
-      }
-      lines.push(``);
-    }
-    lines.push(`});`);
-    lines.push(``);
-  }
 
   if (proveClaims.length > 0) {
     lines.push(`describe("auto-spec: prove.js claims from HARNESS-SKILL-CHAIN.md", () => {`);

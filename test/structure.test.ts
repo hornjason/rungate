@@ -88,8 +88,10 @@ describe("ST-2: Containment — harness files not in old locations", () => {
   // must still be something the reading would refuse; the list shrinking is
   // the way this check dies quietly.
   const harnessPatterns = [
+    "workflows/ship.js",
     "workflows/prove.js",
     "workflows/council.js",
+    "workflows/batch-ship.js",
     "workflows/verify.js",
     "gates/run-gate.ts",
     "gates/gate-executor.ts",
