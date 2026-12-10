@@ -82,9 +82,29 @@ export function driftLine(specFile: string, d: DriftDetail): string {
  */
 export function absentPaths(statement: string): Set<string> {
   const out = new Set<string>();
-  const run = /((?:`[^`]+`(?:\s*,\s*(?:and\s+)?|\s+and\s+))*`[^`]+`)\s+(?:do|does) not exist\b/g;
-  for (const m of statement.matchAll(run)) {
-    for (const p of m[1]!.matchAll(/`([^`]+)`/g)) out.add(p[1]!);
+  // One left-to-right walk with sticky patterns, so no pattern nests a
+  // repeated group inside another (CodeQL: polynomial regular expression).
+  const token = /`([^`]+)`/y;
+  const sep = /\s*,\s*(?:and\s+)?|\s+and\s+/y;
+  const verb = /\s+(?:do|does) not exist\b/y;
+  let i = statement.indexOf("`");
+  while (i >= 0 && i < statement.length) {
+    const run: string[] = [];
+    let at = i;
+    let end = i;
+    for (;;) {
+      token.lastIndex = at;
+      const t = token.exec(statement);
+      if (!t) break;
+      run.push(t[1]!);
+      at = end = token.lastIndex;
+      sep.lastIndex = at;
+      if (!sep.exec(statement) || sep.lastIndex === at) break;
+      at = sep.lastIndex;
+    }
+    verb.lastIndex = end;
+    if (run.length > 0 && verb.test(statement)) for (const p of run) out.add(p);
+    i = statement.indexOf("`", Math.max(end, i + 1));
   }
   return out;
 }
