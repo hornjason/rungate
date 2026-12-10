@@ -1,55 +1,408 @@
 /**
- * ai-review-waiver.test.ts — the waiver route lands FAIL-CLOSED (#4187).
+ * ai-review-waiver.test.ts — `ai-review-override` waives a BLOCKED read only
+ * on a 3-round shifting-finding loop on one function, decided on parsed facts
+ * (#4187, #4316).
  *
- * The matching logic was split out of this change on the Decisions ruling of
- * 2026-12-10; what ships is the CLI and the wiring, and a decision that
- * refuses every read. The mutant at the bottom turns the refusal into a
- * waiver and must be seen to change the CLI's exit.
+ * Each refusal case is the waive case with ONE condition broken, so a case
+ * that goes red under the wrong fix has nothing else to hide behind. The
+ * mutants at the bottom each remove one guard and must turn that guard's case
+ * from a refusal into a waiver.
  */
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AI_REVIEW_WAIVER_NOT_SHIPPED, decideWaiver } from "../lib/ai-review-waiver";
+import {
+  AI_REVIEW_WAIVABLE_KINDS,
+  AI_REVIEW_WAIVER_MARKER,
+  citedSuccessors,
+  decideWaiver,
+  functionAt,
+  type WaiverInput,
+  type WaiverRound,
+} from "../lib/ai-review-waiver";
 
 const ROOT = join(import.meta.dir, "..");
-const ARGS = ["--repo", "o/r", "--pr", "9", "--head-sha", "abc", "--merge-sha", "def"];
 
-function run(script: string) {
-  const r = Bun.spawnSync(["bun", script, ...ARGS], { stdout: "pipe", stderr: "pipe" });
-  return { code: r.exitCode, out: r.stdout.toString() };
+const SOURCE = [
+  "export function other() {",
+  "  return 1;",
+  "}",
+  "",
+  "export function buildReviewRunScript(version: string): string {",
+  "  const a = 1;",
+  "  const b = 2;",
+  "  return `${a}${b}`;",
+  "}",
+].join("\n");
+
+const NOW = new Date("2026-12-09T12:00:00Z");
+
+function finding(line: number, summary: string, extra: Record<string, unknown> = {}) {
+  return { severity: "high", file: "lib/x.ts", line, summary, failure_scenario: "a case", defectClass: "doc-contradicts-code", ...extra };
 }
 
-describe("decideWaiver is fail-closed (#4187)", () => {
-  test("refuses and says the logic is not shipped", () => {
-    expect(decideWaiver()).toEqual({ waive: false, failed: "a", reason: AI_REVIEW_WAIVER_NOT_SHIPPED });
-    expect(AI_REVIEW_WAIVER_NOT_SHIPPED).toContain("#4190");
+const round = (sha: string, line: number, summary: string, extra: Record<string, unknown> = {}): WaiverRound => ({
+  sha,
+  readSha: `m-${sha}`,
+  findings: [finding(line, summary, extra)],
+});
+
+const comment = (body: string) => ({ body: `${AI_REVIEW_WAIVER_MARKER}\n${body}`, createdAt: "2026-12-09T11:00:00Z", issueNumber: 9 });
+
+/** An open issue that quotes each place it carries. */
+const quoting = (...places: string[]) => ({ state: "open" as const, body: `carries ${places.join(" and ")}` });
+
+function base(overrides: Partial<WaiverInput> = {}): WaiverInput {
+  return {
+    rounds: [round("a1", 6, "first wording"), round("b2", 7, "second wording"), round("c3", 8, "third wording")],
+    readBlob: () => SOURCE,
+    prComments: [comment("successor #501: lib/x.ts:8")],
+    repoMarkerComments: [],
+    labelEvents: [{ event: "labeled", label: "ai-review-override", actor: "hornjason", createdAt: "2026-12-09T11:30:00Z" }],
+    allowList: ["hornjason"],
+    issue: n => (n === 501 ? quoting("lib/x.ts:8") : "missing"),
+    pr: 9,
+    now: NOW,
+    ...overrides,
+  };
+}
+
+const reason = (d: unknown): string => (d as { reason: string }).reason;
+
+describe("decideWaiver (#4187, #4316)", () => {
+  test("waives: 3 rounds on one function, 3 different findings, a successor for the last, the owner's label, 0 waivers today", () => {
+    const d = decideWaiver(base());
+    expect(d.waive).toBe(true);
+    expect((d as { summary: string }).summary).toContain("buildReviewRunScript#0");
   });
 
-  test("the CLI exits non-zero with one REFUSE line and makes no network call", () => {
-    const r = run(join(ROOT, "scripts", "ai-review-waiver.ts"));
-    expect(r.code).toBe(1);
-    expect(r.out.trim().split("\n")).toHaveLength(1);
-    expect(r.out).toContain("ai-review-waiver: REFUSE a:");
-    expect(readFileSync(join(ROOT, "scripts", "ai-review-waiver.ts"), "utf8")).not.toContain("fetch(");
+  describe("a. one named function, every round", () => {
+    test("fewer than 3 rounds refuse", () => {
+      expect(decideWaiver(base({ rounds: base().rounds.slice(1) }))).toMatchObject({ waive: false, failed: "a" });
+    });
+
+    test("rounds on two functions refuse", () => {
+      const d = decideWaiver(base({ rounds: [round("a1", 6, "one"), round("b2", 2, "two"), round("c3", 8, "three")] }));
+      expect(d).toMatchObject({ waive: false, failed: "a" });
+      expect(reason(d)).toContain("2 functions");
+    });
+
+    test("an unreadable blob is UNMEASURED, and a round with no recorded read commit is too", () => {
+      const d = decideWaiver(base({ readBlob: () => null }));
+      expect(d).toMatchObject({ waive: false, failed: "a" });
+      expect(reason(d)).toContain("UNMEASURED");
+      const rounds = [round("a1", 6, "one"), round("b2", 7, "two"), { ...round("c3", 8, "three"), readSha: "" }];
+      expect(reason(decideWaiver(base({ rounds })))).toContain("UNMEASURED");
+    });
+
+    test("reads every blob at the commit the reviewer read, never at the head", () => {
+      const asked: string[] = [];
+      decideWaiver(base({ readBlob: (sha: string) => (asked.push(sha), SOURCE) }));
+      expect(asked.length).toBeGreaterThan(0);
+      expect(asked.every(s => s.startsWith("m-"))).toBe(true);
+    });
+
+    test("a line in no function refuses: three top-level lines after an expression arrow", () => {
+      const top = "const g = (x: number) => x + 1;\nconst TABLE = [\n  1,\n  2,\n  3,\n];";
+      const rounds = [round("a1", 3, "one"), round("b2", 4, "two"), round("c3", 5, "three")];
+      const d = decideWaiver(base({ rounds, readBlob: () => top }));
+      expect(d).toMatchObject({ waive: false, failed: "a" });
+      expect(reason(d)).toContain("no named function");
+    });
+
+    test("a source that does not balance is UNMEASURED, not a guess", () => {
+      const d = decideWaiver(base({ readBlob: () => "function buildReviewRunScript() {\n  const a = 1;\n  const b = 2;\n  return a;\n" }));
+      expect(d).toMatchObject({ waive: false, failed: "a" });
+      expect(reason(d)).toContain("UNMEASURED");
+    });
+  });
+
+  describe("b. a waivable kind, and no repeat", () => {
+    test("a security wording with an unlisted defectClass refuses", () => {
+      const d = decideWaiver(base({ rounds: [round("a1", 6, "one"), round("b2", 7, "two"), round("c3", 8, "a token is written to the log", { defectClass: "secret-exposure" })] }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("secret-exposure");
+    });
+
+    test("a finding that names no class refuses, whatever its wording", () => {
+      const d = decideWaiver(base({ rounds: [round("a1", 6, "one"), round("b2", 7, "two"), round("c3", 8, "a stale comment", { defectClass: null })] }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("none named");
+    });
+
+    test("every listed kind waives", () => {
+      for (const kind of AI_REVIEW_WAIVABLE_KINDS) {
+        const rounds = [round("a1", 6, "one", { defectClass: kind }), round("b2", 7, "two", { defectClass: kind }), round("c3", 8, "three", { defectClass: kind })];
+        expect(decideWaiver(base({ rounds })).waive, kind).toBe(true);
+      }
+    });
+
+    test("a reworded summary on the same line text is a repeat", () => {
+      const rounds = [round("a1", 6, "first wording"), round("b2", 7, "second wording"), round("c3", 6, "an entirely different sentence")];
+      const d = decideWaiver(base({ rounds }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("same line text");
+    });
+
+    test("a moved line (same text, new line number) is a repeat", () => {
+      const moved = SOURCE.replace("  const a = 1;", "  const z = 0;\n  const a = 1;");
+      const rounds = [round("a1", 6, "one"), round("b2", 7, "two"), round("c3", 7, "three")];
+      const readBlob = (sha: string) => (sha === "m-c3" ? moved : SOURCE);
+      // c3 line 7 is `const a = 1;` in the moved source: the text round 1 cited at line 6.
+      expect(decideWaiver(base({ rounds, readBlob }))).toMatchObject({ waive: false, failed: "b" });
+    });
+
+    test("a cited line that is blank refuses UNMEASURED", () => {
+      const rounds = [round("a1", 6, "one"), round("b2", 7, "two"), round("c3", 4, "three")];
+      const readBlob = () => "export function buildReviewRunScript() {\n  const a = 1;\n  const b = 2;\n\n  return a;\n}";
+      const d = decideWaiver(base({ rounds: [round("a1", 2, "one"), round("b2", 3, "two"), round("c3", 4, "three")], readBlob }));
+      expect(rounds.length).toBe(3);
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("UNMEASURED");
+    });
+  });
+
+  describe("c. a successor of its own per finding, keyed to its file:line", () => {
+    test("no marker comment, or an unreadable comment list, refuses", () => {
+      expect(decideWaiver(base({ prComments: [] }))).toMatchObject({ waive: false, failed: "c" });
+      expect(decideWaiver(base({ prComments: null }))).toMatchObject({ waive: false, failed: "c" });
+    });
+
+    test("a successor line with no file:line refuses", () => {
+      const d = decideWaiver(base({ prComments: [comment("successor #501")] }));
+      expect(d).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("lib/x.ts:8");
+    });
+
+    test("a successor cited for another place refuses", () => {
+      expect(decideWaiver(base({ prComments: [comment("successor #501: lib/x.ts:7")] }))).toMatchObject({ waive: false, failed: "c" });
+    });
+
+    test("an issue body that does not quote the line refuses", () => {
+      const d = decideWaiver(base({ issue: () => ({ state: "open", body: "a successor with no place in it" }) }));
+      expect(d).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("does not quote");
+    });
+
+    test("a missing, a closed and an unreadable successor refuse", () => {
+      expect(decideWaiver(base({ issue: () => "missing" }))).toMatchObject({ waive: false, failed: "c" });
+      const closed = decideWaiver(base({ issue: () => ({ state: "closed", body: "lib/x.ts:8" }) }));
+      expect(closed).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(closed)).toContain("closed");
+      expect(reason(decideWaiver(base({ issue: () => null })))).toContain("UNMEASURED");
+    });
+
+    const two: WaiverRound = { sha: "c3", readSha: "m-c3", findings: [finding(7, "third wording"), finding(8, "fourth wording")] };
+    const twoRounds = [round("a1", 6, "first wording"), round("b2", 5, "second wording"), two];
+
+    test("a successor is owed per finding still blocking in the last round", () => {
+      const d = decideWaiver(base({ rounds: twoRounds, prComments: [comment("successor #501: lib/x.ts:8")], issue: () => quoting("lib/x.ts:7", "lib/x.ts:8") }));
+      expect(d).toMatchObject({ waive: false, failed: "c" });
+      const ok = decideWaiver(base({ rounds: twoRounds, prComments: [comment("successor #501: lib/x.ts:7\nsuccessor #502: lib/x.ts:8")], issue: n => quoting(`lib/x.ts:${n === 501 ? 7 : 8}`) }));
+      expect(ok.waive).toBe(true);
+    });
+
+    test("one issue cited for two findings refuses", () => {
+      const d = decideWaiver(base({ rounds: twoRounds, prComments: [comment("successor #501: lib/x.ts:7\nsuccessor #501: lib/x.ts:8")], issue: () => quoting("lib/x.ts:7", "lib/x.ts:8") }));
+      expect(d).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("lib/x.ts:8");
+    });
+  });
+
+  describe("d. the label's actor, e. the daily cap", () => {
+    test("a label applied by the bot, or by nobody the log shows, refuses", () => {
+      expect(decideWaiver(base({ labelEvents: [{ event: "labeled", label: "ai-review-override", actor: "rungate-bot", createdAt: "2026-12-09T11:30:00Z" }] }))).toMatchObject({ waive: false, failed: "d" });
+      expect(decideWaiver(base({ labelEvents: [] }))).toMatchObject({ waive: false, failed: "d" });
+      expect(decideWaiver(base({ labelEvents: null }))).toMatchObject({ waive: false, failed: "d" });
+    });
+
+    test("the LAST labeled event decides", () => {
+      const events = [
+        { event: "labeled", label: "ai-review-override", actor: "hornjason", createdAt: "2026-12-09T10:00:00Z" },
+        { event: "unlabeled", label: "ai-review-override", actor: "hornjason", createdAt: "2026-12-09T10:30:00Z" },
+        { event: "labeled", label: "ai-review-override", actor: "rungate-bot", createdAt: "2026-12-09T11:00:00Z" },
+      ];
+      expect(decideWaiver(base({ labelEvents: events }))).toMatchObject({ waive: false, failed: "d" });
+    });
+
+    test("a third waiver in 24 hours refuses, counting only the window", () => {
+      const m = (issueNumber: number, createdAt: string) => ({ body: AI_REVIEW_WAIVER_MARKER, createdAt, issueNumber });
+      expect(decideWaiver(base({ repoMarkerComments: [m(1, "2026-12-09T01:00:00Z"), m(2, "2026-12-09T02:00:00Z")] }))).toMatchObject({ waive: false, failed: "e" });
+      expect(decideWaiver(base({ repoMarkerComments: [m(1, "2026-12-09T01:00:00Z"), m(2, "2026-12-07T02:00:00Z")] })).waive).toBe(true);
+      expect(decideWaiver(base({ repoMarkerComments: null }))).toMatchObject({ waive: false, failed: "e" });
+    });
+  });
+
+  test("the first failed condition is the one named", () => {
+    const d = decideWaiver(base({ rounds: [round("a1", 6, "x"), round("b2", 6, "y"), round("c3", 6, "z")], prComments: [], labelEvents: [] }));
+    expect(d).toMatchObject({ failed: "b" });
   });
 });
 
-describe("a mutant that lets the decision waive", () => {
-  test("the refusal appears once, and the mutant CLI exits 0 where the real one exits 1", () => {
-    const lib = readFileSync(join(ROOT, "lib", "ai-review-waiver.ts"), "utf8");
-    const anchor = "return { waive: false, failed: \"a\", reason: AI_REVIEW_WAIVER_NOT_SHIPPED };";
-    expect(lib.split(anchor).length - 1).toBe(1);
-    const cli = readFileSync(join(ROOT, "scripts", "ai-review-waiver.ts"), "utf8");
+describe("functionAt (the span scanner)", () => {
+  const at = (src: string, line: number, file = "lib/x.ts") => functionAt(file, src, line);
+
+  test("finds the named function a line sits in, and says outside for top-level code", () => {
+    expect(at(SOURCE, 7)).toMatchObject({ status: "in", name: "buildReviewRunScript" });
+    expect(at(SOURCE, 2)).toMatchObject({ status: "in", name: "other" });
+    expect(at(SOURCE, 4)).toMatchObject({ status: "outside" });
+  });
+
+  test("a line after an expression arrow, at top level, is in no function", () => {
+    const src = "const g = (x: number) => x + 1;\nconst TABLE = [\n  1,\n];";
+    expect(at(src, 1)).toMatchObject({ status: "in", name: "g" });
+    expect(at(src, 3)).toMatchObject({ status: "outside" });
+  });
+
+  test("a nested callback is attributed to its named parent", () => {
+    const src = "export function outer(items: number[]) {\n  return items.map(x => {\n    return x + 1;\n  });\n}";
+    expect(at(src, 3)).toMatchObject({ status: "in", name: "outer" });
+  });
+
+  test("a brace inside a string, a template or a comment does not count", () => {
+    const src = "function f() {\n  const s = '}';\n  const t = `${'}'}`;\n  // }\n  return 1;\n}\nconst after = 1;";
+    expect(at(src, 5)).toMatchObject({ status: "in", name: "f" });
+    expect(at(src, 7)).toMatchObject({ status: "outside" });
+  });
+
+  test("two same-named functions are two functions", () => {
+    const src = "class A {\n  run() {\n    return 1;\n  }\n}\nclass B {\n  run() {\n    return 2;\n  }\n}";
+    const first = at(src, 3);
+    const second = at(src, 8);
+    expect(first).toMatchObject({ status: "in", name: "run" });
+    expect((first as { id: string }).id).not.toBe((second as { id: string }).id);
+  });
+
+  test("an unbalanced source, a non-script file and a line past the end are UNMEASURED", () => {
+    expect(at("function a() {\n  x;\n", 2)).toMatchObject({ status: "unmeasured" });
+    expect(at(SOURCE, 2, "docs/x.md")).toMatchObject({ status: "unmeasured" });
+    expect(at(SOURCE, 99)).toMatchObject({ status: "unmeasured" });
+  });
+});
+
+describe("citedSuccessors", () => {
+  test("reads `successor #N: file:line`, with a bullet or backticks, and nothing looser", () => {
+    expect(citedSuccessors("successor #12: lib/a.ts:5\n- Successor #13: `lib/b.ts:9`")).toEqual([
+      { issue: 12, file: "lib/a.ts", line: 5 },
+      { issue: 13, file: "lib/b.ts", line: 9 },
+    ]);
+    expect(citedSuccessors("successor #12\nsee #12\nsuccessor #12 lib/a.ts:5")).toEqual([]);
+  });
+});
+
+describe("mutants: each guard removed turns its refusal into a waiver", () => {
+  const src = readFileSync(join(ROOT, "lib", "ai-review-waiver.ts"), "utf8");
+
+  /** Load a copy of the lib with `anchor` (which must appear once) replaced; a sibling file so the relative imports resolve. */
+  async function mutant(anchor: string, replacement: string) {
+    expect(src.split(anchor).length - 1, anchor).toBe(1);
+    const file = join(ROOT, "lib", `.ai-review-waiver-mutant-${process.pid}-${Math.abs(hash(anchor))}.ts`);
+    writeFileSync(file, src.replace(anchor, replacement));
+    try {
+      return await import(file);
+    } finally {
+      rmSync(file, { force: true });
+    }
+  }
+  const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+
+  test("the repeat check", async () => {
+    const m = await mutant("if (earlier !== undefined && earlier !== i) {", "if (false) {");
+    const input = base({ rounds: [round("a1", 6, "first wording"), round("b2", 7, "second wording"), round("c3", 6, "third wording")], prComments: [comment("successor #501: lib/x.ts:6")], issue: () => quoting("lib/x.ts:6") });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "b" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("the repeat key is the line text: keying on the line number lets a moved line through", async () => {
+    const m = await mutant("const key = `${file}\\0${cited.text}`;", "const key = `${file}\\0${f.line}`;");
+    const moved = SOURCE.replace("  const a = 1;", "  const z = 0;\n  const a = 1;");
+    const input = base({
+      rounds: [round("a1", 6, "one"), round("b2", 8, "two"), round("c3", 7, "three")],
+      readBlob: (sha: string) => (sha === "m-c3" ? moved : SOURCE),
+      prComments: [comment("successor #501: lib/x.ts:7")],
+      issue: () => quoting("lib/x.ts:7"),
+    });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "b" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("the blank-line refusal", async () => {
+    const m = await mutant('return text === "" ?', "return false ?");
+    const readBlob = () => "export function buildReviewRunScript() {\n  const a = 1;\n  const b = 2;\n\n  return a;\n}";
+    const input = base({ rounds: [round("a1", 2, "one"), round("b2", 3, "two"), round("c3", 4, "three")], readBlob, prComments: [comment("successor #501: lib/x.ts:4")], issue: () => quoting("lib/x.ts:4") });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "b" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("the kind allow-list", async () => {
+    const m = await mutant("if (!AI_REVIEW_WAIVABLE_KINDS.includes(kind)) {", "if (false) {");
+    const input = base({ rounds: [round("a1", 6, "one"), round("b2", 7, "two"), round("c3", 8, "three", { defectClass: null })] });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "b" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("the outside-a-function refusal", async () => {
+    const m = await mutant('if (reading.status === "outside") return refuse(', "if (false) return refuse(");
+    const top = "const g = (x: number) => x + 1;\nconst TABLE = [\n  1,\n  2,\n  3,\n];";
+    const input = base({ rounds: [round("a1", 3, "one"), round("b2", 4, "two"), round("c3", 5, "three")], readBlob: () => top, prComments: [comment("successor #501: lib/x.ts:5")], issue: () => quoting("lib/x.ts:5") });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "a" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("the unbalanced-source refusal", async () => {
+    const m = await mutant('if (reading.status === "unmeasured") return refuse(', "if (false) return refuse(");
+    const input = base({ readBlob: () => "function buildReviewRunScript() {\n  const a = 1;\n  const b = 2;\n  const c = 3;\n  const d = 4;\n  const e = 5;\n  const f = 6;\n  return a;\n", prComments: [comment("successor #501: lib/x.ts:8")] });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "a" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("the successor must quote the finding's file:line", async () => {
+    const m = await mutant("if (!quotesFileLine(got.body, file, line)) {", "if (false) {");
+    const input = base({ issue: () => ({ state: "open", body: "no place here" }) });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "c" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("one issue may not stand for two findings", async () => {
+    const m = await mutant("c.line === line && !used.has(c.issue));", "c.line === line);");
+    const two: WaiverRound = { sha: "c3", readSha: "m-c3", findings: [finding(7, "third wording"), finding(8, "fourth wording")] };
+    const input = base({
+      rounds: [round("a1", 6, "first wording"), round("b2", 5, "second wording"), two],
+      prComments: [comment("successor #501: lib/x.ts:7\nsuccessor #501: lib/x.ts:8")],
+      issue: () => quoting("lib/x.ts:7", "lib/x.ts:8"),
+    });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "c" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+});
+
+describe("the CLI", () => {
+  const cli = readFileSync(join(ROOT, "scripts", "ai-review-waiver.ts"), "utf8");
+  const run = (script: string, args: string[]) => {
+    const r = Bun.spawnSync(["bun", script, ...args], { stdout: "pipe", stderr: "pipe" });
+    return { code: r.exitCode, out: r.stdout.toString() };
+  };
+
+  test("refuses with one REFUSE line and exit 1 when its arguments are missing", () => {
+    const r = run(join(ROOT, "scripts", "ai-review-waiver.ts"), []);
+    expect(r.code).toBe(1);
+    expect(r.out.trim().split("\n")).toHaveLength(1);
+    expect(r.out).toContain("ai-review-waiver: REFUSE unmeasured:");
+  });
+
+  test("every refusal routes through the one exit constant, and a mutant with it at 0 exits 0", () => {
+    const anchor = "export const WAIVER_REFUSED = 1;";
+    expect(cli.split(anchor).length - 1).toBe(1);
+    expect(cli.split("process.exit(").length - 1).toBe(1);
     const dir = mkdtempSync(join(tmpdir(), "ai-review-waiver-mutant-"));
     try {
-      writeFileSync(join(dir, "lib.ts"), lib.replace(anchor, 'return { waive: true, summary: "mutant" };'));
-      writeFileSync(join(dir, "cli.ts"), cli.replace("../lib/ai-review-waiver", "./lib"));
-      const m = run(join(dir, "cli.ts"));
-      expect(m.code).toBe(0);
-      expect(m.out).toContain("ai-review-waiver: WAIVE mutant");
-      expect(run(join(ROOT, "scripts", "ai-review-waiver.ts")).code).toBe(1);
+      // The mutant keeps the real lib by absolute path, so its imports resolve from the scratch folder.
+      const mutantCli = cli.replace(anchor, "export const WAIVER_REFUSED = 0;").replaceAll('"../lib/', `"${join(ROOT, "lib")}/`);
+      writeFileSync(join(dir, "cli.ts"), mutantCli);
+      expect(run(join(dir, "cli.ts"), []).code).toBe(0);
+      expect(run(join(ROOT, "scripts", "ai-review-waiver.ts"), []).code).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
