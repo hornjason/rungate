@@ -74,6 +74,12 @@ function retiredRegion(lines: string[]): { rows: Set<number>; ids: Set<string> }
 
 /** Lines that may name a retired thing, per file, with the reason. */
 const ALLOWED: Record<string, { count: number; reason: string }> = {
+  ".claude/ticked-sc-absent-symbol-ratchet.json": {
+    count: 3,
+    reason:
+      "the banked rows' keys are CRC-M20's own deleted-file names: the absent-symbol detector reads " +
+      "a criterion that says a file does not exist as one that needs it, and a row's key is the name",
+  },
   "specs/HARNESS-STANDARD.md": {
     count: 4,
     reason:
