@@ -13,11 +13,17 @@
 import { existsSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
-import { CLI_COMMANDS, UNKNOWN_COMMAND_EXIT, helpText, runCommandScript } from "../lib/cli-commands";
-import { harnessVersionLine } from "../lib/harness-identity";
-import { readBoundaryTable } from "../lib/package-boundaries";
-import { SPLIT_OUT_PACKAGES, forwardCommand } from "../lib/package-dispatch";
 import { INCOMPLETE_INSTALL_EXIT, incompleteInstallMessage, missingDependencies } from "../lib/install-integrity";
+
+// #4282: the only static imports are node builtins and `lib/install-integrity`,
+// which imports node builtins only. ES imports are hoisted and evaluated before
+// any statement here, so a static import of a module that reaches a dependency
+// (`package-boundaries` > `package-closure` > `ts-ast` > `acorn`) crashed a torn
+// `bunx` install with `Cannot find package 'acorn'` before the install guard
+// below could speak. Everything else loads by `import()` at the point of use.
+// `test/install-integrity.test.ts` reads this file and refuses a new static import.
+const { CLI_COMMANDS, UNKNOWN_COMMAND_EXIT, helpText, runCommandScript } = await import("../lib/cli-commands");
+const { harnessVersionLine } = await import("../lib/harness-identity");
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -75,11 +81,24 @@ if (rest.some(a => a === "--help" || a === "-h")) {
 // Nothing forwards until a package is published (`SPLIT_OUT_PACKAGES`), and the
 // table is read only then: the read throws on a damaged install, and that case
 // belongs to the install check below.
-let boundaryTable: ReturnType<typeof readBoundaryTable> | null = null;
+let boundaryTable: import("../lib/package-boundaries").BoundaryTable | null = null;
 let boundaryTableUnreadable = false;
-if (Object.keys(SPLIT_OUT_PACKAGES).length > 0) {
+// `package-dispatch` imports `CORE_PACKAGE` from `package-boundaries`, so it
+// reaches `acorn` too. A failed load is held, not thrown: on a torn install the
+// check below names the missing package; on a complete install it is a real
+// defect, and is rethrown there rather than read as an incomplete install.
+let dispatchLoadError: unknown = null;
+const dispatch = await import("../lib/package-dispatch").catch(e => {
+  dispatchLoadError = e ?? new Error("package-dispatch failed to load");
+  return null;
+});
+if (dispatch !== null && Object.keys(dispatch.SPLIT_OUT_PACKAGES).length > 0) {
+  const { forwardCommand } = dispatch;
   const pkg = await import(join(PACKAGE_ROOT, "package.json"), { with: { type: "json" } });
   try {
+    // Loaded here, inside the try: this module reaches `acorn`, and a torn
+    // install that cannot load it is damage for the check below, not a crash.
+    const { readBoundaryTable } = await import("../lib/package-boundaries");
     boundaryTable = readBoundaryTable(PACKAGE_ROOT);
   } catch {
     // Not "nothing forwards": the install check below reports it as damage.
@@ -120,6 +139,7 @@ if (missing.length > 0) {
   }
   process.exit(INCOMPLETE_INSTALL_EXIT);
 }
+if (dispatchLoadError !== null) throw dispatchLoadError;
 
 // Default the project root to where the USER is, not to where the package
 // is. `scripts/create-spec.ts` ends with
