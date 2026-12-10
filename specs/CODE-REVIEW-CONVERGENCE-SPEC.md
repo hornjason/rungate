@@ -496,9 +496,11 @@ check proving it can fail against this file and not against a fixture.
       placement: Phase 6
       proved-by: test/security-review-workflow.test.ts "CRC-C1: security review is a separate automated pass — CodeQL, generated beside ai-review"
       fingerprint: f1fa00da
-- [ ] CRC-C2: A PR cannot merge while any bug-review or security-review finding is open.
+- [x] CRC-C2: A PR cannot merge while any bug-review or security-review finding is open.
       needs: test
       placement: Phase 6
+      proved-by: test/crc-c2-open-finding-blocks-merge.test.ts "CRC-C2: a pull request cannot merge while a bug-review or security-review finding is open"
+      fingerprint: f7785326
 - [x] CRC-C3: A false positive clears by closing the thread with a short reason.
       needs: test
       proved-by: test/ai-review-threads.test.ts, the `CRC-C3` describe (`-t CRC-C3`, 6 pass, 0 fail, 2026-11-18, on the PR that closes #2306): a thread the review opened and somebody resolved with no reply is named on the conversation once per thread, on the next review round; `PROTECT-2` binds the half that blocks the merge.
