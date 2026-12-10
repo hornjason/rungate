@@ -1,11 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "fs";
 import { join } from "path";
 
 import {
-  buildSafeGitAdd,
-  buildSafeSSHCommand,
   isSafeBranchName,
   resolveEvidencePath,
   validateEvidenceCommand,

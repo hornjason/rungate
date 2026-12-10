@@ -61,7 +61,10 @@ describe("syntheticFromSchema", () => {
   });
 
   test("a seed changes numbers and nothing else; no schema reads as null", () => {
-    expect(syntheticFromSchema(SCHEMA, 9).count).toBe(9);
+    const seeded = syntheticFromSchema(SCHEMA, 9);
+    expect(seeded.count).toBe(9);
+    expect(seeded.optionalNested).toEqual({ inner: 9 });
+    expect({ ...seeded, count: 1, optionalNested: { inner: 1 } }).toEqual(syntheticFromSchema(SCHEMA));
     expect(syntheticFromSchema(undefined)).toBeNull();
   });
 });
