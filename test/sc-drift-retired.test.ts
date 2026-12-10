@@ -51,10 +51,9 @@ describe("a path a criterion says is gone reads retired, not drifted (#4306)", (
     ]);
   });
 
-  test("the retirement criterion quoting a contains form: the quoted `path contains [...]` form is retired", () => {
-    const r = readCriterion(criterionLine("CRC-M21"));
-    expect(r.drifted.size).toBe(0);
-    expect(r.retired.get("S.md")?.map(d => d.path)).toEqual(["workflows/ship.js"]);
+  test("a quoted `path contains [...]` form is not read as retired here: it still reads DRIFT", () => {
+    expect(retiredPaths("`workflows/ship.js contains [...]` is retired")).toEqual([]);
+    expect(retiredPaths("the gate must hold `lib/new-gate.ts contains [...]` always")).toEqual([]);
   });
 
   test("a missing file named any other way still reads DRIFT", () => {
@@ -73,11 +72,10 @@ describe("a path a criterion says is gone reads retired, not drifted (#4306)", (
     expect(retiredPaths("`lib/a.ts` exports `x` and `lib/b.ts` does not exist")).toEqual(["lib/b.ts"]);
   });
 
-  test("a condition with words between its keyword and the path, and a live quoted form, are no retirement (review round 2)", () => {
+  test("a condition with words between its keyword and the path is no retirement (review rounds 2 and 3)", () => {
     expect(retiredPaths("the check fails if the file `lib/x.ts` does not exist")).toEqual([]);
     expect(retiredPaths("it fails when the sweep finds `lib/x.ts` does not exist")).toEqual([]);
-    expect(retiredPaths("the gate must hold `lib/new-gate.ts contains [...]` always")).toEqual([]);
-    expect(retiredPaths("CRC-M1 is retired: `lib/new-gate.ts contains [...]`")).toEqual(["lib/new-gate.ts"]);
+    expect(retiredPaths("the sweep passes while `lib/x.ts` does not exist")).toEqual([]);
   });
 
   test("a path written with a leading ./ is found, so its retirement reads (review round 2)", () => {

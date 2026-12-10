@@ -265,16 +265,13 @@ const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\
  * The paths a criterion's own text says are gone (#4306). A retirement
  * criterion names the file whose deletion satisfies it, so the existence check
  * would read that deletion as drift. A path reads retired only when EVERY place
- * the criterion names it does so in one of two ways:
+ * the criterion names it is followed by "do not exist" / "does not exist" with
+ * nothing between but other paths and "and", "or" and commas, so `a.ts`,
+ * `b.ts` do not exist retires both, and `a.ts` exports x and `b.ts` does not
+ * exist retires one.
  *
- * - "do not exist" / "does not exist" follows it with nothing between but
- *   other paths and "and", "or" and commas, so `a.ts`, `b.ts` do not exist
- *   retires both, and `a.ts` exports x and `b.ts` does not exist retires one;
- * - it sits inside a backtick span that quotes another criterion's form,
- *   marked by the literal `[...]` placeholder (`workflows/ship.js contains [...]`).
- *
- * Decided by default (#4306): the quoted form, not an ADR's deletion table, so
- * this reader never reads ADR prose.
+ * The quoted `path contains [...]` form is not read here: it is a successor's
+ * (the split ruled at #4306).
  */
 export function retiredPaths(statement: string): string[] {
   const retired: string[] = [];
@@ -288,15 +285,8 @@ export function retiredPaths(statement: string): string[] {
 
 /** One place a path is named, at [start, end): does the criterion say there that it is gone? */
 function retiredAt(statement: string, start: number, end: number): boolean {
-  const ticksBefore = statement.slice(0, start).split("`").length - 1;
-  if (ticksBefore % 2 === 1) {
-    const close = statement.indexOf("`", end);
-    const open = statement.lastIndexOf("`", start);
-    // Only a criterion that itself says "retired" may quote a form: a live requirement that names a missing file is drift.
-    if (close !== -1 && statement.slice(open, close).includes("[...]") && /\bretire[ds]?\b/i.test(statement)) return true;
-  }
   // "fails if the file `x` does not exist" requires x: a condition anywhere earlier in the sentence is no retirement (review of #4306).
-  if (/\b(?:if|when|unless|whether)\b/i.test(statement.slice(0, start).split(/[.;:](?:\s|$)/).pop()!)) return false;
+  if (/\b(?:if|when|unless|whether|while|until|provided)\b/i.test(statement.slice(0, start).split(/[.;:](?:\s|$)/).pop()!)) return false;
   const tail = statement.slice(end);
   const gone =/\bdo(?:es)? not exist\b/.exec(tail);
   if (!gone) return false;
