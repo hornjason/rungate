@@ -22,11 +22,24 @@ Each criterion below read `test/ship-local-env-clause.test.ts`, which executes t
 local-env clause out of `workflows/ship.js`; the test is deleted with the pipeline. It is unticked, not deleted,
 the way CRC-M19 retired CRC-M18. If a measured miss turns up, it is a new criterion with its own evidence.
 
+The 11 rows between SC-708 and SC-2487 that read `test/config-reaches-ceremony-tier.test.ts` and `test/container-probe-target.test.ts`, which slice marked blocks out of `workflows/ship.js` and execute them; both are deleted with the pipeline (#4203, group 3 of the ship workflow readers), so each criterion lost its only claim.
+
 | Criterion | What it asserted |
 |---|---|
 | SC-1678 | a resolved URL reaches the prompt and no file is named; the clause is executed out of its marked block rather than grepped |
 | SC-1679 | SKIP is not offered when a URL resolved, and the clause says what replaces it |
 | SC-1680 | a project with no URL still skips, and says which key it looked for |
+| SC-708 | 18 resolved config pages produce a non-LIGHT ceremony tier, the layout carried through the real resolver to the tier decision |
+| SC-709 | an unresolvable config refuses instead of becoming an empty one |
+| SC-710 | the prose explaining the absent fallback is not read as the fallback |
+| SC-2480 | the inlined container-probe copy and the library agree on every case |
+| SC-2481 | a container with nowhere to reach it is UNMEASURED, not a probe |
+| SC-2482 | no port is invented, and 3000 least of all |
+| SC-2483 | a host that is not a hostname is refused, not sanitised |
+| SC-2484 | a well-formed container yields the URL |
+| SC-2485 | safeUrl is what may be recorded |
+| SC-2486 | no detail can break the command it is interpolated into |
+| SC-2487 | a container nothing could address records FAIL, with the reason |
 
 ## Context
 
@@ -215,9 +228,9 @@ Two things the test had to get right, both of which it got wrong first:
   fallback", so a detector reading the whole step reports the defect the text
   says was removed. The detector reads the step's command lines only.
 
-- [x] SC-708: test/config-reaches-ceremony-tier.test.ts contains [18 resolved pages produce a NON-LIGHT tier] — the directory layout is carried all the way to the tier decision, through the real resolver subprocess, rather than the loader and the tier logic being checked separately and the gap between them assumed
-- [x] SC-709: test/config-reaches-ceremony-tier.test.ts contains [an unresolvable config refuses instead of becoming] — a config that cannot be read exits non-zero and writes nothing, and is distinguished from a config that reads fine and has no pages, because collapsing those two makes every CLI project fail setup
-- [x] SC-710: test/config-reaches-ceremony-tier.test.ts contains [the prose explaining the absent fallback is NOT read as the fallback] — the prompt names the token it forbids, so the boundary between its commands and its explanation is asserted rather than assumed
+- [ ] SC-708: test/config-reaches-ceremony-tier.test.ts contains [18 resolved pages produce a NON-LIGHT tier] — the directory layout is carried all the way to the tier decision, through the real resolver subprocess, rather than the loader and the tier logic being checked separately and the gap between them assumed
+- [ ] SC-709: test/config-reaches-ceremony-tier.test.ts contains [an unresolvable config refuses instead of becoming] — a config that cannot be read exits non-zero and writes nothing, and is distinguished from a config that reads fine and has no pages, because collapsing those two makes every CLI project fail setup
+- [ ] SC-710: test/config-reaches-ceremony-tier.test.ts contains [the prose explaining the absent fallback is NOT read as the fallback] — the prompt names the token it forbids, so the boundary between its commands and its explanation is asserted rather than assumed
 
 ## The single-loader ratchet, measured (#309, 2026-10-14)
 
@@ -1486,14 +1499,14 @@ top-level `require()` killed every ship run in ~11ms (#69) — so the copy in it
 matrix, the arrangement `test/workflow-security-integration.test.ts` uses for
 the shell-safety primitives.
 
-- [x] SC-2480: test/container-probe-target.test.ts contains [the library agree on every case] — the inlined copy and the library run over the same matrix, with a positive control asserting all three kinds occur in it, because a matrix where every case came back `unconfigured` would agree with a pair of functions that had both stopped working
-- [x] SC-2481: test/container-probe-target.test.ts contains [a container with nowhere to reach it is UNMEASURED, not a probe] — the exact config that produced `http://undefined:3000/`
-- [x] SC-2482: test/container-probe-target.test.ts contains [no port is invented, and 3000 least of all] — `port || 3000` also swallowed `0`, so both the absent and the zero case are asserted; `?? 3000` is the cheapest wrong fix and this is what refuses it
-- [x] SC-2483: test/container-probe-target.test.ts contains [a host that is not a hostname is refused, not sanitised] — the host is interpolated unquoted into a curl line inside an agent prompt at both sites, and refusing is the only outcome that does not require getting the quoting right somewhere downstream; a usable host later in the list is still used, so a typo does not cost the measurement
-- [x] SC-2484: test/container-probe-target.test.ts contains [a well-formed container yields the URL] — including that an absent `healthPath` means the container root, which is the origin itself and not a guessable route, the one place this differs from `probeTarget`
-- [x] SC-2485: test/container-probe-target.test.ts contains [safeUrl is what may be recorded] — a consumer may put a token in `container.healthPath`, and the Verify phase logs this line
-- [x] SC-2486: test/container-probe-target.test.ts contains [no detail can break the command it is interpolated into] — every detail reaches `record-env` as a single-quoted JS literal inside a double-quoted shell string
-- [x] SC-2487: test/container-probe-target.test.ts contains [a container nothing could address records FAIL, with the reason] — the `record-env` arms are EXECUTED, not read: the block is extracted from its markers and invoked, and what is asserted is the prompt the agent is handed. #312's own SC-A13 is why — four green tests over a command that could never run, because all four read the sentence describing it
+- [ ] SC-2480: test/container-probe-target.test.ts contains [the library agree on every case] — the inlined copy and the library run over the same matrix, with a positive control asserting all three kinds occur in it, because a matrix where every case came back `unconfigured` would agree with a pair of functions that had both stopped working
+- [ ] SC-2481: test/container-probe-target.test.ts contains [a container with nowhere to reach it is UNMEASURED, not a probe] — the exact config that produced `http://undefined:3000/`
+- [ ] SC-2482: test/container-probe-target.test.ts contains [no port is invented, and 3000 least of all] — `port || 3000` also swallowed `0`, so both the absent and the zero case are asserted; `?? 3000` is the cheapest wrong fix and this is what refuses it
+- [ ] SC-2483: test/container-probe-target.test.ts contains [a host that is not a hostname is refused, not sanitised] — the host is interpolated unquoted into a curl line inside an agent prompt at both sites, and refusing is the only outcome that does not require getting the quoting right somewhere downstream; a usable host later in the list is still used, so a typo does not cost the measurement
+- [ ] SC-2484: test/container-probe-target.test.ts contains [a well-formed container yields the URL] — including that an absent `healthPath` means the container root, which is the origin itself and not a guessable route, the one place this differs from `probeTarget`
+- [ ] SC-2485: test/container-probe-target.test.ts contains [safeUrl is what may be recorded] — a consumer may put a token in `container.healthPath`, and the Verify phase logs this line
+- [ ] SC-2486: test/container-probe-target.test.ts contains [no detail can break the command it is interpolated into] — every detail reaches `record-env` as a single-quoted JS literal inside a double-quoted shell string
+- [ ] SC-2487: test/container-probe-target.test.ts contains [a container nothing could address records FAIL, with the reason] — the `record-env` arms are EXECUTED, not read: the block is extracted from its markers and invoked, and what is asserted is the prompt the agent is handed. #312's own SC-A13 is why — four green tests over a command that could never run, because all four read the sentence describing it
 - [x] SC-2488: test/verify-fanout.test.ts contains [a container with nowhere to reach it says so instead of nothing] — the Verify half, run through the same fan-out harness, with the rebuild still firing because it is a command rather than a probe and is the thing most likely to make the container addressable
 - [x] SC-2489: test/prod-quinn-record.test.ts contains [a container nothing could address is a FAIL, not a reachability SKIP] — `prodQuinnRecord`'s third parameter was `!!containerConfig`, so this case reported `no reachable test container`, which asserts a probe
 
