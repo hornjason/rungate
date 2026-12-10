@@ -263,6 +263,11 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
       expect(src).not.toMatch(/proveAddressFree = preHealth !== null/);
     });
 
+    test("proveAddressFree starts false, so a proveUpCommand equal to the rebuild command is never started", () => {
+      expect(src).toContain("let proveAddressFree = false");
+      expect(src).not.toMatch(/let proveAddressFree = true/);
+    });
+
     test("the free-address read: httpCode is a string, no code is not free, '000' is free, a healthy '200' is not", () => {
       const m = src.match(/const preCode = [^\n]*\n\s+(proveAddressFree = [^\n]*)\n/);
       expect(m).not.toBeNull();
@@ -270,7 +275,7 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
                 const preHealth = httpCode === undefined ? null : { httpCode };
         const preCode = String((preHealth as any)?.httpCode ?? "").trim();
         let proveAddressFree = false;
-        eval(m![1].replace(/^proveAddressFree = /, "proveAddressFree = "));
+        eval(m![1]);
         return proveAddressFree;
       };
       expect(free(undefined)).toBe(false);
