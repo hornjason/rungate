@@ -611,3 +611,39 @@ describe("#4308: computeVerdict never calls an unmeasured criterion PROVEN", () 
     expect(PROVE_SOURCE.match(/computeVerdict\(allCriteriaResults, quinnOwedIds\)/g)?.length).toBe(2);
   });
 });
+
+describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
+  type R = { scId: string; verdict: string; evidence?: string };
+  const { computeVerdict, mergeQuinnCriteria } = proveBlock<{
+    computeVerdict: (rows: R[], ids?: string[]) => { verdict: string };
+    mergeQuinnCriteria: (rows: R[], quinn: R[] | undefined | null) => R[];
+  }>("PROVE-VERDICT", "{ computeVerdict, mergeQuinnCriteria }");
+  const b3 = [
+    { scId: "AC-1", verdict: "PASS", evidence: "bun test exited 0" },
+    { scId: "AC-2", verdict: "SKIP", evidence: "B3 limitation: no browser tools — requires Quinn" },
+  ];
+  const owed = ["AC-2"];
+
+  test("Quinn replies PASS with no criteriaResults (or null): the merge keeps the SKIP and the run is INCONCLUSIVE", () => {
+    for (const reply of [undefined, null]) {
+      expect(computeVerdict(mergeQuinnCriteria(b3, reply), owed).verdict).toBe("INCONCLUSIVE");
+    }
+  });
+  test("Quinn replies SKIP for the UI criterion: INCONCLUSIVE; replies PASS: PROVEN", () => {
+    expect(computeVerdict(mergeQuinnCriteria(b3, [{ scId: "AC-2", verdict: "SKIP" }]), owed).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict(mergeQuinnCriteria(b3, [{ scId: "AC-2", verdict: "PASS" }]), owed).verdict).toBe("PROVEN");
+  });
+  test("Quinn FAILs the UI criterion: UNPROVEN; after the re-validation replaces the rows with SKIPs it is INCONCLUSIVE, never PROVEN", () => {
+    const afterQuinn = mergeQuinnCriteria(b3, [{ scId: "AC-2", verdict: "FAIL" }]);
+    expect(computeVerdict(afterQuinn, owed).verdict).toBe("UNPROVEN");
+    expect(computeVerdict(b3, owed).verdict).toBe("INCONCLUSIVE");
+  });
+  test("quinnNeeded entries carrying prose are read by their leading id", () => {
+    const rows = [{ scId: "AC-2", verdict: "PASS" }];
+    expect(computeVerdict(rows, ["AC-2: renders the banner"]).verdict).toBe("PROVEN");
+    expect(computeVerdict(rows, ["AC-3: other page"]).verdict).toBe("INCONCLUSIVE");
+  });
+  test("prove.js merges through it, not by an inline copy", () => {
+    expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults)");
+  });
+});

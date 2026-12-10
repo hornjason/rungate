@@ -540,21 +540,9 @@ Report verdict, criteriaResults and afterEvidence.
   `, { label: 'quinn-prove', phase: 'Validate', schema: QUINN_SCHEMA })
 
   // Merge Quinn results into allCriteriaResults (replace SKIPs from B3)
-  if (quinnResults?.criteriaResults) {
-    const quinnMap = new Map(quinnResults.criteriaResults.map(cr => [cr.scId, cr]))
-    allCriteriaResults = allCriteriaResults.map(cr => {
-      if (cr.verdict === 'SKIP' && quinnMap.has(cr.scId)) {
-        return quinnMap.get(cr.scId)
-      }
-      return cr
-    })
-    // Add any Quinn results for ACs not in B3 output
-    for (const qr of quinnResults.criteriaResults) {
-      if (!allCriteriaResults.some(cr => cr.scId === qr.scId)) {
-        allCriteriaResults.push(qr)
-      }
-    }
-  }
+  // A reply with no criteriaResults leaves the reproducer's SKIPs in place;
+  // computeVerdict reads those as unmeasured (#4308).
+  allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults)
   latestAfter = foldQuinnAfterEvidence(latestAfter, quinnResults)
   log(`Quinn: ${quinnResults?.verdict || 'no result'}`)
 }
@@ -681,11 +669,26 @@ function selfHealCommitScript(dir, subject) {
 // a criterion the reproducer owed to Quinn that no row passes, both make the
 // run INCONCLUSIVE. A FAIL still wins, so self-heal still runs. Extracted and
 // executed by test/prove-workflow-evidence.test.ts.
+//
+// quinnNeeded is free text from the reproducer ("AC-2" or "AC-2: renders X"),
+// so each entry is read as its leading token, the id.
+function mergeQuinnCriteria(rows, quinnRows) {
+  if (!Array.isArray(quinnRows)) return rows
+  const quinnMap = new Map(quinnRows.map(cr => [cr.scId, cr]))
+  const merged = rows.map(cr => (cr.verdict === 'SKIP' && quinnMap.has(cr.scId)) ? quinnMap.get(cr.scId) : cr)
+  // Add any Quinn results for ACs not in B3 output
+  for (const qr of quinnRows) {
+    if (!merged.some(cr => cr.scId === qr.scId)) merged.push(qr)
+  }
+  return merged
+}
+
 function computeVerdict(criteriaResults, requiredIds) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
   const psc = criteriaResults.filter(cr => cr.verdict === 'PASS' || cr.verdict === 'SKIP').length
+  const required = (requiredIds || []).map(id => String(id).trim().split(/[\s:]/)[0]).filter(Boolean)
   const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
-    (requiredIds || []).some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
+    required.some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
   let v
   if (criteriaResults.length === 0) {
     v = 'INCONCLUSIVE'
