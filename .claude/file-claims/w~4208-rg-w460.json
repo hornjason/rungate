@@ -1,0 +1,19 @@
+{
+  "claims": [
+    {
+      "owner": "w/4208-rg-w460",
+      "paths": [
+        "test/suite-measurement-parity.test.ts",
+        "test/terminal-failure-reason.test.ts",
+        "test/test-brief-roles.test.ts",
+        "test/trajectory.test.ts",
+        "test/unit/ambiguous-anchor.test.ts",
+        "test/unit/deletion-build-commit-pair.test.ts",
+        "test/unit/harness-provenance.test.ts",
+        "test/unit/harness-provenance-wiring.test.ts",
+        "test/unit/js-top-level-code.test.ts"
+      ],
+      "issue": 4208
+    }
+  ]
+}
