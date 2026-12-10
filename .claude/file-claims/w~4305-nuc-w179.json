@@ -3,9 +3,7 @@
     {
       "owner": "w/4305-nuc-w179",
       "paths": [
-        "scripts/ai-review-reply.ts",
-        "lib/ai-review-split.ts",
-        "test/ai-review-reply.test.ts"
+        "lib/cli-commands.ts"
       ],
       "issue": 4305
     }

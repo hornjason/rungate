@@ -45,6 +45,8 @@ interface Fixture {
   /** Where the thread sits, when it is not `lib/x.ts:<10 + index>`. */
   path?: string;
   line?: number;
+  /** Where the thread was first posted, when a push has moved `line`. */
+  originalLine?: number;
 }
 
 /** The one line `--list` ends with when it lists a thread (#4305). */
@@ -85,6 +87,7 @@ function graphql(threads: Fixture[]) {
                 id: `T${i}`,
                 path: t.path ?? "lib/x.ts",
                 line: t.line ?? 10 + i,
+                originalLine: t.originalLine,
                 isResolved: t.resolved === null ? undefined : (t.resolved ?? false),
                 comments: {
                   nodes: [
@@ -505,6 +508,32 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(r.out).toContain("does not demote");
   });
 
+  // A push moved the finding from :70 to :72 after it was posted: --list prints :72, the gate may judge at either.
+  test("a thread a later push moved quotes both lines, so the gate reads it at either", () => {
+    const moved = { ...thread(), line: 72, originalLine: 70 };
+    const r = run(SPLIT, { threads: [moved], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(r.code).toBe(0);
+    expect(r.body).toContain("scripts/install-hooks.ts:72");
+    expect(r.body).toContain("scripts/install-hooks.ts:70");
+  });
+
+  test("a successor filed with no body is read as an empty one, as the carry step reads it", () => {
+    const r = run(SPLIT, { threads: [thread()], issues: { "4299": { ...openByPipeline, body: null } }, echoPost: true });
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+  });
+
+  test("a thread that is not a finding, or whose path does not reproduce its key, is refused unposted", () => {
+    const plain = run(SPLIT, { threads: [{ title: "Plain finding" }], issues: { "4299": openByPipeline } });
+    expect(plain.code).toBe(1);
+    expect(plain.posts).toBe(0);
+    expect(plain.out).toContain("key");
+    const moved = run(SPLIT, { threads: [{ ...thread(), path: "scripts/other.ts" }], issues: { "4299": openByPipeline } });
+    expect(moved.code).toBe(1);
+    expect(moved.posts).toBe(0);
+    expect(moved.out).toContain("does not reproduce");
+  });
+
   test("an unknown thread id is refused", () => {
     const r = run(["--thread", "T9", "--word", "Intentional", "--split", "4299", "--reason", "r"], { threads: [thread()], issues: { "4299": openByPipeline } });
     expect(r.code).toBe(1);
@@ -530,6 +559,17 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
     const r = run(["--list"], { threads: [], runs: FAILED });
     expect(r.code).not.toBe(0);
     expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  test("a head whose ledger could not be read keeps its own advice: only the no-review case drops the re-run", () => {
+    const r = run(["--list"], { threads: [], noRound: true });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("no review ran");
+  });
+
+  test("--help names --split", () => {
+    const c = (CLI_COMMANDS as Record<string, { usage: string }>)["ai-review-reply"];
+    expect(c?.usage).toContain("--split <N>");
   });
 
   test("a list that has threads names --split, the form a split finding takes", () => {

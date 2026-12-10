@@ -191,8 +191,10 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
   // the open threads are listed before the refusal. The all-clear is never printed on this path.
   const uncovered =
     covered.write && covered.state !== "success"
-      ? `UNMEASURED: ${covered.description.replace(/\s*(Push, or )?re-run( the review| to clear)?\.?$/i, "").replace(/\.+$/, "")}. ` +
-        "A push starts a new review round; the same head's review is not replayed."
+      ? covered.description.startsWith("No review covered this head")
+        ? `UNMEASURED: ${covered.description.replace(/\s*re-run the review\.?$/i, "").replace(/\.+$/, "")}. ` +
+          "A push starts a new review round; the same head's review is not replayed."
+        : `UNMEASURED: ${covered.description}`
       : null;
   const read = readThreads(args.repo, args.pr);
   if (!("threads" in read)) return refuse(uncovered ?? `review threads not read: ${read.reason}`);
@@ -209,6 +211,8 @@ interface SplitReadThread {
   id: string;
   path: string | null;
   line: number | null;
+  /** The line the finding was posted on, when a later push has moved `line`. */
+  originalLine: number | null;
   body: string;
   replies: { body: string; login: string }[];
 }
@@ -240,8 +244,9 @@ function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[
       threads.push({
         id: typeof node?.id === "string" ? node.id : "",
         path: typeof node?.path === "string" ? node.path : null,
-        // The line the finding was posted on: a later push may have moved `line`.
-        line: typeof node?.originalLine === "number" ? node.originalLine : typeof node?.line === "number" ? node.line : null,
+        // `line` first, as `--list` prints it; `originalLine` is where the finding was posted.
+        line: typeof node?.line === "number" ? node.line : typeof node?.originalLine === "number" ? node.originalLine : null,
+        originalLine: typeof node?.originalLine === "number" ? node.originalLine : null,
         body: typeof comments[0]?.body === "string" ? comments[0].body : "",
         replies: comments.slice(1).map(c => ({ body: typeof c.body === "string" ? c.body : "", login: String(c.author?.login ?? "") })),
       });
@@ -299,7 +304,13 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
   if ("reason" in asFinding) return refuse(asFinding.reason);
   const { finding, lineText } = asFinding;
 
-  const body = replyBody(args, `${finding.file}:${finding.line}`);
+  // A push may have moved the line since the thread was posted, and the gate judges the finding at whichever
+  // line its round cites: quote the current line and the line it was posted on (`quotesFileLine` reads either).
+  const quoted = [thread.line, thread.originalLine]
+    .filter((n, i, all): n is number => n !== null && all.indexOf(n) === i)
+    .map(n => `${finding.file}:${n}`)
+    .join(", ");
+  const body = replyBody(args, quoted === "" ? `${finding.file}:${finding.line}` : quoted);
   if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
 
   const gateOver = (threads: SplitReadThread[]) => {
@@ -310,7 +321,7 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
           id: t.id,
           body: t.body,
           replies: t.replies,
-          issues: { [String(args.split)]: { state: issue.state, body: issue.body, author: issue.user?.login, pullRequest: false } },
+          issues: { [String(args.split)]: { state: issue.state, body: issue.body ?? "", author: issue.user?.login, pullRequest: false } },
         })),
     );
     return splitDemotionFromThreads(text, account, () => lineText)(finding);

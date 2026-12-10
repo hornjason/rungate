@@ -659,7 +659,8 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "List the finding threads that owe a reply, or post one reply to one",
     usage:
       "rungate ai-review-reply --repo <owner/name> --pr <n> (--list | --thread <id> " +
-      "--word <Fixed|Wrong|Intentional|Unimportant> --reason <text> [--population <N>,<M> --search <text>])",
+      "--word <Fixed|Wrong|Intentional|Unimportant> --reason <text> [--population <N>,<M> --search <text>]), or " +
+      "--thread <id> --word Intentional --split <N> --reason <text> for a finding a Decisions ruling split into open issue #N",
   },
   "record-ai-review-unmeasured": {
     script: "scripts/record-ai-review-unmeasured.ts",
