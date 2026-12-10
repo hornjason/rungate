@@ -26,7 +26,7 @@ export const DEFAULT_WINDOW_DAYS = 30;
 
 const USAGE =
   "rungate guardrail-rates [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] --ref <ref> [--project-root <dir>] [--json]   " +
-  "(a reading always exits 0, UNMEASURED naming why; a bad argument exits 2)";
+  "(a reading always exits 0, UNMEASURED naming why; a bad argument, a missing --ref included, exits 2)";
 
 const VALUED = new Set(["--since", "--until", "--ref", "--project-root"]);
 

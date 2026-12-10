@@ -432,17 +432,20 @@ describe("#3231 guardrail: the command", () => {
   test("GR-19: a bad argument is refused with EXIT_REFUSED and reads nothing", () => {
     const dir = fourMerges("cli-bad");
     expect(EXIT_REFUSED).toBe(2);
+    // Each case names a --ref (bar the one that gives it no value), so the refusal is the
+    // case's own and not the missing-ref one (#4283).
     for (const args of [
-      ["--since", "not-a-date"],
-      ["--until", "2026-02-30"],
-      ["--since", "2026-01-31", "--until", "2026-01-16"],
-      ["--bogus"],
+      ["--ref", "main", "--since", "not-a-date"],
+      ["--ref", "main", "--until", "2026-02-30"],
+      ["--ref", "main", "--since", "2026-01-31", "--until", "2026-01-16"],
+      ["--ref", "main", "--bogus"],
       ["--ref"],
     ]) {
       const r = run(args, dir);
       expect(r.status, `${args.join(" ")}: ${r.stdout}`).toBe(EXIT_REFUSED);
       expect(r.stdout).toBe("");
       expect(r.stderr).toContain("Nothing was read.");
+      expect(r.stderr).not.toContain("--ref <ref> is required");
     }
   }, CASE_TIMEOUT);
 
@@ -464,8 +467,9 @@ describe("#3231 guardrail: the command", () => {
   test("GR-21: the usage line shows --ref as required, in the script and in the CLI table", () => {
     const required = "--ref <ref>";
     const optional = "[--ref <ref>]";
+    // The usage line follows the message in stderr; its window flags are what only it carries.
     const bare = run(["--since", "2026-01-16"], fourMerges("cli-usage"));
-    expect(bare.stderr).toContain(required);
+    expect(bare.stderr).toContain("[--until <YYYY-MM-DD|ISO instant>] --ref <ref> [--project-root");
     expect(bare.stderr).not.toContain(optional);
     expect(CLI_COMMANDS["guardrail-rates"]?.usage).toContain(required);
     expect(CLI_COMMANDS["guardrail-rates"]?.usage).not.toContain(optional);
