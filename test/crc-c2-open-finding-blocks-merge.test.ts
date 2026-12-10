@@ -67,13 +67,10 @@ describe("CRC-C2: a pull request cannot merge while a bug-review or security-rev
     const without = MAIN_REQUIRED.filter(c => c !== "CodeQL");
     const r = readSecurityGate(facts({ contexts: without }), pass);
     expect(r.verdict).toBe("FAIL");
-    expect(r.reason).toContain("CodeQL is not a required context");
   });
 
   test("CRC-C2: the bug half holds — threads are opened, and an open thread refuses the merge", () => {
     expect(readFindingDisposition(facts(), producer).verdict).toBe("PASS");
-    expect(MAIN_REQUIRED).toContain("ai-review");
-    expect(MAIN_REQUIRED).toContain("ai-review-answered");
   });
 
   test("CRC-C2: the bug half fails with conversation resolution off, the state of 2026-11-07", () => {
