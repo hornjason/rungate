@@ -343,6 +343,13 @@ function bareSyncFlips(root: string): string[] {
   for (const [specFile, details] of [...drift.drifted, ...drift.stale]) {
     for (const d of details) flips.delete(scopedKey(specFile, d.scId));
   }
+  // #4306: a criterion naming a retired file ticks only on a test's claim.
+  for (const [specFile, details] of drift.retired) {
+    for (const d of details) {
+      const key = scopedKey(specFile, d.scId);
+      if (!claimed.has(key)) flips.delete(key);
+    }
+  }
   return [...flips].sort();
 }
 

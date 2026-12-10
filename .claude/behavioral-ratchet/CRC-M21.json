@@ -1,0 +1,7 @@
+{
+  "id": "CRC-M21",
+  "issue": 4306,
+  "date": "2026-12-10",
+  "unmeasured": true,
+  "reason": "is ticked by test/retire-ship-criteria-declared.test.ts, which asserts no ticked criterion says a ship workflow file contains something, that every unticked one has a row under Deliberately not adopted in its own spec, and that no test or gate file claims a retired id or names one in an unrun title; whether a future criterion would be written in the retired form is not run by it."
+}

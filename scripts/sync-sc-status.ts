@@ -1296,6 +1296,18 @@ if (isDirectExecution) {
       console.log(`\n⚠️  Not flipping ${scId}: drifted (references nonexistent file)`);
     }
   }
+  // #4306: a criterion that names a retired file is not drift, but only a test
+  // that claims it may tick it. The conformity engine passing it on text alone
+  // would tick a criterion over a file that is gone (SC-2772).
+  for (const [specFile, details] of driftResult.retired) {
+    for (const detail of details) {
+      const key = scopedKey(specFile, detail.scId);
+      if (passingSCs.has(key) && !testedKeys.has(key)) {
+        passingSCs.delete(key);
+        console.log(`\n⚠️  Not flipping ${detail.scId}: names ${detail.path}, retired by ${detail.by}, and no test claims it`);
+      }
+    }
+  }
   for (const key of staleSCs) {
     if (passingSCs.has(key)) {
       passingSCs.delete(key);
