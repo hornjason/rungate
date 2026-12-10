@@ -147,10 +147,10 @@ describe("the ship criteria stay retired (#4280)", () => {
     ).toEqual([]);
   });
 
-  // findTestFilesForSCs drops every site of an id that has an unrun (test.todo)
-  // title, so the case above cannot see a claim beside one. This reads the
+  // findTestFilesForSCs drops every site of an id that has an unrun (test.todo
+  // or test.skip) title, so the case above cannot see a claim beside one. This reads the
   // todo titles itself, so a retired id named in one is not a blind spot.
-  test("CRC-M21: no test.todo title names a retired id", () => {
+  test("CRC-M21: no unrun (todo or skip) title names a retired id", () => {
     const ids = [...new Set(lines.map(l => l.id))];
     const walk = (d: string): string[] =>
       readdirSync(d, { withFileTypes: true }).flatMap(e =>
@@ -160,7 +160,7 @@ describe("the ship criteria stay retired (#4280)", () => {
     for (const dir of ["test", "gates"]) {
       for (const f of walk(join(REPO, dir))) {
         const src = readFileSync(f, "utf-8");
-        for (const m of src.matchAll(/\.todo\(\s*["'`]([^"'`]*)["'`]/g)) {
+        for (const m of src.matchAll(/\.(?:todo|skip)\(\s*["'`]([^"'`]*)["'`]/g)) {
           for (const id of ids) {
             if (new RegExp(`(^|[^A-Za-z0-9-])${id}(?![A-Za-z0-9-])`).test(m[1]!)) out.push(`${id} @ ${f.slice(REPO.length + 1)}`);
           }
