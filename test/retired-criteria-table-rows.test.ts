@@ -16,7 +16,7 @@ import { parseCriteria } from "../lib/spec-evidence";
 
 /** Specs whose retirements were told in prose only, and the criteria each retired. */
 const RETIRED: Record<string, string[]> = {
-  "specs/GATE-CONTRACTS-SPEC.md": ["SC-1719"],
+  "specs/GATE-CONTRACTS-SPEC.md": ["SC-1545", "SC-1719"],
   "specs/PARALLEL-AGENT-COORDINATION-SPEC.md": ["SC-1535"],
 };
 

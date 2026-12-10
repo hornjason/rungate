@@ -12,6 +12,15 @@ board-scope: deferred
 
 # Gate Contracts
 
+## Deliberately not adopted
+
+Each criterion below is unticked, not deleted, the way CRC-M19 retired CRC-M18 (CRC-M21, ADR-051). The readout's `criteria-progress` row excuses an unticked criterion only when its id is the first cell of a row here (#4271), so a retirement told in prose alone reads as a fall in ticked criteria. If a measured miss turns up, it is a new criterion with its own evidence.
+
+| Criterion | What it asserted |
+|---|---|
+| SC-1545 | `ship.js` produces the list and `run-gate.ts` persists it; `test/worktree-repo-gate.test.ts` kept its library cases and lost this one (#4210) |
+| SC-1719 | the answer describes the tree it is about: the two `ship.js` sites #274 named are re-measured against source on every run; retired with `ship.js` (#4213) |
+
 ## Problem Statement
 
 The `gates/` directory has 7,456 lines across 22 files (11 source, 11 test). Three modules are substantial: `run-gate.ts` (936 lines), `orchestrator.ts` (569 lines), `ship-orchestrator.ts` (363 lines). HARNESS-GATES.md defines gate concepts but doesn't specify the code contracts — what each gate function takes as input, what it returns, what constitutes pass/fail, and how gates chain together.
@@ -1868,14 +1877,6 @@ survives, and the remainder is recorded here rather than left to be found.
 - [x] SC-1720: test/gate-env-expressibility.test.ts contains [the gate checks' own loader is still monolith-only - and the suite check returns before asserting] — the gap the answer records, asserted as a fact about the source so closing it turns this red and whoever closes it has to update the written answer
 
 SC-1719 is retired, unticked the way CRC-M19 retired CRC-M18 (CRC-M21, ADR-051, #4213): the test that re-measured the two `ship.js` sites the answer describes read the file CRC-M20 deletes, and it was deleted with it. SC-1718 and SC-1720 keep their tests. If a measured miss turns up, it is a new criterion with its own evidence, never a re-tick of this one.
-
-### Deliberately not adopted
-
-The readout's `criteria-progress` row excuses an unticked criterion only when its id is the first cell of a row here (#4271).
-
-| Criterion | What it asserted |
-|---|---|
-| SC-1719 | the answer describes the tree it is about: the two `ship.js` sites #274 named are re-measured against source on every run; retired with `ship.js` (CRC-M21, ADR-051, #4213) |
 
 ### What was broken to prove it (SC-1718..SC-1720)
 
