@@ -119,6 +119,8 @@ function run(
     runs?: object[];
     /** The call that lists the runs fails. */
     runsFail?: boolean;
+    /** The call that reads the review threads fails (#4347). */
+    threadsFail?: boolean;
     /** The call that reads the head sha fails. */
     headFails?: boolean;
     /** The ledger holds no measured round for the head. */
@@ -198,6 +200,7 @@ case "$*" in
     echo posted >> "$D/posts.log"
     echo '{"data":{}}' ;;
   *graphql*)
+    ${opts.threadsFail ? 'echo "HTTP 502" >&2; exit 1' : ":"}
     if [ -f "$D/posts.log" ]; then ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}"` : 'cat "$D/after.json"'}; else cat "$D/before.json"; fi ;;
   *user\\ --jq*) echo ${opts.viewer ?? PIPELINE} ;;
   *actions/workflows*)
@@ -261,6 +264,30 @@ describe("ai-review-reply --list (#3848)", () => {
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("has not finished");
     expect(r.out).toContain(HEAD);
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  // #4347 (CRC-B8): the threads already on the PR are listed while the head's review runs, then it refuses.
+  test.each([
+    ["in progress", [{ name: "AI Review", status: "in_progress", conclusion: null, id: 2 }]],
+    ["queued", [{ name: "AI Review", status: "queued", conclusion: null, id: 2 }]],
+    ["no run at all", []],
+  ])("a head whose review is %s lists its open threads, then still refuses without the all-clear (#4347)", (_why, runs) => {
+    const r = run(["--list"], { threads: [{ title: "Open one" }, { title: "Open two", replies: [{ body: "Intentional: x" }] }], runs });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("T0 lib/x.ts:10 Open one reply");
+    expect(r.out).toContain("T1 lib/x.ts:11 Open two resolve (answered)");
+    expect(r.out).toContain("has not finished");
+    expect(r.out).toContain(HEAD);
+    expect(r.out).not.toContain("no thread owes a reply");
+    expect(r.posts).toBe(0);
+  });
+
+  test("an unfinished head whose threads cannot be read refuses with the unfinished line (#4347)", () => {
+    const r = run(["--list"], { threads: [{ title: "Open one" }], runs: [{ name: "AI Review", status: "in_progress", conclusion: null, id: 2 }], threadsFail: true });
+    expect(r.code).toBe(1);
+    expect(r.out).not.toContain("T0");
+    expect(r.out).toContain("has not finished");
     expect(r.out).not.toContain("no thread owes a reply");
   });
 
