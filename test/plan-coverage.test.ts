@@ -51,8 +51,9 @@
  * predicted in `/tmp/751-battery/predictions.md` before the battery ran, and
  * **the baseline row read first.**
  *
- * Every case runs over BOTH copies, so the arithmetic has a shape worth
- * stating: a mutation applied to one copy reds that copy's half AND the
+ * HISTORICAL (the table below is a dated record, #4205 removed the ship.js
+ * copy and the parity row, so only the lib half runs now): every case then
+ * ran over BOTH copies, so the arithmetic had a shape worth stating: a mutation applied to one copy reds that copy's half AND the
  * parity row, while a mutation applied to both reds both halves and leaves
  * parity green. A row that does not follow that pattern is a row to re-read.
  *

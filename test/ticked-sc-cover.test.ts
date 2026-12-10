@@ -440,6 +440,10 @@ const BARE_SYNC_BANKED: readonly string[] = [
   "HARNESS-STANDARD.md::SC-688",
   "HARNESS-STANDARD.md::SC-689",
   "HARNESS-STANDARD.md::SC-690",
+  // SC-853, SC-854, SC-878, SC-879 and SC-1473 stay banked after #4205 deleted or trimmed their
+  // tests (the SC-559 case): no test claims them now, but the conformity engine still passes them
+  // against workflows/ship.js, so a bare sync would tick them. The row that deletes the workflows
+  // removes these entries.
   "HARNESS-STANDARD.md::SC-853",
   "HARNESS-STANDARD.md::SC-854",
   "HARNESS-STANDARD.md::SC-867",

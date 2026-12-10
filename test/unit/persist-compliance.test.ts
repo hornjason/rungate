@@ -22,7 +22,12 @@ import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { persistCompliance, HILL_CLIMB_STATES } from "../../scripts/persist-compliance";
+import {
+  persistCompliance,
+  HILL_CLIMB_STATES,
+  receiptSignature,
+  type HillClimbReceipt,
+} from "../../scripts/persist-compliance";
 import { COMPLIANCE_HISTORY_SCHEMA, entryVerdicts } from "../../lib/compliance-report";
 
 const HARNESS_ROOT = join(import.meta.dir, "..", "..");
@@ -311,5 +316,68 @@ describe("#69: the CLI contract ship.js depends on", () => {
     expect(stderr).toContain("efficiency.json is unreadable");
     const ws = JSON.parse(readFileSync(join(workDir, "workflow-state.json"), "utf-8"));
     expect(ws.compliance.efficiency).toBeNull();
+  });
+});
+
+// ── #663: receiptSignature, the one live signature implementation ──
+// Kept from the deleted test/persist-receipt-relay.test.ts (#4205): its cases
+// that read workflows/ship.js went with that file, and these are the ones that
+// drive the script's own function, which stays.
+
+function signatureBase() {
+  const states = Object.fromEntries(HILL_CLIMB_STATES.map((s) => [s, []])) as HillClimbReceipt["states"];
+  const hillClimb: HillClimbReceipt = {
+    states,
+    unclassified: [],
+    reading: "MEASURED",
+    unmeasuredReasons: [],
+  };
+  return { hillClimb, hillClimbApplied: 0, persisted: true, graded: 2, verified: ["marcus"] };
+}
+
+describe("#663: receiptSignature covers every field the operator line prints", () => {
+  test("is versioned and non-empty", () => {
+    expect(receiptSignature(signatureBase()).startsWith("v1:")).toBe(true);
+  });
+
+  test("each printed field changes the signature", () => {
+    const base = signatureBase();
+    const occurrence = { role: "marcus", compId: null, detail: "x" };
+    const perturbations: Array<[string, ReturnType<typeof signatureBase>]> = [
+      ["persisted", { ...base, persisted: !base.persisted }],
+      ["graded", { ...base, graded: base.graded + 1 }],
+      ["hillClimbApplied", { ...base, hillClimbApplied: base.hillClimbApplied + 1 }],
+      ["verified", { ...base, verified: [...base.verified, "quinn"] }],
+      ["hillClimb.reading", { ...base, hillClimb: { ...base.hillClimb, reading: "UNMEASURED" } }],
+      [
+        "hillClimb.unmeasuredReasons",
+        { ...base, hillClimb: { ...base.hillClimb, unmeasuredReasons: ["invented"] } },
+      ],
+      [
+        "hillClimb.states",
+        {
+          ...base,
+          hillClimb: {
+            ...base.hillClimb,
+            states: { ...base.hillClimb.states, GRADER_ACCURACY_DROP: [occurrence] },
+          },
+        },
+      ],
+      ["hillClimb.unclassified", { ...base, hillClimb: { ...base.hillClimb, unclassified: [occurrence] } }],
+    ];
+    const baseline = receiptSignature(base);
+    for (const [field, perturbed] of perturbations) {
+      expect(receiptSignature(perturbed), `altering ${field} left the signature unchanged`).not.toBe(baseline);
+    }
+  });
+
+  test("a swapped list member changes the signature, not just a different length", () => {
+    const base = signatureBase();
+    expect(receiptSignature({ ...base, verified: ["marcus"] })).not.toBe(
+      receiptSignature({ ...base, verified: ["quinn"] }),
+    );
+    expect(
+      receiptSignature({ ...base, hillClimb: { ...base.hillClimb, unmeasuredReasons: ["a"] } }),
+    ).not.toBe(receiptSignature({ ...base, hillClimb: { ...base.hillClimb, unmeasuredReasons: ["b"] } }));
   });
 });

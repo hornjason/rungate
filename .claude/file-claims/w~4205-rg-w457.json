@@ -10,7 +10,11 @@
         "test/preserve-overlap-reading.test.ts",
         "test/prior-branch-closing-keyword.test.ts",
         "specs/HARNESS-STANDARD.md",
-        "evals/ai-review-control/base-keeps.txt"
+        "evals/ai-review-control/base-keeps.txt",
+        "test/brief-precedence.test.ts",
+        "test/unit/persist-compliance.test.ts",
+        "test/unit/hill-climb-unaccounted.test.ts",
+        "test/ticked-sc-cover.test.ts"
       ],
       "issue": 4205
     }
