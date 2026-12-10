@@ -120,6 +120,37 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
   // The two tests that read `workflows/ship.js` for the `if (rebuildCmd)` gate
   // and for the absence of a `${rebuildCmd}` interpolation went with that file
   // (#4219, ADR-051): the pipeline that held the rebuild step is retired.
+  // `workflows/prove.js` hands a container command to an agent the same way, so
+  // the guard reads it (#4298).
+
+  test("prove.js starts its container from proveUpCommand only, never rebuildCommand", () => {
+    const src = code("workflows/prove.js");
+    expect(
+      src,
+      "prove.js names rebuildCommand: a consumer without proveUpCommand would get its rebuild command run by an agent",
+    ).not.toMatch(/rebuildCommand/);
+  });
+
+  test("prove.js spawns the container agent only behind a gate on the declared proveUpCommand", () => {
+    const src = code("workflows/prove.js");
+    const decl = src.match(/const\s+(\w+)\s*=\s*containerConfig\.proveUpCommand\s*;?\s*\n/);
+    expect(decl, "proveUpCommand is no longer read into a const").not.toBeNull();
+    const name = decl![1];
+
+    // The agent whose prompt interpolates the command.
+    const interp = "${" + name + "}";
+    const at = src.indexOf(interp);
+    expect(at, `the prompt no longer interpolates ${interp}`).toBeGreaterThan(-1);
+    expect(src.indexOf(interp, at + 1), "the command is interpolated more than once").toBe(-1);
+
+    // The nearest `if (` before the interpolation must test that const.
+    const before = src.slice(0, at);
+    const gate = before.slice(before.lastIndexOf("if ("));
+    expect(gate, "the agent spawn is not inside a gate on the command").toMatch(
+      new RegExp(`^if \\(${name}\\b`),
+    );
+    expect(gate.slice(0, gate.indexOf("agent(")), "the gate and spawn are not adjacent").not.toMatch(/\bif \(.*\bif \(/s);
+  });
 
   test("a container block without rebuildCommand resolves to undefined, not a default", () => {
     const TMP = mkdtempSync(join(tmpdir(), "rungate-adr002-guard3-"));

@@ -444,7 +444,8 @@ if (needsQuinn) {
   if (!containerConfig) {
     log('WARN: No container config in the resolved config — skipping prove container')
   } else {
-    const proveUpCmd = containerConfig.proveUpCommand || containerConfig.rebuildCommand
+    // proveUpCommand only: a consumer's rebuild command never reaches an agent (#4298)
+    const proveUpCmd = containerConfig.proveUpCommand
     const provePort = containerConfig.port
     const proveHost = (containerConfig.hosts || [])[0]
     const proveHealthPath = containerConfig.healthPath || '/'
