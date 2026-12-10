@@ -646,7 +646,7 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     plant(rig, { reply: null });
     const r = decide(rig);
     expect(r.outputs.conclusion).toBe("failure");
-    expect(r.stdout).toContain(`Blocking: finding 0 is ${blocking} at ${FILE}:${LINE}: the cut list is not paginated`);
+    expect(r.stdout).toContain(`Findings: finding 0 is ${blocking} at ${FILE}:${LINE}: the cut list is not paginated`);
     expect(r.stdout).not.toContain("the reader named no finding");
   });
 
@@ -655,7 +655,7 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     plant(rig, { reply: null, second: true });
     const r = decide(rig);
     expect(r.outputs.conclusion).toBe("failure");
-    expect(r.stdout).toContain(`Blocking: finding 0 is ${blocking} at ${FILE}:${LINE}: the cut list is not paginated`);
+    expect(r.stdout).toContain(`Findings: finding 0 is ${blocking} at ${FILE}:${LINE}: the cut list is not paginated`);
     expect(r.stdout).toContain(`|finding 1 is ${blocking} at src/other.ts:9: the other path never closes its handle`);
   });
 
@@ -665,7 +665,15 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     const r = withBunx(rig, "bunx-silent", `echo "${AI_REVIEW_SPLIT_REPLAY_MARKER}"; echo "${AI_REVIEW_OUTCOME_LINE} BLOCKED"; exit 1`);
     expect(r.outputs.conclusion).toBe("failure");
     expect(r.stdout).toContain("still reads blocked (exit 1");
-    expect(r.stdout).toContain("Blocking: the reader named no finding");
+    expect(r.stdout).toContain("Findings: the reader named no finding");
+  });
+
+  test("#4307: a finding with no file recorded is still named", () => {
+    const rig = makeRig();
+    plant(rig);
+    const err = `::error title=AI review findings::The AI review reported 1 blocking finding(s). finding 0 is ${blocking} at (no file recorded): the file was lost.`;
+    const r = withBunx(rig, "bunx-nofile", `echo "${AI_REVIEW_SPLIT_REPLAY_MARKER}"; echo "${AI_REVIEW_OUTCOME_LINE} BLOCKED"; echo "${err}"; exit 1`);
+    expect(r.stdout).toContain(`Findings: finding 0 is ${blocking} at (no file recorded): the file was lost.`);
   });
 
   test("#4307: the CLEAN path names no blocking finding", () => {
@@ -673,7 +681,7 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     plant(rig);
     const r = decide(rig);
     expect(r.outputs.conclusion).toBe("success");
-    expect(r.stdout).not.toContain("Blocking:");
+    expect(r.stdout).not.toContain("Findings:");
     expect(r.stdout).not.toContain("the reader named no finding");
   });
 
@@ -767,8 +775,8 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     plant(rig, { reply: null });
     const mutant = decide(rig, real.replace(naming, "grep -oE 'xfinding [0-9]+ is"));
     expect(mutant.outputs.conclusion).toBe("failure");
-    expect(mutant.stdout).not.toContain("Blocking: finding 0");
-    expect(mutant.stdout).toContain("Blocking: the reader named no finding");
+    expect(mutant.stdout).not.toContain("Findings: finding 0");
+    expect(mutant.stdout).toContain("Findings: the reader named no finding");
     // The reader runs in replay mode, set on that one command.
     expect(real).toContain(`${AI_REVIEW_SPLIT_REPLAY_VAR}=1 bunx`);
   });
