@@ -6031,11 +6031,13 @@ export function createGitHooks(root: string, actions: string[]): void {
   if (!existsSync(hooksDir)) return;
 
   const live = liveHooksFolder(root);
-  if ("error" in live) {
+  // A folder that is not a git repository has no config to redirect its hooks: nothing to ask.
+  const notRepo = "error" in live && /not a git repository/i.test(live.error);
+  if ("error" in live && !notRepo) {
     actions.push(`${HOOKS_NOT_INSTALLED}: git could not name its hooks folder for ${root} (${live.error}), so no hook was written`);
     return;
   }
-  if (!sameFolder(live.dir, hooksDir)) {
+  if (!notRepo && "dir" in live && !sameFolder(live.dir, hooksDir)) {
     actions.push(`${HOOKS_NOT_INSTALLED}: git runs hooks from ${live.dir} (core.hooksPath), not ${hooksDir}, so the hooks were not installed. Unset core.hooksPath or install them there by hand`);
     return;
   }
