@@ -7,8 +7,8 @@
  *   2. `lib/ship-mode.ts` has no `"harness"` mode, and a config that still
  *      says it is refused by name;
  *   3. no tracked file outside `docs/adr`, `docs/research` and `reference`
- *      names the launch build script, `ship-and-heal`, `batch-ship` or the
- *      `Skill("ship-issue")` call, except a retired criterion line, the
+ *      names the launch build script, the heal workflow, the batch launcher or
+ *      the old ship skill call (the four patterns are built below), except a retired criterion line, the
  *      criterion's own text, and the few lines the allow-list below carries.
  * And every lane gate ADR-051 Decision 3 lists still exists.
  *
@@ -51,8 +51,36 @@ const EXEMPT_DIRS = ["docs/adr/", "docs/research/", "reference/"];
 const RETIRED_CRITERION_LINE =
   /\bRETIRED\b|[Rr]etired by ADR-051|^- (?:\[[ xX]\] |\*\*)CRC-M2[01]\b/;
 
+/**
+ * A spec that retires criteria says so in a paragraph opening "Retired by
+ * ADR-051", followed by a table with one row per retired id, up to the next
+ * heading. Returns the table rows' line numbers and ids.
+ */
+function retiredRegion(lines: string[]): { rows: Set<number>; ids: Set<string> } {
+  const rows = new Set<number>();
+  const ids = new Set<string>();
+  let inside = false;
+  lines.forEach((line, i) => {
+    if (/^#{1,6} /.test(line)) inside = false;
+    if (/^Retired by ADR-051/.test(line)) inside = true;
+    const row = inside ? /^\| ([A-Z]+-[A-Z]?\d+) \|/.exec(line) : null;
+    if (row) {
+      rows.add(i + 1);
+      ids.add(row[1]!);
+    }
+  });
+  return { rows, ids };
+}
+
 /** Lines that may name a retired thing, per file, with the reason. */
-const ALLOWED: Record<string, { max: number; reason: string }> = {};
+const ALLOWED: Record<string, { max: number; reason: string }> = {
+  "specs/HARNESS-STANDARD.md": {
+    max: 1,
+    reason:
+      "SC-2819 is a ticked criterion whose own text names the old skill call it forbids; " +
+      "a criterion's text is Jason's to change, not a sweep's",
+  },
+};
 
 function trackedFiles(): string[] {
   const r = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: ROOT });
@@ -73,9 +101,15 @@ function hits(): Map<string, number[]> {
     } catch {
       continue;
     }
-    text.split("\n").forEach((line, i) => {
+    const lines = text.split("\n");
+    const retired = f.startsWith("specs/") ? retiredRegion(lines) : null;
+    lines.forEach((line, i) => {
       if (!RETIRED_NAME.test(line)) return;
-      if (f.startsWith("specs/") && RETIRED_CRITERION_LINE.test(line)) return;
+      if (retired) {
+        if (RETIRED_CRITERION_LINE.test(line) || retired.rows.has(i + 1)) return;
+        const unticked = /^- \[ \] ([A-Z]+-[A-Z]?\d+):/.exec(line);
+        if (unticked && retired.ids.has(unticked[1]!)) return;
+      }
       const at = found.get(f) ?? [];
       at.push(i + 1);
       found.set(f, at);
