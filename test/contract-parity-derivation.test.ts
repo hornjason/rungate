@@ -331,17 +331,11 @@ describe("#637 AC-6 category 3: transport parity catches #600 and #614", () => {
     expect(commandOf(survived)).toBe(HOSTILE_EVIDENCE_COMMAND);
   });
 
-  test("AC-6/#600: the category reports PASS on this tree, which is a different reading from UNMEASURED", () => {
-    // The prep for this phase names the trap: category 3 is the one with a
-    // proven live finding, and a case that does not distinguish FAIL from
-    // UNMEASURED passes over the regression. A foreign root is UNMEASURED
-    // BECAUSE nothing ran; this root is PASS because both transports ran and
-    // agreed. Asserting "not FAIL" would accept both.
-    const here = transportParity(REPO_ROOT);
-    expect(here.verdict, said(here).join("\n")).toBe("PASS");
-    expect(here.coverage.reading).toBe("3/3");
-    expect(here.sites.map(s => s.value)).toContain("byte-identical");
-
+  test("AC-6/#600: a foreign root is UNMEASURED, not a clean reading", () => {
+    // The half of this case that read this repository's own `workflows/ship.js`
+    // (PASS, 3/3) was deleted with the ship workflow (#4212, ADR-051).
+    // A foreign root is UNMEASURED BECAUSE nothing ran; asserting "not FAIL"
+    // would accept a clean reading too.
     const foreign = scratchDir("foreign");
     put(foreign, join("workflows", "ship.js"), "// AC-PAYLOAD-TRANSPORT-START\n// AC-PAYLOAD-TRANSPORT-END\n");
     const elsewhere = transportParity(foreign);

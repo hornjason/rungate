@@ -497,11 +497,9 @@ describe("#626 AC-10: an external-tool probe has three outcomes, not one", () =>
 // ── the categories this file does not otherwise drive ───────────────────────
 
 describe("#626: the remaining categories read a real corpus", () => {
-  test("transport parity round-trips a payload full of shell metacharacters", () => {
-    const reading = transportParity(REPO_ROOT);
-    expect(reading.coverage.examined, "the transport was never exercised").toBeGreaterThan(1);
-    expect(reading.verdict, `transport parity: ${reading.violations.join("; ")}`).toBe("PASS");
-  });
+  // The case that ran transport parity over this repository's own
+  // `workflows/ship.js` was deleted with the ship workflow it read (#4212,
+  // ADR-051). The foreign-root case below stays: it plants its own file.
 
   /**
    * Transport parity is the only category that EXECUTES the inspected tree —

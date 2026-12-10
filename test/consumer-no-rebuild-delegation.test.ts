@@ -24,10 +24,10 @@ import { join } from "path";
  * So the scan locates every EXECUTION CONSTRUCT — `spawn`, `spawnSync`,
  * `exec`, `execSync`, `execFileSync`, `child_process`, `Bun.spawn`, `Bun.$`,
  * and a tagged shell template — extracts the text each one is handed, and
- * refuses a rebuild token inside it. `test/consumer-tier-downgrade-mutation.test.ts`
- * legitimately spawns `bun test`, so "no execution constructs" would be the
- * wrong rule; "no execution construct is handed a rebuild" is the right one,
- * and the file's real `spawnSync` is what proves the scanner is looking.
+ * refuses a rebuild token inside it. A consumer test may legitimately spawn
+ * `bun test`, so "no execution constructs" would be the wrong rule; "no
+ * execution construct is handed a rebuild" is the right one, and a planted
+ * `spawnSync` is what proves the scanner is looking.
  *
  * Every control below is assembled from fragments (`"make" + " rebuild"`), so
  * this file can be included in its own scanned set rather than carved out of
@@ -58,8 +58,6 @@ const FIXTURE_ROOT = join(REPO_ROOT, "test", "fixtures", "consumer-ui-project");
  * the on-disk check actually enforces.
  */
 const SCANNED_FILES = [
-  "test/consumer-tier-gated-subsystems.test.ts",
-  "test/consumer-tier-downgrade-mutation.test.ts",
   "test/consumer-scope-gate-prevalidation.test.ts",
   "test/consumer-no-rebuild-delegation.test.ts",
   // Not #274's. Added by #44 and swept in by the on-disk check below.
@@ -234,16 +232,23 @@ describe("#274 AC-6: no added file executes a rebuild", () => {
 });
 
 describe("#274 AC-6: the scanner is looking — vacuity guards", () => {
-  test("it finds the real spawnSync in the mutation suite", () => {
-    // The whole scan would report zero for every file if `executionSites`
-    // matched nothing, and zero is the answer this file wants to hear.
-    const sites = executionSites(read("test/consumer-tier-downgrade-mutation.test.ts"));
+  // The mutation suite these two cases once read was deleted with the ship
+  // workflow it spawned (#4212, ADR-051). A synthetic source stands in: the
+  // whole scan would report zero for every file if `executionSites` matched
+  // nothing, and zero is the answer this file wants to hear.
+  const SPAWN_OF_A_TEST_RUN = [
+    'import { spawnSync } from "child_process";',
+    'const run = spawnSync("bun", ["test", "test/some.test.ts"], { cwd: root });',
+  ].join("\n");
+
+  test("it finds a spawnSync in a source that has one", () => {
+    const sites = executionSites(SPAWN_OF_A_TEST_RUN);
     expect(sites.map((s) => s.construct)).toContain("spawnSync");
     expect(sites.length).toBeGreaterThan(0);
   });
 
   test("the construct it found is handed a test run, not a rebuild", () => {
-    const sites = executionSites(read("test/consumer-tier-downgrade-mutation.test.ts"));
+    const sites = executionSites(SPAWN_OF_A_TEST_RUN);
     const spawns = sites.filter((s) => s.construct === "spawnSync");
     expect(spawns.length).toBe(1);
     expect(spawns[0].args).toContain('"bun"');

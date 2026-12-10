@@ -1184,8 +1184,6 @@ test/consumer-instruction-surface.test.ts
 test/consumer-no-rebuild-delegation.test.ts
 test/consumer-requirements-ownership.test.ts
 test/consumer-scope-gate-prevalidation.test.ts
-test/consumer-tier-downgrade-mutation.test.ts
-test/consumer-tier-gated-subsystems.test.ts
 test/container-provenance.test.ts
 test/containment-home-independence.test.ts
 test/context-docs-containment.test.ts
