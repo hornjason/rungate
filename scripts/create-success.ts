@@ -15,7 +15,7 @@
  * seed is a thing people want to restart.
  */
 
-import { existsSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from "fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import { appendClaim, readSuccessTemplate, seedFromTemplate, TEMPLATE_MISSING } from "../lib/success-doc";
@@ -122,7 +122,22 @@ if (process.argv.includes("--add-claim")) {
     );
     process.exit(1);
   }
-  writeFileSync(target, result.text);
+  // `O_NOFOLLOW`, so a symlink put at the path after the `lstatSync` above is
+  // refused by the syscall (ELOOP) instead of written through. No `O_CREAT`:
+  // the file is there, and a path that vanished is a refusal, not a seed.
+  const openTarget = (): number => {
+    try {
+      return openSync(target, constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW);
+    } catch (e) {
+      return fail(`refused to write ${target}: ${(e as Error).message}`);
+    }
+  };
+  const fd = openTarget();
+  try {
+    writeFileSync(fd, result.text);
+  } finally {
+    closeSync(fd);
+  }
   console.log(`Added the claim in ${blockFile} to ${target}, with a standing row marked untested.`);
   process.exit(0);
 }

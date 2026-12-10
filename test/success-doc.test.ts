@@ -634,10 +634,16 @@ describe("#502 review: the marker check and the writers were both too narrow", (
     // this file unguarded", and `appendFileSync`, `Bun.write` and
     // `createWriteStream` all write a file while leaving a
     // `writeFileSync`-only count at exactly 1.
+    // Two writes: the seed above, and `--add-claim` (#4256), which rewrites a
+    // file that already exists, so `wx` cannot guard it. Its guard is a
+    // descriptor opened with `O_NOFOLLOW` and no `O_CREAT`, and it is pinned the
+    // same way: the open and the write in one statement each.
     expect(
       src.match(/\b(?:writeFileSync|appendFileSync|createWriteStream|Bun\.write)\s*\(/g) ?? [],
-      "a second, unguarded write was added",
-    ).toHaveLength(1);
+      "a third, unguarded write was added",
+    ).toHaveLength(2);
+    expect(src, "--add-claim no longer opens its target with O_NOFOLLOW before writing")
+      .toMatch(/openSync\(\s*target,\s*constants\.O_WRONLY\s*\|\s*constants\.O_TRUNC\s*\|\s*constants\.O_NOFOLLOW\s*\)[\s\S]*?writeFileSync\(\s*fd,\s*result\.text\s*\)/);
   });
 
   test("F2: the scaffold's owned-file writer refuses a symlink too", () => {
