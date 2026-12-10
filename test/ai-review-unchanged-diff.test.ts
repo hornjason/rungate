@@ -123,6 +123,7 @@ dir=${JSON.stringify(dir)}
 printf '%s\\n' "$*" >> "$dir/curl-argv.txt"
 case "$*" in
   *"-X PATCH"*) cat > "$dir/patch.json"; printf '{}' ;;
+  *"/actions/runs/"*"/attempts/"*) all="$*"; n="\${all##*/attempts/}"; n="\${n%% *}"; [ -f "$dir/attempt-$n-conclusion.txt" ] || exit 22; printf '{"conclusion":"%s"}' "$(cat "$dir/attempt-$n-conclusion.txt")" ;;
   *"/actions/runs/"*) [ -f "$dir/conclusion.txt" ] || exit 22; printf '{"conclusion":"%s"}' "$(cat "$dir/conclusion.txt")" ;;
   *"/compare/"*) [ -f "$dir/compare.json" ] || exit 22; cat "$dir/compare.json" ;;
   *"/comments"*) [ -f "$dir/comments.json" ] || exit 22; cat "$dir/comments.json" ;;
@@ -292,6 +293,65 @@ describe("UD: the decide step", () => {
       }
     } finally {
       rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  // #4312: a full re-run keeps its run id, so the ledger's last round names the run in
+  // progress, and that run has no conclusion. The conclusion is the previous attempt's.
+  test("UD-4b: a re-run of the round's own run reads the previous attempt's conclusion and replays", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      ledger(rig.dir, [entry(d0, { run: RUN_ID })]);
+      // The run itself is in progress (the API answers 200 with a null conclusion); attempt 1 failed.
+      writeFileSync(join(rig.dir, "conclusion.txt"), "");
+      rmSync(join(rig.dir, "curl-argv.txt"), { force: true });
+      writeFileSync(join(rig.dir, "attempt-1-conclusion.txt"), "failure");
+      const env = decideEnv(rig, rig.base1, { GITHUB_RUN_ATTEMPT: "2" });
+      const r = run(buildUnchangedScript(PINNED), rig, env);
+      expect(r.stdout).not.toContain("no readable conclusion");
+      expect(r.outputs).toMatchObject({ unchanged: "yes", of_round: "1", conclusion: "failure", digest: d0 });
+      expect(readFileSync(join(rig.dir, "curl-argv.txt"), "utf8")).toContain(`/actions/runs/${RUN_ID}/attempts/1`);
+
+      // The mutant: a step that reads the run itself, as main does, runs in full.
+      const real = buildUnchangedScript(PINNED);
+      const clause = "/attempts/@{prev_attempt}".replace("@{", "${");
+      expect(real.split(clause).length - 1).toBe(1);
+      const m = run(real.replace(clause, ""), rig, env);
+      expect(m.outputs.unchanged).toBe("no");
+      expect(m.stdout).toContain("has no readable conclusion (none), so this round runs in full");
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+      rmSync(join(rig.dir, "attempt-1-conclusion.txt"), { force: true });
+    }
+  });
+
+  test("UD-4c: a re-run whose previous attempt cannot be read runs in full and names the attempt; a first attempt reads the run as before", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      ledger(rig.dir, [entry(d0, { run: RUN_ID })]);
+      rmSync(join(rig.dir, "conclusion.txt"), { force: true });
+      rmSync(join(rig.dir, "attempt-1-conclusion.txt"), { force: true });
+      const unread = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { GITHUB_RUN_ATTEMPT: "2" }));
+      expect(unread.outputs.unchanged).toBe("no");
+      expect(unread.stdout).toContain("round 1 (attempt 1)'s conclusion could not be read");
+
+      // Attempt 1 with the run's own id: not a re-run, so today's reading of the run.
+      writeFileSync(join(rig.dir, "attempt-1-conclusion.txt"), "failure");
+      const first = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { GITHUB_RUN_ATTEMPT: "1" }));
+      expect(first.outputs.unchanged).toBe("no");
+      expect(first.stdout).toContain("round 1's conclusion could not be read");
+      // A last round that is another run's is read as before, whatever the attempt.
+      ledger(rig.dir, [entry(d0)]);
+      writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
+      const other = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { GITHUB_RUN_ATTEMPT: "3" }));
+      expect(other.outputs).toMatchObject({ unchanged: "yes", conclusion: "failure" });
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+      rmSync(join(rig.dir, "attempt-1-conclusion.txt"), { force: true });
     }
   });
 

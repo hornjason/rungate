@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4312-nuc-w186",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-unchanged-diff.test.ts"
+      ],
+      "issue": 4312
+    }
+  ]
+}
