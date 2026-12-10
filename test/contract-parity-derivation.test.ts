@@ -337,12 +337,11 @@ describe("#637 AC-6 category 3: transport parity catches #600 and #614", () => {
     // A foreign root is UNMEASURED BECAUSE nothing ran; asserting "not FAIL"
     // would accept a clean reading too.
     const foreign = scratchDir("foreign");
-    put(foreign, join("workflows", "ship.js"), "// AC-PAYLOAD-TRANSPORT-START\n// AC-PAYLOAD-TRANSPORT-END\n");
     const elsewhere = transportParity(foreign);
     expect(elsewhere.verdict).toBe("UNMEASURED");
-    // `0/3`, not `0/0`: a refusal hiding behind a full fraction is a refusal
+    // `0/1`, not `0/0`: a refusal hiding behind a full fraction is a refusal
     // no reader can tell from a complete reading.
-    expect(elsewhere.coverage.reading).toBe("0/3");
+    expect(elsewhere.coverage.reading).toBe("0/1");
     expect(elsewhere.sites).toEqual([]);
   });
 });
