@@ -1115,6 +1115,133 @@ describe("#4134: a pull request that also closes an issue its branch does not na
 });
 
 /**
+ * #4242: a ruling that folds a second issue's work into this pull request lets
+ * `Fixes #<second> (folded in: <ruling URL>)` pass refusal 6. `gh` is a stub
+ * that answers `repos/<r>/issues/comments/<id>` from `$STUB_COMMENTS/<id>.json`
+ * (absent = 404; STUB_FAIL = HTTP 502) and logs every id it was asked about.
+ */
+describe("#4242: a ruled fold-in passes the stray-closing refusal", () => {
+  const stubDir = join(scratch, "stub-fold-bin");
+  const commentsDir = join(scratch, "stub-fold-comments");
+  mkdirSync(stubDir, { recursive: true });
+  mkdirSync(commentsDir, { recursive: true });
+  writeFileSync(
+    join(stubDir, "gh"),
+    [
+      "#!/bin/sh",
+      'id="${2##*/}"',
+      'echo "$id" >> "$STUB_LOG"',
+      '[ -n "$STUB_FAIL" ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }',
+      'if [ -f "$STUB_COMMENTS/$id.json" ]; then cat "$STUB_COMMENTS/$id.json"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const API = "https://api.github.com/repos/hornjason/rungate/issues";
+  const url = (issue: number, id: number) => `https://github.com/hornjason/rungate/issues/${issue}#issuecomment-${id}`;
+  let seq = 0;
+  /** Writes comment `id` (default: a trusted ruling on #4165 naming #4193) with `over` applied. */
+  function comment(id: number, over: Record<string, unknown> = {}) {
+    writeFileSync(
+      join(commentsDir, `${id}.json`),
+      JSON.stringify({
+        issue_url: `${API}/4165`,
+        body: "Decided by the Decisions agent: #4193's comment-path work goes back into PR #4174.",
+        author_association: "OWNER",
+        user: { login: "rungate-bot", type: "User" },
+        ...over,
+      }),
+    );
+  }
+  const foldPr = (foldedIn: string) =>
+    JSON.stringify({
+      number: 4174,
+      headRefName: "w/4165-rg-w444",
+      body: `Fixes #4165\nFixes #4193 (folded in: ${foldedIn})\n`,
+      closingIssuesReferences: [closes(4165), closes(4193)],
+      files: CODE,
+    });
+  function tracked(script: string, p: string, extra: Record<string, string> = {}) {
+    const log = join(scratch, `stub-fold-${seq++}.log`);
+    writeFileSync(log, "");
+    const r = run(script, p, THIS_REPO, { ...ON, PATH: `${stubDir}:${process.env.PATH}`, STUB_COMMENTS: commentsDir, STUB_LOG: log, ...extra });
+    return { ...r, asked: readFileSync(log, "utf-8").split("\n").filter(Boolean).map(Number) };
+  }
+
+  test("a trusted `Decided by the Decisions agent` comment naming #4193 passes, on either issue", () => {
+    comment(9001);
+    const a = tracked(SCRIPT, foldPr(url(4165, 9001)));
+    expect(a.code, a.err).toBe(0);
+    expect(a.asked).toEqual([9001]);
+    comment(9002, { issue_url: `${API}/4193`, body: "Decided by the helm: fold #4193 into #4174.", author_association: "MEMBER" });
+    const b = tracked(SCRIPT, foldPr(url(4193, 9002)));
+    expect(b.code, b.err).toBe(0);
+  });
+
+  test("an untrusted author, a comment not naming #4193, a wrong opening, or another issue's thread is refused, and the mutant does not refuse", () => {
+    const cases: Record<string, Record<string, unknown>> = {
+      untrusted: { author_association: "NONE" },
+      "names another issue": { body: "Decided by the Decisions agent: fold #4200 in." },
+      "wrong opening": { body: "I think #4193 should go in here." },
+      "unrelated thread": { issue_url: `${API}/3000` },
+    };
+    let id = 9100;
+    for (const [name, over] of Object.entries(cases)) {
+      comment(++id, over);
+      const p = foldPr(url(Number(String(over.issue_url ?? `${API}/4165`).split("/").pop()), id));
+      const real = tracked(SCRIPT, p);
+      expect(real.code, `${name}: ${real.out}`).toBe(REFUSE_EXIT);
+      expect(real.err, name).toContain("#4193");
+      const mutant = tracked(buildMutant(), p);
+      expect(mutant.code, name).toBe(0);
+      expect(mutant.err, `${name}: the mutant reached the refusal and printed it`).toContain("CLOSING-REFERENCE REFUSED");
+    }
+  });
+
+  test("a URL on the wrong repository, one that is no comment URL, or one whose issue differs from the comment's is refused", () => {
+    comment(9201);
+    for (const u of [
+      "https://github.com/other/repo/issues/4165#issuecomment-9201",
+      "https://example.com/not-a-ruling",
+      url(4193, 9201), // the API says comment 9201 sits on #4165, not #4193
+    ]) {
+      const r = tracked(SCRIPT, foldPr(u));
+      expect(r.code, `${u}: ${r.out}`).toBe(REFUSE_EXIT);
+    }
+  });
+
+  test("an unreadable ruling is UNMEASURED and refused, and a missing one is refused", () => {
+    comment(9301);
+    const bad = tracked(SCRIPT, foldPr(url(4165, 9301)), { STUB_FAIL: "1" });
+    expect(bad.code).toBe(REFUSE_EXIT);
+    expect(bad.err).toContain("UNMEASURED");
+    const gone = tracked(SCRIPT, foldPr(url(4165, 9399)));
+    expect(gone.code).toBe(REFUSE_EXIT);
+  });
+
+  test("a stray with no fold-in is refused and the message names the fold-in form", () => {
+    const r = tracked(SCRIPT, JSON.stringify({ number: 4174, headRefName: "w/4165-x", body: "Fixes #4165\nFixes #4193\n", closingIssuesReferences: [closes(4165), closes(4193)], files: CODE }));
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("folded in:");
+  });
+
+  test("a fold-in covers only the issue it is written beside: a second stray is still refused", () => {
+    comment(9401);
+    const p = JSON.stringify({
+      number: 4174,
+      headRefName: "w/4165-x",
+      body: `Fixes #4165\nFixes #4193 (folded in: ${url(4165, 9401)})\nFixes #4050\n`,
+      closingIssuesReferences: [closes(4165), closes(4193), closes(4050)],
+      files: CODE,
+    });
+    const r = tracked(SCRIPT, p);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("#4050");
+    expect(r.err).not.toContain("#4193:");
+  });
+});
+
+/**
  * #4180: a body that says `Refs #N` while GitHub's linked set holds #N. The
  * merge closes #N against the body's own words: fleetglass PR #373's "merging
  * must not close #140" linked #140 and the merge closed it. Refused whatever
