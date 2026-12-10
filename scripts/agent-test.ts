@@ -92,19 +92,38 @@ try {
 
 // The census's own reading, so its stderr (UNMEASURED nodes, the reasons a row
 // fired) reaches the operator unchanged.
-const censusArgs = ["bun", flag("census") ?? join(import.meta.dir, "census-routing.ts"), "--root", root];
-if (base) censusArgs.push("--base", base);
-const census = Bun.spawnSync(censusArgs, { stdout: "pipe", stderr: "pipe" });
-const censusErr = census.stderr.toString();
-process.stderr.write(censusErr);
-if (census.exitCode !== 0 || /UNMEASURED/.test(censusErr)) {
-  console.error(`agent-test: could not read the diff — census-routing exited ${census.exitCode}${/UNMEASURED/.test(censusErr) ? " with UNMEASURED nodes" : ""}`);
-  process.exit(REFUSED);
+const censusScript = flag("census") ?? join(import.meta.dir, "census-routing.ts");
+function readCensus(ref?: string): string {
+  const censusArgs = ["bun", censusScript, "--root", root];
+  if (ref) censusArgs.push("--base", ref);
+  const census = Bun.spawnSync(censusArgs, { stdout: "pipe", stderr: "pipe" });
+  const censusErr = census.stderr.toString();
+  process.stderr.write(censusErr);
+  if (census.exitCode !== 0 || /UNMEASURED/.test(censusErr)) {
+    console.error(`agent-test: could not read the diff — census-routing exited ${census.exitCode}${/UNMEASURED/.test(censusErr) ? " with UNMEASURED nodes" : ""}`);
+    process.exit(REFUSED);
+  }
+  return census.stdout.toString();
 }
 // #4093: the census line carries `--timeout <ms>`; that pair is a budget, not two test paths,
 // and the run passes its own once (runSuites).
 const testLine = (out: string) => out.trim().replace(/^bun test\s*/, "").replace(/(^|\s)--timeout\s+\d+(?=\s|$)/g, "$1").split(/\s+/).filter(Boolean);
-const censusTests = testLine(census.stdout.toString());
+const censusTests = testLine(readCensus(base));
+// #4337: a census sweep (a test that reads the whole tree) can be turned red by an earlier commit
+// on the branch, and a later commit whose own diff fires no row for it never runs it again. So with
+// `--base <ref>` the census is also read at the merge base, and the branch's own rows stay in every
+// re-run. Only the census reads the merge base; text-dependents keeps reading the diff since `<ref>`.
+if (base) {
+  let mergeBase: string | undefined;
+  try {
+    mergeBase = git(["merge-base", "HEAD", "origin/main"], top).trim();
+  } catch {
+    console.error("agent-test: the merge base with origin/main is unreadable — the branch's census rows were NOT added to this --base run");
+  }
+  if (mergeBase && mergeBase !== base && git(["rev-parse", "--verify", `${base}^{commit}`], top).trim() !== mergeBase) {
+    censusTests.push(...testLine(readCensus(mergeBase)));
+  }
+}
 
 // #3996: the third router, with the census's own --root and --base. Exit 2 is
 // UNMEASURED (or REFUSED on an unsafe path) and stdout is empty then, so the exit

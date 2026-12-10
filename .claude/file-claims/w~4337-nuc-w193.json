@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4337-nuc-w193",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts",
+        ".claude/commands/work-loop.md"
+      ],
+      "issue": 4337
+    }
+  ]
+}

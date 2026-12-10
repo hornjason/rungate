@@ -50,7 +50,7 @@ remote.
    ask it to run git in your checkout: an isolated reviewer is refused there and reviews blind. A reviewer that must
    run tests does so in its own isolated worktree, at your head (push the branch, then
    `git fetch` it there), never by changing into yours. Fix what it finds that is real, commit, and
-   run the same tests again as `bun scripts/agent-test.ts --base <the commit your last green run measured>` (it routes only what changed since that run, census included, so run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers.
+   run the same tests again as `bun scripts/agent-test.ts --base <the commit your last green run measured>` (it routes the text-dependents of only what changed since that run, and keeps the branch's own census rows, read at the merge base, so a sweep an earlier commit turned red is run again; run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
