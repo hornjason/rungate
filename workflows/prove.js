@@ -442,7 +442,7 @@ if (needsQuinn) {
 
   // Start prove container with prod data (config-driven)
   if (!containerConfig) {
-    log('WARN: No container config in the resolved config — skipping prove container')
+    log(configResolved ? 'WARN: No container config in the resolved config — skipping prove container' : 'WARN: config UNRESOLVED, so the container config is UNMEASURED — skipping prove container')
   } else {
     // proveUpCommand only: a consumer's rebuild command never reaches an agent (#4298)
     const proveUpCmd = containerConfig.proveUpCommand

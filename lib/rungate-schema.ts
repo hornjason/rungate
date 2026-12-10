@@ -82,6 +82,9 @@ export const TestSchema = z.object({
 export const ContainerSchema = z.object({
   port: z.number().optional(),
   rebuildCommand: z.string().optional(),
+  /** The command prove.js runs to start the prove container (#4298). */
+  proveUpCommand: z.string().optional(),
+  proveDownCommand: z.string().optional(),
   healthPath: z.string().optional(),
   hosts: z.array(z.string()).optional(),
 });

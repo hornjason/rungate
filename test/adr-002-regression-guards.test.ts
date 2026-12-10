@@ -194,4 +194,30 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
 
     rmSync(TMP, { recursive: true, force: true });
   });
+
+  test("a declared proveUpCommand survives resolveConfig; a rebuildCommand-only block yields none", () => {
+    const resolveWith = (container: Record<string, unknown>) => {
+      const dir = mkdtempSync(join(tmpdir(), "rungate-adr002-guard4-"));
+      mkdirSync(join(dir, ".claude"), { recursive: true });
+      writeFileSync(
+        join(dir, ".claude", "rungate.json"),
+        JSON.stringify({
+          project: "p",
+          repo: "x/y",
+          issueRepo: "x/y",
+          dev: { testCmd: "bun test", apiBase: "http://localhost:7778" },
+          pages: { dashboard: "/" },
+          container,
+        }),
+      );
+      const r = resolveConfig(dir);
+      rmSync(dir, { recursive: true, force: true });
+      if (r.status !== "resolved") throw new Error("unreachable");
+      return r.config.container;
+    };
+    expect(resolveWith({ port: 7776, proveUpCommand: "make prove-up" })?.proveUpCommand).toBe(
+      "make prove-up",
+    );
+    expect(resolveWith({ port: 7776, rebuildCommand: "make rebuild" })?.proveUpCommand).toBeUndefined();
+  });
 });
