@@ -178,17 +178,8 @@ describe("#668: anchorOccurrences is the one binding that counts", () => {
     expect(() => structuralCut(DOUBLED, "", { balanced: "{" })).toThrow(AnchorNotFoundError);
   });
 
-  test("test/worktree-repo.test.ts no longer counts occurrences by hand", () => {
-    // Criterion 2. The mutant builder there wrote
-    // `source.split(ELSE_SITE).length - 1` and refused on anything but 1,
-    // which is the same question `structuralCut` now asks. Two deciders
-    // answering one question are behaviourally one: mutating either leaves
-    // the other refusing, and the row measures 0.
-    const src = readFileSync(join(REPO, "test", "worktree-repo.test.ts"), "utf-8");
-    expect(src).not.toContain("source.split(ELSE_SITE).length - 1");
-    expect(src, "and the site is still cut, so the refusal is still reached")
-      .toContain("structuralCut(source, ELSE_SITE");
-  });
+  // The case that read the mutant builder in test/worktree-repo.test.ts
+  // (criterion 2) went with that builder, which read workflows/ship.js (#4210).
 });
 
 /**
