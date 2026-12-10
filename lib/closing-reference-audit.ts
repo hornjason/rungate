@@ -53,7 +53,7 @@
  */
 
 import { NAMES_NONE, answerableIds, criterionAnswer, nearMissDeclaration, nearMissLine, specCriteriaIn } from "./board-mirror";
-import { TRUSTED_ASSOCIATIONS, UPDATE_BOT_LOGIN, workflowBotAuthored } from "./github";
+import { TRUSTED_ASSOCIATIONS, UPDATE_BOT_LOGIN } from "./github";
 import { idBoundedPattern } from "./sc-ids";
 import { declaredClosingIn } from "./local-work";
 import { fencedBlocks } from "./markdown-fence";
@@ -575,7 +575,7 @@ const RULING_OPENING = /^\s*Decided by the (?:Decisions agent|helm)\b/;
  * Why `comment` (the REST body of an issue comment) is not a ruling that folds
  * `fold.issue` into this pull request, or null when it is one: a comment on the
  * thread the URL names, which is the branch's issue or the folded one, by an
- * author `TRUSTED_ASSOCIATIONS` or the workflow bot (never a drive-by
+ * author in `TRUSTED_ASSOCIATIONS` (never a drive-by
  * commenter), opening `Decided by the Decisions agent` or `Decided by the
  * helm`, and naming the folded issue.
  */
@@ -583,6 +583,7 @@ export function foldedInRulingProblem(
   comment: unknown,
   fold: FoldedInReference,
   branchIssues: readonly number[],
+  prNumber: number,
 ): string | null {
   const c = (comment ?? {}) as {
     issue_url?: unknown;
@@ -597,17 +598,22 @@ export function foldedInRulingProblem(
   if (threadIssue !== fold.issue && !branchIssues.includes(threadIssue)) {
     return `the comment is on #${threadIssue}, which is neither #${fold.issue} nor the issue the branch names`;
   }
-  const trusted =
-    TRUSTED_ASSOCIATIONS.has(typeof c.author_association === "string" ? c.author_association : "") ||
-    workflowBotAuthored({
-      authorLogin: typeof c.user?.login === "string" ? c.user.login : "",
-      authorType: typeof c.user?.type === "string" ? c.user.type : "",
-    });
+  const trusted = TRUSTED_ASSOCIATIONS.has(typeof c.author_association === "string" ? c.author_association : "");
   if (!trusted) return "its author is not an owner, member or collaborator";
   const body = typeof c.body === "string" ? c.body : "";
   if (!RULING_OPENING.test(body)) return 'it does not open with "Decided by the Decisions agent" or "Decided by the helm"';
-  if (!new RegExp(`(?<![\\w/])#${fold.issue}(?!\\d)|/issues/${fold.issue}(?!\\d)`).test(body)) {
+  if (!new RegExp(`(?<![\\w/])#${fold.issue}(?!\\d)`).test(body)) {
     return `it does not name #${fold.issue}`;
+  }
+  // A comment on the folded issue's own thread names that issue by sitting
+  // there, so it must also name what ties it to THIS pull request: the
+  // branch's issue or the PR number. Otherwise any trusted "Decided by"
+  // comment on that issue, about anything, would clear the refusal.
+  if (threadIssue === fold.issue) {
+    const tie = [...branchIssues, prNumber].map(n => `#${n}(?!\\d)`).join("|");
+    if (!new RegExp(`(?<![\\w/])(?:${tie})`).test(body)) {
+      return `it is on #${fold.issue}'s own thread and names neither the branch's issue nor #${prNumber}`;
+    }
   }
   return null;
 }

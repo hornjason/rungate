@@ -1178,20 +1178,26 @@ describe("#4242: a ruled fold-in passes the stray-closing refusal", () => {
     expect(b.code, b.err).toBe(0);
   });
 
-  test("an untrusted author, a comment not naming #4193, a wrong opening, or another issue's thread is refused, and the mutant does not refuse", () => {
-    const cases: Record<string, Record<string, unknown>> = {
-      untrusted: { author_association: "NONE" },
-      "names another issue": { body: "Decided by the Decisions agent: fold #4200 in." },
-      "wrong opening": { body: "I think #4193 should go in here." },
-      "unrelated thread": { issue_url: `${API}/3000` },
+  test("an untrusted author (the bot too), a comment not naming #4193, a wrong opening, another issue's thread, or a comment on #4193 tied to nothing is refused, and the refusal-exit mutant does not refuse", () => {
+    const cases: Record<string, [Record<string, unknown>, string]> = {
+      untrusted: [{ author_association: "NONE" }, "not an owner, member or collaborator"],
+      "bot, which is no collaborator": [{ author_association: "NONE", user: { login: "github-actions[bot]", type: "Bot" } }, "not an owner, member or collaborator"],
+      "names another issue": [{ body: "Decided by the Decisions agent: fold #4200 in." }, "does not name #4193"],
+      "wrong opening": [{ body: "I think #4193 should go in here." }, "does not open with"],
+      "unrelated thread": [{ issue_url: `${API}/3000` }, "neither #4193 nor the issue the branch names"],
+      "folded issue's own thread, tied to nothing": [
+        { issue_url: `${API}/4193`, body: "Decided by the Decisions agent: #4193 is not folded in; ship it on its own." },
+        "names neither the branch's issue nor #4174",
+      ],
     };
     let id = 9100;
-    for (const [name, over] of Object.entries(cases)) {
+    for (const [name, [over, reason]] of Object.entries(cases)) {
       comment(++id, over);
       const p = foldPr(url(Number(String(over.issue_url ?? `${API}/4165`).split("/").pop()), id));
       const real = tracked(SCRIPT, p);
       expect(real.code, `${name}: ${real.out}`).toBe(REFUSE_EXIT);
       expect(real.err, name).toContain("#4193");
+      expect(real.err, `${name}: the refusal says why the fold-in was not accepted`).toContain(reason);
       const mutant = tracked(buildMutant(), p);
       expect(mutant.code, name).toBe(0);
       expect(mutant.err, `${name}: the mutant reached the refusal and printed it`).toContain("CLOSING-REFERENCE REFUSED");

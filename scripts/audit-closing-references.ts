@@ -391,13 +391,18 @@ async function main(): Promise<void> {
     // #4242: a stray the body ties to a ruling that folded its work in is not
     // refused, when the ruling is read and is one. Each stray is judged alone.
     const folds = foldedInReferences(pr.body, repoNameWithOwner);
+    const whyNot: string[] = [];
     const strays = strayClosingReferences(linkedIssues, branchIssues, pr.body, repoNameWithOwner).filter(s => {
       const fold = folds.get(s.issue);
       if (!fold) return true;
       const comment = readRulingComment(repoNameWithOwner, fold.commentId, s.issue, refuse);
-      return comment === null || foldedInRulingProblem(comment, fold, branchIssues) !== null;
+      const problem = comment === null ? "the comment does not exist" : foldedInRulingProblem(comment, fold, branchIssues, prNumber);
+      if (problem !== null) whyNot.push(`  #${s.issue}: the fold-in ${fold.url} was not accepted: ${problem}.`);
+      return problem !== null;
     });
-    if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssues, headRefName));
+    if (strays.length > 0) {
+      refuse(`${strayClosingMessage(strays, prNumber, branchIssues, headRefName)}${whyNot.length > 0 ? `\n\n${whyNot.join("\n")}` : ""}`);
+    }
   }
 
   // SC-2820, ADR-030 decision 1: an ADR with a plan that still says
