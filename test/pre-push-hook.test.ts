@@ -658,3 +658,29 @@ describe("#4257: a wip/ parking ref is admitted without the conformity run", () 
     expect(ci).toMatch(/\n {2}push:\n {4}branches:\n {6}- "main"\n/);
   });
 });
+
+describe("#4257: the buffered push input keeps its edge cases", () => {
+  function pushRaw(repo: { root: string; sha: string }, script: string, input: string): Run {
+    const path = join(repo.root, `hook-raw-${Math.abs(hash(script))}.sh`);
+    writeFileSync(path, script, { mode: 0o755 });
+    const r = spawnSync("sh", [path], {
+      cwd: repo.root, encoding: "utf-8", input, timeout: 120_000,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    });
+    return { code: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  }
+
+  test("a push that sends no ref lines (everything up to date) is allowed, as before", () => {
+    const r = pushRaw(plant("wip-empty", { suite: FAILING_SUITE }), prePushHookScript(), "");
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("could not be checked out");
+    expect(r.out).not.toContain("Conformity tests failed");
+  });
+
+  test("a refused push names the parking ref a worker can use instead", () => {
+    const repo = plant("wip-hint", { suite: FAILING_SUITE });
+    const r = pushRaw(repo, prePushHookScript(), `refs/heads/w/1-x ${repo.sha} refs/heads/w/1-x ${"0".repeat(40)}\n`);
+    expect(r.code).toBe(REFUSES);
+    expect(r.out).toContain("git push origin HEAD:refs/heads/wip/<branch>");
+  });
+});

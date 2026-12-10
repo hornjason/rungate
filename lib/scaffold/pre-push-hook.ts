@@ -126,6 +126,9 @@ fi
 while read -r _lref lsha _rref _rsha; do
   # Branch deletion: there is no commit to check out.
   [ "$lsha" = "$ZERO" ] && continue
+  # No ref line at all (everything up to date): the heredoc below still feeds
+  # the loop one blank line, and a blank sha would check out HEAD.
+  [ -z "$lsha" ] && continue
 
   tmp=$(mktemp -d) || exit $REFUSE
   if ! git worktree add --detach --quiet "$tmp" "$lsha"; then
@@ -236,6 +239,8 @@ if [ "$unmeasured" -ne 0 ]; then
 fi
 if [ "$conformity" -ne 0 ]; then
   echo "ERROR: Conformity tests failed against the commits being pushed — fix before pushing" >&2
+  echo "       To park work in progress without the run (never a pull request's head):" >&2
+  echo "       git push origin HEAD:refs/heads/wip/<branch>" >&2
   exit $REFUSE
 fi
 exit 0
