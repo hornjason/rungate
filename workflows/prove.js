@@ -674,7 +674,12 @@ function selfHealCommitScript(dir, subject) {
 // so each entry is read as its leading token, the id.
 function mergeQuinnCriteria(rows, quinnRows) {
   if (!Array.isArray(quinnRows)) return rows
-  const quinnMap = new Map(quinnRows.map(cr => [cr.scId, cr]))
+  // Duplicate ids in Quinn's reply: a FAIL is never dropped behind a later PASS.
+  const quinnMap = new Map()
+  for (const cr of quinnRows) {
+    const had = quinnMap.get(cr.scId)
+    if (!had || (had.verdict !== 'FAIL' && (cr.verdict === 'FAIL' || cr.verdict === 'PASS'))) quinnMap.set(cr.scId, cr)
+  }
   // Quinn replaces a SKIP, and a Quinn FAIL overrides a reproducer PASS: a UI
   // failure is never dropped behind a pass for the same criterion.
   const merged = rows.map(cr => {
@@ -682,7 +687,7 @@ function mergeQuinnCriteria(rows, quinnRows) {
     return (q && (cr.verdict === 'SKIP' || q.verdict === 'FAIL')) ? q : cr
   })
   // Add any Quinn results for ACs not in B3 output
-  for (const qr of quinnRows) {
+  for (const qr of quinnMap.values()) {
     if (!merged.some(cr => cr.scId === qr.scId)) merged.push(qr)
   }
   return merged

@@ -654,6 +654,16 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
     const failSkip = mergeRevalidated([{ scId: "AC-2", verdict: "FAIL" }], [{ scId: "AC-2", verdict: "SKIP" }]);
     expect(computeVerdict(failSkip, ["AC-2"]).verdict).toBe("UNPROVEN");
   });
+  test("duplicate Quinn rows: a FAIL is never dropped behind a PASS, in either order", () => {
+    const fail = { scId: "AC-2", verdict: "FAIL" }, pass = { scId: "AC-2", verdict: "PASS" };
+    for (const reply of [[fail, pass], [pass, fail]]) {
+      expect(computeVerdict(mergeQuinnCriteria(b3, reply), owed).verdict).toBe("UNPROVEN");
+      expect(computeVerdict(mergeQuinnCriteria([], reply), owed).verdict).toBe("UNPROVEN");
+    }
+  });
+  test("an unowed SKIP row alone makes the run INCONCLUSIVE", () => {
+    expect(computeVerdict([{ scId: "AC-1", verdict: "PASS" }, { scId: "AC-9", verdict: "SKIP" }], []).verdict).toBe("INCONCLUSIVE");
+  });
   test("quinnNeeded lists: every id is owed a PASS", () => {
     const rows = [{ scId: "AC-2", verdict: "PASS" }];
     expect(computeVerdict(rows, ["AC-2, AC-3"]).verdict).toBe("INCONCLUSIVE");
