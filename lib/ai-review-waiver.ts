@@ -169,8 +169,14 @@ const CONTROL = new Set(["if", "for", "while", "switch", "catch", "with"]);
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "yield", "await"]);
 /** A word that can only start a statement: seeing one at an expression arrow's own depth ends the arrow (no semicolon). */
 const STATEMENT_START = new Set(["const", "let", "var", "export", "import", "class", "interface", "enum", "if", "for", "while", "switch", "try", "throw", "return"]);
-/** Words that join two expressions: a line ending in or starting with one does not end the statement. */
-const OPERATOR_WORDS = new Set(["typeof", "await", "new", "void", "in", "of", "instanceof", "delete", "as", "satisfies", "yield"]);
+/**
+ * Words that join two expressions: a line ending in or starting with one does not end the
+ * statement. Prefix words (`new`, `await`, `void`, `typeof`, `delete`, `yield`) are not here:
+ * they cannot continue the line above, and `void` ends a line in `() => void`.
+ */
+const OPERATOR_WORDS = new Set(["in", "of", "instanceof", "as", "satisfies"]);
+/** Words that open a statement or a declaration: the heritage scan never crosses one. */
+const DECLARATION_WORDS = new Set(["const", "let", "var", "function", "type", "interface", "enum", "import", "export", "return", "abstract", "declare"]);
 /** Punctuation that, opening a line, continues the expression above it. */
 const LINE_CONTINUERS = new Set([".", "?", ":", "+", "-", "*", "/", "%", "&", "|", "^", "<", ">", "=", ",", "=>"]);
 const ID_START =/[A-Za-z_$#\u0080-￿]/;
@@ -385,10 +391,19 @@ export function functionSpans(src: string): FunctionSpan[] {
       if (q < 0) return null;
     }
     // `class A extends mixin(B) {`: the `)` closes a call in the heritage clause, and the `{` opens a class body.
+    // Only when the scan reaches the `class` keyword: a conditional type's `extends` on an earlier
+    // semicolon-free line is not a heritage clause, and the scan stops at a declaration word.
+    let sawExtends = false;
     for (let k = q; k >= 0; k--) {
       const t = toks[k];
       if (t.kind === "p" && [";", "{", "}"].includes(t.t)) break;
-      if (t.kind === "id" && t.t === "extends") return null;
+      if (t.kind !== "id") continue;
+      if (DECLARATION_WORDS.has(t.t)) break;
+      if (t.t === "extends") sawExtends = true;
+      if (t.t === "class") {
+        if (sawExtends) return null;
+        break;
+      }
     }
     const nameTok = toks[q];
     if (nameTok.kind === "id") {
@@ -417,8 +432,14 @@ export function functionSpans(src: string): FunctionSpan[] {
     // A line that opens with `(`, `[` or a template could be either, so it is not guessed.
     if (idx > 0 && t.line > toks[idx - 1].line && pending.length > 0 && pending[pending.length - 1].depth === stack.length && !CLOSERS.has(t.t)) {
       const prev = toks[idx - 1];
-      const midExpression = (prev.kind === "p" && !CLOSERS.has(prev.t)) || (prev.kind === "id" && OPERATOR_WORDS.has(prev.t));
+      // A line ending in `>` is not guessed to continue: it ends `Promise<void>` far more often than a comparison.
+      const midExpression = (prev.kind === "p" && !CLOSERS.has(prev.t) && prev.t !== ">") || (prev.kind === "id" && OPERATOR_WORDS.has(prev.t));
       const continues = (t.kind === "p" && LINE_CONTINUERS.has(t.t)) || (t.kind === "id" && OPERATOR_WORDS.has(t.t));
+      // `++y` and `--y` on a new line start a statement, `+ y` continues one: two signs in a row are not guessed.
+      const next = toks[idx + 1];
+      if (continues && t.kind === "p" && (t.t === "+" || t.t === "-") && next !== undefined && next.t === t.t && next.line === t.line) {
+        throw new Unbalanced(`line ${t.line} opens with ${t.t}${t.t} after an arrow body, which may start a statement or continue it`);
+      }
       if (!midExpression && !continues) {
         if (t.t === "(" || t.t === "[" || t.t === "tpl") throw new Unbalanced(`line ${t.line} opens with ${t.t} after an arrow body, which may continue it`);
         endPending(stack.length - 1, last);
@@ -544,7 +565,7 @@ export function quotesExactLine(body: string, file: string, line: number): boole
   for (let at = body.indexOf(needle); at !== -1; at = body.indexOf(needle, at + 1)) {
     const before = at === 0 ? "" : body.charAt(at - 1);
     if (/[A-Za-z0-9_.\/-]/.test(before)) continue;
-    const m = /^(\d+)(?![\d-])/.exec(body.slice(at + needle.length));
+    const m = /^(\d+)(?![\d\-‐-―−…]|\.\.)/.exec(body.slice(at + needle.length));
     if (m !== null && Number(m[1]) === line) return true;
   }
   return false;

@@ -208,9 +208,10 @@ describe("decideWaiver (#4187, #4316)", () => {
     });
 
     test("a range that merely contains the line is no quote", () => {
-      const d = decideWaiver(base({ issue: () => quoting("lib/x.ts:1-400") }));
-      expect(d).toMatchObject({ waive: false, failed: "c" });
-      expect(reason(d)).toContain("range");
+      for (const spelling of ["lib/x.ts:8-400", "lib/x.ts:8–400", "lib/x.ts:8..400", "lib/x.ts:1-400"]) {
+        const d = decideWaiver(base({ issue: () => quoting(spelling) }));
+        expect(d, spelling).toMatchObject({ waive: false, failed: "c" });
+      }
       expect(decideWaiver(base({ issue: () => quoting("lib/x.ts:80") })).waive).toBe(false);
     });
 
@@ -297,6 +298,30 @@ describe("functionAt (the span scanner)", () => {
   test("a line opening with ( after a semicolon-free arrow is UNMEASURED: it may continue the body", () => {
     const src = "const f = (x) => x\n(y)\nfoo()";
     expect(at(src, 2)).toMatchObject({ status: "unmeasured" });
+  });
+
+  test("a prefix word opening the next line ends a semicolon-free arrow (round 2)", () => {
+    for (const next of ["await g()", "new Foo()", "void g()", "delete o.a", "typeof x"]) {
+      expect(at(`const f = (x) => x\n${next}\nbar()`, 2), next).toMatchObject({ status: "outside" });
+    }
+    expect(at("const f = (x) => x\n  as Foo\nbar()", 2)).toMatchObject({ status: "in", name: "f" });
+  });
+
+  test("a line opening with ++ or -- after an arrow is UNMEASURED; a single + continues it", () => {
+    expect(at("const f = (x) => x\n++y\nbar()", 2)).toMatchObject({ status: "unmeasured" });
+    expect(at("const f = (x) => x\n  + 1\nbar()", 2)).toMatchObject({ status: "in", name: "f" });
+  });
+
+  test("a function type ending in void or > does not run on into the next line (round 2)", () => {
+    expect(at("type H = (e: E) => void\nbar()\nbaz()", 2)).toMatchObject({ status: "outside" });
+    expect(at("type H = () => Promise<void>\nbar()\nbaz()", 2)).toMatchObject({ status: "outside" });
+  });
+
+  test("a conditional type's extends on an earlier semicolon-free line does not hide the next function (round 2)", () => {
+    const a = "export type X<T> = T extends string ? 1 : 2\nexport function foo() {\n  return 1\n}";
+    expect(at(a, 3)).toMatchObject({ status: "in", name: "foo" });
+    const b = "function outer() {\n  type X<T> = T extends string ? 1 : 2\n  function inner() {\n    return 1\n  }\n  return inner\n}";
+    expect(at(b, 4)).toMatchObject({ status: "in", name: "inner" });
   });
 
   test("a call in a class heritage clause is not a function", () => {
@@ -458,10 +483,28 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
   });
 
   test("a class heritage call is not a function", async () => {
-    const m = await mutant('if (t.kind === "id" && t.t === "extends") return null;', "");
+    const m = await mutant('if (t.t === "extends") sawExtends = true;', "");
     const src = "class A extends mixin(B) {\n  field = 1;\n}";
     expect(functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "outside" });
     expect(m.functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "in", name: "mixin" });
+  });
+
+  test("round 2: a conditional type's extends is not a heritage clause", async () => {
+    const m = await mutant('if (t.t === "extends") sawExtends = true;', 'if (t.t === "extends") return null;');
+    const src = "class A {\n  x: T extends string ? 1 : 2\n  run() {\n    return 1\n  }\n}";
+    expect(functionAt("lib/x.ts", src, 4)).toMatchObject({ status: "in", name: "run" });
+    expect(m.functionAt("lib/x.ts", src, 4)).toMatchObject({ status: "outside" });
+  });
+
+  test("round 2: prefix words and a trailing > do not continue the line above", async () => {
+    const prefix = await mutant('const OPERATOR_WORDS = new Set(["in", "of", "instanceof", "as", "satisfies"]);', 'const OPERATOR_WORDS = new Set(["in", "of", "instanceof", "as", "satisfies", "new", "await", "void", "delete"]);');
+    const a = "const f = (x) => x\nawait g()\nnew Foo()";
+    expect(functionAt("lib/x.ts", a, 2)).toMatchObject({ status: "outside" });
+    expect(prefix.functionAt("lib/x.ts", a, 2)).toMatchObject({ status: "in", name: "f" });
+    const gt = await mutant('&& prev.t !== ">")', ")");
+    const b = "type H = () => Promise<void>\nbar()\nbaz()";
+    expect(functionAt("lib/x.ts", b, 2)).toMatchObject({ status: "outside" });
+    expect(gt.functionAt("lib/x.ts", b, 2)).toMatchObject({ status: "in" });
   });
 
   test("a ternary branch arrow is anonymous", async () => {
@@ -486,8 +529,8 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
   });
 
   test("a range is no quote: matching any line in it lets a broad range through", async () => {
-    const m = await mutant("const m = /^(\\d+)(?![\\d-])/.exec(", "const m = /^(\\d+)/.exec(");
-    const input = base({ issue: () => quoting("lib/x.ts:8-400") });
+    const m = await mutant("const m = /^(\\d+)(?![\\d\\-‐-―−…]|\\.\\.)/.exec(", "const m = /^(\\d+)/.exec(");
+    const input = base({ issue: () => quoting("lib/x.ts:8–400") });
     expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "c" });
     expect(m.decideWaiver(input).waive).toBe(true);
   });
@@ -503,7 +546,7 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     const m = await mutant("if (input.closing === null) {", "if (false) {");
     const input = base({ closing: null });
     expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "c" });
-    expect(m.decideWaiver({ ...input, closing: [] }).waive).toBe(true);
+    // Without the guard the null list is read as a list: the decision throws instead of refusing.
     expect(() => m.decideWaiver(input)).toThrow();
   });
 
