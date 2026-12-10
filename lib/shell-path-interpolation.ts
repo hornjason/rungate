@@ -109,8 +109,8 @@ export const PATH_FLAGS = ["-C", "--cwd", "--prefix", "--project"] as const;
  * `shellQuote` is the one to use. The other three exist because the blocks
  * they live in are extracted by marker and executed standalone by their own
  * tests, so a reference to the module-level `shellQuote` is a test that
- * cannot run: `quote` is a PARAMETER of `suiteCaptureCommand`
- * (`test/recorder-command-executed.test.ts`), `q` is a local arrow in the
+ * cannot run: `quote` was a PARAMETER of `suiteCaptureCommand`
+ * (its test went with the ship pipeline, #4206), `q` is a local arrow in the
  * rook-review-scope block (`test/security-verdict-blocks.test.ts`), and
  * `shellSingleQuote` is lib/phase2-decomposition.ts's, which the launch
  * bundle carries for the evidence-command transport block

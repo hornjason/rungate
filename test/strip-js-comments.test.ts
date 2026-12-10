@@ -1,8 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "fs";
-import { join } from "path";
-import { harnessRoot } from "../lib/paths";
-import { structuralCut } from "../lib/source-slice";
 import { stripJsComments } from "../lib/strip-js-comments";
 
 /**
@@ -17,10 +13,12 @@ import { stripJsComments } from "../lib/strip-js-comments";
  * anything if the stripper is right about what a comment IS, so this file
  * exercises the two directions that matter: a comment inside a string must
  * survive, and a comment outside one must not.
+ *
+ * Two describes that ran the stripper over `workflows/ship.js` itself (SJC-10 and
+ * the rest of the ordering-checks reading, and SJC-19) went with the file when
+ * the ship pipeline was retired (ADR-051, #4207); the synthetic inputs remain.
  */
 
-const HR = harnessRoot();
-const SHIP_JS = readFileSync(join(HR, "workflows/ship.js"), "utf-8");
 
 describe("strip-js-comments: comments go, string contents stay", () => {
   test("SJC-1: a line comment is removed and a URL inside a string is not", () => {
@@ -89,55 +87,6 @@ describe("strip-js-comments: comments go, string contents stay", () => {
   });
 });
 
-describe("strip-js-comments: run over the file the ordering checks read", () => {
-  const stripped = stripJsComments(SHIP_JS);
-
-  test("SJC-10: every phase banner comment is gone from workflows/ship.js", () => {
-    for (const banner of [
-      "PHASE 4: IMPLEMENT",
-      "PHASE 5: VALIDATE",
-      "PHASE 6: COMMIT",
-      "PHASE 7: VERIFY",
-      "PHASE 8: SHIP",
-      "PHASE 9: PROVE",
-    ]) {
-      expect(SHIP_JS).toContain(banner);
-      expect(stripped).not.toContain(banner);
-    }
-  });
-
-  test("SJC-11: the bare create-pr comment token is gone, the executable pr-upsert is not", () => {
-    expect(SHIP_JS).toContain("create-pr");
-    expect(stripped).not.toContain("create-pr");
-    expect(stripped).toContain("pr-upsert");
-  });
-
-  test("SJC-12: every executable ordering anchor survives", () => {
-    for (const anchor of [
-      "phase('Implement')",
-      "phase('Validate')",
-      "phase('Commit')",
-      "phase('Verify')",
-      "label: 'quinn-container'",
-      "pr-upsert",
-      "log('Running ship gate')",
-      "phase('Prove')",
-    ]) {
-      expect(stripped.indexOf(anchor)).toBeGreaterThan(0);
-      // Offsets are preserved, so the stripped anchor sits exactly where the
-      // raw one does. A stripper that deleted bytes would break this.
-      expect(stripped.indexOf(anchor)).toBe(SHIP_JS.indexOf(anchor));
-    }
-  });
-
-  test("SJC-13: no whole-line comment survives, and the raw file had plenty", () => {
-    const wholeLineComments = (src: string) =>
-      src.split("\n").map((line, i) => ({ line, i })).filter(({ line }) => /^\s*\/\//.test(line));
-    expect(wholeLineComments(SHIP_JS).length).toBeGreaterThan(50);
-    expect(wholeLineComments(stripped).map(s => `${s.i + 1}: ${s.line.trim()}`)).toEqual([]);
-  });
-});
-
 /**
  * #254 — `{ blankLiterals: true }`, the view a brace matcher may count over.
  *
@@ -191,51 +140,5 @@ describe("strip-js-comments: blankLiterals blanks literal contents, nothing else
     const out = blank(src);
     expect(out.split("{").length - 1).toBe(1);
     expect(out.split("}").length - 1).toBe(1);
-  });
-
-  test("SJC-19: ship.js's container conditional brace-matches to a brace that is code", () => {
-    // The real file, which is the input that matters. The Ship phase's
-    // container conditional must close on a `}` the compiler would close it
-    // on — the one followed by `else`.
-    //
-    // The head of that chain is `if (containerProbe.kind === 'unmeasured')`
-    // since #312, where the arm for a container the config gave nowhere to
-    // reach was split out of the single container arm. Held in a binding so
-    // the four uses below cannot drift apart.
-    const SHIP_CONTAINER_IF = "if (containerUnmeasured) {";
-    const skeleton = blank(SHIP_JS);
-    const open = SHIP_JS.indexOf(SHIP_CONTAINER_IF, SHIP_JS.indexOf("phase('Ship')"));
-    expect(open).toBeGreaterThan(0);
-    const start = open + SHIP_CONTAINER_IF.length - 1;
-    // #664: the brace walk this case used to hand-roll is now the one shared
-    // cut in lib/source-slice.ts, taken over the BLANKED view — which is the
-    // subject of the case. One binding to mutate, and no `close + 8` window:
-    // eight characters was a bet on the whitespace between `}` and `else`.
-    expect(skeleton.indexOf(SHIP_CONTAINER_IF), "the conditional is not unique").toBe(open);
-    const armCut = structuralCut(skeleton, SHIP_CONTAINER_IF, { balanced: "{" });
-    expect(armCut.length, "the cut is the whole file — it bounds nothing").toBeLessThan(
-      skeleton.length,
-    );
-    const close = open + armCut.length - 1;
-    expect(close).toBeGreaterThan(start);
-    expect(SHIP_JS[close]).toBe("}");
-    const afterClose = skeleton.slice(close);
-    expect(afterClose.startsWith("}")).toBe(true);
-    expect(afterClose.slice(1).trimStart().startsWith("else")).toBe(true);
-
-    // And the blanking is doing work on THIS input rather than being a no-op
-    // that happens to agree: the arm carries braces that are prompt text.
-    const arm = SHIP_JS.slice(start, close);
-    const armSkeleton = skeleton.slice(start, close);
-    const rawBraces = (arm.match(/[{}]/g) || []).length;
-    const codeBraces = (armSkeleton.match(/[{}]/g) || []).length;
-    expect(rawBraces).toBeGreaterThan(codeBraces);
-    // Measured, not assumed: an unbalanced brace inside a literal is what makes
-    // the naive view close early, and in this arm today the literal braces
-    // happen to be balanced — so the early close is proven on the synthetic
-    // inputs above (SJC-15, SJC-18) and the real file is held to the structural
-    // claim instead. Dropping this inequality would let the option become a
-    // no-op unnoticed.
-    expect(codeBraces).toBeGreaterThan(0);
   });
 });

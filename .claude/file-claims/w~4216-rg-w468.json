@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4216-rg-w468",
+      "paths": [
+        "test/tdd-checker.test.ts",
+        "test/test-census.test.ts",
+        "test/text-dependents.test.ts",
+        "test/unit/hill-climb-unaccounted.test.ts",
+        "test/unit/worktree-file-collection.test.ts",
+        "test/validate-workflow-sandbox-capabilities.test.ts",
+        "test/workflow-security.test.ts",
+        "test/workflow-shell-interpolation.test.ts"
+      ],
+      "issue": 4216
+    }
+  ]
+}

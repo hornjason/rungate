@@ -12,6 +12,15 @@ board-scope: deferred
 
 # Gate Contracts
 
+## Deliberately not adopted
+
+Each criterion below is unticked, not deleted, the way CRC-M19 retired CRC-M18 (CRC-M21, ADR-051). The readout's `criteria-progress` row excuses an unticked criterion only when its id is the first cell of a row here (#4271), so a retirement told in prose alone reads as a fall in ticked criteria. If a measured miss turns up, it is a new criterion with its own evidence.
+
+| Criterion | What it asserted |
+|---|---|
+| SC-1545 | `ship.js` produces the list and `run-gate.ts` persists it; `test/worktree-repo-gate.test.ts` kept its library cases and lost this one (#4210) |
+| SC-1719 | the answer describes the tree it is about: the two `ship.js` sites #274 named are re-measured against source on every run; retired with `ship.js` (#4213) |
+
 ## Problem Statement
 
 The `gates/` directory has 7,456 lines across 22 files (11 source, 11 test). Three modules are substantial: `run-gate.ts` (936 lines), `orchestrator.ts` (569 lines), `ship-orchestrator.ts` (363 lines). HARNESS-GATES.md defines gate concepts but doesn't specify the code contracts — what each gate function takes as input, what it returns, what constitutes pass/fail, and how gates chain together.
@@ -1705,7 +1714,7 @@ read.
 - [x] SC-1542: test/worktree-repo-gate.test.ts contains [a removed worktree is its own verdict] — asserted against `match` and against `unreadable` separately, so neither the fail-open nor the collapse that hides it can be reached
 - [x] SC-1543: test/worktree-repo-gate.test.ts contains [no expected repository is a refusal, not a pass] — absent, null, empty and unparseable all refuse, because a run that does not know its own repository would otherwise let a worktree of anything through
 - [x] SC-1544: test/worktree-repo-gate.test.ts contains [worktreeRepoViolations is the one refusal site] — one binding, an empty list refusing as UNMEASURED rather than clean, duplicate paths read once, and the default reader asserted to be the real one rather than the injected stub
-- [x] SC-1545: test/worktree-repo-gate.test.ts contains [ship.js produces the list and run-gate.ts persists it] — the producing half is executed and the threading is a real subprocess, because a reader keyed on a field nothing authors is #315 and sat green for the life of the repository
+- [ ] SC-1545: test/worktree-repo-gate.test.ts contains [ship.js produces the list and run-gate.ts persists it] — the producing half is executed and the threading is a real subprocess, because a reader keyed on a field nothing authors is #315 and sat green for the life of the repository
 - [x] SC-1546: test/worktree-repo-gate.test.ts contains [a refusal never quotes a credential] — a CI checkout's origin is `https://x-access-token:TOKEN@host/owner/name` and a refusal is printed, stored and pasted into an issue, and the redaction is asserted to leave the slug parseable or it would destroy the distinction it protects
 
 ### What was broken to prove it (SC-1540..1546)
@@ -1790,8 +1799,8 @@ The test environment itself, through the `container` block declared by
 | `container.healthPath` | the path a probe calls to decide it came up |
 | `container.hosts` | where to look for it |
 
-`workflows/ship.js@"const containerConfig = projectConfig.container"` reads it, and on STANDARD+ runs the rebuild happens
-and container Quinn is pointed at `http://<host>:<port>`. Before the schema
+`workflows/ship.js` (retired 2026-12-08, ADR-051, #4219) read it; on STANDARD+ the rebuild ran
+and container Quinn was pointed at `http://<host>:<port>`. Before the schema
 change the key existed in prompts and in no validator, so a config that went
 through zod lost it — the block was there, and the container path rested on a
 key the validator removed.
@@ -1815,8 +1824,8 @@ configure `prod.rebuild: "<cmd>"` and `forbiddenCommands: ["<cmd>"]` at the
 same time and nothing notices the contradiction — the brief tells the agent
 never to run it while the config declares it as this project's rebuild.
 `container.rebuildCommand` reaches an agent-run rebuild step at
-`workflows/ship.js@"const rebuildCmd = containerConfig.rebuildCommand"`, so a consumer that puts its production command behind that key
-has armed exactly the thing its own rules forbid, and no check looks.
+the rebuild step of `workflows/ship.js` (retired, ADR-051, #4219), so a consumer that put its production command behind that key
+had armed exactly the thing its own rules forbid, and no check looked.
 
 That citation used to name an interpolation of the value into the prompt
 text. #1031 removed the interpolation — the step now reads the command out of
@@ -1834,7 +1843,7 @@ forbid the agent from running it.
 
 **That site is gone.** #183 replaced it. All three arms of the production
 record now write `SKIP` with a reason naming what was not measured
-(`workflows/ship.js@"s.environments.prod.smoke = 'PASS';"`, `workflows/ship.js@"s.environments.prod.smokeSkipReason = 'test container not running';"`, `workflows/ship.js@"prod = {rebuild:'SKIP',rebuildSkipReason:'no container'"`), the health-check arm says in so many words
+(the production-record arms of `workflows/ship.js`, which is retired: ADR-051, #4219, and its source citations went with it), the health-check arm says in so many words
 that a 200 means a container answered and not that it was built from this
 commit, and `container-has-fix` compares the image revision against HEAD. The
 honest value #274 asked for is the value the code writes.
@@ -1864,12 +1873,16 @@ told explicitly not to touch this file; that instruction is why the split
 survives, and the remainder is recorded here rather than left to be found.
 
 - [x] SC-1718: test/gate-env-expressibility.test.ts contains [the written answer names both ports - the verdict token and the record-env site] — AC-6's four elements, asserted over the prose rather than over a summary of it, because an answer nobody can check is the thing #274 asked for instead of a check
-- [x] SC-1719: test/gate-env-expressibility.test.ts contains [the answer describes the tree it is about - not the tree it was written from] — the two sites #274 named are re-measured against source on every run, so the day one of them moves this section stops being true quietly
+- [ ] SC-1719: test/gate-env-expressibility.test.ts contains [the answer describes the tree it is about - not the tree it was written from] — the two sites #274 named are re-measured against source on every run, so the day one of them moves this section stops being true quietly
 - [x] SC-1720: test/gate-env-expressibility.test.ts contains [the gate checks' own loader is still monolith-only - and the suite check returns before asserting] — the gap the answer records, asserted as a fact about the source so closing it turns this red and whoever closes it has to update the written answer
+
+SC-1719 is retired, unticked the way CRC-M19 retired CRC-M18 (CRC-M21, ADR-051, #4213): the test that re-measured the two `ship.js` sites the answer describes read the file CRC-M20 deletes, and it was deleted with it. SC-1718 and SC-1720 keep their tests. If a measured miss turns up, it is a new criterion with its own evidence, never a re-tick of this one.
 
 ### What was broken to prove it (SC-1718..SC-1720)
 
-Over the three tests in `test/gate-env-expressibility.test.ts`. Predictions
+Over the tests in `test/gate-env-expressibility.test.ts` as they stood before
+#4213 retired SC-1719: the rows below that mutate `ship.js` are a historical
+record, and nothing runs them now. Predictions
 written before the battery ran; two rows missed and both are recorded.
 
 | Mutation | Predicted | Red |
@@ -1904,8 +1917,8 @@ the file can pass without the section, which is what the row was for.
 ## Citing source by what it says, not by where it sits (#514)
 
 This document cited seven source locations by line number. Three sat under
-`test/gate-env-expressibility.test.ts` SC-1719, which checks them rather than
-believing them; keeping that green cost three hand edits of five numbers
+`test/gate-env-expressibility.test.ts` SC-1719 (retired in #4213 with the
+file it read), which checked them rather than believing them; keeping that green cost three hand edits of five numbers
 across two PRs, because every insertion into `workflows/ship.js` moves them.
 
 The other four had no guard, and this is the measurement the issue predicted
@@ -1928,7 +1941,7 @@ correct. The only citations that stayed true are the ones something executed.
 
 ### The form
 
-    `workflows/ship.js@"const containerConfig = projectConfig.container"`
+    `gates/gate-executor.ts@"export async function executeGate(input: GateExecutorInput)"`
 
 `lib/source-anchor.ts` resolves it, and resolution is **total**: not-found and
 found-twice are both refusals. The second one carries more weight than it

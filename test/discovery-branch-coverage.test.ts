@@ -9,8 +9,8 @@
  *
  *   A — the DECLARATION: `STABLE_DISCOVERY_FIELDS`, `NOT_ASSERTED` and
  *       `BRANCHED_BUT_UNPERSISTED`, hand-written.
- *   B — the CODE: every discovery property read inside a condition in
- *       `workflows/ship.js`, parsed out with acorn.
+ *   B — the CODE: every discovery property read inside a condition of a
+ *       source, parsed out with acorn.
  *
  * Editing either side alone changes the result. A branch added tomorrow on a
  * field nobody declared grows B; deleting an entry shrinks A; both are
@@ -20,31 +20,23 @@
  * NOTHING HERE CALLS A MODEL. The measurement of whether the model itself is
  * deterministic is `scripts/measure-discovery-stability.ts`, is a dated
  * report rather than a gate, and is still UNMEASURED pending a k >= 3 series.
- * This file checks the instrument's TARGET LIST, which is free, deterministic,
- * and the half that silently rots.
  *
- * THE VACUITY THIS FILE EXISTS TO CLOSE, NAMED.
- *
- * Every test in `test/discovery-stability.test.ts` reads the declared list,
- * the zod schema, or synthetic states — never the workflow. So adding
- * `if (discovery.riskTier === 'HIGH')` to ship.js leaves all of them green
- * while the measurement goes on reporting "0 varied" over a list that no
- * longer describes the run. `coversTheRealWorkflow` below is the only
- * assertion in the repository that would notice.
+ * WHAT WAS REMOVED (#4212, ADR-051 / CRC-M21). This file once read the real
+ * `workflows/ship.js`, which the retirement of the ship pipeline deletes, and
+ * asserted that the declared lists still described it. Those cases went with
+ * the file they read. What stays runs `lib/discovery-branch-points.ts` against
+ * a synthetic source, so the extractor, the audit and its refusals still have
+ * a test while the library lives.
  *
  * THE CHEAPEST WRONG FIX, AND WHETHER THESE CASES SURVIVE IT.
  *
  * Cheapest: append the new field's name to the `readAs` of any existing
- * entry. These cases do NOT survive that — it goes green. That is deliberate
- * and worth stating rather than papering over: this check catches SILENCE, a
- * branch nobody classified, which is the failure mode the criterion comment
- * predicted. It does not catch a deliberate false declaration, and no
- * mechanical check can — `readAs` is a claim a reviewer reads.
+ * entry. These cases do NOT survive that — it goes green: this check catches
+ * SILENCE, a branch nobody classified, and not a deliberate false declaration.
  *
  * Second cheapest: delete the zero-branch-point refusal so a broken walk
- * returns `[]`, at which point "no undeclared field" is true of nothing. The
- * FLOOR case survives that non-vacuously: it asserts a minimum census against
- * the real file, which an empty walk fails.
+ * returns `[]`. The refusal cases below fail against that, because they run
+ * the real module beside the same module with its refusal constant zeroed.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -65,8 +57,14 @@ import {
 } from "../lib/discovery-branch-points";
 
 const MODULE_PATH = join(import.meta.dir, "..", "lib", "discovery-branch-points.ts");
-const WORKFLOW_PATH = join(import.meta.dir, "..", "workflows", "ship.js");
-const workflowSource = readFileSync(WORKFLOW_PATH, "utf8");
+/** A synthetic source that branches on the four fields the cases below weaken. */
+const SYNTHETIC_SOURCE = [
+  "if (discovery.ceremonyTier === 'LIGHT') { a() }",
+  "if (discovery.priorWork) { b() }",
+  "if (discovery.filesToModify.length > 3) { c() }",
+  "if (discovery.scopeOut) { d() }",
+  "",
+].join("\n");
 
 /* ───────────────────────────── the mutant ───────────────────────────────── */
 //
@@ -112,72 +110,6 @@ afterAll(() => {
   if (MUTANT_DIR) rmSync(MUTANT_DIR, { recursive: true, force: true });
 });
 
-/* ───────────────────── A: the dispatch, on the real file ────────────────── */
-
-describe("#523: the declared stable set still describes workflows/ship.js", () => {
-  /**
-   * Extracted per test rather than in a `beforeAll`, so a census that starts
-   * refusing reddens the assertion it breaks BY NAME instead of collapsing the
-   * whole group into one unnamed hook failure.
-   */
-  const census = () => extractDiscoveryBranchPoints(workflowSource);
-
-  /**
-   * THE FLOOR. Without it, every other assertion in this group is true of an
-   * empty census — the exact shape of the "generator determinism" test that
-   * compared two arrays that were always empty. The numbers are a floor, not
-   * a snapshot: the real file censuses 24 reads over 8 fields today, and a
-   * floor well under that does not red on ordinary workflow edits while still
-   * reddening on a walk that has stopped walking.
-   */
-  test("FLOOR — the census actually reads the real workflow", () => {
-    const points = census();
-    expect(points.length, "the walk found almost nothing in a 9,900-line workflow").toBeGreaterThan(
-      9,
-    );
-    expect(new Set(points.map(p => p.field)).size).toBeGreaterThan(4);
-    // Reading from the file on disk, not from a fixture, is the whole point.
-    expect(workflowSource.length).toBeGreaterThan(100_000);
-  });
-
-  /**
-   * THE DISPATCH. The branch-point criterion from #523, enforced rather than
-   * documented: a field a condition reads must be classified by one of the
-   * three registers.
-   */
-  test("no branched field is unclassified", () => {
-    const report = auditBranchCoverage(census());
-    expect(
-      report.undeclared.map(u => u.field),
-      `a condition in workflows/ship.js decides the run on a field no register covers. ` +
-        `Classify it: STABLE_DISCOVERY_FIELDS if the run must be repeatable on it, ` +
-        `NOT_ASSERTED with a reason if it is allowed to vary, or BRANCHED_BUT_UNPERSISTED ` +
-        `if WorkflowStateSchema cannot carry it.\n\n${formatCoverageReport(report)}`,
-    ).toEqual([]);
-  });
-
-  /**
-   * The other direction of the same rot. Every `STABLE_DISCOVERY_FIELDS` entry
-   * justifies itself with `branchedOnBy`; when the branch goes away the
-   * justification is no longer true and the entry is asserting stability on
-   * prose, which is the thing the criterion exists to prevent.
-   */
-  test("no declared stable field has lost its branch", () => {
-    const report = auditBranchCoverage(census());
-    expect(
-      report.staleJustification,
-      "declared stable, but no condition in the workflow reads it any more — the " +
-        "`branchedOnBy` justification has gone stale",
-    ).toEqual([]);
-  });
-
-  test("the report names the fields it could not measure rather than omitting them", () => {
-    const text = formatCoverageReport(auditBranchCoverage(census()));
-    expect(text).toContain("UNMEASURED");
-    expect(text).toContain("it is the absence of one");
-  });
-});
-
 /* ─────────────── B: the extractor can find a field nobody declared ───────── */
 
 describe("#523: a new branch on an undeclared field is caught", () => {
@@ -202,19 +134,22 @@ describe("#523: a new branch on an undeclared field is caught", () => {
   });
 
   /**
-   * And on the real file, because a check proven only against toy fixtures has
-   * been proven against toy fixtures. One line is appended to the real 9,900
-   * lines and the census picks it out of the other 24.
+   * One line is appended to a source whose four fields are all classified, and
+   * the census picks it out of the rest.
    */
-  test("INJECTED — one new branch in the real workflow is found among the rest", () => {
-    const injected = `${workflowSource}\nif (discovery.blastRadiusTier === 'WIDE') { log('x') }\n`;
+  test("INJECTED — one new branch is found among classified ones", () => {
+    const clean = auditBranchCoverage(extractDiscoveryBranchPoints(SYNTHETIC_SOURCE));
+    expect(clean.undeclared, "the synthetic source's own fields must all be classified").toEqual([]);
+    const injected = `${SYNTHETIC_SOURCE}\nif (discovery.blastRadiusTier === 'WIDE') { log('x') }\n`;
     const report = auditBranchCoverage(extractDiscoveryBranchPoints(injected));
     expect(report.undeclared.map(u => u.field)).toEqual(["blastRadiusTier"]);
-    // The real file's own fields are still classified — the injection is the
-    // only difference between this reading and the clean one.
-    expect(report.branchedFields.length).toBe(
-      auditBranchCoverage(extractDiscoveryBranchPoints(workflowSource)).branchedFields.length + 1,
-    );
+    expect(report.branchedFields.length).toBe(clean.branchedFields.length + 1);
+  });
+
+  test("the report names the fields it could not measure rather than omitting them", () => {
+    const text = formatCoverageReport(auditBranchCoverage(extractDiscoveryBranchPoints(SYNTHETIC_SOURCE)));
+    expect(text).toContain("UNMEASURED");
+    expect(text).toContain("it is the absence of one");
   });
 
   test("both discovery roots are walked, not just the long one", () => {
@@ -230,7 +165,7 @@ describe("#523: a new branch on an undeclared field is caught", () => {
 /* ─────────────── C: deleting a declaration reddens, in both lists ────────── */
 
 describe("#523: the declaration side is load-bearing", () => {
-  const census = () => extractDiscoveryBranchPoints(workflowSource);
+  const census = () => extractDiscoveryBranchPoints(SYNTHETIC_SOURCE);
 
   test("dropping a `readAs` makes its field undeclared", () => {
     const weakened: SourceMapped[] = STABLE_DISCOVERY_FIELDS.map(f =>
@@ -298,14 +233,6 @@ describe("#523: an unmeasurable field stops being excused the moment it is persi
     expect(Object.keys(shape).length).toBeGreaterThan(20);
   });
 
-  test("every entry is actually branched on — a dead excuse is deleted, not kept", () => {
-    const branched = new Set(extractDiscoveryBranchPoints(workflowSource).map(p => p.field));
-    const dead = BRANCHED_BUT_UNPERSISTED.filter(u => !branched.has(u.field));
-    expect(dead.map(u => u.field), "excused as unmeasurable, but nothing branches on it").toEqual(
-      [],
-    );
-  });
-
   test("no field is classified twice", () => {
     const stable = coveredFields(STABLE_DISCOVERY_FIELDS);
     const excluded = coveredFields(NOT_ASSERTED);
@@ -313,12 +240,6 @@ describe("#523: an unmeasurable field stops being excused the moment it is persi
     const overlaps = [...stable].filter(f => excluded.has(f) || unpersisted.has(f));
     for (const f of excluded) if (unpersisted.has(f)) overlaps.push(f);
     expect(overlaps, "a field cannot be both asserted and excused").toEqual([]);
-  });
-
-  test("every entry carries a reason that cites where it branches", () => {
-    for (const entry of BRANCHED_BUT_UNPERSISTED) {
-      expect(entry.reason, `${entry.field} has no cited branch site`).toMatch(/ship\.js:\d+/);
-    }
   });
 });
 
@@ -348,7 +269,7 @@ describe("#523: a census that measured nothing refuses instead of agreeing", () 
   });
 
   test("a declaration that maps to nothing is a broken mapping, not a catastrophe", () => {
-    const points = extractDiscoveryBranchPoints(workflowSource);
+    const points = extractDiscoveryBranchPoints(SYNTHETIC_SOURCE);
     expect(() => auditBranchCoverage(points, [{ path: "a" }], [{ path: "b" }])).toThrow(
       BranchCensusRefusal,
     );
@@ -361,38 +282,7 @@ describe("#523: a census that measured nothing refuses instead of agreeing", () 
    * POSITIVE CONTROL. Without it, a module whose every entry point is
    * `refuse(...)` passes every case above.
    */
-  test("POSITIVE CONTROL — the real workflow is accepted, not refused", () => {
-    expect(() => auditBranchCoverage(extractDiscoveryBranchPoints(workflowSource))).not.toThrow();
-  });
-});
-
-/* ──────────────────── F: the census is actually dispatched ──────────────── */
-
-/**
- * An unwired control is byte-identical to no control (#530). The census above
- * is enforced by this file every suite run, and it is also printed in the
- * dated measurement itself — because the reader of "0 varied" is the person
- * who needs to know the list that produced it is verified, and which branched
- * fields produced no reading at all.
- */
-describe("#523: the census reaches the dated measurement, not only the suite", () => {
-  test("the report prints the census, under a HOME with no corpus at all", () => {
-    const emptyHome = mkdtempSync(join(tmpdir(), "no-corpus-"));
-    try {
-      const run = Bun.spawnSync({
-        cmd: ["bun", join(import.meta.dir, "..", "scripts", "measure-discovery-stability.ts")],
-        env: { ...process.env, HOME: emptyHome, RUNGATE_WORK_DIR: "" },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const out = new TextDecoder().decode(run.stdout);
-      expect(run.exitCode, "a finding is not an error — this script never gates").toBe(0);
-      expect(out).toContain("Discovery branch-point census (#523)");
-      expect(out).toContain("branch read(s) over");
-      // The corpus is absent, so the series half must still say so plainly.
-      expect(out).toContain("This is not a clean result");
-    } finally {
-      rmSync(emptyHome, { recursive: true, force: true });
-    }
+  test("POSITIVE CONTROL — a classified source is accepted, not refused", () => {
+    expect(() => auditBranchCoverage(extractDiscoveryBranchPoints(SYNTHETIC_SOURCE))).not.toThrow();
   });
 });

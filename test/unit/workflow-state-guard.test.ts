@@ -64,21 +64,6 @@ describe("schema strictness parity (GI-8)", () => {
   });
 });
 
-describe("ship.js Write tool instructions eliminated", () => {
-  const shipSource = readFileSync(join(__dirname, "..", "..", "workflows", "ship.js"), "utf-8");
-
-  test("zero agent prompts instruct using Write tool for workflow-state.json", () => {
-    // Count occurrences of "Write tool" or "Write the COMPLETE" in agent prompts
-    const writeToolPattern = /(?:using Write tool|Write the COMPLETE)/g;
-    const matches = shipSource.match(writeToolPattern) || [];
-    expect(matches.length, `Found ${matches.length} Write tool instructions in ship.js: ${matches.join(", ")}`).toBe(0);
-  });
-
-  test("heal prompts route through writeWorkflowState", () => {
-    // All agent prompts that modify workflow-state.json should reference writeWorkflowState
-    expect(shipSource).toContain("writeWorkflowState");
-  });
-});
 
 describe("checkIntegrity has production caller", () => {
   const selfHealSource = readFileSync(join(__dirname, "..", "..", "gates", "self-heal.ts"), "utf-8");

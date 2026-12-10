@@ -1,5 +1,5 @@
 /**
- * Covers SC-1731..SC-1747 (HARNESS-STANDARD.md), #60 re-scoped.
+ * Covers SC-1731..SC-1745 (HARNESS-STANDARD.md), #60 re-scoped.
  *
  * #60 asked for a trajectory module, a `{workDir}/trajectory.jsonl`, an
  * integration that wraps `agent()` and `phase()` in `workflows/ship.js`, and a
@@ -37,7 +37,6 @@ import {
   readTrajectory,
   recordStateWrite,
   timeline,
-  trajectoryFor,
 } from "../lib/trajectory";
 import { gateLines, render } from "../scripts/view-trajectory";
 import { readTimings, recordEvent } from "../scripts/record-agent-timings";
@@ -351,58 +350,5 @@ describe("#60 SC-4: the viewer refuses to render a complete-looking incomplete r
     expect(gateLines(DIR).join("\n")).toContain("UNMEASURED");
     writeFileSync(join(DIR, "workflow-state.json"), "{ broken");
     expect(gateLines(DIR).join("\n")).toContain("did not parse");
-  });
-});
-
-// ── the ship.js wiring ───────────────────────────────────────
-
-describe("#60: the phase travels on the bracket the agent already writes", () => {
-  test("SC-1746: the timing instruction passes the call site's phase and omits it when there is none", () => {
-    const shipSource = readFileSync(join(import.meta.dir, "..", "workflows", "ship.js"), "utf-8");
-
-    // Extracted and RUN, not matched. A source-text assertion here would pass
-    // over an instruction that built the flag and never used it.
-    const a = shipSource.indexOf("function timingInstruction(label, phaseName) {");
-    expect(a, "ship.js no longer passes a phase to timingInstruction").toBeGreaterThan(0);
-    const b = shipSource.indexOf("\n}\n", a);
-    const fn = new Function(
-      "shellQuote", "TIMING_SCRIPT", "TIMING_ARTIFACT",
-      `${shipSource.slice(a, b + 2)}\nreturn timingInstruction`,
-    )((s: string) => `'${s}'`, "/h/rec.ts", "/w/agent-timings.jsonl");
-
-    const withPhase = fn("marcus", "Implement");
-    expect(withPhase).toContain("start --label 'marcus' --artifact '/w/agent-timings.jsonl' --phase 'Implement'");
-    expect(withPhase).toContain("end --label 'marcus' --artifact '/w/agent-timings.jsonl' --phase 'Implement'");
-
-    // `queued` carries no phase: it is folded into an already-open bracket
-    // that has one, so a second copy would be a second place the phase could
-    // be wrong.
-    expect(withPhase).toMatch(/queued --label 'marcus' --artifact '\/w\/agent-timings\.jsonl' --waited-ms/);
-
-    // Absent rather than defaulted. 'unknown' would become a phase in the
-    // timeline, sitting beside the real ones and spanning whatever those calls
-    // covered.
-    for (const missing of [undefined, "", null]) {
-      expect(fn("collect", missing as any)).not.toContain("--phase");
-    }
-  });
-
-  test("SC-1747: the artifact the viewer reads is the artifact ship.js writes", () => {
-    // One name, asserted from both ends. Two constants that agree today is the
-    // fourth shape in `.claude/rules/checks-must-be-able-to-fail.md` waiting
-    // to happen — a viewer pointed at a file nothing writes renders a
-    // perfectly formatted UNMEASURED forever.
-    const shipSource = readFileSync(join(import.meta.dir, "..", "workflows", "ship.js"), "utf-8");
-    expect(shipSource).toContain("const TIMING_ARTIFACT = `${WORK_DIR}/agent-timings.jsonl`");
-    expect(TRAJECTORY_FILENAME).toBe("agent-timings.jsonl");
-    expect(trajectoryFor("/w/workflow-state.json")).toBe("/w/agent-timings.jsonl");
-
-    // And a bracket the real recorder writes is read by the real reader, over
-    // one file, so the two sides are joined by an execution rather than by two
-    // string literals that happen to match.
-    recordEvent(ARTIFACT, "setup", "start", 1000, undefined, "Discovery");
-    expect(readTrajectory(ARTIFACT).records).toEqual([
-      { kind: "agent", label: "setup", event: "start", at: 1000, phase: "Discovery" },
-    ]);
   });
 });
