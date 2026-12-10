@@ -1436,8 +1436,6 @@ test/hook-tree-divergence.test.ts
 test/hook-trees.test.ts
 test/human-steps.test.ts
 test/hygiene11-single-git-call.test.ts
-test/implement-brief-precedence.test.ts
-test/implement-empty-result.test.ts
 test/import-specifiers.test.ts
 test/incident-case-obligation.test.ts
 test/incident-cases.test.ts
@@ -1493,7 +1491,6 @@ test/parse-test-results-alignment.test.ts
 test/payload-edit-guard.test.ts
 test/per-test-timeouts.test.ts
 test/permissions-deny.test.ts
-test/persist-receipt-relay.test.ts
 test/phase-0-collection-stability.test.ts
 test/phase-0.test.ts
 test/phase-1-5.test.ts
