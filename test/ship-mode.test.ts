@@ -203,7 +203,7 @@ describe("#911 AC-1 (ADR-051): the harness mode is gone; an absent ship block is
   });
 
   test("DEFAULT_SHIP_MODE is direct, and absent resolves to it marked implied, with the retirement's date and reason", () => {
-    const implied = { mode: "direct", since: PIPELINE_RETIRED_ON, reason: PIPELINE_RETIRED_REASON, implied: true };
+    const implied = { mode: "direct" as const, since: PIPELINE_RETIRED_ON, reason: PIPELINE_RETIRED_REASON, implied: true };
     expect(DEFAULT_SHIP_MODE).toBe("direct");
     expect(resolveShipPolicy(null)).toEqual(implied);
     expect(resolveShipPolicy({})).toEqual(implied);
