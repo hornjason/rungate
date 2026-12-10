@@ -170,6 +170,52 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(read(JSON.stringify(parsed)).outcome).toBe("BLOCKED");
   });
 
+  // #4340 (CRC-N4): a kept-blocking finding whose thread carries a split reply says why.
+  test("#4340: a shared thread with a split reply prints the gate's reason for the finding it keeps blocking", () => {
+    const other = finding({ summary: "a second defect on the same line" });
+    const parsed = JSON.parse(threadsText());
+    parsed[0].body = threadBody(finding(), carryKey(finding(), undefined)) + "\n" + threadBody(other, carryKey(other, undefined));
+    const r = read(JSON.stringify(parsed));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).toContain("finding 0 was not split: no thread carries this finding's key alone");
+  });
+
+  test("#4340: a split reply on an own thread whose issue does not quote the line prints that reason", () => {
+    const r = read(threadsText({ issue: { state: "open", author: ACCOUNT, body: "no line here" } }));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).toContain(
+      "finding 0 was not split: no pipeline-account `split to #N` reply names an open issue that quotes this file:line",
+    );
+  });
+
+  test("#4340: a blocking finding no split reply names prints no 'was not split' line", () => {
+    const noReply = JSON.parse(threadsText());
+    noReply[0].replies = [{ body: "a plain remark", bot: false, login: ACCOUNT }];
+    expect(read(JSON.stringify(noReply)).detail.join("\n")).not.toContain("was not split");
+    const sharedNoReply = JSON.parse(JSON.stringify(noReply));
+    const other = finding({ summary: "a second defect on the same line" });
+    sharedNoReply[0].body += "\n" + threadBody(other, carryKey(other, undefined));
+    expect(read(JSON.stringify(sharedNoReply)).detail.join("\n")).not.toContain("was not split");
+    // a split reply by another login is no split attempt either
+    expect(read(threadsText({ login: "someone-else" })).detail.join("\n")).not.toContain("was not split");
+    expect(read(null).detail.join("\n")).not.toContain("was not split");
+  });
+
+  test("#4340: a split reply on ANOTHER finding's thread prints no line for this finding", () => {
+    const other = finding({ summary: "a different defect elsewhere" });
+    const parsed = JSON.parse(threadsText());
+    parsed[0].body = threadBody(other, carryKey(other, undefined));
+    const r = read(JSON.stringify(parsed));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).not.toContain("was not split");
+  });
+
+  test("#4340: a demoted finding prints as before, with no 'was not split' line", () => {
+    const d = read(threadsText()).detail.join("\n");
+    expect(d).toContain("held by an open issue");
+    expect(d).not.toContain("was not split");
+  });
+
   test("a reply that names a different issue than the one fetched does not hold the finding", () => {
     const text = JSON.parse(threadsText());
     text[0].replies[0].body = "split to #9999";

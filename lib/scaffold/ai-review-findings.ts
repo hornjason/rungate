@@ -1442,6 +1442,12 @@ export interface SplitDemotionDecision {
   demote: boolean;
   /** One sentence, for the annotation. */
   reason: string;
+  /**
+   * #4340: true when a thread that holds this finding's key, alone or shared,
+   * carries a pipeline-account `split to #N` reply. A kept-blocking finding
+   * prints `reason` only then, so a round with no split attempt reads as before.
+   */
+  splitReplied?: boolean;
 }
 
 export type SplitDemotionGate = (finding: unknown) => SplitDemotionDecision;
@@ -3561,6 +3567,12 @@ function readPayload(
               `while that issue is open, and blocks again when it closes (CRC-N4, #3891)`,
           );
           return;
+        }
+        // #4340 (CRC-N4): the gate kept the finding blocking although a split
+        // reply names its thread. Say why, in the gate's own words, so the
+        // shepherd can fix the reply or ask for a ruling.
+        if (split.splitReplied === true) {
+          detail.push(`finding ${i} was not split: ${split.reason}`);
         }
       }
       blocking.push(item);
