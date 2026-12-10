@@ -205,7 +205,7 @@ case "$*" in
   *issues/7/comments*) cat "$D/comments.json" ;;
   *pulls/7\\ --jq\\ .head.sha) ${opts.headFails ? 'echo "HTTP 404" >&2; exit 1' : `echo ${HEAD}`} ;;
   *repos/o/r/issues/[0-9]*)
-    n="\${*##*issues/}"; n="\${n%% *}"
+    all="$*"; n="\${all##*issues/}"; n="\${n%% *}"
     if [ -f "$D/issue-$n.json" ]; then cat "$D/issue-$n.json"; else echo "HTTP 404" >&2; exit 1; fi ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
@@ -429,9 +429,9 @@ describe("ai-review-reply --split (#4305)", () => {
   const SPLIT = ["--thread", "T0", "--word", "Intentional", "--split", "4299", "--reason", "Decisions ruling on #4292"];
 
   /** What the gate reads: the carry step's thread list, built from one thread's replies and the successor. */
-  function gateReads(replies: { body: string; login: string }[], issue: object = openByPipeline) {
+  function gateReads(replies: { body: string; login: string }[], issue: typeof openByPipeline = openByPipeline) {
     const keyMarker = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(SPLIT_KEY).toString("base64")} -->`;
-    const text = JSON.stringify([{ id: "T0", body: `**medium** — x\n\n${keyMarker}`, replies, issues: { "4299": issue } }]);
+    const text = JSON.stringify([{ id: "T0", body: `**medium** — x\n\n${keyMarker}`, replies, issues: { "4299": { state: issue.state, body: issue.body, author: issue.user.login, pullRequest: false } } }]);
     const finding = { file: "scripts/install-hooks.ts", line: 70, summary: "createGithooks predates the diff" };
     return splitDemotionFromThreads(text, PIPELINE, () => SPLIT_LINE_TEXT)(finding);
   }
