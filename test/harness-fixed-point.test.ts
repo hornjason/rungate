@@ -42,8 +42,36 @@ import { tmpdir } from "os";
 import { generateAgentsMd } from "../lib/generators/agents-md";
 import { decideOwnedWrite } from "../lib/scaffold/owned-files";
 import { mockProjectScan } from "../lib/generators/types";
+import { readScannedFilesLine, scannedFilesLine } from "../lib/generators/code-map";
+import { sourceFiles } from "../lib/route-scan";
 
 const ROOT = join(import.meta.dir, "..");
+
+/**
+ * AC-5's failure message (#4290). `CODE-MAP.md` is the one step the tree expects
+ * deferred. It is NOT deferred when its committed `scanned-files:` line differs
+ * from the tree's, because `lib/scaffold/steps.ts` (#3769) regenerates a map that
+ * describes another file set. That is a stale map, and its repair is a command,
+ * so the message says so; any other deferral keeps the original wording.
+ */
+export function deferredStepMessage(root: string, deferred: string[]): string {
+  const mapPath = join(root, "CODE-MAP.md");
+  const committed = existsSync(mapPath) ? readScannedFilesLine(readFileSync(mapPath, "utf-8")) : null;
+  const staleMap = !deferred.includes("CODE-MAP.md") && committed !== scannedFilesLine(sourceFiles(root));
+  if (staleMap) {
+    return (
+      `CODE-MAP.md is stale for this file set: its committed \`scanned-files:\` line differs from ` +
+      `the tree's, so the scaffold regenerated it instead of deferring it. The step ran; the ` +
+      `committed map is what is out of date (a PR that adds or deletes source files does this). ` +
+      `Repair: \`bun bin/rungate.ts generate-code-map .\`, then commit CODE-MAP.md.`
+    );
+  }
+  return (
+    `the scaffold deferred a step on freshness grounds that this case does not know about. A ` +
+    `deferred step is UNMEASURED, not clean: AC-2 cannot see drift in output that was never ` +
+    `regenerated. Either make the step run, or record it here with the reason.`
+  );
+}
 
 /** `git -C cwd <args>`, as text. `null` means the command failed. */
 function git(cwd: string, args: string[]): string | null {
@@ -349,12 +377,33 @@ describe("#827: the harness is a fixed point of its own generator", () => {
     // is the one the tree has (14 days / 50 commits, `lib/scaffold/steps.ts`),
     // and it is also the file AC-4 holds outside the comparison, so a change
     // to the heuristic cannot quietly widen what AC-2 never looked at.
-    expect(
-      r.deferred,
-      `the scaffold deferred a step on freshness grounds that this case does not know about. A ` +
-      `deferred step is UNMEASURED, not clean: AC-2 cannot see drift in output that was never ` +
-      `regenerated. Either make the step run, or record it here with the reason.`,
-    ).toEqual(["CODE-MAP.md"]);
+    expect(r.deferred, deferredStepMessage(ROOT, r.deferred)).toEqual(["CODE-MAP.md"]);
+  });
+
+  test("#4290 / AC-5: a stale CODE-MAP.md names `generate-code-map .`; a new deferral keeps its own message", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ac5-message-"));
+    try {
+      writeFileSync(join(dir, "a.ts"), "export const a = 1;\n");
+      const mapFor = (line: string) => `---\ndoc-type: code-map\n${line}\n---\n`;
+
+      // Map describes another file set, CODE-MAP.md not deferred: stale map.
+      writeFileSync(join(dir, "CODE-MAP.md"), mapFor("scanned-files: 99 deadbeef"));
+      const stale = deferredStepMessage(dir, []);
+      expect(stale).toContain("generate-code-map .");
+      expect(stale).not.toContain("does not know about");
+
+      // Map matches the file set, but a step this case does not know was deferred.
+      writeFileSync(join(dir, "CODE-MAP.md"), mapFor(scannedFilesLine(sourceFiles(dir))));
+      const fresh = deferredStepMessage(dir, ["CODE-MAP.md", "OTHER.md"]);
+      expect(fresh).toContain("does not know about");
+      expect(fresh).not.toContain("generate-code-map");
+
+      // A new deferral beside a stale map is still a new deferral when CODE-MAP.md itself deferred.
+      writeFileSync(join(dir, "CODE-MAP.md"), mapFor("scanned-files: 99 deadbeef"));
+      expect(deferredStepMessage(dir, ["CODE-MAP.md", "OTHER.md"])).toContain("does not know about");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
