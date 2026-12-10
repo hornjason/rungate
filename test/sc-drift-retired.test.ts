@@ -39,7 +39,7 @@ function readCriterion(statement: string) {
 }
 
 describe("a path a criterion says is gone reads retired, not drifted (#4306)", () => {
-  test("CRC-M20's text: the files it says do not exist are retired", () => {
+  test("the retirement criterion naming five pipeline files: the files it says do not exist are retired", () => {
     const r = readCriterion(criterionLine("CRC-M20"));
     expect(r.drifted.get("S.md")?.map(d => d.path)).toEqual(["lib/ship-mode.ts"]);
     expect(r.retired.get("S.md")?.map(d => d.path)).toEqual([
@@ -51,7 +51,7 @@ describe("a path a criterion says is gone reads retired, not drifted (#4306)", (
     ]);
   });
 
-  test("CRC-M21's text: the quoted `path contains [...]` form is retired", () => {
+  test("the retirement criterion quoting a contains form: the quoted `path contains [...]` form is retired", () => {
     const r = readCriterion(criterionLine("CRC-M21"));
     expect(r.drifted.size).toBe(0);
     expect(r.retired.get("S.md")?.map(d => d.path)).toEqual(["workflows/ship.js"]);
