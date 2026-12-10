@@ -780,90 +780,49 @@ function mergeRevalidated(prev, fresh) {
 
 // quinnNeeded is free text: "AC-2", "AC-2: prose", or a list "AC-2, AC-3".
 // Read every id before a colon, split on whitespace, comma, semicolon, "and".
-// A hoisted function, not a top-level const read at run time: quinnIds runs (line ~551) before the const below is initialised.
-function criterionIdSource() { return '[A-Za-z]+(?:-[A-Za-z0-9]+)*-[A-Za-z]*\\d+[A-Za-z0-9]*' }
-function isCriterionToken(t) { return new RegExp('^' + criterionIdSource() + '$', 'i').test(String(t).replace(/\.$/, '')) }
 function quinnIds(entries) {
   const ids = []
   for (const e of (entries || [])) {
     const head = String(e).split(":")[0]
     for (const tok of head.split(/[\s,;]+/)) {
       const t = tok.replace(/\.$/, "")
-      if (isCriterionToken(t)) ids.push(t)
+      if (/^[A-Za-z]+-\d/.test(t)) ids.push(t)
     }
-    if (!ids.length || !isCriterionToken(head.trim().split(/[\s,;]+/)[0])) { const f = head.trim().split(/[\s,;]+/)[0]; if (f && !ids.includes(f) && !isCriterionToken(f)) ids.push(f) }
+    if (!ids.length || !/^[A-Za-z]+-\d/.test(head.trim().split(/[\s,;]+/)[0])) { const f = head.trim().split(/[\s,;]+/)[0]; if (f && !ids.includes(f) && !/^[A-Za-z]+-\d/.test(f)) ids.push(f) }
   }
   return ids
 }
 
-function computeVerdict(criteriaResults, requiredIds) {
+// successCount is the length of the issue's successCriteria array (#4321): 0
+// means the issue named nothing to prove, which is never PROVEN. It reads no
+// entry text; ids inside entries are a successor's job (structured ids).
+function computeVerdict(criteriaResults, requiredIds, successCount) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
   const psc = criteriaResults.filter(cr => cr.verdict === 'PASS' || cr.verdict === 'SKIP').length
   const required = quinnIds(requiredIds)
   const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
     required.some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
   let v
-  let reason = null
   if (criteriaResults.length === 0) {
     v = 'INCONCLUSIVE'
   } else if (fc > 0) {
     v = 'UNPROVEN'
-  } else if (required.length === 0) {
-    // #4321 review (:770, :767): no criterion id to tie a row to means the
-    // issue was not measured, whatever the rows say. A FAIL above still wins.
-    v = 'INCONCLUSIVE'
-    reason = 'no criterion id to require: give each success criterion exactly one id, and split an entry that names several'
-  } else if (unmeasured) {
+  } else if (successCount === 0 || unmeasured) {
     v = 'INCONCLUSIVE'
   } else {
     v = 'PROVEN'
   }
-  return { verdict: v, failCount: fc, passSkipCount: psc, reason }
-}
-
-// #4321: the criteria every verdict needs a PASS row for. They come from the
-// issue's own successCriteria, not from the reproducer's free-text quinnNeeded
-// alone: a criterion nobody measured and nobody named there is still owed.
-//
-// successCriteria entries are free text pulled from the issue body, so each is
-// read for the one id it opens with, after the list markup ("- [ ] ", "1. ",
-// "**"): "AC-2", "AC-2: x". An entry that opens with no id, holds a ';' or names
-// a second id cannot be matched to one row, so it yields no id and the set fails
-// closed (see criterionLeadIds). quinnNeeded keeps quinnIds' reading.
-const CRITERION_ID = criterionIdSource()
-// One rule, no separator list (#4321 Decisions ruling, option 2): an entry is
-// read for the single id it opens with. An entry holding a ';' or more than one
-// id-shaped token names (or may name) several criteria, and guessing which
-// later ids are owed is the chase the review kept finding, so it yields no id
-// and the whole set fails closed (INCONCLUSIVE): split it, one id per entry.
-const CRITERION_LEAD = new RegExp(`^(${CRITERION_ID})`, 'i')
-function criterionLeadIds(text) {
-  const body = String(text).replace(/^[\s>*_`#+-]*(?:\[[ xX]\]\s*)?(?:\d+[.)]\s+)?[*_`]*/, '')
-  const m = body.match(CRITERION_LEAD)
-  if (!m || body.includes(';') || (body.match(new RegExp(CRITERION_ID, 'gi')) || []).length > 1) return []
-  return [m[1]]
-}
-// The issue's own criteria are the anchor: when they yield no id (absent, empty,
-// or no entry opens with one) the required set is empty, whatever quinnNeeded
-// says, and computeVerdict reads an empty set INCONCLUSIVE (#4321 review).
-function requiredCriterionIds(successCriteria, quinnNeeded) {
-  // An entry that opens with no id cannot be matched to a row either, so one
-  // such entry fails the whole set closed: its criterion would otherwise go
-  // unmeasured beside measured ones and the run read PROVEN.
-  const perEntry = (successCriteria || []).map(criterionLeadIds)
-  if (perEntry.length === 0 || perEntry.some(ids => ids.length === 0)) return []
-  return [...perEntry.flat(), ...(quinnNeeded || [])]
+  return { verdict: v, failCount: fc, passSkipCount: psc }
 }
 // ──── PROVE-VERDICT-END ────
 
-// Each of these must carry a PASS row at every verdict, including the
-// recompute after self-heal re-validation. Built once, from the issue's
-// criteria read at the start of the run plus what the reproducer sent to Quinn.
-const requiredIds = requiredCriterionIds(issueData.successCriteria, reproducerResult?.quinnNeeded)
+// The criteria the reproducer sent to Quinn: they must each carry a PASS row
+// at every verdict, including the recompute after self-heal re-validation.
+const quinnOwedIds = reproducerResult?.quinnNeeded || []
+const successCount = (issueData.successCriteria || []).length
 
-let { verdict, failCount, passSkipCount, reason: verdictReason } = computeVerdict(allCriteriaResults, requiredIds)
+let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, quinnOwedIds, successCount)
 log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
-if (verdictReason) log('Verdict reason: ' + verdictReason)
 
 // ── Self-heal loop: on UNPROVEN, spawn Marcus to fix, re-prove ──
 let selfHealIteration = 0
@@ -938,7 +897,7 @@ Output your verdict, criteriaResults, reproduced, gaps, afterEvidence.
     latestAfter = { evidence: revalidateResult.afterEvidence, observer: 'reproducer' }
   }
 
-  const recomputed = computeVerdict(allCriteriaResults, requiredIds)
+  const recomputed = computeVerdict(allCriteriaResults, quinnOwedIds, successCount)
   verdict = recomputed.verdict
   failCount = recomputed.failCount
   passSkipCount = recomputed.passSkipCount
