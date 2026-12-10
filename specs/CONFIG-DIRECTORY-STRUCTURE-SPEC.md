@@ -24,6 +24,8 @@ the way CRC-M19 retired CRC-M18. If a measured miss turns up, it is a new criter
 
 The 11 rows between SC-708 and SC-2487 that read `test/config-reaches-ceremony-tier.test.ts` and `test/container-probe-target.test.ts`, which slice marked blocks out of `workflows/ship.js` and execute them; both are deleted with the pipeline (#4203, group 3 of the ship workflow readers), so each criterion lost its only claim.
 
+The 7 rows from SC-1712 to SC-1717 and SC-2489 read `test/recorder-command-executed.test.ts` and `test/prod-quinn-record.test.ts`, which build the recorder command and the record-env step out of `workflows/ship.js` and run them; both are deleted with the pipeline (#4206, group 6 of the ship workflow readers), so each criterion lost its only claim.
+
 | Criterion | What it asserted |
 |---|---|
 | SC-1678 | a resolved URL reaches the prompt and no file is named; the clause is executed out of its marked block rather than grepped |
@@ -40,6 +42,13 @@ The 11 rows between SC-708 and SC-2487 that read `test/config-reaches-ceremony-t
 | SC-2485 | safeUrl is what may be recorded |
 | SC-2486 | no detail can break the command it is interpolated into |
 | SC-2487 | a container nothing could address records FAIL, with the reason |
+| SC-1712 | the command the prompt emits is accepted by the real recorder, run in a temp git repo |
+| SC-1713 | a failing suite records FAIL through the same command, so a recorder that writes PASS unconditionally is caught |
+| SC-1714 | reintroducing `--result` into the prompt turns the test red, built from a mutated copy of the text that was on main |
+| SC-1715 | a caller-supplied SHA is refused by name, with the fixture's real HEAD as the SHA passed |
+| SC-1716 | a project with no commit is refused and not recorded as HEAD, on both routes: an unborn HEAD and a directory that is not a repository |
+| SC-1717 | the step in the prompt is the command the test ran |
+| SC-2489 | a container nothing could address is a FAIL, not a reachability SKIP |
 
 ## Context
 
@@ -1307,12 +1316,12 @@ directly over `HEAD`, `""`, `main`, a short hex and a non-hex string, with the
 docblock saying which half the repo cannot see. The empty-repo fixture asserts
 the route it DOES take, and says why the two differ.
 
-- [x] SC-1712: test/recorder-command-executed.test.ts contains [the command the prompt emits is accepted by the real recorder] — the whole point: the built command is run against the real script in a temp git repository, and the recorded SHA is compared to the fixture's HEAD so the commit is proven to come from the tree
-- [x] SC-1713: test/recorder-command-executed.test.ts contains [a failing suite records FAIL - through the same command] — the happy path alone is satisfied by a recorder that writes PASS unconditionally, and a verdict that cannot say FAIL is #224 with extra steps
-- [x] SC-1714: test/recorder-command-executed.test.ts contains [reintroducing --result into the prompt turns this red] — SC-A14 performed rather than promised: the text that was on main, built from a mutated copy of the same marker block and run against the same recorder
-- [x] SC-1715: test/recorder-command-executed.test.ts contains [a caller-supplied SHA is refused by name] — with the SHA passed being the fixture's real HEAD, so what is refused is the caller CHOOSING the commit rather than the commit being wrong, and the state is asserted untouched
-- [x] SC-1716: test/recorder-command-executed.test.ts contains [a project with no commit is refused - not recorded as HEAD] — both routes, an unborn HEAD and a directory that is not a repository at all, because they reach the refusal differently and neither case covers the other
-- [x] SC-1717: test/recorder-command-executed.test.ts contains [the step in the prompt is the command this file ran] — everything above proves the BUILDER is sound and none of it would notice the prompt calling a different one, or inlining the old text beside it
+- [ ] SC-1712: test/recorder-command-executed.test.ts contains [the command the prompt emits is accepted by the real recorder] — the whole point: the built command is run against the real script in a temp git repository, and the recorded SHA is compared to the fixture's HEAD so the commit is proven to come from the tree
+- [ ] SC-1713: test/recorder-command-executed.test.ts contains [a failing suite records FAIL - through the same command] — the happy path alone is satisfied by a recorder that writes PASS unconditionally, and a verdict that cannot say FAIL is #224 with extra steps
+- [ ] SC-1714: test/recorder-command-executed.test.ts contains [reintroducing --result into the prompt turns this red] — SC-A14 performed rather than promised: the text that was on main, built from a mutated copy of the same marker block and run against the same recorder
+- [ ] SC-1715: test/recorder-command-executed.test.ts contains [a caller-supplied SHA is refused by name] — with the SHA passed being the fixture's real HEAD, so what is refused is the caller CHOOSING the commit rather than the commit being wrong, and the state is asserted untouched
+- [ ] SC-1716: test/recorder-command-executed.test.ts contains [a project with no commit is refused - not recorded as HEAD] — both routes, an unborn HEAD and a directory that is not a repository at all, because they reach the refusal differently and neither case covers the other
+- [ ] SC-1717: test/recorder-command-executed.test.ts contains [the step in the prompt is the command this file ran] — everything above proves the BUILDER is sound and none of it would notice the prompt calling a different one, or inlining the old text beside it
 
 ### What was broken to prove it (SC-1712..SC-1717)
 
@@ -1508,7 +1517,7 @@ the shell-safety primitives.
 - [ ] SC-2486: test/container-probe-target.test.ts contains [no detail can break the command it is interpolated into] — every detail reaches `record-env` as a single-quoted JS literal inside a double-quoted shell string
 - [ ] SC-2487: test/container-probe-target.test.ts contains [a container nothing could address records FAIL, with the reason] — the `record-env` arms are EXECUTED, not read: the block is extracted from its markers and invoked, and what is asserted is the prompt the agent is handed. #312's own SC-A13 is why — four green tests over a command that could never run, because all four read the sentence describing it
 - [x] SC-2488: test/verify-fanout.test.ts contains [a container with nowhere to reach it says so instead of nothing] — the Verify half, run through the same fan-out harness, with the rebuild still firing because it is a command rather than a probe and is the thing most likely to make the container addressable
-- [x] SC-2489: test/prod-quinn-record.test.ts contains [a container nothing could address is a FAIL, not a reachability SKIP] — `prodQuinnRecord`'s third parameter was `!!containerConfig`, so this case reported `no reachable test container`, which asserts a probe
+- [ ] SC-2489: test/prod-quinn-record.test.ts contains [a container nothing could address is a FAIL, not a reachability SKIP] — `prodQuinnRecord`'s third parameter was `!!containerConfig`, so this case reported `no reachable test container`, which asserts a probe
 
 ### What was broken to prove it (SC-2480..SC-2489)
 
