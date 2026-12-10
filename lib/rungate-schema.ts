@@ -82,11 +82,62 @@ export const TestSchema = z.object({
 export const ContainerSchema = z.object({
   port: z.number().optional(),
   rebuildCommand: z.string().optional(),
+  /** The command prove.js runs to start the prove container (#4298). */
+  proveUpCommand: z.string().optional(),
+  proveDownCommand: z.string().optional(),
   healthPath: z.string().optional(),
   hosts: z.array(z.string()).optional(),
 });
 
 export type ContainerConfig = z.infer<typeof ContainerSchema>;
+
+/** The container keys whose value is handed to an agent as a command to run. */
+export const AGENT_RUN_CONTAINER_KEYS = ["rebuildCommand", "proveUpCommand", "proveDownCommand"] as const;
+
+export interface ForbiddenContainerCommand {
+  /** The `container.<key>` that holds the command. */
+  key: (typeof AGENT_RUN_CONTAINER_KEYS)[number];
+  command: string;
+  /** The `forbiddenCommands` entry the command runs. */
+  forbidden: string;
+}
+
+/**
+ * Container commands that run something the consumer's own `forbiddenCommands`
+ * forbids (#4314). Declaring a key does not constrain its value, and the
+ * prove container's start command is interpolated into an agent prompt
+ * (`workflows/prove.js`, "Run this EXACT command"): DailyBriefDashboard's
+ * CLAUDE.md forbids `make rebuild`, and `proveUpCommand: "make rebuild"` would
+ * hand it to an agent. The config loader refuses such a config, so the command
+ * never reaches a prompt.
+ *
+ * A command runs an entry when the entry's words appear in order, each a whole
+ * word, in the command: `cd x && make rebuild` and `make -C app rebuild` both
+ * run `make rebuild`, and `make rebuild-docs` does not. Quoting is not read
+ * (`echo make rebuild` is refused too), on purpose: a guard that misreads
+ * quoting fails open, and a false refusal costs one config edit.
+ */
+export function forbiddenContainerCommands(config: {
+  container?: Partial<Record<string, unknown>> | null;
+  forbiddenCommands?: readonly string[] | null;
+}): ForbiddenContainerCommand[] {
+  const forbiddenList = (config.forbiddenCommands ?? []).map((f) => f.trim()).filter(Boolean);
+  const found: ForbiddenContainerCommand[] = [];
+  for (const key of AGENT_RUN_CONTAINER_KEYS) {
+    const command = config.container?.[key];
+    if (typeof command !== "string") continue;
+    for (const forbidden of forbiddenList) {
+      const words = forbidden.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      // `(?![\w.-])` so `make rebuild-docs` is not `make rebuild`.
+      const pattern = new RegExp(`(?<![\\w.-])${words.join("(?:\\s+(?:[\\w.=:/-]+\\s+)*?)")}(?![\\w.-])`);
+      if (pattern.test(command)) {
+        found.push({ key, command, forbidden });
+        break;
+      }
+    }
+  }
+  return found;
+}
 
 export const ProdSchema = z.object({
   rebuild: z.string().optional(),

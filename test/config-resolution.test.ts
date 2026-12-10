@@ -112,6 +112,47 @@ describe("schema declares the keys the harness reads", () => {
   });
 });
 
+// ── #4314 — a forbidden command never reaches a prove-container prompt ─────
+describe("container commands the consumer forbids", () => {
+  const forbidden = { forbiddenCommands: ["make rebuild"] };
+  const write = (name: string, config: Record<string, unknown>): string => {
+    const projectDir = join(TMP, name);
+    mkdirSync(join(projectDir, ".claude"), { recursive: true });
+    writeFileSync(join(projectDir, ".claude", "rungate.json"), JSON.stringify(config));
+    return projectDir;
+  };
+
+  test("proveUpCommand survives resolution when nothing forbids it", () => {
+    const dir = write("ok", ddbShaped({ ...forbidden, container: { proveUpCommand: "make test-up" } }));
+    expect(loadRungateConfig(dir).container?.proveUpCommand).toBe("make test-up");
+  });
+
+  for (const command of ["make rebuild", "cd app && make rebuild", "make -C app rebuild"]) {
+    test(`proveUpCommand \`${command}\` is refused, naming the key and the entry`, () => {
+      const dir = write("bad", ddbShaped({ ...forbidden, container: { proveUpCommand: command } }));
+      expect(() => loadRungateConfig(dir)).toThrow(/container\.proveUpCommand|proveUpCommand/);
+      expect(() => loadRungateConfig(dir)).toThrow(/runs `make rebuild`/);
+    });
+  }
+
+  test("proveDownCommand and rebuildCommand are refused the same way", () => {
+    for (const key of ["proveDownCommand", "rebuildCommand"]) {
+      const dir = write(`bad-${key}`, ddbShaped({ ...forbidden, container: { [key]: "make rebuild" } }));
+      expect(() => loadRungateConfig(dir)).toThrow(/runs `make rebuild`/);
+    }
+  });
+
+  test("a different command that only shares a prefix is allowed", () => {
+    const dir = write("prefix", ddbShaped({ ...forbidden, container: { proveUpCommand: "make rebuild-docs" } }));
+    expect(loadRungateConfig(dir).container?.proveUpCommand).toBe("make rebuild-docs");
+  });
+
+  test("with no forbiddenCommands declared nothing is refused", () => {
+    const dir = write("none", ddbShaped({ container: { proveUpCommand: "make rebuild" } }));
+    expect(loadRungateConfig(dir).container?.proveUpCommand).toBe("make rebuild");
+  });
+});
+
 // ── AC-2 — the discriminated resolution ────────────────────────────────────
 describe("resolveConfig", () => {
   test("reports the monolith as resolved and names the source", () => {
