@@ -731,6 +731,8 @@ describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE
   });
   test("a criterion naming several ids owes a PASS row to each; a later id in the prose is not owed", () => {
     expect(requiredCriterionIds(["CRC-M21 and CRC-M22: x"], [])).toEqual(["CRC-M21", "CRC-M22"]);
+    expect(requiredCriterionIds(["AC-1 AND AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
+    expect(requiredCriterionIds(["AC-1 + AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
     expect(requiredCriterionIds(["AC-1, AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
     expect(requiredCriterionIds(["SC-12 keeps SC-413's guard: x"], [])).toEqual(["SC-12"]);
     const one = [{ scId: "CRC-M21", verdict: "PASS" }];

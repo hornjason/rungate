@@ -760,11 +760,12 @@ function computeVerdict(criteriaResults, requiredIds) {
 // no id cannot be matched to a row, so it adds nothing: it is not read as its
 // first word, which no row could ever carry. quinnNeeded keeps quinnIds' reading.
 const CRITERION_ID = '[A-Za-z]+-[A-Za-z]*\\d+[A-Za-z0-9]*'
-const CRITERION_LEAD = new RegExp(`^(${CRITERION_ID}(?:\\s*(?:,|and|&|/)\\s*${CRITERION_ID})*)`)
+const CRITERION_SEP = '(?:,|and|&|/|\\+)'
+const CRITERION_LEAD = new RegExp(`^(${CRITERION_ID}(?:\\s*${CRITERION_SEP}\\s*${CRITERION_ID})*)`, 'i')
 function criterionLeadIds(text) {
   const body = String(text).replace(/^[\s>*_`#+-]*(?:\[[ xX]\]\s*)?(?:\d+[.)]\s+)?[*_`]*/, '')
   const m = body.match(CRITERION_LEAD)
-  return m ? m[1].split(/\s*(?:,|and|&|\/)\s*/) : []
+  return m ? m[1].split(new RegExp(`\\s*${CRITERION_SEP}\\s*`, 'i')) : []
 }
 function requiredCriterionIds(successCriteria, quinnNeeded) {
   return [...(successCriteria || []).flatMap(criterionLeadIds), ...(quinnNeeded || [])]
