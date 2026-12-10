@@ -85,6 +85,7 @@ import { spawnSync } from "child_process";
 import {
   PLACEHOLDER_MARKER,
   NO_RESIDUE_CHECK,
+  successClaimNumbers,
   TEMPLATE_MISSING,
   UNREADABLE,
   appendClaim,
@@ -1690,6 +1691,16 @@ describe("#4256: `create-success --add-claim` appends one claim to an existing S
       expect(v.join("\n"), `claim ${wrong}`).toContain(`the block is claim ${wrong}`);
       expect(v.join("\n")).toContain("highest claim is 1, so the next is 2");
     }
+  });
+
+  test("a half-filled claim still holds its number: a second claim with it is refused", () => {
+    // `successClaimNumbers` skips claim 2 (statement too short), so only the
+    // parsed claims keep the next number at 3.
+    const halfFilled = WITH_BLOCK2.replace(/### Claim 2 — [^\n]*/, "### Claim 2 — TBD");
+    expect(successClaimNumbers(halfFilled), "the fixture's claim 2 must read as unfilled").toEqual([1]);
+    const v = refused(appendClaim(halfFilled, BLOCK2, NO_RESIDUE_CHECK));
+    expect(v.join("\n")).toContain("the block is claim 2");
+    expect(v.join("\n")).toContain("the next is 3");
   });
 
   test("a block holding the template's placeholder marker is refused", () => {

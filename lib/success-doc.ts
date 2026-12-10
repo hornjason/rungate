@@ -917,8 +917,11 @@ export function appendClaim(text: string, block: string, template: string): Appe
     return refuse(`the block holds a "#" or "##" heading, which would start a new section of SUCCESS.md.`);
   }
 
-  const have = successClaimNumbers(text);
-  const next = (have[have.length - 1] ?? 0) + 1;
+  // `successClaimNumbers` skips a claim whose statement is still a placeholder,
+  // so a half-filled claim 3 would let a second claim 3 in: take the highest
+  // number the parser sees as well.
+  const have = [...successClaimNumbers(text), ...parseSuccessDoc(text).claims.map(c => c.number)];
+  const next = Math.max(0, ...have) + 1;
   const given = parsed.claims[0]!.number;
   if (given !== next) {
     return refuse(
