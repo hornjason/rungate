@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { basename, join, resolve } from "path";
 
@@ -127,6 +127,15 @@ describe("rungate install-hooks (#4292)", () => {
     const run = installHooks(root);
     expect(run.status).toBe(1);
     expect(run.err).toContain("core.hooksPath");
+    expect(run.out).not.toContain("CREATED");
+    expect(readdirSync(join(root, ".git", "hooks"))).toEqual([]);
+  });
+
+  test("a git config that cannot be read is refused, not read as hooksPath unset", () => {
+    const root = tempRepo();
+    appendFileSync(join(root, ".git", "config"), "[core\n");
+    const run = installHooks(root);
+    expect(run.status).toBe(1);
     expect(run.out).not.toContain("CREATED");
     expect(readdirSync(join(root, ".git", "hooks"))).toEqual([]);
   });
