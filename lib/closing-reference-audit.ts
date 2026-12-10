@@ -317,6 +317,15 @@ export interface ReleaseRefIssue {
  * for the OPEN issue titled `Release X.Y.Z…`, and the final's PR closes it. A final, a closed
  * issue, or an issue with another title leaves the PR owing a closing reference as ever.
  */
+/**
+ * The files a release PR changes (RELEASING.md step 3): the bump, the standing line, the workflow pins.
+ * The candidate exemption is decided from this diff as well as the title, so a code change titled as a
+ * candidate still owes its closing reference (the title is author-written).
+ */
+export function isReleaseBumpOnly(paths: readonly string[]): boolean {
+  return paths.length > 0 && paths.every(p => p === "package.json" || p === "SUCCESS.md" || p.startsWith(".github/workflows/"));
+}
+
 export function isReleaseCandidateRef(prTitle: string | null, refs: readonly ReleaseRefIssue[]): boolean {
   const version = releaseCandidateVersion(prTitle);
   if (version === null) return false;
@@ -495,7 +504,7 @@ export function closingRequirement(
   releaseRefs: readonly ReleaseRefIssue[] = [],
 ): ClosingRequirementFailure | null {
   if (owesNoClosingReference(changedPaths, author)) return null;
-  if (linkedIssues.size === 0 && isReleaseCandidateRef(prTitle, releaseRefs)) return null;
+  if (linkedIssues.size === 0 && isReleaseBumpOnly(changedPaths) && isReleaseCandidateRef(prTitle, releaseRefs)) return null;
   if (linkedIssues.size === 0) {
     return { kind: "NO_ISSUE", rawReferenceCount, repoNameWithOwner, rerun };
   }

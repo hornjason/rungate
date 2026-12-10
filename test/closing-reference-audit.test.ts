@@ -365,6 +365,15 @@ describe("#4303: a release candidate's PR may close nothing when it refers to it
     expect(noIssue("chore(release): 0.8.63-rc.0", [])?.kind).toBe("NO_ISSUE");
   });
 
+  test("a candidate-titled PR that changes anything beyond the bump, the standing line and the pins still owes a reference", () => {
+    const issue = [open(4191, "Release 0.8.63: ships x")];
+    const withPaths = (paths: string[]) => closingRequirement(paths, null, new Map(), { ids: [], unticked: [] }, "Refs #4191", 0, "o/r", "rerun-it", "chore(release): 0.8.63-rc.0", issue);
+    expect(withPaths(["lib/x.ts", "package.json"])?.kind).toBe("NO_ISSUE");
+    expect(withPaths(["lib/x.ts"])?.kind).toBe("NO_ISSUE");
+    expect(withPaths(["package.json", "SUCCESS.md", ".github/workflows/closing-references.yml"])).toBeNull();
+    expect(withPaths([])?.kind).toBe("NO_ISSUE");
+  });
+
   test("releaseCandidateRefs reads `Refs #N` of this repository outside code, only for a candidate's title", () => {
     const body = "Refs #4191 and refs other/repo#7\n\n`Refs #9`\n";
     expect(releaseCandidateRefs("chore(release): 0.8.63-rc.0", body, "o/r")).toEqual([4191]);
