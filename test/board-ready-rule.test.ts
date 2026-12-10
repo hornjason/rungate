@@ -79,6 +79,7 @@ import {
   type Rankable,
 } from "../lib/board-ready-rule";
 import { NEEDS_CRITERION_LABEL } from "../lib/board-mirror";
+import { issueFilesReading } from "../lib/issue-file-overlap";
 // #1905's premise lives in another module, so it is imported and asserted
 // rather than restated. A docblock claiming `laneFor` always returns
 // `In progress` would be the reason nobody checks.
@@ -2416,6 +2417,26 @@ describe("#4165: a card whose Files section names a DA-owned file is not promote
     const { kept, held } = withoutDaOwnedFiles(pool, bodyOf, filesOf);
     expect(held.map(h => h.number)).toEqual([10, 11]);
     expect(kept.map(c => c.number)).toEqual([12]);
+  });
+
+  test("#4193: a card whose only DA-owned file is a bare SUCCESS.md in a trusted marked comment stays out of Ready", () => {
+    const empty = `x\n\n${FILES_H}\n\nNot named yet\n`;
+    const comment = (body: string) =>
+      [{ body, user: { login: "rungate-bot" }, author_association: "OWNER", created_at: "2026-12-09T00:00:00Z" }] as any;
+    const comments: Record<number, any> = {
+      30: comment("<!-- rungate:files -->\n- SUCCESS.md\n- README.md"),
+      31: comment("<!-- rungate:files -->\n- README.md"),
+    };
+    const filesOf = (n: number) => issueFilesReading(empty, comments[n]).files;
+    const { kept, held } = withoutDaOwnedFiles([item(30, 1), item(31, 1)], () => empty, filesOf);
+    expect(held).toEqual([{ number: 30, files: ["SUCCESS.md"] }]);
+    expect(kept.map(c => c.number)).toEqual([31]);
+  });
+
+  test("#4193: board-mirror's naming filter reads the claimed files (marked comment) as well as the body", () => {
+    const mirror = readFileSync(join(import.meta.dir, "..", "scripts", "board-mirror.ts"), "utf-8");
+    expect(mirror).toContain("daOwnedAmong(fileClaims?.filesOf.get(i.number) ?? [])");
+    expect(mirror.match(/daOwnedAmong\(/g)?.length).toBe(1);
   });
 
   test("selectReady skips a card whose claimed files are DA-owned, and promotes the next", () => {
