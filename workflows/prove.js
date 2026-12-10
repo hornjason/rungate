@@ -248,8 +248,11 @@ log(`Goal: "${issueData.issueTitle}" — UI ACs: ${issueData.hasUIACs ? 'yes' : 
 // is the subprocess boundary: it understands every supported layout,
 // normalises the keys, and refuses rather than returning an empty object.
 const projectConfigResult = await agent(`
-Run exactly this and report the result:
+Run exactly these two commands in order and report the result of the second
+(the first clears a file a previous run left in this work directory, so a
+refused config leaves nothing behind for a later step to read):
 
+rm -f ${RESOLVED_CONFIG_PATH}
 bun ${HARNESS_ROOT}/scripts/resolve-config.ts --project ${shellQuote(PROJECT_ROOT)} --out ${RESOLVED_CONFIG_PATH}
 
 It writes this project's resolved rungate config to that path and prints the
@@ -273,6 +276,7 @@ state from one that configures no container.
     uiUrl: { type: 'string' },
     container: { type: 'object', properties: {
       port: { type: 'number' },
+      rebuildCommand: { type: 'string' },
       proveUpCommand: { type: 'string' },
       proveDownCommand: { type: 'string' },
       healthPath: { type: 'string' },

@@ -132,17 +132,26 @@ export function forbiddenContainerCommands(config: {
   for (const key of AGENT_RUN_CONTAINER_KEYS) {
     const command = config.container?.[key];
     if (typeof command !== "string") continue;
+    // Line continuations and quote/backslash characters are dropped (the shell
+    // joins `ma''ke` into `make`); `&`, `<`, `>` end a word like whitespace.
     const segments = command
-      .split(/&&|\|\||[;|\n]/)
-      .map((segment) => segment.replace(/["'`]/g, " ").split(/[\s()]+/).filter(Boolean));
+      .replace(/\\\n/g, "")
+      .split(/[;|&\n]/)
+      .map((segment) =>
+        segment.replace(/["'`\\]/g, "").split(/[\s()<>]+/).filter(Boolean),
+      );
+    // A path-prefixed program (`/usr/bin/make`) is the same program.
+    const base = (token: string) => token.replace(/^.*\//, "");
     for (const forbidden of forbiddenList) {
       const words = forbidden.split(/\s+/);
       const runs = segments.some((tokens) => {
         let at = 0;
         for (const word of words) {
-          at = tokens.indexOf(word, at);
-          if (at === -1) return false;
-          at += 1;
+          const found = tokens.findIndex(
+            (token, i) => i >= at && (token === word || (!word.includes("/") && base(token) === word)),
+          );
+          if (found === -1) return false;
+          at = found + 1;
         }
         return true;
       });

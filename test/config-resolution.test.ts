@@ -137,6 +137,12 @@ describe("container commands the consumer forbids", () => {
     'make "rebuild"',
     "make -j$(nproc) rebuild",
     "bash -c 'make rebuild'",
+    "make rebuild>/tmp/prove.log",
+    "make rebuild&",
+    "ma''ke rebuild",
+    "/usr/bin/make rebuild",
+    "make re\\\nbuild",
+    "make 'rebuild'>/dev/null 2>&1",
   ];
   for (const command of spellings) {
     test(`proveUpCommand \`${command}\` is refused, naming the key and the entry`, () => {
@@ -170,6 +176,12 @@ describe("container commands the consumer forbids", () => {
   test("prove.js reads the container block only from a config the resolver accepted", () => {
     const source = readFileSync(join(import.meta.dir, "..", "workflows", "prove.js"), "utf8");
     expect(source).toMatch(/const containerConfig = configResolved \? \(projectConfig\.container \|\| null\) : null/);
+  });
+
+  test("prove.js clears a stale resolved-config.json before resolving, and its report schema declares rebuildCommand", () => {
+    const source = readFileSync(join(import.meta.dir, "..", "workflows", "prove.js"), "utf8");
+    expect(source).toContain("rm -f ${RESOLVED_CONFIG_PATH}");
+    expect(source).toMatch(/rebuildCommand: \{ type: 'string' \}/);
   });
 
   test("proveDownCommand and rebuildCommand are refused the same way", () => {
