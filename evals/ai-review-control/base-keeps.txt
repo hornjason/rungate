@@ -1695,7 +1695,6 @@ test/suite-failure-names.test.ts
 test/suite-flake-signature-scope.test.ts
 test/suite-flake-truncation.test.ts
 test/suite-flake.test.ts
-test/suite-measurement-parity.test.ts
 test/suite-run-reading.test.ts
 test/suite-timeout-margin.test.ts
 test/suite-verdict-binding.test.ts
@@ -1708,7 +1707,6 @@ test/sync-sc-todo-outranks-comment.test.ts
 test/sync-spec-tests-paths.test.ts
 test/task-completion-checks.test.ts
 test/tdd-checker.test.ts
-test/terminal-failure-reason.test.ts
 test/test-baseline-unmeasured.test.ts
 test/test-brief-roles.test.ts
 test/test-census.test.ts
@@ -1762,7 +1760,6 @@ test/unit/git-hooks-generator.test.ts
 test/unit/git-hooks-worktree-mutation.test.ts
 test/unit/git-identity-isolation.test.ts
 test/unit/git-ref-normalizer.test.ts
-test/unit/harness-provenance-wiring.test.ts
 test/unit/harness-provenance.test.ts
 test/unit/hill-climb-receipt.test.ts
 test/unit/hill-climb-unaccounted.test.ts
