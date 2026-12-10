@@ -329,6 +329,15 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
   const planned = gateOver(read.threads.map(t => (t.id === args.thread ? { ...t, replies: [...t.replies, { body, login }] } : t)));
   if (!planned.demote) return refuse(`the split gate would not demote on this reply, so nothing is posted: ${planned.reason}`);
 
+  // CI's carry step reads at most ten distinct `split to #N` issues, sorted as strings (ai-review-step.ts, `unique | .[:10]`):
+  // a reply naming an issue outside those ten demotes nothing there, so the tool must not call it done.
+  const named = new Set<string>([String(args.split)]);
+  for (const t of read.threads) for (const r of [...t.replies]) for (const m of r.body.matchAll(/split to #(\d+)/gi)) named.add(m[1]!);
+  const carried = [...named].sort().slice(0, 10);
+  if (!carried.includes(String(args.split))) {
+    return refuse(`the CI carry step reads only ten distinct split-to issues per PR (` + carried.map(n => `#` + n).join(", ") + `), and #${args.split} is not among them, so the reply would not demote there: nothing is posted`);
+  }
+
   const post = gh(["api", "graphql", "-f", `query=${POST_REPLY_MUTATION}`, "-f", `id=${args.thread}`, "-f", `body=${body}`]);
   if (post.status !== 0) return refuse(`could not post the reply, nothing was posted: ${(post.stderr ?? "").trim()}`);
 

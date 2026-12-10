@@ -534,6 +534,17 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(moved.out).toContain("does not reproduce");
   });
 
+  test("an issue outside the ten the CI carry step reads is refused unposted (#4305 round 3)", () => {
+    const ten = Array.from({ length: 10 }, (_, i) => ({ body: `Intentional: split to #${100 + i} (x.ts:1): r`, login: PIPELINE }));
+    const crowded = run(SPLIT, { threads: [thread(ten)], issues: { "4299": openByPipeline } });
+    expect(crowded.code).toBe(1);
+    expect(crowded.posts).toBe(0);
+    expect(crowded.out).toContain("ten distinct");
+    const nine = run(SPLIT, { threads: [thread(ten.slice(0, 9))], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(nine.code).toBe(0);
+    expect(nine.posts).toBe(1);
+  });
+
   test("an unknown thread id is refused", () => {
     const r = run(["--thread", "T9", "--word", "Intentional", "--split", "4299", "--reason", "r"], { threads: [thread()], issues: { "4299": openByPipeline } });
     expect(r.code).toBe(1);
