@@ -2,7 +2,6 @@
 description: This project ships DIRECTLY as of 2026-10-19 — do not route work through the ship workflow
 paths:
   - ".claude/commands/**"
-  - "scripts/check-launch-base.ts"
 generated-sha: fb1e62c0fddb44c6
 ---
 

@@ -761,7 +761,6 @@ reference/scripts/skill-qc-test.sh
 reference/scripts/skill-synthesize-tonight.sh
 reference/self-containment-check.sh
 reference/self-referential-tests-worked-instances.md
-reference/ship-workflow-launch-base.md
 reference/specs/HARNESS-EXTRACTION-SPEC.md
 reference/specs/harness-v3-bash-deletion-plan.md
 reference/specs/harness-v3-migration-plan.md
@@ -797,7 +796,6 @@ scripts/check-containment.ts
 scripts/check-distribution-currency.ts
 scripts/check-installed-hook-currency.ts
 scripts/check-instruction-surface.ts
-scripts/check-launch-base.ts
 scripts/check-run-branch.ts
 scripts/check-state-claims.ts
 scripts/check-state-record-closes.ts
