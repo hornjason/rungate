@@ -1078,9 +1078,6 @@ export const KNOWN_UNDECLARED_WRITES: Record<string, string> = {
     "the same run (`git commit`, SC-2855, #4074); the commit runs through an injected exec, which the reader here cannot follow",
   "scripts/sync-spec-tests.ts → test/spec-compliance-auto.test.ts": "generated test file, regenerated on demand",
   "scripts/generate-spec-template-patterns.ts → specs/SPEC-TEMPLATE.md": "generated spec template",
-  "scripts/build-workflow-launch.ts → workflows":
-    "the generated ship launch file (#2287, ADR-017): whoever edits workflows/ship.js rebuilds and commits " +
-    "workflows/ship.run.js in the same pull request, and test/workflow-launch-build.test.ts refuses a stale one",
   "scripts/nightly-review.ts → .github":
     "the repository-owned nightly review workflow (#1667): whoever changes its generator or the PR reviewer it " +
     "borrows from re-runs `write` and commits .github/workflows/nightly-review.yml in the same pull request, and " +
