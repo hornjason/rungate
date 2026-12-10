@@ -1,5 +1,11 @@
 ---
 description: This project ships DIRECTLY as of 2026-10-19 — do not route work through the ship workflow
+paths:
+  - ".claude/rungate/config.json"
+  - ".claude/commands/**"
+  - "workflows/ship.js"
+  - "workflows/ship.run.js"
+  - "scripts/check-launch-base.ts"
 generated-sha: ea5c80477d1dbe54
 ---
 

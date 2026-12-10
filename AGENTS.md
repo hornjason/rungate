@@ -30,15 +30,11 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
 5. **At the third review round, stop repairing and re-scope.** Not an
    automatic close — say what a fourth round would fix that the third did
    not, and if that is a different problem it is a second issue. Rounds are
-   a rejection signal, not progress: across 40,214 PRs each extra reviewer
-   comment *lowered* merge odds 2.8% on agent-authored changes and *raised*
-   them 2.7% on human ones (Yoshioka et al., MSR '26, arXiv:2601.18749;
-   review activity explains ~5% of the outcome). **We are above three
-   today, and three is the target rather than the norm** — O1 in
-   `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` reads 4.50 rounds per change and
-   that spec marks it untrustworthy twice: the cohort spans two mechanism
-   changes, and #1592 records the counter counting run ATTEMPTS where the
-   sentence says ROUNDS.
+   a rejection signal, not progress: each extra reviewer comment *lowered*
+   merge odds 2.8% on agent-authored changes (Yoshioka et al., MSR '26,
+   arXiv:2601.18749). **We are above three today, and three is the target
+   rather than the norm** — O1 in `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`
+   reads 4.50 rounds per change, and that spec marks it untrustworthy.
 6. **The proof is a test, not a tick.** `proved-by:` names what ran, blank fails
    the build; a `needs: run` one is `run <date> <command>`, tool-written (ADR-046).
 7. **A review finding is a PR comment by default** — an issue only when it is

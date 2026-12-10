@@ -1,5 +1,13 @@
 ---
 description: Shared behavioral principles for all agents working in this project
+paths:
+  - "lib/**"
+  - "scripts/**"
+  - "gates/**"
+  - "hooks/**"
+  - "workflows/**"
+  - "test/**"
+  - "bin/**"
 generated-sha: d00fdebf7fc50d7b
 ---
 
