@@ -86,7 +86,7 @@ const BANKED: Record<string, number> = {
   // deletion, not a new untested criterion.
   "AGENT-BRIEF-TEMPLATE-SPEC.md": 3,
   // 2 -> 0 on 2026-12-09 (#4198): SC-440 and SC-441 read workflows/ship.js and
-  // ship-and-heal.js, which ADR-051 deletes; both are unticked and moved to
+  // the heal workflow, which ADR-051 deletes; both are unticked and moved to
   // the spec's Deliberately not adopted. Down by withdrawal, not by proof.
   "HOOK-ARCHITECTURE-SPEC.md": 1,
 };

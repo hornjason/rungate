@@ -1,5 +1,5 @@
 /**
- * Post-fix verification for ship-and-heal workflow.
+ * Post-fix verification for the heal step of the retired ship pipeline (ADR-051).
  *
  * After a conformity fix is applied, verifies that the ROOT CAUSE was fixed
  * (generator/template updated) not just the symptom (generated output file).
