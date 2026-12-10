@@ -16,7 +16,7 @@
  *
  * These assertions grep the spec rather than execute it because a markdown
  * standard has no runtime. The behaviour they describe is executed in
- * workflows/ship.js; see test/ship-*.test.ts for that side.
+ * workflows/ship.js, which is retired (ADR-051).
  *
  * Shown to fail: before the edit, the §5 process list, the Quality bar line
  * and the VERIFICATION mermaid node each carried an "M+" qualifier, and every
@@ -152,7 +152,7 @@ describe("HARNESS-STANDARD.md security review is unconditional", () => {
 /* ------------------------------------------------------------------------ *
  * The re-review decision is recorded, not left open (#171)
  *
- * SC-621..SC-623 (HARNESS-STANDARD.md)
+ * SC-622 and SC-623 (HARNESS-STANDARD.md)
  *
  * #169 shipped the detection half — a verdict pinned to a commit the branch no
  * longer ends at becomes SECURITY_REVIEW_STALE — and closed its section with a
@@ -233,7 +233,7 @@ function rereviewProse(): string {
 }
 
 /**
- * Covers SC-621, SC-622, and SC-623.
+ * Covers SC-622 and SC-623.
  *
  * The registry below drives a per-criterion loop, which is a stronger form of
  * coverage than a hand-written test title because the ids cannot drift from
@@ -243,8 +243,9 @@ function rereviewProse(): string {
  * and never tries to infer intent from a literal (#149). This comment is the
  * declaration that inference would have had to guess.
  */
-// SC-624 was unticked when its ship.js mutant cases went (#4207), so the section lists three ticked criteria.
-const EXPECTED_REREVIEW_SCS = ["SC-621", "SC-622", "SC-623"];
+// SC-624 was unticked when its ship.js mutant cases went (#4207), and SC-621, which read ship.js, was unticked
+// with this trim (#4213, ADR-051), so the section lists two ticked criteria.
+const EXPECTED_REREVIEW_SCS = ["SC-622", "SC-623"];
 
 describe("#171: the re-review decision is recorded in HARNESS-STANDARD.md", () => {
   test("the section exists", () => {
@@ -298,9 +299,9 @@ describe("#171: the re-review decision is recorded in HARNESS-STANDARD.md", () =
     );
   });
 
-  test("the numbering starts at SC-621, where AC-5 says it does", () => {
+  test("the ticked numbering starts at SC-622, after the retired SC-621", () => {
     const ids = rereviewCriteria().map(c => c.id);
-    expect(ids[0]).toBe("SC-621");
+    expect(ids[0]).toBe("SC-622");
     // And nothing earlier in the file already claimed these numbers.
     for (const id of EXPECTED_REREVIEW_SCS) {
       expect(
