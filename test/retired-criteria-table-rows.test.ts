@@ -6,12 +6,14 @@
  * `scripts/health/readout.ts`); a retirement told in prose alone reads as a
  * fall in ticked criteria, and the row goes BROKEN.
  *
- * The matchers below copy the readout's (NOT_ADOPTED, TABLE_ID), so a spec that
- * passes here is read as retired there.
+ * The matchers are `tabledIds` in lib/closing-reference-audit.ts (copied from the
+ * readout's NOT_ADOPTED, TABLE_ID), so a spec that passes here is read as retired
+ * there, and `closing-references` reads it the same way (#4296).
  */
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { tabledIds } from "../lib/closing-reference-audit";
 import { parseCriteria } from "../lib/spec-evidence";
 
 /** Specs whose retirements were told in prose only, and the criteria each retired. */
@@ -19,28 +21,6 @@ const RETIRED: Record<string, string[]> = {
   "specs/GATE-CONTRACTS-SPEC.md": ["SC-1545", "SC-1719"],
   "specs/PARALLEL-AGENT-COORDINATION-SPEC.md": ["SC-1535"],
 };
-
-const NOT_ADOPTED = /^(#{2,3})\s+Deliberately not adopted\b/i;
-const HEADING = /^(#{1,6})\s/;
-const TABLE_ID = /^\s*\|\s*\**([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b/;
-
-/** The ids that are the first cell of a row under a "Deliberately not adopted" heading, as the readout reads them. */
-export function tabledIds(text: string): Set<string> {
-  const ids = new Set<string>();
-  let scope = 0;
-  for (const line of text.split("\n")) {
-    const h = HEADING.exec(line);
-    if (h) {
-      if (scope > 0 && h[1]!.length <= scope) scope = 0;
-      const n = NOT_ADOPTED.exec(line);
-      if (n) scope = n[1]!.length;
-      continue;
-    }
-    const r = scope > 0 ? TABLE_ID.exec(line) : null;
-    if (r) ids.add(r[1]!);
-  }
-  return ids;
-}
 
 const read = (p: string) => readFileSync(join(import.meta.dir, "..", p), "utf-8");
 

@@ -52,6 +52,8 @@
  * that exists, the loosened rule is wrong nineteen times out of twenty-one.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { NAMES_NONE, answerableIds, criterionAnswer, nearMissDeclaration, nearMissLine, specCriteriaIn } from "./board-mirror";
 import { TRUSTED_ASSOCIATIONS, UPDATE_BOT_LOGIN } from "./github";
 import { idBoundedPattern } from "./sc-ids";
@@ -302,8 +304,52 @@ export function closingCriteria(root: string): ClosingCriteria | null {
   // never attributed (AI review of #2115): a tick could not say which spec's
   // box to tick, so it is not demanded here either.
   const unambiguous = new Set(sweep.ids);
-  const unticked = [...new Set(sweep.specs.flatMap(s => s.unticked))].filter(id => unambiguous.has(id));
+  // A criterion a spec tables as retired is owed no tick (#4296): drop, per
+  // spec, the ids that spec's own "Deliberately not adopted" table lists. Per
+  // spec on purpose: an id tabled in one spec and still unticked in another
+  // that states it stays owed there. `ids` is untouched, so naming a retired
+  // criterion still answers the criterion question.
+  const owed = sweep.specs.flatMap(s => {
+    let retired: Set<string>;
+    try {
+      retired = tabledIds(readFileSync(join(root, s.path), "utf-8"));
+    } catch {
+      // The sweep read this file moments ago. Not read now: keep every id owed,
+      // the direction that refuses a close rather than excusing one.
+      return s.unticked;
+    }
+    return s.unticked.filter(id => !retired.has(id));
+  });
+  const unticked = [...new Set(owed)].filter(id => unambiguous.has(id));
   return { ids: answerableIds(sweep), unticked };
+}
+
+const NOT_ADOPTED = /^(#{2,3})\s+Deliberately not adopted\b/i;
+const HEADING = /^(#{1,6})\s/;
+const TABLE_ID = /^\s*\|\s*\**([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b/;
+
+/**
+ * The ids that are the first cell of a row under a spec's "Deliberately not
+ * adopted" heading: the way the daily readout reads a retired criterion
+ * (`retiredIds`, hornjason/agent-workbench `scripts/health/readout.ts`), and
+ * the one `test/retired-criteria-table-rows.test.ts` binds each retirement to
+ * (#4271). One reader here, so the readout and this check agree.
+ */
+export function tabledIds(text: string): Set<string> {
+  const ids = new Set<string>();
+  let scope = 0;
+  for (const line of text.split("\n")) {
+    const h = HEADING.exec(line);
+    if (h) {
+      if (scope > 0 && h[1]!.length <= scope) scope = 0;
+      const n = NOT_ADOPTED.exec(line);
+      if (n) scope = n[1]!.length;
+      continue;
+    }
+    const r = scope > 0 ? TABLE_ID.exec(line) : null;
+    if (r) ids.add(r[1]!);
+  }
+  return ids;
 }
 
 /**
