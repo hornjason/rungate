@@ -708,7 +708,7 @@ describe("#4344: structured criterion ids — a criterion with no PASS row is IN
 describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
   type R = { scId: string; verdict: string; evidence?: string };
   const { computeVerdict, mergeQuinnCriteria, mergeRevalidated } = proveBlock<{
-    computeVerdict: (rows: R[], ids?: string[]) => { verdict: string };
+    computeVerdict: (rows: R[], ids?: string[], criteria?: { id: string; text: string }[]) => { verdict: string };
     mergeQuinnCriteria: (rows: R[], quinn: R[] | undefined | null, owed?: string[]) => R[];
     mergeRevalidated: (prev: R[], fresh: R[] | undefined) => R[];
   }>("PROVE-VERDICT", "{ computeVerdict, mergeQuinnCriteria, mergeRevalidated }");
@@ -778,11 +778,11 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
     const agentList = [{ id: "SC-1", text: "SC-1: a" }, { id: "SC-2", text: "SC-2: b" }];
     const rows = [{ scId: "SC-1", verdict: "PASS" }, { scId: "SC-2", verdict: "PASS" }];
     // The agent dropped SC-3: alone it reads PROVEN, merged with the code reading it does not.
-    expect(computeVerdict(rows, [], agentList as never).verdict).toBe("PROVEN");
-    expect(computeVerdict(rows, [], mergeCriteria(agentList, code) as never).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict(rows, [], agentList).verdict).toBe("PROVEN");
+    expect(computeVerdict(rows, [], mergeCriteria(agentList, code)).verdict).toBe("INCONCLUSIVE");
     // A list-of-ids line the code read as id null stays unreadable, even if the agent gave it an id.
     const listLine = { ran: true, entries: [{ id: "", text: "AC-1, 2, and 3: the three panels" }] };
-    expect(computeVerdict([{ scId: "AC-1", verdict: "PASS" }], [], mergeCriteria([{ id: "AC-1", text: "AC-1, 2, and 3: x" }], listLine) as never).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([{ scId: "AC-1", verdict: "PASS" }], [], mergeCriteria([{ id: "AC-1", text: "AC-1, 2, and 3: x" }], listLine)).verdict).toBe("INCONCLUSIVE");
     // No code reading (refused or not run): the agent's list stands; a goal-record id the code did not read is kept.
     expect(mergeCriteria(agentList, { ran: false, entries: [] })).toEqual(agentList);
     expect(mergeCriteria(agentList, null)).toEqual(agentList);

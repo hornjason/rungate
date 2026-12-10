@@ -99,6 +99,12 @@ const CLASSIFIED: Record<string, string> = {
   "workflows/prove.js:chainMode":
     "structured, not text: `String(chainMode).includes('CHAIN')` picks between two literal " +
     "sentences, so the value itself never reaches the string",
+  "workflows/prove.js:missing":
+    "a value, not a command: criterion ids from computeVerdict, joined into `inconclusiveBody`, which " +
+    "reaches the shell only as `shellQuote(inconclusiveBody)` (#4344)",
+  "workflows/prove.js:unreadable":
+    "a value, not a command: criterion text with no readable id, whitespace-collapsed and cut to 300 " +
+    "characters in `inconclusiveBody`, which reaches the shell only as `shellQuote(inconclusiveBody)` (#4344)",
   "workflows/prove.js:safeProofComment":
     "a command, not a value: the proof comment already through `heredocSafe` for the delimiter " +
     "this very literal opens. Classified per site rather than carried by the name, because " +
