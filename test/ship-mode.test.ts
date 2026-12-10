@@ -7,16 +7,25 @@
  * swarm agent working agentgrit #314/#315 closed its report unable to tell
  * whether the bypass it had been instructed to perform was legitimate.
  *
+ * ## ADR-051 (2026-12-08): the harness mode is gone
+ *
+ * The harness arm described below, and the cases that pinned it, were removed
+ * with the ship pipeline it pointed at. What replaced them: `SHIP_MODES` is
+ * `["direct"]`; an absent `ship` block resolves to a direct policy marked
+ * `implied` (it earns nothing a declaration earns, see `earnsRaisedAllowance`
+ * in `lib/issue-filing-gate.ts`); and `"ship": { "mode": "harness" }` is
+ * REFUSED by name, never read as direct. The pre-#911 body and its sha stay
+ * below as the file an old consumer still holds on disk, which the UPDATE
+ * path must replace.
+ *
  * ## The control that makes the rest mean anything
  *
- * *"Absent `ship` block changes nothing"* is the claim every existing
- * consumer depends on, and `expect(a).toEqual(b)` over two strings this file
- * wrote would be satisfied by two empty strings. So the harness arm is pinned
+ * `expect(a).toEqual(b)` over two strings this file wrote would be satisfied
+ * by two empty strings. So the pre-#911 body is pinned
  * to **`b4eaa1a38ec2127a`** — the body-sha the PRE-#911 generator produced,
  * recorded independently in the `generated-sha:` frontmatter of the
  * `ship-workflow.md` shipped in this repository and in agentgrit. Nothing in
- * this file computed it; a reformat of one character in the harness text
- * moves it and the case goes red.
+ * this file computed it.
  *
  * ## The cheapest wrong fix, named before the repair
  *
@@ -71,8 +80,9 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   DEFAULT_SHIP_MODE,
+  PIPELINE_RETIRED_ON,
+  PIPELINE_RETIRED_REASON,
   SHIP_MODES,
-  SHIP_LAUNCH_SCRIPT,
   ShipModeError,
   resolveShipPolicy,
   shipWorkflowRule,
@@ -115,27 +125,13 @@ const DIRECT = {
   ship: { mode: "direct", since: "2026-10-19", reason: "stabilising RunGate and clearing backlogs" },
 };
 
-/** The line #2930 adds: what to do on a machine where the renamed skill is not installed. */
-const MISSING_SKILL_LINE = `If Skill("ship-issue") is not available, invoke Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" }) directly with the issue number.`;
-
-/**
- * Every change made to the pre-#911 harness body since, and nothing else:
- * the launch path (#2288), then the skill's new name and the line for a
- * machine without it (#2930, ADR-029). Any other drift is still caught,
- * because both callers compare whole bodies.
- */
-function currentHarnessBody(pre911Body: string): string {
-  const launched = pre911Body.replace('scriptPath: "workflows/ship.js"', `scriptPath: "${SHIP_LAUNCH_SCRIPT}"`);
-  return launched.replaceAll('Skill("ship")', 'Skill("ship-issue")') + MISSING_SKILL_LINE + "\n";
-}
-
 /** The old skill name as a call, exactly. `Skill("ship-issue")` does not match it. */
 const OLD_CALL = /Skill\("ship"\)/;
 
 /**
- * Phrases that FORBID direct shipping. The direct-mode rule must contain none
- * of them; the harness-mode rule must contain all of them. Asserted against
- * the rendered text and not against a flag, because the agent reads the text.
+ * Phrases that FORBID direct shipping: the pre-#911 harness rule held all of
+ * them. No rule this generator renders may contain any, asserted against the
+ * rendered text and not against a flag, because the agent reads the text.
  */
 const PROHIBITIONS = [
   "must go through the ship workflow",
