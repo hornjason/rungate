@@ -289,3 +289,82 @@ describe("RELEASING.md step 4b: the poll is bounded by a run id recorded before 
     expect(rehearsalPollBounded(lines.join("\n")).why).toBe("BEFORE is not recorded before the dispatch");
   });
 });
+
+/**
+ * #4319: step 9 resolves the review threads the worker has answered and stops on
+ * one it has not, before `gh pr merge`. Returns the first reason it is not so,
+ * or "" when the step holds.
+ */
+export function threadsBeforeMerge(step: string): string {
+  const lines = step.split("\n");
+  const at = (re: RegExp) => lines.findIndex((l) => re.test(l));
+  const merge = at(/^\s*gh pr merge /);
+  const resolve = at(/resolveReviewThread/);
+  const stop = at(/UNANSWERED thread/);
+  if (merge === -1) return "no `gh pr merge`";
+  if (resolve === -1) return "no resolveReviewThread mutation";
+  if (stop === -1) return "no stop on an unanswered thread";
+  if (resolve > merge) return "threads are resolved after the merge";
+  if (stop > merge) return "the unanswered-thread stop comes after the merge";
+  if (!/exit 1/.test(lines[stop])) return "the unanswered-thread line does not exit";
+  // The resolve loop selects only threads the worker replied on (a comment after the first).
+  const loop = lines.slice(at(/^\s*for ID in/), resolve).join("\n");
+  if (!/comments\.nodes\[1:\]/.test(loop) || !/index\(\$me\)/.test(loop)) {
+    return "the resolve loop is not limited to threads the worker replied on";
+  }
+  if (/index\(\$me\)\)?\s*\|\s*not/.test(loop)) return "the resolve loop selects unanswered threads";
+  // The stop reads the complement: open threads with NO reply from the worker.
+  const left = lines.slice(at(/^\s*LEFT=/), stop).join("\n");
+  if (!/index\(\$me\)\) \| not/.test(left)) return "the stop does not read the threads the worker has not replied on";
+  return "";
+}
+
+describe("RELEASING.md step 9: answered threads are resolved and an unanswered one stops the merge (#4319)", () => {
+  const step9 = stepText("9");
+
+  test("step 9 resolves answered threads and stops on an unanswered one before gh pr merge", () => {
+    expect(threadsBeforeMerge(step9)).toBe("");
+  });
+
+  test("the merge, --match-head-commit and --after-merge are unchanged", () => {
+    expect(step9).toContain('gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"');
+    expect(step9).toContain("bun scripts/verify-merge-ref.ts --pr <N> --by-hand");
+    expect(step9).toContain("bun scripts/verify-merge-ref.ts --pr <N> --after-merge");
+  });
+
+  test("the guard can fail: moving the thread step after gh pr merge is caught", () => {
+    const lines = step9.split("\n");
+    const first = lines.findIndex((l) => /^\s*ME=\$\(gh api user/.test(l));
+    const last = lines.findIndex((l) => /UNANSWERED thread/.test(l));
+    const merge = lines.findIndex((l) => /^\s*gh pr merge /.test(l));
+    expect(first).toBeGreaterThan(-1);
+    expect(merge).toBeGreaterThan(last);
+    const block = lines.splice(first, last - first + 1);
+    const m2 = lines.findIndex((l) => /^\s*gh pr merge /.test(l));
+    lines.splice(m2 + 1, 0, ...block);
+    expect(threadsBeforeMerge(lines.join("\n"))).not.toBe("");
+  });
+
+  test("the guard can fail: resolving unanswered threads too is caught", () => {
+    const mutant = step9.replace(/select\(\[\.comments\.nodes\[1:\]\[\]\.author\.login\] \| index\(\$me\)\) \| /, "");
+    expect(mutant).not.toBe(step9);
+    expect(threadsBeforeMerge(mutant)).toBe("the resolve loop is not limited to threads the worker replied on");
+  });
+
+  test("the guard can fail: flipping the resolve loop to unanswered threads is caught", () => {
+    const mutant = step9.replace(/select\(\[\.comments\.nodes\[1:\]\[\]\.author\.login\] \| index\(\$me\)\)/, "select([.comments.nodes[1:][].author.login] | index($me) | not)");
+    expect(mutant).not.toBe(step9);
+    expect(threadsBeforeMerge(mutant)).toBe("the resolve loop selects unanswered threads");
+  });
+
+  test("the guard can fail: a stop that reads the same filter as the loop is caught", () => {
+    const mutant = step9.replace(/\| index\(\$me\)\) \| not\) \| \.id' "\$T"\)/, "| index($me)) | .id' \"$T\")");
+    expect(mutant).not.toBe(step9);
+    expect(threadsBeforeMerge(mutant)).toBe("the stop does not read the threads the worker has not replied on");
+  });
+
+  test("the guard can fail: dropping the stop is caught", () => {
+    const mutant = step9.replace(/UNANSWERED thread/, "note");
+    expect(threadsBeforeMerge(mutant)).toBe("no stop on an unanswered thread");
+  });
+});

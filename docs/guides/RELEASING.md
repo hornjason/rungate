@@ -395,8 +395,22 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 #    no SHA printed). It still refuses a head the branch has moved past.
 #    MODE is `--merge` for a candidate's PR and `--squash` for a final's (see
 #    "Every release is cut twice": the guard needs the candidate's tag on main).
+#    Threads first (#4319): `required_conversation_resolution` is on, so an
+#    answered thread left open keeps the PR BLOCKED with every check green
+#    (v0.8.62 final #4253). Resolve each open thread the worker account has
+#    replied on; list any open thread it has not and stop BEFORE the merge. An
+#    unanswered thread is never resolved here: answer it on the PR first.
 MODE=--merge   # candidate; set MODE=--squash for a final
 ( set -euo pipefail
+  ME=$(gh api user -q .login)
+  T="${CLAUDE_JOB_DIR:-${TMPDIR:-/tmp}}/threads-<N>.json"
+  gh api graphql -F n=<N> -f query='query($n:Int!){repository(owner:"hornjason",name:"rungate"){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:100){nodes{author{login}}}}}}}}' \
+    -q '.data.repository.pullRequest.reviewThreads.nodes' > "$T"
+  for ID in $(jq -r --arg me "$ME" '.[] | select(.isResolved|not) | select([.comments.nodes[1:][].author.login] | index($me)) | .id' "$T"); do
+    gh api graphql -f id="$ID" -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' >/dev/null
+  done
+  LEFT=$(jq -r --arg me "$ME" '.[] | select(.isResolved|not) | select(([.comments.nodes[1:][].author.login] | index($me)) | not) | .id' "$T")
+  if [ -n "$LEFT" ]; then echo "UNANSWERED thread(s), not merging: $LEFT" >&2; exit 1; fi
   SHA=$(bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
   gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"
   bun scripts/verify-merge-ref.ts --pr <N> --after-merge )
