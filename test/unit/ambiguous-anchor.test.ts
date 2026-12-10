@@ -410,10 +410,10 @@ ${AROUND}(SHIP, "needle", { startAnchor: "function main(", end: "}" });
     }
     // The denominator, asserted. Zero offenders out of zero anchors checked
     // is the vacuous pass this whole file is about. The floor fell from 8 to 3
-    // as the ship.js reader tests were deleted (ADR-051, #4209 took it to 4);
-    // it still refuses a scan that resolved nothing.
+    // as the ship.js reader tests were deleted (ADR-051, #4209 took it to 4,
+    // #4210 to 2); it still refuses a scan that resolved nothing.
     expect(checked, "no anchor was resolved to ship.js; the identifier scan found nothing")
-      .toBeGreaterThan(3);
+      .toBeGreaterThan(1);
     expect(offenders).toEqual([]);
   });
 });
