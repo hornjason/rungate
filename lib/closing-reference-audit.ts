@@ -53,7 +53,7 @@
  */
 
 import { NAMES_NONE, answerableIds, criterionAnswer, nearMissDeclaration, nearMissLine, specCriteriaIn } from "./board-mirror";
-import { UPDATE_BOT_LOGIN } from "./github";
+import { TRUSTED_ASSOCIATIONS, UPDATE_BOT_LOGIN } from "./github";
 import { idBoundedPattern } from "./sc-ids";
 import { declaredClosingIn } from "./local-work";
 import { fencedBlocks } from "./markdown-fence";
@@ -536,6 +536,88 @@ export interface CommitClosingReference {
   readonly text: string;
 }
 
+/** A `(folded in: <ruling URL>)` written beside an issue number in the body (#4242). */
+export interface FoldedInReference {
+  readonly issue: number;
+  /** The URL as written, quoted back in a refusal. */
+  readonly url: string;
+  /** The issue whose thread the URL says the ruling sits on. */
+  readonly urlIssue: number;
+  readonly commentId: number;
+}
+
+/**
+ * The `#N (folded in: <URL>)` phrases in the body, outside markup, whose URL is
+ * a comment URL in THIS repository. A phrase whose URL is anything else is not
+ * returned, so the stray it sits beside stays refused. Only the claim is read
+ * here: whether the ruling is real is `foldedInRulingProblem`'s question, and
+ * GitHub's linked set still decides what is stray (#4242).
+ */
+export function foldedInReferences(body: string, repoNameWithOwner: string): Map<number, FoldedInReference> {
+  const ranges = maskedRanges(body);
+  const found = new Map<number, FoldedInReference>();
+  for (const m of body.matchAll(/#(\d{1,6})\s*\(folded in:\s*([^\s)]+)\s*\)/gi)) {
+    if (ranges.some(r => m.index! >= r.start && m.index! < r.end)) continue;
+    const u = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d{1,6})#issuecomment-(\d+)$/.exec(m[2]!);
+    if (!u || u[1]!.toLowerCase() !== repoNameWithOwner.toLowerCase()) continue;
+    const issue = Number.parseInt(m[1]!, 10);
+    if (!found.has(issue)) {
+      found.set(issue, { issue, url: m[2]!, urlIssue: Number.parseInt(u[2]!, 10), commentId: Number.parseInt(u[3]!, 10) });
+    }
+  }
+  return found;
+}
+
+/** The opening words a ruling comment must carry (#4242). */
+const RULING_OPENING = /^\s*Decided by the (?:Decisions agent|helm)\b/;
+
+/**
+ * Why `comment` (the REST body of an issue comment) is not a ruling that folds
+ * `fold.issue` into this pull request, or null when it is one: a comment on the
+ * thread the URL names, which is the branch's issue or the folded one, by an
+ * author in `TRUSTED_ASSOCIATIONS` (never a drive-by
+ * commenter), opening `Decided by the Decisions agent` or `Decided by the
+ * helm`, and naming the folded issue.
+ */
+export function foldedInRulingProblem(
+  comment: unknown,
+  fold: FoldedInReference,
+  branchIssues: readonly number[],
+  prNumber: number,
+): string | null {
+  const c = (comment ?? {}) as {
+    issue_url?: unknown;
+    body?: unknown;
+    author_association?: unknown;
+    user?: { login?: unknown; type?: unknown } | null;
+  };
+  const thread = typeof c.issue_url === "string" ? /\/issues\/(\d+)$/.exec(c.issue_url) : null;
+  if (!thread) return "the comment names no issue thread";
+  const threadIssue = Number.parseInt(thread[1]!, 10);
+  if (threadIssue !== fold.urlIssue) return `the comment is on #${threadIssue}, not on #${fold.urlIssue} as the URL says`;
+  if (threadIssue !== fold.issue && !branchIssues.includes(threadIssue)) {
+    return `the comment is on #${threadIssue}, which is neither #${fold.issue} nor the issue the branch names`;
+  }
+  const trusted = TRUSTED_ASSOCIATIONS.has(typeof c.author_association === "string" ? c.author_association : "");
+  if (!trusted) return "its author is not an owner, member or collaborator";
+  const body = typeof c.body === "string" ? c.body : "";
+  if (!RULING_OPENING.test(body)) return 'it does not open with "Decided by the Decisions agent" or "Decided by the helm"';
+  if (!new RegExp(`(?<![\\w/])#${fold.issue}(?!\\d)`).test(body)) {
+    return `it does not name #${fold.issue}`;
+  }
+  // A comment on the folded issue's own thread names that issue by sitting
+  // there, so it must also name what ties it to THIS pull request: the
+  // branch's issue or the PR number. Otherwise any trusted "Decided by"
+  // comment on that issue, about anything, would clear the refusal.
+  if (threadIssue === fold.issue) {
+    const tie = [...branchIssues, prNumber].map(n => `#${n}(?!\\d)`).join("|");
+    if (!new RegExp(`(?<![\\w/])(?:${tie})`).test(body)) {
+      return `it is on #${fold.issue}'s own thread and names neither the branch's issue nor #${prNumber}`;
+    }
+  }
+  return null;
+}
+
 /** An issue GitHub linked as closed by this pull request that its branch does not name (#4134). */
 export interface StrayClosingReference {
   readonly issue: number;
@@ -678,7 +760,10 @@ export function strayClosingMessage(
     `Merging closes each of these, and a closed issue drops out of the board's open set while the ` +
     `pull request is open. A closing keyword beside another issue's number (including a sentence ` +
     `such as "#4054 closes #4050") links it. Reword it, then edit the body: the check re-runs on ` +
-    `an edit. If closing it is intended, rename the branch so it names that issue, or open a ` +
+    `an edit. If a ruling folded that issue's work into this pull request, write ` +
+    `"Fixes #N (folded in: <ruling comment URL>)": the comment must be on the branch's issue or on #N, ` +
+    `by an owner, member or collaborator, open "Decided by the Decisions agent" or "Decided by the ` +
+    `helm", and name #N (#4242). Otherwise rename the branch so it names that issue, or open a ` +
     `separate pull request.`
   );
 }

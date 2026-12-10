@@ -76,7 +76,15 @@ const BANKED: Record<string, number> = {
   "INSTRUCTION-COMPLIANCE-SPEC.md": 11,
   "AGENTS-MD-TEMPLATE-SPEC.md": 10,
   "CONFIG-DRIVEN-TESTING-SPEC.md": 8,
-  "AGENT-BRIEF-TEMPLATE-SPEC.md": 2,
+  // 2 -> 3 on 2026-12-09 (#4203), written without the ids, since a bare id here
+  // would itself be read as a claim: the census named one more criterion of this
+  // spec bare once test/decomposed-ship-dispatch.test.ts was deleted (it read
+  // workflows/ship.js, ADR-051). That test's ids belong to
+  // PARALLEL-AGENT-COORDINATION-SPEC, but claims are read unscoped, so this
+  // spec's two adjacent brief criteria rode on it; one moved from claimed to
+  // unclaimed in test/sc-binding-split.test.ts the same way. A cover lost by
+  // deletion, not a new untested criterion.
+  "AGENT-BRIEF-TEMPLATE-SPEC.md": 3,
   // 2 -> 0 on 2026-12-09 (#4198): SC-440 and SC-441 read workflows/ship.js and
   // ship-and-heal.js, which ADR-051 deletes; both are unticked and moved to
   // the spec's Deliberately not adopted. Down by withdrawal, not by proof.
@@ -398,6 +406,9 @@ const BARE_SYNC_BANKED: readonly string[] = [
   "HARNESS-STANDARD.md::SC-555",
   "HARNESS-STANDARD.md::SC-556",
   "HARNESS-STANDARD.md::SC-557",
+  // SC-559 stays banked after #4199 deleted its test: no test claims it now, but the conformity
+  // engine still passes it against workflows/ship.js, so a bare sync would tick it. The row that
+  // deletes the workflows removes this entry.
   "HARNESS-STANDARD.md::SC-559",
   "HARNESS-STANDARD.md::SC-566",
   "HARNESS-STANDARD.md::SC-567",
@@ -412,7 +423,6 @@ const BARE_SYNC_BANKED: readonly string[] = [
   "HARNESS-STANDARD.md::SC-604",
   "HARNESS-STANDARD.md::SC-607",
   "HARNESS-STANDARD.md::SC-608",
-  "HARNESS-STANDARD.md::SC-611",
   "HARNESS-STANDARD.md::SC-612",
   "HARNESS-STANDARD.md::SC-629",
   "HARNESS-STANDARD.md::SC-631",
@@ -438,6 +448,10 @@ const BARE_SYNC_BANKED: readonly string[] = [
   "HARNESS-STANDARD.md::SC-688",
   "HARNESS-STANDARD.md::SC-689",
   "HARNESS-STANDARD.md::SC-690",
+  // SC-853, SC-854, SC-878, SC-879 and SC-1473 stay banked after #4205 deleted or trimmed their
+  // tests (the SC-559 case): no test claims them now, but the conformity engine still passes them
+  // against workflows/ship.js, so a bare sync would tick them. The row that deletes the workflows
+  // removes these entries.
   "HARNESS-STANDARD.md::SC-853",
   "HARNESS-STANDARD.md::SC-854",
   "HARNESS-STANDARD.md::SC-867",

@@ -284,27 +284,6 @@ describe("SC-2304: an unmapped COMP id is refused BY NAME, not as a missing head
     expect(UNMEASURED_HILL_CLIMB_STATES).toContain("COMP_HAS_NO_SECTION_MAPPING");
     expect(Object.keys(emptyHillClimbStates())).toContain("COMP_HAS_NO_SECTION_MAPPING");
   });
-
-  test("ship.js declares the state in both of its positions", () => {
-    // `workflows/*.js` cannot import (#69), so the state list exists three
-    // times. A state declared in the script and not in the relay schema is
-    // filtered out of the reply one hop before the operator reads it (#646).
-    const ship = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
-    const schema = ship.slice(
-      ship.indexOf("const PERSIST_RECEIPT_SCHEMA"),
-      ship.indexOf("const PERSIST_SIGNATURE_STATES"),
-    );
-    const signature = ship.slice(
-      ship.indexOf("const PERSIST_SIGNATURE_STATES"),
-      ship.indexOf("const PERSIST_READINGS"),
-    );
-    // Both cuts must be non-empty, or `toContain` is asked of "" and the
-    // claim is satisfied by a slice that found nothing (#297).
-    expect(schema.length).toBeGreaterThan(0);
-    expect(signature.length).toBeGreaterThan(0);
-    expect(schema).toContain("COMP_HAS_NO_SECTION_MAPPING");
-    expect(signature).toContain("COMP_HAS_NO_SECTION_MAPPING");
-  });
 });
 
 describe("SC-2305: the reinforcement lands INSIDE the resolved section", () => {

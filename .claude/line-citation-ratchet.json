@@ -60,10 +60,10 @@
       "anchors": 0
     },
     "reference/check-failure-worked-instances.md": {
-      "broken": 3,
-      "unmeasured": 14,
+      "broken": 11,
+      "unmeasured": 6,
       "anchors": 0,
-      "note": "#664's measurement table, moved here from .claude/rules/checks-must-be-able-to-fail.md by #1009 — the rules file now carries zero citations, so its entry is gone rather than zeroed. The three broken ones are the three windows the sweep found that the hand list missed, cited by basename."
+      "note": "#664's measurement table, moved here from .claude/rules/checks-must-be-able-to-fail.md by #1009 — the rules file now carries zero citations, so its entry is gone rather than zeroed. Three of the broken ones are the three windows the sweep found that the hand list missed, cited by basename; the rest broke later, as the tests they cite were deleted."
     },
     "reference/ship-workflow-launch-base.md": {
       "broken": 0,
@@ -101,10 +101,10 @@
       "note": "Was 10 broken before #541; ten bare basenames qualified. The one that remains is gates/run-gate.ts:291 — the file has 163 lines, so qualifying the path turned an UNQUALIFIED_PATH into a PAST_END_OF_FILE and exposed a citation that is definitely wrong. Nobody knows what line 291 described; repairing it needs a reader of that section, not a script."
     },
     "specs/HARNESS-STANDARD.md": {
-      "broken": 7,
-      "unmeasured": 60,
+      "broken": 15,
+      "unmeasured": 52,
       "anchors": 0,
-      "note": "The largest live population, mostly #664's measurement tables."
+      "note": "The largest live population, mostly #664's measurement tables. #4206 moved one from unmeasured to broken: test/recorder-command-executed.test.ts went with the ship pipeline."
     },
     "specs/HOOK-ARCHITECTURE-SPEC.md": {
       "broken": 0,
