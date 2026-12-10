@@ -63,6 +63,13 @@ export type WaiverDecision =
 export interface WaiverRound {
   /** The head the round reviewed; the blob is read at it. */
   sha: string;
+  /**
+   * The commit the reviewer actually read (the merge commit, the ledger's
+   * `merge`): every cited line and blob is read at it, never at `sha`, which is
+   * the head and differs once the branch is behind its base. `""` when unknown,
+   * which reads as unmeasured.
+   */
+  readSha: string;
   /** Every finding of the round. Advisory ones are ignored here. */
   findings: ReviewFinding[];
 }
@@ -109,7 +116,7 @@ const BLOCKING = (f: ReviewFinding): boolean =>
  * lets a known security bug past a read review.
  */
 const SECURITY =
-  /secur|secret|credential|token|password|passwd|api[ _-]?key|private[ _-]?key|(signing|ssh|deploy)[ _-]?key|\bleak|expos(e|ing|ure)|permission|privilege|authori[sz]|authenticat|\bauth\b|inject|vulnerab|\bxss\b|\bcsrf\b|\bssrf\b|traversal|exfiltrat|escalat|sanitiz|unsafe|\bcve-|\brce\b|code[ _-]?execution|command[ _-]?injection|arbitrary[ _-]?(code|command)|remote[ _-]?code|\bexec(ute)?\b.*(untrusted|user|branch)|spoof|impersonat|forg(e|ed|ery)|bypass|\bshell\b|eval\(/i;
+  /secur|secret|credential|token|password|passwd|api[ _-]?key|private[ _-]?key|(signing|ssh|deploy)[ _-]?key|\bleak|expos(e|ing|ure)|permission|privilege|authori[sz]|authenticat|\bauth\b|inject|vulnerab|\bxss\b|\bcsrf\b|\bssrf\b|traversal|exfiltrat|escalat|sanitiz|unsafe|\bcve-|\brce\b|code[ _-]?execution|command[ _-]?injection|arbitrary[ _-]?(code|command)|remote[ _-]?code|\bexec(ute)?\b.*(untrusted|user|branch)|redirect|symlink|outside the checkout|location header|spoof|impersonat|forg(e|ed|ery)|bypass|\bshell\b|eval\(/i;
 
 /** Keywords a `name(...) {` line can start with that are not a function. */
 const NOT_A_FUNCTION = new Set(["if", "for", "while", "switch", "catch", "else", "return", "with", "do", "try"]);
@@ -172,7 +179,7 @@ function keyOf(f: ReviewFinding, round: WaiverRound, readBlob: WaiverInput["read
   let text: unknown = f[AI_REVIEW_LEDGER_FINDING_TEXT];
   if (typeof text !== "string" || text === "") {
     const file = asText(f.file);
-    const source = file ? readBlob(round.sha, file) : null;
+    const source = file ? readBlob(round.readSha, file) : null;
     if (source !== null && typeof f.line === "number") text = source.split("\n")[f.line - 1] ?? "";
   }
   return carryKey(f, text);
@@ -212,10 +219,10 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
     for (const f of blocking) {
       const file = asText(f.file);
       const line = typeof f.line === "number" ? f.line : NaN;
-      const source = file ? input.readBlob(round.sha, file) : null;
+      const source = file ? input.readBlob(round.readSha, file) : null;
       const fn = source === null ? null : enclosingFunction(source, line);
       if (fn === null) {
-        return refuse("a", `UNMEASURED: the function enclosing ${file || "a finding with no file"}:${f.line ?? "?"} at ${round.sha.slice(0, 8)} could not be read, so whether the rounds share one function is not known`);
+        return refuse("a", `UNMEASURED: the function enclosing ${file || "a finding with no file"}:${f.line ?? "?"} at ${round.readSha.slice(0, 8) || "an unrecorded commit"} could not be read, so whether the rounds share one function is not known`);
       }
       functions.add(`${file}::${fn}`);
     }

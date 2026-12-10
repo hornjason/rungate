@@ -40,6 +40,7 @@ function finding(summary: string, extra: Record<string, unknown> = {}) {
 
 const round = (sha: string, summary: string, extra: Record<string, unknown> = {}): WaiverRound => ({
   sha,
+  readSha: sha,
   findings: [finding(summary, extra)],
 });
 
@@ -89,6 +90,28 @@ describe("decideWaiver (#4187)", () => {
     }
   });
 
+  test("refuses a redirect, symlink or outside-the-checkout security wording (round 5)", () => {
+    for (const text of ["Open redirect: the next parameter is written to Location unchecked", "a symlink in the checkout is followed", "writes outside the checkout"]) {
+      const d = decideWaiver(base({ rounds: [round("a1", "one"), round("b2", "two"), round("c3", text)] }));
+      expect(d, text).toMatchObject({ waive: false, failed: "b" });
+    }
+  });
+
+  test("reads every blob at the commit the reviewer read, never at the head (round 5)", () => {
+    const asked: string[] = [];
+    const rounds = ["a1", "b2", "c3"].map(sha => ({ ...round(sha, `wording ${sha}`), readSha: `merge-${sha}` }));
+    decideWaiver(base({ rounds, readBlob: (sha: string) => (asked.push(sha), SOURCE) }));
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every(s => s.startsWith("merge-"))).toBe(true);
+  });
+
+  test("a round with no recorded read commit is UNMEASURED, not read at the head", () => {
+    const rounds = [round("a1", "one"), round("b2", "two"), { ...round("c3", "three"), readSha: "" }];
+    const d = decideWaiver(base({ rounds, readBlob: (sha: string) => (sha === "" ? null : SOURCE) }));
+    expect(d).toMatchObject({ waive: false, failed: "a" });
+    expect((d as { reason: string }).reason).toContain("UNMEASURED");
+  });
+
   test("refuses rounds on two functions and names condition a", () => {
     const readBlob = (sha: string) => (sha === "b2" ? "function elsewhere() {\n  a;\n  b;\n  c;\n  d;\n  e;\n  f;\n  g;\n}" : SOURCE);
     const d = decideWaiver(base({ readBlob }));
@@ -113,7 +136,7 @@ describe("decideWaiver (#4187)", () => {
   });
 
   test("a successor is owed per finding still blocking in the last round", () => {
-    const two: WaiverRound = { sha: "c3", findings: [finding("third wording"), finding("fourth wording", { text: "  const a = 1;", line: 6 })] };
+    const two: WaiverRound = { sha: "c3", readSha: "c3", findings: [finding("third wording"), finding("fourth wording", { text: "  const a = 1;", line: 6 })] };
     const d = decideWaiver(base({ rounds: [round("a1", "first wording"), round("b2", "second wording"), two] }));
     expect(d).toMatchObject({ waive: false, failed: "c" });
     const cited = base({

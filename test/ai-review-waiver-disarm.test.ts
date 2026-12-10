@@ -158,6 +158,7 @@ import {
   AI_REVIEW_WAIVED_TITLE,
   AI_REVIEW_WAIVER_COMMAND,
   AI_REVIEW_WAIVER_HEAD_VAR,
+  AI_REVIEW_WAIVER_MERGE_VAR,
   AI_REVIEW_WAIVER_PR_VAR,
   AI_REVIEW_WAIVER_REPO_VAR,
   AI_REVIEW_WAIVER_TOKEN_VAR,
@@ -1131,6 +1132,7 @@ function blockedEnv(
     [AI_REVIEW_WAIVER_REPO_VAR]: "o/r",
     [AI_REVIEW_WAIVER_PR_VAR]: "4187",
     [AI_REVIEW_WAIVER_HEAD_VAR]: "deadbeef",
+    [AI_REVIEW_WAIVER_MERGE_VAR]: "feedface",
     ...extra,
   };
   return { env, log };
@@ -1150,6 +1152,7 @@ describe("AC-8 (#4187): a blocked read is waived only on the CLI's WAIVE", () =>
     );
     expect(call).toContain("--pr 4187");
     expect(call).toContain("--head-sha deadbeef");
+    expect(call).toContain("--merge-sha feedface");
   });
 
   test("AC-8b: the same payload without the label exits non-zero, and the CLI is never asked", () => {
@@ -1202,6 +1205,7 @@ describe("AC-8 (#4187): a blocked read is waived only on the CLI's WAIVE", () =>
       [AI_REVIEW_WAIVER_REPO_VAR, "github.repository"],
       [AI_REVIEW_WAIVER_PR_VAR, "github.event.pull_request.number"],
       [AI_REVIEW_WAIVER_HEAD_VAR, "github.event.pull_request.head.sha"],
+      [AI_REVIEW_WAIVER_MERGE_VAR, "github.sha"],
     ];
     for (const [v, expr] of bound) {
       expect(yml, `${v} is not bound to ${expr}`).toContain(`${v}: \${{ ${expr} }}`);

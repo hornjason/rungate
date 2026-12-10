@@ -1,4 +1,4 @@
-# generated-sha: 1ec6b9e7c2bd741b
+# generated-sha: f705fee296f1227f
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -5734,6 +5734,7 @@ jobs:
           AI_REVIEW_WAIVER_REPO: ${{ github.repository }}
           AI_REVIEW_WAIVER_PR: ${{ github.event.pull_request.number }}
           AI_REVIEW_WAIVER_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AI_REVIEW_WAIVER_MERGE_SHA: ${{ github.sha }}
           AI_REVIEW_WAIVER_ACTORS: ${{ vars.RUNGATE_AI_REVIEW_WAIVER_ACTORS }}
         run: |
           set -uo pipefail
@@ -5784,7 +5785,7 @@ jobs:
 
           try_waive_blocked() {
             local payload="${1:-}" waiver_out waiver_code=0
-            waiver_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && GITHUB_TOKEN="${AI_REVIEW_WAIVER_TOKEN:-}" bunx rungate@0.8.62 ai-review-waiver --repo "${AI_REVIEW_WAIVER_REPO:-}" --pr "${AI_REVIEW_WAIVER_PR:-}" --head-sha "${AI_REVIEW_WAIVER_HEAD_SHA:-}"${payload:+ --payload "${payload}"} --actors "${AI_REVIEW_WAIVER_ACTORS:-}" 2>&1)" || waiver_code=$?
+            waiver_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && GITHUB_TOKEN="${AI_REVIEW_WAIVER_TOKEN:-}" bunx rungate@0.8.62 ai-review-waiver --repo "${AI_REVIEW_WAIVER_REPO:-}" --pr "${AI_REVIEW_WAIVER_PR:-}" --head-sha "${AI_REVIEW_WAIVER_HEAD_SHA:-}" --merge-sha "${AI_REVIEW_WAIVER_MERGE_SHA:-}"${payload:+ --payload "${payload}"} --actors "${AI_REVIEW_WAIVER_ACTORS:-}" 2>&1)" || waiver_code=$?
             if [ "${waiver_code}" = 0 ]; then
               echo "::warning title=AI review WAIVED::$(escape_annotation "This pull request carries the 'ai-review-override' label and the review BLOCKED it, so this check passes on the waiver an allow-listed account's label gives for a loop of shifting findings; it covers the ai-review check only, and test and every other required check must still pass. It does NOT auto-merge: land it with verify-merge-ref --by-hand and a plain merge at that SHA. ${waiver_out}")"
               return 0

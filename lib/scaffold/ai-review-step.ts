@@ -281,6 +281,7 @@ export const AI_REVIEW_WAIVER_TOKEN_VAR = "AI_REVIEW_WAIVER_TOKEN";
 export const AI_REVIEW_WAIVER_REPO_VAR = "AI_REVIEW_WAIVER_REPO";
 export const AI_REVIEW_WAIVER_PR_VAR = "AI_REVIEW_WAIVER_PR";
 export const AI_REVIEW_WAIVER_HEAD_VAR = "AI_REVIEW_WAIVER_HEAD_SHA";
+export const AI_REVIEW_WAIVER_MERGE_VAR = "AI_REVIEW_WAIVER_MERGE_SHA";
 export const AI_REVIEW_WAIVER_ACTORS_VAR = "AI_REVIEW_WAIVER_ACTORS";
 
 /** The CLI the job runs to decide a blocked read's waiver. */
@@ -9410,7 +9411,7 @@ record_waiver() {
 # unchanged-diff route where no review ran.
 try_waive_blocked() {
   local payload="\${1:-}" waiver_out waiver_code=0
-  waiver_out="$(${AI_REVIEW_FRESH_CWD} && GITHUB_TOKEN="\${${AI_REVIEW_WAIVER_TOKEN_VAR}:-}" bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version} ${AI_REVIEW_WAIVER_COMMAND} --repo "\${${AI_REVIEW_WAIVER_REPO_VAR}:-}" --pr "\${${AI_REVIEW_WAIVER_PR_VAR}:-}" --head-sha "\${${AI_REVIEW_WAIVER_HEAD_VAR}:-}"\${payload:+ --payload "\${payload}"} --actors "\${${AI_REVIEW_WAIVER_ACTORS_VAR}:-}" 2>&1)" || waiver_code=$?
+  waiver_out="$(${AI_REVIEW_FRESH_CWD} && GITHUB_TOKEN="\${${AI_REVIEW_WAIVER_TOKEN_VAR}:-}" bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version} ${AI_REVIEW_WAIVER_COMMAND} --repo "\${${AI_REVIEW_WAIVER_REPO_VAR}:-}" --pr "\${${AI_REVIEW_WAIVER_PR_VAR}:-}" --head-sha "\${${AI_REVIEW_WAIVER_HEAD_VAR}:-}" --merge-sha "\${${AI_REVIEW_WAIVER_MERGE_VAR}:-}"\${payload:+ --payload "\${payload}"} --actors "\${${AI_REVIEW_WAIVER_ACTORS_VAR}:-}" 2>&1)" || waiver_code=$?
   if [ "\${waiver_code}" = 0 ]; then
     echo "::warning title=${AI_REVIEW_WAIVED_TITLE}::$(escape_annotation "${blockedWaived} \${waiver_out}")"
     return 0
@@ -15520,6 +15521,8 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_WAIVER_REPO_VAR}: \${{ github.repository }}`,
     `    ${AI_REVIEW_WAIVER_PR_VAR}: \${{ github.event.pull_request.number }}`,
     `    ${AI_REVIEW_WAIVER_HEAD_VAR}: \${{ github.event.pull_request.head.sha }}`,
+    // The commit the reviewer read: the pull request merge commit its checkout is.
+    `    ${AI_REVIEW_WAIVER_MERGE_VAR}: \${{ github.sha }}`,
     `    ${AI_REVIEW_WAIVER_ACTORS_VAR}: \${{ vars.RUNGATE_AI_REVIEW_WAIVER_ACTORS }}`,
     `  run: |`,
     ...runBody(buildReviewRunScript(version, depth)),

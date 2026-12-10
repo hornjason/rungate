@@ -94,8 +94,9 @@ function refuse(failed: string, reason: string): never {
 const repo = arg("repo");
 const pr = Number(arg("pr"));
 const headSha = arg("head-sha") ?? "";
+const mergeSha = arg("merge-sha") ?? "";
 if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(pr) || pr < 1 || !headSha) {
-  refuse("unmeasured", "usage: ai-review-waiver --repo <owner/name> --pr <n> --head-sha <sha> [--payload <path>] [--actors a,b]");
+  refuse("unmeasured", "usage: ai-review-waiver --repo <owner/name> --pr <n> --head-sha <sha> --merge-sha <sha> [--payload <path>] [--actors a,b]");
 }
 const owner = repo.split("/")[0];
 const actorsArg = (arg("actors") ?? "").split(",").map(s => s.trim()).filter(Boolean);
@@ -111,7 +112,7 @@ const selection = selectLedgerComment(
 if (selection.status !== AI_REVIEW_LEDGER_READ) refuse("a", "no readable ledger comment, so the earlier rounds are not known");
 const ledger = readLedger(selection.comment.body);
 if (ledger.status !== AI_REVIEW_LEDGER_READ) refuse("a", "the ledger comment is unreadable, so the earlier rounds are not known");
-const rounds: WaiverRound[] = ledger.rounds.map(r => ({ sha: r.sha, findings: r.findings }));
+const rounds: WaiverRound[] = ledger.rounds.map(r => ({ sha: r.sha, readSha: r.mergeSha, findings: r.findings }));
 
 const payloadPath = arg("payload");
 if (payloadPath) {
@@ -125,7 +126,7 @@ if (payloadPath) {
   }
   const lastLedger = rounds[rounds.length - 1];
   if (lastLedger?.sha === headSha) rounds.pop();
-  rounds.push({ sha: headSha, findings });
+  rounds.push({ sha: headSha, readSha: mergeSha, findings });
 }
 
 // The blobs are read up front: `decideWaiver` asks for them synchronously, and which
@@ -134,9 +135,9 @@ const blobs = new Map<string, string | null>();
 for (const round of rounds) {
   for (const file of new Set(round.findings.map(f => (typeof f.file === "string" ? f.file : "")).filter(Boolean))) {
     const encoded = file.split("/").map(encodeURIComponent).join("/");
-    if (round.sha === "") { blobs.set(`\0${file}`, null); continue; }
-    const r = await api(`repos/${repo}/contents/${encoded}?ref=${round.sha}`, "application/vnd.github.raw");
-    blobs.set(`${round.sha}\0${file}`, r.status === 200 && round.sha !== "" ? r.body : null);
+    if (round.readSha === "") { blobs.set(`\0${file}`, null); continue; }
+    const r = await api(`repos/${repo}/contents/${encoded}?ref=${round.readSha}`, "application/vnd.github.raw");
+    blobs.set(`${round.readSha}\0${file}`, r.status === 200 && round.readSha !== "" ? r.body : null);
   }
 }
 const readBlob = (sha: string, file: string): string | null => blobs.get(`${sha}\0${file}`) ?? null;
