@@ -73,6 +73,17 @@ describe("a path a criterion says is gone reads retired, not drifted (#4306)", (
     expect(retiredPaths("`lib/a.ts` exports `x` and `lib/b.ts` does not exist")).toEqual(["lib/b.ts"]);
   });
 
+  test("a condition with words between its keyword and the path, and a live quoted form, are no retirement (review round 2)", () => {
+    expect(retiredPaths("the check fails if the file `lib/x.ts` does not exist")).toEqual([]);
+    expect(retiredPaths("it fails when the sweep finds `lib/x.ts` does not exist")).toEqual([]);
+    expect(retiredPaths("the gate must hold `lib/new-gate.ts contains [...]` always")).toEqual([]);
+    expect(retiredPaths("CRC-M1 is retired: `lib/new-gate.ts contains [...]`")).toEqual(["lib/new-gate.ts"]);
+  });
+
+  test("a path written with a leading ./ is found, so its retirement reads (review round 2)", () => {
+    expect(retiredPaths("`./lib/a.ts` does not exist")).toEqual(["lib/a.ts"]);
+  });
+
   test("a condition on the path's absence is no retirement", () => {
     expect(retiredPaths("the check fails if `lib/x.ts` does not exist")).toEqual([]);
     expect(retiredPaths("the check passes when `lib/x.ts` does not exist")).toEqual([]);

@@ -279,7 +279,7 @@ const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\
 export function retiredPaths(statement: string): string[] {
   const retired: string[] = [];
   for (const path of new Set(extractFilePaths(statement))) {
-    const at = new RegExp(`(?<![\\w/.-])${escapeRegExp(path)}(?![\\w-]|\\.\\w)`, "g");
+    const at = new RegExp(`(?<![\\w-])(?<!\\w/)(?<!\\w\\.)${escapeRegExp(path)}(?![\\w-]|\\.\\w)`, "g");
     const spots = [...statement.matchAll(at)];
     if (spots.length && spots.every(m => retiredAt(statement, m.index!, m.index! + path.length))) retired.push(path);
   }
@@ -292,10 +292,11 @@ function retiredAt(statement: string, start: number, end: number): boolean {
   if (ticksBefore % 2 === 1) {
     const close = statement.indexOf("`", end);
     const open = statement.lastIndexOf("`", start);
-    if (close !== -1 && statement.slice(open, close).includes("[...]")) return true;
+    // Only a criterion that itself says "retired" may quote a form: a live requirement that names a missing file is drift.
+    if (close !== -1 && statement.slice(open, close).includes("[...]") && /\bretire[ds]?\b/i.test(statement)) return true;
   }
-  // "fails if `x` does not exist" requires x: a condition is no retirement (review of #4306).
-  if (/\b(?:if|when|unless|whether)\s*[`*"']*$/i.test(statement.slice(0, start))) return false;
+  // "fails if the file `x` does not exist" requires x: a condition anywhere earlier in the sentence is no retirement (review of #4306).
+  if (/\b(?:if|when|unless|whether)\b/i.test(statement.slice(0, start).split(/[.;:](?:\s|$)/).pop()!)) return false;
   const tail = statement.slice(end);
   const gone =/\bdo(?:es)? not exist\b/.exec(tail);
   if (!gone) return false;
