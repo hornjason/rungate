@@ -14,7 +14,7 @@
     "worktrees": ["claim-files", "verify-merge-ref", "pr-wait"],
     "review": [
       "ai-review-findings", "ai-review-threads", "ai-review-merge-drafts", "ai-review-answered", "ai-review-reply", "ai-review-waiver",
-      "record-ai-review-unmeasured", "read-review-execution", "arbitrate-finding"
+      "record-ai-review-unmeasured", "read-review-execution", "arbitrate-finding", "same-finding-pairs"
     ],
     "board": [
       "board-mirror", "board-conformance", "board-snapshot", "board-scope", "board-ready",

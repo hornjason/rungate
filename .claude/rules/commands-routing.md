@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: d7abbc822bae66bd
+generated-sha: ba033ff935e76c62
 ---
 
 ## Command Routing
@@ -70,3 +70,4 @@ Generated from the CLI's command registry. Run one as
 | `ai-review-waiver` | Decide whether the override label may waive a blocked AI review |
 | `record-ai-review-unmeasured` | Record which kind of unmeasured each AI-review round was |
 | `read-review-execution` | Read what an AI review run did — tool calls, reviews posted; refuse on UNMEASURED |
+| `same-finding-pairs` | Write the same-finding questions the verifier group votes on, or list the pairs its ballots voted on |

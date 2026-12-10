@@ -712,13 +712,13 @@ describe("AS-4: the list is taken before this round can add to it", () => {
     const declarations = yml
       .split("\n")
       .filter(l => new RegExp(`^\\s+${AI_REVIEW_THREADS_PATH_VAR}: \\S`).test(l));
-    // Four since #3030: the replies step rewrites the replies just before the adjudicator.
+    // Four since #3030: the replies step rewrites the replies just before the adjudicator; five since #4196: the verifier-evidence step reads the sealed list for the same-finding questions.
     expect(
       declarations,
-      `the thread list is not declared in the four steps that use it — the carry step writes ` +
-        `it, the replies step re-reads its replies, the adjudicator and the poster each read it, ` +
+      `the thread list is not declared in the five steps that use it — the carry step writes ` +
+        `it, the replies step re-reads its replies, the adjudicator, the poster and the verifier-evidence step each read it, ` +
         `and a step's \`env:\` does not carry forward:\n${declarations.join("\n")}`,
-    ).toHaveLength(4);
+    ).toHaveLength(5);
     expect(new Set(declarations.map(l => l.trim())).size, "the steps name different paths").toBe(1);
 
     // And the poster's own source forms the gate rather than defaulting to
