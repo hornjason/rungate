@@ -325,7 +325,7 @@ describe("#69: the CLI contract ship.js depends on", () => {
 // drive the script's own function, which stays.
 
 function signatureBase() {
-  const states = Object.fromEntries(HILL_CLIMB_STATES.map((s) => [s, []])) as HillClimbReceipt["states"];
+  const states = Object.fromEntries(HILL_CLIMB_STATES.map((s) => [s, []])) as unknown as HillClimbReceipt["states"];
   const hillClimb: HillClimbReceipt = {
     states,
     unclassified: [],
