@@ -1871,7 +1871,9 @@ SC-1719 is retired, unticked the way CRC-M19 retired CRC-M18 (CRC-M21, ADR-051, 
 
 ### What was broken to prove it (SC-1718..SC-1720)
 
-Over the three tests in `test/gate-env-expressibility.test.ts`. Predictions
+Over the tests in `test/gate-env-expressibility.test.ts` as they stood before
+#4213 retired SC-1719: the rows below that mutate `ship.js` are a historical
+record, and nothing runs them now. Predictions
 written before the battery ran; two rows missed and both are recorded.
 
 | Mutation | Predicted | Red |
