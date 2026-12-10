@@ -752,7 +752,8 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
   };
   test("merge base: an item short at the head and short at the merge base is inherited — named with both readings, not failed", () => {
     const { asked, mb } = baseReads((i) => ({ read: "short", report: i.report, measured: i.measured }));
-    const r = verifyDoneItems(planted("B1", "echo head says short; exit 1"), run, noWait, undefined, mb);
+    // #4339: the two takes are compared on a SHORT reading naming an issue, so the planted take prints one.
+    const r = verifyDoneItems(planted("B1", "printf 'SHORT       criteria-field-all   1 of 2\\n             what  [B1]\\n               #7 head says short\\n'; exit 1"), run, noWait, undefined, mb);
     expect(r.failed, "main is short too and the pull request was failed for it").toEqual([]);
     expect(asked).toEqual(["B1"]);
     expect(r.inherited.length).toBe(1);
