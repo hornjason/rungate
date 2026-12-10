@@ -1807,12 +1807,24 @@ export async function placeMissingIssues(
       });
       continue;
     }
-    try {
-      await io.writeCell(itemId, mirrorRows([issue], criterionIds)[0]!.text, issue);
-    } catch (e) {
+    // Retried like the add: once the issue is on the board no later run
+    // selects it again, so a cell that failed once would stay blank.
+    const text = mirrorRows([issue], criterionIds)[0]!.text;
+    let cellError: string | null = null;
+    for (let attempt = 1; attempt <= PLACE_ATTEMPTS; attempt++) {
+      try {
+        await io.writeCell(itemId, text, issue);
+        cellError = null;
+        break;
+      } catch (e) {
+        cellError = e instanceof Error ? e.message : String(e);
+      }
+      if (attempt < PLACE_ATTEMPTS) await sleep(attempt * 2000);
+    }
+    if (cellError !== null) {
       failed.push({
         number: issue.number,
-        error: `it is on the board but its Criteria cell was not written: ${e instanceof Error ? e.message : String(e)}`,
+        error: `it is on the board but its Criteria cell was not written after ${PLACE_ATTEMPTS} attempts: ${cellError}`,
       });
       continue;
     }
@@ -1892,7 +1904,11 @@ async function main(argv: readonly string[]): Promise<number> {
   let placementRed = false;
   const done = (code: number): number => (placementRed && code === 0 ? DRIFT_EXIT : code);
   if (repoForReads === "") {
-    console.log("  placement: no repository to read open issues from, so which are off the board is NOT READ.\n");
+    console.log(
+      "  UNMEASURED placement: no repository to read open issues from (pass --repo or set GITHUB_REPOSITORY), " +
+        "so which are off the board is NOT READ.\n",
+    );
+    placementRed = true;
   } else {
     try {
       const offBoard = issuesOffBoard(await readOpenIssues(token, repoForReads), board);

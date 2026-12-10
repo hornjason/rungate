@@ -2387,14 +2387,28 @@ describe("#4336: the sweep places an open issue that is not on the board", () =>
     expect(result).toEqual({ placed: [7], failed: [] });
   });
 
-  test("a cell that cannot be written fails the issue, which is not reported as placed", async () => {
+  test("a cell write that fails once is retried, and one that never lands fails the issue", async () => {
+    let writes = 0;
+    const flaky = await placeMissingIssues([open(9, PHASE)], [], {
+      add: async () => "PVTI_9",
+      writeCell: async () => {
+        if (++writes < 2) throw new Error("502");
+      },
+      sleep: noSleep,
+    });
+    expect(writes).toBe(2);
+    expect(flaky).toEqual({ placed: [9], failed: [] });
+
+    let tries = 0;
     const result = await placeMissingIssues([open(8, PHASE)], [], {
       add: async () => "PVTI_8",
       writeCell: async () => {
+        tries++;
         throw new Error("no TEXT field named Criteria");
       },
       sleep: noSleep,
     });
+    expect(tries).toBe(PLACE_ATTEMPTS);
     expect(result.placed).toEqual([]);
     expect(result.failed).toHaveLength(1);
     expect(result.failed[0]!.number).toBe(8);
