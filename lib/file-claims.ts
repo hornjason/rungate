@@ -53,6 +53,9 @@
  * DEAD regardless of what the file says.
  */
 
+import { existsSync } from "fs";
+import { join } from "path";
+
 import { underPrefix, normaliseRepoPath } from "./repo-path.ts";
 
 /** The key that tells a store apart from an empty object. See {@link readFileClaims}. */
@@ -269,6 +272,21 @@ export function readClaimFiles(files: ReadonlyArray<{ path: string; raw: string 
 export function claimCovers(claimed: string, path: string): boolean {
   // Both directions: a checked DIRECTORY that holds a claimed file is contended too (ai-review round 4).
   return underPrefix(path, claimed) || underPrefix(claimed, path);
+}
+
+/** The command that drops from `owner`'s own claim every path this tree no longer has (#4309). */
+export function syncRemedy(owner: string): string {
+  return `bun scripts/claim-files.ts --sync --owner ${owner}`;
+}
+
+/** The paths of `claim` that `root` does not have. `existsSync`, so a zero-byte file and a directory both count as there. */
+export function missingPaths(claim: FileClaim, root: string): string[] {
+  return claim.paths.filter(p => !existsSync(join(root, p)));
+}
+
+/** One line per claimed path `root` does not have, each naming the command that drops it. */
+export function missingClaimLines(claims: readonly FileClaim[], root: string): string[] {
+  return claims.flatMap(c => missingPaths(c, root).map(p => `${c.owner}: ${p} — run \`${syncRemedy(c.owner)}\``));
 }
 
 /** What a declared owner's branch is doing. Three states, never two. */
