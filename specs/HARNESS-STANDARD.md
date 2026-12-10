@@ -171,6 +171,13 @@ The 5 rows SC-1461 to SC-2004 are criteria that named a test, not the workflow: 
 | SC-2048 | the real decomposed-ship block is run and what it forwards is handed to the real `auditWorktreeClaims`, with a control case feeding the annotated element to the audit directly… |
 | SC-2050 | a path carrying a genuine shell metacharacter keeps the staging sentence unchanged and the annotated path gets the annotation sentence… |
 | SC-2051 | `filesChangedShapeRefusal` short-circuited in a mutant copy of ship.js lets the annotated fixture reach the collection audit again, proven by running the mutant's own decomposed block |
+| SC-605 | the ship round moves the branch past the review and refuses, while a ship round that changes nothing still ships; read out of ship.js by `test/security-verdict-blocks.test.ts`, whose ship.js cases were deleted (#4207) |
+| SC-624 | with the re-review removed from a mutant copy of ship.js the run still reached the PR step; the mutant was built from ship.js by `test/security-verdict-blocks.test.ts`, whose ship.js cases were deleted (#4207) |
+| SC-1426 | ship.js's inlined deny-list copy and the library agree; `test/scope-denylist.test.ts` kept its library cases (SC-1423 to SC-1425) and lost the ship.js and bundle readers (#4207) |
+| SC-2117 | both terminal funnels take the restore step; `test/run-branch-restore-exits.test.ts` sliced them out of ship.js and is deleted (#4207) |
+| SC-2118 | the restore shell is one binding and silence is UNMEASURED on both paths; same test, same deletion (#4207) |
+
+Group 7 of the ship workflow readers (#4207) deleted `test/run-branch-restore-exits.test.ts` and `test/slug-derivation.test.ts`, and trimmed to their library cases `test/run-branch-start.test.ts`, `test/scope-denylist.test.ts`, `test/security-verdict-blocks.test.ts`, `test/source-slice-structural.test.ts`, `test/spec-compliance-config.test.ts`, `test/stale-fail-rereview.test.ts` and `test/strip-js-comments.test.ts`. The five rows above are the criteria that lost their only claim; the rest of those files' criteria keep a claim and stay ticked.
 
 ---
 ## The Loop
@@ -866,7 +873,7 @@ source-text assertion.
 - [ ] SC-586: workflows/ship.js contains [recommit, buildCommit] — `buildCommit` names the commit the PR is opened from, because a stale `buildCommit` is the same defect in the field the ship gate already reads
 - [ ] SC-603: workflows/ship.js contains [STALE-REFUSAL-START, reviewIsCurrent(testedSha] — the Ship regression round's new tip is compared against the reviewed commit after `recommit-ship`, not only before it, so the loop that exists because something failed is the one that is checked
 - [ ] SC-604: workflows/ship.js contains [shipRoundCurrency.current, shipFailed('Ship', shipRoundReason] — the Ship-round mismatch returns SHIP_FAILED on the path the Verify-side mismatch already uses, and no branch in the file turns a currency verdict into a log line the run continues past
-- [x] SC-605: test/security-verdict-blocks.test.ts contains [the ship round moves the branch past the review, a ship round that changes nothing still ships] — the refusal and its positive control are both named cases over the block extracted from ship.js, so a check that refuses every Ship round fails this file
+- [ ] SC-605: test/security-verdict-blocks.test.ts contains [the ship round moves the branch past the review, a ship round that changes nothing still ships] — the refusal and its positive control are both named cases over the block extracted from ship.js, so a check that refuses every Ship round fails this file
 
 SC-598 — both remediation recommits handing the recorder `quinnLocalVerdict`
 while the Ship round runs after `quinn-container` — was closed by `bd0b91b9`,
@@ -940,7 +947,7 @@ remediation rounds can produce new code in the first place.
 - [x] SC-621: workflows/ship.js contains [REREVIEW-LOOP-START, reReviewDecision, MAX_SECURITY_REREVIEWS] — the loop is one marked, reachable region that spawns a fresh review of the new tip and is bounded by a cap declared once, rather than a second refusal under a new name
 - [x] SC-622: specs/HARNESS-STANDARD.md contains [ran out of attempts, remediation round] — the decision and the measurement behind it are written down here, so the next reader finds the reasoning rather than re-deriving it from a loop
 - [x] SC-623: gates/schema.ts contains [SECURITY_REREVIEW_EXHAUSTED, RookAgentSchema] — the third outcome is a schema member with its own refusal and round count, so an exhausted cycle cannot round-trip through the artefact as either of its neighbours
-- [x] SC-624: test/security-verdict-blocks.test.ts contains [could not build the mutant, with the re-review removed the run still reached the PR step] — the spawn is removed from a copy of the source every run, the run is watched refusing rather than shipping, and a renamed spawn aborts the file instead of passing it
+- [ ] SC-624: test/security-verdict-blocks.test.ts contains [could not build the mutant, with the re-review removed the run still reached the PR step] — the spawn is removed from a copy of the source every run, the run is watched refusing rather than shipping, and a renamed spawn aborts the file instead of passing it
 
 What was broken to prove it, run and counted rather than asserted, is recorded
 beside SC-621..SC-624 in the mutation table in
@@ -2211,7 +2218,7 @@ never listed.
 - [x] SC-1423: test/scope-denylist.test.ts contains [#274's real goal denies nothing - and says so] — a prohibition naming an issue and no file is reported as unenforceable rather than returning an empty deny-list that reads as a clean run because those two are the same empty list and only one of them is fine
 - [x] SC-1424: lib/scope-denylist.ts contains [export function prohibitions] — the marked region is the paragraph so a bolded lead-in still covers the sentences under it and a marker near the top does not put the whole goal out of bounds
 - [x] SC-1425: lib/scope-denylist.ts contains [export function denylistViolations] — a plan claiming a denied file is refused by name and the in-scope sub-issue in the same plan keeps every file it asked for so the refusal cannot be satisfied by emitting nothing
-- [x] SC-1426: test/scope-denylist.test.ts contains [SC-1426: ship.js's inlined copy and the library agree] — the workflow cannot import so the decision exists twice and both copies are run over one shared matrix because an extracted function that never matched its inlined copy is how computeACHash drifted
+- [ ] SC-1426: test/scope-denylist.test.ts contains [SC-1426: ship.js's inlined copy and the library agree] — the workflow cannot import so the decision exists twice and both copies are run over one shared matrix because an extracted function that never matched its inlined copy is how computeACHash drifted
 
 #### What was broken to prove it (SC-1423..1426)
 
@@ -12138,8 +12145,8 @@ destroys a peer's checkout state.
 
 ### Success Criteria
 
-- [x] SC-2117: test/run-branch-restore-exits.test.ts contains [both funnels take the restore step] — the two terminal funnels are sliced out of ship.js structurally and each is asserted to call the restore, after preservation rather than before, with an unreadable slice counted as a violation because an empty string contains nothing and reads exactly like a funnel that does not restore
-- [x] SC-2118: test/run-branch-restore-exits.test.ts contains [silence is UNMEASURED, on both paths] — the shell and the reading are one binding used by the finalize step and both exits, the failing path is asserted to attempt no delete and to say so, and an empty reply is asserted to read UNMEASURED rather than clean
+- [ ] SC-2117: test/run-branch-restore-exits.test.ts contains [both funnels take the restore step] — the two terminal funnels are sliced out of ship.js structurally and each is asserted to call the restore, after preservation rather than before, with an unreadable slice counted as a violation because an empty string contains nothing and reads exactly like a funnel that does not restore
+- [ ] SC-2118: test/run-branch-restore-exits.test.ts contains [silence is UNMEASURED, on both paths] — the shell and the reading are one binding used by the finalize step and both exits, the failing path is asserted to attempt no delete and to say so, and an empty reply is asserted to read UNMEASURED rather than clean
 
 What was broken to prove the cases fail, run and counted rather than
 asserted, over `test/run-branch-restore-exits.test.ts` (17 tests). Every
