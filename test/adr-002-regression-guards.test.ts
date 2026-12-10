@@ -99,14 +99,16 @@ describe("no bare catch remains around scanner.ts's config read", () => {
 
 // ── Guard 3 — safety-critical, and the reason #314 is filed ───────────────
 
-describe("the container rebuild command never reaches an agent unguarded", () => {
+describe("a consumer that omits container.rebuildCommand gets no invented default", () => {
   /**
    * The rebuild command once reached an agent prompt in `workflows/ship.js`
    * (#314, #1031). ADR-051 (#4211) retired that workflow, and with it the two
    * tests that read its source: the spawn gated on `if (rebuildCmd)`, and no
-   * `${rebuildCmd}` interpolation. What stays is the half that lives in
-   * `lib/`: a consumer that omits the key resolves to `undefined`, never to
-   * an invented default.
+   * `${rebuildCmd}` interpolation. NOT retired with it: `workflows/prove.js`
+   * still falls back to `containerConfig.rebuildCommand` and interpolates it
+   * into an agent prompt (`proveUpCmd`); no test here reads that file.
+   * What stays below is the half that lives in `lib/`: a consumer that omits
+   * the key resolves to `undefined`, never to an invented default.
    */
 
   test("a container block without rebuildCommand resolves to undefined, not a default", () => {
