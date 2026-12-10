@@ -343,7 +343,6 @@ export { isHarnessItself };
  * consumer's copy keeps loading at launch, as it did.
  */
 export const HARNESS_RULE_SCOPES: Readonly<Record<string, readonly string[]>> = {
-  "agent-principles.md": ["lib/**", "scripts/**", "gates/**", "hooks/**", "workflows/**", "test/**", "bin/**"],
   "docs-routing.md": ["docs/**", "specs/**", "reference/**"],
   "parallel-sessions.md": [
     ".claude/file-claims/**",

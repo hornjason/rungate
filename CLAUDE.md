@@ -35,10 +35,9 @@ If you skip any step, the session is invalid.
 
 ## Rules
 
-- **SUCCESS.md is the measure** — it states what we are building and the five
-  falsifiable claims that mean it works. Before filing an issue, reviewing a PR,
-  or acting on an audit finding, say which claim it moves. Something that moves
-  none of them is cleanup and should say so rather than borrowing urgency.
+- **SUCCESS.md is the measure** — it states the five falsifiable claims that
+  mean this works. Before filing an issue, reviewing a PR, or acting on an audit
+  finding, say which claim it moves; one that moves none is cleanup, and says so.
 - **PROJECT-STATE.md at milestones, and the DA writes it** — update after every
   merge, SC, or milestone, and update SUCCESS.md's standing table in the same edit.
   **`project-state.json`, `PROJECT-STATE.md` and `SUCCESS.md` are DA-owned: an
@@ -52,15 +51,11 @@ If you skip any step, the session is invalid.
 ## Non-goals
 
 - Shipping fast for its own sake: the product is a report you can trust, not the automation (SUCCESS.md).
-- Treating a green suite, a passing gate or a merged PR as success on its own (SUCCESS.md, "What is not success").
-- Using a spec as the to-do list: work comes off the tracker (AGENTS.md, rule 1).
 - Treating local hooks as a security boundary: they guard against accidents, and CI decides merges (ADR-027).
 
 ## Project-Specific References
 
-- Council synthesis output: `~/.rungate/{slug}/council-synthesis.json`
 - Workflow invocation: always `Workflow({ scriptPath: "~/Projects/rungate/workflows/{name}.js" })`, never `Workflow({ name })` — cached snapshots miss edits. Ship is the exception to `{name}.js`: it launches from the generated `workflows/ship.run.js` (ADR-017)
 - Issues and code both live on **hornjason/rungate** (renamed from `hornjason/pai-harness` 2026-10-28; GitHub redirects)
 - **Releasing to npm:** follow `docs/guides/RELEASING.md` step by step, starting at step 0. Do not improvise the order; each step failed once when skipped
-- See `specs/INSTRUCTION-COMPLIANCE-SPEC.md` for compliance testing system
 - Agent briefs only load when `agentType` matches `.claude/agents/{name}.md` filename (SC-249)
