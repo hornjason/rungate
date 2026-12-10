@@ -40,8 +40,6 @@
  * loop — and the clearing may never be a wholesale overwrite.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "fs";
-import { join } from "path";
 
 import {
   REVIEW_SCOPE_DIFF,
@@ -215,56 +213,9 @@ describe("#244 SC-867: exhaustion holding findings refuses under its own name", 
 
   test("the name does not contain the exhaustion constant it sits beside", () => {
     // test/security-verdict-blocks.test.ts asserts SECURITY_REREVIEW_EXHAUSTED
-    // appears as a literal exactly once in ship.js. A name containing it would
+    // appeared as a literal exactly once in ship.js, while ship.js existed. A name containing it would
     // be a second spelling that assertion cannot tell from a second
     // declaration — which is the thing the single-spelling rule exists for.
     expect(SECURITY_FINDINGS_OUTLIVED_REREVIEW).not.toContain("SECURITY_REREVIEW_EXHAUSTED");
-  });
-});
-
-describe("#244 SC-867: ship.js and the library agree, and the refusal stayed unconditional", () => {
-  const shipSource = readFileSync(join(import.meta.dir, "..", "workflows", "ship.js"), "utf-8");
-
-  test("the verdict refusal has no currency term", () => {
-    // The second finding against 46034035. #244 moved this refusal BELOW the
-    // re-review loop rather than conditioning it: what is judged is still
-    // "is the verdict in hand a PASS", with no `reviewCurrency` in the test.
-    const start = shipSource.indexOf("// ──── SECURITY-REFUSAL-START ────");
-    const end = shipSource.indexOf("// ──── SECURITY-REFUSAL-END ────");
-    expect(start, "the SECURITY-REFUSAL markers are gone").toBeGreaterThan(-1);
-    const block = shipSource.slice(start, end);
-    expect(block).toContain("securityVerdict.verdict !== 'PASS'");
-    expect(block, "the refusal was conditioned on currency").not.toMatch(
-      /if\s*\([^)]*reviewCurrency[^)]*\)/,
-    );
-  });
-
-  test("the loop runs ahead of the refusal, which is how a stale FAIL gets its review", () => {
-    expect(shipSource.indexOf("// ──── REREVIEW-LOOP-END ────"))
-      .toBeLessThan(shipSource.indexOf("// ──── SECURITY-REFUSAL-START ────"));
-  });
-
-  test("the loop picks its base through the shared helper, not by hand", () => {
-    const start = shipSource.indexOf("// ──── REREVIEW-LOOP-START ────");
-    const end = shipSource.indexOf("// ──── REREVIEW-LOOP-END ────");
-    const block = shipSource.slice(start, end);
-    expect(block).toContain("reReviewBaseFor(securityVerdict, testedSha)");
-    expect(block, "the verdict is assigned wholesale again").toContain("resolveReReview(");
-    expect(block, "the loop still pins every re-review to the reviewed commit")
-      .not.toContain("rookReviewSha(testedSha)");
-  });
-
-  test("each helper has exactly one definition, in the launch file's bundle, and none in ship.js (#2408)", () => {
-    // Since #2408 these are lib/security-verdict.ts's own code, bundled into
-    // ship.run.js. ship.js calls them and must not define them again.
-    const launch = readFileSync(join(import.meta.dir, "..", "workflows", "ship.run.js"), "utf-8");
-    for (const name of ["reReviewScope", "reReviewBaseFor", "resolveReReview", "securityRefusalName"]) {
-      const pattern = new RegExp(`function ${name}\\b`, "g");
-      expect((shipSource.match(pattern) ?? []).length, `ship.js defines ${name} again beside the bundle`).toBe(0);
-      expect(
-        (launch.match(pattern) ?? []).length,
-        `the launch file defines ${name} ${(launch.match(pattern) ?? []).length} times, so there is no single binding to mutate`,
-      ).toBe(1);
-    }
   });
 });
