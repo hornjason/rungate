@@ -738,16 +738,22 @@ function computeVerdict(criteriaResults, requiredIds) {
   const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
     required.some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
   let v
+  let reason = null
   if (criteriaResults.length === 0) {
     v = 'INCONCLUSIVE'
   } else if (fc > 0) {
     v = 'UNPROVEN'
+  } else if (required.length === 0) {
+    // #4321 review (:770, :767): no criterion id to tie a row to means the
+    // issue was not measured, whatever the rows say. A FAIL above still wins.
+    v = 'INCONCLUSIVE'
+    reason = 'no criterion id to require: give each success criterion an id'
   } else if (unmeasured) {
     v = 'INCONCLUSIVE'
   } else {
     v = 'PROVEN'
   }
-  return { verdict: v, failCount: fc, passSkipCount: psc }
+  return { verdict: v, failCount: fc, passSkipCount: psc, reason }
 }
 
 // #4321: the criteria every verdict needs a PASS row for. They come from the
@@ -777,8 +783,8 @@ function requiredCriterionIds(successCriteria, quinnNeeded) {
 // criteria read at the start of the run plus what the reproducer sent to Quinn.
 const requiredIds = requiredCriterionIds(issueData.successCriteria, reproducerResult?.quinnNeeded)
 
-let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, requiredIds)
-log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
+let { verdict, failCount, passSkipCount, reason: verdictReason } = computeVerdict(allCriteriaResults, requiredIds)
+log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total${verdictReason ? ' — ' + verdictReason : ''}`)
 
 // ── Self-heal loop: on UNPROVEN, spawn Marcus to fix, re-prove ──
 let selfHealIteration = 0
