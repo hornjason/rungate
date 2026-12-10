@@ -566,7 +566,7 @@ describe("#4308: computeVerdict never calls an unmeasured criterion PROVEN", () 
   type Row = { scId: string; verdict: string; evidence?: string };
   type Verdict = { verdict: string; failCount: number; passSkipCount: number };
   const { computeVerdict } = proveBlock<{
-    computeVerdict: (rows: Row[], requiredIds?: string[]) => Verdict;
+    computeVerdict: (rows: Row[], requiredIds?: string[], successCount?: number) => Verdict;
   }>("PROVE-VERDICT", "{ computeVerdict }");
 
   const code = { scId: "AC-1", verdict: "PASS", evidence: "bun test exited 0" };
