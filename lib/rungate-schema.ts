@@ -106,9 +106,9 @@ export interface ForbiddenContainerCommand {
  * Container commands that run something the consumer's own `forbiddenCommands`
  * forbids (#4314). Declaring a key does not constrain its value, and the
  * prove container's start command is interpolated into an agent prompt
- * (`workflows/prove.js`, "Run this EXACT command"): DailyBriefDashboard's
- * CLAUDE.md forbids `make rebuild`, and `proveUpCommand: "make rebuild"` would
- * hand it to an agent. The config loader refuses such a config, so the command
+ * (`workflows/prove.js`, "Run this EXACT command"): a consumer whose CLAUDE.md
+ * forbids `make rebuild` would, with `proveUpCommand: "make rebuild"`, hand it
+ * to an agent. The config loader refuses such a config, so the command
  * never reaches a prompt.
  *
  * A command runs an entry when the entry's words appear in order, each a whole
