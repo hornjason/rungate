@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4280-rg-w480",
+      "paths": [
+        "test/retire-ship-criteria-declared.test.ts",
+        "test/ticked-sc-cover.test.ts",
+        ".claude/behavioral-ratchet/CRC-M21.json",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 4280
+    }
+  ]
+}
