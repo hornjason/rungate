@@ -434,7 +434,8 @@ export const FILINGS_PER_RUN = 1;
  * `ship.mode: "direct"` already means *stabilising RunGate and clearing the
  * backlogs, until we get RunGate under control* — declared 2026-10-19, with
  * its own `since` and `reason`. That is the same condition Jason stated, so
- * the raise ENDS when the project goes back to `"harness"` rather than when
+ * the raise ENDS when the project deletes its `ship` block (the `"harness"`
+ * mode it once went back to is retired, ADR-051) rather than when
  * somebody remembers to lower a constant. A dated expiry would have to be
  * guessed, and an expired one is read as a bug rather than a policy.
  *
@@ -485,7 +486,18 @@ export const FILINGS_PER_RUN_DIRECT = 12;
  * agree*. Both call sites that consult the cap take the number from here.
  */
 export function filingsPerRun(policy: ShipPolicy): number {
-  return policy.mode === "direct" ? FILINGS_PER_RUN_DIRECT : FILINGS_PER_RUN;
+  return earnsRaisedAllowance(policy) ? FILINGS_PER_RUN_DIRECT : FILINGS_PER_RUN;
+}
+
+/**
+ * Whether the policy EARNS the raised allowance: a project that wrote
+ * `ship.mode: "direct"`. With the harness mode gone (ADR-051) an absent
+ * `ship` block resolves to a direct policy marked `implied`, and that one
+ * keeps the strict cap: the raise is a declaration somebody made, and a
+ * consumer that never wrote one must not receive it by a default changing.
+ */
+export function earnsRaisedAllowance(policy: ShipPolicy): boolean {
+  return policy.mode === "direct" && policy.implied !== true;
 }
 
 /**
@@ -627,7 +639,7 @@ export function filingsPerRunFor(
       return { cap: FILINGS_PER_RUN, unreadable: true, unreadableSource: FILING_CAP_OVERRIDE_SOURCE, direct: false };
     }
     const policy = resolveShipPolicy(config);
-    return { cap: filingsPerRun(policy), unreadable: false, direct: policy.mode === "direct" };
+    return { cap: filingsPerRun(policy), unreadable: false, direct: earnsRaisedAllowance(policy) };
   } catch (e) {
     // #1964: a committed config that could not be read is named, not merely
     // strict. `ref` means no revision resolved; `content` means the commit

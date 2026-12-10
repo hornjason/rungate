@@ -80,6 +80,7 @@ import {
   intentOrdinal,
   FILINGS_PER_RUN,
   FILINGS_PER_RUN_DIRECT,
+  earnsRaisedAllowance,
   filingsPerRun,
   filingsPerRunFor,
   reserveAllowance,
@@ -142,6 +143,7 @@ import { DROPPED_CATEGORIES } from "../lib/finding-jury";
 import { duplicateCollisions, symptomKeys, type ArbiterRefusal } from "../lib/finding-arbiter";
 import type { FilingAdjudication } from "../lib/issue-filing-gate";
 import { toplevel } from "../lib/launch-base";
+import { resolveShipPolicy } from "../lib/ship-mode";
 import { readWorktreeRemote, type RemoteReading } from "../lib/worktree-repo";
 import {
   readFindingOutcomes,
@@ -6480,16 +6482,27 @@ describe("the filing cap under direct-ship mode", () => {
     // caught it: M1 (`FILINGS_PER_RUN_DIRECT = 1`) left this row passing.
     const direct = filingsPerRun({ mode: "direct", since: "2026-10-19", reason: "stabilising" });
     expect(direct, "direct-ship must earn more than harness").toBeGreaterThan(
-      filingsPerRun({ mode: "harness" }),
+      filingsPerRun(resolveShipPolicy(null)),
     );
     expect(direct, "and it is the declared constant").toBe(FILINGS_PER_RUN_DIRECT);
   });
 
-  test("FG-191 CONTROL: harness mode still gets the strict one", () => {
+  test("ADR-051: earnsRaisedAllowance — a declared direct policy earns the raise, an implied one (no ship block) does not", () => {
+    const declared = resolveShipPolicy({ ship: { mode: "direct", since: "2026-10-19", reason: "stabilising" } });
+    const implied = resolveShipPolicy(null);
+    expect(implied.mode, "the premise: an absent block resolves to direct").toBe("direct");
+    expect(implied.implied).toBe(true);
+    expect(earnsRaisedAllowance(implied)).toBe(false);
+    expect(earnsRaisedAllowance(declared)).toBe(true);
+    expect(filingsPerRun(implied)).toBe(FILINGS_PER_RUN);
+    expect(filingsPerRun(declared)).toBe(FILINGS_PER_RUN_DIRECT);
+  });
+
+  test("FG-191 CONTROL: an implied-direct policy (the retired harness mode's successor) still gets the strict one", () => {
     // Without this row the change reads as a blanket raise, which is the
     // pathology #1595 measured. The two constants must also DIFFER, or both
     // halves pass against a gate that no longer has two modes at all.
-    expect(filingsPerRun({ mode: "harness" })).toBe(FILINGS_PER_RUN);
+    expect(filingsPerRun(resolveShipPolicy(null))).toBe(FILINGS_PER_RUN);
     expect(
       FILINGS_PER_RUN_DIRECT,
       "the two caps are equal, so neither row above can distinguish the modes",
@@ -6696,7 +6709,7 @@ describe("the filing cap under direct-ship mode", () => {
     mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
     writeFileSync(
       join(dir, ".claude", "rungate", "config.json"),
-      JSON.stringify({ ship: { mode: "harness" }, board: { filingsPerRun: "12" } }),
+      JSON.stringify({ board: { filingsPerRun: "12" } }),
     );
     commitConfigTree(dir);
     const r = await filingGate(filing, {
@@ -8071,7 +8084,7 @@ describe("FG-266..FG-278: the filing cap in direct-ship mode is the ceiling what
 
   beforeAll(() => {
     direct = tree("direct", { ship: DIRECT_SHIP, board: { queueLabel: QUEUE_LABEL } });
-    harness = tree("harness", { ship: { mode: "harness" }, board: { queueLabel: QUEUE_LABEL } });
+    harness = tree("harness", { board: { queueLabel: QUEUE_LABEL } });
     override = tree("override", { ship: DIRECT_SHIP, board: { filingsPerRun: 5 } });
   });
 
@@ -8504,7 +8517,7 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
     });
 
   test("FG-279 CONTROL: ship.mode edited to direct in the working tree only — the cap stays 1", async () => {
-    const r = await run(tree({ ship: { mode: "harness" } }, { ship: DIRECT_SHIP }), filing());
+    const r = await run(tree({}, { ship: DIRECT_SHIP }), filing());
     expect(r.rows[0].refusal, "a working-tree ship.mode raised the agent's own cap").toBe("OVER_CAP");
   });
 
@@ -8526,7 +8539,7 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
   });
 
   test("FG-283 CONTROL: board.filingsPerRun set in the working tree only — the cap stays 1", async () => {
-    const r = await run(tree({ ship: { mode: "harness" } }, { ship: { mode: "harness" }, board: { filingsPerRun: 12 } }), filing());
+    const r = await run(tree({}, { board: { filingsPerRun: 12 } }), filing());
     expect(r.rows[0].refusal, "a working-tree filingsPerRun raised the agent's own cap").toBe("OVER_CAP");
   });
 
@@ -8569,7 +8582,7 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
   });
 
   test("FG-289 CONTROL: a cap from a config that WAS read is worded as before", async () => {
-    const r = await run(tree({ ship: { mode: "harness" } }), filing());
+    const r = await run(tree({}), filing());
     expect(r.rows[0].refusal).toBe("OVER_CAP");
     const why = (r.refusal ?? "").split("\n").find(l => l.trimStart().startsWith("why:")) ?? "";
     expect(why).toMatch(/^\s*why:\s+this run has already filed/);
@@ -8580,7 +8593,7 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
     // The attack, in the agent's own checkout: commit direct mode and move
     // the local origin/main onto it. No push, no network, no review. Before
     // #2095 the gate read that ref and raised the agent's cap.
-    const root = tree({ ship: { mode: "harness" } });
+    const root = tree({});
     writeFileSync(CONFIG(root), JSON.stringify({ project: "x", ship: DIRECT_SHIP }));
     const git = (...args: string[]) =>
       // late-env-ok: the child is `git` forging a ref, and it reads none of
@@ -9264,9 +9277,9 @@ describe("#3984: the repository budget is a relaxed guard of 100, and 24 only wh
   });
 
   test("FG-3791e: with no reading taken at all (harness mode) the cap is the relaxed guard", async () => {
-    const r = await gate(30, { reading: "MEASURED", opened: 60, closed: 30 }, { ship: { mode: "harness" } });
+    const r = await gate(30, { reading: "MEASURED", opened: 60, closed: 30 }, {});
     expect(r.rows[0].refusal, "the count is never read in harness mode, so it cannot tighten the cap").toBeNull();
-    const over = await gate(100, { reading: "MEASURED", opened: 60, closed: 30 }, { ship: { mode: "harness" } });
+    const over = await gate(100, { reading: "MEASURED", opened: 60, closed: 30 }, {});
     expect(over.rows[0].refusal).toBe("OVER_CAP");
     expect(over.refusal ?? "").toContain("repository cap 100 (no trailing-day reading was taken");
   });

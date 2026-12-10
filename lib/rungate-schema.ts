@@ -204,15 +204,16 @@ export const ProjectHarnessSchema = z.object({
   research: z.array(ResearchToolSchema).optional(),
   roles: z.record(z.string(), RoleSchema).optional(),
   /**
-   * Whether this project ships through the harness or directly (#911).
+   * How this project ships (#911). The only mode is `"direct"`; the
+   * `"harness"` mode was retired by ADR-051.
    *
-   * `mode` is a plain string here, NOT `z.enum(["harness","direct"])`, and
-   * that is deliberate: `lib/scanner.ts`'s config read is wrapped in
-   * `catch {}`, so a zod throw on a typo'd mode would be swallowed and read
-   * as an absent config — which resolves to `"harness"`. A typo that
-   * silently reinstates the harness is the defect #911 exists to stop, so
-   * the refusal lives in `resolveShipPolicy` (`lib/ship-mode.ts`), which is
-   * reached on the generator path and names the offending value.
+   * `mode` is a plain string here, NOT `z.literal("direct")`, and that is
+   * deliberate: `lib/scanner.ts`'s config read is wrapped in `catch {}`, so
+   * a zod throw on a typo'd or retired mode (`"harness"`) would be swallowed
+   * and read as an absent config, which resolves to the implied direct
+   * policy. A bad value passing unnoticed is the defect #911 exists to stop,
+   * so the refusal lives in `resolveShipPolicy` (`lib/ship-mode.ts`), which
+   * is reached on the generator path and names the offending value.
    */
   ship: ShipSchema.optional(),
   stalenessThreshold: z.number().optional(),
