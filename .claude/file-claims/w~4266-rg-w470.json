@@ -13,7 +13,9 @@
         ".claude/rules/ship-workflow.md",
         ".claude/rules/parallel-sessions.md",
         ".claude/rules/key-files.md",
-        ".claude/rules/incident-cases.md"
+        ".claude/rules/incident-cases.md",
+        "test/instruction-surface-budget.test.ts",
+        "CODE-MAP.md"
       ],
       "issue": 4266
     }

@@ -60,11 +60,11 @@ describe("worker-context rules reading", () => {
     const r = run(["--root", root]);
     expect(r.code).toBe(0);
     const line = (name: string) => r.out.split("\n").find(l => l.startsWith(name)) ?? "";
-    expect(line(".claude/rules/always.md")).toContain("always");
+    expect(line(".claude/rules/always.md")).toMatch(/\balways\s*$/);
     expect(line(".claude/rules/scoped.md")).toContain("paths: lib/**, test/**");
     expect(line(".claude/rules/scoped.md")).not.toContain("always");
-    expect(line("CLAUDE.md")).toContain("always");
-    expect(line("AGENTS.md")).toContain("always");
+    expect(line("CLAUDE.md")).toMatch(/\balways\s*$/);
+    expect(line("AGENTS.md")).toMatch(/\balways\s*$/);
   });
 
   test("the always-loaded total counts the always files and not the scoped one", () => {
