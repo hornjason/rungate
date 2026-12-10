@@ -69,7 +69,6 @@ const SCANNED_FILES = [
   // #2597: measures the instruction surface a scaffold run leaves a consumer.
   // It runs the real scaffold and the real measurement; it rebuilds no ship.
   "test/consumer-instruction-surface.test.ts",
-  "test/helpers/consumer-ship-sites.ts",
   "test/fixtures/consumer-ui-project/.claude/rungate.json",
   "test/fixtures/consumer-ui-project/workflow-state.json",
 ];

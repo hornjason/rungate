@@ -502,8 +502,9 @@ describe("#626: the remaining categories read a real corpus", () => {
   // ADR-051). The foreign-root case below stays: it plants its own file.
 
   /**
-   * Transport parity is the only category that EXECUTES the inspected tree —
-   * `new Function` over a block sliced out of `<root>/workflows/ship.js`. A
+   * Transport parity is the only category that EXECUTES something — it spawned
+   * `new Function` over a block sliced out of `<root>/workflows/ship.js` until
+   * #4217 deleted that read, and still spawns a shell probe. A
    * security review flagged that `--root` therefore chooses whose code runs,
    * and the first draft answered it with a comment saying "first-party by
    * assumption". This is that assumption made executable.
@@ -539,8 +540,8 @@ describe("#626: the remaining categories read a real corpus", () => {
     expect(reading.sites).toEqual([]);
     expect(reading.violations).toEqual([]);
     // Coverage still reports what the category CAN see, not what it read —
-    // `0/3`, not `0/0`, which would be a refusal hiding behind a full fraction.
-    expect(reading.coverage.reading).toBe("0/3");
+    // `0/1`, not `0/0`, which would be a refusal hiding behind a full fraction.
+    expect(reading.coverage.reading).toBe("0/1");
   });
 
   test("field reachability and write accountability see more than a handful of sites", () => {

@@ -1229,7 +1229,6 @@ test/eval-scaffold-guard.test.ts
 test/evidence-664-replay.test.ts
 test/evidence-baseline-record.test.ts
 test/evidence-command-roundtrip.test.ts
-test/evidence-command-shell-mutation.test.ts
 test/evidence-flag-validation.test.ts
 test/evidence-literal-interface.test.ts
 test/evidence-portability.test.ts
@@ -1393,7 +1392,6 @@ test/harness-root.test.ts
 test/harness-standard-security.test.ts
 test/harness-version.test.ts
 test/helpers/ai-review-scaffold-modules.ts
-test/helpers/consumer-ship-sites.ts
 test/helpers/fake-github.ts
 test/helpers/gate-run.ts
 test/helpers/git-fixture-budget.ts
@@ -1406,7 +1404,6 @@ test/helpers/published-deps.ts
 test/helpers/sc-scan-budget.ts
 test/helpers/scaffold-budget.ts
 test/helpers/scaffold-fixture.ts
-test/helpers/ship-block.ts
 test/helpers/strip-comments.ts
 test/helpers/stub-bunx.ts
 test/helpers/stub-gh.ts
