@@ -1,5 +1,13 @@
 ---
 description: How multiple concurrent agent sessions claim work and ship it without a human in the loop
+paths:
+  - ".claude/file-claims/**"
+  - "specs/sc-reservations.json"
+  - "scripts/claim-files.ts"
+  - "scripts/verify-merge-ref.ts"
+  - "scripts/pr-wait.ts"
+  - "scripts/worktree-census.ts"
+  - "scripts/report-provenance.ts"
 generated-sha: dd4aa69abde57f13
 doc-type: reference
 status: active
