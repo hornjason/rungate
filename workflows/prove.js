@@ -759,13 +759,13 @@ function computeVerdict(criteriaResults, requiredIds) {
 // "**"): "AC-2", "AC-2: x", "CRC-M21 and CRC-M22: x". An entry that opens with
 // no id cannot be matched to a row, so it adds nothing: it is not read as its
 // first word, which no row could ever carry. quinnNeeded keeps quinnIds' reading.
-const CRITERION_ID = '[A-Za-z]+-[A-Za-z]*\\d+[A-Za-z0-9]*'
-const CRITERION_SEP = '(?:,|and|&|/|\\+)'
+const CRITERION_ID = '[A-Za-z]+(?:-[A-Za-z0-9]+)*-[A-Za-z]*\\d+[A-Za-z0-9]*'
+const CRITERION_SEP = '(?:,|\\band\\b|&|/|\\+)'
 const CRITERION_LEAD = new RegExp(`^(${CRITERION_ID}(?:\\s*${CRITERION_SEP}\\s*${CRITERION_ID})*)`, 'i')
 function criterionLeadIds(text) {
   const body = String(text).replace(/^[\s>*_`#+-]*(?:\[[ xX]\]\s*)?(?:\d+[.)]\s+)?[*_`]*/, '')
   const m = body.match(CRITERION_LEAD)
-  return m ? m[1].split(new RegExp(`\\s*${CRITERION_SEP}\\s*`, 'i')) : []
+  return m ? m[1].match(new RegExp(CRITERION_ID, 'gi')) || [] : []
 }
 function requiredCriterionIds(successCriteria, quinnNeeded) {
   return [...(successCriteria || []).flatMap(criterionLeadIds), ...(quinnNeeded || [])]

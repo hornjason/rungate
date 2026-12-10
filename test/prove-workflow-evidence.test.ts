@@ -738,6 +738,14 @@ describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE
     const one = [{ scId: "CRC-M21", verdict: "PASS" }];
     expect(computeVerdict(one, requiredCriterionIds(["CRC-M21 and CRC-M22: x"], [])).verdict).toBe("INCONCLUSIVE");
   });
+  test("a multi-segment id is read whole, and an id containing 'and' is not split (#4321 review)", () => {
+    expect(requiredCriterionIds(["AC-UI-2: the banner renders"], [])).toEqual(["AC-UI-2"]);
+    expect(requiredCriterionIds(["AC-UI-2 and AC-UI-3: x"], [])).toEqual(["AC-UI-2", "AC-UI-3"]);
+    expect(requiredCriterionIds(["STANDARD-2: x"], [])).toEqual(["STANDARD-2"]);
+    expect(requiredCriterionIds(["SANDBOX-3 and SC-demand5: x"], [])).toEqual(["SANDBOX-3", "SC-demand5"]);
+    const rows = [{ scId: "AC-1", verdict: "PASS" }];
+    expect(computeVerdict(rows, requiredCriterionIds(["AC-1: x", "AC-UI-2: y"], [])).verdict).toBe("INCONCLUSIVE");
+  });
   test("a criterion that opens with no id adds no required id, not its first word", () => {
     expect(requiredCriterionIds(["The banner renders on load"], [])).toEqual([]);
     const rows = [{ scId: "AC-1", verdict: "PASS" }];
