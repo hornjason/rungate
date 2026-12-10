@@ -28,6 +28,9 @@ import {
   allClaims,
   claimCovers,
   claimFilePath,
+  missingClaimLines,
+  missingPaths,
+  syncRemedy,
   contention,
   liveClaims,
   ownerState,
@@ -999,13 +1002,10 @@ describe("#1413: the registry committed in this repository is readable", () => {
     // test/census-routing.test.ts applied to this registry.
     const r = readTree(REPO);
     if (r.status !== "read") throw new Error(`registry unreadable: ${r.reason}`);
-    const missing: string[] = [];
-    for (const c of r.claims) {
-      // `existsSync`, not a size check: a zero-byte file is a path this tree
-      // has, and reporting it missing would send someone hunting a rename
-      // that never happened.
-      for (const p of c.paths) if (!existsSync(join(REPO, p))) missing.push(`${c.owner}: ${p}`);
-    }
+    // `existsSync` (inside `missingClaimLines`), not a size check: a zero-byte file is a path this
+    // tree has, and reporting it missing would send someone hunting a rename that never happened.
+    // Each line names the command that drops it (#4309), so the remedy is read off the red line.
+    const missing = missingClaimLines(r.claims, REPO);
     expect(missing, "a claim names a path this tree does not have").toEqual([]);
   });
 
@@ -1161,6 +1161,84 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // #4309: a branch that deleted a file it claimed drops it with one command, not a hand edit.
+  const sync = (dir: string, ...args: string[]) =>
+    spawnSync("bun", [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--sync", "--no-fetch", ...args], {
+      encoding: "utf-8",
+    });
+  const pathsOf = (dir: string, owner: string) => readTree(dir).claims.find(c => c.owner === owner)?.paths;
+
+  test("--sync drops the paths the tree no longer has from the owner's claim only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg4309-sync-"));
+    try {
+      mkdirSync(join(dir, "pkg"), { recursive: true });
+      writeFileSync(join(dir, "a.ts"), "");
+      writeFileSync(join(dir, "pkg", "x.ts"), "");
+      const put = (owner: string, paths: string[]) =>
+        spawnSync("bun", [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--claim", ...paths, "--owner", owner, "--no-fetch"], {
+          encoding: "utf-8",
+        });
+      put("w/1-x", ["a.ts", "b.ts", "pkg"]);
+      put("w/2-y", ["b.ts"]);
+      const other = readFileSync(join(dir, claimFilePath("w/2-y")), "utf-8");
+      const r = sync(dir, "--owner", "w/1-x");
+      expect(r.stdout).toContain("dropped 1 path(s) from the claim of w/1-x: b.ts");
+      // `a.ts` exists and `pkg` is a directory that does: both stay; only `b.ts` goes.
+      expect(pathsOf(dir, "w/1-x")).toEqual(["a.ts", "pkg"]);
+      // Another owner's claim naming the same missing path is byte-for-byte unchanged.
+      expect(readFileSync(join(dir, claimFilePath("w/2-y")), "utf-8")).toBe(other);
+      // Nothing left to drop: the claim is not touched and the command says so.
+      expect(sync(dir, "--owner", "w/1-x").stdout).toContain("dropped 0 path(s)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("missingPaths keeps a claim the reader matches to a file the tree has, whatever its spelling (ai-review round 1)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg4309-spell-"));
+    try {
+      mkdirSync(join(dir, "lib"), { recursive: true });
+      writeFileSync(join(dir, "lib", "a.ts"), "");
+      writeFileSync(join(dir, "lib", "MixedCase.ts"), "");
+      const claim: FileClaim = {
+        owner: "w/9-x",
+        paths: ["lib/a.ts:12", "lib\\a.ts", "./lib/a.ts", "Lib/A.ts", "lib/MixedCase.ts:7", "lib\\MixedCase.ts", "lib/gone.ts:3"],
+      } as FileClaim;
+      expect(missingPaths(claim, dir)).toEqual(["lib/gone.ts:3"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--sync removes a claim left with no paths, as --release does, and needs --owner", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg4309-sync0-"));
+    try {
+      claim(dir, "w/1-a", "gone.ts");
+      claim(dir, "w/2-b", "gone.ts");
+      const r = sync(dir, "--owner", "w/1-a");
+      expect(r.stdout).toContain("dropped 1 path(s) from the claim of w/1-a: gone.ts");
+      expect(r.stdout).toContain("no path left, so the claim file was removed");
+      expect(readTree(dir).claims.map(c => c.owner)).toEqual(["w/2-b"]);
+      const none = sync(dir);
+      expect(none.status).not.toBe(0);
+      expect(none.stdout).toContain("--sync needs --owner");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the registry test's failure names the --sync command for each owner it lists", () => {
+    expect(syncRemedy("w/1-x")).toBe("bun scripts/claim-files.ts --sync --owner w/1-x");
+    const line = missingClaimLines([
+      { owner: "w/1-x", paths: ["lib/file-claims.ts", "lib/no-such-file.ts"] },
+      { owner: "w/2-y", paths: ["lib/no-such-either.ts"] },
+    ], REPO);
+    expect(line).toEqual([
+      "w/1-x: lib/no-such-file.ts — run `bun scripts/claim-files.ts --sync --owner w/1-x`",
+      "w/2-y: lib/no-such-either.ts — run `bun scripts/claim-files.ts --sync --owner w/2-y`",
+    ]);
   });
 });
 
