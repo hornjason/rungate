@@ -1670,9 +1670,10 @@ describe("CRC-B7: the sort and the tag can fail", () => {
  * UNMEASURED, so a consumer with one awkward filename got a permanently red
  * required `ai-review` check.
  *
- * `normaliseRepoPath` ends in `/^(?:[\w.@+-]+\/)*[\w.@+-]+$/`, and `\w` is
+ * `normaliseRepoPath` ended in `/^(?:[\w.@+-]+\/)*[\w.@+-]+$/`, and `\w` is
  * `[A-Za-z0-9_]`, so a tracked path containing a space, a parenthesis, a
- * bracket, a comma, a `#`, a `~` or a `=` is `null`. `docs/my file.md` was
+ * bracket, a comma, a `#`, a `~` or a `=` was `null`. (#4302 has since made a
+ * `~` inside a segment readable; the rest of this list still holds.) `docs/my file.md` was
  * enough. #1356's `core.quotePath=false` does not reach it: git does not
  * quote a space, it emits it literally and the regex rejects it literally.
  *
