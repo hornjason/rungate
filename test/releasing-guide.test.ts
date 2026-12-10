@@ -228,13 +228,13 @@ export function rehearsalPollBounded(step: string): { ok: boolean; why: string }
   );
   const recordBlock = record === -1 ? "" : lines.slice(record, record + 3).join("\n");
   if (record === -1 || record > dispatch) return { ok: false, why: "BEFORE is not recorded before the dispatch" };
-  if (!/--json databaseId/.test(recordBlock) || !/\.databaseId/.test(recordBlock)) {
-    return { ok: false, why: "BEFORE does not read the highest databaseId" };
+  if (!/--json databaseId/.test(recordBlock) || !/\.databaseId \/\/ 0/.test(recordBlock)) {
+    return { ok: false, why: "BEFORE does not read the highest databaseId, defaulting to 0" };
   }
   const poll = lines.slice(dispatch).join("\n");
   const jq = poll.match(/--jq "([^\n]*)"\)/)?.[1] ?? "";
   if (!/\.headSha == \\"\$HEAD_SHA\\"/.test(jq)) return { ok: false, why: "poll does not select on HEAD_SHA" };
-  if (!/\.databaseId > \$BEFORE/.test(jq)) return { ok: false, why: "poll jq has no `.databaseId > $BEFORE` bound" };
+  if (!/ and \.databaseId > \$BEFORE\)/.test(jq)) return { ok: false, why: "poll jq has no `.databaseId > $BEFORE` bound" };
   if (!/UNMEASURED: no rehearsal run/.test(poll)) return { ok: false, why: "no UNMEASURED when no newer run appears" };
   return { ok: true, why: "" };
 }
@@ -246,23 +246,35 @@ describe("RELEASING.md step 4b: the poll is bounded by a run id recorded before 
     expect(rehearsalPollBounded(step4b)).toEqual({ ok: true, why: "" });
   });
 
-  test("a newer-run bound with no run recorded still ends UNMEASURED and no tag", () => {
+  test("the no-run UNMEASURED exit (no tag) is kept", () => {
     expect(step4b).toContain('echo "UNMEASURED: no rehearsal run for $HEAD_SHA');
   });
 
   test("the guard can fail: dropping the before-dispatch bound from the poll's jq is caught", () => {
     const mutant = step4b.replace(/ and \.databaseId > \$BEFORE/, "");
     expect(mutant).not.toBe(step4b);
+    expect(rehearsalPollBounded(mutant).why).toBe("poll jq has no `.databaseId > $BEFORE` bound");
+  });
+
+  test("the guard can fail: an `or` in place of the `and` bound is caught", () => {
+    const mutant = step4b.replace(/ and \.databaseId > \$BEFORE/, " or .databaseId > $BEFORE");
+    expect(mutant).not.toBe(step4b);
     expect(rehearsalPollBounded(mutant).ok).toBe(false);
+  });
+
+  test("the guard can fail: a BEFORE with no `// 0` default is caught", () => {
+    const mutant = step4b.replace("// 0'", "// empty'");
+    expect(mutant).not.toBe(step4b);
+    expect(rehearsalPollBounded(mutant).why).toContain("BEFORE does not read the highest databaseId");
   });
 
   test("the guard can fail: recording BEFORE after the dispatch is caught", () => {
     const lines = step4b.split("\n");
     const rec = lines.findIndex((l) => /^\s*BEFORE=/.test(l));
-    const dis = lines.findIndex((l) => /gh workflow run release-rehearsal\.yml/.test(l));
     expect(rec).toBeGreaterThan(-1);
-    const [recLines] = lines.splice(rec, 2); // the assignment and its continuation line
-    lines.splice(dis, 0, recLines);
-    expect(rehearsalPollBounded(lines.join("\n")).ok).toBe(false);
+    const moved = lines.splice(rec, 2); // the assignment and its continuation line
+    const dis = lines.findIndex((l) => /gh workflow run release-rehearsal\.yml/.test(l));
+    lines.splice(dis + 1, 0, ...moved);
+    expect(rehearsalPollBounded(lines.join("\n")).why).toBe("BEFORE is not recorded before the dispatch");
   });
 });
