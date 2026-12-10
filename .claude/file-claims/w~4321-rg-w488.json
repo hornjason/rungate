@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4321-rg-w488",
+      "paths": [
+        "workflows/prove.js",
+        "test/prove-workflow-evidence.test.ts"
+      ],
+      "issue": 4321
+    }
+  ]
+}
