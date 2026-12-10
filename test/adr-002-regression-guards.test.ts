@@ -126,7 +126,7 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
   test("prove.js starts its container from proveUpCommand only, never rebuildCommand", () => {
     // The config-resolution schema declares the key (main's #4325 keeps the
     // property so the resolver does not drop it); any other mention is a use.
-    const src = code("workflows/prove.js").replace(/^\s*rebuildCommand:\s*\{\s*type:\s*'string'\s*\},?\s*$/m, "");
+    const src = code("workflows/prove.js").replace(/^\s*rebuildCommand:\s*\{\s*type:\s*'string'\s*\},?\s*$/m, "").replace("proveUpCmd === containerConfig.rebuildCommand", "");
     expect(
       src,
       "prove.js uses rebuildCommand: a consumer without proveUpCommand would get its rebuild command run by an agent",
@@ -252,6 +252,12 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
     test("no started container records a SKIP row inside the needsQuinn block, so the verdict reads UI criteria as unmeasured", () => {
       const block = slice("if (needsQuinn) {\n  log('UI ACs detected", "// Upload Quinn screenshots");
       expect(block).toMatch(/if \(!proveContainerStarted\) \{\n\s+allCriteriaResults = \[\.\.\.allCriteriaResults, \{ scId: 'UI-UNMEASURED', verdict: 'SKIP'/);
+    });
+
+    test("a responder already answering before the start is not counted as started, and the start is gated on a free address", () => {
+      expect(src).toContain("label: 'prove-container-preflight'");
+      expect(src).toMatch(/if \(proveUpCmd && proveAddressFree && proveHost && provePort\) \{\n\s+const upResult = await agent/);
+      expect(src).toMatch(/proveAddressFree = preHealth !== null && !containerReadsHealthy\(preHealth\)/);
     });
 
     test("proveContainerStarted is assigned from the health read only, and gates Quinn", () => {

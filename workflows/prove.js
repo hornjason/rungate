@@ -481,7 +481,23 @@ if (needsQuinn) {
     const proveHost = (containerConfig.hosts || [])[0]
     const proveHealthPath = containerConfig.healthPath || '/'
 
-    if (proveUpCmd && proveHost && provePort) {
+    const proveHealthCurl = `curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}`
+    // The same string declared as both keys is the consumer's rebuild command under another name (#4298)
+    const proveNotRebuild = !(proveUpCmd && proveUpCmd === containerConfig.rebuildCommand)
+    if (!proveNotRebuild) log('WARN: proveUpCommand equals the rebuild command — skipping prove container, a rebuild command is never run by an agent')
+    // Something already answering before the start cannot be told from this run's container, so it is not counted as started (#4298)
+    let proveAddressFree = false
+    if (proveUpCmd && proveNotRebuild && proveHost && provePort) {
+      const preHealth = await agent(`
+You have ONE task: read what already answers on the prove container's address. Run exactly this and report the status code as httpCode (000 if curl failed). Start nothing.
+
+${proveHealthCurl}
+      `, { label: 'prove-container-preflight', phase: 'Validate', schema: CONTAINER_HEALTH_SCHEMA })
+      proveAddressFree = preHealth !== null && !containerReadsHealthy(preHealth)
+      if (!proveAddressFree) log(`WARN: ${preHealth === null ? 'the pre-start health read returned nothing' : 'a responder already answers on the prove container address before the start'} — a container this run did not start is not evidence, so it is not counted as started`)
+    }
+
+    if (proveUpCmd && proveAddressFree && proveHost && provePort) {
       const upResult = await agent(`
 You have ONE task: start the prove container with prod data. Run this EXACT command and report the output:
 
@@ -493,12 +509,12 @@ Report the command output. Do not judge whether the container came up: that is r
       const healthResult = upResult ? await agent(`
 You have ONE task: read the prove container's health. Run exactly this and report the status code as httpCode (000 if curl failed). Start nothing.
 
-curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}
+${proveHealthCurl}
       `, { label: 'prove-container-health', phase: 'Validate', schema: CONTAINER_HEALTH_SCHEMA }) : null
       proveContainerStarted = containerReadsHealthy(healthResult)
       if (!proveContainerStarted) log(`WARN: prove container start issued but its own health read was not 2xx/3xx (httpCode ${healthResult?.httpCode ?? 'none'})`)
     } else {
-      log('WARN: container config lacks proveUpCommand, a host or a port — skipping prove container (no rebuild command is used in its place)')
+      log('WARN: container not started (no proveUpCommand, host or port, or its address was not free, or proveUpCommand is the rebuild command) — skipping prove container (no rebuild command is used in its place)')
     }
   }
 
