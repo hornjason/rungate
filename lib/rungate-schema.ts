@@ -82,11 +82,87 @@ export const TestSchema = z.object({
 export const ContainerSchema = z.object({
   port: z.number().optional(),
   rebuildCommand: z.string().optional(),
+  /** The command prove.js runs to start the prove container (#4298). */
+  proveUpCommand: z.string().optional(),
+  proveDownCommand: z.string().optional(),
   healthPath: z.string().optional(),
   hosts: z.array(z.string()).optional(),
 });
 
 export type ContainerConfig = z.infer<typeof ContainerSchema>;
+
+/** The container keys whose value is handed to an agent as a command to run. */
+export const AGENT_RUN_CONTAINER_KEYS = ["rebuildCommand", "proveUpCommand", "proveDownCommand"] as const;
+
+export interface ForbiddenContainerCommand {
+  /** The `container.<key>` that holds the command. */
+  key: (typeof AGENT_RUN_CONTAINER_KEYS)[number];
+  command: string;
+  /** The `forbiddenCommands` entry the command runs. */
+  forbidden: string;
+}
+
+/**
+ * Container commands that run something the consumer's own `forbiddenCommands`
+ * forbids (#4314). Declaring a key does not constrain its value, and the
+ * prove container's start command is interpolated into an agent prompt
+ * (`workflows/prove.js`, "Run this EXACT command"): a consumer whose CLAUDE.md
+ * forbids `make rebuild` would, with `proveUpCommand: "make rebuild"`, hand it
+ * to an agent. The config loader refuses such a config, so the command
+ * never reaches a prompt.
+ *
+ * It matches the command STRING only. A wrapper (`./scripts/prove-up.sh`, or a
+ * make target that calls the forbidden one) is not seen: the guard closes the
+ * direct path, and a consumer's wrappers stay the consumer's to vet.
+ *
+ * A command runs an entry when, within one shell segment (split at `&&`, `||`,
+ * `;`, `|`, newline), the entry's words appear in order as whole tokens, with
+ * anything between them and quotes dropped: `cd x && make rebuild`,
+ * `make -C ~/app rebuild` and `make "rebuild"` all run `make rebuild`;
+ * `make rebuild-docs` does not. `echo make rebuild` is refused too, on
+ * purpose: a guard that misreads quoting fails open, and a false refusal costs
+ * one config edit.
+ */
+export function forbiddenContainerCommands(config: {
+  container?: Partial<Record<string, unknown>> | null;
+  forbiddenCommands?: readonly string[] | null;
+}): ForbiddenContainerCommand[] {
+  const forbiddenList = (config.forbiddenCommands ?? []).map((f) => f.trim()).filter(Boolean);
+  const found: ForbiddenContainerCommand[] = [];
+  for (const key of AGENT_RUN_CONTAINER_KEYS) {
+    const command = config.container?.[key];
+    if (typeof command !== "string") continue;
+    // Line continuations and quote/backslash characters are dropped (the shell
+    // joins `ma''ke` into `make`); `&`, `<`, `>` end a word like whitespace.
+    const segments = command
+      .replace(/\\\n/g, "")
+      .split(/[;|&\n]/)
+      .map((segment) =>
+        segment.replace(/["'`\\]/g, "").split(/[\s()<>]+/).filter(Boolean),
+      );
+    // A path-prefixed program (`/usr/bin/make`) is the same program.
+    const base = (token: string) => token.replace(/^.*\//, "");
+    for (const forbidden of forbiddenList) {
+      const words = forbidden.split(/\s+/);
+      const runs = segments.some((tokens) => {
+        let at = 0;
+        for (const word of words) {
+          const found = tokens.findIndex(
+            (token, i) => i >= at && (token === word || (!word.includes("/") && base(token) === word)),
+          );
+          if (found === -1) return false;
+          at = found + 1;
+        }
+        return true;
+      });
+      if (runs) {
+        found.push({ key, command, forbidden });
+        break;
+      }
+    }
+  }
+  return found;
+}
 
 export const ProdSchema = z.object({
   rebuild: z.string().optional(),
