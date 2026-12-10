@@ -8,24 +8,61 @@
  *
  * Runs `createGitHooks` alone and prints each line it recorded: CREATED,
  * UPDATED (our own managed hook, rewritten), or SKIP (a hand-written hook,
- * kept). Exit 1 when `.git/hooks` does not exist, since `createGitHooks`
+ * kept). Exit 1 when there is no `.git/hooks` folder, since `createGitHooks`
  * returns silently there and a silent success would repeat the defect.
+ *
+ * A linked worktree has a `.git` FILE and shares its main checkout's hooks
+ * folder, so the hooks are installed into that main checkout (the same
+ * resolution `check-installed-hook-currency` makes).
  */
-import { existsSync } from "fs";
-import { join, resolve } from "path";
+import { spawnSync } from "child_process";
+import { existsSync, statSync } from "fs";
+import { dirname, isAbsolute, join, resolve } from "path";
 
 import { createGitHooks } from "../lib/scaffold/steps";
 
-const args = process.argv.slice(2);
-const at = args.indexOf("--project-root");
-const root = resolve(at >= 0 && args[at + 1] ? args[at + 1] : process.cwd());
+/** The one refusal status; every refusal goes through `refuse`. */
+const REFUSE_EXIT = 1;
+
+function refuse(message: string): never {
+  console.error(`rungate install-hooks: ${message}`);
+  process.exit(REFUSE_EXIT);
+}
+
+/** `--project-root <dir>` or `--project-root=<dir>`; absent means the cwd. */
+function projectRoot(args: string[]): string {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--project-root") {
+      const value = args[i + 1];
+      if (!value || value.startsWith("--")) refuse("--project-root needs a directory");
+      return resolve(value);
+    }
+    if (a.startsWith("--project-root=")) {
+      const value = a.slice("--project-root=".length);
+      if (!value) refuse("--project-root needs a directory");
+      return resolve(value);
+    }
+  }
+  return process.cwd();
+}
+
+/** The checkout whose `.git` folder holds the hooks this one runs. */
+function hooksOwner(root: string): string {
+  const dotGit = join(root, ".git");
+  if (existsSync(dotGit) && statSync(dotGit).isFile()) {
+    const common = spawnSync("git", ["-C", root, "rev-parse", "--git-common-dir"], { encoding: "utf-8" });
+    const dir = common.status === 0 ? common.stdout.trim() : "";
+    if (!dir) refuse(`${root} has a .git file but git could not name its shared folder`);
+    return dirname(isAbsolute(dir) ? dir : resolve(root, dir));
+  }
+  return root;
+}
+
+const root = hooksOwner(projectRoot(process.argv.slice(2)));
 
 if (!existsSync(join(root, ".git", "hooks"))) {
-  console.error(
-    `rungate install-hooks: ${root} has no .git/hooks folder, so no hook was written. ` +
-      `Run it from the root of a checkout whose .git is a folder (a linked worktree shares its main checkout's hooks: run it there).`,
-  );
-  process.exit(1);
+  refuse(`${root} has no .git/hooks folder, so no hook was written. Run it from the root of a git checkout.`);
 }
 
 const actions: string[] = [];

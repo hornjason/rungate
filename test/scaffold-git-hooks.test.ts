@@ -7,9 +7,9 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, resolve } from "path";
+import { basename, join, resolve } from "path";
 
 import { GENERATED_HOOKS } from "../lib/scaffold/steps";
 
@@ -55,9 +55,43 @@ describe("rungate install-hooks (#4292)", () => {
 
   test("it writes nothing but the hooks", () => {
     const root = tempRepo();
-    installHooks(root);
+    expect(installHooks(root).status).toBe(0);
     const tracked = spawnSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf-8" });
     expect(tracked.stdout.trim()).toBe("");
+    // Nothing outside .git/hooks: the only files in .git that changed are the two hooks.
+    const files = readdirSync(join(root, ".git", "hooks")).sort();
+    expect(files).toEqual(GENERATED_HOOKS.map(h => h.name).sort());
+  });
+
+  test("the installed hooks read as current to check-installed-hook-currency", () => {
+    const root = tempRepo();
+    expect(installHooks(root).status).toBe(0);
+    const check = spawnSync("bun", [join(import.meta.dir, "..", "scripts", "check-installed-hook-currency.ts"), "--project", root], {
+      encoding: "utf-8",
+    });
+    expect(check.status, check.stdout + check.stderr).toBe(0);
+  });
+
+  test("--project-root=<dir> installs into that dir, not the cwd", () => {
+    const target = tempRepo();
+    const elsewhere = tempRepo();
+    const run = spawnSync("bun", [RUNGATE, "install-hooks", `--project-root=${target}`], { encoding: "utf-8", cwd: elsewhere });
+    expect(run.status, run.stderr).toBe(0);
+    expect(existsSync(join(target, ".git", "hooks", "pre-commit"))).toBe(true);
+    expect(existsSync(join(elsewhere, ".git", "hooks", "pre-commit"))).toBe(false);
+  });
+
+  test("a linked worktree installs into its main checkout's shared hooks folder", () => {
+    const main = tempRepo();
+    const git = (...a: string[]) =>
+      spawnSync("git", ["-C", main, "-c", "user.email=t@t", "-c", "user.name=t", ...a], { encoding: "utf-8" });
+    expect(git("commit", "--allow-empty", "-qm", "init").status).toBe(0);
+    const linked = join(main, "..", `${basename(main)}-linked`);
+    dirs.push(linked);
+    expect(git("worktree", "add", "-q", linked).status).toBe(0);
+    const run = installHooks(linked);
+    expect(run.status, run.err).toBe(0);
+    expect(existsSync(join(main, ".git", "hooks", "pre-push"))).toBe(true);
   });
 
   test("a hand-written hook is left alone and reported", () => {
