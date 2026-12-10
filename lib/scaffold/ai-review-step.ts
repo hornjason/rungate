@@ -4637,8 +4637,18 @@ case "@{skipped}" in ""|*[!0-9]*) skipped=""; finish "the ledger's count of repe
 
 if [ "@{@EVENTACTION@:-}" != synchronize ] || [ -z "@{last_run}" ]; then finish ""; fi
 case "@{last_run}@{last_round}" in *[!0-9]*|"") finish "the earlier round could not be placed, so this round runs in full." ;; esac
-if ! prior=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/actions/runs/@{last_run}" | jq -r '.conclusion // ""'); then finish "round @{last_round}'s conclusion could not be read, so this round runs in full."; fi
-case "@{prior}" in success|failure) ;; *) finish "round @{last_round} has no readable conclusion (@{prior:-none}), so this round runs in full." ;; esac
+# #4312: a full re-run of a blocked run is this run again, so the ledger's last
+# round names the run now in progress, and that run has no conclusion yet. The
+# conclusion that round reached is the previous attempt's.
+conclusion_path="actions/runs/@{last_run}"; round_of="round @{last_round}"
+if [ "@{last_run}" = "@{GITHUB_RUN_ID:-}" ]; then
+  case "@{GITHUB_RUN_ATTEMPT:-}" in
+    ""|*[!0-9]*|0|1) ;;
+    *) prev_attempt=$((10#$GITHUB_RUN_ATTEMPT - 1)); conclusion_path="actions/runs/@{last_run}/attempts/@{prev_attempt}"; round_of="round @{last_round} (attempt @{prev_attempt})" ;;
+  esac
+fi
+if ! prior=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/@{conclusion_path}" | jq -r '.conclusion // ""'); then finish "@{round_of}'s conclusion could not be read, so this round runs in full."; fi
+case "@{prior}" in success|failure) ;; *) finish "@{round_of} has no readable conclusion (@{prior:-none}), so this round runs in full." ;; esac
 # A red is repeated only when the round itself blocked. A run that went red for a
 # reason that is not a finding (a failed API call after the ledger was written)
 # says nothing about the diff, and the diff is reviewed.
