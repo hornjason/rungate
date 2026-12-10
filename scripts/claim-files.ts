@@ -695,7 +695,7 @@ if (import.meta.main) {
     if (args.sync && (args.check.length > 0 || args.claim.length > 0 || args.release || args.list || args.prune)) {
       throw new Error("--sync runs alone: it cannot be combined with --check, --claim, --release, --list or --prune");
     }
-    const fetched = args.fetch && !args.prune ? refreshRefs(args.project) : false;
+    const fetched = args.fetch && !args.prune && !args.sync ? refreshRefs(args.project) : false;
     // A fetch that was asked for and failed leaves every remote-branch reading stale, and a stale
     // registry reading "free" is the fail-open this tool exists to prevent (ai-review round 4).
     // `--no-fetch` is the caller choosing a stale read, and says so in the output.
@@ -816,6 +816,7 @@ if (import.meta.main) {
       console.log(`released ${had ? 1 : 0} claim(s) for ${args.owner}.`);
     } else if (args.sync) {
       if (!args.owner) throw new Error("--sync needs --owner <branch>");
+      if (!existsSync(join(args.project, claimFilePath(args.owner)))) throw new Error(`no claim file for ${args.owner} (${claimFilePath(args.owner)}): nothing to sync`);
       const { dropped, removed } = syncClaim(args.project, args.owner);
       console.log(`dropped ${dropped.length} path(s) from the claim of ${args.owner}${dropped.length > 0 ? `: ${dropped.join(" ")}` : ""}.`);
       if (removed) console.log(`${args.owner} has no path left, so the claim file was removed.`);
