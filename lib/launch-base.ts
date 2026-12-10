@@ -249,9 +249,8 @@ export function launchBaseReading(
     // indistinguishable from a caller that passed one and got it wrong.
     harnessRoot: harnessRoot === undefined ? undefined : String(harnessRoot ?? ""),
   };
-  // Redacted ON THE READING, not at each call site. `check-launch-base.ts`
-  // serialises the whole object, and a caller that had to remember to
-  // redact is a control one caller will forget.
+  // Redacted ON THE READING, not at each call site: a caller that had to
+  // remember to redact is a control one caller will forget.
   const here = { cwd: redactRemote(raw.cwd), projectRoot: redactRemote(raw.projectRoot) };
 
   if (!raw.projectRoot.trim()) {
