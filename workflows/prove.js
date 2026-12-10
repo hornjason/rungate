@@ -750,7 +750,7 @@ function computeVerdict(criteriaResults, requiredIds) {
     // #4321 review (:770, :767): no criterion id to tie a row to means the
     // issue was not measured, whatever the rows say. A FAIL above still wins.
     v = 'INCONCLUSIVE'
-    reason = 'no criterion id to require: give each success criterion an id'
+    reason = 'no criterion id to require: give each success criterion exactly one id, and split an entry that names several'
   } else if (unmeasured) {
     v = 'INCONCLUSIVE'
   } else {
@@ -764,17 +764,22 @@ function computeVerdict(criteriaResults, requiredIds) {
 // alone: a criterion nobody measured and nobody named there is still owed.
 //
 // successCriteria entries are free text pulled from the issue body, so each is
-// read for the id(s) it opens with, after the list markup ("- [ ] ", "1. ",
-// "**"): "AC-2", "AC-2: x", "CRC-M21 and CRC-M22: x". An entry that opens with
-// no id cannot be matched to a row, so it adds nothing: it is not read as its
-// first word, which no row could ever carry. quinnNeeded keeps quinnIds' reading.
+// read for the one id it opens with, after the list markup ("- [ ] ", "1. ",
+// "**"): "AC-2", "AC-2: x". An entry that opens with no id, holds a ';' or names
+// a second id cannot be matched to one row, so it yields no id and the set fails
+// closed (see criterionLeadIds). quinnNeeded keeps quinnIds' reading.
 const CRITERION_ID = criterionIdSource()
-const CRITERION_SEP = '(?:,\\s*and\\b|,|;|\\band\\b|&|/|\\+)'
-const CRITERION_LEAD = new RegExp(`^(${CRITERION_ID}(?:\\s*${CRITERION_SEP}\\s*${CRITERION_ID})*)`, 'i')
+// One rule, no separator list (#4321 Decisions ruling, option 2): an entry is
+// read for the single id it opens with. An entry holding a ';' or more than one
+// id-shaped token names (or may name) several criteria, and guessing which
+// later ids are owed is the chase the review kept finding, so it yields no id
+// and the whole set fails closed (INCONCLUSIVE): split it, one id per entry.
+const CRITERION_LEAD = new RegExp(`^(${CRITERION_ID})`, 'i')
 function criterionLeadIds(text) {
   const body = String(text).replace(/^[\s>*_`#+-]*(?:\[[ xX]\]\s*)?(?:\d+[.)]\s+)?[*_`]*/, '')
   const m = body.match(CRITERION_LEAD)
-  return m ? m[1].match(new RegExp(CRITERION_ID, 'gi')) || [] : []
+  if (!m || body.includes(';') || (body.match(new RegExp(CRITERION_ID, 'gi')) || []).length > 1) return []
+  return [m[1]]
 }
 // The issue's own criteria are the anchor: when they yield no id (absent, empty,
 // or no entry opens with one) the required set is empty, whatever quinnNeeded

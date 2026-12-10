@@ -729,21 +729,35 @@ describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE
       expect(computeVerdict([{ scId: "SC-13", verdict: "PASS" }], requiredCriterionIds([c], [])).verdict).toBe("INCONCLUSIVE");
     }
   });
-  test("a criterion naming several ids owes a PASS row to each; a later id in the prose is not owed", () => {
-    expect(requiredCriterionIds(["CRC-M21 and CRC-M22: x"], [])).toEqual(["CRC-M21", "CRC-M22"]);
-    expect(requiredCriterionIds(["AC-1 AND AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
-    expect(requiredCriterionIds(["AC-1 + AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
-    expect(requiredCriterionIds(["AC-1, AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
-    expect(requiredCriterionIds(["AC-2, AC-3, and AC-4: all three render"], [])).toEqual(["AC-2", "AC-3", "AC-4"]);
-    expect(requiredCriterionIds(["SC-12 keeps SC-413's guard: x"], [])).toEqual(["SC-12"]);
-    const one = [{ scId: "CRC-M21", verdict: "PASS" }];
-    expect(computeVerdict(one, requiredCriterionIds(["CRC-M21 and CRC-M22: x"], [])).verdict).toBe("INCONCLUSIVE");
+  test("an entry naming more than one id, or holding a ';', fails the set closed with a reason (Decisions ruling, option 2)", () => {
+    const pass = [{ scId: "SC-1", verdict: "PASS" }, { scId: "SC-2", verdict: "PASS" }, { scId: "SC-3", verdict: "PASS" }];
+    const entries = [
+      "SC-1; SC-2",
+      "SC-1: renders; SC-2: saves",
+      "SC-1, SC-2, and SC-3",
+      "CRC-M21 and CRC-M22: x",
+      "AC-1 + AC-2: x",
+      "SC-1: the banner renders, and SC-2 covers the footer",
+      "SC-12 keeps SC-413's guard: x",
+    ];
+    for (const e of entries) {
+      expect(requiredCriterionIds([e], [])).toEqual([]);
+      const r = computeVerdict(pass, requiredCriterionIds([e], [])) as { verdict: string; reason?: string };
+      expect(r.verdict, e).toBe("INCONCLUSIVE");
+      expect(r.reason, e).toContain("split an entry that names several");
+    }
+    // one bad entry beside a good one still fails the whole set closed
+    expect(requiredCriterionIds(["SC-1: x", "SC-2; SC-3"], [])).toEqual([]);
+  });
+  test("a single-id entry with its PASS row is still PROVEN", () => {
+    expect(requiredCriterionIds(["SC-1: renders"], [])).toEqual(["SC-1"]);
+    expect(computeVerdict([{ scId: "SC-1", verdict: "PASS" }], requiredCriterionIds(["SC-1: renders"], [])).verdict).toBe("PROVEN");
   });
   test("a multi-segment id is read whole, and an id containing 'and' is not split (#4321 review)", () => {
     expect(requiredCriterionIds(["AC-UI-2: the banner renders"], [])).toEqual(["AC-UI-2"]);
-    expect(requiredCriterionIds(["AC-UI-2 and AC-UI-3: x"], [])).toEqual(["AC-UI-2", "AC-UI-3"]);
     expect(requiredCriterionIds(["STANDARD-2: x"], [])).toEqual(["STANDARD-2"]);
-    expect(requiredCriterionIds(["SANDBOX-3 and SC-demand5: x"], [])).toEqual(["SANDBOX-3", "SC-demand5"]);
+    expect(requiredCriterionIds(["SANDBOX-3: x"], [])).toEqual(["SANDBOX-3"]);
+    expect(requiredCriterionIds(["SC-demand5: x"], [])).toEqual(["SC-demand5"]);
     const rows = [{ scId: "AC-1", verdict: "PASS" }];
     expect(computeVerdict(rows, requiredCriterionIds(["AC-1: x", "AC-UI-2: y"], [])).verdict).toBe("INCONCLUSIVE");
   });
@@ -759,9 +773,6 @@ describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE
     };
     expect(early.quinnIds(["AC-2, CRC-M21"])).toEqual(["AC-2", "CRC-M21"]);
     expect(() => early.mergeQuinnCriteria([], undefined, ["AC-2"])).not.toThrow();
-  });
-  test("a semicolon separates ids in a criterion lead, as it does in quinnNeeded", () => {
-    expect(requiredCriterionIds(["AC-2; AC-3: x"], [])).toEqual(["AC-2", "AC-3"]);
   });
   test("a criterion that opens with no id adds no required id, not its first word", () => {
     expect(requiredCriterionIds(["The banner renders on load"], [])).toEqual([]);
