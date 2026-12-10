@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4327-nuc-w189",
+      "paths": [
+        "lib/scaffold/intake-workflow.ts",
+        ".github/workflows/intake.yml",
+        "test/intake-workflow.test.ts"
+      ],
+      "issue": 4327
+    }
+  ]
+}
