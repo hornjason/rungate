@@ -296,13 +296,23 @@ export function releaseCandidateVersion(prTitle: string | null): string | null {
 export function releaseCandidateRefs(prTitle: string | null, body: string, repoNameWithOwner: string): number[] {
   if (releaseCandidateVersion(prTitle) === null || !body) return [];
   const ranges = maskedRanges(body);
+  const refs = refsIssueNumbers(body, repoNameWithOwner, index => !ranges.some(r => index >= r.start && index < r.end));
+  return [...refs].sort((a, b) => a - b);
+}
+
+/**
+ * Every issue number a `Refs` keyword names in `body`, a list included (`Refs #1, #2 and #3`), for this
+ * repository, at an index `live` accepts. Reading only the first number let a second one through.
+ */
+export function refsIssueNumbers(body: string, repoNameWithOwner: string, live: (index: number) => boolean): Set<number> {
   const refs = new Set<number>();
-  for (const m of body.matchAll(/\brefs?\b[ \t]*[:(]?[ \t]*([\w.-]+\/[\w.-]+)?#(\d+)\b/gi)) {
-    if (ranges.some(r => m.index! >= r.start && m.index! < r.end)) continue;
+  for (const m of body.matchAll(/\brefs?\b[ \t]*[:(]?[ \t]*([\w.-]+\/[\w.-]+)?#(\d+)\b((?:[ \t]*(?:,|&|and)[ \t]*#\d+\b)*)/gi)) {
+    if (!live(m.index!)) continue;
     if (m[1] !== undefined && m[1].toLowerCase() !== repoNameWithOwner.toLowerCase()) continue;
     refs.add(Number.parseInt(m[2]!, 10));
+    for (const n of m[3]!.matchAll(/#(\d+)/g)) refs.add(Number.parseInt(n[1]!, 10));
   }
-  return [...refs].sort((a, b) => a - b);
+  return refs;
 }
 
 /** An issue a release candidate's PR refers to, as the tracker reads it (#4303). */
@@ -319,8 +329,10 @@ export interface ReleaseRefIssue {
  */
 /**
  * The files a release PR changes (RELEASING.md step 3): the bump, the standing line, the workflow pins.
- * The candidate exemption is decided from this diff as well as the title, so a code change titled as a
- * candidate still owes its closing reference (the title is author-written).
+ * The candidate exemption is decided from this diff as well as the title, so a change to source, tests
+ * or docs titled as a candidate still owes its closing reference (the title is author-written). The
+ * test is by path: it cannot tell a pin move from a logic edit inside package.json or a workflow, and
+ * says so rather than claim it can.
  */
 export function isReleaseBumpOnly(paths: readonly string[]): boolean {
   return paths.length > 0 && paths.every(p => p === "package.json" || p === "SUCCESS.md" || p.startsWith(".github/workflows/"));
@@ -742,12 +754,7 @@ export function refsLinkedConflicts(
   const ranges = maskedRanges(body);
   const live = (index: number) => !ranges.some(r => index >= r.start && index < r.end);
   const inThisRepo = (repo: string | undefined) => repo === undefined || repo.toLowerCase() === repoNameWithOwner.toLowerCase();
-  const refs = new Set<number>();
-  for (const m of body.matchAll(/\brefs?\b[ \t]*[:(]?[ \t]*([\w.-]+\/[\w.-]+)?#(\d+)\b/gi)) {
-    if (!live(m.index!) || !inThisRepo(m[1])) continue;
-    const issue = Number.parseInt(m[2]!, 10);
-    if (linked.has(issue)) refs.add(issue);
-  }
+  const refs = new Set<number>([...refsIssueNumbers(body, repoNameWithOwner, live)].filter(n => linked.has(n)));
   const phrases = new Map<number, string[]>();
   for (const m of body.matchAll(closingKeywordPattern())) {
     if (!live(m.index!) || !inThisRepo(m[2])) continue;

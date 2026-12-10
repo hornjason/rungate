@@ -21,6 +21,7 @@ import {
   isDependencyManifest,
   isUpdateBotBump,
   owesNoClosingReference,
+  refsLinkedConflicts,
   releaseCandidateRefs,
   updateBotAuthored,
 } from "../lib/closing-reference-audit";
@@ -372,6 +373,13 @@ describe("#4303: a release candidate's PR may close nothing when it refers to it
     expect(withPaths(["lib/x.ts"])?.kind).toBe("NO_ISSUE");
     expect(withPaths(["package.json", "SUCCESS.md", ".github/workflows/closing-references.yml"])).toBeNull();
     expect(withPaths([])?.kind).toBe("NO_ISSUE");
+  });
+
+  test("a Refs list is read whole: the second issue counts for the candidate exemption and for the #4180 conflict guard", () => {
+    expect(releaseCandidateRefs("chore(release): 0.8.63-rc.0", "Refs #100, #4191 and #7", "o/r")).toEqual([7, 100, 4191]);
+    const body = "Refs #100, #140\n\nMerging this must not close #140.";
+    expect(refsLinkedConflicts(new Set([140]), body, "o/r").map(c => c.issue)).toEqual([140]);
+    expect(refsLinkedConflicts(new Set([140]), "Refs #100. Closes #140", "o/r")).toEqual([]);
   });
 
   test("releaseCandidateRefs reads `Refs #N` of this repository outside code, only for a candidate's title", () => {
