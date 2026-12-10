@@ -770,6 +770,25 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
     expect(computeVerdict([...rows, { scId: "AC-3", verdict: "PASS" }], ["AC-2", "AC-3"]).verdict).toBe("PROVEN");
     expect(computeVerdict(rows, ["AC-2."]).verdict).toBe("INCONCLUSIVE");
   });
+  test("#4344: the code-read criteria are owed whatever the read-issue agent listed", () => {
+    const { mergeCriteria } = proveBlock<{
+      mergeCriteria: (a: unknown, d: unknown) => { id: string; text: string }[];
+    }>("PROVE-VERDICT", "{ mergeCriteria }");
+    const code = { ran: true, entries: [{ id: "SC-1", text: "SC-1: a" }, { id: "SC-2", text: "SC-2: b" }, { id: "SC-3", text: "SC-3: c" }] };
+    const agentList = [{ id: "SC-1", text: "SC-1: a" }, { id: "SC-2", text: "SC-2: b" }];
+    const rows = [{ scId: "SC-1", verdict: "PASS" }, { scId: "SC-2", verdict: "PASS" }];
+    // The agent dropped SC-3: alone it reads PROVEN, merged with the code reading it does not.
+    expect(computeVerdict(rows, [], agentList as never).verdict).toBe("PROVEN");
+    expect(computeVerdict(rows, [], mergeCriteria(agentList, code) as never).verdict).toBe("INCONCLUSIVE");
+    // A list-of-ids line the code read as id null stays unreadable, even if the agent gave it an id.
+    const listLine = { ran: true, entries: [{ id: "", text: "AC-1, 2, and 3: the three panels" }] };
+    expect(computeVerdict([{ scId: "AC-1", verdict: "PASS" }], [], mergeCriteria([{ id: "AC-1", text: "AC-1, 2, and 3: x" }], listLine) as never).verdict).toBe("INCONCLUSIVE");
+    // No code reading (refused or not run): the agent's list stands; a goal-record id the code did not read is kept.
+    expect(mergeCriteria(agentList, { ran: false, entries: [] })).toEqual(agentList);
+    expect(mergeCriteria(agentList, null)).toEqual(agentList);
+    expect(mergeCriteria([{ id: "SC-9", text: "t" }], { ran: true, entries: [{ id: "SC-1", text: "a" }] }).map(c => c.id)).toEqual(["SC-1", "SC-9"]);
+    expect(PROVE_SOURCE).toContain("issueData.successCriteria = mergeCriteria(issueData.successCriteria, criteriaEntriesResult)");
+  });
   test("prove.js re-validates through mergeRevalidated", () => {
     expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeRevalidated(allCriteriaResults, revalidateResult.criteriaResults)");
   });

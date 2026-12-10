@@ -38,6 +38,22 @@ const ISSUE_SCHEMA = {
   required: ['issueGoal', 'issueTitle', 'issueBody'],
 }
 
+const CRITERIA_ENTRIES_SCHEMA = {
+  type: 'object',
+  properties: {
+    ran: { type: 'boolean' },
+    entries: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string' }, text: { type: 'string' } },
+        required: ['id', 'text'],
+      },
+    },
+  },
+  required: ['ran', 'entries'],
+}
+
 const DEPLOY_CHECK_SCHEMA = {
   type: 'object',
   properties: {
@@ -284,6 +300,24 @@ Extract from the issue-get result:
 
 if (!issueData) return { status: 'GOAL_FAILED', message: `Could not read issue #${ISSUE}` }
 log(`Goal: "${issueData.issueTitle}" — UI ACs: ${issueData.hasUIACs ? 'yes' : 'no'}`)
+
+// The issue's own criteria with their ids, read by code (#4344): the agent above
+// still writes an {id, text} list from a prompt, and an id it drops or merges
+// would never be owed a PASS row. precompute-goal reads each checklist line's id
+// through lib/issue-extraction.ts (id null when a line states none or several);
+// computeVerdict owes every one of them, whatever the agent listed. When the
+// script refuses or cannot run, the agent's list stands alone, as before.
+const criteriaEntriesResult = await agent(`
+Run exactly this command and report what it prints:
+
+bun ${HARNESS_ROOT}/scripts/precompute-goal.ts --issue ${ISSUE} --repo ${ISSUE_REPO} --project-root ${shellQuote(PROJECT_ROOT)}
+
+It prints one JSON object. Copy goalData.successCriteriaEntries into "entries" exactly as printed
+(each { id, text }; an id of null becomes ""), and set "ran" to true. If the command exits non-zero
+or prints no goalData.successCriteriaEntries array, set "ran" to false and "entries" to [].
+Never write an entry yourself.
+`, { label: 'criteria-entries', phase: 'Goal', schema: CRITERIA_ENTRIES_SCHEMA })
+issueData.successCriteria = mergeCriteria(issueData.successCriteria, criteriaEntriesResult)
 
 // ── Resolve the project config, once, into this run's work directory ──
 // #1035: every prompt below used to name the project's config file by path.
@@ -813,6 +847,24 @@ function mergeRevalidated(prev, fresh) {
 function owedIdsOf(quinnNeeded) {
   return (Array.isArray(quinnNeeded) ? quinnNeeded : [])
     .map(e => (e && typeof e.id === 'string') ? e.id.trim() : '')
+}
+
+// The criteria computeVerdict owes: the code-read entries (precompute-goal) are
+// authoritative, so each is kept, an id-less one as "" (unreadable); the agent's
+// own entries add only ids the code did not read (a goal-record.json criterion).
+// An agent entry with no id is dropped when code read entries, because the code
+// has already listed that line. Without a code reading, the agent's list stands.
+function mergeCriteria(agentCriteria, detResult) {
+  const agentList = Array.isArray(agentCriteria) ? agentCriteria : []
+  const det = (detResult && detResult.ran === true && Array.isArray(detResult.entries)) ? detResult.entries : null
+  if (!det || det.length === 0) return agentList
+  const out = det.map(e => ({ id: typeof e?.id === 'string' ? e.id.trim() : '', text: String(e?.text ?? '') }))
+  const seen = new Set(out.map(e => e.id).filter(Boolean))
+  for (const c of agentList) {
+    const id = typeof c?.id === 'string' ? c.id.trim() : ''
+    if (id && !seen.has(id)) { out.push(c); seen.add(id) }
+  }
+  return out
 }
 
 // requiredIds: ids owed a PASS row (see owedIdsOf). criteria: the issue's
