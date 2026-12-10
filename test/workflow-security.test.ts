@@ -470,9 +470,9 @@ describe("validate-workflow.ts — TDZ reads at any column (#585)", () => {
     // The same run, against the real file. #585's whole subject is a detector
     // that is green on a real workflow; widening it must not buy red on one (prove.js).
     const real = run(VALIDATOR, PROVE_JS);
-    expect(ship.out, "the widened detector reports a TDZ in real prove.js").not.toContain("TDZ:");
-    expect(ship.code, ship.out).toBe(0);
-    expect(ship.out).toContain("PASSED");
+    expect(real.out, "the widened detector reports a TDZ in real prove.js").not.toContain("TDZ:");
+    expect(real.code, real.out).toBe(0);
+    expect(real.out).toContain("PASSED");
 
     // …and the clean verdict has to be a verdict about something. A real workflow may have
     // no textual forward reference at all, so "no TDZ" is green
@@ -483,10 +483,10 @@ describe("validate-workflow.ts — TDZ reads at any column (#585)", () => {
     // reports how many of the module declarations it FOUND it was able to
     // track, because a name re-bound in an inner scope is dropped rather than
     // resolved and a drop nobody can see is a drop nobody can read.
-    const coverage = ship.out.match(
+    const coverage = real.out.match(
       /TDZ check: no temporal dead zone issues — (\d+) of \d+ module declaration\(s\) tracked, (\d+) reference\(s\) scanned/,
     );
-    expect(coverage, `the TDZ check reported no coverage at all:\n${ship.out}`).not.toBeNull();
+    expect(coverage, `the TDZ check reported no coverage at all:\n${real.out}`).not.toBeNull();
     const declared = Number(coverage![1]);
     const references = Number(coverage![2]);
     expect(declared, "the scan tracked no declarations in prove.js").toBeGreaterThan(0);
