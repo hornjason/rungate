@@ -57,8 +57,7 @@
  * cannot import this. Until #2688 it carried a hand copy; now
  * `scripts/build-workflow-launch.ts` bundles this module's code into
  * `workflows/ship.run.js`, and `test/gate-refusal-currency.test.ts` runs
- * the launch file's bundled copy and this module over one input matrix, as
- * `test/suite-measurement-parity.test.ts` does for `suiteCurrency`.
+ * the launch file's bundled copy and this module over one input matrix.
  */
 
 /** What a gate run reported back: the names it measured and the ones it failed. */

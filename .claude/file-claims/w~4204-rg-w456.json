@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4204-rg-w456",
+      "paths": [
+        "test/discovery-ac-validation.test.ts",
+        "test/evidence-satisfiability.test.ts",
+        "test/gate-check-audit.test.ts",
+        "test/gate-refusal-currency.test.ts",
+        "test/gate-vacuous-checks.test.ts",
+        "test/hill-climb-section-selector.test.ts",
+        "specs/HARNESS-STANDARD.md",
+        "evals/ai-review-control/base-keeps.txt"
+      ],
+      "issue": 4204
+    }
+  ]
+}

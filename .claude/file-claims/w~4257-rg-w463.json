@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4257-rg-w463",
+      "paths": [
+        "lib/scaffold/pre-push-hook.ts",
+        "test/pre-push-hook.test.ts"
+      ],
+      "issue": 4257
+    }
+  ]
+}

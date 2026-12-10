@@ -727,3 +727,72 @@ describe("#4106: productionSuppression passes the verifier only where a ballot d
     expect(unnamed?.(REWORDED).demote).toBe(false);
   });
 });
+
+describe("#4226: the split gate also accepts the file:line the `split to #N` reply quotes", () => {
+  // The successor is written against main's line numbers; the finding's line is the PR head's.
+  const MAIN_BODY = `The slash test, ${FILE}:${LINE - 10}-${LINE - 1}.`;
+  const staleBody = { state: "open", author: ACCOUNT, body: MAIN_BODY };
+
+  test("body quotes another range, the pipeline reply quotes the finding's line: demotes, and the reason says the reply", () => {
+    const r = read(threadsText({ issue: staleBody, reply: `split to #3876: ${FILE}:${LINE}` }));
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.detail.join("\n")).toContain("the reply quotes");
+  });
+
+  test("the same reply from another account does not demote", () => {
+    const r = read(threadsText({ issue: staleBody, reply: `split to #3876: ${FILE}:${LINE}`, login: "someone-else" }));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("a reply quoting another line, another file, or no file:line does not demote", () => {
+    for (const reply of [`split to #3876: ${FILE}:${LINE + 300}`, `split to #3876: lib/other.ts:${LINE}`, "split to #3876"]) {
+      expect(read(threadsText({ issue: staleBody, reply })).outcome, reply).toBe("BLOCKED");
+    }
+  });
+
+  test("a reply that quotes the line but names no issue, or another issue than the fetched one, does not demote", () => {
+    const parsed = JSON.parse(threadsText({ issue: staleBody, reply: `split to #9999: ${FILE}:${LINE}` }));
+    expect(read(JSON.stringify(parsed)).outcome).toBe("BLOCKED");
+    // the quote sits in a different reply than the one naming #3876
+    const two = JSON.parse(threadsText({ issue: staleBody }));
+    two[0].replies.push({ body: `${FILE}:${LINE}`, bot: false, login: ACCOUNT });
+    expect(read(JSON.stringify(two)).outcome).toBe("BLOCKED");
+  });
+
+  test("the reply's quote does not revive a closed issue", () => {
+    const r = read(threadsText({ issue: { ...staleBody, state: "closed" }, reply: `split to #3876: ${FILE}:${LINE}` }));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("the body-only case keeps demoting, and its reason names the body", () => {
+    const r = read(threadsText());
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.detail.join("\n")).toContain("its body quotes");
+  });
+});
+
+describe("#4226: the reply's quote is bound to the pipeline account and to the issue it names", () => {
+  const staleBody = { state: "open", author: ACCOUNT, body: `${FILE}:${LINE - 10}-${LINE - 1}` };
+
+  test("another account's quoting reply beside the pipeline account's bare reply does not demote", () => {
+    const parsed = JSON.parse(threadsText({ issue: staleBody, reply: "split to #3876" }));
+    parsed[0].replies.push({ body: `split to #3876: ${FILE}:${LINE}`, bot: false, login: "someone-else" });
+    expect(read(JSON.stringify(parsed)).outcome).toBe("BLOCKED");
+  });
+
+  test("one reply naming two issues: each quote belongs to its own issue", () => {
+    const closed = { state: "closed", author: ACCOUNT, body: "x" };
+    // #1111 is open and is named first; the quote after #3876's mark is #3876's (closed), not #1111's
+    const a = JSON.parse(threadsText({ issue: closed, reply: `split to #1111: lib/other.ts:9; split to #3876: ${FILE}:${LINE}` }));
+    a[0].issues["1111"] = staleBody;
+    expect(read(JSON.stringify(a)).outcome).toBe("BLOCKED");
+    // and the quote before #3876's mark is #1111's (closed), not #3876's
+    const b = JSON.parse(threadsText({ issue: staleBody, reply: `split to #1111: ${FILE}:${LINE}; split to #3876: lib/other.ts:9` }));
+    b[0].issues["1111"] = closed;
+    expect(read(JSON.stringify(b)).outcome).toBe("BLOCKED");
+    // control: each quote beside its own open issue demotes
+    const ok = JSON.parse(threadsText({ issue: staleBody, reply: `split to #1111: lib/other.ts:9; split to #3876: ${FILE}:${LINE}` }));
+    ok[0].issues["1111"] = closed;
+    expect(read(JSON.stringify(ok)).outcome).toBe("CLEAN");
+  });
+});

@@ -26,6 +26,245 @@ Every issue follows the same loop. No improvisation. Each step invokes a skill o
 
 ---
 
+## Deliberately not adopted
+
+Retired by ADR-051 (#4112, CRC-M21), 2026-12-08. Jason's direction is on #3005:
+"i would say retire adr, have we tested on dashboard with UI work and how UI testing is done? I agree our solution now
+looks better , quicker and more robust with less tokens probably"
+(https://github.com/hornjason/rungate/issues/3005#issuecomment-7526098306).
+Each criterion below read the ship pipeline (the workflow, its launch builder or its mode switch),
+which CRC-M20 deletes and no lane runs. It is unticked, not deleted, the way CRC-M19 retired CRC-M18:
+its line stays where it was written, and its proving test is deleted with the file it read in a later row of
+ADR-051's Decomposition. The ADR counted 67 here on `3db39b6a`; 65 were retired at first, #4199 retired 11 more (SC-560 to SC-1853), #4201 retired 8 more, #4204 retired 18 more (SC-670, SC-671, SC-1721 to SC-1730, SC-1869, SC-2046 to SC-2048, SC-2050, SC-2051), and #4206 retired 6 more (SC-576, SC-1459, SC-1460, SC-1841 to SC-1843; its other 11 are in HARNESS-GATES.md and CONFIG-DIRECTORY-STRUCTURE-SPEC.md), #4205 retired 2 more (SC-855, SC-1474), and #4208 retired 13 more (SC-1746, SC-1747, SC-1797 to SC-1805, SC-1854, SC-1855; its SC-407 is in INSTRUCTION-COMPLIANCE-SPEC.md), and #4213 retired 1 more (SC-621; its SC-1719 is in GATE-CONTRACTS-SPEC.md), 125 in all. Each of those, SC-621 included, names a test that reads the pipeline and is deleted or trimmed in its row, so its tick would sit over a missing file. SC-1487 stays ticked: it is already superseded by SC-2775 and reads no file. SC-621 was kept ticked until #4213, because `test/harness-standard-security.test.ts` reads only ticked lines of its section; that row trimmed the test to SC-622 and SC-623 and unticked it. If a measured
+miss turns up, it is a new criterion with its own evidence, never a re-tick of one of these.
+
+The last 19 rows (SC-540 to SC-1777) are criteria that named a test, not the workflow: each test read the ship workflow and is deleted with it (#4200, the second group of ship pipeline tests), so the criterion lost its only claim. SC-611 and SC-612 were already unticked and lose nothing further.
+
+The 5 rows SC-1461 to SC-2004 are criteria that named a test, not the workflow: `test/decomposition-waves.test.ts` and `test/consumer-ceremony-fixture.test.ts` each slice a marked block out of `workflows/ship.js` and execute it, and both are deleted with the pipeline (#4203, group 3 of the ship workflow readers), so each criterion lost its only claim.
+
+
+| Criterion | What it asserted |
+|---|---|
+| SC-503 | the token was `ac.length`, which the file has never contained; the limit is a named constant, so asserting… |
+| SC-539 | the auto-merge is removed, not relocated |
+| SC-541 | the commit step and the prior-branch merge both refuse the default branch |
+| SC-542 | the PR head is derived from the run, not read back out of a checkout |
+| SC-543 | a branch name reaching a shell is validated, and both copies are executed against the same inputs |
+| SC-555 | one collection implementation, and no gate is pointed at a directory whose contents are not on the branch |
+| SC-556 | both remediation loops collect before they commit, which is the half that was missing |
+| SC-557 | a recommit that committed nothing is a result the workflow sees, not a string it accepts |
+| SC-559 | a destination is allowlisted and quoted, never sanitised into something that looks acceptable |
+| SC-571 | runImplement's single-agent success pairs its own worktree with its own filesChanged, so a remediation… |
+| SC-572 | the collector refuses a caller that did not say what to collect, while an empty list stays an ordinary… |
+| SC-575 | the reply must say the write happened, the run stops at the commit step when it does not, and the agents… |
+| SC-589 | the verdict handed to the recorder is the one Quinn returned, a reply that is not a verdict is FAIL rather… |
+| SC-566 | the verdict is read at the point that decides whether the run proceeds, and anything that is not a… |
+| SC-567 | the reviewer is pinned to a commit the workflow validated, instead of diffing the HEAD of whatever… |
+| SC-583 | the security record is compared against the commit the run is about to open a PR for, rather than trusted… |
+| SC-584 | a mismatch is a named refusal on the same path as every other security failure, not a warning in the log |
+| SC-586 | `buildCommit` names the commit the PR is opened from, because a stale `buildCommit` is the same defect in… |
+| SC-603 | the Ship regression round's new tip is compared against the reviewed commit after `recommit-ship`, not… |
+| SC-604 | the Ship-round mismatch returns SHIP_FAILED on the path the Verify-side mismatch already uses, and no… |
+| SC-607 | every spawn goes through the one wrapper that brackets it |
+| SC-608 | no prompt derives a duration from a file timestamp any more |
+| SC-629 | the agent is told how to record a wait, and the grade schema declares the field, so the measurement is not… |
+| SC-611 | the verdict-to-status map is one named block the return calls, and a skipped prove reports an unproven… |
+| SC-612 | the bare unqualified status literal is gone from the file, so no status it returns is a strict prefix of… |
+| SC-631 | refusals are collected and ranked at one site, and the status literal appears exactly once in the file so… |
+| SC-633 | the PR is opened as a draft and undrafted only at the terminal, and the readiness decision is its own… |
+| SC-636 | the recorded draft state is what the PR step reported, three-valued so "nobody looked" is distinguishable… |
+| SC-642 | one binding turns (success criteria, ACs, deferrals) into a list of refusal strings; every criterion maps… |
+| SC-643 | an uncovered run refuses before the implement phase, and the refusal QUOTES each uncovered criterion… |
+| SC-644 | a STABLE partition that keeps what could falsify the work, not what came first; with no acceptance… |
+| SC-650 | every success criterion gets an id an AC can cite, assigned positionally when the issue does not number… |
+| SC-651 | attribution is read from coversCriteria, and specElement can only ever add coverage for an id the criteria… |
+| SC-652 | the Discovery schema REQUIRES it, so the structured-output layer makes the model produce it; an optional… |
+| SC-653 | the prompt states that the run refuses, names the two fields apart, and says there is no way past it |
+| SC-1446 | a remediation round that implemented nothing ends the run and carries the agent's own findings because the… |
+| SC-1448 | the check runs again where both implement paths have converged and every worktree the run will commit from… |
+| SC-2049 | the format is stated in `BUILD_RESULT_SCHEMA`'s `filesChanged` description and in the marcus implement… |
+| SC-664 | the destination is decided rather than assumed, in a marked block that can be extracted and EXECUTED,… |
+| SC-665 | computed BEFORE the collection and used for both the destination and `commitDir`, so staging in one… |
+| SC-666 | every candidate goes through the existing allowlist; the chooser must not become a way around it, since… |
+| SC-668 | the rules the state schema applies are checked at the phase that can still act on them, in a marked block… |
+| SC-669 | called before setup, before the scope gate and before any brief, because a rule enforced after the… |
+| SC-672 | the prompt states the rule rather than only enforcing it; refusing a model for something it was never told… |
+| SC-673 | the chooser is a marked block rather than an inline ternary, so the four reachable states are extracted… |
+| SC-674 | the did-not-run fact is observed where the gate runs, not inferred from the ceremony tier or from whatever… |
+| SC-675 | the result starts as no verdict at all; a run that skipped the gate must not be carrying something a… |
+| SC-676 | one refusal, reading the computed verdict, above the operator log, so a gate that answered with nothing… |
+| SC-688 | the floor is a marked block rather than an inline ternary, so the whole (tier, hasUI) table is extracted… |
+| SC-689 | the chooser is APPLIED to the tier the phases read, at one site, below the downgrade; a floor that is… |
+| SC-690 | the existing CLI downgrade survives the change, because replacing a broken one-way clamp with a guard that… |
+| SC-853 | a marked guard treats an empty `filesChanged` from a SUCCESSFUL implement as a failure and stops the run.… |
+| SC-854 | the refusal "reported success and changed no files" NAMES what the agent said it did; on the measured run `testOutput` explained the… |
+| SC-867 | the refusal moved below the loop rather than gaining a currency term, and exhaustion holding findings… |
+| SC-871 | a run refuses before IMPLEMENT when the issue has an open PR this run is not standing on, and resuming… |
+| SC-872 | the issue number and repo slug are validated before they are interpolated into the lookup command, and… |
+| SC-2121 | the COMMIT phase reads its subject from a file rather than composing one, so the issue title crosses… |
+| SC-878 | every terminal failure status is produced by shipFailed or terminalFailure, both of which preserve,… |
+| SC-879 | worktrees are recorded inside timedAgent, the one place every agent reply passes, by walking the reply… |
+| SC-881 | every equivalent spelling of a path maps to one claim key by dropping empty and dot segments in a single… |
+| SC-1465 | the schema has a field for the answer and the prompt names that field, so the ordering instruction has… |
+| SC-1473 | the implement reply reports which instruction it worked from and the schema requires it so a substitution… |
+| SC-2772 | the ship launch file is generated from `workflows/ship.js`, parses, keeps the `meta` literal and the… |
+| SC-2773 | every ship `scriptPath` documented in this repository names the generated launch file; a test fails on any… |
+| SC-2775 | `workflows/ship.js` carries no hand copy of `lib/`: each copied function is bundled from its module, and a… |
+| SC-540 | the push scanner in `test/ship-never-writes-main.test.ts` found no push naming main or master, over the ship workflow's shell |
+| SC-558 | `test/ship-remediation-commits.test.ts` found exactly two remediation blocks in the ship workflow |
+| SC-573 | the ship collector and `runImplement` were extracted from the workflow and run |
+| SC-613 | the verdict-to-status map was extracted from the ship workflow and run over every verdict, none a strict prefix of another |
+| SC-614 | a mutant status map where PROVEN returns the SKIP status was caught |
+| SC-634 | `pr-ready` ran before the ship gate, and every terminal status the run can report was ranked |
+| SC-677 | the ship workflow's own statements were executed in source order by `test/ship-scope-verdict.test.ts` |
+| SC-678 | each `xResult = { result: 'PASS' }` in the ship workflow was paired with an observed result |
+| SC-1436 | the pull-request step sat on a path every ship run reaches |
+| SC-1437 | the step moved back inside the else arm was refused |
+| SC-1438 | no arm of the ship workflow opened a pull request itself |
+| SC-1439 | the pull-request block's enclosing chain was exactly the program |
+| SC-1771 | a red CI left the ship workflow's pull request a draft and named the failure |
+| SC-1772 | a CI reading that is not a pass was not a pass, however malformed |
+| SC-1773 | no CI reading at all was not a pass |
+| SC-1774 | a project with no workflows had no CI to wait for |
+| SC-1775 | removing the CI condition undrafted a run CI called red |
+| SC-1776 | `pr-ready` was chained behind `ci-status`, never issued alone |
+| SC-1777 | the SHA and the workflow count came from the shell, not the agent |
+| SC-560 | the collect-destination validator is executed rather than grepped, because "ship.js contains collectDestination" stays true after the body is reduced to `return dir` |
+| SC-632 | the failure ledger is executed over the real run's recorded failures, and a gate that failed and then healed to PASS is not reported as failed |
+| SC-667 | the branch guard is asserted intact by the same suite that fixes the thing it refused, so ship never commits to the default branch |
+| SC-691 | ship.js's own tier statements are executed in source order, so the downgrade cannot overwrite the floor |
+| SC-692 | the real source is accepted and the `if (false)` mutant is refused, in one test, so a refusal that fired for every input could not buy green |
+| SC-693 | the wrapper is outside the markers: the marked bytes are byte-identical between the real source and the mutant |
+| SC-1849 | the local-env step is on a path every Verify reaches (brace depth over a literals-blanked view) |
+| SC-1850 | the same check refuses the step put back inside a conditional, the mutation performed rather than argued |
+| SC-1851 | the prompt carries both commands, forbids a typed verdict and names none of the flags the recorder refuses |
+| SC-1852 | the api and ui clauses reach the local-env clause, one producer of the wording, and no config file named |
+| SC-1853 | the call site measures the worktree, not main |
+| SC-1461 | a dependent sub-issue waits for its foundation: dependsOn produces topological waves, executed against both copies |
+| SC-1462 | independent sub-issues still run in parallel, the positive control on the plan and on the dispatcher's measured spawn order |
+| SC-1463 | a dependency cycle is refused and spawns no agent at all |
+| SC-1464 | the inline copy of the wave planner and the library agree over a twelve-case matrix |
+| SC-2004 | the consumer fixture is read through the harness's own loader and the pipeline's four tier statements are extracted and executed over it |
+| SC-610 | AC-1 is enforced by parsing ship.js rather than grepping it, so converting one call site of thirty-nine does not pass |
+| SC-646 | the AC-COVERAGE block is extracted from ship.js by marker and executed, and a rename aborts the file rather than passing it |
+| SC-654 | the regression fixture is read from disk, copied verbatim out of the failing run's journal, not written from imagination |
+| SC-1810 | the library and ship.js's inlined mirror of the argument-shape refusals agree on every case, in message as well as verdict |
+| SC-1811 | each of the four arguments stops the ship run by name, before any agent is spawned |
+| SC-1812 | a run with four good arguments is not refused (the control for SC-1811) |
+| SC-1813 | an absent root and an unusable one are told apart |
+| SC-1814 | passing `slug` instead of `repo` still works, and `issueRepo` is still checked |
+| SC-670 | every case runs through the real schema as well as the copy, and the assertion compares the two verdicts, so neither may drift in either direction |
+| SC-671 | the matrix is itself checked for coverage of every rule the schema can raise, because a parity table that quietly misses a rule proves parity on the rules it has… |
+| SC-1721 | eight shapes of silence are each asserted UNMEASURED with a reason, and a real PASS reading still reports PASS so "always UNMEASURED" does not satisfy the row |
+| SC-1722 | a FAIL with no ids is still a FAIL carrying a blocker saying it cannot name what to fix, because an empty blocker list reads identically to a clean run |
+| SC-1723 | a PASS carrying broken ACs is a contradiction, and the branch it shares with `prevalidationViolations` is asserted in both files |
+| SC-1724 | the reading is stamped at scope and refused on at VERIFY+, so the gate does not check it at scope |
+| SC-1725 | a gate refusal naming the pre-validation outranks the reading it carries, and an unrelated scope failure is not a blocker of the evidence |
+| SC-1726 | ship.js's own `if (DRY_RUN)` block is executed over a planted run, and the AC count is re-measured against a one-AC discovery so a hard-wired literal fails |
+| SC-1727 | the `SCOPE_FAILED` return precedes the `DRY_RUN` block, which is asserted by index rather than assumed |
+| SC-1728 | `GATE_RESULT_SCHEMA` is evaluated rather than grepped, and the prompt must ask for the reading rather than for an opinion |
+| SC-1729 | #59 SC-5, enumerated over the executed prefix with a planted positive control |
+| SC-1730 | each marker appears exactly once and the block runs on every run; a duplicated marker is refused rather than silently sliced |
+| SC-1869 | both copies of the refusal-currency rule (the library's and ship.js's inlined one) give the same answer on thirteen rows, one of them with a name in both lists |
+| SC-2046 | the guard is extracted from its markers and executed at the implement result read, over an element at a non-zero index, a non-string, an empty string and six annotation shapes… |
+| SC-2047 | the refusal names the annotation and quotes the bare path, and an element from which no bare path can be recovered says so rather than splicing `""` into the sentence… |
+| SC-2048 | the real decomposed-ship block is run and what it forwards is handed to the real `auditWorktreeClaims`, with a control case feeding the annotated element to the audit directly… |
+| SC-2050 | a path carrying a genuine shell metacharacter keeps the staging sentence unchanged and the annotated path gets the annotation sentence… |
+| SC-2051 | `filesChangedShapeRefusal` short-circuited in a mutant copy of ship.js lets the annotated fixture reach the collection audit again, proven by running the mutant's own decomposed block |
+| SC-855 | the guard is extracted by marker and executed, through the real `runDecomposedShip` block, so one sub-issue that changed nothing fails the batch and the refusal is attributed to it, with a positive control… |
+| SC-1474 | a relayed request does not replace the brief and the brief alone still works, driven over the extracted prompt builder with a positive control so a prompt that ignores every input cannot pass |
+| SC-1841 | the prompt's own two commands refuse a run that measured nothing, end to end through the text an agent is handed |
+| SC-1842 | a runner that executed nothing is refused the same way, asserted separately so one decider cannot wear two names |
+| SC-1843 | reintroducing `--failures` into the prompt turns the test red |
+| SC-576 | the commit-state guard is extracted and executed, and the merge is proven against a state that already carries a security verdict |
+| SC-1459 | the commit-state guard's marked region and the call site's consumption of the refusal are read off the parse, not matched as text |
+| SC-1460 | a conditional `return` above a marked block leaves it reachable and an unconditional one does not, both executed, so the limit of the reachability claim is assertions and not a sentence |
+| SC-1746 | the timing instruction passes the call site's phase and omits it when there is none, extracted from ship.js and executed |
+| SC-1747 | the artifact the viewer reads is the artifact ship.js writes, joined by an execution over one file |
+| SC-1797 | a caller's own reason comes back verbatim from the terminal funnel, and whitespace-only is not a reason |
+| SC-1798 | each shape the existing call sites pass to the terminal funnel is read |
+| SC-1799 | an empty list is absence, not an empty reason |
+| SC-1800 | with nothing at all the funnel names the absence and blames its own file |
+| SC-1801 | the funnel puts the reason on the result and never over a real one |
+| SC-1802 | an implement phase that returned nothing says so, driven through the real control flow |
+| SC-1803 | an implement phase that failed silently is a different sentence |
+| SC-1804 | the deny-list refusal reaches the result instead of only the log |
+| SC-1805 | a commit step with no SHA says which of the two things happened |
+| SC-1854 | every state path the probe sends an agent to is one the schema declares |
+| SC-1855 | the path walker can say no: the old name and the new one differ |
+| SC-605 | the ship round moves the branch past the review and refuses, while a ship round that changes nothing still ships; read out of ship.js by `test/security-verdict-blocks.test.ts`, whose ship.js cases were deleted (#4207) |
+| SC-624 | with the re-review removed from a mutant copy of ship.js the run still reached the PR step; the mutant was built from ship.js by `test/security-verdict-blocks.test.ts`, whose ship.js cases were deleted (#4207) |
+| SC-1426 | ship.js's inlined deny-list copy and the library agree; `test/scope-denylist.test.ts` kept its library cases (SC-1423 to SC-1425) and lost the ship.js and bundle readers (#4207) |
+| SC-2117 | both terminal funnels take the restore step; `test/run-branch-restore-exits.test.ts` sliced them out of ship.js and is deleted (#4207) |
+| SC-2118 | the restore shell is one binding and silence is UNMEASURED on both paths; same test, same deletion (#4207) |
+| SC-1445 | the same spawn resolves to the same root from two different cwds; `test/worktree-repo.test.ts` kept its library cases and lost this one (#4210) |
+| SC-1535 | pathRefusal parity; `test/workflow-security-integration.test.ts` kept its library cases and lost this one (#4210) |
+| SC-1545 | ship.js produces the list and run-gate.ts persists it; `test/worktree-repo-gate.test.ts` kept its library cases and lost this one (#4210) |
+| SC-1560 | a default branch and a detached HEAD refuse, and say different things; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1561 | only a wave with a successor is integrated; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1562 | wave 1's file is in wave 2's checkout, and absent without the commit; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1563 | a wave with no accepted output is not collected or committed; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1564 | a wave with a successor is collected and committed, and not pushed; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1565 | a commit that lands on another ref is a failure, not a success; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1566 | a collect that moved nothing does not produce an empty commit; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1567 | each wave but the last is integrated, with only its accepted output; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1568 | a failed wave integrates nothing, and so does a single wave; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1569 | a wave that cannot be integrated fails the run rather than dispatching on; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1570 | a checkout the run may not commit onto refuses before anything spawns; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1571 | a wave carrying a foreign worktree is not staged at all; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1748 | ship.js runs end to end in well under a second and returns a terminal status; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1749 | the meta export is removed by slicing its literal - and a script without one is refused; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1750 | each declared tier produces a different run - and a UI project floors LIGHT to STANDARD; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1751 | a dry run stops after scope and a full run reaches Implement; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1752 | ship.js's unschemaed call sites are named; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1753 | ship.js's real run has no backwards phase - and declaring ahead is not a violation; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1754 | a planted backwards phase is caught - and so is a phase the order does not know; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1755 | an agent that has escaped its phase is caught - in the backwards direction only; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1756 | a planted violation in ship.js itself is caught by the running harness; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1757 | five runs with the same inputs produce one identical call graph; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-2084 | all four committed-by-branch cells are separate outcomes; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2085 | committed true onto another ref names both, and does not claim the commit failed; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2086 | committed false naming main names main and the run ref; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2087 | committed false on the run ref reports the commit, and invents no branch; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2088 | committed false with no branch at all names no branch; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2089 | the shared checkout is re-read before each wave after the first; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2090 | a checkout that moved off the run ref refuses, and that wave spawns nothing; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2091 | a re-established ref is the one the next wave commits onto; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2163 | the relocated `primaryBranchBefore` declaration is refused, and real ship.js exits 0; the mutant was built from ship.js by `test/validate-workflow-tdz.test.ts`, whose ship.js cases were deleted (#4209) |
+| SC-2165 | the TDZ scan's coverage line over real ship.js tracks more than the pre-#598 class and names the untracked ones; same test, same deletion |
+| SC-2166 | no name the pre-#598 class covered has been dropped from ship.js's tracked set; same test, same deletion |
+| SC-2177 | ship.js runs `scripts/check-launch-base.ts` as a step of its own; read out of ship.js by `test/unit/launch-base-wiring.test.ts`, deleted (#4209) |
+| SC-2178 | the launch-base check runs before the issue is read and before any role agent; same test, same deletion |
+| SC-2179 | a same-checkout reading clears and the four others each refuse, driven over the block cut from ship.js; same test, same deletion |
+| SC-2180 | a reply that reported nothing is UNMEASURED; same test, same deletion |
+| SC-2181 | every field the launch-base reader reads is declared in the reply schema; same test, same deletion |
+| SC-2182 | a SAME_CHECKOUT claim carrying a non-zero exit is a contradiction; same test, same deletion |
+| SC-2183 | a launch-base refusal ends the run through the terminal funnel; same test, same deletion |
+| SC-2184 | with no reading injected the real script refuses, run through the ship workflow harness; same test, same deletion |
+| SC-2006 | the prohibition on reading the tier back is counted, with a positive control; `test/consumer-tier-gated-subsystems.test.ts` was deleted (#4212) |
+| SC-2007 | the downgrade, the floor call and the tier raise are each located exactly once before a mutant is built; `test/consumer-tier-downgrade-mutation.test.ts` was deleted (#4212) |
+| SC-2008 | every subsystem block is byte-identical between ship.js and the restored-downgrade mutant; same test, same deletion |
+| SC-2009 | exactly four tier-gated observations turn red against the mutant, and one stays green; same test, same deletion |
+| SC-2005 | the consumer config is one fact in one place, `loadRungateConfig(FIXTURE_ROOT)`; `test/helpers/consumer-ship-sites.ts` was deleted (#4217) |
+| SC-2056 | the round-trip cases go red when the defect is put back, a mutant of ship.js; `test/evidence-command-shell-mutation.test.ts` was deleted (#4217) |
+| SC-2057 | the mutant builder refuses to no-op; same test, same deletion |
+| SC-2120 | ship.js composes no commit subject and carries no copy of the grammar; `test/commit-subject-quoting.test.ts` was trimmed to its library cases (#4217) |
+| SC-621 | the re-review loop is one marked, reachable region of ship.js with its cap declared once; read out of ship.js by `test/harness-standard-security.test.ts`, which kept SC-622 and SC-623 and lost this one (#4213) |
+| SC-1440 | the positive control and the measured regression iterate one constant of ship.js blocks; both groups that read `workflows/ship.js` were deleted from `test/reachability-refusals.test.ts` (#4215) |
+| SC-553 | a test file may not use SC numbering that belongs to no spec (CONFIG-DRIVEN-TESTING-SPEC.md); `test/spec-compliance.test.ts`, which graded `workflows/ship.js`, was deleted (#4219) |
+| SC-2774 | the four pure core modules each export a core that imports nothing; `scripts/build-workflow-launch.ts` and `test/workflow-launch-build.test.ts` were deleted with the generated launch file (#4219) |
+
+Group 7 of the ship workflow readers (#4207) deleted `test/run-branch-restore-exits.test.ts` and `test/slug-derivation.test.ts`, and trimmed to their library cases `test/run-branch-start.test.ts`, `test/scope-denylist.test.ts`, `test/security-verdict-blocks.test.ts`, `test/source-slice-structural.test.ts`, `test/spec-compliance-config.test.ts`, `test/stale-fail-rereview.test.ts` and `test/strip-js-comments.test.ts`. The rows above are the criteria that lost their only claim (group 9, #4209, added SC-2163, SC-2165, SC-2166, SC-2177 to SC-2184 and the rows in the other two specs; it deleted `test/unit/launch-base-wiring.test.ts`, `test/unit/run-branch-wiring.test.ts`, `test/verify-deletion-enforcement.test.ts`, `test/verify-fanout.test.ts`, `test/wave-claim-propagation.test.ts` and trimmed `test/validate-workflow-tdz.test.ts`, `test/unit/root-canonicality.test.ts`, `test/unit/workflow-state-guard.test.ts`, `test/unit/worktree-isolation.test.ts`); the rest of those files' criteria keep a claim and stay ticked.
+
+Group 10 of the ship workflow readers (#4210) deleted `test/wave-integration.test.ts` and `test/workflow-contracts.test.ts`, and trimmed to their library cases `test/workflow-security-integration.test.ts`, `test/worktree-repo-field-meaning.test.ts`, `test/worktree-repo-gate.test.ts` and `test/worktree-repo.test.ts`. The 33 rows that follow the group 7 rows above are the criteria that lost their only claim; the rest of those files' criteria keep a claim and stay ticked.
+
+Group 12 of the ship workflow readers (#4212) deleted `test/consumer-tier-gated-subsystems.test.ts` and `test/consumer-tier-downgrade-mutation.test.ts`, and trimmed to their library cases `test/discovery-branch-coverage.test.ts` (it now runs `lib/discovery-branch-points.ts` over a synthetic source), `test/contract-parity.test.ts`, `test/contract-parity-derivation.test.ts` and `test/consumer-no-rebuild-delegation.test.ts`. The 4 rows that follow SC-2184 above (SC-2006 to SC-2009) are the criteria that lost their only claim.
+
+Group 13 of the ship workflow readers (#4213) deleted no test file. It trimmed `test/phase-5.test.ts` (the SC-249 case that read ship.js; the other SC-249 case, on `.claude/agents` names, keeps that criterion ticked), `test/gate-env-expressibility.test.ts` (SC-1719) and `test/harness-standard-security.test.ts` (SC-621), and the row above is the criterion in this spec that lost its only claim. `test/line-citation-ratchet.test.ts` lost no case: it passes while ship.js exists, and its census is re-banked by the row that deletes the file (CRC-M20). `test/filing-plan.test.ts`, `test/github-create-gated.test.ts`, `test/prompt-doc-reads-conditional.test.ts` and `test/prove-self-heal-commit.test.ts` read no ship workflow file and pass with it absent.
+
+Group 14 of the ship workflow readers (#4215) trimmed to their library cases `test/reachability-refusals.test.ts` (the fixture cases of `lib/reachability.ts` stay; the two groups that ran it over `workflows/ship.js` are gone), `test/source-anchor-citations.test.ts` (the resolver cases now read a file the test plants) and `test/sync-spec-tests-paths.test.ts` (it no longer asserts `workflows/ship.js` exists). `test/reported-path-refusal-case-census.test.ts` was already deleted in group 6 (#4206); `test/rook-review-scope.test.ts`, `test/sc-drift.test.ts`, `test/structure.test.ts` and `test/suite-binding-mutation.test.ts` only name ship.js in a comment or in a fixture they plant, read nothing from it, and are unchanged. The last row of that table (SC-1440) is the one criterion of this group that lost its only claim. `specs/GATE-CONTRACTS-SPEC.md` cited `workflows/ship.js` by anchor, and SC-1718 (`test/gate-env-expressibility.test.ts`) and SC-1820 (`test/source-anchor-citations.test.ts`) read those citations: #4219 retired the citations with the file.
+
+---
 ## The Loop
 
 ```
@@ -240,7 +479,7 @@ If Discovery returns >6 ACs, the issue MUST be decomposed before implementation:
 
 This is not a judgment call. If AC count > 6, decomposition is mandatory and automatic.
 
-- [x] SC-503: workflows/ship.js contains [DECOMPOSE_REQUIRED, sub-issue, acs.length, MAX_ACS_PER_ISSUE = 6] — the token was `ac.length`, which the file has never contained; the limit is a named constant, so asserting the bare literal `6` would have passed on any stray 6 in a 1000-line file
+- [ ] SC-503: workflows/ship.js contains [DECOMPOSE_REQUIRED, sub-issue, acs.length, MAX_ACS_PER_ISSUE = 6] — the token was `ac.length`, which the file has never contained; the limit is a named constant, so asserting the bare literal `6` would have passed on any stray 6 in a 1000-line file
 
 **Output:**
 - ACs posted to GitHub issue via `gh issue comment` (BEFORE execution starts)
@@ -298,11 +537,11 @@ check code is pushed, not merged", with the merge verified at prove. A project t
 wants direct-to-main needs an explicit, off-by-default setting; it must not be the
 only path.
 
-- [x] SC-539: workflows/ship.js not contains [git merge ${worktreeBranch}, label: 'merge-and-push'] — the auto-merge is removed, not relocated
-- [x] SC-540: test/ship-never-writes-main.test.ts contains [pushCommands, every push names an explicit ref, no push names main or master] — the "every occurrence satisfies X" shape has no matcher, so the criterion names the test that evaluates it rather than restating the rule in prose nothing can check
-- [x] SC-541: workflows/ship.js contains [REFUSING: on $branch, SKIPPED MERGE: checkout is on $branch] — the commit step and the prior-branch merge both refuse the default branch
-- [x] SC-542: workflows/ship.js contains [const shipBranch = branchToReuse, --head ${shipBranch}] — the PR head is derived from the run, not read back out of a checkout
-- [x] SC-543: lib/workflow-security.ts contains [isSafeBranchName, SAFE_BRANCH] and workflows/ship.js contains [isSafeBranchName(shipBranch)] — a branch name reaching a shell is validated, and both copies are executed against the same inputs
+- [ ] SC-539: workflows/ship.js not contains [git merge ${worktreeBranch}, label: 'merge-and-push'] — the auto-merge is removed, not relocated
+- [ ] SC-540: test/ship-never-writes-main.test.ts contains [pushCommands, every push names an explicit ref, no push names main or master] — the "every occurrence satisfies X" shape has no matcher, so the criterion names the test that evaluates it rather than restating the rule in prose nothing can check
+- [ ] SC-541: workflows/ship.js contains [REFUSING: on $branch, SKIPPED MERGE: checkout is on $branch] — the commit step and the prior-branch merge both refuse the default branch
+- [ ] SC-542: workflows/ship.js contains [const shipBranch = branchToReuse, --head ${shipBranch}] — the PR head is derived from the run, not read back out of a checkout
+- [ ] SC-543: lib/workflow-security.ts contains [isSafeBranchName, SAFE_BRANCH] and workflows/ship.js contains [isSafeBranchName(shipBranch)] — a branch name reaching a shell is validated, and both copies are executed against the same inputs
 
 ### A remediation round's work reaches the branch (#155)
 
@@ -328,10 +567,10 @@ new worktree onto it, is deliberate: the remediation worktree is cut from
 `origin/main` and does not contain the round before it, so a replay would
 conflict with the work it re-derived.
 
-- [x] SC-555: workflows/ship.js contains [collectAgentWork, COLLECT-AGENT-WORK-START] and not contains [reimpl.buildResult?.worktreePath] — one collection implementation, and no gate is pointed at a directory whose contents are not on the branch
-- [x] SC-556: workflows/ship.js contains [collect-verify-regression, collect-ship-regression] — both remediation loops collect before they commit, which is the half that was missing
-- [x] SC-557: workflows/ship.js contains [parentSha, reCommit.commitSha === reCommit.parentSha] — a recommit that committed nothing is a result the workflow sees, not a string it accepts
-- [x] SC-558: test/ship-remediation-commits.test.ts contains [remediationBlocks, there are exactly two of them] — the sweeps are bounded by a positive control, so a slicer that stops matching fails loudly instead of passing vacuously
+- [ ] SC-555: workflows/ship.js contains [collectAgentWork, COLLECT-AGENT-WORK-START] and not contains [reimpl.buildResult?.worktreePath] — one collection implementation, and no gate is pointed at a directory whose contents are not on the branch
+- [ ] SC-556: workflows/ship.js contains [collect-verify-regression, collect-ship-regression] — both remediation loops collect before they commit, which is the half that was missing
+- [ ] SC-557: workflows/ship.js contains [parentSha, reCommit.commitSha === reCommit.parentSha] — a recommit that committed nothing is a result the workflow sees, not a string it accepts
+- [ ] SC-558: test/ship-remediation-commits.test.ts contains [remediationBlocks, there are exactly two of them] — the sweeps are bounded by a positive control, so a slicer that stops matching fails loudly instead of passing vacuously
 
 Collecting into `commitDir` rather than `PROJECT_ROOT` changed where the step
 can write. `PROJECT_ROOT` comes from the workflow's arguments; `commitDir` can
@@ -344,8 +583,8 @@ Allowlist and quoting are independent layers and neither is sufficient:
 quoting a path to another project still commits another project's files, and
 an allowlist that forgets to quote still executes a substitution.
 
-- [x] SC-559: workflows/ship.js contains [collectDestination, COLLECT-DESTINATION-START] and not contains [cd ${dest}] — a destination is allowlisted and quoted, never sanitised into something that looks acceptable
-- [x] SC-560: test/ship-collect-destination.test.ts contains [loadCollectDestination, new Function, shellQuote(dest)] — the validator is executed rather than grepped, because "ship.js contains collectDestination" stays true after the body is reduced to `return dir`
+- [ ] SC-559: workflows/ship.js contains [collectDestination, COLLECT-DESTINATION-START] and not contains [cd ${dest}] — a destination is allowlisted and quoted, never sanitised into something that looks acceptable
+- [ ] SC-560: test/ship-collect-destination.test.ts contains [loadCollectDestination, new Function, shellQuote(dest)] — the validator is executed rather than grepped, because "ship.js contains collectDestination" stays true after the body is reduced to `return dir`
 
 The collection above was wired into both loops and still discarded the work,
 because what it was handed was `undefined`. `runImplement()` built
@@ -372,9 +611,9 @@ collector was being handed `undefined`, so the criteria below are carried by a
 suite that EXECUTES the collector and `runImplement` with injected
 dependencies, in the manner of SC-560.
 
-- [x] SC-571: workflows/ship.js contains [agentResults: [{, One shape for both of runImplement's paths] — runImplement's single-agent success pairs its own worktree with its own filesChanged, so a remediation round hands the collector the same shape the decomposed path does
-- [x] SC-572: workflows/ship.js contains [!Array.isArray(results), a caller that cannot say what to collect is a failure] — the collector refuses a caller that did not say what to collect, while an empty list stays an ordinary success, so the two situations stop sharing one answer
-- [x] SC-573: test/ship-remediation-commits.test.ts contains [loadCollectAgentWork, loadRunImplement, new Function] — the collector and runImplement are extracted and run, because a source-text assertion is exactly what failed to notice this for the length of #155
+- [ ] SC-571: workflows/ship.js contains [agentResults: [{, One shape for both of runImplement's paths] — runImplement's single-agent success pairs its own worktree with its own filesChanged, so a remediation round hands the collector the same shape the decomposed path does
+- [ ] SC-572: workflows/ship.js contains [!Array.isArray(results), a caller that cannot say what to collect is a failure] — the collector refuses a caller that did not say what to collect, while an empty list stays an ordinary success, so the two situations stop sharing one answer
+- [ ] SC-573: test/ship-remediation-commits.test.ts contains [loadCollectAgentWork, loadRunImplement, new Function] — the collector and runImplement are extracted and run, because a source-text assertion is exactly what failed to notice this for the length of #155
 
 ### The commit step reports its state write (#166)
 
@@ -401,8 +640,8 @@ write after the Verify phase erases it and the run reaches the PR step with no
 security record at all.
 
 - [x] SC-574: scripts/record-build-commit.ts contains [REFUSE_EXIT, buildMarcusRecord] — the state write is a script with a receipt and one refusal exit code, so every argument that is not the shape it must be is refused rather than sanitised
-- [x] SC-575: workflows/ship.js contains [stateRecorded, COMMIT-STATE-GUARD-START] and not contains [s.agents = {marcus] — the reply must say the write happened, the run stops at the commit step when it does not, and the agents map is merged rather than replaced
-- [x] SC-576: test/record-build-commit.test.ts contains [loadGuard, an existing agents.rook survives] — the guard is extracted and executed, and the merge is proven against a state that already carries a security verdict
+- [ ] SC-575: workflows/ship.js contains [stateRecorded, COMMIT-STATE-GUARD-START] and not contains [s.agents = {marcus] — the reply must say the write happened, the run stops at the commit step when it does not, and the agents map is merged rather than replaced
+- [ ] SC-576: test/record-build-commit.test.ts contains [loadGuard, an existing agents.rook survives] — the guard is extracted and executed, and the merge is proven against a state that already carries a security verdict
 
 What was broken to prove these fail — run, counted, reverted:
 
@@ -478,8 +717,8 @@ position comes from the tree. `COMMIT_FAILED` appears four times in
 specifically — a check that merely found the string somewhere in the file
 would be satisfied by three other branches.
 
-- [x] SC-1459: test/record-build-commit.test.ts contains [assertMarkedBlockReachable, COMMIT-STATE-GUARD] — the third defeatable suite reads its marked region's position off the parse, and the call site's consumption of the refusal is read the same way rather than matched as text
-- [x] SC-1460: test/record-build-commit.test.ts contains [the limit of the reachability claim is written down and not implied] — a conditional `return` above a marked block leaves it reachable and an unconditional one does not, both executed, so the residual gap is a pair of assertions rather than a sentence
+- [ ] SC-1459: test/record-build-commit.test.ts contains [assertMarkedBlockReachable, COMMIT-STATE-GUARD] — the third defeatable suite reads its marked region's position off the parse, and the call site's consumption of the refusal is read the same way rather than matched as text
+- [ ] SC-1460: test/record-build-commit.test.ts contains [the limit of the reachability claim is written down and not implied] — a conditional `return` above a marked block leaves it reachable and an unconditional one does not, both executed, so the residual gap is a pair of assertions rather than a sentence
 
 | Mutation | Red |
 |---|---|
@@ -546,7 +785,7 @@ change its mind.
 
 - [x] SC-587: scripts/record-build-commit.ts contains [#173-NO-TESTS-VERDICT] and not contains [tests: "PASS"] — the recorder writes no test verdict at all, because it runs no tests, and absent is a state `tests-pass` reports while PASS is one it believes
 - [x] SC-588: scripts/record-build-commit.ts contains [PRESERVED_VERDICTS, buildLocalEnvironment] — the old token embedded a comma inside the bracket list, and the matcher splits on commas, so it searched for the fragment `...record(state.environments` which no source line contains. `environments.local` and each agent's own record are merged rather than replaced, and a verdict already recorded as FAIL is never overwritten by the commit step
-- [x] SC-589: workflows/ship.js contains [QUINN-VERDICT-START, quinnVerdictFor(quinnLocalRan, quinnLocalResult)] and not contains [--quinn ${shellQuote(discovery.ceremonyTier] — the verdict handed to the recorder is the one Quinn returned, a reply that is not a verdict is FAIL rather than PASS, and the chooser is a marked function the test executes
+- [ ] SC-589: workflows/ship.js contains [QUINN-VERDICT-START, quinnVerdictFor(quinnLocalRan, quinnLocalResult)] and not contains [--quinn ${shellQuote(discovery.ceremonyTier] — the verdict handed to the recorder is the one Quinn returned, a reply that is not a verdict is FAIL rather than PASS, and the chooser is a marked function the test executes
 - [x] SC-590: test/record-build-commit.test.ts contains [quinn FAIL survives, tests verdict is not invented, makeMutant] — both overwrites are named cases, and each runs against a mutant that re-introduces the overwrite, so neither assertion can hold because the script wrote nothing
 
 What was broken to prove these fail — each run over
@@ -637,8 +876,8 @@ with an off switch is this defect one indirection out. Blocking is cheap to
 reverse in practice: the work stays on `origin/<shipBranch>`, nothing is
 discarded, and the run can be re-driven once the finding is addressed.
 
-- [x] SC-566: workflows/ship.js contains [SECURITY-DECISION-START, securityVerdict.verdict !== 'PASS'] — the verdict is read at the point that decides whether the run proceeds, and anything that is not a positive PASS stops it before the PR step
-- [x] SC-567: workflows/ship.js contains [rookReviewSha(commitResult.commitSha), The review scope has already been established from git] — the reviewer is pinned to a commit the workflow validated, instead of diffing the HEAD of whatever worktree it was handed
+- [ ] SC-566: workflows/ship.js contains [SECURITY-DECISION-START, securityVerdict.verdict !== 'PASS'] — the verdict is read at the point that decides whether the run proceeds, and anything that is not a positive PASS stops it before the PR step
+- [ ] SC-567: workflows/ship.js contains [rookReviewSha(commitResult.commitSha), The review scope has already been established from git] — the reviewer is pinned to a commit the workflow validated, instead of diffing the HEAD of whatever worktree it was handed
 - [x] SC-568: scripts/rook-review-scope.ts contains [REFUSE_EXIT, an empty diff] — the scope comes from git in a step that exits non-zero on an empty or unresolvable scope, so emptiness is not something the agent being reviewed gets to report
 - [x] SC-569: scripts/record-security-verdict.ts contains [buildRookRecord, failureList] — the run artefact records whether security ran and what it said, built from a findings file rather than from text interpolated into a command
 - [x] SC-570: test/harness-standard-security.test.ts contains [carriesSizeCondition, dropNegatedConditions, the matcher still catches a real size condition] — this section's security step is asserted to carry no size qualifier, by a matcher with a positive control, so widening the negation stripper cannot make it pass vacuously
@@ -713,13 +952,13 @@ executed rather than grepped for, because a block that refuses every Ship round
 is switched off rather than obeyed and reads identical to a correct one in a
 source-text assertion.
 
-- [x] SC-583: workflows/ship.js contains [testedSha, HEAD, stale] — the security record is compared against the commit the run is about to open a PR for, rather than trusted because it exists
-- [x] SC-584: workflows/ship.js contains [SECURITY_REVIEW_STALE] and not contains [securityVerdict.verdict === 'PASS' ? ] — a mismatch is a named refusal on the same path as every other security failure, not a warning in the log
+- [ ] SC-583: workflows/ship.js contains [testedSha, HEAD, stale] — the security record is compared against the commit the run is about to open a PR for, rather than trusted because it exists
+- [ ] SC-584: workflows/ship.js contains [SECURITY_REVIEW_STALE] and not contains [securityVerdict.verdict === 'PASS' ? ] — a mismatch is a named refusal on the same path as every other security failure, not a warning in the log
 - [x] SC-585: lib/security-verdict.ts contains [reviewIsCurrent] — the comparison lives beside `rookGateVerdict`, so the inlined copy in ship.js and the library are driven over one input matrix by `test/security-verdict-blocks.test.ts`, as #129 established
-- [x] SC-586: workflows/ship.js contains [recommit, buildCommit] — `buildCommit` names the commit the PR is opened from, because a stale `buildCommit` is the same defect in the field the ship gate already reads
-- [x] SC-603: workflows/ship.js contains [STALE-REFUSAL-START, reviewIsCurrent(testedSha] — the Ship regression round's new tip is compared against the reviewed commit after `recommit-ship`, not only before it, so the loop that exists because something failed is the one that is checked
-- [x] SC-604: workflows/ship.js contains [shipRoundCurrency.current, shipFailed('Ship', shipRoundReason] — the Ship-round mismatch returns SHIP_FAILED on the path the Verify-side mismatch already uses, and no branch in the file turns a currency verdict into a log line the run continues past
-- [x] SC-605: test/security-verdict-blocks.test.ts contains [the ship round moves the branch past the review, a ship round that changes nothing still ships] — the refusal and its positive control are both named cases over the block extracted from ship.js, so a check that refuses every Ship round fails this file
+- [ ] SC-586: workflows/ship.js contains [recommit, buildCommit] — `buildCommit` names the commit the PR is opened from, because a stale `buildCommit` is the same defect in the field the ship gate already reads
+- [ ] SC-603: workflows/ship.js contains [STALE-REFUSAL-START, reviewIsCurrent(testedSha] — the Ship regression round's new tip is compared against the reviewed commit after `recommit-ship`, not only before it, so the loop that exists because something failed is the one that is checked
+- [ ] SC-604: workflows/ship.js contains [shipRoundCurrency.current, shipFailed('Ship', shipRoundReason] — the Ship-round mismatch returns SHIP_FAILED on the path the Verify-side mismatch already uses, and no branch in the file turns a currency verdict into a log line the run continues past
+- [ ] SC-605: test/security-verdict-blocks.test.ts contains [the ship round moves the branch past the review, a ship round that changes nothing still ships] — the refusal and its positive control are both named cases over the block extracted from ship.js, so a check that refuses every Ship round fails this file
 
 SC-598 — both remediation recommits handing the recorder `quinnLocalVerdict`
 while the Ship round runs after `quinn-container` — was closed by `bd0b91b9`,
@@ -790,10 +1029,10 @@ refusing is still what it does when it cannot. The cap is `MAX_SECURITY_REREVIEW
 set to the same number as `MAX_REGRESSIONS`, because that is how many
 remediation rounds can produce new code in the first place.
 
-- [x] SC-621: workflows/ship.js contains [REREVIEW-LOOP-START, reReviewDecision, MAX_SECURITY_REREVIEWS] — the loop is one marked, reachable region that spawns a fresh review of the new tip and is bounded by a cap declared once, rather than a second refusal under a new name
+- [ ] SC-621: workflows/ship.js contains [REREVIEW-LOOP-START, reReviewDecision, MAX_SECURITY_REREVIEWS] — the loop is one marked, reachable region that spawns a fresh review of the new tip and is bounded by a cap declared once, rather than a second refusal under a new name
 - [x] SC-622: specs/HARNESS-STANDARD.md contains [ran out of attempts, remediation round] — the decision and the measurement behind it are written down here, so the next reader finds the reasoning rather than re-deriving it from a loop
 - [x] SC-623: gates/schema.ts contains [SECURITY_REREVIEW_EXHAUSTED, RookAgentSchema] — the third outcome is a schema member with its own refusal and round count, so an exhausted cycle cannot round-trip through the artefact as either of its neighbours
-- [x] SC-624: test/security-verdict-blocks.test.ts contains [could not build the mutant, with the re-review removed the run still reached the PR step] — the spawn is removed from a copy of the source every run, the run is watched refusing rather than shipping, and a renamed spawn aborts the file instead of passing it
+- [ ] SC-624: test/security-verdict-blocks.test.ts contains [could not build the mutant, with the re-review removed the run still reached the PR step] — the spawn is removed from a copy of the source every run, the run is watched refusing rather than shipping, and a renamed spawn aborts the file instead of passing it
 
 What was broken to prove it, run and counted rather than asserted, is recorded
 beside SC-621..SC-624 in the mutation table in
@@ -843,10 +1082,10 @@ never dropped: a dropped start is indistinguishable from a call that never
 happened, which is the same class of defect the stat-based version had, only
 quieter. `unterminated` defaults to true and is cleared only by an observed end.
 
-- [x] SC-607: workflows/ship.js contains [AGENT-TIMING-START, TIMING_ARTIFACT, await timedAgent(] — every spawn goes through the one wrapper that brackets it
-- [x] SC-608: workflows/ship.js must NOT contain [stat -f, stat -c, modified - created] — no prompt derives a duration from a file timestamp any more
+- [ ] SC-607: workflows/ship.js contains [AGENT-TIMING-START, TIMING_ARTIFACT, await timedAgent(] — every spawn goes through the one wrapper that brackets it
+- [ ] SC-608: workflows/ship.js must NOT contain [stat -f, stat -c, modified - created] — no prompt derives a duration from a file timestamp any more
 - [x] SC-609: scripts/record-agent-timings.ts contains [unterminated: true, TIMING_USAGE_EXIT] — the reader fails closed on an unclosed bracket and routes every usage refusal through one exit-code constant
-- [x] SC-610: test/agent-timings.test.ts contains [the only raw agent() call is the one inside the timing wrapper] — AC-1 is enforced by parsing ship.js rather than grepping it, so converting one call site of thirty-nine does not pass
+- [ ] SC-610: test/agent-timings.test.ts contains [the only raw agent() call is the one inside the timing wrapper] — AC-1 is enforced by parsing ship.js rather than grepping it, so converting one call site of thirty-nine does not pass
 
 #### Waiting is not working (#239)
 
@@ -871,7 +1110,7 @@ the agent mis-measured, and a clamp to zero would dress that contradiction up
 as an ordinary fast call.
 
 - [x] SC-628: scripts/record-agent-timings.ts contains [queuedSeconds, workSeconds, "start" | "end" | "queued"] — a wait is a third event kind, and the part of a call that was work is reported apart from the wall clock it sits inside
-- [x] SC-629: workflows/ship.js contains [--waited-ms, queuedSeconds] — the agent is told how to record a wait, and the grade schema declares the field, so the measurement is not stripped at the tool boundary one step before anybody reads it
+- [ ] SC-629: workflows/ship.js contains [--waited-ms, queuedSeconds] — the agent is told how to record a wait, and the grade schema declares the field, so the measurement is not stripped at the tool boundary one step before anybody reads it
 - [x] SC-630: test/agent-timings-queued.test.ts contains [a queued record with no duration is malformed, not a zero wait, a wait longer than its own bracket is reported, not clamped away] — both fail-opens are asserted, not just the happy path
 
 What was broken to prove it, run and counted rather than asserted, over
@@ -946,10 +1185,10 @@ turns 5 red, and pointing the unrecognised-verdict fallback at
 and reverted. Two of them are also built as mutants inside the test file, from
 the real block, on every run.
 
-- [x] SC-611: workflows/ship.js contains [PROVE-STATUS-START, SHIPPED_UNPROVEN, const terminalStatus = shipStatusFor(proveVerdict, suiteReading)] — the verdict-to-status map is one named block the return calls, and a skipped prove reports an unproven status. The second argument arrived with #224: the status is capped by the suite reading as well as the prove verdict, so a passing prove cannot outrank a failing suite. The SC named the one-argument call and caught the signature change the moment it landed, which is the binding working — the code was right and this text was stale. #252 named the BINDING rather than the return site: the status is needed before the return, because the draft-readiness decision reads it, and test/ship-status-vocabulary.test.ts traces the returned value through that one binding instead of requiring it to be the call verbatim
-- [x] SC-612: workflows/ship.js must NOT contain ['SHIPPED'] — the bare unqualified status literal is gone from the file, so no status it returns is a strict prefix of another
-- [x] SC-613: test/ship-status-vocabulary.test.ts contains [vocabularyViolations, loadStatusFor, is a strict prefix of] — the property runs the extracted block over every verdict input rather than grepping ship.js for the words
-- [x] SC-614: test/ship-status-vocabulary.test.ts contains [a mutant map where PROVEN returns the SKIP status is caught, could not build the mutant] — the break lives in the test and is re-checked every run, and a renamed map aborts the file instead of passing it
+- [ ] SC-611: workflows/ship.js contains [PROVE-STATUS-START, SHIPPED_UNPROVEN, const terminalStatus = shipStatusFor(proveVerdict, suiteReading)] — the verdict-to-status map is one named block the return calls, and a skipped prove reports an unproven status. The second argument arrived with #224: the status is capped by the suite reading as well as the prove verdict, so a passing prove cannot outrank a failing suite. The SC named the one-argument call and caught the signature change the moment it landed, which is the binding working — the code was right and this text was stale. #252 named the BINDING rather than the return site: the status is needed before the return, because the draft-readiness decision reads it, and test/ship-status-vocabulary.test.ts traces the returned value through that one binding instead of requiring it to be the call verbatim
+- [ ] SC-612: workflows/ship.js must NOT contain ['SHIPPED'] — the bare unqualified status literal is gone from the file, so no status it returns is a strict prefix of another
+- [ ] SC-613: test/ship-status-vocabulary.test.ts contains [vocabularyViolations, loadStatusFor, is a strict prefix of] — the property runs the extracted block over every verdict input rather than grepping ship.js for the words
+- [ ] SC-614: test/ship-status-vocabulary.test.ts contains [a mutant map where PROVEN returns the SKIP status is caught, could not build the mutant] — the break lives in the test and is re-checked every run, and a renamed map aborts the file instead of passing it
 
 ### The suite reading reaches the verdict, and the connection is proven able to break (#224)
 
@@ -1167,12 +1406,12 @@ readiness line on purpose: for a LIGHT-ceremony issue with no UI criteria,
 prove is skipped by design and the verify gate has already run every evidence
 command.
 
-- [x] SC-631: workflows/ship.js contains [FAILURE-LEDGER-START, function shipFailed(, REFUSAL_SEVERITY] — refusals are collected and ranked at one site, and the status literal appears exactly once in the file so no refusal path can report a single reason
-- [x] SC-632: test/ship-failure-report.test.ts contains [the run that shipped this bug names both failed gates, a gate that failed and then healed to PASS is not reported as failed] — the ledger is EXECUTED over the real run's recorded failures, and a healed gate is not reported, because a report with false entries in it is a report nobody reads twice
-- [x] SC-633: workflows/ship.js contains [PR-READINESS-START, SHIP_STATUS_READY_THRESHOLD, github-op.ts pr-ready] — the PR is opened as a draft and undrafted only at the terminal, and the readiness decision is its own named block rather than a condition inside the undraft step
-- [x] SC-634: test/ship-pr-draft.test.ts contains [pr-ready runs before the ship gate, every terminal status the run can report is ranked by this decision, an unrankable threshold] — position is asserted, not just presence, and both fail-open directions are ruled out: an unranked status and an unrankable threshold each leave the draft alone
+- [ ] SC-631: workflows/ship.js contains [FAILURE-LEDGER-START, function shipFailed(, REFUSAL_SEVERITY] — refusals are collected and ranked at one site, and the status literal appears exactly once in the file so no refusal path can report a single reason
+- [ ] SC-632: test/ship-failure-report.test.ts contains [the run that shipped this bug names both failed gates, a gate that failed and then healed to PASS is not reported as failed] — the ledger is EXECUTED over the real run's recorded failures, and a healed gate is not reported, because a report with false entries in it is a report nobody reads twice
+- [ ] SC-633: workflows/ship.js contains [PR-READINESS-START, SHIP_STATUS_READY_THRESHOLD, github-op.ts pr-ready] — the PR is opened as a draft and undrafted only at the terminal, and the readiness decision is its own named block rather than a condition inside the undraft step
+- [ ] SC-634: test/ship-pr-draft.test.ts contains [pr-ready runs before the ship gate, every terminal status the run can report is ranked by this decision, an unrankable threshold] — position is asserted, not just presence, and both fail-open directions are ruled out: an unranked status and an unrankable threshold each leave the draft alone
 - [x] SC-635: lib/github.ts contains [convertPullRequestToDraft, it cannot be converted to a draft] — an upsert that is asked for a draft converts an already-ready PR back, because protecting the first run on a branch and nothing after it is no protection in a workflow that re-enters its own phases
-- [x] SC-636: workflows/ship.js contains [function observedDraft(, is NOT a draft] — the recorded draft state is what the PR step reported, three-valued so "nobody looked" is distinguishable from "it is mergeable", and the dangerous combination is logged at the moment it becomes true
+- [ ] SC-636: workflows/ship.js contains [function observedDraft(, is NOT a draft] — the recorded draft state is what the PR step reported, three-valued so "nobody looked" is distinguishable from "it is mergeable", and the dangerous combination is logged at the moment it becomes true
 - [x] SC-637: scripts/github-op.ts contains [draft was requested but PR #, and this run has no way to gate it] — a draft that was asked for and not granted exits non-zero, because GitHub does not always honour the field and an absent protection is indistinguishable from one that was never requested
 
 Two constraints this mechanism does NOT remove, recorded rather than papered
@@ -1301,11 +1540,11 @@ Note the asymmetry this closes. A stale security review stops a run cold, an
 unmeasured suite is not a passing suite, an absent pre-validation reading
 refuses. An absent acceptance criterion was silent.
 
-- [x] SC-642: workflows/ship.js contains [AC-COVERAGE-START, not a criterion that passed] — one binding turns (success criteria, ACs, deferrals) into a list of refusal strings; every criterion maps to an AC this run will measure, or to a deferral carrying a reason somebody wrote
-- [x] SC-643: workflows/ship.js contains [would not be measured by this run, discoveryRefusal = shipFailed] — an uncovered run refuses before the implement phase, and the refusal QUOTES each uncovered criterion rather than counting them
-- [x] SC-644: workflows/ship.js contains [function prioritiseAcs(acs, first.concat(rest)] — a STABLE partition that keeps what could falsify the work, not what came first; with no acceptance criterion present the input order is returned unchanged, so runs that were already fine are not quietly reshuffled
+- [ ] SC-642: workflows/ship.js contains [AC-COVERAGE-START, not a criterion that passed] — one binding turns (success criteria, ACs, deferrals) into a list of refusal strings; every criterion maps to an AC this run will measure, or to a deferral carrying a reason somebody wrote
+- [ ] SC-643: workflows/ship.js contains [would not be measured by this run, discoveryRefusal = shipFailed] — an uncovered run refuses before the implement phase, and the refusal QUOTES each uncovered criterion rather than counting them
+- [ ] SC-644: workflows/ship.js contains [function prioritiseAcs(acs, first.concat(rest)] — a STABLE partition that keeps what could falsify the work, not what came first; with no acceptance criterion present the input order is returned unchanged, so runs that were already fine are not quietly reshuffled
 - [x] SC-645: gates/schema.ts contains [acCoverage: z.object({] — the coverage decision reaches workflow-state.json through the schema, so a reader of a finished run can tell "six ACs because the issue had six criteria" from "six ACs because one was dropped"
-- [x] SC-646: test/ac-coverage.test.ts contains [could not build the mutant] — the AC-COVERAGE block is extracted by marker and EXECUTED, and a rename aborts the file rather than passing it
+- [ ] SC-646: test/ac-coverage.test.ts contains [could not build the mutant] — the AC-COVERAGE block is extracted by marker and EXECUTED, and a rename aborts the file rather than passing it
 
 A deferral with no reason does **not** cover a criterion. That is the cheapest
 way to make an uncovered run green again, and it leaves a reader exactly as
@@ -1374,11 +1613,11 @@ governing spec's section; an AC normally carries both with different values.
 Criteria get positional `C-N` ids at Discovery time, so an issue that numbers
 its own and one that does not are the same problem.
 
-- [x] SC-650: workflows/ship.js contains [function criterionIds(successCriteria)] — every success criterion gets an id an AC can cite, assigned positionally when the issue does not number its own, because an id nobody can cite is the same as no id
-- [x] SC-651: workflows/ship.js contains [function acCoversIds(ac)] — attribution is read from coversCriteria, and specElement can only ever add coverage for an id the criteria actually carry, never invent one
-- [x] SC-652: workflows/ship.js contains [coversCriteria: { type: 'array'] — the Discovery schema REQUIRES it, so the structured-output layer makes the model produce it; an optional attribution field is an attribution nobody records, and then every run refuses
-- [x] SC-653: workflows/ship.js contains [EVERY criterion above must appear] — the prompt states that the run refuses, names the two fields apart, and says there is no way past it
-- [x] SC-654: test/ac-coverage.test.ts contains [wf_0dd46ae5-495] — the regression fixture is READ FROM DISK, copied verbatim out of the failing run's journal. A fixture written from imagination can only re-test what its author already believed, which is exactly how the first version shipped
+- [ ] SC-650: workflows/ship.js contains [function criterionIds(successCriteria)] — every success criterion gets an id an AC can cite, assigned positionally when the issue does not number its own, because an id nobody can cite is the same as no id
+- [ ] SC-651: workflows/ship.js contains [function acCoversIds(ac)] — attribution is read from coversCriteria, and specElement can only ever add coverage for an id the criteria actually carry, never invent one
+- [ ] SC-652: workflows/ship.js contains [coversCriteria: { type: 'array'] — the Discovery schema REQUIRES it, so the structured-output layer makes the model produce it; an optional attribution field is an attribution nobody records, and then every run refuses
+- [ ] SC-653: workflows/ship.js contains [EVERY criterion above must appear] — the prompt states that the run refuses, names the two fields apart, and says there is no way past it
+- [ ] SC-654: test/ac-coverage.test.ts contains [wf_0dd46ae5-495] — the regression fixture is READ FROM DISK, copied verbatim out of the failing run's journal. A fixture written from imagination can only re-test what its author already believed, which is exactly how the first version shipped
 
 The fixture file carries a `_provenance` block saying what must not be tidied:
 the duplicate `specElement`, the missing ids on the criteria, and the prose
@@ -1875,10 +2114,10 @@ for every caller that *can* run git, and it is executed against real
 - [x] SC-1442: test/worktree-repo.test.ts contains [wf_5e3ed885-98c replayed - the other project's worktree is refused] — the incident is driven through both copies of the decision and the refusal names the worktree the repo it belongs to and the repo the run targets because an operator who has to open the transcript has lost the incident
 - [x] SC-1443: lib/worktree-repo.ts contains [export function worktreeIdentityViolations] — a row with no worktree path is skipped because a non-isolated spawn has none while a row WITH a path and no remote is refused so "never asked" and "asked and did not answer" stay different states
 - [x] SC-1444: test/worktree-repo.test.ts contains [a checkout with no origin is an error] — the reader runs against real git init fixtures including a directory that is not a checkout at all because a reader asserted only against stubs is a reader nobody has watched read anything
-- [x] SC-1445: test/worktree-repo.test.ts contains [the same spawn resolves to the same root from two different cwds] — the cwd-independence property is executed by running the real briefedAgent block from two working directories rather than argued from the presence of the pin
-- [x] SC-1446: workflows/ship.js contains [VERIFY BUILD regression produced no work] — a remediation round that implemented nothing ends the run and carries the agent's own findings because the branch it replaces had no else at all and spent a security review and a container rebuild discovering that
+- [ ] SC-1445: test/worktree-repo.test.ts contains [the same spawn resolves to the same root from two different cwds] — the cwd-independence property is executed by running the real briefedAgent block from two working directories rather than argued from the presence of the pin
+- [ ] SC-1446: workflows/ship.js contains [VERIFY BUILD regression produced no work] — a remediation round that implemented nothing ends the run and carries the agent's own findings because the branch it replaces had no else at all and spent a security review and a container rebuild discovering that
 - [x] SC-1447: test/worktree-repo.test.ts contains [a remote with no credential is left exactly as it was] — the refusal quotes the remote it could not parse and refusals are logged so the authority's credential is blanked first while an ordinary URL comes back byte-identical because a redactor that mangled every URL would make every refusal unreadable
-- [x] SC-1448: workflows/ship.js contains [COLLECT REFUSED] — the check runs again where both implement paths have converged and every worktree the run will commit from is known because the per-spawn checks live inside the two implement functions and a third path added later would be committed from without passing either
+- [ ] SC-1448: workflows/ship.js contains [COLLECT REFUSED] — the check runs again where both implement paths have converged and every worktree the run will commit from is known because the per-spawn checks live inside the two implement functions and a third path added later would be committed from without passing either
 
 #### What was broken to prove it (SC-1441..1448)
 
@@ -1990,11 +2229,11 @@ being filed and being worked. The command returned 5 against a spec with no
 looked at, in an acceptance criterion, which is the one place that is supposed
 to catch them. The criterion's intent is recorded here under fresh numbers.
 
-- [x] SC-1436: test/ship-pr-on-every-path.test.ts contains [PR-EVERY-PATH-1: the real ship.js places it on a path every run reaches] — the call site is found by brace-matching two offset-preserving views of the source rather than grepped because "ship.js contains pr-upsert" stays true for the broken arrangement and for a comment that merely mentions it
-- [x] SC-1437: test/ship-pr-on-every-path.test.ts contains [MUTANT-1: the step moved back inside the else arm is refused] — the arrangement #254 was filed about is rebuilt and run through the same checker in the same test as the real source so the refusal is paired with an acceptance over one input and a renamed step aborts the build instead of reading as caught
-- [x] SC-1438: test/ship-pr-on-every-path.test.ts contains [ENV-3: no arm opens a PR] — every arm keeps its own environments write because the ship gate refuses on missing environments fields and the arms record different things so hoisting the PR step must not take the env write with it; asserted over every arm the brace matcher finds rather than over two named ones, since #312 added a third and a named lookup would have skipped it in silence
-- [x] SC-1439: test/ship-pr-on-every-path.test.ts contains [REACH-2: its enclosing chain is exactly Program] — the block's position is read off the parsed program rather than its text because a wrapper outside the marker comments leaves the extracted bytes identical and every text-based check green while the step never runs
-- [x] SC-1440: test/reachability-refusals.test.ts contains [both groups are driven by the same list] — the positive control and the measured regression iterate one constant so a block covered by the accept case and not by the refusal case is impossible rather than merely unlikely
+- [ ] SC-1436: test/ship-pr-on-every-path.test.ts contains [PR-EVERY-PATH-1: the real ship.js places it on a path every run reaches] — the call site is found by brace-matching two offset-preserving views of the source rather than grepped because "ship.js contains pr-upsert" stays true for the broken arrangement and for a comment that merely mentions it
+- [ ] SC-1437: test/ship-pr-on-every-path.test.ts contains [MUTANT-1: the step moved back inside the else arm is refused] — the arrangement #254 was filed about is rebuilt and run through the same checker in the same test as the real source so the refusal is paired with an acceptance over one input and a renamed step aborts the build instead of reading as caught
+- [ ] SC-1438: test/ship-pr-on-every-path.test.ts contains [ENV-3: no arm opens a PR] — every arm keeps its own environments write because the ship gate refuses on missing environments fields and the arms record different things so hoisting the PR step must not take the env write with it; asserted over every arm the brace matcher finds rather than over two named ones, since #312 added a third and a named lookup would have skipped it in silence
+- [ ] SC-1439: test/ship-pr-on-every-path.test.ts contains [REACH-2: its enclosing chain is exactly Program] — the block's position is read off the parsed program rather than its text because a wrapper outside the marker comments leaves the extracted bytes identical and every text-based check green while the step never runs
+- [ ] SC-1440: test/reachability-refusals.test.ts contains [both groups are driven by the same list] — the positive control and the measured regression iterate one constant so a block covered by the accept case and not by the refusal case is impossible rather than merely unlikely
 
 #### What was broken to prove it (SC-1436..1440)
 
@@ -2064,9 +2303,9 @@ never listed.
 - [x] SC-1423: test/scope-denylist.test.ts contains [#274's real goal denies nothing - and says so] — a prohibition naming an issue and no file is reported as unenforceable rather than returning an empty deny-list that reads as a clean run because those two are the same empty list and only one of them is fine
 - [x] SC-1424: lib/scope-denylist.ts contains [export function prohibitions] — the marked region is the paragraph so a bolded lead-in still covers the sentences under it and a marker near the top does not put the whole goal out of bounds
 - [x] SC-1425: lib/scope-denylist.ts contains [export function denylistViolations] — a plan claiming a denied file is refused by name and the in-scope sub-issue in the same plan keeps every file it asked for so the refusal cannot be satisfied by emitting nothing
-- [x] SC-1426: test/scope-denylist.test.ts contains [SC-1426: ship.js's inlined copy and the library agree] — the workflow cannot import so the decision exists twice and both copies are run over one shared matrix because an extracted function that never matched its inlined copy is how computeACHash drifted
+- [ ] SC-1426: test/scope-denylist.test.ts contains [SC-1426: ship.js's inlined copy and the library agree] — the workflow cannot import so the decision exists twice and both copies are run over one shared matrix because an extracted function that never matched its inlined copy is how computeACHash drifted
 
-#### What was broken to prove it (SC-1423..1426)
+#### What was broken to prove it (SC-1423..1426; the ship.js and bundle cases, and SC-1426, were retired in #4207)
 
 Run and counted over `test/scope-denylist.test.ts` (43 tests). Each mutation
 was applied to BOTH copies, since changing one alone is caught by the parity
@@ -2817,12 +3056,12 @@ path is a path the agent did not report — #114 already cost this repo one run
 filed under a different project. The bare path is QUOTED back so the agent can
 report it, and nothing stages it on their behalf.
 
-- [x] SC-2046: test/files-changed-path-shape.test.ts contains [every filesChanged element is checked for bare repo-relative path shape] — the guard is extracted from its markers and EXECUTED at the implement result read, over an element at a non-zero index, a non-string, an empty string and six annotation shapes each asserted against the RULE it is refused under, with the 957 tracked paths of this repository as the population it must not refuse
-- [x] SC-2047: test/files-changed-path-shape.test.ts contains [it quotes the bare path the element would have been] — the refusal names the annotation and quotes the bare path, and an element from which no bare path can be recovered says so rather than splicing `""` into the sentence, because an empty quote reads as a truncated report
-- [x] SC-2048: test/files-changed-path-shape.test.ts contains [a run whose implement reader ran hands the audit ZERO annotated elements] — the real decomposed-ship block is RUN and what it forwards is handed to the real `auditWorktreeClaims`, with a CONTROL case feeding the annotated element to the audit directly so the zero has a believable baseline beside it rather than being satisfied by a fixture the audit never sees
-- [x] SC-2049: workflows/ship.js contains [bare repo-relative path] — the format is stated in `BUILD_RESULT_SCHEMA`'s `filesChanged` description and in the marcus implement prompt, and the test reads both statements out of their own SLICES of ship.js rather than restating them, because a whole-file search is satisfied by the refusal message naming the same phrase
-- [x] SC-2050: test/files-changed-path-shape.test.ts contains [an input ONLY pathRefusal reaches] — a path carrying a genuine shell metacharacter keeps the staging sentence unchanged and the annotated path gets the annotation sentence, with a separate case for the input each decider alone refuses, so the pair cannot collapse into one
-- [x] SC-2051: test/files-changed-shape-mutation.test.ts contains [mutant and original differ on a NAMED input, run rather than argued] — `filesChangedShapeRefusal` short-circuited in a mutant copy of ship.js lets the annotated fixture reach the collection audit again, proven by running the mutant's own decomposed block and handing what it forwards to the real audit; the observation suite is spawned twice with one argv, `ran` is read before any verdict, and green and red are compared by NAME
+- [ ] SC-2046: test/files-changed-path-shape.test.ts contains [every filesChanged element is checked for bare repo-relative path shape] — the guard is extracted from its markers and EXECUTED at the implement result read, over an element at a non-zero index, a non-string, an empty string and six annotation shapes each asserted against the RULE it is refused under, with the 957 tracked paths of this repository as the population it must not refuse
+- [ ] SC-2047: test/files-changed-path-shape.test.ts contains [it quotes the bare path the element would have been] — the refusal names the annotation and quotes the bare path, and an element from which no bare path can be recovered says so rather than splicing `""` into the sentence, because an empty quote reads as a truncated report
+- [ ] SC-2048: test/files-changed-path-shape.test.ts contains [a run whose implement reader ran hands the audit ZERO annotated elements] — the real decomposed-ship block is RUN and what it forwards is handed to the real `auditWorktreeClaims`, with a CONTROL case feeding the annotated element to the audit directly so the zero has a believable baseline beside it rather than being satisfied by a fixture the audit never sees
+- [ ] SC-2049: workflows/ship.js contains [bare repo-relative path] — the format is stated in `BUILD_RESULT_SCHEMA`'s `filesChanged` description and in the marcus implement prompt, and the test reads both statements out of their own SLICES of ship.js rather than restating them, because a whole-file search is satisfied by the refusal message naming the same phrase
+- [ ] SC-2050: test/files-changed-path-shape.test.ts contains [an input ONLY pathRefusal reaches] — a path carrying a genuine shell metacharacter keeps the staging sentence unchanged and the annotated path gets the annotation sentence, with a separate case for the input each decider alone refuses, so the pair cannot collapse into one
+- [ ] SC-2051: test/files-changed-shape-mutation.test.ts contains [mutant and original differ on a NAMED input, run rather than argued] — `filesChangedShapeRefusal` short-circuited in a mutant copy of ship.js lets the annotated fixture reach the collection audit again, proven by running the mutant's own decomposed block and handing what it forwards to the real audit; the observation suite is spawned twice with one argv, `ran` is read before any verdict, and green and red are compared by NAME
 
 #### What was broken to prove it (SC-2046..2051)
 
@@ -2901,8 +3140,8 @@ nothing in the diff would have shown it.
 - [x] SC-2053: test/evidence-command-roundtrip.test.ts contains [the execution boundary hands the runner the authored command] — `autoPopulateACs` is RUN, and each `$` form is witnessed by an OUTPUT only a command whose `$` survived can produce (`7`, `4`, `7`), because the persisted string and the executed string are different facts and a round trip proven at the state file says nothing about the `execSync` hop
 - [x] SC-2054: test/evidence-command-roundtrip.test.ts contains [the payload builder, driven with a $1-bearing command] — every `$` is asserted to sit inside a single-quoted run by a scanner that walks the argument the way the shell does, with a positive control proving the scanner reports an unquoted payload; `'\''` escaping legitimately leaves the quoting, so "all of it is inside one pair of quotes" is false of a correct argument and asserting it would fail on the input the escaping exists for
 - [x] SC-2055: test/evidence-command-roundtrip.test.ts contains [rewrite provenance — both forms, at every rewriting site] — `recordEvidenceRewrite` is the single writer of an evidence command, `authoredCommand` holds the FIRST form across repeated rewrites, a no-op records nothing, and the shape is declared in `EvidenceMethodSchema` rather than left to `passthrough()`, which answers yes to every field you ask it about (#530)
-- [x] SC-2056: test/evidence-command-shell-mutation.test.ts contains [the round-trip cases go red when the defect is put back] — the pre-#614 transport is rebuilt inside a copy of ship.js, a four-case suite is spawned twice with one argv, `ran` is read before any verdict, and green and red are compared by NAME with the `$`-free control as the positive witness that the spawn ran at all
-- [x] SC-2057: test/evidence-command-shell-mutation.test.ts contains [the mutant builder refuses to no-op] — a renamed site and a second copy of a site each abort the build, because a mutation harness that silently returns an unmutated copy reports green over a mutation that never happened
+- [ ] SC-2056: test/evidence-command-shell-mutation.test.ts contains [the round-trip cases go red when the defect is put back] — the pre-#614 transport is rebuilt inside a copy of ship.js, a four-case suite is spawned twice with one argv, `ran` is read before any verdict, and green and red are compared by NAME with the `$`-free control as the positive witness that the spawn ran at all
+- [ ] SC-2057: test/evidence-command-shell-mutation.test.ts contains [the mutant builder refuses to no-op] — a renamed site and a second copy of a site each abort the build, because a mutation harness that silently returns an unmutated copy reports green over a mutation that never happened
 
 #### What was broken to prove it (SC-2052..2057)
 
@@ -3935,10 +4174,10 @@ something one command from it. With the destination fixed the project root is
 never written when worktrees exist; an uncontained run still works there by
 design, and the branch guard then applies to it on its merits.
 
-- [x] SC-664: workflows/ship.js contains [COLLECT-TARGET-START, function collectTarget(worktrees] — the destination is decided rather than assumed, in a marked block that can be extracted and EXECUTED, because a path constant cannot be tested and this one was wrong for the whole life of the collect path
-- [x] SC-665: workflows/ship.js contains [collectTarget(distinctWorktrees, marcusWorktreePath)] — computed BEFORE the collection and used for both the destination and `commitDir`, so staging in one directory and committing from another is not expressible
-- [x] SC-666: workflows/ship.js contains [const d = collectDestination(p, projectRoot, harnessRoot)] — every candidate goes through the existing allowlist; the chooser must not become a way around it, since these paths originate in agent replies (#155) and a destination is interpolated into a `git add`
-- [x] SC-667: test/ship-collect-target.test.ts contains [ship never commits to the default branch] — the branch guard is asserted intact by the same suite that fixes the thing it refused, because a version of this change that deleted the guard would pass every other case in the file
+- [ ] SC-664: workflows/ship.js contains [COLLECT-TARGET-START, function collectTarget(worktrees] — the destination is decided rather than assumed, in a marked block that can be extracted and EXECUTED, because a path constant cannot be tested and this one was wrong for the whole life of the collect path
+- [ ] SC-665: workflows/ship.js contains [collectTarget(distinctWorktrees, marcusWorktreePath)] — computed BEFORE the collection and used for both the destination and `commitDir`, so staging in one directory and committing from another is not expressible
+- [ ] SC-666: workflows/ship.js contains [const d = collectDestination(p, projectRoot, harnessRoot)] — every candidate goes through the existing allowlist; the chooser must not become a way around it, since these paths originate in agent replies (#155) and a destination is interpolated into a `git add`
+- [ ] SC-667: test/ship-collect-target.test.ts contains [ship never commits to the default branch] — the branch guard is asserted intact by the same suite that fixes the thing it refused, because a version of this change that deleted the guard would pass every other case in the file
 
 What was broken to prove it, run and counted rather than asserted, over
 `test/ship-collect-target.test.ts` + `test/collect-claim-enforcement.test.ts` +
@@ -3985,11 +4224,11 @@ direction fails. A copy that refuses too little and a copy that refuses too
 much are equally caught — the second is the one a one-directional parity test
 would miss, and it is the one that would start refusing valid runs.
 
-- [x] SC-668: workflows/ship.js contains [AC-VALIDATION-START, function acDiscoveryViolations(acs)] — the rules the state schema applies are checked at the phase that can still act on them, in a marked block that is extracted and EXECUTED rather than matched
-- [x] SC-669: workflows/ship.js contains [acDiscoveryViolations(discovery.acs)] — called before setup, before the scope gate and before any brief, because a rule enforced after the implementation is a rule that costs the implementation
-- [x] SC-670: test/discovery-ac-validation.test.ts contains [ACSchema.safeParse(ac).success] — every case runs through the real schema as well as the copy, and the assertion compares the two verdicts, so neither may drift in either direction
-- [x] SC-671: test/discovery-ac-validation.test.ts contains [no case in the matrix exercises the schema rule] — the matrix is itself checked for coverage of every rule the schema can raise, because a parity table that quietly misses a rule proves parity on the rules it has and silence on the rest
-- [x] SC-672: workflows/ship.js contains [THRESHOLD RULE] — the prompt states the rule rather than only enforcing it; refusing a model for something it was never told is a round spent teaching it what the prompt could have said for free
+- [ ] SC-668: workflows/ship.js contains [AC-VALIDATION-START, function acDiscoveryViolations(acs)] — the rules the state schema applies are checked at the phase that can still act on them, in a marked block that is extracted and EXECUTED rather than matched
+- [ ] SC-669: workflows/ship.js contains [acDiscoveryViolations(discovery.acs)] — called before setup, before the scope gate and before any brief, because a rule enforced after the implementation is a rule that costs the implementation
+- [ ] SC-670: test/discovery-ac-validation.test.ts contains [ACSchema.safeParse(ac).success] — every case runs through the real schema as well as the copy, and the assertion compares the two verdicts, so neither may drift in either direction
+- [ ] SC-671: test/discovery-ac-validation.test.ts contains [no case in the matrix exercises the schema rule] — the matrix is itself checked for coverage of every rule the schema can raise, because a parity table that quietly misses a rule proves parity on the rules it has and silence on the rest
+- [ ] SC-672: workflows/ship.js contains [THRESHOLD RULE] — the prompt states the rule rather than only enforcing it; refusing a model for something it was never told is a round spent teaching it what the prompt could have said for free
 
 What was broken to prove it, run and counted rather than asserted, over
 `test/discovery-ac-validation.test.ts` (21 tests):
@@ -4254,12 +4493,12 @@ in a marked block so a test EXECUTES it. `SKIPPED` is now reserved for the one
 fact only `scopeRan` can state, and the refusal reads the computed verdict, so
 the absent-result state reaches `SCOPE_FAILED` instead of falling through.
 
-- [x] SC-673: workflows/ship.js contains [SCOPE-VERDICT-START, function scopeVerdictFor(ran, result)] — the chooser is a marked block rather than an inline ternary, so the four reachable states are extracted and RUN; every source-text assertion in this repo has survived its first mutation
-- [x] SC-674: workflows/ship.js contains [let scopeRan = false] — the did-not-run fact is observed where the gate runs, not inferred from the ceremony tier or from whatever value is sitting in the result slot, which is what made the old initialiser reportable
-- [x] SC-675: workflows/ship.js contains [let scopeResult = null] — the result starts as no verdict at all; a run that skipped the gate must not be carrying something a reader could mistake for a measurement
-- [x] SC-676: workflows/ship.js contains [if (scopeVerdict === 'FAIL') return await terminalFailure('SCOPE_FAILED'] — one refusal, reading the computed verdict, above the operator log, so a gate that answered with nothing stops the run rather than being logged as skipped. The refusal now goes through the preserving funnel (#232); the claim is unchanged and the token follows the call
-- [x] SC-677: test/ship-scope-verdict.test.ts contains [parts.sort((a, b) => a.index - b.index)] — ship.js's own statements are executed IN SOURCE ORDER, because a fixed assembly order runs the refusal first wherever the file puts it, and that mutation was run and came back green before the sort existed
-- [x] SC-678: test/ship-scope-verdict.test.ts contains [the enumeration reads code, not prose about code] — every `let xResult = { result: 'PASS' }` in ship.js must be paired with an observed `let xRan = false`, and the probe is line-anchored: an unanchored one counted the docblock explaining why the initialiser is gone
+- [ ] SC-673: workflows/ship.js contains [SCOPE-VERDICT-START, function scopeVerdictFor(ran, result)] — the chooser is a marked block rather than an inline ternary, so the four reachable states are extracted and RUN; every source-text assertion in this repo has survived its first mutation
+- [ ] SC-674: workflows/ship.js contains [let scopeRan = false] — the did-not-run fact is observed where the gate runs, not inferred from the ceremony tier or from whatever value is sitting in the result slot, which is what made the old initialiser reportable
+- [ ] SC-675: workflows/ship.js contains [let scopeResult = null] — the result starts as no verdict at all; a run that skipped the gate must not be carrying something a reader could mistake for a measurement
+- [ ] SC-676: workflows/ship.js contains [if (scopeVerdict === 'FAIL') return await terminalFailure('SCOPE_FAILED'] — one refusal, reading the computed verdict, above the operator log, so a gate that answered with nothing stops the run rather than being logged as skipped. The refusal now goes through the preserving funnel (#232); the claim is unchanged and the token follows the call
+- [ ] SC-677: test/ship-scope-verdict.test.ts contains [parts.sort((a, b) => a.index - b.index)] — ship.js's own statements are executed IN SOURCE ORDER, because a fixed assembly order runs the refusal first wherever the file puts it, and that mutation was run and came back green before the sort existed
+- [ ] SC-678: test/ship-scope-verdict.test.ts contains [the enumeration reads code, not prose about code] — every `let xResult = { result: 'PASS' }` in ship.js must be paired with an observed `let xRan = false`, and the probe is line-anchored: an unanchored one counted the docblock explaining why the initialiser is gone
 
 What was broken to prove it, run and counted rather than asserted, over
 `test/ship-scope-verdict.test.ts` (25 tests):
@@ -4373,12 +4612,12 @@ visible. Position is asserted separately by `assertMarkedBlockReachable`,
 because the 2026-10-08 mutation leaves every one of those extractions
 byte-identical over a block that never runs.
 
-- [x] SC-688: workflows/ship.js contains [CEREMONY-TIER-FLOOR-START, function ceremonyTierFloor(tier, hasUI)] — the floor is a marked block rather than an inline ternary, so the whole (tier, hasUI) table is extracted and RUN; ship.js cannot be imported, and every source-text assertion in this repo has survived its first mutation
-- [x] SC-689: workflows/ship.js contains [const flooredTier = ceremonyTierFloor(discovery.ceremonyTier, hasUI)] — the chooser is APPLIED to the tier the phases read, at one site, below the downgrade; a floor that is computed and never assigned is the shape this whole section exists to catch
-- [x] SC-690: workflows/ship.js contains [if (!hasUI && discovery.ceremonyTier !== 'LIGHT')] — the existing CLI downgrade survives the change, because replacing a broken one-way clamp with a guard that forces STANDARD unconditionally is the same defect pointing the other way
-- [x] SC-691: test/ship-ceremony-tier-floor.test.ts contains [parts.sort((a, b) => a.index - b.index)] — ship.js's own tier statements are executed IN SOURCE ORDER, inheriting SC-677's rule: a fixed assembly order would apply the floor before the downgrade wherever the file put them, and the downgrade overwriting the floor is exactly the regression this has to be able to see
-- [x] SC-692: test/ship-ceremony-tier-floor.test.ts contains [the real source is accepted and the if (false) mutant is REFUSED] — both halves, in one test: the unmutated file resolves to `["Program"]` and the wrapped copy raises `ReachabilityRefusal`, so a refusal that fired for every input could not buy green
-- [x] SC-693: test/ship-ceremony-tier-floor.test.ts contains [the wrapper is outside the markers: the marked bytes are untouched] — the slice the execution tests read is asserted byte-identical between the real source and the mutant, which is the reason reachability is checked at all rather than a second way of saying the block exists
+- [ ] SC-688: workflows/ship.js contains [CEREMONY-TIER-FLOOR-START, function ceremonyTierFloor(tier, hasUI)] — the floor is a marked block rather than an inline ternary, so the whole (tier, hasUI) table is extracted and RUN; ship.js cannot be imported, and every source-text assertion in this repo has survived its first mutation
+- [ ] SC-689: workflows/ship.js contains [const flooredTier = ceremonyTierFloor(discovery.ceremonyTier, hasUI)] — the chooser is APPLIED to the tier the phases read, at one site, below the downgrade; a floor that is computed and never assigned is the shape this whole section exists to catch
+- [ ] SC-690: workflows/ship.js contains [if (!hasUI && discovery.ceremonyTier !== 'LIGHT')] — the existing CLI downgrade survives the change, because replacing a broken one-way clamp with a guard that forces STANDARD unconditionally is the same defect pointing the other way
+- [ ] SC-691: test/ship-ceremony-tier-floor.test.ts contains [parts.sort((a, b) => a.index - b.index)] — ship.js's own tier statements are executed IN SOURCE ORDER, inheriting SC-677's rule: a fixed assembly order would apply the floor before the downgrade wherever the file put them, and the downgrade overwriting the floor is exactly the regression this has to be able to see
+- [ ] SC-692: test/ship-ceremony-tier-floor.test.ts contains [the real source is accepted and the if (false) mutant is REFUSED] — both halves, in one test: the unmutated file resolves to `["Program"]` and the wrapped copy raises `ReachabilityRefusal`, so a refusal that fired for every input could not buy green
+- [ ] SC-693: test/ship-ceremony-tier-floor.test.ts contains [the wrapper is outside the markers: the marked bytes are untouched] — the slice the execution tests read is asserted byte-identical between the real source and the mutant, which is the reason reachability is checked at all rather than a second way of saying the block exists
 
 What was broken to prove it, run and counted rather than asserted, over
 `test/ship-ceremony-tier-floor.test.ts` (31 tests) and, for the first row,
@@ -4459,12 +4698,12 @@ ambiguous-mention accounting. Worth recording that the full clean-env run
 carrying those five failures **exited 0**, which is #168 — the verdict was read
 off the `12203 pass / 5 fail` summary, not off the exit code.
 
-- [x] SC-2004: test/consumer-ceremony-fixture.test.ts contains [loadRungateConfig(FIXTURE_ROOT), the chain resolves the fixture's XS/LIGHT discovery to STANDARD] — the consumer fixture is read through the harness's own loader and ship.js's four tier statements are extracted and EXECUTED over it, rather than the test asserting that a file it wrote contains what it wrote
-- [x] SC-2005: test/helpers/consumer-ship-sites.ts contains [loadRungateConfig(FIXTURE_ROOT)] — the consumer config is one fact in one place; run wf_536df065-969 had two worktrees independently typing a consumer config into TypeScript with different contents, and a fixture that disagrees with itself cannot be the thing a consumer run is compared against
-- [x] SC-2006: test/consumer-tier-gated-subsystems.test.ts contains [scanAssertions(selfSource).readingCeremonyTier] — the prohibition on reading the tier back is COUNTED rather than left as a comment, with a positive control held in the helper so the scan is not satisfied or defeated by its own text
-- [x] SC-2007: test/consumer-tier-downgrade-mutation.test.ts contains [could not build the mutant: ${label} appears ${hits} times] — the downgrade, the floor call and the tier raise are each located exactly once before anything is removed, and the builder THROWS when one of them moves; a mutation harness that silently returns an unmutated copy reports green over a mutation that never happened
-- [x] SC-2008: test/consumer-tier-downgrade-mutation.test.ts contains [the mutation is local: every subsystem block is byte-identical in the mutant] — all ten extracted ship.js sites are compared between the real source and the mutant, so the four reds are caused by the tier the chain resolved and not by a mutant that damaged the blocks it is measured through
-- [x] SC-2009: test/consumer-tier-downgrade-mutation.test.ts contains [exactly four tier-gated observations turn red] — green and red are compared as NAME lists read out of the junit report, and every verdict is read only after `ran === 5`, because a suite that failed to resolve its imports reports no failures and is indistinguishable from a suite that passed
+- [ ] SC-2004: test/consumer-ceremony-fixture.test.ts contains [loadRungateConfig(FIXTURE_ROOT), the chain resolves the fixture's XS/LIGHT discovery to STANDARD] — the consumer fixture is read through the harness's own loader and ship.js's four tier statements are extracted and EXECUTED over it, rather than the test asserting that a file it wrote contains what it wrote
+- [ ] SC-2005: test/helpers/consumer-ship-sites.ts contains [loadRungateConfig(FIXTURE_ROOT)] — the consumer config is one fact in one place; run wf_536df065-969 had two worktrees independently typing a consumer config into TypeScript with different contents, and a fixture that disagrees with itself cannot be the thing a consumer run is compared against
+- [ ] SC-2006: test/consumer-tier-gated-subsystems.test.ts contains [scanAssertions(selfSource).readingCeremonyTier] — the prohibition on reading the tier back is COUNTED rather than left as a comment, with a positive control held in the helper so the scan is not satisfied or defeated by its own text
+- [ ] SC-2007: test/consumer-tier-downgrade-mutation.test.ts contains [could not build the mutant: ${label} appears ${hits} times] — the downgrade, the floor call and the tier raise are each located exactly once before anything is removed, and the builder THROWS when one of them moves; a mutation harness that silently returns an unmutated copy reports green over a mutation that never happened
+- [ ] SC-2008: test/consumer-tier-downgrade-mutation.test.ts contains [the mutation is local: every subsystem block is byte-identical in the mutant] — all ten extracted ship.js sites are compared between the real source and the mutant, so the four reds are caused by the tier the chain resolved and not by a mutant that damaged the blocks it is measured through
+- [ ] SC-2009: test/consumer-tier-downgrade-mutation.test.ts contains [exactly four tier-gated observations turn red] — green and red are compared as NAME lists read out of the junit report, and every verdict is read only after `ran === 5`, because a suite that failed to resolve its imports reports no failures and is indistinguishable from a suite that passed
 - [x] SC-2010: test/consumer-scope-gate-prevalidation.test.ts contains [a zero-match grep is classified empty, and is not auto-widened] — the scope gate's pre-validator has never executed on a self-run, so #271's FIXED contract is exercised here over commands that really run: exit 1 from a bare grep is a RESULT, and classifying it must not set `fixedCommand` the way the `|| true` rewrite it replaced did
 - [x] SC-2011: test/consumer-no-rebuild-delegation.test.ts contains [rebuildExecutions, EXECUTION_CONSTRUCTS] — the prohibition is scanned by EXECUTION CONSTRUCT and not by string presence, because the rebuild phrase is inert data in the fixture by design; a string check would ban the fixture and would be a check that cannot fail
 
@@ -4701,9 +4940,9 @@ Same shape as #162's `{ok: true, collected: 0}` serving both "nothing to
 collect" and "never told what to collect", and #166's effect the schema does
 not mention.
 
-- [x] SC-853: workflows/ship.js contains [IMPLEMENT-RESULT-START] — a marked guard treats an empty `filesChanged` from a SUCCESSFUL implement as a failure and stops the run. It says nothing about an already-failed result, which the caller's own branch refuses with its own findings — reporting that twice under a different reason misattributes the failure
-- [x] SC-854: workflows/ship.js contains [reported success and changed no files — ${said}] — the refusal NAMES what the agent said it did. On the measured run `testOutput` explained the whole thing and none of it reached the run's result
-- [x] SC-855: test/implement-empty-result.test.ts contains [the decomposed path ACTS on the refusal] — the guard is extracted by marker and EXECUTED, through the real `runDecomposedShip` block, with a positive control
+- [ ] SC-853: workflows/ship.js contains [IMPLEMENT-RESULT-START] — a marked guard treats an empty `filesChanged` from a SUCCESSFUL implement as a failure and stops the run. It says nothing about an already-failed result, which the caller's own branch refuses with its own findings — reporting that twice under a different reason misattributes the failure
+- [ ] SC-854: workflows/ship.js contains [reported success and changed no files — ${said}] — the refusal NAMES what the agent said it did. On the measured run `testOutput` explained the whole thing and none of it reached the run's result
+- [ ] SC-855: test/implement-empty-result.test.ts contains [the decomposed path ACTS on the refusal] — the guard is extracted by marker and EXECUTED, through the real `runDecomposedShip` block, with a positive control
 
 ### The decomposed path is the same defect, hidden by a union
 
@@ -5044,7 +5283,7 @@ about.
 - [x] SC-864: lib/security-verdict.ts contains [export function reReviewBaseFor, does not contain the code the finding was about] — a stale PASS is re-reviewed against the commit that was read and found clean; a stale FAIL gets a FULL review of the tip, and so does any verdict not positively readable as a PASS
 - [x] SC-865: lib/security-verdict.ts contains [export function resolveReReview, a diff against the flagged commit does not contain the flagged code] — a diff-scoped pass may never clear a FAIL, checked at a second site that the first one already makes unreachable, and a full pass that cannot name the commit it read clears nothing either
 - [x] SC-866: lib/security-verdict.ts contains [export interface ClearedFindings, clearedBySha] — a cleared FAIL records which findings were resolved, about which commit, by which review and in which round, so a verdict is never overwritten wholesale
-- [x] SC-867: workflows/ship.js contains [SECURITY-REFUSAL-START, SECURITY_FINDINGS_OUTLIVED_REREVIEW] — the refusal moved below the loop rather than gaining a currency term, and exhaustion holding findings refuses under a different name from exhaustion holding a clean review
+- [ ] SC-867: workflows/ship.js contains [SECURITY-REFUSAL-START, SECURITY_FINDINGS_OUTLIVED_REREVIEW] — the refusal moved below the loop rather than gaining a currency term, and exhaustion holding findings refuses under a different name from exhaustion holding a clean review
 
 ### What was broken to prove it (SC-864..867)
 
@@ -5311,8 +5550,8 @@ references either, so it stays red under that repair.
 
 None of the mutations is left in the tree; all were run and reverted, and
 `lib/prior-branch.ts` was restored from a copy taken before the battery.
-- [x] SC-871: workflows/ship.js contains [PRIOR-WORK-REFUSAL-START, PRIOR_WORK_OPEN_PR] — a run refuses before IMPLEMENT when the issue has an open PR this run is not standing on, and resuming that PR's own branch is not refused
-- [x] SC-872: workflows/ship.js contains [function lookupTargets, function normalizeExistingPr] — the issue number and repo slug are validated before they are interpolated into the lookup command, and only a positive outcome of "none" is read as "no open PR"
+- [ ] SC-871: workflows/ship.js contains [PRIOR-WORK-REFUSAL-START, PRIOR_WORK_OPEN_PR] — a run refuses before IMPLEMENT when the issue has an open PR this run is not standing on, and resuming that PR's own branch is not refused
+- [ ] SC-872: workflows/ship.js contains [function lookupTargets, function normalizeExistingPr] — the issue number and repo slug are validated before they are interpolated into the lookup command, and only a positive outcome of "none" is read as "no open PR"
 
 ### An issue title is attacker-supplied text, and it reaches two shells and one parser (#696)
 
@@ -5394,8 +5633,8 @@ mutation of the grammar move both and leave the comparison green — the
 fourth shape, in the file arguing against it.
 
 - [x] SC-2119: lib/commit-subject.ts contains [export function neutraliseClosingKeywords] — the closing-keyword transform is one exported binding covering all four reference forms GitHub documents, breaking the adjacency GitHub parses rather than deleting the reference, so the keyword and the number both stay readable in the subject
-- [x] SC-2120: test/commit-subject-quoting.test.ts contains [AC-6: ship.js composes no commit subject and carries no copy of the grammar] — #696 compared ship.js's forced inline copy against the library over one fixture per dimension the two could disagree on; #706 removed the issue title from the COMMIT prompt, which left that copy with no caller, so the copy is gone and the claim is that it has not come back — the builder AND the grammar it closed over, with a control asserting the source read is ship.js and still runs the commit step
-- [x] SC-2121: workflows/ship.js contains [git -C ${shellQuote(commitDir)} commit -F ${shellQuote(commitSubjectPath)}] — the COMMIT phase reads its subject from a file rather than composing one, so the issue title crosses neither a shell nor the agent's context (#706 superseding #696's quoted `-m` line); the case that proves it lifts shellQuote AND the commit line itself out of ship.js, writes a hostile title into the path ship.js's own expression names, and runs the line against a stub `git` on PATH that records argv
+- [ ] SC-2120: test/commit-subject-quoting.test.ts contains [AC-6: ship.js composes no commit subject and carries no copy of the grammar] — #696 compared ship.js's forced inline copy against the library over one fixture per dimension the two could disagree on; #706 removed the issue title from the COMMIT prompt, which left that copy with no caller, so the copy is gone and the claim is that it has not come back — the builder AND the grammar it closed over, with a control asserting the source read is ship.js and still runs the commit step
+- [ ] SC-2121: workflows/ship.js contains [git -C ${shellQuote(commitDir)} commit -F ${shellQuote(commitSubjectPath)}] — the COMMIT phase reads its subject from a file rather than composing one, so the issue title crosses neither a shell nor the agent's context (#706 superseding #696's quoted `-m` line); the case that proves it lifts shellQuote AND the commit line itself out of ship.js, writes a hostile title into the path ship.js's own expression names, and runs the line against a stub `git` on PATH that records argv
 - [x] SC-2122: test/commit-subject-quoting.test.ts contains [AC-3: the detector and the neutraliser agree about what is NOT a reference] — `closingReferences` from the #590 detector is the oracle in both directions: a composed subject closes nothing but the run's own issue, and text the detector reads as closing nothing comes through byte-unchanged, so a transform that mangled everything could not buy green
 
 What was broken to prove the cases fail, run and counted rather than
@@ -5757,8 +5996,8 @@ there is nowhere the work could have been pushed to, and answering literally
 would stop cleanup dead in every local-only checkout, which is the
 regression that gets a safety check reverted.
 
-- [x] SC-878: workflows/ship.js contains [async function terminalFailure] — every terminal failure status is produced by shipFailed or terminalFailure, both of which preserve, enumerated out of the source so a status added later without one fails a named test rather than stranding the work
-- [x] SC-879: workflows/ship.js contains [function noteWorktrees] — worktrees are recorded inside timedAgent, the one place every agent reply passes, by walking the reply depth-bounded and cycle-safe rather than reading the fields that happen to carry one today
+- [ ] SC-878: workflows/ship.js contains [async function terminalFailure] — every terminal failure status is produced by shipFailed or terminalFailure, both of which preserve, enumerated out of the source so a status added later without one fails a named test rather than stranding the work
+- [ ] SC-879: workflows/ship.js contains [function noteWorktrees] — worktrees are recorded inside timedAgent, the one place every agent reply passes, by walking the reply depth-bounded and cycle-safe rather than reading the fields that happen to carry one today
 - [x] SC-880: lib/worktree-cleanup.ts contains [export function unpushedKeepReason] — cleanup keeps any worktree whose branch holds commits no origin ref contains, and keeps one whose origin status could not be determined, while a repo with no origin still cleans up
 
 ### What was broken to prove it (SC-878..880)
@@ -5847,7 +6086,7 @@ Ordering is load-bearing and the test pins it: `a/./../b` must normalise to
 `a/../b` and stay refused. A rewrite that resolved `a/.` to `a` and then paired
 `..` against it would hand back `b` and the refusal would never fire.
 
-- [x] SC-881: workflows/ship.js contains [const segments = s.split('/').filter(seg => seg !== '' && seg !== '.')] — every equivalent spelling of a path maps to one claim key by dropping empty and dot segments in a single pass over the whole path rather than at the front of it, while absoluteness and traversal segments both survive for escapesWorktree to refuse
+- [ ] SC-881: workflows/ship.js contains [const segments = s.split('/').filter(seg => seg !== '' && seg !== '.')] — every equivalent spelling of a path maps to one claim key by dropping empty and dot segments in a single pass over the whole path rather than at the front of it, while absoluteness and traversal segments both survive for escapesWorktree to refuse
 
 ### What was broken to prove it (SC-881)
 
@@ -6368,11 +6607,11 @@ parallel on a dependency the scheduler could not read is the fail-open shape
 reproduce `wf_92dbb346-949` exactly while reporting that it had ordered the
 work.
 
-- [x] SC-1461: test/decomposition-waves.test.ts contains [a dependent sub-issue waits for its foundation, dependsOn produces topological waves] — executed against both copies, with the wave boundary carrying one line per barrier naming what it waited for (AC-5)
-- [x] SC-1462: test/decomposition-waves.test.ts contains [independent sub-issues still run in parallel, no dependsOn means ONE wave containing everything, independent sub-issues still overlap in the dispatcher itself] — the positive control, asserted on the plan and on the dispatcher's measured spawn order so a scheduler that serialises everything cannot pass
-- [x] SC-1463: test/decomposition-waves.test.ts contains [a dependency cycle is refused, a cycle refuses the dispatch and spawns no agent at all] — a cycle refuses loudly with an empty plan rather than deadlocking or falling back to parallel (AC-4)
-- [x] SC-1464: test/decomposition-waves.test.ts contains [the inline copy and the library agree, assertMarkedBlockReachable] — a twelve-case matrix run through both copies, with a case asserting the matrix is not all refusals, and the inline block's position read off the parse rather than matched as text
-- [x] SC-1465: workflows/ship.js contains [WAVE-DISPATCH-START, dependsOn:] — the schema has a field for the answer and the prompt names that field, so the ordering instruction has somewhere to land
+- [ ] SC-1461: test/decomposition-waves.test.ts contains [a dependent sub-issue waits for its foundation, dependsOn produces topological waves] — executed against both copies, with the wave boundary carrying one line per barrier naming what it waited for (AC-5)
+- [ ] SC-1462: test/decomposition-waves.test.ts contains [independent sub-issues still run in parallel, no dependsOn means ONE wave containing everything, independent sub-issues still overlap in the dispatcher itself] — the positive control, asserted on the plan and on the dispatcher's measured spawn order so a scheduler that serialises everything cannot pass
+- [ ] SC-1463: test/decomposition-waves.test.ts contains [a dependency cycle is refused, a cycle refuses the dispatch and spawns no agent at all] — a cycle refuses loudly with an empty plan rather than deadlocking or falling back to parallel (AC-4)
+- [ ] SC-1464: test/decomposition-waves.test.ts contains [the inline copy and the library agree, assertMarkedBlockReachable] — a twelve-case matrix run through both copies, with a case asserting the matrix is not all refusals, and the inline block's position read off the parse rather than matched as text
+- [ ] SC-1465: workflows/ship.js contains [WAVE-DISPATCH-START, dependsOn:] — the schema has a field for the answer and the prompt names that field, so the ordering instruction has somewhere to land
 
 ### What was broken to prove it
 
@@ -6440,18 +6679,18 @@ binding at the new staging boundary — `worktreeIdentityViolations(…,
 the ordering per staging point, so a fourth one cannot be added without
 either passing the guard or turning the assertion red.
 
-- [x] SC-1560: test/wave-integration.test.ts contains [a default branch and a detached HEAD refuse, and say different things] — three refusals and a two-branch positive control, so a decider that refused everything could not pass
-- [x] SC-1561: test/wave-integration.test.ts contains [only a wave with a successor is integrated] — the predicate is a pure function with one binding, and the single-wave case is the one that must not move an operator's checkout
-- [x] SC-1562: test/wave-integration.test.ts contains [wave 1's file is in wave 2's checkout, and absent without the commit] — executed over a real repository with real worktrees, and the CONTROL is taken BEFORE the commit, so the positive case cannot be satisfied by a file that was in the base all along
-- [x] SC-1563: test/wave-integration.test.ts contains [a wave with no accepted output is not collected or committed] — rejected work never reaches the ref every later wave is built from (AC-4)
-- [x] SC-1564: test/wave-integration.test.ts contains [a wave with a successor is collected and committed, and not pushed] — the shell guard against the default branch is in the prompt, there is no `git push`, and the ref stays local until the end-of-run commit step
-- [x] SC-1565: test/wave-integration.test.ts contains [a commit that lands on another ref is a failure, not a success] — the branch is re-read from the reply and compared to the ref the run established, because an answer that disagrees is the interesting case (#218). Three cases, one per decider: an ordinary feature branch, which only the comparison can catch; a default branch, which only the refusal can; and a reply with no branch at all, which only the refusal can reach
-- [x] SC-1566: test/wave-integration.test.ts contains [a collect that moved nothing does not produce an empty commit] — an empty commit would make the next wave's base indistinguishable from this one's
-- [x] SC-1567: test/wave-integration.test.ts contains [each wave but the last is integrated, with only its accepted output] — asserted on the recorded integration calls, so a loop that integrated everything or nothing fails
-- [x] SC-1568: test/wave-integration.test.ts contains [a failed wave integrates nothing, and so does a single wave] — carries the positive control in the same test: both independent sub-issues must still be SPAWNED before either returns, so a design that serialised everything to get visibility cannot pass (AC-5)
-- [x] SC-1569: test/wave-integration.test.ts contains [a wave that cannot be integrated fails the run rather than dispatching on] — the consumer never starts, because it would have branched from a checkout without the foundation, which is the whole defect
-- [x] SC-1570: test/wave-integration.test.ts contains [a checkout the run may not commit onto refuses before anything spawns] — the refusal text comes from the real decider and the spawn list is asserted EMPTY, which is AC-3 over the dispatch path rather than over the happy case
-- [x] SC-1571: test/wave-integration.test.ts contains [a wave carrying a foreign worktree is not staged at all] — the identity guard is asked at the new staging boundary, and asked BEFORE the collector: nothing is collected and nothing is committed
+- [ ] SC-1560: test/wave-integration.test.ts contains [a default branch and a detached HEAD refuse, and say different things] — three refusals and a two-branch positive control, so a decider that refused everything could not pass
+- [ ] SC-1561: test/wave-integration.test.ts contains [only a wave with a successor is integrated] — the predicate is a pure function with one binding, and the single-wave case is the one that must not move an operator's checkout
+- [ ] SC-1562: test/wave-integration.test.ts contains [wave 1's file is in wave 2's checkout, and absent without the commit] — executed over a real repository with real worktrees, and the CONTROL is taken BEFORE the commit, so the positive case cannot be satisfied by a file that was in the base all along
+- [ ] SC-1563: test/wave-integration.test.ts contains [a wave with no accepted output is not collected or committed] — rejected work never reaches the ref every later wave is built from (AC-4)
+- [ ] SC-1564: test/wave-integration.test.ts contains [a wave with a successor is collected and committed, and not pushed] — the shell guard against the default branch is in the prompt, there is no `git push`, and the ref stays local until the end-of-run commit step
+- [ ] SC-1565: test/wave-integration.test.ts contains [a commit that lands on another ref is a failure, not a success] — the branch is re-read from the reply and compared to the ref the run established, because an answer that disagrees is the interesting case (#218). Three cases, one per decider: an ordinary feature branch, which only the comparison can catch; a default branch, which only the refusal can; and a reply with no branch at all, which only the refusal can reach
+- [ ] SC-1566: test/wave-integration.test.ts contains [a collect that moved nothing does not produce an empty commit] — an empty commit would make the next wave's base indistinguishable from this one's
+- [ ] SC-1567: test/wave-integration.test.ts contains [each wave but the last is integrated, with only its accepted output] — asserted on the recorded integration calls, so a loop that integrated everything or nothing fails
+- [ ] SC-1568: test/wave-integration.test.ts contains [a failed wave integrates nothing, and so does a single wave] — carries the positive control in the same test: both independent sub-issues must still be SPAWNED before either returns, so a design that serialised everything to get visibility cannot pass (AC-5)
+- [ ] SC-1569: test/wave-integration.test.ts contains [a wave that cannot be integrated fails the run rather than dispatching on] — the consumer never starts, because it would have branched from a checkout without the foundation, which is the whole defect
+- [ ] SC-1570: test/wave-integration.test.ts contains [a checkout the run may not commit onto refuses before anything spawns] — the refusal text comes from the real decider and the spawn list is asserted EMPTY, which is AC-3 over the dispatch path rather than over the happy case
+- [ ] SC-1571: test/wave-integration.test.ts contains [a wave carrying a foreign worktree is not staged at all] — the identity guard is asked at the new staging boundary, and asked BEFORE the collector: nothing is collected and nothing is committed
 
 ### What was broken to prove it (SC-1560..1571)
 
@@ -6552,14 +6791,14 @@ and what catches it is SC-1564, which reads the prompt text. The three
 dispatch cases survive it non-vacuously: their refusal is raised before any
 commit is attempted, so a run with no prompt guard left still fails SC-2090.
 
-- [x] SC-2084: test/wave-integration.test.ts contains [all four committed-by-branch cells are separate outcomes] — exactly one cell succeeds, both disagreeing cells name the branch AND the run ref, and the pair that differs only in `committed` while reporting the same branch says different things
-- [x] SC-2085: test/wave-integration.test.ts contains [committed true onto another ref names both, and does not claim the commit failed] — a commit DID happen in this cell, so asserting the absence of "did not report success" is what stops the repair of appending the generic sentence to every failure
-- [x] SC-2086: test/wave-integration.test.ts contains [committed false naming main names main and the run ref] — the reply `wf_9bb6f96d-200` recorded, with the regression stated as the exact string the two dead runs carried
-- [x] SC-2087: test/wave-integration.test.ts contains [committed false on the run ref reports the commit, and invents no branch] — the cell with nothing to disagree about, so the branch clause cannot become unconditional
-- [x] SC-2088: test/wave-integration.test.ts contains [committed false with no branch at all names no branch] — nothing about a branch AT ALL, not merely no branch name: an empty clause names nothing and would pass a `not.toContain`
-- [x] SC-2089: test/wave-integration.test.ts contains [the shared checkout is re-read before each wave after the first] — ordered against the spawn clock, because a count alone is satisfied by a read taken after the wave had already started, and carrying the single-wave control that must read nothing
-- [x] SC-2090: test/wave-integration.test.ts contains [a checkout that moved off the run ref refuses, and that wave spawns nothing] — the refusal text comes from the real decider and the spawn list for the refused wave is asserted EMPTY
-- [x] SC-2091: test/wave-integration.test.ts contains [a re-established ref is the one the next wave commits onto] — the fixture gives the second reading a DIFFERENT ref name on purpose, because `runRefName` is deterministic and a re-read returning the same string is indistinguishable from the `let runRef` #420 sets once
+- [ ] SC-2084: test/wave-integration.test.ts contains [all four committed-by-branch cells are separate outcomes] — exactly one cell succeeds, both disagreeing cells name the branch AND the run ref, and the pair that differs only in `committed` while reporting the same branch says different things
+- [ ] SC-2085: test/wave-integration.test.ts contains [committed true onto another ref names both, and does not claim the commit failed] — a commit DID happen in this cell, so asserting the absence of "did not report success" is what stops the repair of appending the generic sentence to every failure
+- [ ] SC-2086: test/wave-integration.test.ts contains [committed false naming main names main and the run ref] — the reply `wf_9bb6f96d-200` recorded, with the regression stated as the exact string the two dead runs carried
+- [ ] SC-2087: test/wave-integration.test.ts contains [committed false on the run ref reports the commit, and invents no branch] — the cell with nothing to disagree about, so the branch clause cannot become unconditional
+- [ ] SC-2088: test/wave-integration.test.ts contains [committed false with no branch at all names no branch] — nothing about a branch AT ALL, not merely no branch name: an empty clause names nothing and would pass a `not.toContain`
+- [ ] SC-2089: test/wave-integration.test.ts contains [the shared checkout is re-read before each wave after the first] — ordered against the spawn clock, because a count alone is satisfied by a read taken after the wave had already started, and carrying the single-wave control that must read nothing
+- [ ] SC-2090: test/wave-integration.test.ts contains [a checkout that moved off the run ref refuses, and that wave spawns nothing] — the refusal text comes from the real decider and the spawn list for the refused wave is asserted EMPTY
+- [ ] SC-2091: test/wave-integration.test.ts contains [a re-established ref is the one the next wave commits onto] — the fixture gives the second reading a DIFFERENT ref name on purpose, because `runRefName` is deterministic and a re-read returning the same string is indistinguishable from the `let runRef` #420 sets once
 
 ### What was broken to prove it (SC-2084..SC-2091)
 
@@ -6735,8 +6974,8 @@ Two things change:
   written. `both` passes, because narrowing a brief is the supported case.
 
 - [x] SC-1472: lib/brief-precedence.ts contains [the brief is the task] — every briefed prompt states the brief's Task and Acceptance Criteria are authoritative and a relayed request narrows them rather than replacing them
-- [x] SC-1473: workflows/ship.js contains [taskSource] — the implement reply reports which instruction it worked from and the schema requires it so a substitution is a value rather than prose nobody parses
-- [x] SC-1474: test/implement-brief-precedence.test.ts contains [a relayed request does not replace the brief, the brief alone still works] — driven over the extracted prompt builder with a positive control so a prompt that ignores every input cannot pass
+- [ ] SC-1473: workflows/ship.js contains [taskSource] — the implement reply reports which instruction it worked from and the schema requires it so a substitution is a value rather than prose nobody parses
+- [ ] SC-1474: test/implement-brief-precedence.test.ts contains [a relayed request does not replace the brief, the brief alone still works] — driven over the extracted prompt builder with a positive control so a prompt that ignores every input cannot pass
 
 ### Two mutation zeros, and what they were
 
@@ -8384,16 +8623,16 @@ behavioural cases of the function, which is the correct set.
 
 ### Success criteria
 
-- [x] SC-1721: test/dry-run-evidence-quality.test.ts contains [no reading means UNMEASURED - and a scope PASS does not upgrade it] — eight shapes of silence are each asserted UNMEASURED with a reason, and a real PASS reading still reports PASS so "always UNMEASURED" does not satisfy the row
-- [x] SC-1722: test/dry-run-evidence-quality.test.ts contains [a FAIL reading names the broken ACs - and says so when it cannot] — a FAIL with no ids is still a FAIL carrying a blocker saying it cannot name what to fix, because an empty blocker list reads identically to a clean run
-- [x] SC-1723: test/dry-run-evidence-quality.test.ts contains [a PASS carrying broken ACs is a contradiction - not a pass] — and the branch it shares with `prevalidationViolations` is asserted in both files, with the reason the pair is not one decider written down
-- [x] SC-1724: test/dry-run-evidence-quality.test.ts contains [a scope PASS entails nothing about the evidence - the gate does not check it there] — the reading is stamped at scope and refused on at VERIFY+, so the draft's derivation was unsound; this turns red if that ever changes
-- [x] SC-1725: test/dry-run-evidence-quality.test.ts contains [a gate refusal naming the pre-validation outranks the reading it carries] — and an unrelated scope failure is not a blocker of the evidence
-- [x] SC-1726: test/dry-run-evidence-quality.test.ts contains [the dry-run payload carries sizing - AC count - evidence quality and blockers] — ship.js's own `if (DRY_RUN)` block is executed over a planted run, and the AC count is re-measured against a one-AC discovery so a hard-wired literal fails
-- [x] SC-1727: test/dry-run-evidence-quality.test.ts contains [the reading is attached to the refusal a blocked dry run actually takes] — the `SCOPE_FAILED` return precedes the `DRY_RUN` block, which is asserted by index rather than assumed
-- [x] SC-1728: test/dry-run-evidence-quality.test.ts contains [the gate result schema declares the field the reading crosses on] — `GATE_RESULT_SCHEMA` is evaluated rather than grepped, and the prompt must ask for the reading rather than for an opinion
-- [x] SC-1729: test/dry-run-evidence-quality.test.ts contains [nothing before the dry-run return creates a branch or comments on the issue] — #59 SC-5, enumerated over the executed prefix with a planted positive control
-- [x] SC-1730: test/dry-run-evidence-quality.test.ts contains [each marker appears exactly once and the block runs on every run] — and a duplicated marker is refused rather than silently sliced
+- [ ] SC-1721: test/dry-run-evidence-quality.test.ts contains [no reading means UNMEASURED - and a scope PASS does not upgrade it] — eight shapes of silence are each asserted UNMEASURED with a reason, and a real PASS reading still reports PASS so "always UNMEASURED" does not satisfy the row
+- [ ] SC-1722: test/dry-run-evidence-quality.test.ts contains [a FAIL reading names the broken ACs - and says so when it cannot] — a FAIL with no ids is still a FAIL carrying a blocker saying it cannot name what to fix, because an empty blocker list reads identically to a clean run
+- [ ] SC-1723: test/dry-run-evidence-quality.test.ts contains [a PASS carrying broken ACs is a contradiction - not a pass] — and the branch it shares with `prevalidationViolations` is asserted in both files, with the reason the pair is not one decider written down
+- [ ] SC-1724: test/dry-run-evidence-quality.test.ts contains [a scope PASS entails nothing about the evidence - the gate does not check it there] — the reading is stamped at scope and refused on at VERIFY+, so the draft's derivation was unsound; this turns red if that ever changes
+- [ ] SC-1725: test/dry-run-evidence-quality.test.ts contains [a gate refusal naming the pre-validation outranks the reading it carries] — and an unrelated scope failure is not a blocker of the evidence
+- [ ] SC-1726: test/dry-run-evidence-quality.test.ts contains [the dry-run payload carries sizing - AC count - evidence quality and blockers] — ship.js's own `if (DRY_RUN)` block is executed over a planted run, and the AC count is re-measured against a one-AC discovery so a hard-wired literal fails
+- [ ] SC-1727: test/dry-run-evidence-quality.test.ts contains [the reading is attached to the refusal a blocked dry run actually takes] — the `SCOPE_FAILED` return precedes the `DRY_RUN` block, which is asserted by index rather than assumed
+- [ ] SC-1728: test/dry-run-evidence-quality.test.ts contains [the gate result schema declares the field the reading crosses on] — `GATE_RESULT_SCHEMA` is evaluated rather than grepped, and the prompt must ask for the reading rather than for an opinion
+- [ ] SC-1729: test/dry-run-evidence-quality.test.ts contains [nothing before the dry-run return creates a branch or comments on the issue] — #59 SC-5, enumerated over the executed prefix with a planted positive control
+- [ ] SC-1730: test/dry-run-evidence-quality.test.ts contains [each marker appears exactly once and the block runs on every run] — and a duplicated marker is refused rather than silently sliced
 
 ## The run's trajectory, and the ways a timeline lies (#60)
 
@@ -8555,8 +8794,8 @@ string.
 - [x] SC-1743: test/trajectory.test.ts contains [the phase list carries the caveat that it reports what recorded] — without the sentence a reader counts the phases listed and concludes the run had that many
 - [x] SC-1744: test/trajectory.test.ts contains [malformed lines are printed verbatim and make the view incomplete] — a reader that drops what it cannot parse reports a complete picture of a file it partly understood
 - [x] SC-1745: test/trajectory.test.ts contains [a gate slot with no verdict prints UNMEASURED - never a pass] — #276's defect in the reporting layer rather than the deciding one
-- [x] SC-1746: test/trajectory.test.ts contains [the timing instruction passes the call site's phase and omits it when there is none] — extracted from ship.js and executed rather than matched
-- [x] SC-1747: test/trajectory.test.ts contains [the artifact the viewer reads is the artifact ship.js writes] — joined by an execution over one file rather than by two string literals that happen to agree
+- [ ] SC-1746: test/trajectory.test.ts contains [the timing instruction passes the call site's phase and omits it when there is none] — extracted from ship.js and executed rather than matched
+- [ ] SC-1747: test/trajectory.test.ts contains [the artifact the viewer reads is the artifact ship.js writes] — joined by an execution over one file rather than by two string literals that happen to agree
 
 ## The workflow, executed with no agents in it (#61)
 
@@ -8721,16 +8960,16 @@ on a run that stopped in the first third.
 
 ### Success criteria
 
-- [x] SC-1748: test/workflow-contracts.test.ts contains [ship.js runs end to end in well under a second and returns a terminal status] — with a floor on the agent count, because a run that called nothing would satisfy every other assertion
-- [x] SC-1749: test/workflow-contracts.test.ts contains [the meta export is removed by slicing its literal - and a script without one is refused] — the slice is length-checked so a close brace found too late cannot silently eat the script
-- [x] SC-1750: test/workflow-contracts.test.ts contains [each declared tier produces a different run - and a UI project floors LIGHT to STANDARD] — the tiers differ in whether the scope gate runs, which is what makes three tier names more than a field echo
-- [x] SC-1751: test/workflow-contracts.test.ts contains [a dry run stops after scope and a full run reaches Implement] — #59's payload reached by executing the script rather than by lifting the block out of it
-- [x] SC-1752: test/workflow-contracts.test.ts contains [ship.js's unschemaed call sites are named] — reported by label and never defaulted to an empty object, because a script reading a field off `{}` takes a branch nobody chose
-- [x] SC-1753: test/workflow-contracts.test.ts contains [ship.js's real run has no backwards phase - and declaring ahead is not a violation] — pinned to the live call site so narrowing the check stays a visible decision rather than an omission
-- [x] SC-1754: test/workflow-contracts.test.ts contains [a planted backwards phase is caught - and so is a phase the order does not know] — re-entering a phase is not a backwards jump, because a regression path re-runs one
-- [x] SC-1755: test/workflow-contracts.test.ts contains [an agent that has escaped its phase is caught - in the backwards direction only] — an unknown phase is the other function's finding and is deliberately not reported twice
-- [x] SC-1756: test/workflow-contracts.test.ts contains [a planted violation in ship.js itself is caught by the running harness] — the real script edited and executed, with the unedited script through the same path as the control
-- [x] SC-1757: test/workflow-contracts.test.ts contains [five runs with the same inputs produce one identical call graph] — pass^k over the half of #61's criterion this repo controls, with a vacuity floor and a run that must differ
+- [ ] SC-1748: test/workflow-contracts.test.ts contains [ship.js runs end to end in well under a second and returns a terminal status] — with a floor on the agent count, because a run that called nothing would satisfy every other assertion
+- [ ] SC-1749: test/workflow-contracts.test.ts contains [the meta export is removed by slicing its literal - and a script without one is refused] — the slice is length-checked so a close brace found too late cannot silently eat the script
+- [ ] SC-1750: test/workflow-contracts.test.ts contains [each declared tier produces a different run - and a UI project floors LIGHT to STANDARD] — the tiers differ in whether the scope gate runs, which is what makes three tier names more than a field echo
+- [ ] SC-1751: test/workflow-contracts.test.ts contains [a dry run stops after scope and a full run reaches Implement] — #59's payload reached by executing the script rather than by lifting the block out of it
+- [ ] SC-1752: test/workflow-contracts.test.ts contains [ship.js's unschemaed call sites are named] — reported by label and never defaulted to an empty object, because a script reading a field off `{}` takes a branch nobody chose
+- [ ] SC-1753: test/workflow-contracts.test.ts contains [ship.js's real run has no backwards phase - and declaring ahead is not a violation] — pinned to the live call site so narrowing the check stays a visible decision rather than an omission
+- [ ] SC-1754: test/workflow-contracts.test.ts contains [a planted backwards phase is caught - and so is a phase the order does not know] — re-entering a phase is not a backwards jump, because a regression path re-runs one
+- [ ] SC-1755: test/workflow-contracts.test.ts contains [an agent that has escaped its phase is caught - in the backwards direction only] — an unknown phase is the other function's finding and is deliberately not reported twice
+- [ ] SC-1756: test/workflow-contracts.test.ts contains [a planted violation in ship.js itself is caught by the running harness] — the real script edited and executed, with the unedited script through the same path as the control
+- [ ] SC-1757: test/workflow-contracts.test.ts contains [five runs with the same inputs produce one identical call graph] — pass^k over the half of #61's criterion this repo controls, with a vacuity floor and a run that must differ
 
 ## CI's verdict, read rather than assumed (#46)
 
@@ -8948,13 +9187,13 @@ on the re-read to terminate at all. Replaced with a narrower edit to
 - [x] SC-1768: test/ci-verification.test.ts contains [ci-status asks about the SHA and reports PASS on stdout with exit zero] — asserted on the request path, so the no-branch rule is a property of the deployed command and not only of the function behind it
 - [x] SC-1769: test/ci-verification.test.ts contains [a non-PASS verdict exits non-zero and still prints the reading] — FAIL and UNMEASURED share an exit code, so the three-way distinction lives in the JSON and the prompt is told to copy it
 - [x] SC-1770: test/ci-verification.test.ts contains [a malformed duration is refused rather than defaulted] — zero is a request to read CI once, and a falsy check would quietly restore the fifteen-minute wait
-- [x] SC-1771: test/ship-pr-draft.test.ts contains [a red CI leaves the PR a draft and names the failure] — with the green control, without which the row is satisfied by anything that leaves a draft for any reason
-- [x] SC-1772: test/ship-pr-draft.test.ts contains [a CI reading that is not a pass is not a pass - however it is malformed] — a lowercase pass is in the list deliberately, because one accepting comparison means every other spelling falls through to the refusal
-- [x] SC-1773: test/ship-pr-draft.test.ts contains [no reading at all is not a pass - an unread CI is the default state] — the step never reached, errored or removed, undrafting because nothing said no
-- [x] SC-1774: test/ship-pr-draft.test.ts contains [a project with no workflows has no CI to wait for and is not blocked] — keyed on a count the shell produced, because an agent asked whether a project has CI can answer wrongly in the direction that unblocks itself
-- [x] SC-1775: test/ship-pr-draft.test.ts contains [removing the CI condition undrafts a run CI called red] — and the lenient mutant that accepts an absent reading still catches the red one, so a battery planting only a failure would call it fixed
-- [x] SC-1776: test/ship-pr-draft.test.ts contains [pr-ready is chained behind ci-status and never issued alone] — a third unchained invocation reads as a harmless duplicate and undoes the whole enforcement
-- [x] SC-1777: test/ship-pr-draft.test.ts contains [the SHA and the workflow count come from the shell - not from the agent] — a typed `--sha` decides which commit's CI is consulted and is therefore a stale-reading primitive
+- [ ] SC-1771: test/ship-pr-draft.test.ts contains [a red CI leaves the PR a draft and names the failure] — with the green control, without which the row is satisfied by anything that leaves a draft for any reason
+- [ ] SC-1772: test/ship-pr-draft.test.ts contains [a CI reading that is not a pass is not a pass - however it is malformed] — a lowercase pass is in the list deliberately, because one accepting comparison means every other spelling falls through to the refusal
+- [ ] SC-1773: test/ship-pr-draft.test.ts contains [no reading at all is not a pass - an unread CI is the default state] — the step never reached, errored or removed, undrafting because nothing said no
+- [ ] SC-1774: test/ship-pr-draft.test.ts contains [a project with no workflows has no CI to wait for and is not blocked] — keyed on a count the shell produced, because an agent asked whether a project has CI can answer wrongly in the direction that unblocks itself
+- [ ] SC-1775: test/ship-pr-draft.test.ts contains [removing the CI condition undrafts a run CI called red] — and the lenient mutant that accepts an absent reading still catches the red one, so a battery planting only a failure would call it fixed
+- [ ] SC-1776: test/ship-pr-draft.test.ts contains [pr-ready is chained behind ci-status and never issued alone] — a third unchained invocation reads as a harmless duplicate and undoes the whole enforcement
+- [ ] SC-1777: test/ship-pr-draft.test.ts contains [the SHA and the workflow count come from the shell - not from the agent] — a typed `--sha` decides which commit's CI is consulted and is therefore a stale-reading primitive
 
 ## A fixture directory four scanners were told to ignore (#44)
 
@@ -9311,15 +9550,15 @@ binding is proved by SC-1801 directly, and by SC-1802 and SC-1803 through
 
 ### Success criteria
 
-- [x] SC-1797: test/terminal-failure-reason.test.ts contains [a caller's own reason comes back verbatim] — and whitespace-only is not a reason, because a blank field is the same silence wearing a field name
-- [x] SC-1798: test/terminal-failure-reason.test.ts contains [each shape the existing call sites pass is read] — every one is what a live call site hands the funnel today, not an invented shape
-- [x] SC-1799: test/terminal-failure-reason.test.ts contains [an empty list is absence - not an empty reason] — a key with nothing behind it is worse than no key, since a reader concludes the run was asked and had nothing to say
-- [x] SC-1800: test/terminal-failure-reason.test.ts contains [with nothing at all it names the absence and blames this file] — a reason that read like a finding would send an operator looking for a problem in their own code
-- [x] SC-1801: test/terminal-failure-reason.test.ts contains [the funnel puts it on the result - and never over a real one] — executed, because the floor placed before the payload spread would be overwritten and the source reads the same either way
-- [x] SC-1802: test/terminal-failure-reason.test.ts contains [an implement phase that returned nothing says so] — the filed case, driven through the real control flow, asserting the sentence rather than the presence of a field
-- [x] SC-1803: test/terminal-failure-reason.test.ts contains [an implement phase that failed silently is a different sentence] — a dead spawn and a live agent that would not say are different failures
-- [x] SC-1805: test/terminal-failure-reason.test.ts contains [a commit step with no SHA says which of the two things happened] — the most expensive exit to be told nothing about, since everything upstream succeeded
-- [x] SC-1804: test/terminal-failure-reason.test.ts contains [the deny-list refusal reaches the result instead of only the log] — the text was computed and logged and dropped one line later, so nothing but the console ever had it
+- [ ] SC-1797: test/terminal-failure-reason.test.ts contains [a caller's own reason comes back verbatim] — and whitespace-only is not a reason, because a blank field is the same silence wearing a field name
+- [ ] SC-1798: test/terminal-failure-reason.test.ts contains [each shape the existing call sites pass is read] — every one is what a live call site hands the funnel today, not an invented shape
+- [ ] SC-1799: test/terminal-failure-reason.test.ts contains [an empty list is absence - not an empty reason] — a key with nothing behind it is worse than no key, since a reader concludes the run was asked and had nothing to say
+- [ ] SC-1800: test/terminal-failure-reason.test.ts contains [with nothing at all it names the absence and blames this file] — a reason that read like a finding would send an operator looking for a problem in their own code
+- [ ] SC-1801: test/terminal-failure-reason.test.ts contains [the funnel puts it on the result - and never over a real one] — executed, because the floor placed before the payload spread would be overwritten and the source reads the same either way
+- [ ] SC-1802: test/terminal-failure-reason.test.ts contains [an implement phase that returned nothing says so] — the filed case, driven through the real control flow, asserting the sentence rather than the presence of a field
+- [ ] SC-1803: test/terminal-failure-reason.test.ts contains [an implement phase that failed silently is a different sentence] — a dead spawn and a live agent that would not say are different failures
+- [ ] SC-1805: test/terminal-failure-reason.test.ts contains [a commit step with no SHA says which of the two things happened] — the most expensive exit to be told nothing about, since everything upstream succeeded
+- [ ] SC-1804: test/terminal-failure-reason.test.ts contains [the deny-list refusal reaches the result instead of only the log] — the text was computed and logged and dropped one line later, so nothing but the console ever had it
 
 ## The argument boundary four values crossed unchecked (#533)
 
@@ -9426,11 +9665,11 @@ refusal functions directly and cannot see the loop's wrapper at all.
 - [x] SC-1807: test/argument-shape-refusal.test.ts contains [a root is refused unless it is an absolute path with nothing a shell reads] — whitespace included, because a space is harmless in a path and fatal in an unquoted cd
 - [x] SC-1808: test/argument-shape-refusal.test.ts contains [a root refusal is the opposite question from a contributable path] — one requires an absolute path where the other refuses it, and folding them together would make one wrong
 - [x] SC-1809: test/argument-shape-refusal.test.ts contains [a refusal names the argument and truncates the value] — the message is printed and pasted into issues, and the value is attacker-shaped by assumption
-- [x] SC-1810: test/argument-shape-refusal.test.ts contains [the library and ship.js's inlined mirror agree on every case] — identical messages and not merely identical verdicts, since a copy nothing compares is a copy that drifts
-- [x] SC-1811: test/argument-shape-refusal.test.ts contains [each of the four arguments stops the run by name] — and before any agent is spawned, because a refusal after the first call has already sent the value somewhere
-- [x] SC-1812: test/argument-shape-refusal.test.ts contains [a run with four good arguments is not refused] — the control, without which a refusal firing on everything satisfies every other row
-- [x] SC-1813: test/argument-shape-refusal.test.ts contains [an absent root and an unusable one are told apart] — the row that replaced one passing on a check from before this issue, with the fix that turned out to be unreachable
-- [x] SC-1814: test/argument-shape-refusal.test.ts contains [passing slug instead of repo still works - and issueRepo is still checked] — the exemption is for an absent repo, not for any run that carries a slug
+- [ ] SC-1810: test/argument-shape-refusal.test.ts contains [the library and ship.js's inlined mirror agree on every case] — identical messages and not merely identical verdicts, since a copy nothing compares is a copy that drifts
+- [ ] SC-1811: test/argument-shape-refusal.test.ts contains [each of the four arguments stops the run by name] — and before any agent is spawned, because a refusal after the first call has already sent the value somewhere
+- [ ] SC-1812: test/argument-shape-refusal.test.ts contains [a run with four good arguments is not refused] — the control, without which a refusal firing on everything satisfies every other row
+- [ ] SC-1813: test/argument-shape-refusal.test.ts contains [an absent root and an unusable one are told apart] — the row that replaced one passing on a check from before this issue, with the fix that turned out to be unreachable
+- [ ] SC-1814: test/argument-shape-refusal.test.ts contains [passing slug instead of repo still works - and issueRepo is still checked] — the exemption is for an absent repo, not for any run that carries a slug
 
 ## A run that measured nothing, read as a clean run (#469, #490)
 
@@ -9646,9 +9885,9 @@ than kept and measured.
 - [x] SC-1838: test/suite-verdict-binding.test.ts contains [the schema refuses a measurement over zero files] — the write path's half, reachable only from a state the recorder did not produce
 - [x] SC-1839: test/suite-binding-mutation.test.ts contains [a run whose test files vanished reads UNMEASURED and the same check goes red] — the verdict is derived from a run that happened, not from a string the test chose
 - [x] SC-1840: test/suite-binding-mutation.test.ts contains [the mutant ships an UNMEASURED run the real source refuses] — the real source refusing is not on its own evidence that the refusal comes from the binding
-- [x] SC-1841: test/recorder-command-executed.test.ts contains [the prompt's own two commands refuse a run that measured nothing] — end to end through the text an agent is handed, which is the row that could not exist while the count was an argument
-- [x] SC-1842: test/recorder-command-executed.test.ts contains [a runner that executed nothing is refused the same way] — a different refusal from SC-1841, asserted separately so one decider cannot wear two names
-- [x] SC-1843: test/recorder-command-executed.test.ts contains [reintroducing --failures into the prompt turns this red] — a prompt that asks for a count is how a count gets typed
+- [ ] SC-1841: test/recorder-command-executed.test.ts contains [the prompt's own two commands refuse a run that measured nothing] — end to end through the text an agent is handed, which is the row that could not exist while the count was an argument
+- [ ] SC-1842: test/recorder-command-executed.test.ts contains [a runner that executed nothing is refused the same way] — a different refusal from SC-1841, asserted separately so one decider cannot wear two names
+- [ ] SC-1843: test/recorder-command-executed.test.ts contains [reintroducing --failures into the prompt turns this red] — a prompt that asks for a count is how a count gets typed
 - [x] SC-1844: test/suite-verdict-binding.test.ts contains [the schema refuses a measurement over zero executed tests] — the property, where the row above it enforces only the proxy
 - [x] SC-1845: test/test-baseline-unmeasured.test.ts contains [a baseline run that executed nothing is UNMEASURED - not a clean tree] — #490 in the live path that already ran, found by the commit security review rather than by the issue
 
@@ -9765,11 +10004,11 @@ reader-only proof cannot catch a producer that stopped producing (#235).
 - [x] SC-1846: test/suite-binding-mutation.test.ts contains [fixture with one failing test: the real tests-pass check goes red] — the verdict reaches the gate through the recorder, so the row fails if the producer stops writing where the consumer reads
 - [x] SC-1847: test/suite-binding-mutation.test.ts contains [fixture with the failing test repaired: the same check is green] — and both shapes of the one fact are asserted present, written by one write
 - [x] SC-1848: test/suite-binding-mutation.test.ts contains [a PASS with no measurement behind it is refused] — the hand-written verdict the ship prompt had only ever forbidden in prose, with a cleared-then-recorded control beside it
-- [x] SC-1849: test/ship-local-env-clause.test.ts contains [the step is on a path every Verify reaches] — brace depth over a literals-blanked view, because a grep passes against a step nothing runs
-- [x] SC-1850: test/ship-local-env-clause.test.ts contains [the same check refuses the step put back inside a conditional] — the mutation performed rather than argued, and asserted to refuse on the merits rather than as a parse failure
-- [x] SC-1851: test/ship-local-env-clause.test.ts contains [the prompt carries both commands and forbids a typed verdict] — and names none of the flags the recorder refuses, because an agent reading a flag in prose types it
-- [x] SC-1852: test/ship-local-env-clause.test.ts contains [the api and ui clauses reach it] — one producer of the wording, and no config file named
-- [x] SC-1853: test/ship-local-env-clause.test.ts contains [the call site measures the worktree, not main] — a suite measured on main is a measurement of somebody else's commit
+- [ ] SC-1849: test/ship-local-env-clause.test.ts contains [the step is on a path every Verify reaches] — brace depth over a literals-blanked view, because a grep passes against a step nothing runs
+- [ ] SC-1850: test/ship-local-env-clause.test.ts contains [the same check refuses the step put back inside a conditional] — the mutation performed rather than argued, and asserted to refuse on the merits rather than as a parse failure
+- [ ] SC-1851: test/ship-local-env-clause.test.ts contains [the prompt carries both commands and forbids a typed verdict] — and names none of the flags the recorder refuses, because an agent reading a flag in prose types it
+- [ ] SC-1852: test/ship-local-env-clause.test.ts contains [the api and ui clauses reach it] — one producer of the wording, and no config file named
+- [ ] SC-1853: test/ship-local-env-clause.test.ts contains [the call site measures the worktree, not main] — a suite measured on main is a measurement of somebody else's commit
 
 ### The second instance, found while fixing the first
 
@@ -9802,8 +10041,8 @@ history as a live instruction.
 
 Restoring the old name is 1 red, and the failure message names the path.
 
-- [x] SC-1854: test/suite-measurement-parity.test.ts contains [every state path the probe sends an agent to is one the schema declares] — walked over the Zod shape, because a written state file persists an undeclared key and cannot see the defect
-- [x] SC-1855: test/suite-measurement-parity.test.ts contains [the path walker can say no - the old name and the new one differ] — the control, without which a walker returning true for everything satisfies the row above
+- [ ] SC-1854: test/suite-measurement-parity.test.ts contains [every state path the probe sends an agent to is one the schema declares] — walked over the Zod shape, because a written state file persists an undeclared key and cannot see the defect
+- [ ] SC-1855: test/suite-measurement-parity.test.ts contains [the path walker can say no - the old name and the new one differ] — the control, without which a walker returning true for everything satisfies the row above
 
 ## A check killed before it could finish, and a reason filed under the next check (#550)
 
@@ -10082,7 +10321,7 @@ measured one does, which is true under either runner.
 - [x] SC-1866: test/gate-refusal-currency.test.ts contains [a refusal with no check name is never retired] — a stale security review is what actually blocked the run that filed this
 - [x] SC-1867: test/gate-refusal-currency.test.ts contains [the ledger is edited in place] — one array the whole run appends to, and the removals are returned rather than dropped
 - [x] SC-1868: test/gate-refusal-currency.test.ts contains [a check the later gate ALSO failed is not retired] — the subtraction is what makes checksRun a list of passes rather than a list of names
-- [x] SC-1869: test/gate-refusal-currency.test.ts contains [both copies give the same answer on every row] — thirteen rows including one where a name is in both lists
+- [ ] SC-1869: test/gate-refusal-currency.test.ts contains [both copies give the same answer on every row] — thirteen rows including one where a name is in both lists
 - [x] SC-1870: test/gate-refusal-currency.test.ts contains [a real gate run writes checksRun] — over the state a real gate run wrote rather than a planted one
 - [x] SC-1871: test/junit-checks.test.ts contains [a filtered-out or skipped testcase is not a check that ran] — the direction that erases a true refusal
 - [x] SC-1872: test/junit-checks.test.ts contains [a failing testcase is a check that ran] — a skip and a failure are both a testcase with a child element
@@ -11991,11 +12230,11 @@ destroys a peer's checkout state.
 
 ### Success Criteria
 
-- [x] SC-2117: test/run-branch-restore-exits.test.ts contains [both funnels take the restore step] — the two terminal funnels are sliced out of ship.js structurally and each is asserted to call the restore, after preservation rather than before, with an unreadable slice counted as a violation because an empty string contains nothing and reads exactly like a funnel that does not restore
-- [x] SC-2118: test/run-branch-restore-exits.test.ts contains [silence is UNMEASURED, on both paths] — the shell and the reading are one binding used by the finalize step and both exits, the failing path is asserted to attempt no delete and to say so, and an empty reply is asserted to read UNMEASURED rather than clean
+- [ ] SC-2117: test/run-branch-restore-exits.test.ts contains [both funnels take the restore step] — the two terminal funnels are sliced out of ship.js structurally and each is asserted to call the restore, after preservation rather than before, with an unreadable slice counted as a violation because an empty string contains nothing and reads exactly like a funnel that does not restore
+- [ ] SC-2118: test/run-branch-restore-exits.test.ts contains [silence is UNMEASURED, on both paths] — the shell and the reading are one binding used by the finalize step and both exits, the failing path is asserted to attempt no delete and to say so, and an empty reply is asserted to read UNMEASURED rather than clean
 
 What was broken to prove the cases fail, run and counted rather than
-asserted, over `test/run-branch-restore-exits.test.ts` (17 tests). Every
+asserted, over `test/run-branch-restore-exits.test.ts` (17 tests; the file was deleted with the ship pipeline readers, #4207). Every
 count predicted before the battery ran, and **the baseline row was read
 before any mutation row** — an instrument that has stopped reporting takes
 the baseline down with it, and that is the row nobody mutates anything to
@@ -12163,10 +12402,10 @@ clothes.
 
 - [x] SC-2161: test/validate-workflow-tdz.test.ts contains [both halves are refused] — one source string carries a SCREAMING_SNAKE name and the camelCase half is derived from it by rename so the pair cannot gain a second difference; the premise asserts the pre-#598 character class admits one and refuses the other and that exactly the two lines the check reasons about differ
 - [x] SC-2162: test/validate-workflow-tdz.test.ts contains [an all-lowercase name and a $-prefixed one are refused too] — the property is every shape a JS identifier can take and not camelCase specifically so an all-lowercase and a $-prefixed declaration are each executed against the real script and against the REFUSE_EXIT=0 mutant
-- [x] SC-2163: test/validate-workflow-tdz.test.ts contains [the mutant is refused naming primaryBranchBefore and real ship.js exits 0] — the live hazard is rebuilt by relocating ship.js's own declaration to the line that assigns it and the refusal is asserted to be the reachability one rather than merely a violation because a line-order comparison cannot see this shape
+- [ ] SC-2163: test/validate-workflow-tdz.test.ts contains [the mutant is refused naming primaryBranchBefore and real ship.js exits 0] — the live hazard is rebuilt by relocating ship.js's own declaration to the line that assigns it and the refusal is asserted to be the reachability one rather than merely a violation because a line-order comparison cannot see this shape
 - [x] SC-2164: test/validate-workflow-tdz.test.ts contains [and the one-substitution twin is refused] — every form that must NOT be reported is a pair derived by one substitution with the clean half asserted to pass and the twin asserted to refuse and the shadow rows additionally asserted to NAME the dropped binding rather than fall silent
-- [x] SC-2165: test/validate-workflow-tdz.test.ts contains [the untracked ones are NAMED] — the coverage line is read off an executed run and asserted to track more than the 62 declarations the pre-#598 class found with every declined name listed individually and the list length equal to the difference between found and tracked
-- [x] SC-2166: test/validate-workflow-tdz.test.ts contains [no name the pre-#598 class covered has been dropped from ship.js] — the widening may not pay for itself by quietly dropping names the check already had so no name matching the pre-#598 class may appear in ship.js's declined list and the list is asserted non-empty first because an empty list satisfies that vacuously
+- [ ] SC-2165: test/validate-workflow-tdz.test.ts contains [the untracked ones are NAMED] — the coverage line is read off an executed run and asserted to track more than the 62 declarations the pre-#598 class found with every declined name listed individually and the list length equal to the difference between found and tracked
+- [ ] SC-2166: test/validate-workflow-tdz.test.ts contains [no name the pre-#598 class covered has been dropped from ship.js] — the widening may not pay for itself by quietly dropping names the check already had so no name matching the pre-#598 class may appear in ship.js's declined list and the list is asserted non-empty first because an empty list satisfies that vacuously
 
 What was broken to prove the cases fail, run and counted rather than
 asserted, over `test/validate-workflow-tdz.test.ts` (29 tests). Every count
@@ -12298,13 +12537,13 @@ cwd-is-a-repository validation produces no refusal for. Measured below at
 - [x] SC-2174: test/unit/run-branch-remote-ref.test.ts contains [every reading names which ref it resolved] — the output's own gap on #640, so an agreeing pair carries the full ref and the sha it resolved and a disagreement carries null for both rather than a quiet default
 - [x] SC-2175: test/unit/run-branch-remote-ref.test.ts contains [an agreeing pair is still deleted when it is contained] — the CONTROL against a check that refuses everything, varying exactly one input against SC-2171: the commit the remote ref names
 - [x] SC-2176: test/unit/run-branch-remote-ref.test.ts contains [a repository the refs cannot be read from is UNMEASURED] — an unreadable resolution is not an absent branch, and the leftover reading built on it says so rather than reporting a clean start
-- [x] SC-2177: test/unit/launch-base-wiring.test.ts contains [ship.js runs scripts/check-launch-base.ts as a step of its own] — the script existed and was referenced nowhere, so what is asserted is the invocation and the single binding, not the script's behaviour which test/unit/launch-base.test.ts already covers
-- [x] SC-2178: test/unit/launch-base-wiring.test.ts contains [before the issue is read and before any role agent] — position is the property: the first worktree-isolated spawn is where both of #644's failures are decided, so a check placed after it measures a decision already taken
-- [x] SC-2179: test/unit/launch-base-wiring.test.ts contains [a same-checkout reading clears and the four others each refuse] — driven as one table over the five readings the library can produce, so the clearing one and the refusing ones are one measurement rather than separate assertions that happen to agree
-- [x] SC-2180: test/unit/launch-base-wiring.test.ts contains [a reply that reported nothing is UNMEASURED] — an empty reply is what an agent that did not run the step returns, and a run launched by the absence of an answer is launched by nothing at all
-- [x] SC-2181: test/unit/launch-base-wiring.test.ts contains [every field the reader reads is declared] — a schema is a FILTER on the reply (#646), so the declared property set is asserted exactly and the nullable fields are asserted to admit null rather than dropping it
-- [x] SC-2182: test/unit/launch-base-wiring.test.ts contains [a SAME_CHECKOUT claim carrying a non-zero exit is a contradiction] — the script cannot produce that pair, so a reply asserting both has misread one of them, and the control varying only the exit code is asserted beside it
-- [x] SC-2183: test/unit/launch-base-wiring.test.ts contains [a refusal ends the run through the terminal funnel] — not a warning: the two failures guarded are a run that dies 19 seconds later with a message about the wrong thing and a run that succeeds onto somebody else's branch, and neither is improved by a log line
+- [ ] SC-2177: test/unit/launch-base-wiring.test.ts contains [ship.js runs scripts/check-launch-base.ts as a step of its own] — the script existed and was referenced nowhere, so what is asserted is the invocation and the single binding, not the script's behaviour which test/unit/launch-base.test.ts already covers
+- [ ] SC-2178: test/unit/launch-base-wiring.test.ts contains [before the issue is read and before any role agent] — position is the property: the first worktree-isolated spawn is where both of #644's failures are decided, so a check placed after it measures a decision already taken
+- [ ] SC-2179: test/unit/launch-base-wiring.test.ts contains [a same-checkout reading clears and the four others each refuse] — driven as one table over the five readings the library can produce, so the clearing one and the refusing ones are one measurement rather than separate assertions that happen to agree
+- [ ] SC-2180: test/unit/launch-base-wiring.test.ts contains [a reply that reported nothing is UNMEASURED] — an empty reply is what an agent that did not run the step returns, and a run launched by the absence of an answer is launched by nothing at all
+- [ ] SC-2181: test/unit/launch-base-wiring.test.ts contains [every field the reader reads is declared] — a schema is a FILTER on the reply (#646), so the declared property set is asserted exactly and the nullable fields are asserted to admit null rather than dropping it
+- [ ] SC-2182: test/unit/launch-base-wiring.test.ts contains [a SAME_CHECKOUT claim carrying a non-zero exit is a contradiction] — the script cannot produce that pair, so a reply asserting both has misread one of them, and the control varying only the exit code is asserted beside it
+- [ ] SC-2183: test/unit/launch-base-wiring.test.ts contains [a refusal ends the run through the terminal funnel] — not a warning: the two failures guarded are a run that dies 19 seconds later with a message about the wrong thing and a run that succeeds onto somebody else's branch, and neither is improved by a log line
 
 ### The suite's own fixtures were all on the wrong side of the new precondition
 
@@ -12345,7 +12584,7 @@ varying exactly that one injected reading. It is the one run in the suite
 built deliberately NOT to meet the precondition every other run now asserts
 past.
 
-- [x] SC-2184: test/unit/launch-base-wiring.test.ts contains [with no reading injected the real script refuses] — the seam the rest of the suite needs is proved not to be a bypass by executing the real script without it, with a control varying only the injected reading so the pair is a measurement of the seam rather than of a script that refuses everything
+- [ ] SC-2184: test/unit/launch-base-wiring.test.ts contains [with no reading injected the real script refuses] — the seam the rest of the suite needs is proved not to be a bypass by executing the real script without it, with a control varying only the injected reading so the pair is a measurement of the seam rather than of a script that refuses everything
 - [ ] SC-2767: lib/ci-reading.ts contains [ciReadingFor] — Every merged pull request carries a CI reading — per-check duration, queue time, and open → first check → last check → merge — and a check that did not run reads UNMEASURED, never 0.
 
 ### What was broken to prove the cases fail
@@ -12641,12 +12880,10 @@ byte-identical to the measured source afterwards by SHA-256, never by
 criteria are its decomposition rows, worded as Jason approved them on
 2026-11-15.
 
-- [x] SC-2772: scripts/build-workflow-launch.ts contains [buildWorkflowLaunch] — the ship launch file is generated from `workflows/ship.js`, parses, keeps the `meta` literal and the top-level `return`, and is under the Workflow tool's 524,288-byte cap; a test builds it and fails if any of these is false
-- [x] SC-2773: lib/ship-mode.ts contains [SHIP_LAUNCH_SCRIPT] — every ship `scriptPath` documented in this repository names the generated launch file; a test fails on any that still names `workflows/ship.js` (the ship skill outside the repository is changed by hand, Jason's call 2026-11-15)
-- [x] SC-2774: scripts/build-workflow-launch.ts contains [PURE_CORE_MODULES] — `worktree-repo`, `workflow-security`, `prior-branch` and `dev-liveness` each export a core that imports nothing; a test fails when a core gains an import
-      proved-by: test/workflow-launch-build.test.ts, the `#2289 / SC-2774` describe (`-t SC-2774`, 6 pass, 0 fail, 2026-11-18, on the PR that closes #2289). `coreClosure` in scripts/build-workflow-launch.ts reads each module's core closure. Giving `repoSlug` an `existsSync` call reddens it as `existsSync (from fs, via repoSlug)`.
-- [x] SC-2775: scripts/build-workflow-launch.ts contains [bundleLibCores] — `workflows/ship.js` carries no hand copy of `lib/`: each copied function is bundled from its module, and a test fails if an INLINED or Mirror-of block remains
-      proved-by: test/workflow-launch-build.test.ts "SC-2775: ship.js carries no hand copy of lib/"
+- [ ] SC-2772: scripts/build-workflow-launch.ts contains [buildWorkflowLaunch] — the ship launch file is generated from `workflows/ship.js`, parses, keeps the `meta` literal and the top-level `return`, and is under the Workflow tool's 524,288-byte cap; a test builds it and fails if any of these is false
+- [ ] SC-2773: lib/ship-mode.ts contains [SHIP_LAUNCH_SCRIPT] — every ship `scriptPath` documented in this repository names the generated launch file; a test fails on any that still names `workflows/ship.js` (the ship skill outside the repository is changed by hand, Jason's call 2026-11-15)
+- [ ] SC-2774: scripts/build-workflow-launch.ts contains [PURE_CORE_MODULES] — `worktree-repo`, `workflow-security`, `prior-branch` and `dev-liveness` each export a core that imports nothing; a test fails when a core gains an import
+- [ ] SC-2775: scripts/build-workflow-launch.ts contains [bundleLibCores] — `workflows/ship.js` carries no hand copy of `lib/`: each copied function is bundled from its module, and a test fails if an INLINED or Mirror-of block remains
 
 ## The ship skill is named ship-issue (ADR-029)
 

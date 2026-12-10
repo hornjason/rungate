@@ -68,7 +68,7 @@ describe("#197: the spec-compliance probe tells absence from failure", () => {
       missing: [...SPEC_COMPLIANCE_FILES],
     });
     expect(r.verdict).toBe("UNMEASURED");
-    expect(r.detail).toContain("test/spec-compliance.test.ts");
+    expect(r.detail).toContain("test/spec-compliance-config.test.ts");
   });
 
   test("a command that produced no summary at all is UNMEASURED, not PASS", () => {

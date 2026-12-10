@@ -58,6 +58,8 @@ interface SplitThread {
   keys: string[];
   /** Issue numbers named by a pipeline-account reply. */
   named: string[];
+  /** #4226: the pipeline-account reply texts that name each issue, so a reply's own `file:line` can be read. */
+  replyTexts: Record<string, string[]>;
   issues: Record<string, { state?: unknown; body?: unknown; author?: unknown; pullRequest?: unknown }>;
 }
 
@@ -281,19 +283,28 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
     const keys = threadKeysFrom(node.body);
     if (keys.length === 0) continue;
     const named: string[] = [];
+    const replyTexts: Record<string, string[]> = {};
     if (Array.isArray(node.replies)) {
       for (const r of node.replies) {
         if (r === null || typeof r !== "object") continue;
         const reply = r as { body?: unknown; login?: unknown };
         if (typeof reply.login !== "string" || !sameLogin(reply.login, pipelineAccount)) continue;
-        for (const n of splitTargets(reply.body)) if (!named.includes(n)) named.push(n);
+        if (typeof reply.body !== "string") continue;
+        // Each `split to #N` owns the text up to the next one, so a reply that
+        // names two issues does not hand each the other's quote.
+        const marks = [...reply.body.matchAll(SPLIT_TO)];
+        marks.forEach((m, i) => {
+          const n = String(m[1]);
+          if (!named.includes(n)) named.push(n);
+          (replyTexts[n] ??= []).push((reply.body as string).slice(m.index ?? 0, marks[i + 1]?.index ?? undefined));
+        });
       }
     }
     const issues =
       node.issues !== null && typeof node.issues === "object" && !Array.isArray(node.issues)
         ? (node.issues as SplitThread["issues"])
         : {};
-    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, named, issues });
+    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, named, replyTexts, issues });
   }
   return threads;
 }
@@ -389,10 +400,15 @@ export function splitDemotionFromThreads(
         if (issue === undefined) continue;
         if (issue.state !== "open" || issue.pullRequest === true || typeof issue.body !== "string") continue;
         if (typeof issue.author !== "string" || !sameLogin(issue.author, pipelineAccount)) continue;
-        if (!quotesFileLine(issue.body, f.file, f.line)) continue;
+        // #4226: the body is written against main, the reply against the PR head,
+        // so either may carry the finding's file:line. Same account wrote both.
+        const bodyQuotes = quotesFileLine(issue.body, f.file, f.line);
+        const replyQuotes = (thread.replyTexts[n] ?? []).some(t => quotesFileLine(t, f.file as string, f.line as number));
+        if (!bodyQuotes && !replyQuotes) continue;
+        const quoter = bodyQuotes ? "its body quotes" : "the reply quotes";
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and its body quotes ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
         };
       }
     }

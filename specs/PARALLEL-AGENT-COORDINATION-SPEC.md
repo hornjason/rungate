@@ -12,6 +12,50 @@ board-scope: deferred
 
 # Parallel Agent Coordination
 
+## Deliberately not adopted
+
+Retired by ADR-051 (#4112, CRC-M21; #4202), 2026-12-09. Jason's direction is on #3005:
+"i would say retire adr, have we tested on dashboard with UI work and how UI testing is done? I agree our solution now
+looks better , quicker and more robust with less tokens probably"
+(https://github.com/hornjason/rungate/issues/3005#issuecomment-7526098306).
+Each criterion below read `test/claim-refusal-kinds.test.ts` or `test/claim-path-safety-parity.test.ts`, which
+extract and execute the claim-collection block of `workflows/ship.js`; both tests are deleted with the pipeline.
+Each is unticked, not deleted, the way CRC-M19 retired CRC-M18. If a measured miss turns up, it is a new criterion
+with its own evidence.
+
+| Criterion | What it asserted |
+|---|---|
+| SC-1432 | the refusal-kinds table covers every refusal the collection block can emit |
+| SC-1433 | no two refusal kinds share a message shape |
+| SC-1434 | each kind's discriminator appears in exactly one kind's message |
+| SC-1435 | the mutant that collapses the co-owned template is built and observed |
+| SC-1530 | the unsafe-path corpus is canonical, so staging and the audit see one string |
+| SC-1531 | staging and the audit refuse the same paths |
+| SC-1532 | a refused path is told which rule refused it |
+| SC-1533 | one path-safety predicate, reached by both phases |
+| SC-1534 | an unsafe path inside the worktree is its own refusal kind |
+| SC-2114 | the no-claim arm points upstream and the other does not |
+| SC-2115 | the no-claim pair varies only the presence of claims |
+| SC-2463 | every kind that declares a remedy carries it in the real message |
+| SC-2464 | a kind that declares no remedy does not carry another kind's |
+
+The 6 rows from SC-2058 to SC-2063 read `test/wave-claim-propagation.test.ts`, which extracts the wave-integration and claim-binding blocks out of `workflows/ship.js` (and builds mutant copies of it) and runs them; the test is deleted with the pipeline (#4209, group 9 of the ship workflow readers), so each criterion is unticked, not deleted.
+
+| Criterion | What it asserted |
+|---|---|
+| SC-2058 | the claim reaches the collector through wave integration |
+| SC-2059 | one binding pairs a result with its claim, and both staging paths call it |
+| SC-2060 | three worktrees integrate through a wave rather than the end-of-run collect |
+| SC-2061 | the claim-stripping mutant turns the regression red |
+| SC-2062 | the widened claim guard does not buy the regression green |
+| SC-2063 | the fixture is built in a temp tree and names no run's files |
+
+SC-1535 lost its only claim when #4210 (group 10 of the ship workflow readers, #4260) deleted its `pathRefusal parity` case from `test/workflow-security-integration.test.ts`, which drove the inlined decider in `workflows/ship.js` against the library's; the library cases stay. It is unticked, not deleted, and listed here so the readout reads it as retired and not as a fall in ticked criteria (#4271).
+
+| Criterion | What it asserted |
+|---|---|
+| SC-1535 | the inlined path-safety decider in `ship.js` is driven against the library's over the same corpus |
+
 ## Problem Statement
 
 When multiple agents work in parallel on independent issues, they may modify the same files — producing merge conflicts that waste agent work or silently break code. Session 2026-09-22 demonstrated this: Streams A (#560) and B (#559) both modified `ship.js` and `prove.js` independently. The merge succeeded because the designs converged, but divergent changes would have discarded one agent's work entirely.
@@ -49,7 +93,7 @@ Post-wave, an integration check verifies no unclaimed file modifications slipped
 | SC | State | Where |
 |---|---|---|
 | SC-410 | Partial — the plan's union is compared against `discovery.filesToModify` before the first agent spawns, and a discovered file no sub-issue claims **refuses the parallel plan and falls back to single-agent implement** (#751, option 1 of the three the issue named). Chosen over auto-claiming, which hands work to an agent whose brief never mentions it and whose claim audit then passes while the allocation is wrong, and over warn-and-proceed, which is the status quo that spent 2h06m and 2.03M tokens on asaCommandCenter#1585 before SC-413 refused at Commit. An absent or empty discovery list is UNMEASURED and refuses too. Still partial: this is per-issue decomposition, not the cross-issue wave planner the criterion describes | `lib/plan-coverage.ts`; `workflows/ship.js` PLAN-COVERAGE block; `test/plan-coverage.test.ts` |
-| SC-411 | Partial — holds within a single issue's sub-issue decomposition, not yet across a wave of issues | `workflows/ship.js` `runDecomposedShip()`; `test/decomposed-ship-dispatch.test.ts` |
+| SC-411 | Partial — holds within a single issue's sub-issue decomposition, not yet across a wave of issues | `workflows/ship.js` `runDecomposedShip()` (its test, `test/decomposed-ship-dispatch.test.ts`, was deleted with the pipeline readers, #4203) |
 | SC-412 | Partial — sub-issue agents receive an explicit "modify ONLY these" file list | `workflows/ship.js` `runDecomposedShip()` |
 | SC-413 | Done — the claim travels back with each agent's result and the collection is refused when a worktree reports a file it did not claim, and the six refusals it can emit are pairwise distinguishable. Both staging paths pair the claim through one binding (#627) | `workflows/ship.js` `auditWorktreeClaims()` (COLLECT-CLAIM block), `claimedWorktreeRow()` (CLAIM-PAIRING block), `collectAgentWork()`; `test/collect-claim-enforcement.test.ts`, `test/collect-claim-ownership.test.ts`, `test/claim-refusal-kinds.test.ts`, `test/wave-claim-propagation.test.ts` |
 | SC-414 | Not started | — |
@@ -114,10 +158,10 @@ The out-of-scope wording is pinned by #296 and is asserted verbatim here, so a
 later distinctness fix cannot buy green by rewording the message another
 criterion holds fixed.
 
-- [x] SC-1432: test/claim-refusal-kinds.test.ts contains [the table covers every refusal the block can emit] — the row count is tied to two readings of the source so a kind added with a reworded message and a kind added as a new ternary arm both fail rather than going uncovered
-- [x] SC-1433: test/claim-refusal-kinds.test.ts contains [no two kinds share a message shape] — distinctness is compared pairwise with the worktree and the path blanked out because every refusal interpolates both and two kinds against different files differ as strings however identical the wording
-- [x] SC-1434: test/claim-refusal-kinds.test.ts contains [each kind's discriminator appears in exactly one kind's message] — the property an operator uses is that one grepped phrase identifies one kind and a per-kind toContain can never see a token that matches two
-- [x] SC-1435: test/claim-refusal-kinds.test.ts contains [could not build the mutant: the co-owned template appears] — the collapse the criterion forbids is performed on a copy of the block and observed so a distinctness check that reads something else is caught and a template that moves aborts instead of no-opping
+- [ ] SC-1432: test/claim-refusal-kinds.test.ts contains [the table covers every refusal the block can emit] — the row count is tied to two readings of the source so a kind added with a reworded message and a kind added as a new ternary arm both fail rather than going uncovered
+- [ ] SC-1433: test/claim-refusal-kinds.test.ts contains [no two kinds share a message shape] — distinctness is compared pairwise with the worktree and the path blanked out because every refusal interpolates both and two kinds against different files differ as strings however identical the wording
+- [ ] SC-1434: test/claim-refusal-kinds.test.ts contains [each kind's discriminator appears in exactly one kind's message] — the property an operator uses is that one grepped phrase identifies one kind and a per-kind toContain can never see a token that matches two
+- [ ] SC-1435: test/claim-refusal-kinds.test.ts contains [could not build the mutant: the co-owned template appears] — the collapse the criterion forbids is performed on a copy of the block and observed so a distinctness check that reads something else is caught and a template that moves aborts instead of no-opping
 
 ### What was broken to prove it (SC-1432..1435)
 
@@ -197,12 +241,12 @@ regex `/\.\.($|[/\\])/` also matches a segment merely ENDING in `..`
 into the boundary rule would label a legal file an escape; dropping it would
 make the audit permit something staging rejects, which is the whole defect.
 
-- [x] SC-1530: test/claim-path-safety-parity.test.ts contains [the corpus is canonical, so the two phases see one string] — every row asserts claimKey leaves it alone, because the audit checks a normalised key and staging checks the raw string and a row that normalises would compare two different strings
-- [x] SC-1531: test/claim-path-safety-parity.test.ts contains [staging and the audit refuse the same paths] — one corpus, three assertions per row, two of them against a hand-written literal so a shared predicate that stopped refusing cannot satisfy the parity by making both sides permissive together
-- [x] SC-1532: test/claim-path-safety-parity.test.ts contains [a refused path is told which rule refused it] — the refusal names the rule and distinguishes outside-the-worktree from inside-and-unstageable, asserted in both directions so neither sentence can be printed about the other's paths
-- [x] SC-1533: test/claim-path-safety-parity.test.ts contains [one predicate, reached by both phases] — the table and the decider are each declared exactly once and the collection block is read for a call into the security block, because a second copy would survive any mutation of the first and the parity would go green for the wrong reason
-- [x] SC-1534: test/claim-refusal-kinds.test.ts contains [unsafe but inside the worktree] — the new refusal is a seventh row in the kinds table, so it inherits the pairwise distinctness, containment and discriminator checks #300 built rather than being asserted on its own
-- [x] SC-1535: test/workflow-security-integration.test.ts contains [pathRefusal parity] — the inlined decider is driven against the library's over the same corpus, because ship.js cannot import (#69) and a drift in the copy is now a drift in what the audit permits, not only in what staging refuses
+- [ ] SC-1530: test/claim-path-safety-parity.test.ts contains [the corpus is canonical, so the two phases see one string] — every row asserts claimKey leaves it alone, because the audit checks a normalised key and staging checks the raw string and a row that normalises would compare two different strings
+- [ ] SC-1531: test/claim-path-safety-parity.test.ts contains [staging and the audit refuse the same paths] — one corpus, three assertions per row, two of them against a hand-written literal so a shared predicate that stopped refusing cannot satisfy the parity by making both sides permissive together
+- [ ] SC-1532: test/claim-path-safety-parity.test.ts contains [a refused path is told which rule refused it] — the refusal names the rule and distinguishes outside-the-worktree from inside-and-unstageable, asserted in both directions so neither sentence can be printed about the other's paths
+- [ ] SC-1533: test/claim-path-safety-parity.test.ts contains [one predicate, reached by both phases] — the table and the decider are each declared exactly once and the collection block is read for a call into the security block, because a second copy would survive any mutation of the first and the parity would go green for the wrong reason
+- [ ] SC-1534: test/claim-refusal-kinds.test.ts contains [unsafe but inside the worktree] — the new refusal is a seventh row in the kinds table, so it inherits the pairwise distinctness, containment and discriminator checks #300 built rather than being asserted on its own
+- [ ] SC-1535: test/workflow-security-integration.test.ts contains [pathRefusal parity] — the inlined decider is driven against the library's over the same corpus, because ship.js cannot import (#69) and a drift in the copy is now a drift in what the audit permits, not only in what staging refuses
 
 ### What was broken to prove it (SC-1530..1535)
 
@@ -288,12 +332,12 @@ Three things this had to get right:
   on another run's filenames stops witnessing the moment those files move, and
   what is under test is the shape of the handover, not any file in it.
 
-- [x] SC-2058: test/wave-claim-propagation.test.ts contains [the claim reaches the collector through wave integration] — a two-wave plan driven through the real dispatch loop, the real `integrateWave` and the real `collectAgentWork`, asserting the row list the collector was handed carries the plan's claim; the premise that a barrier actually formed is asserted first, so a single-wave plan cannot satisfy it by never integrating
-- [x] SC-2059: test/wave-claim-propagation.test.ts contains [one binding pairs a result with its claim, and both staging paths call it] — declared exactly once, called once from the RUN-REF slice and twice from the DECOMPOSED-SHIP slice, with the inline pairing and the strip both counted at zero over the source with comments removed, because this issue's own docblock quotes the expression it replaced
-- [x] SC-2060: test/wave-claim-propagation.test.ts contains [three worktrees integrate through a wave rather than the end-of-run collect] — three worktrees with correct, non-overlapping claims, integrated mid-run rather than at the end, asserted on both the rows handed to the collector and the pruned candidates read back off the collect prompt; the paired control is a worktree that exceeds its claim in the same shape, which must still be refused
-- [x] SC-2061: test/wave-claim-propagation.test.ts contains [the claim-stripping mutant turns the regression red] — the defect restored verbatim in a copy of ship.js, the suite re-spawned against it, and the reds compared BY NAME; the baseline row is read first, because an empty baseline is an instrument that stopped reporting rather than a clean tree
-- [x] SC-2062: test/wave-claim-propagation.test.ts contains [the widened claim guard does not buy the regression green] — the cheapest wrong fix, named before it was built: the claim strip plus a `claimPermits` widened to let an absent claim through. The symptom goes away and the cases stay red, which is the only thing that stops this file certifying the regression it exists to block
-- [x] SC-2063: test/wave-claim-propagation.test.ts contains [the fixture is built in a temp tree and names no run's files] — the run id is assembled from parts so the assertion is not itself the occurrence it forbids
+- [ ] SC-2058: test/wave-claim-propagation.test.ts contains [the claim reaches the collector through wave integration] — a two-wave plan driven through the real dispatch loop, the real `integrateWave` and the real `collectAgentWork`, asserting the row list the collector was handed carries the plan's claim; the premise that a barrier actually formed is asserted first, so a single-wave plan cannot satisfy it by never integrating
+- [ ] SC-2059: test/wave-claim-propagation.test.ts contains [one binding pairs a result with its claim, and both staging paths call it] — declared exactly once, called once from the RUN-REF slice and twice from the DECOMPOSED-SHIP slice, with the inline pairing and the strip both counted at zero over the source with comments removed, because this issue's own docblock quotes the expression it replaced
+- [ ] SC-2060: test/wave-claim-propagation.test.ts contains [three worktrees integrate through a wave rather than the end-of-run collect] — three worktrees with correct, non-overlapping claims, integrated mid-run rather than at the end, asserted on both the rows handed to the collector and the pruned candidates read back off the collect prompt; the paired control is a worktree that exceeds its claim in the same shape, which must still be refused
+- [ ] SC-2061: test/wave-claim-propagation.test.ts contains [the claim-stripping mutant turns the regression red] — the defect restored verbatim in a copy of ship.js, the suite re-spawned against it, and the reds compared BY NAME; the baseline row is read first, because an empty baseline is an instrument that stopped reporting rather than a clean tree
+- [ ] SC-2062: test/wave-claim-propagation.test.ts contains [the widened claim guard does not buy the regression green] — the cheapest wrong fix, named before it was built: the claim strip plus a `claimPermits` widened to let an absent claim through. The symptom goes away and the cases stay red, which is the only thing that stops this file certifying the regression it exists to block
+- [ ] SC-2063: test/wave-claim-propagation.test.ts contains [the fixture is built in a temp tree and names no run's files] — the run id is assembled from parts so the assertion is not itself the occurrence it forbids
 
 ### What was broken to prove it (SC-2058..2063)
 
@@ -372,8 +416,8 @@ Three things this had to get right:
   lone agent — because a new refusal arm reachable for one worktree is #228
   reintroduced.
 
-- [x] SC-2114: test/claim-refusal-kinds.test.ts contains [the no-claim arm points upstream and the other does not] — the two absent-claim causes produce distinguishable refusals naming opposite next actions, driven through the real block, with the kind matrix carrying both as separate rows so a third arm cannot be added without one
-- [x] SC-2115: test/claim-refusal-kinds.test.ts contains [the pair varies only the presence of claims] — the two fixtures are one fixture and its derivation, asserted equal in every other field first, so the refusal difference can only be explained by the dimension the criterion names
+- [ ] SC-2114: test/claim-refusal-kinds.test.ts contains [the no-claim arm points upstream and the other does not] — the two absent-claim causes produce distinguishable refusals naming opposite next actions, driven through the real block, with the kind matrix carrying both as separate rows so a third arm cannot be added without one
+- [ ] SC-2115: test/claim-refusal-kinds.test.ts contains [the pair varies only the presence of claims] — the two fixtures are one fixture and its derivation, asserted equal in every other field first, so the refusal difference can only be explained by the dimension the criterion names
 
 ### What was broken to prove it (SC-2114..2115)
 
@@ -535,8 +579,8 @@ input only it can reach** — not two deciders for one question:
 - [x] SC-2460: test/preserve-overlap-battery.test.ts contains [the anchor is in the real source exactly once]
 - [x] SC-2461: test/preserve-overlap-battery.test.ts contains [the MUTANT answers it differently, and the difference is the named one]
 - [x] SC-2462: test/preserve-overlap-battery.test.ts contains [a mutant is a different module, not the subject under another name]
-- [x] SC-2463: test/claim-refusal-kinds.test.ts contains [every kind that declares a remedy carries it in the real message]
-- [x] SC-2464: test/claim-refusal-kinds.test.ts contains [a kind that declares no remedy is not quietly carrying another kind's]
+- [ ] SC-2463: test/claim-refusal-kinds.test.ts contains [every kind that declares a remedy carries it in the real message]
+- [ ] SC-2464: test/claim-refusal-kinds.test.ts contains [a kind that declares no remedy is not quietly carrying another kind's]
 
 ### What was broken to prove it (SC-2460..2464)
 

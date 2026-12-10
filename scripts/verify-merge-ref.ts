@@ -584,6 +584,9 @@ function arg(name: string, argv: string[]): string | undefined {
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
 }
 
+/** Where the pull request's base is fetched to, so the breaker reads main's history and no branch's (#4278). */
+const BREAKER_BASE_REF_PREFIX = "refs/rungate/breaker-base/";
+
 /**
  * CRC-F5: ask `lib/approval-floor.ts` whether the breaker needs a person for
  * this head. Spawned rather than imported, because this file stays import-free
@@ -595,11 +598,13 @@ function breakerFloor(
   head: string,
   reviews: unknown[],
   guardrailFile: string | undefined,
+  baseRef: string | undefined,
   timeoutMs: number,
 ): { refuse: boolean; detail: string } | null {
-  const lib = new URL("../lib/approval-floor.ts", import.meta.url).pathname;
+  const lib = Bun.fileURLToPath(new URL("../lib/approval-floor.ts", import.meta.url));
   const r = run([
     "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
+    ...(baseRef !== undefined ? ["--ref", baseRef] : []),
     ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile] : []),
   ], Math.max(timeoutMs, 120_000));
   if (!r.ok) return null;
@@ -642,7 +647,7 @@ export function main(argv: string[]): number {
   const view = run([
     "gh", "pr", "view", pr,
     ...(repo ? ["--repo", repo] : []),
-    "--json", "state,headRefName,headRefOid,mergeCommit,headRepository,headRepositoryOwner,url,labels,author,reviews",
+    "--json", "state,headRefName,baseRefName,headRefOid,mergeCommit,headRepository,headRepositoryOwner,url,labels,author,reviews",
   ], timeoutMs);
   if (!view.ok || view.out === "") {
     console.error(
@@ -655,6 +660,7 @@ export function main(argv: string[]): number {
   let pj: {
     state?: string;
     headRefName?: string;
+    baseRefName?: string;
     headRefOid?: string;
     mergeCommit?: { oid?: string };
     headRepository?: { name?: string };
@@ -744,10 +750,35 @@ export function main(argv: string[]): number {
       console.error("UNMEASURED: --accept-unreviewed needs --reason \"<why>\": a waiver nobody has to justify is a warning nobody reads.");
       return REFUSE_EXIT;
     }
-    const floor = breakerFloor(pj.author?.login ?? "", pj.headRefOid ?? "", pj.reviews as unknown[], arg("guardrail-file", argv), timeoutMs);
+    // #4278: the breaker reads the revert window on the PR's BASE, fetched, not
+    // on this checkout's HEAD (the PR's own branch, where an in-branch revert
+    // the squash drops would read as a revert on main). A base that cannot be
+    // fetched is a reading nobody took: `floor` is null, UNMEASURED below. A
+    // `--guardrail-file` is a reading already taken, so there is nothing to fetch.
+    const guardrailFile = arg("guardrail-file", argv);
+    let baseRef: string | undefined;
+    let baseRead = true;
+    if (guardrailFile === undefined) {
+      const base = pj.baseRefName;
+      if (!base) {
+        baseRead = false;
+      } else {
+        baseRef = `${BREAKER_BASE_REF_PREFIX}${base}`;
+        baseRead = run(["git", "fetch", "--quiet", remote, `+refs/heads/${base}:${baseRef}`], timeoutMs).ok;
+      }
+    }
+    const floor = baseRead
+      ? breakerFloor(pj.author?.login ?? "", pj.headRefOid ?? "", pj.reviews as unknown[], guardrailFile, baseRef, timeoutMs)
+      : null;
     if (floor === null) {
       console.error(
-        "UNMEASURED: the breaker was not read (lib/approval-floor.ts failed), so whether this merge needs a person's approval is unknown. " +
+        "UNMEASURED: the breaker was not read (" +
+          (baseRead
+            ? "lib/approval-floor.ts failed"
+            : pj.baseRefName
+              ? `the pull request's base \`${pj.baseRefName}\` could not be fetched from ${remote}`
+              : "the pull request names no base branch, so no base was fetched") +
+          "), so whether this merge needs a person's approval is unknown. " +
           "A reading nobody took is not a breaker that is shut." + (accept ? "" : " `--accept-unreviewed --reason \"<why>\"` waives it."),
       );
       if (!accept) return REFUSE_EXIT;

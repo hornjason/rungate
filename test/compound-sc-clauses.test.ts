@@ -281,10 +281,10 @@ describe("#220 fourth criterion — the corpus carries no silently discarded ass
 
   test("the compound SCs in the corpus all bind and all parse to more than one clause", () => {
     const compound = ticked.filter((s) => parseCompoundClauses(s.statement) !== null);
-    // The sweep posted to #220 found 21. #4198 retired two ticked compound criteria (ADR-051), so the floor is 19. This is a ratchet in the honest
+    // The sweep posted to #220 found 21. ADR-051 retirements unticked nine compound criteria (#4197 six, #4198 two, #4219 one), so the floor is 12. This is a ratchet in the honest
     // direction: it may rise as SCs are written, but every one of them must
     // bind and must recover every clause.
-    expect(compound.length).toBeGreaterThanOrEqual(19);
+    expect(compound.length).toBeGreaterThanOrEqual(12);
     for (const s of compound) {
       expect(parseCompoundClauses(s.statement)!.length).toBeGreaterThanOrEqual(2);
       expect(matchPattern(s as any, ROOT)).not.toBeNull();
