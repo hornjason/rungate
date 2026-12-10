@@ -282,6 +282,48 @@ export function owesNoClosingReference(paths: readonly string[], author: PullReq
   return isSessionRecordOnly(paths) || isUpdateBotBump(paths, author);
 }
 
+/** `chore(release): 0.8.63-rc.0 — x` → "0.8.63"; a final, or any other title, → null (#4303). */
+export function releaseCandidateVersion(prTitle: string | null): string | null {
+  if (prTitle === null) return null;
+  const m = /^chore\(release\)!?:\s*v?(\d+\.\d+\.\d+)-rc\.\d+(?![\w.])/i.exec(prTitle.trim());
+  return m ? m[1]! : null;
+}
+
+/**
+ * #4303: the issues a release candidate's body refers to (`Refs #N`, outside code, this
+ * repository), which the script reads off the tracker. Empty for any title that is not a candidate's.
+ */
+export function releaseCandidateRefs(prTitle: string | null, body: string, repoNameWithOwner: string): number[] {
+  if (releaseCandidateVersion(prTitle) === null || !body) return [];
+  const ranges = maskedRanges(body);
+  const refs = new Set<number>();
+  for (const m of body.matchAll(/\brefs?\b[ \t]*[:(]?[ \t]*([\w.-]+\/[\w.-]+)?#(\d+)\b/gi)) {
+    if (ranges.some(r => m.index! >= r.start && m.index! < r.end)) continue;
+    if (m[1] !== undefined && m[1].toLowerCase() !== repoNameWithOwner.toLowerCase()) continue;
+    refs.add(Number.parseInt(m[2]!, 10));
+  }
+  return [...refs].sort((a, b) => a - b);
+}
+
+/** An issue a release candidate's PR refers to, as the tracker reads it (#4303). */
+export interface ReleaseRefIssue {
+  readonly issue: number;
+  readonly state: string;
+  readonly title: string;
+}
+
+/**
+ * #4303: a release candidate's PR (`chore(release): X.Y.Z-rc.N`) closes nothing: it says `Refs #N`
+ * for the OPEN issue titled `Release X.Y.Z…`, and the final's PR closes it. A final, a closed
+ * issue, or an issue with another title leaves the PR owing a closing reference as ever.
+ */
+export function isReleaseCandidateRef(prTitle: string | null, refs: readonly ReleaseRefIssue[]): boolean {
+  const version = releaseCandidateVersion(prTitle);
+  if (version === null) return false;
+  const titled = new RegExp(`^Release\\s+v?${version.replace(/\./g, "\\.")}(?![\\d.]*\\d)`, "i");
+  return refs.some(r => r.state === "open" && titled.test(r.title.trim()));
+}
+
 /** An issue this pull request closes, as the workflow's one query returns it. */
 export interface ClosedIssue {
   readonly title: string;
@@ -450,8 +492,10 @@ export function closingRequirement(
   repoNameWithOwner: string,
   rerun: string,
   prTitle: string | null = null,
+  releaseRefs: readonly ReleaseRefIssue[] = [],
 ): ClosingRequirementFailure | null {
   if (owesNoClosingReference(changedPaths, author)) return null;
+  if (linkedIssues.size === 0 && isReleaseCandidateRef(prTitle, releaseRefs)) return null;
   if (linkedIssues.size === 0) {
     return { kind: "NO_ISSUE", rawReferenceCount, repoNameWithOwner, rerun };
   }

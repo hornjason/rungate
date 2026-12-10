@@ -21,6 +21,7 @@ import {
   isDependencyManifest,
   isUpdateBotBump,
   owesNoClosingReference,
+  releaseCandidateRefs,
   updateBotAuthored,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
@@ -338,6 +339,37 @@ describe("#3888: a release pull request never closes an issue that carries a cri
 
   test("a carrier among the release issues refuses the whole PR", () => {
     expect(check("chore(release): 0.8.58", [[3768, carrier], [3878, releaseIssue]])?.kind).toBe("RELEASE_CLOSES_CARRIER");
+  });
+});
+
+// #4303: a candidate's PR refers to its version's release issue and closes nothing; the final closes it.
+describe("#4303: a release candidate's PR may close nothing when it refers to its version's open release issue", () => {
+  const open = (issue: number, title: string) => ({ issue, state: "open", title });
+  const noIssue = (title: string | null, refs: ReturnType<typeof open>[]) =>
+    closingRequirement(["package.json"], null, new Map(), { ids: [], unticked: [] }, "Refs #4191", 0, "o/r", "rerun-it", title, refs);
+
+  test("an -rc.N title with an open `Release <same version>` issue owes no closing reference", () => {
+    expect(noIssue("chore(release): 0.8.63-rc.0", [open(4191, "Release 0.8.63: ships x")])).toBeNull();
+    expect(noIssue("chore(release): 0.8.63-rc.12 — pin", [open(4191, "Release 0.8.63")])).toBeNull();
+  });
+
+  test("a final's title, a closed issue, another version or another title is refused NO_ISSUE", () => {
+    const issue = open(4191, "Release 0.8.63: ships x");
+    expect(noIssue("chore(release): 0.8.63", [issue])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [{ ...issue, state: "closed" }])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [open(4191, "Fix the thing")])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [open(4191, "Release 0.8.630: x")])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [open(4191, "Release 0.8.6: x")])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("feat: 0.8.63-rc.0", [issue])?.kind).toBe("NO_ISSUE");
+    expect(noIssue(null, [issue])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [])?.kind).toBe("NO_ISSUE");
+  });
+
+  test("releaseCandidateRefs reads `Refs #N` of this repository outside code, only for a candidate's title", () => {
+    const body = "Refs #4191 and refs other/repo#7\n\n`Refs #9`\n";
+    expect(releaseCandidateRefs("chore(release): 0.8.63-rc.0", body, "o/r")).toEqual([4191]);
+    expect(releaseCandidateRefs("chore(release): 0.8.63", body, "o/r")).toEqual([]);
+    expect(releaseCandidateRefs("chore(release): 0.8.63-rc.0", "Fixes #4191", "o/r")).toEqual([]);
   });
 });
 
