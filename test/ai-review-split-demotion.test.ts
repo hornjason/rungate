@@ -201,6 +201,15 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     expect(read(null).detail.join("\n")).not.toContain("was not split");
   });
 
+  test("#4340: a split reply on ANOTHER finding's thread prints no line for this finding", () => {
+    const other = finding({ summary: "a different defect elsewhere" });
+    const parsed = JSON.parse(threadsText());
+    parsed[0].body = threadBody(other, carryKey(other, undefined));
+    const r = read(JSON.stringify(parsed));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).not.toContain("was not split");
+  });
+
   test("#4340: a demoted finding prints as before, with no 'was not split' line", () => {
     const d = read(threadsText()).detail.join("\n");
     expect(d).toContain("held by an open issue");
