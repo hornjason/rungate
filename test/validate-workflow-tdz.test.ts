@@ -20,7 +20,7 @@
  *
  * What was broken to prove each case can fail is recorded per-AC below.
  *
- * Covers SC-2161, SC-2162, SC-2163, SC-2164, SC-2165, SC-2166
+ * Covers SC-2161, SC-2162, SC-2164. SC-2163, SC-2165 and SC-2166 were unticked when their ship.js cases went (#4209).
  * (HARNESS-STANDARD.md), #585 and #598.
  */
 
@@ -567,7 +567,7 @@ describe("AC-6: a forward reference called after the declaration is not reported
 // its own coverage, and that number is the only part of its output that can
 // change when it stops working.
 
-describe("SC-2165 / SC-2166: the TDZ scan reports its own coverage", () => {
+describe("the TDZ scan reports its own coverage", () => {
   function coverage(out: string) {
     const line = out.split("\n").find((l) => l.includes("TDZ check")) || "";
     const m = line.match(/(\d+) of (\d+) module declaration\(s\) tracked, (\d+) reference/);
