@@ -26,8 +26,8 @@ import { securityHelpersRegion } from "./ship-block";
  * `lib/config-loader.ts`, the loader ship.js's setup phase uses. Run
  * `wf_536df065-969` had two worktrees independently typing a consumer config
  * into TypeScript with different contents; one fact belongs in one place, and
- * the on-disk file is the one `test/consumer-ceremony-fixture.test.ts` already
- * validates.
+ * the on-disk file is the one the (since deleted) consumer-ceremony-fixture test
+ * validated.
  *
  * Every block below is SLICED OUT OF ship.js AND EXECUTED. Nothing matches
  * source text for the behaviour it claims — `.claude/rules/checks-must-be-able-to-fail.md`
