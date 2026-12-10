@@ -763,7 +763,10 @@ const UNCLAIMED_RATCHET = 150;
 // test/crc-f2-release-candidate-cycle.test.ts names it (2026-12-07).
 // 260 -> 259 on 2026-12-09 (#4203): one criterion of AGENT-BRIEF-TEMPLATE-SPEC.md
 // lost its claim with test/decomposed-ship-dispatch.test.ts; see UNCLAIMED_RATCHET.
-const CLAIMED_UNBINDABLE = 259;
+// 259 -> 260 on 2026-12-10: CRC-C2 (#3655) ticked by `sync-sc-status --only CRC-C2` — a
+// reading of the gate functions against the required set recorded on the issue, which no
+// registered pattern expresses; test/crc-c2-open-finding-blocks-merge.test.ts names it.
+const CLAIMED_UNBINDABLE = 260;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
