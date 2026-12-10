@@ -353,6 +353,14 @@ export const HARNESS_RULE_SCOPES: Readonly<Record<string, readonly string[]>> = 
     "scripts/worktree-census.ts",
     "scripts/report-provenance.ts",
   ],
+  "key-files.md": [
+    "project-state.json",
+    "PROJECT-STATE.md",
+    "SUCCESS.md",
+    "package.json",
+    "tsconfig.json",
+    "CODE-MAP.md",
+  ],
   "ship-workflow.md": [
     ".claude/commands/**",
     "workflows/ship.js",

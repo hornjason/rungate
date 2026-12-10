@@ -455,6 +455,7 @@ describe("SC-2446: this repository is inside its own budget", () => {
     expect(reading.totalBytes, "the total is implausibly small").toBeGreaterThan(8_000);
     expect(loaded.map(e => e.file)).toContain("CLAUDE.md");
     expect(loaded.map(e => e.file)).toContain("AGENTS.md");
+    expect(loaded.map(e => e.file)).toContain(".claude/rules/agent-principles.md");
   });
 
   test("SC-2447: the budget tracks the tree and cannot be inflated past it", () => {

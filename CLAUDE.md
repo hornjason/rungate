@@ -29,7 +29,7 @@ STOP. Do NOT read source code, edit files, or write code until all 4 steps are d
    targeted paths — do NOT treat a blocked run as a satisfied gate (#67).
 2. Find the governing spec in the Specs table in `.claude/rules/specs-routing.md`. Read it.
 3. Use `Skill("ship-issue")` with the issue number (pipeline: `workflows/ship.run.js`, generated from `workflows/ship.js`). **NEVER spawn Marcus, Quinn, or Rook directly with the Agent tool** — it bypasses grading, gates and transcript capture.
-4. If the skill is unavailable, invoke `Workflow({ scriptPath: "~/Projects/rungate/workflows/ship.run.js" })` with issue args.
+4. If the skill is unavailable, invoke `Workflow({ scriptPath: "~/Projects/rungate/workflows/ship.run.js" })` with issue args. See `.claude/rules/ship-workflow.md`.
 
 If you skip any step, the session is invalid.
 
@@ -55,6 +55,7 @@ If you skip any step, the session is invalid.
 
 ## Project-Specific References
 
+- Council synthesis output: `~/.rungate/{slug}/council-synthesis.json`
 - Workflow invocation: always `Workflow({ scriptPath: "~/Projects/rungate/workflows/{name}.js" })`, never `Workflow({ name })` — cached snapshots miss edits. Ship is the exception to `{name}.js`: it launches from the generated `workflows/ship.run.js` (ADR-017)
 - Issues and code both live on **hornjason/rungate** (renamed from `hornjason/pai-harness` 2026-10-28; GitHub redirects)
 - **Releasing to npm:** follow `docs/guides/RELEASING.md` step by step, starting at step 0. Do not improvise the order; each step failed once when skipped
