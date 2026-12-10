@@ -3,7 +3,8 @@
     {
       "owner": "w/4280-rg-w480",
       "paths": [
-        "test/retire-ship-criteria-declared.test.ts"
+        "test/retire-ship-criteria-declared.test.ts",
+        "test/helpers/sc-scan-budget.ts"
       ],
       "issue": 4280
     }

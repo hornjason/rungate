@@ -21,10 +21,11 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
+import { buildScRegistry, isTemplateSpec, parseScDeclarations } from "../lib/sc-ids";
 import { scScanTestTimeout } from "./helpers/sc-scan-budget";
 import {
   authoredSpecs,
-  claimedScKeys,
+  findTestFilesForSCs,
   scopedKey,
 } from "../scripts/sync-sc-status";
 
@@ -122,30 +123,42 @@ describe("the ship criteria stay retired (#4280)", () => {
   // position, found by #4280 after #4219 and left to ADR-051's residual sweep (the
   // issue says not to widen into it). Both ways: a new claim fails, and so does an
   // entry nobody claims any more. Empty this, then claim the criterion here and tick it.
-  const RESIDUAL_CLAIMS: Record<string, string> = {
-    "HARNESS-GATES.md::SC-1469": "test/audit-specs-lossless.test.ts",
-    "HARNESS-STANDARD.md::SC-543": "test/sc-drift.test.ts",
-    "HARNESS-STANDARD.md::SC-589": "test/record-build-commit.test.ts",
-    "HARNESS-STANDARD.md::SC-621": "test/harness-standard-security.test.ts",
-    "HARNESS-STANDARD.md::SC-629": "test/unit/test-suite-guard.test.ts",
-    "HARNESS-STANDARD.md::SC-642": "test/test-suite-budget.test.ts",
-    "HARNESS-STANDARD.md::SC-643": "test/test-suite-budget.test.ts",
-    "HARNESS-STANDARD.md::SC-644": "test/test-suite-budget.test.ts",
-    "HARNESS-STANDARD.md::SC-867": "test/stale-fail-rereview.test.ts",
-    "HARNESS-STANDARD.md::SC-871": "test/prior-work-detection.test.ts",
-  };
+  const RESIDUAL_CLAIMS: string[] = [
+    "HARNESS-GATES.md::SC-1469 @ test/audit-specs-lossless.test.ts",
+    "HARNESS-STANDARD.md::SC-543 @ test/sc-drift.test.ts",
+    "HARNESS-STANDARD.md::SC-589 @ test/record-build-commit.test.ts",
+    "HARNESS-STANDARD.md::SC-621 @ test/harness-standard-security.test.ts",
+    "HARNESS-STANDARD.md::SC-629 @ test/unit/test-suite-guard.test.ts",
+    "HARNESS-STANDARD.md::SC-642 @ test/test-suite-budget.test.ts",
+    "HARNESS-STANDARD.md::SC-643 @ test/test-suite-budget.test.ts",
+    "HARNESS-STANDARD.md::SC-644 @ test/test-suite-budget.test.ts",
+    "HARNESS-STANDARD.md::SC-867 @ test/stale-fail-rereview.test.ts",
+    "HARNESS-STANDARD.md::SC-871 @ test/prior-work-detection.test.ts",
+  ];
 
+  // "<spec>::<id> @ <dir>/<file>": the key AND the file, so a new file claiming an
+  // already-banked id is a fresh claim, not the banked one.
   const stillClaimed = () => {
     const retired = new Set(lines.map(l => scopedKey(l.specFile, l.id)));
-    const claimed = new Set([
-      ...claimedScKeys(SPECS, join(REPO, "test")),
-      ...claimedScKeys(SPECS, join(REPO, "gates")),
-    ]);
-    return [...retired].filter(k => claimed.has(k)).sort();
+    const declarations = specs
+      .filter(s => !isTemplateSpec(s.file))
+      .flatMap(s => parseScDeclarations(s.content, s.file));
+    const reg = buildScRegistry(specs);
+    const out: string[] = [];
+    for (const dir of ["test", "gates"]) {
+      const credits = findTestFilesForSCs(declarations, reg, join(REPO, dir));
+      for (const [file, cs] of credits) {
+        for (const c of cs) {
+          const k = scopedKey(c.specFile, c.id);
+          if (retired.has(k)) out.push(`${k} @ ${dir}/${file}`);
+        }
+      }
+    }
+    return [...new Set(out)].sort();
   };
 
   test("no file under test/ or gates/ claims a retired id beyond the banked residual", () => {
-    const fresh = stillClaimed().filter(k => !(k in RESIDUAL_CLAIMS));
+    const fresh = stillClaimed().filter(k => !RESIDUAL_CLAIMS.includes(k));
     expect(
       fresh,
       "a test claims a retired criterion in a declaring position: move the id out of it " +
@@ -155,7 +168,7 @@ describe("the ship criteria stay retired (#4280)", () => {
 
   test("the banked residual carries no slack: each entry is still claimed", () => {
     const still = new Set(stillClaimed());
-    const slack = Object.keys(RESIDUAL_CLAIMS).filter(k => !still.has(k));
+    const slack = RESIDUAL_CLAIMS.filter(k => !still.has(k));
     expect(slack, "no longer claimed: delete these from RESIDUAL_CLAIMS in the same change").toEqual([]);
   });
 
