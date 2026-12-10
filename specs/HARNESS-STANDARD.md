@@ -184,8 +184,43 @@ The 5 rows SC-1461 to SC-2004 are criteria that named a test, not the workflow: 
 | SC-1426 | ship.js's inlined deny-list copy and the library agree; `test/scope-denylist.test.ts` kept its library cases (SC-1423 to SC-1425) and lost the ship.js and bundle readers (#4207) |
 | SC-2117 | both terminal funnels take the restore step; `test/run-branch-restore-exits.test.ts` sliced them out of ship.js and is deleted (#4207) |
 | SC-2118 | the restore shell is one binding and silence is UNMEASURED on both paths; same test, same deletion (#4207) |
+| SC-1445 | the same spawn resolves to the same root from two different cwds; `test/worktree-repo.test.ts` kept its library cases and lost this one (#4210) |
+| SC-1535 | pathRefusal parity; `test/workflow-security-integration.test.ts` kept its library cases and lost this one (#4210) |
+| SC-1545 | ship.js produces the list and run-gate.ts persists it; `test/worktree-repo-gate.test.ts` kept its library cases and lost this one (#4210) |
+| SC-1560 | a default branch and a detached HEAD refuse, and say different things; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1561 | only a wave with a successor is integrated; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1562 | wave 1's file is in wave 2's checkout, and absent without the commit; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1563 | a wave with no accepted output is not collected or committed; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1564 | a wave with a successor is collected and committed, and not pushed; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1565 | a commit that lands on another ref is a failure, not a success; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1566 | a collect that moved nothing does not produce an empty commit; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1567 | each wave but the last is integrated, with only its accepted output; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1568 | a failed wave integrates nothing, and so does a single wave; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1569 | a wave that cannot be integrated fails the run rather than dispatching on; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1570 | a checkout the run may not commit onto refuses before anything spawns; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1571 | a wave carrying a foreign worktree is not staged at all; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-1748 | ship.js runs end to end in well under a second and returns a terminal status; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1749 | the meta export is removed by slicing its literal - and a script without one is refused; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1750 | each declared tier produces a different run - and a UI project floors LIGHT to STANDARD; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1751 | a dry run stops after scope and a full run reaches Implement; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1752 | ship.js's unschemaed call sites are named; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1753 | ship.js's real run has no backwards phase - and declaring ahead is not a violation; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1754 | a planted backwards phase is caught - and so is a phase the order does not know; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1755 | an agent that has escaped its phase is caught - in the backwards direction only; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1756 | a planted violation in ship.js itself is caught by the running harness; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-1757 | five runs with the same inputs produce one identical call graph; `test/workflow-contracts.test.ts` was deleted (#4210) |
+| SC-2084 | all four committed-by-branch cells are separate outcomes; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2085 | committed true onto another ref names both, and does not claim the commit failed; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2086 | committed false naming main names main and the run ref; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2087 | committed false on the run ref reports the commit, and invents no branch; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2088 | committed false with no branch at all names no branch; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2089 | the shared checkout is re-read before each wave after the first; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2090 | a checkout that moved off the run ref refuses, and that wave spawns nothing; `test/wave-integration.test.ts` was deleted (#4210) |
+| SC-2091 | a re-established ref is the one the next wave commits onto; `test/wave-integration.test.ts` was deleted (#4210) |
 
 Group 7 of the ship workflow readers (#4207) deleted `test/run-branch-restore-exits.test.ts` and `test/slug-derivation.test.ts`, and trimmed to their library cases `test/run-branch-start.test.ts`, `test/scope-denylist.test.ts`, `test/security-verdict-blocks.test.ts`, `test/source-slice-structural.test.ts`, `test/spec-compliance-config.test.ts`, `test/stale-fail-rereview.test.ts` and `test/strip-js-comments.test.ts`. The five rows above are the criteria that lost their only claim; the rest of those files' criteria keep a claim and stay ticked.
+
+Group 10 of the ship workflow readers (#4210) deleted `test/wave-integration.test.ts` and `test/workflow-contracts.test.ts`, and trimmed to their library cases `test/workflow-security-integration.test.ts`, `test/worktree-repo-field-meaning.test.ts`, `test/worktree-repo-gate.test.ts` and `test/worktree-repo.test.ts`. The 33 rows that follow the group 7 rows above are the criteria that lost their only claim; the rest of those files' criteria keep a claim and stay ticked.
 
 ---
 ## The Loop
@@ -2037,7 +2072,7 @@ for every caller that *can* run git, and it is executed against real
 - [x] SC-1442: test/worktree-repo.test.ts contains [wf_5e3ed885-98c replayed - the other project's worktree is refused] — the incident is driven through both copies of the decision and the refusal names the worktree the repo it belongs to and the repo the run targets because an operator who has to open the transcript has lost the incident
 - [x] SC-1443: lib/worktree-repo.ts contains [export function worktreeIdentityViolations] — a row with no worktree path is skipped because a non-isolated spawn has none while a row WITH a path and no remote is refused so "never asked" and "asked and did not answer" stay different states
 - [x] SC-1444: test/worktree-repo.test.ts contains [a checkout with no origin is an error] — the reader runs against real git init fixtures including a directory that is not a checkout at all because a reader asserted only against stubs is a reader nobody has watched read anything
-- [x] SC-1445: test/worktree-repo.test.ts contains [the same spawn resolves to the same root from two different cwds] — the cwd-independence property is executed by running the real briefedAgent block from two working directories rather than argued from the presence of the pin
+- [ ] SC-1445: test/worktree-repo.test.ts contains [the same spawn resolves to the same root from two different cwds] — the cwd-independence property is executed by running the real briefedAgent block from two working directories rather than argued from the presence of the pin
 - [ ] SC-1446: workflows/ship.js contains [VERIFY BUILD regression produced no work] — a remediation round that implemented nothing ends the run and carries the agent's own findings because the branch it replaces had no else at all and spent a security review and a container rebuild discovering that
 - [x] SC-1447: test/worktree-repo.test.ts contains [a remote with no credential is left exactly as it was] — the refusal quotes the remote it could not parse and refusals are logged so the authority's credential is blanked first while an ordinary URL comes back byte-identical because a redactor that mangled every URL would make every refusal unreadable
 - [ ] SC-1448: workflows/ship.js contains [COLLECT REFUSED] — the check runs again where both implement paths have converged and every worktree the run will commit from is known because the per-spawn checks live inside the two implement functions and a third path added later would be committed from without passing either
@@ -6602,18 +6637,18 @@ binding at the new staging boundary — `worktreeIdentityViolations(…,
 the ordering per staging point, so a fourth one cannot be added without
 either passing the guard or turning the assertion red.
 
-- [x] SC-1560: test/wave-integration.test.ts contains [a default branch and a detached HEAD refuse, and say different things] — three refusals and a two-branch positive control, so a decider that refused everything could not pass
-- [x] SC-1561: test/wave-integration.test.ts contains [only a wave with a successor is integrated] — the predicate is a pure function with one binding, and the single-wave case is the one that must not move an operator's checkout
-- [x] SC-1562: test/wave-integration.test.ts contains [wave 1's file is in wave 2's checkout, and absent without the commit] — executed over a real repository with real worktrees, and the CONTROL is taken BEFORE the commit, so the positive case cannot be satisfied by a file that was in the base all along
-- [x] SC-1563: test/wave-integration.test.ts contains [a wave with no accepted output is not collected or committed] — rejected work never reaches the ref every later wave is built from (AC-4)
-- [x] SC-1564: test/wave-integration.test.ts contains [a wave with a successor is collected and committed, and not pushed] — the shell guard against the default branch is in the prompt, there is no `git push`, and the ref stays local until the end-of-run commit step
-- [x] SC-1565: test/wave-integration.test.ts contains [a commit that lands on another ref is a failure, not a success] — the branch is re-read from the reply and compared to the ref the run established, because an answer that disagrees is the interesting case (#218). Three cases, one per decider: an ordinary feature branch, which only the comparison can catch; a default branch, which only the refusal can; and a reply with no branch at all, which only the refusal can reach
-- [x] SC-1566: test/wave-integration.test.ts contains [a collect that moved nothing does not produce an empty commit] — an empty commit would make the next wave's base indistinguishable from this one's
-- [x] SC-1567: test/wave-integration.test.ts contains [each wave but the last is integrated, with only its accepted output] — asserted on the recorded integration calls, so a loop that integrated everything or nothing fails
-- [x] SC-1568: test/wave-integration.test.ts contains [a failed wave integrates nothing, and so does a single wave] — carries the positive control in the same test: both independent sub-issues must still be SPAWNED before either returns, so a design that serialised everything to get visibility cannot pass (AC-5)
-- [x] SC-1569: test/wave-integration.test.ts contains [a wave that cannot be integrated fails the run rather than dispatching on] — the consumer never starts, because it would have branched from a checkout without the foundation, which is the whole defect
-- [x] SC-1570: test/wave-integration.test.ts contains [a checkout the run may not commit onto refuses before anything spawns] — the refusal text comes from the real decider and the spawn list is asserted EMPTY, which is AC-3 over the dispatch path rather than over the happy case
-- [x] SC-1571: test/wave-integration.test.ts contains [a wave carrying a foreign worktree is not staged at all] — the identity guard is asked at the new staging boundary, and asked BEFORE the collector: nothing is collected and nothing is committed
+- [ ] SC-1560: test/wave-integration.test.ts contains [a default branch and a detached HEAD refuse, and say different things] — three refusals and a two-branch positive control, so a decider that refused everything could not pass
+- [ ] SC-1561: test/wave-integration.test.ts contains [only a wave with a successor is integrated] — the predicate is a pure function with one binding, and the single-wave case is the one that must not move an operator's checkout
+- [ ] SC-1562: test/wave-integration.test.ts contains [wave 1's file is in wave 2's checkout, and absent without the commit] — executed over a real repository with real worktrees, and the CONTROL is taken BEFORE the commit, so the positive case cannot be satisfied by a file that was in the base all along
+- [ ] SC-1563: test/wave-integration.test.ts contains [a wave with no accepted output is not collected or committed] — rejected work never reaches the ref every later wave is built from (AC-4)
+- [ ] SC-1564: test/wave-integration.test.ts contains [a wave with a successor is collected and committed, and not pushed] — the shell guard against the default branch is in the prompt, there is no `git push`, and the ref stays local until the end-of-run commit step
+- [ ] SC-1565: test/wave-integration.test.ts contains [a commit that lands on another ref is a failure, not a success] — the branch is re-read from the reply and compared to the ref the run established, because an answer that disagrees is the interesting case (#218). Three cases, one per decider: an ordinary feature branch, which only the comparison can catch; a default branch, which only the refusal can; and a reply with no branch at all, which only the refusal can reach
+- [ ] SC-1566: test/wave-integration.test.ts contains [a collect that moved nothing does not produce an empty commit] — an empty commit would make the next wave's base indistinguishable from this one's
+- [ ] SC-1567: test/wave-integration.test.ts contains [each wave but the last is integrated, with only its accepted output] — asserted on the recorded integration calls, so a loop that integrated everything or nothing fails
+- [ ] SC-1568: test/wave-integration.test.ts contains [a failed wave integrates nothing, and so does a single wave] — carries the positive control in the same test: both independent sub-issues must still be SPAWNED before either returns, so a design that serialised everything to get visibility cannot pass (AC-5)
+- [ ] SC-1569: test/wave-integration.test.ts contains [a wave that cannot be integrated fails the run rather than dispatching on] — the consumer never starts, because it would have branched from a checkout without the foundation, which is the whole defect
+- [ ] SC-1570: test/wave-integration.test.ts contains [a checkout the run may not commit onto refuses before anything spawns] — the refusal text comes from the real decider and the spawn list is asserted EMPTY, which is AC-3 over the dispatch path rather than over the happy case
+- [ ] SC-1571: test/wave-integration.test.ts contains [a wave carrying a foreign worktree is not staged at all] — the identity guard is asked at the new staging boundary, and asked BEFORE the collector: nothing is collected and nothing is committed
 
 ### What was broken to prove it (SC-1560..1571)
 
@@ -6714,14 +6749,14 @@ and what catches it is SC-1564, which reads the prompt text. The three
 dispatch cases survive it non-vacuously: their refusal is raised before any
 commit is attempted, so a run with no prompt guard left still fails SC-2090.
 
-- [x] SC-2084: test/wave-integration.test.ts contains [all four committed-by-branch cells are separate outcomes] — exactly one cell succeeds, both disagreeing cells name the branch AND the run ref, and the pair that differs only in `committed` while reporting the same branch says different things
-- [x] SC-2085: test/wave-integration.test.ts contains [committed true onto another ref names both, and does not claim the commit failed] — a commit DID happen in this cell, so asserting the absence of "did not report success" is what stops the repair of appending the generic sentence to every failure
-- [x] SC-2086: test/wave-integration.test.ts contains [committed false naming main names main and the run ref] — the reply `wf_9bb6f96d-200` recorded, with the regression stated as the exact string the two dead runs carried
-- [x] SC-2087: test/wave-integration.test.ts contains [committed false on the run ref reports the commit, and invents no branch] — the cell with nothing to disagree about, so the branch clause cannot become unconditional
-- [x] SC-2088: test/wave-integration.test.ts contains [committed false with no branch at all names no branch] — nothing about a branch AT ALL, not merely no branch name: an empty clause names nothing and would pass a `not.toContain`
-- [x] SC-2089: test/wave-integration.test.ts contains [the shared checkout is re-read before each wave after the first] — ordered against the spawn clock, because a count alone is satisfied by a read taken after the wave had already started, and carrying the single-wave control that must read nothing
-- [x] SC-2090: test/wave-integration.test.ts contains [a checkout that moved off the run ref refuses, and that wave spawns nothing] — the refusal text comes from the real decider and the spawn list for the refused wave is asserted EMPTY
-- [x] SC-2091: test/wave-integration.test.ts contains [a re-established ref is the one the next wave commits onto] — the fixture gives the second reading a DIFFERENT ref name on purpose, because `runRefName` is deterministic and a re-read returning the same string is indistinguishable from the `let runRef` #420 sets once
+- [ ] SC-2084: test/wave-integration.test.ts contains [all four committed-by-branch cells are separate outcomes] — exactly one cell succeeds, both disagreeing cells name the branch AND the run ref, and the pair that differs only in `committed` while reporting the same branch says different things
+- [ ] SC-2085: test/wave-integration.test.ts contains [committed true onto another ref names both, and does not claim the commit failed] — a commit DID happen in this cell, so asserting the absence of "did not report success" is what stops the repair of appending the generic sentence to every failure
+- [ ] SC-2086: test/wave-integration.test.ts contains [committed false naming main names main and the run ref] — the reply `wf_9bb6f96d-200` recorded, with the regression stated as the exact string the two dead runs carried
+- [ ] SC-2087: test/wave-integration.test.ts contains [committed false on the run ref reports the commit, and invents no branch] — the cell with nothing to disagree about, so the branch clause cannot become unconditional
+- [ ] SC-2088: test/wave-integration.test.ts contains [committed false with no branch at all names no branch] — nothing about a branch AT ALL, not merely no branch name: an empty clause names nothing and would pass a `not.toContain`
+- [ ] SC-2089: test/wave-integration.test.ts contains [the shared checkout is re-read before each wave after the first] — ordered against the spawn clock, because a count alone is satisfied by a read taken after the wave had already started, and carrying the single-wave control that must read nothing
+- [ ] SC-2090: test/wave-integration.test.ts contains [a checkout that moved off the run ref refuses, and that wave spawns nothing] — the refusal text comes from the real decider and the spawn list for the refused wave is asserted EMPTY
+- [ ] SC-2091: test/wave-integration.test.ts contains [a re-established ref is the one the next wave commits onto] — the fixture gives the second reading a DIFFERENT ref name on purpose, because `runRefName` is deterministic and a re-read returning the same string is indistinguishable from the `let runRef` #420 sets once
 
 ### What was broken to prove it (SC-2084..SC-2091)
 
@@ -8883,16 +8918,16 @@ on a run that stopped in the first third.
 
 ### Success criteria
 
-- [x] SC-1748: test/workflow-contracts.test.ts contains [ship.js runs end to end in well under a second and returns a terminal status] — with a floor on the agent count, because a run that called nothing would satisfy every other assertion
-- [x] SC-1749: test/workflow-contracts.test.ts contains [the meta export is removed by slicing its literal - and a script without one is refused] — the slice is length-checked so a close brace found too late cannot silently eat the script
-- [x] SC-1750: test/workflow-contracts.test.ts contains [each declared tier produces a different run - and a UI project floors LIGHT to STANDARD] — the tiers differ in whether the scope gate runs, which is what makes three tier names more than a field echo
-- [x] SC-1751: test/workflow-contracts.test.ts contains [a dry run stops after scope and a full run reaches Implement] — #59's payload reached by executing the script rather than by lifting the block out of it
-- [x] SC-1752: test/workflow-contracts.test.ts contains [ship.js's unschemaed call sites are named] — reported by label and never defaulted to an empty object, because a script reading a field off `{}` takes a branch nobody chose
-- [x] SC-1753: test/workflow-contracts.test.ts contains [ship.js's real run has no backwards phase - and declaring ahead is not a violation] — pinned to the live call site so narrowing the check stays a visible decision rather than an omission
-- [x] SC-1754: test/workflow-contracts.test.ts contains [a planted backwards phase is caught - and so is a phase the order does not know] — re-entering a phase is not a backwards jump, because a regression path re-runs one
-- [x] SC-1755: test/workflow-contracts.test.ts contains [an agent that has escaped its phase is caught - in the backwards direction only] — an unknown phase is the other function's finding and is deliberately not reported twice
-- [x] SC-1756: test/workflow-contracts.test.ts contains [a planted violation in ship.js itself is caught by the running harness] — the real script edited and executed, with the unedited script through the same path as the control
-- [x] SC-1757: test/workflow-contracts.test.ts contains [five runs with the same inputs produce one identical call graph] — pass^k over the half of #61's criterion this repo controls, with a vacuity floor and a run that must differ
+- [ ] SC-1748: test/workflow-contracts.test.ts contains [ship.js runs end to end in well under a second and returns a terminal status] — with a floor on the agent count, because a run that called nothing would satisfy every other assertion
+- [ ] SC-1749: test/workflow-contracts.test.ts contains [the meta export is removed by slicing its literal - and a script without one is refused] — the slice is length-checked so a close brace found too late cannot silently eat the script
+- [ ] SC-1750: test/workflow-contracts.test.ts contains [each declared tier produces a different run - and a UI project floors LIGHT to STANDARD] — the tiers differ in whether the scope gate runs, which is what makes three tier names more than a field echo
+- [ ] SC-1751: test/workflow-contracts.test.ts contains [a dry run stops after scope and a full run reaches Implement] — #59's payload reached by executing the script rather than by lifting the block out of it
+- [ ] SC-1752: test/workflow-contracts.test.ts contains [ship.js's unschemaed call sites are named] — reported by label and never defaulted to an empty object, because a script reading a field off `{}` takes a branch nobody chose
+- [ ] SC-1753: test/workflow-contracts.test.ts contains [ship.js's real run has no backwards phase - and declaring ahead is not a violation] — pinned to the live call site so narrowing the check stays a visible decision rather than an omission
+- [ ] SC-1754: test/workflow-contracts.test.ts contains [a planted backwards phase is caught - and so is a phase the order does not know] — re-entering a phase is not a backwards jump, because a regression path re-runs one
+- [ ] SC-1755: test/workflow-contracts.test.ts contains [an agent that has escaped its phase is caught - in the backwards direction only] — an unknown phase is the other function's finding and is deliberately not reported twice
+- [ ] SC-1756: test/workflow-contracts.test.ts contains [a planted violation in ship.js itself is caught by the running harness] — the real script edited and executed, with the unedited script through the same path as the control
+- [ ] SC-1757: test/workflow-contracts.test.ts contains [five runs with the same inputs produce one identical call graph] — pass^k over the half of #61's criterion this repo controls, with a vacuity floor and a run that must differ
 
 ## CI's verdict, read rather than assumed (#46)
 
