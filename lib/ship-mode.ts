@@ -262,7 +262,7 @@ and the reason above are the answer.
 ## This is temporary, and reversible in one line
 
 Set \`ship.mode\` back to \`"harness"\` in \`${CONFIG_PATH}\` and re-scaffold.
-Nothing about the harness has been removed: \`workflows/ship.js\` still works,
-and \`Skill("ship-issue")\` launches it where that skill is installed.
+The ship workflow files were retired by ADR-051 (2026-12-08), so the mode
+switch alone no longer brings a launch path back.
 `;
 }
