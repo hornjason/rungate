@@ -1036,14 +1036,14 @@ describe("#4238: a deleted file is read from the base commit, not reported UNMEA
     const root = mkdtempSync(join(tmpdir(), "text-dependents-4238-"));
     made.push(root);
     sh(root, "init", "-q");
-    put(root, "test/pipeline.test.ts", 'export const a = "ship pipeline";\n');
-    put(root, "test/reader.test.ts", 'const p = "test/pipeline.test.ts";\nexport const b = "ship pipeline";\n');
-    put(root, "specs/S.md", "- [ ] the ship pipeline runs\n");
+    put(root, "test/pipeline.test.ts", 'export const a = "runShipPipeline(1);";\n');
+    put(root, "test/reader.test.ts", 'const p = "test/pipeline.test.ts";\nexport const b = "runShipPipeline(1);";\n');
+    put(root, "specs/S.md", "- [ ] runShipPipeline(1); runs\n");
     sh(root, "add", "-A");
     sh(root, "commit", "-q", "-m", "base");
     const base = sh(root, "rev-parse", "HEAD");
     sh(root, "rm", "-q", "test/pipeline.test.ts");
-    put(root, "specs/S.md", "- [ ] the ship pipeline is gone\n");
+    put(root, "specs/S.md", "- [ ] runShipPipeline(1); is gone\n");
     sh(root, "add", "-A");
     sh(root, "commit", "-q", "-m", "delete");
     return { root, base };
