@@ -4,7 +4,7 @@
     "rungate": [
       "create-spec", "create-success", "create-sc", "convert-spec", "split-spec",
       "audit-specs", "audit-spec-evidence", "sync-sc-status", "sync-spec-tests", "detect-sc-drift",
-      "scaffold-project", "check-installed-hook-currency", "owned-jobs", "finding-promotion",
+      "scaffold-project", "install-hooks", "check-installed-hook-currency", "owned-jobs", "finding-promotion",
       "check-instruction-surface", "extract-constraints",
       "audit-transcript", "worktree-census", "worktree-sweep",
       "generate-code-map", "prompt-audit",

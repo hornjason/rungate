@@ -243,8 +243,8 @@ function rereviewProse(): string {
  * and never tries to infer intent from a literal (#149). This comment is the
  * declaration that inference would have had to guess.
  */
-// SC-624 was unticked when its ship.js mutant cases went (#4207), and SC-621, which read ship.js, was unticked
-// with this trim (#4213, ADR-051), so the section lists two ticked criteria.
+// Two criteria were unticked when the ship.js they read went (#4207, #4213, ADR-051: one lost its mutant cases,
+// the other read the file), so the section lists two ticked criteria.
 const EXPECTED_REREVIEW_SCS = ["SC-622", "SC-623"];
 
 describe("#171: the re-review decision is recorded in HARNESS-STANDARD.md", () => {
@@ -299,7 +299,7 @@ describe("#171: the re-review decision is recorded in HARNESS-STANDARD.md", () =
     );
   });
 
-  test("the ticked numbering starts at SC-622, after the retired SC-621", () => {
+  test("the ticked numbering starts at SC-622, after the retired criterion before it", () => {
     const ids = rereviewCriteria().map(c => c.id);
     expect(ids[0]).toBe("SC-622");
     // And nothing earlier in the file already claimed these numbers.

@@ -109,6 +109,15 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Generate or refresh a project's agent files, rules and conformity suite. Without --fix, scaffold rehearses against a discarded copy and writes nothing to the tree; --fix writes. --board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config only with --fix; an audit refuses them.",
     usage: "rungate scaffold <path> [--type code|workflow] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers]",
   },
+  // #4292: `createGitHooks` alone. A clone carries no `.git/hooks`, and a full
+  // scaffold run was the only way to get them. `projectRootFlag` is load-bearing:
+  // the hooks are written under the consumer's `.git`, not rungate's.
+  "install-hooks": {
+    script: "scripts/install-hooks.ts",
+    summary: "Install only the generated git hooks (pre-commit, pre-push) into this checkout, keeping any hand-written hook",
+    usage: "rungate install-hooks   (prints CREATED, UPDATED or SKIP per hook; exit 1 when there is no .git/hooks folder)",
+    projectRootFlag: true,
+  },
   "create-spec": {
     script: "scripts/create-spec.ts",
     summary: "Create a spec file with the required frontmatter",
