@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { CLI_COMMANDS } from "../lib/cli-commands";
+import { readPipelineAccount } from "../lib/config-readers";
+import { splitDemotionFromThreads } from "../lib/ai-review-split";
 import { replyDisposition } from "../lib/finding-reply-disposition";
 import {
   AI_REVIEW_THREAD_POPULATION_MARKER,
@@ -28,17 +30,26 @@ import {
 import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
 
 const ROOT = join(import.meta.dir, "..");
+/** The login the split gate trusts: what the script reads from the committed config. */
+const PIPELINE = readPipelineAccount(ROOT) ?? "";
 
 interface Fixture {
   title: string;
   population?: number;
   severity?: string;
-  replies?: { body: string; bot?: boolean }[];
+  replies?: { body: string; bot?: boolean; login?: string }[];
   /** The thread is resolved on GitHub. Default: open. `null`: the query did not say. */
   resolved?: boolean | null;
   /** A raw thread key (`file\0t:<cited text>\0title`), so the cited line can be gone at the head. */
   key?: string;
+  /** Where the thread sits, when it is not `lib/x.ts:<10 + index>`. */
+  path?: string;
+  line?: number;
 }
+
+/** The one line `--list` ends with when it lists a thread (#4305). */
+const SPLIT_HINT =
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> --reason "<why>"';
 
 const HEAD = "c".repeat(40);
 const REMOVER = "b".repeat(40);
@@ -72,15 +83,15 @@ function graphql(threads: Fixture[]) {
               const sev = t.severity === undefined ? "" : `\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} ${t.severity} -->`;
               return {
                 id: `T${i}`,
-                path: "lib/x.ts",
-                line: 10 + i,
+                path: t.path ?? "lib/x.ts",
+                line: t.line ?? 10 + i,
                 isResolved: t.resolved === null ? undefined : (t.resolved ?? false),
                 comments: {
                   nodes: [
                     { body: `**medium** — ${t.title}\n\n${key}${pop}${sev}`, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: "a".repeat(40) } },
                     ...(t.replies ?? []).map(r => ({
                       body: r.body,
-                      author: { __typename: r.bot ? "Bot" : "User", login: "x" },
+                      author: { __typename: r.bot ? "Bot" : "User", login: r.login ?? "x" },
                       originalCommit: { oid: "a".repeat(40) },
                     })),
                   ],
@@ -109,6 +120,12 @@ function run(
     headFails?: boolean;
     /** The ledger holds no measured round for the head. */
     noRound?: boolean;
+    /** `repos/o/r/issues/<n>` as the API serves it, by number. A number not listed is a 404. */
+    issues?: Record<string, object>;
+    /** The login the token posts as (`gh api user`). Default: the pipeline account. */
+    viewer?: string;
+    /** After the post, serve the thread with the body that was posted, as `viewer`, not a canned "Fixed: r" (#4305). */
+    echoPost?: boolean;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-reply-"));
@@ -129,6 +146,21 @@ function run(
     });
     writeFileSync(join(dir, "before.json"), JSON.stringify(graphql(before)));
     writeFileSync(join(dir, "after.json"), JSON.stringify(graphql(after)));
+    for (const [n, issue] of Object.entries(opts.issues ?? {})) writeFileSync(join(dir, `issue-${n}.json`), JSON.stringify(issue));
+    // What GitHub holds after a post: the same threads, the posted body appended to the thread it went to.
+    writeFileSync(
+      join(dir, "echo.ts"),
+      `import { readFileSync } from "node:fs";
+const d = process.argv[2];
+const doc = JSON.parse(readFileSync(d + "/before.json", "utf8"));
+const id = readFileSync(d + "/id.txt", "utf8");
+const body = readFileSync(d + "/body.txt", "utf8");
+for (const n of doc.data.repository.pullRequest.reviewThreads.nodes) {
+  if (n.id === id) n.comments.nodes.push({ body, author: { __typename: "User", login: process.argv[3] }, originalCommit: { oid: "a".repeat(40) } });
+}
+console.log(JSON.stringify(doc));
+`,
+    );
     writeFileSync(join(dir, "runs.json"), JSON.stringify({ workflow_runs: opts.runs ?? [RUN_FINISHED] }));
     // The ledger comment holding a measured round for the head: what makes a success run cover it.
     writeFileSync(
@@ -163,7 +195,8 @@ case "$*" in
     echo posted >> "$D/posts.log"
     echo '{"data":{}}' ;;
   *graphql*)
-    if [ -f "$D/posts.log" ]; then cat "$D/after.json"; else cat "$D/before.json"; fi ;;
+    if [ -f "$D/posts.log" ]; then ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}"` : 'cat "$D/after.json"'}; else cat "$D/before.json"; fi ;;
+  *user\\ --jq*) echo ${opts.viewer ?? PIPELINE} ;;
   *actions/workflows*)
     ${opts.runsFail ? 'echo "HTTP 502" >&2; exit 1' : 'cat "$D/runs.json"'} ;;
   *pulls/7/commits*) cat "$D/commits.json" ;;
@@ -171,6 +204,9 @@ case "$*" in
   *repos/o/r/contents/*) echo 'const newLine = 2;' ;;
   *issues/7/comments*) cat "$D/comments.json" ;;
   *pulls/7\\ --jq\\ .head.sha) ${opts.headFails ? 'echo "HTTP 404" >&2; exit 1' : `echo ${HEAD}`} ;;
+  *repos/o/r/issues/[0-9]*)
+    n="\${*##*issues/}"; n="\${n%% *}"
+    if [ -f "$D/issue-$n.json" ]; then cat "$D/issue-$n.json"; else echo "HTTP 404" >&2; exit 1; fi ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 `;
@@ -199,6 +235,7 @@ describe("ai-review-reply --list (#3848)", () => {
       "T0 lib/x.ts:10 Plain finding reply",
       "T1 lib/x.ts:11 Advisory class finding reply",
       "T2 lib/x.ts:12 Blocking class finding population",
+      SPLIT_HINT,
     ]);
     expect(r.posts).toBe(0);
   });
@@ -238,6 +275,7 @@ describe("ai-review-reply --list (#3848)", () => {
     expect(r.out.trim().split("\n")).toEqual([
       `T0 lib/x.ts:10 First removed resolve (answered by ${short})`,
       `T1 lib/x.ts:11 Second removed resolve (answered by ${short})`,
+      SPLIT_HINT,
     ]);
   });
 
@@ -245,7 +283,7 @@ describe("ai-review-reply --list (#3848)", () => {
   test("an open thread a person already replied to prints a resolve line", () => {
     const r = run(["--list"], { threads: [{ title: "Replied but open", replies: [{ body: "Intentional: x" }] }] });
     expect(r.code).toBe(0);
-    expect(r.out.trim()).toBe("T0 lib/x.ts:10 Replied but open resolve (answered)");
+    expect(r.out.trim().split("\n")).toEqual(["T0 lib/x.ts:10 Replied but open resolve (answered)", SPLIT_HINT]);
   });
 
   test("a run list that cannot be read refuses as UNMEASURED and never prints the all-clear", () => {
@@ -372,5 +410,130 @@ describe("ai-review-reply: registration", () => {
     const c = (CLI_COMMANDS as Record<string, { script: string; usage: string }>)["ai-review-reply"];
     expect(c?.script).toBe("scripts/ai-review-reply.ts");
     expect(c?.usage).toContain("--list");
+  });
+});
+
+// #4305 (CRC-N4): the reply the split gate (lib/ai-review-split.ts) reads, written by the tool.
+describe("ai-review-reply --split (#4305)", () => {
+  // PR #4297's case: the finding sits on scripts/install-hooks.ts:70 and the successor's body quotes no line.
+  const SPLIT_KEY = "scripts/install-hooks.ts\u0000t:function creategithooks() {\u0000creategithooks predates the diff";
+  const SPLIT_LINE_TEXT = "function creategithooks() {";
+  const thread = (replies: Fixture["replies"] = []): Fixture => ({
+    title: "createGithooks predates the diff",
+    key: SPLIT_KEY,
+    path: "scripts/install-hooks.ts",
+    line: 70,
+    replies,
+  });
+  const openByPipeline = { state: "open", body: "Move createGithooks into its own module.", user: { login: PIPELINE } };
+  const SPLIT = ["--thread", "T0", "--word", "Intentional", "--split", "4299", "--reason", "Decisions ruling on #4292"];
+
+  /** What the gate reads: the carry step's thread list, built from one thread's replies and the successor. */
+  function gateReads(replies: { body: string; login: string }[], issue: object = openByPipeline) {
+    const keyMarker = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(SPLIT_KEY).toString("base64")} -->`;
+    const text = JSON.stringify([{ id: "T0", body: `**medium** — x\n\n${keyMarker}`, replies, issues: { "4299": issue } }]);
+    const finding = { file: "scripts/install-hooks.ts", line: 70, summary: "createGithooks predates the diff" };
+    return splitDemotionFromThreads(text, PIPELINE, () => SPLIT_LINE_TEXT)(finding);
+  }
+
+  test("the free-form reply PR #4297 got stays blocking: the gate reads it as no split", () => {
+    const free = "Unimportant for this PR: createGithooks predates the diff. Split out by the Decisions ruling and filed as #4299";
+    expect(gateReads([{ body: free, login: PIPELINE }]).demote).toBe(false);
+  });
+
+  test("--split posts one reply the gate demotes, on a fixture whose issue body quotes no line", () => {
+    const r = run(SPLIT, { threads: [thread()], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.id).toBe("T0");
+    expect(r.body).toContain("split to #4299");
+    expect(r.body).toContain("scripts/install-hooks.ts:70");
+    expect(replyDisposition(r.body ?? "")).not.toBe("UNDECLARED");
+    // The gate, run here on the body the stub captured, not by the script under test.
+    expect(gateReads([{ body: r.body ?? "", login: PIPELINE }]).demote).toBe(true);
+    expect(r.out).toContain("demote");
+  });
+
+  test("a thread that already holds an answer takes the split reply (fleetglass #700)", () => {
+    const answered = thread([{ body: "Intentional: split to #719: the cost is in the successor", login: PIPELINE }]);
+    const r = run(SPLIT, { threads: [answered], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+  });
+
+  test("a thread that carries a free-form split reply takes the corrected one (#4301)", () => {
+    const free = thread([{ body: "Unimportant: filed as #4299", login: PIPELINE }]);
+    const r = run(SPLIT, { threads: [free], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.body).toContain("split to #4299");
+  });
+
+  test.each([
+    ["is closed", { ...openByPipeline, state: "closed" }, "closed"],
+    ["is a pull request", { ...openByPipeline, pull_request: { url: "x" } }, "pull request"],
+    ["was opened by another login", { ...openByPipeline, user: { login: "someone-else" } }, "opened by"],
+    ["cannot be read", undefined, "could not be read"],
+  ])("a successor that %s is refused before anything is posted", (_why, issue, said) => {
+    const r = run(SPLIT, { threads: [thread()], issues: issue === undefined ? {} : { "4299": issue }, echoPost: true });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain(said);
+  });
+
+  test("a token that is not the pipeline account is refused: the gate would not trust its reply", () => {
+    const r = run(SPLIT, { threads: [thread()], issues: { "4299": openByPipeline }, viewer: "a-person", echoPost: true });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("a-person");
+  });
+
+  test("--split takes only the word Intentional, and no population", () => {
+    const fixed = run(["--thread", "T0", "--word", "Fixed", "--split", "4299", "--reason", "r"], { threads: [thread()] });
+    expect(fixed.code).toBe(1);
+    expect(fixed.out).toContain("Intentional");
+    const pop = run([...SPLIT, "--population", "2,0", "--search", "grep"], { threads: [thread()] });
+    expect(pop.code).toBe(1);
+    expect(pop.posts).toBe(0);
+  });
+
+  test("a reply that does not demote on the re-read exits non-zero and says so", () => {
+    const r = run(SPLIT, { threads: [thread()], issues: { "4299": openByPipeline }, afterUnchanged: true });
+    expect(r.posts).toBe(1);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("does not demote");
+  });
+
+  test("an unknown thread id is refused", () => {
+    const r = run(["--thread", "T9", "--word", "Intentional", "--split", "4299", "--reason", "r"], { threads: [thread()], issues: { "4299": openByPipeline } });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+  });
+});
+
+// #4305: --list on a head whose review ended failure is where a finding is split, so it must list.
+describe("ai-review-reply --list on a red head (#4305)", () => {
+  const FAILED = [{ name: "AI Review", status: "completed", conclusion: "failure", id: 4 }];
+  test("lists the open finding threads, refuses, and names a push, not a re-run", () => {
+    const r = run(["--list"], { threads: [{ title: "Open one" }, { title: "Open two", replies: [{ body: "Intentional: x" }] }], runs: FAILED });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("T0 lib/x.ts:10 Open one reply");
+    expect(r.out).toContain("T1 lib/x.ts:11 Open two resolve (answered)");
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).toContain("push");
+    expect(r.out.toLowerCase()).not.toContain("re-run");
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  test("with no open thread it still never prints the all-clear", () => {
+    const r = run(["--list"], { threads: [], runs: FAILED });
+    expect(r.code).not.toBe(0);
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  test("a list that has threads names --split, the form a split finding takes", () => {
+    const r = run(["--list"]);
+    expect(r.out).toContain("--split");
   });
 });
