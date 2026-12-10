@@ -63,6 +63,8 @@ import { readBoardProjectId } from "../lib/config-readers";
 import { laneFor } from "../lib/board-flow";
 import { workVerdict } from "../lib/board-lane-health";
 import { issueFromBranch } from "../lib/local-work";
+import { familyOf } from "../lib/spec-placement";
+import { mirrorRows, specCriteriaIn } from "../lib/board-mirror";
 
 /**
  * The one exit code this script refuses through.
@@ -1650,6 +1652,207 @@ export async function resolveClaimSilence(
   return applyClaimSilence(items, activities, now);
 }
 
+// ── #4336 / Claim 7: an open issue that never reached the board ────────────
+//
+// `readBoard` pages the project's EXISTING items, so an open issue whose
+// placement failed (`board-intake.yml` and `criterion-label.yml` each retry
+// `addProjectV2ItemById` three times and then go red) is never seen by this
+// sweep, stays off the board, and `criteria-field-all` reads one short for
+// good. On 2026-12-10 that held every open PR's required `test` red until a
+// person re-ran the failed criterion-label run. The pass below reads the
+// other side — the repository's open issues in a milestone family — and puts
+// each one that is not on the board there, then writes its Criteria cell.
+
+/** Tries per issue, as `board-intake.yml` makes them. */
+export const PLACE_ATTEMPTS = 3;
+
+export const OPEN_ISSUES_QUERY = `
+query($owner: String!, $name: String!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(states: OPEN, first: 100, after: $endCursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id number title body milestone { title } }
+    }
+  }
+}`;
+
+const CRITERIA_FIELD_QUERY = `
+query($project: ID!) {
+  node(id: $project) {
+    ... on ProjectV2 {
+      fields(first: 50) {
+        pageInfo { hasNextPage }
+        nodes { ... on ProjectV2Field { id name dataType } }
+      }
+    }
+  }
+}`;
+
+const ADD_ITEM = `
+mutation($project: ID!, $content: ID!) {
+  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }
+}`;
+
+const SET_CELL = `
+mutation($project: ID!, $item: ID!, $field: ID!, $text: String!) {
+  updateProjectV2ItemFieldValue(input: {
+    projectId: $project, itemId: $item, fieldId: $field,
+    value: { text: $text }
+  }) { projectV2Item { id } }
+}`;
+
+/** An open issue as the placement pass reads it. */
+export interface OpenIssue {
+  /** The GraphQL node id `addProjectV2ItemById` takes as `contentId`. */
+  readonly nodeId: string;
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly milestone: string | null;
+}
+
+/**
+ * Open issues that sit in a milestone family and are not on the board.
+ *
+ * "In a family" is `familyOf`'s reading, the one `criteria-field-all` counts
+ * with, so an issue this selects is exactly one that reading would call short
+ * once its cell is empty. Matched on issue number against the board's issue
+ * rows; a pull request and an issue never share a number.
+ */
+export function issuesOffBoard(open: readonly OpenIssue[], board: readonly BoardItem[]): OpenIssue[] {
+  const onBoard = new Set(board.map(i => i.number));
+  return open.filter(i => familyOf(i.milestone) !== null && !onBoard.has(i.number));
+}
+
+/** Every open issue of the repository, paginated; a cut page is a throw. */
+export async function readOpenIssues(token: string, repo: string): Promise<OpenIssue[]> {
+  const [owner, name] = repo.split("/");
+  const out: OpenIssue[] = [];
+  let endCursor: string | null = null;
+  for (;;) {
+    const data = await graphql(token, OPEN_ISSUES_QUERY, { owner, name, endCursor });
+    const issues = data?.repository?.issues;
+    if (!Array.isArray(issues?.nodes) || typeof issues?.pageInfo?.hasNextPage !== "boolean") {
+      throw new Error(
+        `GitHub answered the open-issues query for ${repo} without a nodes array and a pageInfo, so ` +
+          `which issues are off the board is UNMEASURED.`,
+      );
+    }
+    for (const n of issues.nodes) {
+      if (typeof n?.id !== "string" || typeof n?.number !== "number") continue;
+      out.push({
+        nodeId: n.id,
+        number: n.number,
+        title: typeof n.title === "string" ? n.title : "",
+        body: typeof n.body === "string" ? n.body : "",
+        milestone: typeof n.milestone?.title === "string" ? n.milestone.title : null,
+      });
+    }
+    if (!issues.pageInfo.hasNextPage) break;
+    endCursor = requireCursorAdvanced(endCursor, issues.pageInfo.endCursor);
+  }
+  return out;
+}
+
+/** What the placement pass needs from the world; each is injected by the tests. */
+export interface PlacementIo {
+  /** The item id the board answered with, or null when it gave none. */
+  readonly add: (issue: OpenIssue) => Promise<string | null>;
+  /** Writes the Criteria cell; throws when it cannot. */
+  readonly writeCell: (itemId: string, text: string, issue: OpenIssue) => Promise<void>;
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+export interface PlacementResult {
+  readonly placed: readonly number[];
+  /** Each issue still off the board or left with no cell, and why. */
+  readonly failed: ReadonlyArray<{ number: number; error: string }>;
+}
+
+/**
+ * Put each issue on the board and write its Criteria cell.
+ *
+ * The add is retried as `board-intake.yml` retries it, and a reply carrying no
+ * item id counts as a failed try (#2185), so an exit-0 null is never a
+ * placement. Adding an item already on the board returns the existing one, so
+ * a re-run changes nothing. An issue whose cell cannot be written is reported
+ * failed even though it is on the board: a placed issue is never left blank
+ * in silence. Every issue is attempted; one failure does not end the batch.
+ */
+export async function placeMissingIssues(
+  missing: readonly OpenIssue[],
+  criterionIds: readonly string[],
+  io: PlacementIo,
+): Promise<PlacementResult> {
+  const sleep = io.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
+  const placed: number[] = [];
+  const failed: Array<{ number: number; error: string }> = [];
+  for (const issue of missing) {
+    let itemId: string | null = null;
+    let last = "no item id came back";
+    for (let attempt = 1; attempt <= PLACE_ATTEMPTS; attempt++) {
+      try {
+        itemId = await io.add(issue);
+        if (typeof itemId === "string" && itemId !== "") break;
+        itemId = null;
+      } catch (e) {
+        last = e instanceof Error ? e.message : String(e);
+      }
+      if (attempt < PLACE_ATTEMPTS) await sleep(attempt * 2000);
+    }
+    if (itemId === null) {
+      failed.push({
+        number: issue.number,
+        error: `addProjectV2ItemById gave no item after ${PLACE_ATTEMPTS} attempts (${last}), so it is NOT on the board`,
+      });
+      continue;
+    }
+    try {
+      await io.writeCell(itemId, mirrorRows([issue], criterionIds)[0]!.text, issue);
+    } catch (e) {
+      failed.push({
+        number: issue.number,
+        error: `it is on the board but its Criteria cell was not written: ${e instanceof Error ? e.message : String(e)}`,
+      });
+      continue;
+    }
+    placed.push(issue.number);
+  }
+  return { placed, failed };
+}
+
+/** The live `PlacementIo`: the project's own mutations, signed by the board token. */
+export async function boardPlacementIo(token: string, project: string): Promise<PlacementIo> {
+  const fields = await graphql(token, CRITERIA_FIELD_QUERY, { project });
+  const page = requireConnection(fields, "fields", "project fields");
+  const field = page.nodes.find((f: any) => f?.name === "Criteria");
+  const fieldId: string | null =
+    field !== undefined && field.dataType === "TEXT" && typeof field.id === "string" ? field.id : null;
+  return {
+    add: async issue => {
+      const data = await graphql(token, ADD_ITEM, { project, content: issue.nodeId });
+      const id = data?.addProjectV2ItemById?.item?.id;
+      return typeof id === "string" && id !== "" ? id : null;
+    },
+    writeCell: async (itemId, text, issue) => {
+      if (fieldId === null) {
+        throw new Error(
+          page.pageInfo?.hasNextPage === true
+            ? "the Criteria field was not on the first page of this project's fields"
+            : "this project has no TEXT field named Criteria",
+        );
+      }
+      const wrote = await graphql(token, SET_CELL, { project, item: itemId, field: fieldId, text });
+      if (wrote?.updateProjectV2ItemFieldValue?.projectV2Item?.id !== itemId) {
+        throw new Error(
+          `the Criteria write for #${issue.number} returned ${JSON.stringify(wrote?.updateProjectV2ItemFieldValue ?? null)}, ` +
+            `which does not confirm item ${itemId}`,
+        );
+      }
+    },
+  };
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const { values } = parseArgs({
     args: [...argv],
@@ -1683,6 +1886,38 @@ async function main(argv: readonly string[]): Promise<number> {
 
   const repoForReads = (values.repo as string | undefined) ?? process.env.GITHUB_REPOSITORY ?? "";
   const board = await readBoard(token, project);
+
+  // #4336: the issues this board never received. A run that could not place
+  // or list them is red, whatever else it finds, and says which.
+  let placementRed = false;
+  const done = (code: number): number => (placementRed && code === 0 ? DRIFT_EXIT : code);
+  if (repoForReads === "") {
+    console.log("  placement: no repository to read open issues from, so which are off the board is NOT READ.\n");
+  } else {
+    try {
+      const offBoard = issuesOffBoard(await readOpenIssues(token, repoForReads), board);
+      if (offBoard.length > 0) {
+        console.log(`  off the board     : ${offBoard.length} open issue(s) in a milestone family`);
+        if (!values.write) {
+          for (const i of offBoard) console.log(`  #${i.number} OFF THE BOARD  (re-run with --write to place it)`);
+          placementRed = true;
+        } else {
+          const sweepIds = specCriteriaIn(process.cwd());
+          if (sweepIds.reading === "UNMEASURED") {
+            throw new Error(`the criteria could not be read, so no Criteria cell can be written: ${sweepIds.unmeasuredReasons.join("; ")}`);
+          }
+          const result = await placeMissingIssues(offBoard, sweepIds.ids, await boardPlacementIo(token, project));
+          for (const n of result.placed) console.log(`  placed #${n} on the board with its Criteria cell`);
+          for (const f of result.failed) console.log(`  FAILED #${f.number}: ${f.error}`);
+          placementRed = result.failed.length > 0;
+        }
+        console.log("");
+      }
+    } catch (e) {
+      console.log(`  FAILED placement pass: ${e instanceof Error ? e.message : String(e)}\n`);
+      placementRed = true;
+    }
+  }
   // The rows `needsOpenPullRequestReading` names — stale claims AND cards
   // stranded in a working lane — and ONLY when a repository is resolvable.
   // With no repo the pull-request half cannot be read, every candidate
@@ -1744,8 +1979,8 @@ async function main(argv: readonly string[]): Promise<number> {
       );
       return DRIFT_EXIT;
     }
-    console.log("\nThe board agrees with GitHub.");
-    return 0;
+    console.log(placementRed ? "\nEvery card agrees with GitHub, but a placement above did not finish." : "\nThe board agrees with GitHub.");
+    return done(0);
   }
 
   // **Nothing to write, so nothing to resolve.** `--write` fell through to the
@@ -1764,7 +1999,7 @@ async function main(argv: readonly string[]): Promise<number> {
             "with or without --write. A person has to pick the column."
         : "\nThe board agrees with GitHub. Nothing to write.",
     );
-    return reading.undecidable.length > 0 ? DRIFT_EXIT : 0;
+    return reading.undecidable.length > 0 ? DRIFT_EXIT : done(0);
   }
 
   // A release writes the ISSUE, which needs the repository; the board does
@@ -1903,7 +2138,7 @@ async function main(argv: readonly string[]): Promise<number> {
     console.log(`${reading.undecidable.length} row(s) still need a person to choose a column.`);
     return DRIFT_EXIT;
   }
-  return 0;
+  return done(0);
 }
 
 export interface Applied {

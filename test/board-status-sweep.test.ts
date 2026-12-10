@@ -25,6 +25,10 @@ import {
   DONE,
   IN_PROGRESS,
   IN_REVIEW,
+  PLACE_ATTEMPTS,
+  issuesOffBoard,
+  placeMissingIssues,
+  type OpenIssue,
   ISSUE_TOKEN_ENV,
   OPEN_PR_CLOSING_REFS_QUERY,
   STALE_CLAIM_DAYS,
@@ -1662,10 +1666,10 @@ describe("board status sweep", () => {
     const code = SRC.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
     expect(
       (code.match(/requireConnection\(/g) ?? []).length,
-      "expected the definition plus exactly two call sites — the board items " +
-        "page and the project fields page, which are the only two nested " +
-        "connections this script reaches into",
-    ).toBe(3);
+      "expected the definition plus exactly three call sites — the board items " +
+        "page, the project fields page, and the Criteria field lookup of the placement pass (#4336), " +
+        "which are the only nested connections this script reaches into",
+    ).toBe(4);
 
     // The defect, as source: a requireNode result cast and indexed directly.
     expect(
@@ -2298,4 +2302,127 @@ test("#1942: main reads each claim's silence before the pull-request read that d
   expect(code).toMatch(
     /resolveLinkedPullRequests\(\s*token,\s*repoForReads,\s*await resolveClaimSilence\(token, repoForReads, board\),?\s*\)/,
   );
+});
+
+// ── #4336: an open issue the board never received ──────────────────────────
+//
+// `readBoard` pages only the project's existing items, so an open issue whose
+// placement failed stayed off the board and `criteria-field-all` read one
+// short on every open PR until a person re-ran `criterion-label`. The
+// placement pass reads the repository's open issues, adds each one in a
+// milestone family that is not on the board, and writes its Criteria cell.
+describe("#4336: the sweep places an open issue that is not on the board", () => {
+  const open = (number: number, milestone: string | null, body = ""): OpenIssue => ({
+    nodeId: `I_${number}`,
+    number,
+    title: `issue ${number}`,
+    body,
+    milestone,
+  });
+  const noSleep = async () => {};
+  const PHASE = "Convergence Phase 1 — stop the repeats";
+
+  test("issuesOffBoard: an open family issue missing from the board, and no other", () => {
+    const board = [item(10, "Issue", "OPEN", "Ready", false, null, false, null)];
+    const missing = issuesOffBoard(
+      [open(10, PHASE), open(11, PHASE), open(12, null), open(13, "not a phase milestone")],
+      board,
+    );
+    expect(missing.map(i => i.number)).toEqual([11]);
+  });
+
+  test("an issue missing from the board is placed and gets its Criteria cell", async () => {
+    const added: number[] = [];
+    const cells: Array<{ item: string; text: string }> = [];
+    const result = await placeMissingIssues([open(4314, PHASE, "- [ ] serves SC-2760")], ["SC-2760", "SC-1"], {
+      add: async i => {
+        added.push(i.number);
+        return `PVTI_${i.number}`;
+      },
+      writeCell: async (item, text) => {
+        cells.push({ item, text });
+      },
+      sleep: noSleep,
+    });
+    expect(added).toEqual([4314]);
+    expect(cells).toEqual([{ item: "PVTI_4314", text: "SC-2760" }]);
+    expect(result).toEqual({ placed: [4314], failed: [] });
+  });
+
+  test("an issue naming no criterion gets the cell the mirror writes for it, never a blank", async () => {
+    const cells: string[] = [];
+    await placeMissingIssues([open(5, PHASE, "nothing named")], ["SC-1"], {
+      add: async () => "PVTI_5",
+      writeCell: async (_i, text) => void cells.push(text),
+      sleep: noSleep,
+    });
+    expect(cells).toEqual(["serves no criterion"]);
+  });
+
+  test("an issue still off the board after three tries is failed and named", async () => {
+    let tries = 0;
+    const result = await placeMissingIssues([open(4314, PHASE), open(4315, PHASE)], [], {
+      // 4314: a 200 carrying a null item, every time; 4315 places on the first try.
+      add: async i => (i.number === 4314 ? (tries++, null) : "PVTI_4315"),
+      writeCell: async () => {},
+      sleep: noSleep,
+    });
+    expect(tries).toBe(PLACE_ATTEMPTS);
+    expect(result.placed).toEqual([4315]);
+    expect(result.failed.map(f => f.number)).toEqual([4314]);
+    expect(result.failed[0]!.error).toContain("NOT on the board");
+  });
+
+  test("a transient failure then success places the issue", async () => {
+    let tries = 0;
+    const result = await placeMissingIssues([open(7, PHASE)], [], {
+      add: async () => {
+        if (++tries < 3) throw new Error("502");
+        return "PVTI_7";
+      },
+      writeCell: async () => {},
+      sleep: noSleep,
+    });
+    expect(tries).toBe(3);
+    expect(result).toEqual({ placed: [7], failed: [] });
+  });
+
+  test("a cell that cannot be written fails the issue, which is not reported as placed", async () => {
+    const result = await placeMissingIssues([open(8, PHASE)], [], {
+      add: async () => "PVTI_8",
+      writeCell: async () => {
+        throw new Error("no TEXT field named Criteria");
+      },
+      sleep: noSleep,
+    });
+    expect(result.placed).toEqual([]);
+    expect(result.failed).toHaveLength(1);
+    expect(result.failed[0]!.number).toBe(8);
+    expect(result.failed[0]!.error).toContain("Criteria cell was not written");
+  });
+
+  test("a re-run changes nothing: an issue already on the board is not selected", () => {
+    const board = [item(11, "Issue", "OPEN", "Backlog", false, null, false, null)];
+    expect(issuesOffBoard([open(11, PHASE)], board)).toEqual([]);
+  });
+
+  test("main runs the placement pass over the board it read, and ends red when it fails", () => {
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+    expect(code).toMatch(/issuesOffBoard\(\s*await readOpenIssues\(token, repoForReads\),\s*board\)/);
+    expect(code).toMatch(/placeMissingIssues\(offBoard,/);
+    expect(code).toMatch(/placementRed\s*=\s*result\.failed\.length > 0/);
+    expect(code).toMatch(/const done = \(code: number\): number => \(placementRed && code === 0 \? DRIFT_EXIT : code\)/);
+  });
+
+  test("mutant: a pass that skips the placement turns the placement case red", async () => {
+    const needle = "for (const issue of missing) {";
+    expect(source.split(needle).length - 1, "the loop the mutant removes must exist exactly once").toBe(1);
+    const path = join(SANDBOX, "scripts", "board-status-sweep.skip-placement.ts");
+    writeFileSync(path, source.replace(needle, "for (const issue of [] as OpenIssue[]) {"));
+    const mutant = await import(path);
+    const run = (fn: typeof placeMissingIssues) =>
+      fn([open(4314, PHASE)], [], { add: async () => "PVTI_4314", writeCell: async () => {}, sleep: noSleep });
+    expect((await run(placeMissingIssues)).placed).toEqual([4314]);
+    expect((await run(mutant.placeMissingIssues)).placed).toEqual([]);
+  });
 });
