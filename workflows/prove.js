@@ -440,6 +440,7 @@ const needsQuinn = issueData.hasUIACs ||
 if (needsQuinn) {
   log('UI ACs detected — starting prove container with prod data, then spawning Quinn')
 
+  let proveContainerStarted = false
   // Start prove container with prod data (config-driven)
   if (!containerConfig) {
     log(configResolved ? 'WARN: No container config in the resolved config — skipping prove container' : 'WARN: config UNRESOLVED, so the container config is UNMEASURED — skipping prove container')
@@ -459,6 +460,7 @@ You have ONE task: start the prove container with prod data. Run this EXACT comm
 After it completes, verify the container is up: curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}
 Report the output.
       `, { label: 'prove-container-up', phase: 'Validate' })
+      proveContainerStarted = true
     } else {
       log('WARN: container config lacks proveUpCommand, a host or a port — skipping prove container (no rebuild command is used in its place)')
     }
@@ -476,7 +478,9 @@ Report the output.
   const inputModeMatch = issueBodyText.match(/\b(email\s*subject|freeform|url|manual\s*entry|csv\s*upload)\s*mode/i)
   const inputMode = inputModeMatch ? inputModeMatch[0] : ''
 
-  quinnResults = await agent(`
+  // No started container, no Quinn: a verdict against a container nobody started is a false proof (#4298)
+  if (!proveContainerStarted) log('WARN: prove container not started — Quinn skipped, UI criteria stay UNMEASURED')
+  quinnResults = !proveContainerStarted ? null : await agent(`
 You are Quinn Torres, QA specialist. You have Playwright MCP tools available.
 
 ## Issue #${ISSUE}: ${issueData.issueTitle}
