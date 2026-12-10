@@ -15,7 +15,8 @@
         ".claude/rules/key-files.md",
         ".claude/rules/incident-cases.md",
         "test/instruction-surface-budget.test.ts",
-        "CODE-MAP.md"
+        "CODE-MAP.md",
+        "test/commands-routed.test.ts"
       ],
       "issue": 4266
     }
