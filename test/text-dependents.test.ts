@@ -99,6 +99,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
+import { execFileSync } from "child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -1019,5 +1020,59 @@ describe("#4177: a hub reader routes the tests named for it and is reported", ()
     const r = textDependents(hubFixture(HUB_IMPORTING_TESTS - 2), touching(7));
     expect(r.tests.filter(t => t.startsWith("test/other-")).length).toBe(HUB_IMPORTING_TESTS - 2);
     expect(r.hubs).toEqual([]);
+  });
+});
+
+describe("#4238: a deleted file is read from the base commit, not reported UNMEASURED", () => {
+  const sh = (cwd: string, ...args: string[]): string =>
+    execFileSync("git", args, {
+      cwd,
+      encoding: "utf-8",
+      env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+    }).trim();
+
+  /** A repo whose first commit holds `test/pipeline.test.ts` and a reader of it; the second deletes the test and edits the spec. */
+  function deleted(): { root: string; base: string } {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4238-"));
+    made.push(root);
+    sh(root, "init", "-q");
+    put(root, "test/pipeline.test.ts", 'export const a = "ship pipeline";\n');
+    put(root, "test/reader.test.ts", 'const p = "test/pipeline.test.ts";\nexport const b = "ship pipeline";\n');
+    put(root, "specs/S.md", "- [ ] the ship pipeline runs\n");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "base");
+    const base = sh(root, "rev-parse", "HEAD");
+    sh(root, "rm", "-q", "test/pipeline.test.ts");
+    put(root, "specs/S.md", "- [ ] the ship pipeline is gone\n");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "delete");
+    return { root, base };
+  }
+  const change: ChangedFile[] = [
+    { path: "test/pipeline.test.ts", hunks: [{ start: 0, lines: 0 }] },
+    { path: "specs/S.md", hunks: [{ start: 1, lines: 1 }] },
+  ];
+
+  test("a path deleted from the tree is read from --base and routes its lifters", () => {
+    const { root, base } = deleted();
+    const r = textDependents(root, change, base);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.tests).toContain("test/reader.test.ts");
+    expect(r.readFromBase).toEqual([`read from ${base.slice(0, 7)}: test/pipeline.test.ts`]);
+  });
+
+  test("a path missing at the base too is UNMEASURED and named", () => {
+    const { root, base } = deleted();
+    const r = textDependents(root, [{ path: "test/never-existed.test.ts" }], base);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join("\n")).toContain("test/never-existed.test.ts");
+    expect(r.readFromBase).toEqual([]);
+  });
+
+  test("with no base given a missing path is UNMEASURED, as before", () => {
+    const { root } = deleted();
+    const r = textDependents(root, change);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join("\n")).toContain("test/pipeline.test.ts");
   });
 });
