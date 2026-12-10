@@ -623,7 +623,7 @@ describe("#4337: --base keeps the branch's own census rows", () => {
     writeFileSync(
       f,
       `import { appendFileSync } from "fs";\nconst a = process.argv.slice(2);\nappendFileSync(${JSON.stringify(log)}, a.join(" ") + "\\n");\n` +
-        `const i = a.indexOf("--base");\nconsole.log(i >= 0 && a[i + 1] === ${JSON.stringify(root)} ? "bun test sweep.test.ts" : "bun test");\n`,
+        `const i = a.indexOf("--base");\nconsole.log(i >= 0 && [${JSON.stringify(root)}, "origin/main"].includes(a[i + 1]) ? "bun test sweep.test.ts" : "bun test");\n`,
     );
     const td = join(d, "text-dependents.ts");
     writeFileSync(td, 'console.log("bun test");\n');
@@ -666,5 +666,27 @@ describe("#4337: --base keeps the branch's own census rows", () => {
     const r = go(SCRIPT, w, ["--base", w.root]);
     expect(r.stdout.toString().split(/\s+/)).toContain("sweep.test.ts");
     expect(readFileSync(w.log, "utf8").trim().split("\n")).toEqual([`--root ${w.dir} --base ${w.root}`]);
+  });
+
+  test("--base origin/main (a symbolic ref that is the merge base) reads the census once", () => {
+    const w = branch();
+    const r = go(SCRIPT, w, ["--base", "origin/main"]);
+    expect(r.stdout.toString().split(/\s+/)).toContain("sweep.test.ts");
+    expect(readFileSync(w.log, "utf8").trim().split("\n")).toEqual([`--root ${w.dir} --base origin/main`]);
+  });
+
+  test("an unreadable merge base is named UNMEASURED, not skipped quietly", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "c.test.ts"), 'import { test } from "bun:test";\ntest("x", () => {});\n');
+    const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--print"], { stdout: "pipe", stderr: "pipe" });
+    expect(r.stderr.toString()).toMatch(/UNMEASURED — the merge base with origin\/main is unreadable/);
+  });
+
+  test("a test both census reads route is run once", () => {
+    const w = branch();
+    writeFileSync(w.census, 'console.log("bun test sweep.test.ts");\n');
+    const r = go(SCRIPT, w, ["--base", w.first]);
+    expect(r.stdout.toString().split(/\s+/).filter(t => t === "sweep.test.ts")).toHaveLength(1);
+    expect(r.stderr.toString()).toMatch(/census 1,/);
   });
 });
