@@ -132,7 +132,7 @@ describe("ADR-049: the command a pin spawns", () => {
 
 });
 
-// #4278 (CRC-F5): the breaker reads the revert window on the PULL REQUEST'S BASE.
+// #4278, on the circuit breaker (its criterion stays unticked): the breaker reads the revert window on the PULL REQUEST'S BASE.
 // At a pin the checkout's HEAD is the PR's own branch, and a squash merge drops
 // an in-branch revert of the PR's own commit, so counting it opened the breaker
 // on a revert main never gets. The fixtures are real git repositories; the
@@ -181,9 +181,11 @@ describe("#4278: the breaker's revert window is the base, not the branch HEAD", 
 
   test("an in-branch revert of the PR's own commit opens the breaker on HEAD, and not on the base", () => {
     const dir = fixture();
-    const onHead = ask(dir);
+    const noRef = ask(dir);
+    expect(noRef.code, "no --ref and no --guardrail-file must refuse, not read HEAD").toBe(1);
+    const onHead = ask(dir, "--ref", "HEAD");
     expect(onHead.code).toBe(0);
-    expect(onHead.reading.refuse, "the control: without --ref the fixture reads the branch's revert, as at e6ceba3d6").toBe(true);
+    expect(onHead.reading.refuse, "the control: --ref HEAD reads the branch's revert, as at e6ceba3d6").toBe(true);
     const onBase = ask(dir, "--ref", "main");
     expect(onBase.code).toBe(0);
     expect(onBase.reading.refuse, "--ref main still counted the revert only the PR branch holds").toBe(false);

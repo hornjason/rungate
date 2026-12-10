@@ -601,7 +601,7 @@ function breakerFloor(
   baseRef: string | undefined,
   timeoutMs: number,
 ): { refuse: boolean; detail: string } | null {
-  const lib = new URL("../lib/approval-floor.ts", import.meta.url).pathname;
+  const lib = Bun.fileURLToPath(new URL("../lib/approval-floor.ts", import.meta.url));
   const r = run([
     "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
     ...(baseRef !== undefined ? ["--ref", baseRef] : []),
@@ -773,7 +773,11 @@ export function main(argv: string[]): number {
     if (floor === null) {
       console.error(
         "UNMEASURED: the breaker was not read (" +
-          (baseRead ? "lib/approval-floor.ts failed" : `the pull request's base \`${pj.baseRefName ?? "(unnamed)"}\` could not be fetched from ${remote}`) +
+          (baseRead
+            ? "lib/approval-floor.ts failed"
+            : pj.baseRefName
+              ? `the pull request's base \`${pj.baseRefName}\` could not be fetched from ${remote}`
+              : "the pull request names no base branch, so no base was fetched") +
           "), so whether this merge needs a person's approval is unknown. " +
           "A reading nobody took is not a breaker that is shut." + (accept ? "" : " `--accept-unreviewed --reason \"<why>\"` waives it."),
       );

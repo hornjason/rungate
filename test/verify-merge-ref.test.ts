@@ -1197,7 +1197,7 @@ describe("SC-2792: verify-merge-ref reads the repository it is in, and runs as r
   });
 });
 
-// #4278 (CRC-F5): at a pin the checkout's HEAD is the pull request's own branch,
+// #4278, on the circuit breaker (its criterion stays unticked): at a pin the checkout's HEAD is the pull request's own branch,
 // so the breaker's revert window is read on the pull request's BASE, fetched from
 // the remote. The fixtures are real repositories, and nothing passes
 // `--guardrail-file`, so the live `guardrail-rates` runs.
@@ -1275,10 +1275,13 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
   }, 120_000);
 
   test("a base the remote cannot give, or one the PR does not name, is UNMEASURED and refuses", () => {
-    for (const [name, payload] of [["base-gone", { baseRefName: "no-such-branch" }], ["base-unnamed", {}]] as const) {
+    for (const [name, payload, cause] of [
+      ["base-gone", { baseRefName: "no-such-branch" }, "the pull request's base `no-such-branch` could not be fetched"],
+      ["base-unnamed", {}, "the pull request names no base branch, so no base was fetched"],
+    ] as const) {
       const r = asked(payload, name);
       expect(r.code, `${name}: ${r.err}`).toBe(REFUSE_EXIT);
-      expect(r.err, name).toContain("UNMEASURED: the breaker was not read (the pull request's base");
+      expect(r.err, name).toContain(`UNMEASURED: the breaker was not read (${cause}`);
       expect(r.out, name).toBe("");
     }
   }, 120_000);

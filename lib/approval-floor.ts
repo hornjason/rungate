@@ -160,6 +160,11 @@ export function main(argv: readonly string[]): number {
     return 1;
   }
   try {
+    // #4278: with neither a ref nor a reading file the window would be read on
+    // the checkout's HEAD, the PR's own branch at a pin: refuse, never default.
+    if (flag(argv, "ref") === undefined && flag(argv, "guardrail-file") === undefined) {
+      throw new Error("pass --ref <the pull request's base> or --guardrail-file; with neither the window would be read on this checkout's HEAD");
+    }
     const reviews = JSON.parse(reviewsJson) as PrReview[];
     if (!Array.isArray(reviews)) throw new Error("--reviews-json is not a list");
     const breaker = readBreaker(guardrailOf(resolve(flag(argv, "root") ?? process.cwd()), flag(argv, "guardrail-file"), flag(argv, "ref")));
