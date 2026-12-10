@@ -214,6 +214,7 @@ describe("#2479: the install is checked before a command runs", () => {
       const r = run(pkg, project, ["ai-review-reply", "--list"]);
       expect(r.stderr, `no guard message; stderr was:\n${r.stderr}`).toContain(MARK);
       expect(r.stderr).toContain(missingPackage);
+      expect(r.stderr, "the boundary table is intact and not read").not.toContain("package-boundaries.json");
       expect(r.stderr, "the CLI crashed on the import chain before the guard").not.toContain("Cannot find package");
       expect(r.code).toBe(INCOMPLETE_INSTALL_EXIT);
     });

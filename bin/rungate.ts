@@ -84,10 +84,14 @@ if (rest.some(a => a === "--help" || a === "-h")) {
 let boundaryTable: import("../lib/package-boundaries").BoundaryTable | null = null;
 let boundaryTableUnreadable = false;
 // `package-dispatch` imports `CORE_PACKAGE` from `package-boundaries`, so it
-// reaches `acorn` too. A load that fails is the damage the check below names,
-// not a crash before it.
-const dispatch = await import("../lib/package-dispatch").catch(() => null);
-if (dispatch === null) boundaryTableUnreadable = true;
+// reaches `acorn` too. A failed load is held, not thrown: on a torn install the
+// check below names the missing package; on a complete install it is a real
+// defect, and is rethrown there rather than read as an incomplete install.
+let dispatchLoadError: unknown = null;
+const dispatch = await import("../lib/package-dispatch").catch(e => {
+  dispatchLoadError = e ?? new Error("package-dispatch failed to load");
+  return null;
+});
 if (dispatch !== null && Object.keys(dispatch.SPLIT_OUT_PACKAGES).length > 0) {
   const { forwardCommand } = dispatch;
   const pkg = await import(join(PACKAGE_ROOT, "package.json"), { with: { type: "json" } });
@@ -135,6 +139,7 @@ if (missing.length > 0) {
   }
   process.exit(INCOMPLETE_INSTALL_EXIT);
 }
+if (dispatchLoadError !== null) throw dispatchLoadError;
 
 // Default the project root to where the USER is, not to where the package
 // is. `scripts/create-spec.ts` ends with
