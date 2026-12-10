@@ -695,7 +695,7 @@ async function main(): Promise<void> {
   // #4303: a release candidate's PR closes nothing and says `Refs #N`; the tracker is asked what #N is,
   // and only when the PR closes no issue (otherwise the ordinary rule decides and nothing is read).
   const releaseRefs: ReleaseRefIssue[] =
-    issues.size === 0
+    issues.size === 0 && !owesNoClosingReference(changedPaths, author)
       ? releaseCandidateRefs(pr.title as string, pr.body, repoNameWithOwner).flatMap(n => {
           const node = readIssueFromTracker(repoNameWithOwner, n, refuse);
           return node === null ? [] : [{ issue: n, ...node }];

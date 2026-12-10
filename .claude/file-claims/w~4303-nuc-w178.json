@@ -3,10 +3,7 @@
     {
       "owner": "w/4303-nuc-w178",
       "paths": [
-        "lib/closing-reference-audit.ts",
-        "scripts/audit-closing-references.ts",
-        "test/closing-reference-audit.test.ts",
-        "docs/guides/RELEASING.md"
+        "test/audit-closing-references.test.ts"
       ],
       "issue": 4303
     }

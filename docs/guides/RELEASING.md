@@ -140,7 +140,10 @@ the wrapper when you copy a step.
 #    `Refs #N` for an open issue titled `Release X.Y.Z...`. The final's PR says
 #    `Fixes #N` and closes it. A final, a closed issue or another title is
 #    refused as any PR closing no issue is, and an issue the tracker cannot
-#    read is UNMEASURED and refused. No new filing and no hand reopen.
+#    read is UNMEASURED and refused. No new filing and no hand reopen. As with
+#    the #3888 rule below, this holds from the rungate release that carries
+#    #4303 and once the workflow's pin is on it; an earlier pin still refuses a
+#    candidate's PR that closes nothing.
 #    Never close an issue that carries a criterion (#3750, #3768 did): the
 #    carrier is the criterion's only open issue, and closing it leaves
 #    board-conformance F2 reading "names no open issue" until somebody reopens
