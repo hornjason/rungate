@@ -34,7 +34,16 @@ interface Fixture {
   population?: number;
   severity?: string;
   replies?: { body: string; bot?: boolean }[];
+  /** The thread is resolved on GitHub. Default: open. `null`: the query did not say. */
+  resolved?: boolean | null;
+  /** A raw thread key (`file\0t:<cited text>\0title`), so the cited line can be gone at the head. */
+  key?: string;
 }
+
+const HEAD = "c".repeat(40);
+const REMOVER = "b".repeat(40);
+const RUN_FINISHED = { name: "AI Review", status: "completed", conclusion: "success", id: 1 };
+const GONE_KEY = "lib/x.ts\u0000t:const oldline = 1;\u0000Cites a removed line";
 
 /** A, B, C, D of the issue: plain; advisory class; blocking class with a plain reply; blocking class, answered. */
 const THREADS: Fixture[] = [
@@ -46,6 +55,7 @@ const THREADS: Fixture[] = [
     population: 2,
     severity: "high",
     replies: [{ body: "Fixed: x. population: 2 sites, 0 defective — search: y" }],
+    resolved: true,
   },
 ];
 
@@ -57,14 +67,14 @@ function graphql(threads: Fixture[]) {
           reviewThreads: {
             pageInfo: { hasNextPage: false, endCursor: null },
             nodes: threads.map((t, i) => {
-              const key = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(t.title).toString("base64")} -->`;
+              const key = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(t.key ?? t.title).toString("base64")} -->`;
               const pop = t.population === undefined ? "" : `\n<!-- ${AI_REVIEW_THREAD_POPULATION_MARKER} ${t.population} -->`;
               const sev = t.severity === undefined ? "" : `\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} ${t.severity} -->`;
               return {
                 id: `T${i}`,
                 path: "lib/x.ts",
                 line: 10 + i,
-                isResolved: false,
+                isResolved: t.resolved === null ? undefined : (t.resolved ?? false),
                 comments: {
                   nodes: [
                     { body: `**medium** — ${t.title}\n\n${key}${pop}${sev}`, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: "a".repeat(40) } },
@@ -85,7 +95,22 @@ function graphql(threads: Fixture[]) {
 }
 
 /** `thread` gains a person's reply after the mutation, unless `afterUnchanged`. */
-function run(argv: string[], opts: { afterUnchanged?: boolean; threads?: Fixture[]; mutationFails?: boolean } = {}) {
+function run(
+  argv: string[],
+  opts: {
+    afterUnchanged?: boolean;
+    threads?: Fixture[];
+    mutationFails?: boolean;
+    /** The head's `AI Review` runs as the API lists them. Default: one finished run. */
+    runs?: object[];
+    /** The call that lists the runs fails. */
+    runsFail?: boolean;
+    /** The call that reads the head sha fails. */
+    headFails?: boolean;
+    /** The ledger holds no measured round for the head. */
+    noRound?: boolean;
+  } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-reply-"));
   try {
     const before = opts.threads ?? THREADS;
@@ -104,6 +129,26 @@ function run(argv: string[], opts: { afterUnchanged?: boolean; threads?: Fixture
     });
     writeFileSync(join(dir, "before.json"), JSON.stringify(graphql(before)));
     writeFileSync(join(dir, "after.json"), JSON.stringify(graphql(after)));
+    writeFileSync(join(dir, "runs.json"), JSON.stringify({ workflow_runs: opts.runs ?? [RUN_FINISHED] }));
+    // The ledger comment holding a measured round for the head: what makes a success run cover it.
+    writeFileSync(
+      join(dir, "comments.json"),
+      JSON.stringify([
+        {
+          id: 1,
+          body:
+            "<!-- rungate:ai-review-ledger:v1 -->\n```json\n" +
+            JSON.stringify({ rounds: opts.noRound ? [] : [{ round: 1, sha: HEAD, findings: [], verdict: "pass" }] }) +
+            "\n```",
+          user: { login: "github-actions[bot]", type: "Bot" },
+        },
+      ]),
+    );
+    writeFileSync(join(dir, "commits.json"), JSON.stringify([{ sha: "a".repeat(40) }, { sha: REMOVER }]));
+    writeFileSync(
+      join(dir, "remover.json"),
+      JSON.stringify({ files: [{ filename: "lib/x.ts", patch: "@@ -1,1 +1,1 @@\n-const oldLine = 1;\n+const newLine = 2;" }] }),
+    );
     const stub = `#!/bin/bash
 D="${dir}"
 case "$*" in
@@ -119,6 +164,13 @@ case "$*" in
     echo '{"data":{}}' ;;
   *graphql*)
     if [ -f "$D/posts.log" ]; then cat "$D/after.json"; else cat "$D/before.json"; fi ;;
+  *actions/workflows*)
+    ${opts.runsFail ? 'echo "HTTP 502" >&2; exit 1' : 'cat "$D/runs.json"'} ;;
+  *pulls/7/commits*) cat "$D/commits.json" ;;
+  *repos/o/r/commits/*) cat "$D/remover.json" ;;
+  *repos/o/r/contents/*) echo 'const newLine = 2;' ;;
+  *issues/7/comments*) cat "$D/comments.json" ;;
+  *pulls/7\\ --jq\\ .head.sha) ${opts.headFails ? 'echo "HTTP 404" >&2; exit 1' : `echo ${HEAD}`} ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 `;
@@ -151,10 +203,82 @@ describe("ai-review-reply --list (#3848)", () => {
     expect(r.posts).toBe(0);
   });
 
-  test("control: when nothing owes, it says so and still exits zero", () => {
-    const r = run(["--list"], { threads: [THREADS[3]!] });
+  // (c) CRC-B8 / #4289: the all-clear, and only for a finished head with every thread answered and resolved.
+  test("control: a finished head with every thread replied to or resolved says so and exits zero", () => {
+    const r = run(["--list"], { threads: [THREADS[3]!, { title: "Replied", replies: [{ body: "Intentional: x" }], resolved: true }] });
     expect(r.code).toBe(0);
-    expect(r.out).toContain("no thread owes a reply");
+    expect(r.out.trim()).toBe("ai-review-reply: no thread owes a reply.");
+  });
+
+  // (a) PR #4277: the shepherd listed before ai-review posted its threads.
+  test.each([
+    ["in progress", [{ name: "AI Review", status: "in_progress", conclusion: null, id: 2 }]],
+    ["queued", [{ name: "AI Review", status: "queued", conclusion: null, id: 2 }]],
+    ["no run at all", []],
+    ["a finished run beside a re-run in progress", [RUN_FINISHED, { name: "AI Review", status: "in_progress", conclusion: null, id: 3 }]],
+  ])("a head whose review is %s names the head, exits non-zero and never prints the all-clear", (_why, runs) => {
+    const r = run(["--list"], { threads: [], runs });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("has not finished");
+    expect(r.out).toContain(HEAD);
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  // (b) fleetglass PR #665: two threads whose cited lines a later commit removed.
+  test("open threads whose cited lines are gone at the head print resolve lines, not the all-clear", () => {
+    const r = run(["--list"], {
+      threads: [
+        { title: "First removed", key: GONE_KEY },
+        { title: "Second removed", key: GONE_KEY },
+      ],
+    });
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("no thread owes a reply");
+    const short = REMOVER.slice(0, 7);
+    expect(r.out.trim().split("\n")).toEqual([
+      `T0 lib/x.ts:10 First removed resolve (answered by ${short})`,
+      `T1 lib/x.ts:11 Second removed resolve (answered by ${short})`,
+    ]);
+  });
+
+  // PR #4253 / #4270: replied to, and still open, which main's conversation-resolution rule blocks.
+  test("an open thread a person already replied to prints a resolve line", () => {
+    const r = run(["--list"], { threads: [{ title: "Replied but open", replies: [{ body: "Intentional: x" }] }] });
+    expect(r.code).toBe(0);
+    expect(r.out.trim()).toBe("T0 lib/x.ts:10 Replied but open resolve (answered)");
+  });
+
+  test("a run list that cannot be read refuses as UNMEASURED and never prints the all-clear", () => {
+    const r = run(["--list"], { threads: [], runsFail: true });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  // The status refuses these heads (answeredStatus); --list reads the same facts and must not print the all-clear.
+  test.each([
+    ["a run that ended failure", { runs: [{ name: "AI Review", status: "completed", conclusion: "failure", id: 4 }] }],
+    ["a run that was cancelled", { runs: [{ name: "AI Review", status: "completed", conclusion: "cancelled", id: 4 }] }],
+    ["a success run with no measured round", { noRound: true }],
+  ])("a head covered by no review (%s) is refused as UNMEASURED, not listed clear", (_why, opts) => {
+    const r = run(["--list"], { threads: [], ...opts });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  test("a head sha that cannot be read refuses as UNMEASURED", () => {
+    const r = run(["--list"], { threads: [], headFails: true });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("head sha was not read");
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  test("a thread whose resolution was not read refuses as UNMEASURED", () => {
+    const r = run(["--list"], { threads: [{ title: "Replied", replies: [{ body: "Intentional: x" }], resolved: null }] });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).not.toContain("no thread owes a reply");
   });
 });
 

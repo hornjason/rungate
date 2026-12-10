@@ -2340,10 +2340,55 @@ function threadFirstLine(body: unknown): string {
  */
 export function owingLine(
   thread: { id?: string | null; path?: string | null; line?: number | null; body: unknown },
-  form: OwingThread["form"],
+  form: OwingThread["form"] | `resolve (${string})`,
 ): string {
   const where = thread.path ? `${thread.path}${thread.line ? `:${thread.line}` : ""}` : "(no path)";
   return `${thread.id ?? "(no id)"} ${where} ${threadFirstLine(thread.body)} ${form}`;
+}
+
+/**
+ * #4289 (CRC-B8): every finding thread that still blocks the merge, one line
+ * each, from the one reading `owedReplies` makes.
+ *
+ * A thread owing a reply prints its form (`reply`, `population`). A finding
+ * thread that owes none but is still open prints `resolve (...)`: main requires
+ * conversation resolution, so a thread answered by the commit that removed its
+ * cited line (CRC-B18, `removed`) or already replied to stays a blocker until it
+ * is resolved. An empty `lines` is the only reading `no thread owes a reply`
+ * may be printed from. A thread whose resolution was not read is UNMEASURED,
+ * never absent from the list. The status job's log and `ai-review-reply --list`
+ * both print these lines, so the two cannot disagree.
+ */
+export type OpenFindingLines =
+  | { status: "MEASURED"; lines: string[] }
+  | { status: "UNMEASURED"; reason: string };
+
+export function openFindingLines(threads: readonly AnsweredThread[], citedText?: CitedTextReader): OpenFindingLines {
+  const reading = owedReplies(threads, citedText);
+  if (reading.status === "UNMEASURED") return { status: "UNMEASURED", reason: reading.reason };
+  const owing = new Map(reading.owing.map(o => [o.index, o.form] as const));
+  const removed = new Map((reading.removed ?? []).map(r => [r.index, r.commit] as const));
+  const lines: string[] = [];
+  for (const [index, t] of threads.entries()) {
+    const form = owing.get(index);
+    if (form !== undefined) {
+      lines.push(owingLine(t, form));
+      continue;
+    }
+    // A thread whose body was not read cannot be shown not to be a finding.
+    if (typeof t.body !== "string") return { status: "UNMEASURED", reason: `thread ${t.id ?? `#${index}`} carried no body` };
+    const body = t.body;
+    const finding =
+      body.includes(`<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `) || body.includes(`<!-- ${AI_REVIEW_THREAD_UNKEYED_MARKER} -->`);
+    if (!finding) continue;
+    if (typeof t.isResolved !== "boolean") {
+      return { status: "UNMEASURED", reason: `whether thread ${t.id ?? `#${index}`} is resolved was not read` };
+    }
+    if (t.isResolved) continue;
+    const commit = removed.get(index);
+    lines.push(owingLine(t, commit === undefined ? "resolve (answered)" : `resolve (answered by ${commit.slice(0, 7)})`));
+  }
+  return { status: "MEASURED", lines };
 }
 
 /** The annotation title an unanswered finding is warned under (CRC-B8). */
@@ -2375,6 +2420,8 @@ export interface AnsweredThread extends PopulationThread {
   id?: string | null;
   path?: string | null;
   line?: number | null;
+  /** #4289: GitHub's `isResolved`. Absent or null: the query did not say. */
+  isResolved?: boolean | null;
 }
 
 /** What was read about the head's `AI Review` runs and the ledger. */
