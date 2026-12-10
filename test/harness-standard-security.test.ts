@@ -152,7 +152,7 @@ describe("HARNESS-STANDARD.md security review is unconditional", () => {
 /* ------------------------------------------------------------------------ *
  * The re-review decision is recorded, not left open (#171)
  *
- * SC-621..SC-624 (HARNESS-STANDARD.md)
+ * SC-621..SC-623 (HARNESS-STANDARD.md)
  *
  * #169 shipped the detection half — a verdict pinned to a commit the branch no
  * longer ends at becomes SECURITY_REVIEW_STALE — and closed its section with a
@@ -233,7 +233,7 @@ function rereviewProse(): string {
 }
 
 /**
- * Covers SC-621, SC-622, SC-623, SC-624.
+ * Covers SC-621, SC-622, and SC-623.
  *
  * The registry below drives a per-criterion loop, which is a stronger form of
  * coverage than a hand-written test title because the ids cannot drift from
@@ -243,7 +243,8 @@ function rereviewProse(): string {
  * and never tries to infer intent from a literal (#149). This comment is the
  * declaration that inference would have had to guess.
  */
-const EXPECTED_REREVIEW_SCS = ["SC-621", "SC-622", "SC-623", "SC-624"];
+// SC-624 was unticked when its ship.js mutant cases went (#4207), so the section lists three ticked criteria.
+const EXPECTED_REREVIEW_SCS = ["SC-621", "SC-622", "SC-623"];
 
 describe("#171: the re-review decision is recorded in HARNESS-STANDARD.md", () => {
   test("the section exists", () => {
