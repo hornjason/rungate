@@ -307,6 +307,7 @@ ${testRuleLine}
 | Create spec | \`${cli("create-spec", ' "title"')}\` |
 | Create SC | \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
 | Re-scaffold | \`${cli("scaffold", " .")}\` |
+| Install git hooks (a fresh clone has none) | \`${cli("install-hooks", "")}\` |
 | Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}
 | Every CLI command | ${commandNamesLine()} |${installSection}${consumerSection === "" ? "" : `\n${consumerSection}`}
 
