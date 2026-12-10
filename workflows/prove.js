@@ -869,8 +869,8 @@ function mergeCriteria(agentCriteria, detResult) {
 
 // requiredIds: ids owed a PASS row (see owedIdsOf). criteria: the issue's
 // successCriteria as { id, text }; each id is owed a PASS row too, one without
-// an id is reported in `unreadable`, and an empty array is INCONCLUSIVE (the
-// issue named nothing to prove). Ids are compared whole, as given. A FAIL still
+// an id is reported in `unreadable`, and an empty or absent list is INCONCLUSIVE
+// (the issue named nothing to prove). Ids are compared whole, as given. A FAIL still
 // wins; everything else unmeasured is INCONCLUSIVE, never PROVEN.
 function computeVerdict(criteriaResults, requiredIds = [], criteria) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
@@ -887,7 +887,8 @@ function computeVerdict(criteriaResults, requiredIds = [], criteria) {
     else unreadable.push(String(c?.text ?? JSON.stringify(c)))
   }
   const missing = [...new Set(required)].filter(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
-  const nothingToProve = Array.isArray(criteria) && criteria.length === 0
+  // No criteria argument at all is the same as none named: never PROVEN.
+  const nothingToProve = !Array.isArray(criteria) || criteria.length === 0
   const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
     missing.length > 0 || unreadable.length > 0 || nothingToProve
   let v

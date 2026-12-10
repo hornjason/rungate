@@ -565,9 +565,12 @@ describe("#2262: every field of prove-evidence.json — its source, and what hap
 describe("#4308: computeVerdict never calls an unmeasured criterion PROVEN", () => {
   type Row = { scId: string; verdict: string; evidence?: string };
   type Verdict = { verdict: string; failCount: number; passSkipCount: number };
-  const { computeVerdict } = proveBlock<{
-    computeVerdict: (rows: Row[], requiredIds?: string[]) => Verdict;
+  const { computeVerdict: decide } = proveBlock<{
+    computeVerdict: (rows: Row[], requiredIds?: string[], criteria?: { id: string; text: string }[]) => Verdict;
   }>("PROVE-VERDICT", "{ computeVerdict }");
+  // These rows are about Quinn's UI criterion, so the issue names AC-1 as its one criterion.
+  const computeVerdict = (rows: Row[], requiredIds?: string[]) =>
+    decide(rows, requiredIds, [{ id: "AC-1", text: "x" }]);
 
   const code = { scId: "AC-1", verdict: "PASS", evidence: "bun test exited 0" };
   const uiPass = { scId: "AC-2", verdict: "PASS", evidence: "snapshot shows the text" };
@@ -665,10 +668,11 @@ describe("#4344: structured criterion ids — a criterion with no PASS row is IN
     expect(computeVerdict([pass("AC-1")], [], [{ id: "  ", text: "x" } as Crit]).verdict).toBe("INCONCLUSIVE");
   });
 
-  test("an empty successCriteria array is INCONCLUSIVE by its length; a FAIL still wins; no criteria argument keeps the old reading", () => {
+  test("an empty successCriteria array is INCONCLUSIVE by its length; a FAIL still wins; no criteria argument at all is INCONCLUSIVE too", () => {
     expect(computeVerdict([pass("AC-1")], [], []).verdict).toBe("INCONCLUSIVE");
     expect(computeVerdict([{ scId: "AC-1", verdict: "FAIL" }], [], []).verdict).toBe("UNPROVEN");
-    expect(computeVerdict([pass("AC-1")]).verdict).toBe("PROVEN");
+    expect(computeVerdict([pass("AC-1")]).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([pass("AC-1")], ["AC-1"]).verdict).toBe("INCONCLUSIVE");
   });
 
   test("a SKIP row is not a PASS row for a criterion, and a FAIL still wins over a missing one", () => {
@@ -680,7 +684,7 @@ describe("#4344: structured criterion ids — a criterion with no PASS row is IN
     expect(owedIdsOf([{ id: "AC-2", reason: "AC-3 too: renders" }])).toEqual(["AC-2"]);
     const owed = owedIdsOf([{ id: "AC-2", reason: "renders" }, { id: "AC-3", reason: "shows" }]);
     expect(computeVerdict([pass("AC-2")], owed).verdict).toBe("INCONCLUSIVE");
-    expect(computeVerdict([pass("AC-2"), pass("AC-3")], owed).verdict).toBe("PROVEN");
+    expect(computeVerdict([pass("AC-2"), pass("AC-3")], owed, [crit("AC-2"), crit("AC-3")]).verdict).toBe("PROVEN");
     // An entry with no id (a bare string, or an empty id) is unreadable, never dropped.
     const bad = owedIdsOf(["AC-2: renders", { id: "", reason: "x" }]);
     expect(computeVerdict([pass("AC-2")], bad).verdict).toBe("INCONCLUSIVE");
