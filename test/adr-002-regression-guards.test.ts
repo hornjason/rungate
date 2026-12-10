@@ -118,7 +118,8 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
    * key resolves to `undefined` rather than to any default.
    */
   // ADR-051 row 22 deletes workflows/ship.js; until then these guard it, and after it they have nothing to read (#4211).
-  const SHIP_PRESENT = existsSync(join(ROOT, "workflows/ship.js"));
+  // Skip only once ADR-051 row 22 has deleted every ship workflow; a lone rename of ship.js still fails on the read below.
+  const SHIP_PRESENT = ["ship.js", "ship.run.js", "ship-and-heal.js"].some((f) => existsSync(join(ROOT, "workflows", f)));
   const SHIP = SHIP_PRESENT ? code("workflows/ship.js") : "";
   const shipTest = SHIP_PRESENT ? test : test.skip;
 
