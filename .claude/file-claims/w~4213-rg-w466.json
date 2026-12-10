@@ -12,6 +12,7 @@
         "test/prompt-doc-reads-conditional.test.ts",
         "test/prove-self-heal-commit.test.ts",
         "test/ticked-sc-cover.test.ts",
+        "test/sc-coverage-claims.test.ts",
         "specs/HARNESS-STANDARD.md",
         "specs/GATE-CONTRACTS-SPEC.md"
       ],
