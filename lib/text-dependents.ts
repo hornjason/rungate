@@ -705,6 +705,18 @@ function looksBinary(s: string): boolean {
   return s.slice(0, 8192).includes("\u0000");
 }
 
+/** The full commit id `base` names (a ref or a SHA), or null when it names no commit. */
+function resolveBase(root: string, base: string): string | null {
+  try {
+    return execFileSync("git", ["-C", root, "rev-parse", "--verify", "--end-of-options", `${base}^{commit}`], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
 /** `git show <base>:<path>`, or null when the base does not hold the path (or git cannot say). */
 function readAtBase(root: string, base: string, path: string): string | null {
   try {
@@ -730,6 +742,9 @@ export function textDependents(root: string, changed: ChangedFile[], base?: stri
   const notAnchorable: string[] = [];
   const unreadable: string[] = [];
   const readFromBase: string[] = [];
+  // Resolved once, and only when a path turns out to be gone from the tree: a ref
+  // like `origin/main` must print as a 7-character commit id, not as its first 7 letters.
+  let baseSha: string | null | undefined;
 
   const empty = (reasons: string[], filesSeen = 0, filesRead = 0): TextDependentsReading => ({
     reading: "UNMEASURED",
@@ -778,15 +793,22 @@ export function textDependents(root: string, changed: ChangedFile[], base?: stri
       source = readFileSync(abs, "utf-8");
     } catch (e) {
       const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
-      const old = missing && base !== undefined ? readAtBase(root, base, c.path) : null;
+      if (missing && base !== undefined && baseSha === undefined) baseSha = resolveBase(root, base);
+      const old = missing && baseSha ? readAtBase(root, baseSha, c.path) : null;
       if (old !== null) {
         source = old;
         fromBase = true;
-        readFromBase.push(`read from ${base!.slice(0, 7)}: ${c.path}`);
+        readFromBase.push(`read from ${baseSha!.slice(0, 7)}: ${c.path}`);
       } else {
         unmeasuredReasons.push(
           missing
-            ? `${c.path} is not on disk${base === undefined ? "" : ` or at ${base.slice(0, 7)}`}, so its anchors cannot be computed — and a file that ` +
+            ? `${c.path} is not on disk${
+                base === undefined
+                  ? ""
+                  : baseSha
+                    ? ` or at ${baseSha.slice(0, 7)}`
+                    : ` and --base ${JSON.stringify(base)} names no commit`
+              }, so its anchors cannot be computed — and a file that ` +
               "was deleted or renamed is precisely when the files that lift it break"
             : `${c.path} could not be read (${(e as Error).message.split("\n")[0]}), so an empty ` +
               "dependent list would be an artefact of not looking",

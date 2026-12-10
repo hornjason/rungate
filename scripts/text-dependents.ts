@@ -99,6 +99,7 @@ if (import.meta.main) {
   const r = textDependents(root, changed, base);
 
   if (r.reading === "UNMEASURED") {
+    for (const line of r.readFromBase) console.error(`text-dependents: ${line}`);
     for (const why of r.unmeasuredReasons) console.error(`text-dependents: UNMEASURED — ${why}`);
     console.error(
       `text-dependents: read ${r.filesRead} of ${r.filesSeen} candidate readers — this is not ` +

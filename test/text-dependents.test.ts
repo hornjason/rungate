@@ -1036,7 +1036,10 @@ describe("#4238: a deleted file is read from the base commit, not reported UNMEA
     const root = mkdtempSync(join(tmpdir(), "text-dependents-4238-"));
     made.push(root);
     sh(root, "init", "-q");
-    put(root, "test/pipeline.test.ts", 'export const a = "runShipPipeline(1);";\n');
+    // The deleted file's own text carries a literal found nowhere else, so only a read of
+    // the deleted text can route `lifter.test.ts` (reader.test.ts is reached through the spec too).
+    put(root, "test/pipeline.test.ts", 'export const a = "runShipPipeline(1);";\nexport const z = "deletedOnlyAnchor();";\n');
+    put(root, "test/lifter.test.ts", 'const p = "test/pipeline.test.ts";\nexport const c = "deletedOnlyAnchor();";\n');
     put(root, "test/reader.test.ts", 'const p = "test/pipeline.test.ts";\nexport const b = "runShipPipeline(1);";\n');
     put(root, "specs/S.md", "- [ ] runShipPipeline(1); runs\n");
     sh(root, "add", "-A");
@@ -1058,7 +1061,22 @@ describe("#4238: a deleted file is read from the base commit, not reported UNMEA
     const r = textDependents(root, change, base);
     expect(r.reading).toBe("MEASURED");
     expect(r.tests).toContain("test/reader.test.ts");
+    expect(r.tests).toContain("test/lifter.test.ts");
     expect(r.readFromBase).toEqual([`read from ${base.slice(0, 7)}: test/pipeline.test.ts`]);
+  });
+
+  test("a --base that is a ref name prints as a 7-character commit id", () => {
+    const { root, base } = deleted();
+    sh(root, "tag", "the-base", base);
+    const r = textDependents(root, change, "the-base");
+    expect(r.readFromBase).toEqual([`read from ${base.slice(0, 7)}: test/pipeline.test.ts`]);
+  });
+
+  test("a --base that names no commit is UNMEASURED and says so", () => {
+    const { root } = deleted();
+    const r = textDependents(root, change, "no-such-ref");
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join("\n")).toContain("names no commit");
   });
 
   test("a path missing at the base too is UNMEASURED and named", () => {
