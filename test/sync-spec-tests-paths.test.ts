@@ -41,9 +41,18 @@ describe("#141: the generator resolves to the repo it lives in", () => {
     expect(outputPath).toBe("/some/root/test/spec-compliance-auto.test.ts");
   });
 
-  test("ship and prove resolve under the same root", () => {
+  test("the spec the generator extracts claims from is in the specs directory it reads", () => {
+    // HARNESS-SKILL-CHAIN.md was named only by test/spec-compliance.test.ts,
+    // retired with the ship pipeline (#4219); the generator still reads it, so
+    // this is the test that names it.
+    const { specsDir } = resolveSyncPaths(join(import.meta.dir, ".."));
+    const spec = join(specsDir, "HARNESS-SKILL-CHAIN.md");
+    expect(existsSync(spec), `${spec} is not there for the generator to read`).toBe(true);
+    expect(readFileSync(join(import.meta.dir, "..", "scripts/sync-spec-tests.ts"), "utf-8")).toContain("HARNESS-SKILL-CHAIN.md");
+  });
+
+  test("prove resolves under the same root", () => {
     const p = resolveSyncPaths("/some/root");
-    expect(p.shipPath).toBe("/some/root/workflows/ship.js");
     expect(p.provePath).toBe("/some/root/workflows/prove.js");
   });
 

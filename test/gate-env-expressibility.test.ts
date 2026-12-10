@@ -29,8 +29,6 @@ import { describe, test, expect } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
 
-import { anchorCitations } from "../lib/source-anchor";
-
 const ROOT = join(import.meta.dir, "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf-8");
 
@@ -68,11 +66,11 @@ describe("#297 SC-5: the written answer, checked rather than trusted", () => {
       "test port": /\b7776\b/.test(ANSWER),
       "production port": /\b7777\b/.test(ANSWER),
       "verdict token": /\b(?:NOT-EXPRESSIBLE|PARTIALLY-EXPRESSIBLE|EXPRESSIBLE)\b/.test(ANSWER),
-      // An ANCHOR citation since #514, not `ship.js:N`. AC-6's element is
-      // "the answer names the ship.js site", and a citation that names what
-      // the site SAYS satisfies it more strongly than one naming where the
-      // site happened to sit on the day it was written.
-      "record-env site": anchorCitations(ANSWER).some(c => c.path.endsWith("ship.js")),
+      // The site lived in `workflows/ship.js`, which is retired (#4219,
+      // ADR-051), so a source anchor into it can no longer resolve. AC-6's
+      // element is now that the answer still names the file that held it,
+      // and says it is retired rather than leaving the site unexplained.
+      "record-env site": /workflows\/ship\.js[^\n]*retired|retired[^\n]*workflows\/ship\.js/.test(ANSWER),
     };
     const missing = Object.entries(elements).filter(([, present]) => !present).map(([k]) => k);
     expect(missing, `the answer is missing: ${missing.join(", ")}`).toEqual([]);
