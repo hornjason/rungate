@@ -35,7 +35,7 @@ looks better , quicker and more robust with less tokens probably"
 Each criterion below read the ship pipeline (the workflow, its launch builder or its mode switch),
 which CRC-M20 deletes and no lane runs. It is unticked, not deleted, the way CRC-M19 retired CRC-M18:
 its line stays where it was written, and its proving test is deleted with the file it read in a later row of
-ADR-051's Decomposition. The ADR counted 67 here on `3db39b6a`; 65 were retired at first, #4199 retired 11 more (SC-560 to SC-1853), #4201 retired 8 more, and #4204 retired 18 more (SC-670, SC-671, SC-1721 to SC-1730, SC-1869, SC-2046 to SC-2048, SC-2050, SC-2051), 102 in all. Each of those 37 names a test that reads the pipeline and is deleted in its row, so its tick would sit over a missing file. SC-1487 stays ticked: it is already superseded by SC-2775 and reads no file. SC-621 stays ticked too: `test/harness-standard-security.test.ts` reads only ticked lines of its section, so unticking it turns that test red until the row that deletes the test merges. If a measured
+ADR-051's Decomposition. The ADR counted 67 here on `3db39b6a`; 65 were retired at first, #4199 retired 11 more (SC-560 to SC-1853), #4201 retired 8 more, #4204 retired 18 more (SC-670, SC-671, SC-1721 to SC-1730, SC-1869, SC-2046 to SC-2048, SC-2050, SC-2051), and #4206 retired 6 more (SC-576, SC-1459, SC-1460, SC-1841 to SC-1843; its other 11 are in HARNESS-GATES.md and CONFIG-DIRECTORY-STRUCTURE-SPEC.md), 108 in all. Each of those 43 names a test that reads the pipeline and is deleted in its row, so its tick would sit over a missing file. SC-1487 stays ticked: it is already superseded by SC-2775 and reads no file. SC-621 stays ticked too: `test/harness-standard-security.test.ts` reads only ticked lines of its section, so unticking it turns that test red until the row that deletes the test merges. If a measured
 miss turns up, it is a new criterion with its own evidence, never a re-tick of one of these.
 
 The last 19 rows (SC-540 to SC-1777) are criteria that named a test, not the workflow: each test read the ship workflow and is deleted with it (#4200, the second group of ship pipeline tests), so the criterion lost its only claim. SC-611 and SC-612 were already unticked and lose nothing further.
@@ -171,6 +171,12 @@ The 5 rows SC-1461 to SC-2004 are criteria that named a test, not the workflow: 
 | SC-2048 | the real decomposed-ship block is run and what it forwards is handed to the real `auditWorktreeClaims`, with a control case feeding the annotated element to the audit directly… |
 | SC-2050 | a path carrying a genuine shell metacharacter keeps the staging sentence unchanged and the annotated path gets the annotation sentence… |
 | SC-2051 | `filesChangedShapeRefusal` short-circuited in a mutant copy of ship.js lets the annotated fixture reach the collection audit again, proven by running the mutant's own decomposed block |
+| SC-1841 | the prompt's own two commands refuse a run that measured nothing, end to end through the text an agent is handed |
+| SC-1842 | a runner that executed nothing is refused the same way, asserted separately so one decider cannot wear two names |
+| SC-1843 | reintroducing `--failures` into the prompt turns the test red |
+| SC-576 | the commit-state guard is extracted and executed, and the merge is proven against a state that already carries a security verdict |
+| SC-1459 | the commit-state guard's marked region and the call site's consumption of the refusal are read off the parse, not matched as text |
+| SC-1460 | a conditional `return` above a marked block leaves it reachable and an unconditional one does not, both executed, so the limit of the reachability claim is assertions and not a sentence |
 | SC-605 | the ship round moves the branch past the review and refuses, while a ship round that changes nothing still ships; read out of ship.js by `test/security-verdict-blocks.test.ts`, whose ship.js cases were deleted (#4207) |
 | SC-624 | with the re-review removed from a mutant copy of ship.js the run still reached the PR step; the mutant was built from ship.js by `test/security-verdict-blocks.test.ts`, whose ship.js cases were deleted (#4207) |
 | SC-1426 | ship.js's inlined deny-list copy and the library agree; `test/scope-denylist.test.ts` kept its library cases (SC-1423 to SC-1425) and lost the ship.js and bundle readers (#4207) |
@@ -556,7 +562,7 @@ security record at all.
 
 - [x] SC-574: scripts/record-build-commit.ts contains [REFUSE_EXIT, buildMarcusRecord] — the state write is a script with a receipt and one refusal exit code, so every argument that is not the shape it must be is refused rather than sanitised
 - [ ] SC-575: workflows/ship.js contains [stateRecorded, COMMIT-STATE-GUARD-START] and not contains [s.agents = {marcus] — the reply must say the write happened, the run stops at the commit step when it does not, and the agents map is merged rather than replaced
-- [x] SC-576: test/record-build-commit.test.ts contains [loadGuard, an existing agents.rook survives] — the guard is extracted and executed, and the merge is proven against a state that already carries a security verdict
+- [ ] SC-576: test/record-build-commit.test.ts contains [loadGuard, an existing agents.rook survives] — the guard is extracted and executed, and the merge is proven against a state that already carries a security verdict
 
 What was broken to prove these fail — run, counted, reverted:
 
@@ -632,8 +638,8 @@ position comes from the tree. `COMMIT_FAILED` appears four times in
 specifically — a check that merely found the string somewhere in the file
 would be satisfied by three other branches.
 
-- [x] SC-1459: test/record-build-commit.test.ts contains [assertMarkedBlockReachable, COMMIT-STATE-GUARD] — the third defeatable suite reads its marked region's position off the parse, and the call site's consumption of the refusal is read the same way rather than matched as text
-- [x] SC-1460: test/record-build-commit.test.ts contains [the limit of the reachability claim is written down and not implied] — a conditional `return` above a marked block leaves it reachable and an unconditional one does not, both executed, so the residual gap is a pair of assertions rather than a sentence
+- [ ] SC-1459: test/record-build-commit.test.ts contains [assertMarkedBlockReachable, COMMIT-STATE-GUARD] — the third defeatable suite reads its marked region's position off the parse, and the call site's consumption of the refusal is read the same way rather than matched as text
+- [ ] SC-1460: test/record-build-commit.test.ts contains [the limit of the reachability claim is written down and not implied] — a conditional `return` above a marked block leaves it reachable and an unconditional one does not, both executed, so the residual gap is a pair of assertions rather than a sentence
 
 | Mutation | Red |
 |---|---|
@@ -9800,9 +9806,9 @@ than kept and measured.
 - [x] SC-1838: test/suite-verdict-binding.test.ts contains [the schema refuses a measurement over zero files] — the write path's half, reachable only from a state the recorder did not produce
 - [x] SC-1839: test/suite-binding-mutation.test.ts contains [a run whose test files vanished reads UNMEASURED and the same check goes red] — the verdict is derived from a run that happened, not from a string the test chose
 - [x] SC-1840: test/suite-binding-mutation.test.ts contains [the mutant ships an UNMEASURED run the real source refuses] — the real source refusing is not on its own evidence that the refusal comes from the binding
-- [x] SC-1841: test/recorder-command-executed.test.ts contains [the prompt's own two commands refuse a run that measured nothing] — end to end through the text an agent is handed, which is the row that could not exist while the count was an argument
-- [x] SC-1842: test/recorder-command-executed.test.ts contains [a runner that executed nothing is refused the same way] — a different refusal from SC-1841, asserted separately so one decider cannot wear two names
-- [x] SC-1843: test/recorder-command-executed.test.ts contains [reintroducing --failures into the prompt turns this red] — a prompt that asks for a count is how a count gets typed
+- [ ] SC-1841: test/recorder-command-executed.test.ts contains [the prompt's own two commands refuse a run that measured nothing] — end to end through the text an agent is handed, which is the row that could not exist while the count was an argument
+- [ ] SC-1842: test/recorder-command-executed.test.ts contains [a runner that executed nothing is refused the same way] — a different refusal from SC-1841, asserted separately so one decider cannot wear two names
+- [ ] SC-1843: test/recorder-command-executed.test.ts contains [reintroducing --failures into the prompt turns this red] — a prompt that asks for a count is how a count gets typed
 - [x] SC-1844: test/suite-verdict-binding.test.ts contains [the schema refuses a measurement over zero executed tests] — the property, where the row above it enforces only the proxy
 - [x] SC-1845: test/test-baseline-unmeasured.test.ts contains [a baseline run that executed nothing is UNMEASURED - not a clean tree] — #490 in the live path that already ran, found by the commit security review rather than by the issue
 

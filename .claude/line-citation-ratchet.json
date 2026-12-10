@@ -104,7 +104,7 @@
       "broken": 15,
       "unmeasured": 52,
       "anchors": 0,
-      "note": "The largest live population, mostly #664's measurement tables."
+      "note": "The largest live population, mostly #664's measurement tables. #4206 moved one from unmeasured to broken: test/recorder-command-executed.test.ts went with the ship pipeline."
     },
     "specs/HOOK-ARCHITECTURE-SPEC.md": {
       "broken": 0,
