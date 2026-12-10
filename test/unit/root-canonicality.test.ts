@@ -45,7 +45,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, resolve } from "path";
+import { join } from "path";
 
 import { canonicalRoot, harnessRootFor } from "../../lib/paths";
 import { launchBaseReading, launchBaseRefusal } from "../../lib/launch-base";

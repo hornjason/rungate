@@ -1792,6 +1792,7 @@ test/unit/secret-patterns.test.ts
 test/unit/suite-denominator.test.ts
 test/unit/test-suite-guard.test.ts
 test/unit/workflow-state-guard.test.ts
+test/unit/worktree-isolation.test.ts
 test/unit/worktree-cleanup-merge.test.ts
 test/unit/worktree-file-collection.test.ts
 test/unit/zero-reinforcement-baseline.test.ts

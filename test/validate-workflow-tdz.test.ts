@@ -341,7 +341,7 @@ describe("AC-4 / SC-2161 / SC-2162: a camelCase declaration is checked exactly l
   });
 
   test("the reachability rule is name-class-agnostic", () => {
-    // AC-5's shape with a camelCase name: the read is inside a function body,
+    // The relocated-block shape with a camelCase name: the read is inside a function body,
     // which a line-order comparison cannot see, and what makes it a crash is
     // the module-scope call above the declaration. This is the shape
     // `primaryBranchBefore` has in ship.js.

@@ -79,9 +79,8 @@ const COHERENT = (tier: string, pages: Record<string, string>) => ({
   // This says "assume the launch base is fine, I am testing something else"
   // at the harness, which is the only honest place for it: the override
   // supplies a READING and `readLaunchBase` still judges it, so injecting a
-  // refusing reading still stops the run. The gate's default is asserted by
-  // test/unit/launch-base-wiring.test.ts, which runs this same script with
-  // no override and requires it to refuse.
+  // refusing reading still stops the run. The test that drove the
+  // default (no override) through the real script was deleted with the readers (#4209).
   "launch-base": () => ({ reading: "SAME_CHECKOUT", cwd: ARGS.projectRoot, refusal: null, exitCode: 0 }),
   "read-issue": (s: any) => ({
     ...s,
