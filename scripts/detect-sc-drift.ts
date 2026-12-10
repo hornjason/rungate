@@ -24,6 +24,7 @@ import { join } from "path";
 
 export interface DriftResult {
   drifted: Map<string, DriftDetail[]>;  // SCs referencing nonexistent files
+  retired: Map<string, DriftDetail[]>;  // Missing files the criterion itself says are gone (#4306): not drift
   stale: Map<string, StaleDetail[]>;    // SCs with missing keywords
   unmeasured: Map<string, UnmeasuredDetail[]>;
   checked: number;                       // Total SCs checked
@@ -69,6 +70,11 @@ export interface StaleDetail {
 /** One DRIFTED line of the report, the form the CLI prints. */
 export function driftLine(specFile: string, d: DriftDetail): string {
   return `  ${d.scId} in ${specFile}: references ${d.path} but ${d.glob ? "no file matches it" : "file does not exist"}`;
+}
+
+/** One RETIRED line of the report: a path the criterion says is gone, and it is (#4306). */
+export function retiredLine(specFile: string, d: DriftDetail): string {
+  return `  ${d.scId} in ${specFile}: ${d.path} is absent, as the criterion says`;
 }
 
 /** One STALE line of the report, the form the CLI prints. */
@@ -253,6 +259,49 @@ export function extractFilePaths(statement: string): string[] {
   return statementTokens(statement).flatMap(t => (t.kind === "listed" ? [t.path] : []));
 }
 
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The paths a criterion's own text says are gone (#4306). A retirement
+ * criterion names the file whose deletion satisfies it, so the existence check
+ * would read that deletion as drift. A path reads retired only when EVERY place
+ * the criterion names it does so in one of two ways:
+ *
+ * - "do not exist" / "does not exist" follows it with nothing between but
+ *   other paths and "and", "or" and commas, so `a.ts`, `b.ts` do not exist
+ *   retires both, and `a.ts` exports x and `b.ts` does not exist retires one;
+ * - it sits inside a backtick span that quotes another criterion's form,
+ *   marked by the literal `[...]` placeholder (`workflows/ship.js contains [...]`).
+ *
+ * Decided by default (#4306): the quoted form, not an ADR's deletion table, so
+ * this reader never reads ADR prose.
+ */
+export function retiredPaths(statement: string): string[] {
+  const retired: string[] = [];
+  for (const path of new Set(extractFilePaths(statement))) {
+    const at = new RegExp(`(?<![\\w/.-])${escapeRegExp(path)}(?![\\w-]|\\.\\w)`, "g");
+    const spots = [...statement.matchAll(at)];
+    if (spots.length && spots.every(m => retiredAt(statement, m.index!, m.index! + path.length))) retired.push(path);
+  }
+  return retired;
+}
+
+/** One place a path is named, at [start, end): does the criterion say there that it is gone? */
+function retiredAt(statement: string, start: number, end: number): boolean {
+  const ticksBefore = statement.slice(0, start).split("`").length - 1;
+  if (ticksBefore % 2 === 1) {
+    const close = statement.indexOf("`", end);
+    const open = statement.lastIndexOf("`", start);
+    if (close !== -1 && statement.slice(open, close).includes("[...]")) return true;
+  }
+  const tail = statement.slice(end);
+  const gone = /\bdo(?:es)? not exist\b/.exec(tail);
+  if (!gone) return false;
+  let between = tail.slice(0, gone.index).replace(/`/g, "");
+  for (const other of extractFilePaths(between)) between = between.replace(other, " ");
+  return between.replace(/\b(?:and|or)\b|[\s,*]/g, "") === "";
+}
+
 /**
  * The globs a criterion's prose names that are matched against the tree with
  * no clause bound to them (#3032): a glob that, its wildcards removed, reads
@@ -423,13 +472,14 @@ function treeFiles(root: string): string[] {
  */
 export function detectDrift(specsDir: string, projectRoot: string): DriftResult {
   const drifted = new Map<string, DriftDetail[]>();
+  const retired = new Map<string, DriftDetail[]>();
   const stale = new Map<string, StaleDetail[]>();
   const unmeasured = new Map<string, UnmeasuredDetail[]>();
   let checked = 0;
   let tree: string[] | null = null;  // Walked once, at the first glob (#3032)
 
   if (!existsSync(specsDir)) {
-    return { drifted, stale, unmeasured, checked };
+    return { drifted, retired, stale, unmeasured, checked };
   }
 
   // Every spec, including the ones in subdirectories (#158, missed by #225).
@@ -477,13 +527,16 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
       // of the clauses that name it (`keywordsFor`); a path only mentioned in
       // prose is checked for existence alone.
       const paths = extractFilePaths(statement);
+      const gone = new Set(retiredPaths(statement));
       for (const path of paths) {
         const fullPath = join(projectRoot, path);
         if (!existsSync(fullPath)) {
-          if (!drifted.has(specFile)) {
-            drifted.set(specFile, []);
+          // A path the criterion itself says is gone (#4306) is not drift.
+          const bucket = gone.has(path) ? retired : drifted;
+          if (!bucket.has(specFile)) {
+            bucket.set(specFile, []);
           }
-          drifted.get(specFile)!.push({ scId, statement, path });
+          bucket.get(specFile)!.push({ scId, statement, path });
         } else {
           // File exists — check each required keyword separately.
           const keywords = keywordsFor(statement, path);
@@ -546,7 +599,7 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
     }
   }
 
-  return { drifted, stale, unmeasured, checked };
+  return { drifted, retired, stale, unmeasured, checked };
 }
 
 // --- Main (only runs when executed directly) ---
@@ -571,6 +624,14 @@ if (isDirectExecution) {
         console.log(driftLine(specFile, detail));
         totalDrifted++;
       }
+    }
+    console.log();
+  }
+
+  if (result.retired.size > 0) {
+    console.log("RETIRED (a file the criterion says is gone, and it is; not drift):");
+    for (const [specFile, details] of result.retired) {
+      for (const detail of details) console.log(retiredLine(specFile, detail));
     }
     console.log();
   }
