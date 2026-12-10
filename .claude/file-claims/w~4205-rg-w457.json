@@ -3,15 +3,14 @@
     {
       "owner": "w/4205-rg-w457",
       "paths": [
-        "test/implement-brief-precedence.test.ts",
-        "test/implement-empty-result.test.ts",
         "test/issue-extraction.test.ts",
-        "test/persist-receipt-relay.test.ts",
         "test/phase2-decomposition.test.ts",
         "test/plan-coverage.test.ts",
         "test/preserve-every-exit.test.ts",
         "test/preserve-overlap-reading.test.ts",
-        "test/prior-branch-closing-keyword.test.ts"
+        "test/prior-branch-closing-keyword.test.ts",
+        "specs/HARNESS-STANDARD.md",
+        "evals/ai-review-control/base-keeps.txt"
       ],
       "issue": 4205
     }
