@@ -3,15 +3,15 @@
     {
       "owner": "w/4206-rg-w458",
       "paths": [
-        "test/prior-branch-push-target.test.ts",
         "test/prior-branch-remotes.test.ts",
         "test/prior-work-detection.test.ts",
-        "test/prod-quinn-record.test.ts",
         "test/record-build-commit.test.ts",
-        "test/recorder-command-executed.test.ts",
-        "test/reported-path-refusal.test.ts",
-        "test/resume-replays-terminal.test.ts",
-        "test/run-attribution.test.ts"
+        "test/run-attribution.test.ts",
+        "specs/HARNESS-GATES.md",
+        "specs/CONFIG-DIRECTORY-STRUCTURE-SPEC.md",
+        "specs/HARNESS-STANDARD.md",
+        "evals/ai-review-control/base-keeps.txt",
+        ".claude/line-citation-ratchet.json"
       ],
       "issue": 4206
     }
