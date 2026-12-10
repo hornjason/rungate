@@ -205,7 +205,7 @@ function tokenise(src: string): Tok[] {
     i++;
     while (i < n) {
       const c = src[i];
-      if (c === "\\") { i += 2; continue; }
+      if (c === "\\") { if (src[i + 1] === "\n") line++; i += 2; continue; }
       if (c === "\n") line++;
       if (c === "`") { i++; return; }
       if (c === "$" && src[i + 1] === "{") {

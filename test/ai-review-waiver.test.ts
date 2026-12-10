@@ -475,6 +475,15 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     expect(m.functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "in", name: "f" });
   });
 
+  test("an escaped newline inside a template still counts as a line", async () => {
+    const m = await mutant('if (c === "\\\\") { if (src[i + 1] === "\\n") line++; i += 2; continue; }', 'if (c === "\\\\") { i += 2; continue; }');
+    const src = "const s = `a\\\nb`;\nfunction g() {\n  return 1;\n}\nconst z = 1;";
+    // line 3 is `function g() {` .. line 5 is its closing brace; line 6 is outside
+    expect(functionAt("lib/x.ts", src, 5)).toMatchObject({ status: "in", name: "g" });
+    expect(functionAt("lib/x.ts", src, 6)).toMatchObject({ status: "outside" });
+    expect(m.functionAt("lib/x.ts", src, 5)).toMatchObject({ status: "outside" });
+  });
+
   test("a ( line after an arrow is UNMEASURED", async () => {
     const m = await mutant('if (t.t === "(" || t.t === "[" || t.t === "tpl") throw new Unbalanced(', "if (false) throw new Unbalanced(");
     const src = "const f = (x) => x\n(y)\nfoo()";
