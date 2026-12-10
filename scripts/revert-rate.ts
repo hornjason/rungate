@@ -24,6 +24,7 @@ import { resolve } from "path";
 
 import {
   daysBefore,
+  oneLine,
   readOutcomeRecord,
   readRevertRate,
   windowStart,
@@ -65,7 +66,7 @@ function render(r: RevertRateReading): string {
         `rate ${r.reverts.length}/${r.merges} = ${Number(r.rate!.toFixed(4))}`,
     );
   } else {
-    lines.push(`revert-rate: UNMEASURED ${where} — ${r.unmeasuredReasons.join("; ")}`);
+    lines.push(`revert-rate: UNMEASURED ${where} — ${r.unmeasuredReasons.map(oneLine).join("; ")}`);
   }
   for (const c of r.commands) lines.push(`command: ${c}`);
   for (const v of r.reverts) lines.push(`revert (${v.via}): ${v.sha.slice(0, 9)} ${v.date} ${v.subject}`);
@@ -90,7 +91,7 @@ function renderTiers(window: RevertRateWindow, record: OutcomeRecord, standing: 
   const where = `on ${window.ref} since ${window.since}${window.until ? ` until ${window.until}` : ""}`;
   const lines: string[] = [];
   if (standing.evidence !== "MEASURED") {
-    const why = record.unmeasuredReasons.length > 0 ? record.unmeasuredReasons.join("; ") : standing.detail.join(" ");
+    const why = record.unmeasuredReasons.length > 0 ? record.unmeasuredReasons.map(oneLine).join("; ") : standing.detail.join(" ");
     lines.push(`tier-standing: UNMEASURED ${where} — ${why}; every tier is strict`);
   } else {
     const reverts = record.outcomes.filter(o => o.reverts !== null);

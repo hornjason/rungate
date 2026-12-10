@@ -220,6 +220,26 @@ export const runGit: GitRunner = (root, args) => {
   return { status: r.status ?? -1, out: r.stdout ?? "", err: (r.stderr ?? "").trim() };
 };
 
+/**
+ * Git's stderr as one line: a reason lands in a one-line reading, and a host whose scratch
+ * directory is on another filesystem makes git print a second line there (#4254).
+ */
+export function oneLine(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l !== "")
+    .join(" / ");
+}
+
+/** A runner whose `err` is one line, so no reason built from it can split a reading. */
+function oneLineErr(run: GitRunner): GitRunner {
+  return (root, args) => {
+    const r = run(root, args);
+    return { ...r, err: oneLine(r.err) };
+  };
+}
+
 function shellWord(s: string): string {
   return /^[\w./:=%@+,-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
@@ -234,7 +254,7 @@ export function readRevertRate(
   window: RevertRateWindow,
   deps: { git?: GitRunner } = {},
 ): RevertRateReading {
-  const git = deps.git ?? runGit;
+  const git = oneLineErr(deps.git ?? runGit);
   const reasons: string[] = [];
   const commands: string[] = [];
   const reading = (
@@ -392,7 +412,7 @@ export function readOutcomeRecord(
   window: RevertRateWindow,
   deps: { git?: GitRunner; now?: () => Date } = {},
 ): OutcomeRecord {
-  const git = deps.git ?? runGit;
+  const git = oneLineErr(deps.git ?? runGit);
   const now = (deps.now ?? (() => new Date()))().toISOString().replace(/\.\d{3}Z$/, "Z");
   // No merge has stood past the moment of reading, so an `until` after it is not the record's end.
   const asOf = window.until !== undefined && Date.parse(window.until) < Date.parse(now) ? window.until : now;
