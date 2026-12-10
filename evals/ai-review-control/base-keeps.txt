@@ -1770,7 +1770,6 @@ test/unit/hook-tree-currency.test.ts
 test/unit/installed-hook-currency.test.ts
 test/unit/issue-close-guard.test.ts
 test/unit/js-top-level-code.test.ts
-test/unit/launch-base-wiring.test.ts
 test/unit/launch-base.test.ts
 test/unit/local-calendar-day-mutation.test.ts
 test/unit/local-calendar-day.test.ts
@@ -1784,7 +1783,6 @@ test/unit/pre-push-pushed-sha.test.ts
 test/unit/prevalidation-at-ship.test.ts
 test/unit/root-canonicality.test.ts
 test/unit/run-branch-remote-ref.test.ts
-test/unit/run-branch-wiring.test.ts
 test/unit/run-branch.test.ts
 test/unit/scaffold-probe-order.test.ts
 test/unit/scaffold-project.test.ts
@@ -1794,9 +1792,9 @@ test/unit/secret-patterns.test.ts
 test/unit/suite-denominator.test.ts
 test/unit/test-suite-guard.test.ts
 test/unit/workflow-state-guard.test.ts
+test/unit/worktree-isolation.test.ts
 test/unit/worktree-cleanup-merge.test.ts
 test/unit/worktree-file-collection.test.ts
-test/unit/worktree-isolation.test.ts
 test/unit/zero-reinforcement-baseline.test.ts
 test/update-project-state.test.ts
 test/updated-stamp-carry.test.ts
@@ -1806,14 +1804,11 @@ test/validate-workflow-sandbox-capabilities.test.ts
 test/validate-workflow-sandbox-lists.test.ts
 test/validate-workflow-tdz.test.ts
 test/verified-push-ref-mismatch.test.ts
-test/verify-deletion-enforcement.test.ts
 test/verify-fanout-recording.test.ts
-test/verify-fanout.test.ts
 test/verify-merge-content.test.ts
 test/verify-merge-ref.test.ts
 test/verify-phase-lock.test.ts
 test/verify-title-check.test.ts
-test/wave-claim-propagation.test.ts
 test/work-loop-command.test.ts
 test/work-status-conditional.test.ts
 test/work-status-json.test.ts
