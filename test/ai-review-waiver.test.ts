@@ -17,7 +17,9 @@ import {
   AI_REVIEW_WAIVABLE_KINDS,
   AI_REVIEW_WAIVER_MARKER,
   citedSuccessors,
+  closingIssues,
   decideWaiver,
+  quotesExactLine,
   functionAt,
   type WaiverInput,
   type WaiverRound,
@@ -63,6 +65,7 @@ function base(overrides: Partial<WaiverInput> = {}): WaiverInput {
     labelEvents: [{ event: "labeled", label: "ai-review-override", actor: "hornjason", createdAt: "2026-12-09T11:30:00Z" }],
     allowList: ["hornjason"],
     issue: n => (n === 501 ? quoting("lib/x.ts:8") : "missing"),
+    closing: [4316],
     pr: 9,
     now: NOW,
     ...overrides,
@@ -204,6 +207,25 @@ describe("decideWaiver (#4187, #4316)", () => {
       expect(ok.waive).toBe(true);
     });
 
+    test("a range that merely contains the line is no quote", () => {
+      const d = decideWaiver(base({ issue: () => quoting("lib/x.ts:1-400") }));
+      expect(d).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("range");
+      expect(decideWaiver(base({ issue: () => quoting("lib/x.ts:80") })).waive).toBe(false);
+    });
+
+    test("the issue this pull request closes is not a successor to it", () => {
+      const d = decideWaiver(base({ closing: [501] }));
+      expect(d).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("closes");
+    });
+
+    test("an unreadable pull request is UNMEASURED, not an empty closing list", () => {
+      const d = decideWaiver(base({ closing: null }));
+      expect(d).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("UNMEASURED");
+    });
+
     test("one issue cited for two findings refuses", () => {
       const d = decideWaiver(base({ rounds: twoRounds, prComments: [comment("successor #501: lib/x.ts:7\nsuccessor #501: lib/x.ts:8")], issue: () => quoting("lib/x.ts:7", "lib/x.ts:8") }));
       expect(d).toMatchObject({ waive: false, failed: "c" });
@@ -256,6 +278,38 @@ describe("functionAt (the span scanner)", () => {
     expect(at(src, 3)).toMatchObject({ status: "outside" });
   });
 
+  test("a semicolon-free expression arrow ends at its line break, so the next lines are outside", () => {
+    const src = "const f = (x) => x + 1\nfoo()\nbar()\nbaz()";
+    expect(at(src, 1)).toMatchObject({ status: "in", name: "f" });
+    for (const line of [2, 3, 4]) expect(at(src, line), `line ${line}`).toMatchObject({ status: "outside" });
+  });
+
+  test("an arrow body that continues on the next line stays in the span", () => {
+    const chain = "const f = (xs) => xs\n  .map(x => x + 1)\n  .filter(Boolean)\nfoo()";
+    expect(at(chain, 2)).toMatchObject({ status: "in", name: "f" });
+    expect(at(chain, 3)).toMatchObject({ status: "in", name: "f" });
+    expect(at(chain, 4)).toMatchObject({ status: "outside" });
+    const ternary = "const f = (x) => x\n  ? 1\n  : 2\nfoo()";
+    expect(at(ternary, 3)).toMatchObject({ status: "in", name: "f" });
+    expect(at(ternary, 4)).toMatchObject({ status: "outside" });
+  });
+
+  test("a line opening with ( after a semicolon-free arrow is UNMEASURED: it may continue the body", () => {
+    const src = "const f = (x) => x\n(y)\nfoo()";
+    expect(at(src, 2)).toMatchObject({ status: "unmeasured" });
+  });
+
+  test("a call in a class heritage clause is not a function", () => {
+    const src = "class A extends mixin(B) {\n  field = 1;\n}\nconst after = 1;";
+    expect(at(src, 2)).toMatchObject({ status: "outside" });
+    expect(at(src, 4)).toMatchObject({ status: "outside" });
+  });
+
+  test("an arrow in a ternary branch is anonymous: it takes no name from the condition", () => {
+    const src = "function host(flag) {\n  const h = flag ? noop : (e) => {\n    return e;\n  };\n  return h;\n}";
+    expect(at(src, 3)).toMatchObject({ status: "in", name: "host" });
+  });
+
   test("a nested callback is attributed to its named parent", () => {
     const src = "export function outer(items: number[]) {\n  return items.map(x => {\n    return x + 1;\n  });\n}";
     expect(at(src, 3)).toMatchObject({ status: "in", name: "outer" });
@@ -290,18 +344,51 @@ describe("citedSuccessors", () => {
   });
 });
 
+describe("quotesExactLine", () => {
+  test("a single line number counts; a range, a longer number and a longer path do not", () => {
+    expect(quotesExactLine("see lib/x.ts:8 here", "lib/x.ts", 8)).toBe(true);
+    expect(quotesExactLine("lib/x.ts:8", "lib/x.ts", 8)).toBe(true);
+    expect(quotesExactLine("lib/x.ts:1-400", "lib/x.ts", 8)).toBe(false);
+    expect(quotesExactLine("lib/x.ts:80", "lib/x.ts", 8)).toBe(false);
+    expect(quotesExactLine("xlib/x.ts:8", "lib/x.ts", 8)).toBe(false);
+    expect(quotesExactLine("lib/x.ts:7 and lib/x.ts:8", "lib/x.ts", 8)).toBe(true);
+  });
+});
+
+describe("closingIssues", () => {
+  const closes = (...t: string[]) => closingIssues("hornjason/rungate", ...t);
+
+  test("reads a keyword, a list after it, and the other spellings", () => {
+    expect(closes("Fixes #4316")).toEqual([4316]);
+    expect(closes("Fixes #1, #2 and #3")).toEqual([1, 2, 3]);
+    expect(closes("closes: hornjason/rungate#7")).toEqual([7]);
+    expect(closes("Resolved https://github.com/hornjason/rungate/issues/9")).toEqual([9]);
+    expect(closes("a title", "body\n\nfixed #5")).toEqual([5]);
+  });
+
+  test("ignores a mention with no keyword, and an issue of another repository", () => {
+    expect(closes("see #12 and refs #13")).toEqual([]);
+    expect(closes("Fixes other/repo#14")).toEqual([]);
+    expect(closes("Fixes #1, other/repo#2, #3")).toEqual([1, 3]);
+  });
+});
+
 describe("mutants: each guard removed turns its refusal into a waiver", () => {
   const src = readFileSync(join(ROOT, "lib", "ai-review-waiver.ts"), "utf8");
 
-  /** Load a copy of the lib with `anchor` (which must appear once) replaced; a sibling file so the relative imports resolve. */
+  /**
+   * Load a copy of the lib with `anchor` (which must appear once) replaced. The copy
+   * lives in its own scratch folder, so its relative imports are rewritten to the real lib.
+   */
   async function mutant(anchor: string, replacement: string) {
     expect(src.split(anchor).length - 1, anchor).toBe(1);
-    const file = join(ROOT, "lib", `.ai-review-waiver-mutant-${process.pid}-${Math.abs(hash(anchor))}.ts`);
-    writeFileSync(file, src.replace(anchor, replacement));
+    const dir = mkdtempSync(join(tmpdir(), "ai-review-waiver-lib-mutant-"));
     try {
+      const file = join(dir, `mutant-${Math.abs(hash(anchor))}.ts`);
+      writeFileSync(file, src.replace(anchor, replacement).replaceAll('from "./', `from "${join(ROOT, "lib")}/`));
       return await import(file);
     } finally {
-      rmSync(file, { force: true });
+      rmSync(dir, { recursive: true, force: true });
     }
   }
   const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
@@ -356,11 +443,68 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     expect(m.decideWaiver(input).waive).toBe(true);
   });
 
+  test("the semicolon-free arrow ends at the line break", async () => {
+    const m = await mutant("if (!midExpression && !continues) {", "if (false) {");
+    const src = "const f = (x) => x + 1\nfoo()\nbar()";
+    expect(functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "outside" });
+    expect(m.functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "in", name: "f" });
+  });
+
+  test("a ( line after an arrow is UNMEASURED", async () => {
+    const m = await mutant('if (t.t === "(" || t.t === "[" || t.t === "tpl") throw new Unbalanced(', "if (false) throw new Unbalanced(");
+    const src = "const f = (x) => x\n(y)\nfoo()";
+    expect(functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "unmeasured" });
+    expect(m.functionAt("lib/x.ts", src, 2).status).not.toBe("unmeasured");
+  });
+
+  test("a class heritage call is not a function", async () => {
+    const m = await mutant('if (t.kind === "id" && t.t === "extends") return null;', "");
+    const src = "class A extends mixin(B) {\n  field = 1;\n}";
+    expect(functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "outside" });
+    expect(m.functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "in", name: "mixin" });
+  });
+
+  test("a ternary branch arrow is anonymous", async () => {
+    const m = await mutant('if (t.t === "?") return null;', "");
+    const src = "function host(flag) {\n  const h = flag ? noop : (e) => {\n    return e;\n  };\n  return h;\n}";
+    expect(functionAt("lib/x.ts", src, 3)).toMatchObject({ status: "in", name: "host" });
+    expect(m.functionAt("lib/x.ts", src, 3)).toMatchObject({ status: "in", name: "noop" });
+  });
+
+  test("two functions of one name are UNMEASURED", async () => {
+    const m = await mutant("if (named.filter(o => o.name === s.name).length > 1) {", "if (false) {");
+    const src = "class A {\n  run() {\n    return 1;\n  }\n}\nclass B {\n  run() {\n    return 2;\n  }\n}";
+    expect(functionAt("lib/x.ts", src, 3)).toMatchObject({ status: "unmeasured" });
+    expect(m.functionAt("lib/x.ts", src, 3)).toMatchObject({ status: "in", name: "run" });
+  });
+
   test("the successor must quote the finding's file:line", async () => {
-    const m = await mutant("if (!quotesFileLine(got.body, file, line)) {", "if (false) {");
+    const m = await mutant("if (!quotesExactLine(got.body, file, line)) {", "if (false) {");
     const input = base({ issue: () => ({ state: "open", body: "no place here" }) });
     expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "c" });
     expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("a range is no quote: matching any line in it lets a broad range through", async () => {
+    const m = await mutant("const m = /^(\\d+)(?![\\d-])/.exec(", "const m = /^(\\d+)/.exec(");
+    const input = base({ issue: () => quoting("lib/x.ts:8-400") });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "c" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("the PR's own closing issue is no successor", async () => {
+    const m = await mutant("if (closing.includes(c.issue)) {", "if (false) {");
+    const input = base({ closing: [501] });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "c" });
+    expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  test("an unread pull request is UNMEASURED", async () => {
+    const m = await mutant("if (input.closing === null) {", "if (false) {");
+    const input = base({ closing: null });
+    expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "c" });
+    expect(m.decideWaiver({ ...input, closing: [] }).waive).toBe(true);
+    expect(() => m.decideWaiver(input)).toThrow();
   });
 
   test("one issue may not stand for two findings", async () => {

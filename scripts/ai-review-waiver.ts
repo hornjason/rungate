@@ -39,6 +39,7 @@ import {
   AI_REVIEW_WAIVER_MARKER,
   AI_REVIEW_WAIVER_WINDOW_MS,
   citedSuccessors,
+  closingIssues,
   decideWaiver,
   type WaiverComment,
   type WaiverIssue,
@@ -189,6 +190,18 @@ for (const c of markerComments.slice(-1)) {
   }
 }
 
+// The issues this pull request closes: a successor is never one of them.
+let closing: number[] | null = null;
+const prRead = await api(`repos/${repo}/pulls/${pr}`);
+if (prRead.status === 200) {
+  try {
+    const j = JSON.parse(prRead.body);
+    closing = closingIssues(repo, String(j?.title ?? ""), String(j?.body ?? ""));
+  } catch {
+    closing = null;
+  }
+}
+
 const decision = decideWaiver({
   rounds,
   readBlob,
@@ -197,6 +210,7 @@ const decision = decideWaiver({
   labelEvents,
   allowList,
   issue: n => successors.get(n) ?? null,
+  closing,
   pr,
   now,
 });

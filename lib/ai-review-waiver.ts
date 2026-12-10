@@ -57,7 +57,6 @@
 
 import { normaliseLineText } from "./ai-review-rounds";
 import type { ReviewFinding } from "./ai-review-rounds";
-import { quotesFileLine } from "./ai-review-split";
 import { AI_REVIEW_OVERRIDE_LABEL, AI_REVIEW_SEVERITIES } from "./scaffold/ai-review-step";
 
 /** The visible opening text that makes a pull request comment a waiver record (not an HTML comment: search may not index one; helm note, #4187). */
@@ -152,6 +151,12 @@ export interface WaiverInput {
   allowList: readonly string[];
   /** The issue `n` (not a pull request), `"missing"` when there is none, `null` when the lookup failed. */
   issue: (n: number) => WaiverIssue | "missing" | null;
+  /**
+   * The issue numbers this pull request closes (`Fixes #N` in its body or
+   * title), or null when the pull request could not be read. A closing issue
+   * is the PR's own work, never a successor to it.
+   */
+  closing: number[] | null;
   pr: number;
   now: Date;
 }
@@ -506,15 +511,56 @@ export function citedSuccessors(body: string): CitedSuccessor[] {
 }
 
 /**
+ * The issues of `repo` that a pull request's title and body close: every
+ * number in a run after a closing keyword (`Fixes #1, #2 and #3`), in the bare
+ * `#N`, `owner/name#N` and issue-URL spellings. An issue of another
+ * repository is not read.
+ */
+export function closingIssues(repo: string, ...texts: string[]): number[] {
+  const out = new Set<number>();
+  const ref = String.raw`(?:https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)|([\w.-]+\/[\w.-]+)?#(\d+))`;
+  const run = new RegExp(String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s*((?:${ref})(?:\s*(?:,|and|&)\s*(?:${ref}))*)`, "gi");
+  const one = new RegExp(ref, "g");
+  for (const text of texts) {
+    for (const m of text.matchAll(run)) {
+      for (const r of m[1].matchAll(one)) {
+        const where = r[1] ?? r[3];
+        if (where !== undefined && where.toLowerCase() !== repo.toLowerCase()) continue;
+        out.add(Number(r[2] ?? r[4]));
+      }
+    }
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * True when `body` quotes exactly `file:line`: a single line number, not a
+ * range (`lib/x.ts:1-400` would quote every line of a file) and not a longer
+ * number that merely starts with these digits. The file may not run on at the
+ * front (`lib/a.ts` is not `xlib/a.ts`).
+ */
+export function quotesExactLine(body: string, file: string, line: number): boolean {
+  const needle = `${file}:`;
+  for (let at = body.indexOf(needle); at !== -1; at = body.indexOf(needle, at + 1)) {
+    const before = at === 0 ? "" : body.charAt(at - 1);
+    if (/[A-Za-z0-9_.\/-]/.test(before)) continue;
+    const m = /^(\d+)(?![\d-])/.exec(body.slice(at + needle.length));
+    if (m !== null && Number(m[1]) === line) return true;
+  }
+  return false;
+}
+
+/**
  * Pair every blocking finding with its own successor: an entry at that
- * finding's `file:line`, whose issue is open, is not another finding's, and
- * quotes that `file:line` in its own body. Returns the issue numbers in
- * finding order, or the refusal.
+ * finding's `file:line`, whose issue is open, is not another finding's, is not
+ * an issue this pull request closes, and quotes that exact `file:line` in its
+ * own body. Returns the issue numbers in finding order, or the refusal.
  */
 function matchSuccessors(
   findings: ReviewFinding[],
   cited: CitedSuccessor[],
   lookup: WaiverInput["issue"],
+  closing: number[],
 ): { ok: true; issues: number[] } | { ok: false; failed: WaiverCondition; reason: string } {
   const used = new Set<number>();
   const issues: number[] = [];
@@ -531,12 +577,15 @@ function matchSuccessors(
     }
     let found: number | null = null;
     for (const c of here) {
+      if (closing.includes(c.issue)) {
+        return { ok: false, failed: "c", reason: `successor #${c.issue} is an issue this pull request closes, so it is the PR's own work and not a successor to it` };
+      }
       const got = lookup(c.issue);
       if (got === null) return { ok: false, failed: "c", reason: `UNMEASURED: issue #${c.issue}, cited as the successor for ${place}, could not be looked up` };
       if (got === "missing") return { ok: false, failed: "c", reason: `successor #${c.issue} is not an issue in this repository` };
       if (got.state !== "open") return { ok: false, failed: "c", reason: `successor #${c.issue} is closed; a successor must be open` };
-      if (!quotesFileLine(got.body, file, line)) {
-        return { ok: false, failed: "c", reason: `successor #${c.issue} does not quote ${place} in its body, so it is not shown to carry that finding` };
+      if (!quotesExactLine(got.body, file, line)) {
+        return { ok: false, failed: "c", reason: `successor #${c.issue} does not quote exactly ${place} (a range does not count) in its body, so it is not shown to carry that finding` };
       }
       found = c.issue;
       break;
@@ -638,7 +687,10 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
     return refuse("c", `no comment on #${input.pr} carries the waiver marker ${AI_REVIEW_WAIVER_MARKER}`);
   }
   const owed = last[last.length - 1].findings.filter(BLOCKING);
-  const matched = matchSuccessors(owed, citedSuccessors(markers[markers.length - 1].body), input.issue);
+  if (input.closing === null) {
+    return refuse("c", "UNMEASURED: the pull request's closing issues could not be read, so a successor cannot be told from the PR's own issue");
+  }
+  const matched = matchSuccessors(owed, citedSuccessors(markers[markers.length - 1].body), input.issue, input.closing);
   if (!matched.ok) return refuse(matched.failed, matched.reason);
 
   // d. the label was applied by an allow-listed account.
