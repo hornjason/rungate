@@ -355,7 +355,6 @@ export const HARNESS_RULE_SCOPES: Readonly<Record<string, readonly string[]>> = 
     "scripts/report-provenance.ts",
   ],
   "ship-workflow.md": [
-    ".claude/rungate/config.json",
     ".claude/commands/**",
     "workflows/ship.js",
     "workflows/ship.run.js",
