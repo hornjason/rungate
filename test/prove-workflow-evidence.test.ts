@@ -128,7 +128,7 @@ describe("#2254: a report built the way prove.js builds it", () => {
     expect(r.artifact.afterEvidence.type).toBe("none");
   });
 
-  test("all SKIP is INCONCLUSIVE — prove.js's computeVerdict calls it PROVEN, the contract does not", () => {
+  test("all SKIP is INCONCLUSIVE — the contract and prove.js's computeVerdict now agree (#4308)", () => {
     const r = run(SCRIPT, report({ criteriaResults: [{ scId: "SC-1", verdict: "SKIP", evidence: "no browser" }] }));
     expect(r.code).toBe(0);
     expect(r.printed.verdict).toBe("INCONCLUSIVE");
@@ -556,4 +556,58 @@ describe("#2262: every field of prove-evidence.json — its source, and what hap
       });
     }
   }
+});
+
+/**
+ * #4308 (successor of #4298): a UI criterion nobody measured is never PROVEN.
+ * computeVerdict is the one decider; its block is extracted and executed.
+ */
+describe("#4308: computeVerdict never calls an unmeasured criterion PROVEN", () => {
+  type Row = { scId: string; verdict: string; evidence?: string };
+  type Verdict = { verdict: string; failCount: number; passSkipCount: number };
+  const { computeVerdict } = proveBlock<{
+    computeVerdict: (rows: Row[], requiredIds?: string[]) => Verdict;
+  }>("PROVE-VERDICT", "{ computeVerdict }");
+
+  const code = { scId: "AC-1", verdict: "PASS", evidence: "bun test exited 0" };
+  const uiPass = { scId: "AC-2", verdict: "PASS", evidence: "snapshot shows the text" };
+  const uiSkip = { scId: "AC-2", verdict: "SKIP", evidence: "B3 limitation: no browser tools — requires Quinn" };
+
+  test("Quinn replied with no criteriaResults: the reproducer's UI SKIP stays, and the run is INCONCLUSIVE", () => {
+    // The merge leaves allCriteriaResults untouched when Quinn sends none.
+    expect(computeVerdict([code, uiSkip], ["AC-2"]).verdict).toBe("INCONCLUSIVE");
+  });
+
+  test("Quinn itself returned SKIP for the UI criterion: INCONCLUSIVE", () => {
+    const quinnSkip = { scId: "AC-2", verdict: "SKIP", evidence: "container never answered" };
+    expect(computeVerdict([code, quinnSkip], ["AC-2"]).verdict).toBe("INCONCLUSIVE");
+  });
+
+  test("a UI criterion the reproducer named for Quinn and no row carries is INCONCLUSIVE", () => {
+    expect(computeVerdict([code], ["AC-2"]).verdict).toBe("INCONCLUSIVE");
+    expect(computeVerdict([code, { scId: "AC-2", verdict: "PASS" }], ["AC-2"]).verdict).toBe("PROVEN");
+  });
+
+  test("self-heal re-validation: the reproducer's SKIPs replace Quinn's rows, so the recompute is INCONCLUSIVE, not PROVEN", () => {
+    // Quinn passed the UI criterion, a code AC failed, the re-validation returns it fixed
+    // but cannot see the UI: every UI row is SKIP again.
+    expect(computeVerdict([code, uiPass], ["AC-2"]).verdict).toBe("PROVEN");
+    expect(computeVerdict([code, uiSkip], ["AC-2"]).verdict).toBe("INCONCLUSIVE");
+  });
+
+  test("a FAIL still wins, so self-heal still runs; PASS everywhere is still PROVEN; no rows is INCONCLUSIVE", () => {
+    expect(computeVerdict([{ ...code, verdict: "FAIL" }, uiSkip], ["AC-2"]).verdict).toBe("UNPROVEN");
+    expect(computeVerdict([code, uiPass], ["AC-2"]).verdict).toBe("PROVEN");
+    expect(computeVerdict([], []).verdict).toBe("INCONCLUSIVE");
+  });
+
+  test("no criterion left SKIP means the old answer: all PASS is PROVEN", () => {
+    expect(computeVerdict([code]).verdict).toBe("PROVEN");
+  });
+
+  test("both call sites pass the criteria Quinn was owed", () => {
+    expect(PROVE_SOURCE).toContain("computeVerdict(allCriteriaResults, quinnOwedIds)");
+    expect(PROVE_SOURCE).not.toMatch(/computeVerdict\(allCriteriaResults\)/);
+    expect(PROVE_SOURCE.match(/computeVerdict\(allCriteriaResults, quinnOwedIds\)/g)?.length).toBe(2);
+  });
 });

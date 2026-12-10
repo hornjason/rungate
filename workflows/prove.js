@@ -675,21 +675,36 @@ function selfHealCommitScript(dir, subject) {
 }
 // ──── SELF-HEAL-COMMIT-END ────
 
-function computeVerdict(criteriaResults) {
+// ──── PROVE-VERDICT-START ────
+// #4308: a criterion nobody measured is not proven. A SKIP row (the
+// reproducer's "requires Quinn" that Quinn never replaced, or Quinn's own), and
+// a criterion the reproducer owed to Quinn that no row passes, both make the
+// run INCONCLUSIVE. A FAIL still wins, so self-heal still runs. Extracted and
+// executed by test/prove-workflow-evidence.test.ts.
+function computeVerdict(criteriaResults, requiredIds) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
   const psc = criteriaResults.filter(cr => cr.verdict === 'PASS' || cr.verdict === 'SKIP').length
+  const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
+    (requiredIds || []).some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
   let v
   if (criteriaResults.length === 0) {
     v = 'INCONCLUSIVE'
   } else if (fc > 0) {
     v = 'UNPROVEN'
+  } else if (unmeasured) {
+    v = 'INCONCLUSIVE'
   } else {
     v = 'PROVEN'
   }
   return { verdict: v, failCount: fc, passSkipCount: psc }
 }
+// ──── PROVE-VERDICT-END ────
 
-let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults)
+// The criteria the reproducer sent to Quinn: they must each carry a PASS row
+// at every verdict, including the recompute after self-heal re-validation.
+const quinnOwedIds = reproducerResult?.quinnNeeded || []
+
+let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, quinnOwedIds)
 log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
 
 // ── Self-heal loop: on UNPROVEN, spawn Marcus to fix, re-prove ──
@@ -765,7 +780,7 @@ Output your verdict, criteriaResults, reproduced, gaps, afterEvidence.
     latestAfter = { evidence: revalidateResult.afterEvidence, observer: 'reproducer' }
   }
 
-  const recomputed = computeVerdict(allCriteriaResults)
+  const recomputed = computeVerdict(allCriteriaResults, quinnOwedIds)
   verdict = recomputed.verdict
   failCount = recomputed.failCount
   passSkipCount = recomputed.passSkipCount
