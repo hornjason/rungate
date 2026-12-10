@@ -720,7 +720,7 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: its citations resolve", () => {
   test("every repo path the spec cites exists", () => {
     // A spec that says a mechanism shipped, naming a file that is not there,
     // is the drift this document exists to prevent — pointed the other way.
-    // CRC-M20 and CRC-M21 name the ship pipeline files they delete, and say they
+    // The ship-pipeline criteria, CRC-M20 and CRC-M21, name the files they delete, and say they
     // do not exist (ADR-051). Those five citations are the criterion's own text,
     // so they are the only paths allowed to be absent.
     const RETIRED_BY_CRC_M20 = new Set([

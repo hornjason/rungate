@@ -6,7 +6,8 @@
         "scripts/detect-sc-drift.ts",
         "test/sc-drift-retired.test.ts",
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        ".claude/behavioral-ratchet/CRC-M21.json"
+        ".claude/behavioral-ratchet/CRC-M21.json",
+        "test/code-review-convergence-spec.test.ts"
       ],
       "issue": 4306
     }
