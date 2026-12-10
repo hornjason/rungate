@@ -192,9 +192,9 @@ describe("mergeRefReading: the one decider (#1850)", () => {
  * against it without a word.
  *
  * Same shape `.claude/rules/parallel-sessions.md` already documents for
- * `check-launch-base.ts` and `report-provenance.ts --expect-branch`, both
- * added because a script measuring the wrong tree produced a confident
- * wrong verdict rather than an UNMEASURED one.
+ * `report-provenance.ts --expect-branch`, added because a script
+ * measuring the wrong tree produced a confident wrong verdict rather than
+ * an UNMEASURED one.
  */
 /**
  * Round 3 of review on #1909, and correct: `MERGED_CLEAN` and
