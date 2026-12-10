@@ -65,12 +65,6 @@
       "anchors": 0,
       "note": "#664's measurement table, moved here from .claude/rules/checks-must-be-able-to-fail.md by #1009 — the rules file now carries zero citations, so its entry is gone rather than zeroed. Three of the broken ones are the three windows the sweep found that the hand list missed, cited by basename; the rest broke later, as the tests they cite were deleted (#4208: test/suite-measurement-parity.test.ts one more, and the merge of #4207 one more)."
     },
-    "reference/ship-workflow-launch-base.md": {
-      "broken": 1,
-      "unmeasured": 0,
-      "anchors": 0,
-      "note": "The launch-base section's workflows/ship.js citation, moved here verbatim from .claude/rules/ship-workflow.md by #3145 — the rules file now carries zero citations, so its entry is gone rather than zeroed."
-    },
     "reference/specs/HARNESS-EXTRACTION-SPEC.md": {
       "broken": 20,
       "unmeasured": 1,

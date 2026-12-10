@@ -340,7 +340,7 @@ export function prHostReading(url: string | null | undefined): string | null {
  * repository `gh pr view` answered from. Run from a tree whose remote points
  * somewhere else and the comparison below is made against the wrong source,
  * confidently. That is the same failure shape `.claude/rules/parallel-
- * sessions.md` documents for `check-launch-base.ts` and
+ * sessions.md` documents for the launch-base check (retired, ADR-051) and
  * `report-provenance.ts --expect-branch`, both added because a script
  * measuring the wrong tree produced a wrong verdict rather than an
  * UNMEASURED one.

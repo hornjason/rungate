@@ -29,8 +29,8 @@
  * on #644: that criterion as filed is satisfied before any fix.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { execFileSync } from "child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -323,57 +323,19 @@ describe("#644: what the reading reports is redacted, and what it probes is not"
   });
 });
 
-describe("#644 SC-2: the launcher's gate exits non-zero, and says which reading", () => {
-  const SCRIPT = join(import.meta.dir, "..", "..", "scripts", "check-launch-base.ts");
-  const run = (args: string[]) =>
-    spawnSync("bun", [SCRIPT, ...args], { encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 });
 
-  test("a matching cwd exits zero and prints the reading", () => {
-    const root = repo("cli-ok", "hornjason/pai-harness");
-    const r = run(["--project-root", root, "--cwd", root]);
-    expect(r.status, r.stderr).toBe(0);
-    expect(JSON.parse(r.stdout).reading).toBe("SAME_CHECKOUT");
-    expect(r.stderr).toBe("");
+describe("#4221: the launch-base script and its reference page are gone, and nothing routes a rule to them", () => {
+  // ADR-051 retired the ship pipeline, and the harness mode with it. The
+  // script was the launcher's gate and the page was its explanation; the
+  // module they read, `lib/launch-base.ts`, stays because live code imports it.
+  const ROOT = join(import.meta.dir, "..", "..");
+
+  test("scripts/check-launch-base.ts and reference/ship-workflow-launch-base.md do not exist", () => {
+    expect(existsSync(join(ROOT, "scripts", "check-launch-base.ts"))).toBe(false);
+    expect(existsSync(join(ROOT, "reference", "ship-workflow-launch-base.md"))).toBe(false);
   });
 
-  test("a parked sibling worktree exits non-zero, named by reading", () => {
-    const root = repo("cli-parked", "hornjason/pai-harness");
-    const parked = linkedWorktree(root, "rungate/run-999");
-    const r = run(["--project-root", root, "--cwd", parked]);
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("LAUNCH_BASE_DIFFERENT_CHECKOUT");
-    // The reading still goes to stdout on a refusal: a launcher that wants
-    // the detail must not have to parse the human sentence for it.
-    expect(JSON.parse(r.stdout).reading).toBe("DIFFERENT_CHECKOUT");
-  });
-
-  test("cwd defaults to the session's own directory — the value under test", () => {
-    // Run with NO --cwd, from a directory that is not the project root.
-    // This is the only case that proves the default is the measurement
-    // rather than a parameter every caller has to remember to pass.
-    const root = repo("cli-default", "hornjason/pai-harness");
-    const elsewhere = scratch("cli-default-cwd");
-    const r = spawnSync("bun", [SCRIPT, "--project-root", root], {
-      encoding: "utf-8",
-      cwd: elsewhere,
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("LAUNCH_BASE_CWD_NOT_A_REPO");
-    expect(JSON.parse(r.stdout).cwd).toContain("cli-default-cwd");
-  });
-
-  test("a bad argument is REFUSED, and a refusal is not a reading", () => {
-    const root = repo("cli-bad", "hornjason/pai-harness");
-    const r = run(["--project-root", root, "--nonsense", "x"]);
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("REFUSED");
-    expect(r.stdout.trim(), "a refused run must not print a verdict").toBe("");
-  });
-
-  test("--project-root is required", () => {
-    const r = run([]);
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("--project-root is required");
+  test("the module the script read is still there", () => {
+    expect(existsSync(join(ROOT, "lib", "launch-base.ts"))).toBe(true);
   });
 });
