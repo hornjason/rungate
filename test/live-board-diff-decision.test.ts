@@ -282,6 +282,18 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     }
   });
 
+  // #4339: shortDifference is reached from the required `test` job: the live-plan case in
+  // test/stage-ladder.test.ts hands verifyDoneItems the merge-base reader, and verifyDoneItems
+  // splits the still-short items through splitInherited, which calls shortDifference.
+  test("SC-2850: the live-plan gate reaches shortDifference through splitInherited and the merge-base reader (#4339)", () => {
+    const gate = readFileSync(join(ROOT, "test/stage-ladder.test.ts"), "utf-8");
+    const lib = readFileSync(join(ROOT, "lib/stage-ladder.ts"), "utf-8");
+    expect(gate, "the live-plan case no longer passes the merge base to verifyDoneItems").toContain("verifyDoneItems(stages, run, ms => Bun.sleepSync(ms), liveBoard, mergeBase)");
+    expect(gate, "verifyDoneItems no longer splits the short items through splitInherited").toContain("splitInherited(measuredShort, mergeBase.read, mergeBase.base)");
+    expect(gate, "the merge-base reader is not built from mergeBaseItemReader").toContain("mergeBaseItemReader({");
+    expect(lib, "splitInherited no longer decides with shortDifference").toContain("shortDifference(item.measured, m.measured)");
+  });
+
   // #4339: the compare is the SHORT reading's name and offenders, not the whole output.
   const fieldShort = (count: string, offenders: string[]) =>
     `SHORT       criteria-field-all   ${count}\n             every done issue carries a Criteria field  [F2]\n${offenders.map((o) => `               ${o}`).join("\n")}`;
