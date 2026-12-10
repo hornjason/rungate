@@ -257,8 +257,25 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
     test("a responder already answering before the start is not counted as started, and the start is gated on a free address", () => {
       expect(src).toContain("label: 'prove-container-preflight'");
       expect(src).toMatch(/if \(proveUpCmd && proveAddressFree && proveHost && provePort\) \{\n\s+proveStartIssued = true\n\s+const upResult = await agent/);
-      expect(src).toMatch(/proveAddressFree = typeof preHealth\?\.httpCode === 'number' && !containerReadsHealthy\(preHealth\)/);
+      expect(src).toMatch(/proveAddressFree = \/\^\\d\{3\}\$\/\.test\(preCode\) && !containerReadsHealthy\(preHealth\)/);
+      expect(src).toContain("const preCode = String(preHealth?.httpCode ?? '').trim()");
+      expect(src).not.toMatch(/typeof preHealth\?\.httpCode === 'number'/);
       expect(src).not.toMatch(/proveAddressFree = preHealth !== null/);
+    });
+
+    test("the free-address read: httpCode is a string, no code is not free, '000' is free, a healthy '200' is not", () => {
+      const m = src.match(/const preCode = [^\n]*\n\s+(proveAddressFree = [^\n]*)\n/);
+      expect(m).not.toBeNull();
+      const free = (httpCode: unknown) => {
+                const preHealth = httpCode === undefined ? null : { httpCode };
+        const preCode = String((preHealth as any)?.httpCode ?? "").trim();
+        let proveAddressFree = false;
+        eval(m![1].replace(/^proveAddressFree = /, "proveAddressFree = "));
+        return proveAddressFree;
+      };
+      expect(free(undefined)).toBe(false);
+      expect(free("000")).toBe(true);
+      expect(free("200")).toBe(false);
     });
 
     test("prove-down runs only when this run issued a start, not for a responder the preflight refused", () => {
