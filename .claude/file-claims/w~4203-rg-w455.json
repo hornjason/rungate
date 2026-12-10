@@ -11,7 +11,6 @@
         "test/sc-binding-split.test.ts",
         "test/ticked-sc-cover.test.ts",
         "test/consumer-no-rebuild-delegation.test.ts",
-        "test/helpers/consumer-ship-sites.ts",
         ".claude/line-citation-ratchet.json"
       ],
       "issue": 4203

@@ -32,7 +32,7 @@
  *   WITNESS  "the reader is named with its anchor and its line span" — the
  *            thing none of the three existing answers produced.
  *   WITNESS  "a helper that lifts is reported, and the tests that import it
- *            are what runs" — `test/helpers/consumer-ship-sites.ts` is not a
+ *            are what runs" — a helper under `test/helpers/` is not a
  *            test file, so naming it alone is not an answer.
  *   CONTROL  "a change OUTSIDE the lifted region is not a direct hit" — a
  *            router that flags every reader of a file on any change to it is
