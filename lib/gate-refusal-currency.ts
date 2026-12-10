@@ -51,10 +51,10 @@
  * the defect back (#2695 review). So the gate writes `checksPassedDigest`
  * beside it, and a list that no longer matches its digest retires nothing.
  *
- * ## How ship.js runs this
+ * ## How ship.js ran this
  *
- * `workflows/ship.js` runs in a sandbox with no module loading (#69), so it
- * cannot import this. Until #2688 it carried a hand copy; now
+ * `workflows/ship.js` ran in a sandbox with no module loading (#69), so it
+ * could not import this. Until #2688 it carried a hand copy; after that
  * the launch build script (retired, ADR-051) bundled this module's code into
  * `workflows/ship.run.js`, and `test/gate-refusal-currency.test.ts` runs
  * the launch file's bundled copy and this module over one input matrix.

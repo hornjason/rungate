@@ -543,7 +543,7 @@ describe("#2930 (ADR-051): the generated ship rule no longer sends anyone to the
 
   test("the minimal profile's reason for leaving the rule out names the ship-issue skill", () => {
     const reason = RULES_NOT_MINIMAL.get("ship-workflow.md");
-    expect(reason).toContain(`Skill("${"ship"}-issue")`);
+    expect(reason).toContain("ship-issue skill");
     expect(reason).not.toMatch(OLD_CALL);
   });
 });

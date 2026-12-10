@@ -208,7 +208,7 @@ export interface SuiteCurrency {
  * module: it decides whether a run may ship, and a throw is a refusal the
  * caller's error handling could turn back into a ship.
  *
- * `workflows/ship.run.js` runs this function's own code: the Workflow sandbox
+ * `workflows/ship.run.js` ran this function's own code: the Workflow sandbox
  * has no module loading (#69), so the launch build script (retired, ADR-051) bundled it,
  * and what it reaches, into the launch file (#2400). There is no hand copy to
  * keep in step. The bundle uses only names this module declares:

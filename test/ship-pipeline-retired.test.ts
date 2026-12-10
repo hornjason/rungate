@@ -12,8 +12,8 @@
  *      criterion's own text, and the few lines the allow-list below carries.
  * And every lane gate ADR-051 Decision 3 lists still exists.
  *
- * The allow-list is a ceiling per file, not a pass: a new hit in an allowed
- * file fails, and an entry whose file no longer hits fails too, so the list
+ * The allow-list is an exact count per file, not a pass: a new hit in an allowed
+ * file fails, and so does a removed one until the count is lowered, so the list
  * only shrinks.
  */
 import { describe, expect, test } from "bun:test";
@@ -73,9 +73,9 @@ function retiredRegion(lines: string[]): { rows: Set<number>; ids: Set<string> }
 }
 
 /** Lines that may name a retired thing, per file, with the reason. */
-const ALLOWED: Record<string, { max: number; reason: string }> = {
+const ALLOWED: Record<string, { count: number; reason: string }> = {
   "specs/HARNESS-STANDARD.md": {
-    max: 4,
+    count: 4,
     reason:
       "SC-2819 is a ticked criterion whose own text names the skill call it concerns, and a " +
       "criterion's text is Jason's to change, not a sweep's; the other three lines are the #664 " +
@@ -83,11 +83,11 @@ const ALLOWED: Record<string, { max: number; reason: string }> = {
       "reference/check-failure-worked-instances.md (an exempt folder)",
   },
   "test/fixed-window-record.test.ts": {
-    max: 1,
+    count: 1,
     reason: "the pinned site list of the #664 fixed-window record; it must match the exempt reference file byte for byte",
   },
   "test/fixtures/ac-set-664.json": {
-    max: 1,
+    count: 1,
     reason:
       "the committed #664 AC set: a recorded command that named a test file of the retired pipeline, " +
       "read by test/evidence-664-replay.test.ts and its siblings, and 'never regenerated' by the spec",
@@ -145,8 +145,8 @@ describe("CRC-M20: the ship pipeline is retired (ADR-051)", () => {
     const found = hits();
     const over: string[] = [];
     for (const [file, lines] of found) {
-      const allowed = ALLOWED[file]?.max ?? 0;
-      if (lines.length > allowed) over.push(`${file}: ${lines.length} line(s) (allowed ${allowed}) at ${lines.join(", ")}`);
+      const allowed = ALLOWED[file]?.count ?? 0;
+      if (lines.length !== allowed) over.push(`${file}: ${lines.length} line(s) (allowed exactly ${allowed}; lower the count when a line goes) at ${lines.join(", ")}`);
     }
     expect(over, "name a retired thing only in a retired criterion line or an allow-list entry").toEqual([]);
   });
