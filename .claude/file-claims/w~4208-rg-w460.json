@@ -13,7 +13,6 @@
         "specs/INSTRUCTION-COMPLIANCE-SPEC.md",
         "evals/ai-review-control/base-keeps.txt",
         ".claude/line-citation-ratchet.json",
-        ".claude/behavioral-ratchet/SC-407.json",
         "lib/suite-measurement.ts",
         "lib/gate-refusal-currency.ts"
       ],
