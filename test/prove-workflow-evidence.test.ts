@@ -721,6 +721,26 @@ describe("#4321: a criterion in successCriteria with no PASS row is INCONCLUSIVE
     const rows = [{ scId: "AC-1", verdict: "PASS" }, { scId: "AC-2", verdict: "PASS" }];
     expect(computeVerdict(rows, requiredCriterionIds(criteria, ["AC-3"])).verdict).toBe("INCONCLUSIVE");
   });
+  test("criteria written as list markup are read by their id", () => {
+    const rows = [{ scId: "SC-12", verdict: "PASS" }];
+    for (const c of ["- [ ] SC-12: x", "**SC-12**: x", "1. SC-12: x", "* [x] SC-12 x", "> SC-12"]) {
+      expect(requiredCriterionIds([c], [])).toEqual(["SC-12"]);
+      expect(computeVerdict(rows, requiredCriterionIds([c], [])).verdict).toBe("PROVEN");
+      expect(computeVerdict([{ scId: "SC-13", verdict: "PASS" }], requiredCriterionIds([c], [])).verdict).toBe("INCONCLUSIVE");
+    }
+  });
+  test("a criterion naming several ids owes a PASS row to each; a later id in the prose is not owed", () => {
+    expect(requiredCriterionIds(["CRC-M21 and CRC-M22: x"], [])).toEqual(["CRC-M21", "CRC-M22"]);
+    expect(requiredCriterionIds(["AC-1, AC-2: x"], [])).toEqual(["AC-1", "AC-2"]);
+    expect(requiredCriterionIds(["SC-12 keeps SC-413's guard: x"], [])).toEqual(["SC-12"]);
+    const one = [{ scId: "CRC-M21", verdict: "PASS" }];
+    expect(computeVerdict(one, requiredCriterionIds(["CRC-M21 and CRC-M22: x"], [])).verdict).toBe("INCONCLUSIVE");
+  });
+  test("a criterion that opens with no id adds no required id, not its first word", () => {
+    expect(requiredCriterionIds(["The banner renders on load"], [])).toEqual([]);
+    const rows = [{ scId: "AC-1", verdict: "PASS" }];
+    expect(computeVerdict(rows, requiredCriterionIds(["The banner renders on load"], [])).verdict).toBe("PROVEN");
+  });
   test("no criteria read from the issue: only quinnNeeded is required, as before", () => {
     const rows = [{ scId: "AC-1", verdict: "PASS" }];
     expect(computeVerdict(rows, requiredCriterionIds(undefined, undefined)).verdict).toBe("PROVEN");
