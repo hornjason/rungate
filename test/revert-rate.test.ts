@@ -713,6 +713,44 @@ describe("CRC-E9: the tier standing is a reading — the window, N, each tier's 
     expect(lines.filter(l => l.startsWith("command: git "))).toHaveLength(1);
   }, CASE_TIMEOUT);
 
+  // #4254: a host whose /tmp is its own filesystem makes git print two stderr lines, so TS-4 above
+  // passed or failed with TMPDIR. These two cases make git print them on every host.
+  const TWO_LINE_ERR =
+    "fatal: not a git repository (or any of the parent directories): .git\n" +
+    "Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).";
+
+  test("TS-4b: a git that writes two stderr lines still gives a one-line UNMEASURED reading, ending 'every tier is strict'", () => {
+    const stubDir = scratchDir("tiers-stub-git");
+    const stub = join(stubDir, "git");
+    writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(TWO_LINE_ERR.split("\n")[0])} >&2\nprintf '%s\\n' ${JSON.stringify(TWO_LINE_ERR.split("\n")[1])} >&2\nexit 128\n`, { mode: 0o755 });
+    const dir = scratchDir("tiers-stub-cwd");
+    const r = spawnSync(process.execPath, [SCRIPT, ...WINDOW, "--tiers"], {
+      encoding: "utf-8",
+      cwd: dir,
+      env: { ...GIT_ENV, PATH: `${stubDir}:${process.env.PATH}` },
+      timeout: CASE_TIMEOUT,
+    });
+    expect(r.status, r.stderr).toBe(0);
+    const lines = r.stdout.split("\n");
+    expect(lines[0]).toStartWith("tier-standing: UNMEASURED on main since 2025-12-01T00:00:00Z");
+    expect(lines[0]).toContain(REF_UNREAD);
+    expect(lines[0]).toContain("Stopping at filesystem boundary");
+    expect(lines[0]).toEndWith("every tier is strict");
+    expect(lines[0]).toContain(".git / Stopping");
+  }, CASE_TIMEOUT);
+
+  test("TS-4c: every reason readOutcomeRecord and readRevertRate keep is one line, whatever git's stderr was", () => {
+    const stub = (): { status: number; out: string; err: string } => ({ status: 128, out: "", err: TWO_LINE_ERR });
+    const tip = readOutcomeRecord("/nowhere", READ, { git: stub });
+    const rate = readRevertRate("/nowhere", READ, { git: stub });
+    for (const r of [tip, rate]) {
+      expect(r.reading).toBe("UNMEASURED");
+      expect(r.unmeasuredReasons.length).toBeGreaterThan(0);
+      for (const reason of r.unmeasuredReasons) expect(reason).not.toContain("\n");
+    }
+    expect(tip.unmeasuredReasons.join("; ")).toContain(`${TWO_LINE_ERR.split("\n")[0]} / Stopping at filesystem boundary`);
+  });
+
   test("TS-6: a merge the classifier refuses counts toward no tier, and the reading counts it apart", () => {
     const { dir } = climbed("tiers-unclassified");
     git(dir, ["commit", "-q", "--allow-empty", "-m", "Nothing changed (#91)"], jan(12));
