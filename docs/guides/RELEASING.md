@@ -282,18 +282,21 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 ( set -euo pipefail
   : "${BRANCH:?}" "${WT:?}"
   cd "$WT"
+  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # first, so a 4b that stops anywhere before the reader leaves no earlier accepted SHA for step 5 (#4313)
   git diff --quiet || git commit -am "release: X.Y.Z"   # a clean tree (a re-run of 4b) skips the commit
   git push -u origin "$BRANCH"
   git fetch -q origin main
   git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml \
     || { echo "UNMEASURED: the branch's rehearsal differs from main's, which the guard checked: no tag"; exit 1; }
+  BEFORE=$(gh run list --workflow release-rehearsal.yml --branch "$BRANCH" \
+          --limit 1 --json databaseId --jq '.[0].databaseId // 0')   # the newest run before the dispatch (#4313)
   gh workflow run release-rehearsal.yml --ref "$BRANCH"
   HEAD_SHA=$(git rev-parse HEAD)
   RUN=""
   for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
     RUN=$(gh run list --workflow release-rehearsal.yml --branch "$BRANCH" \
           --limit 5 --json databaseId,headSha \
-          --jq "map(select(.headSha == \"$HEAD_SHA\")) | .[0].databaseId // empty") || RUN=""
+          --jq "map(select(.headSha == \"$HEAD_SHA\" and .databaseId > $BEFORE)) | .[0].databaseId // empty") || RUN=""
     [ -n "$RUN" ] && break
     sleep 10
   done
