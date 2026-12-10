@@ -29,7 +29,7 @@ function git(dir: string, ...args: string[]) {
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
 }
 
-function fixture(): string {
+function fixture(withOrigin = true): string {
   const dir = mkdtempSync(join(tmpdir(), "rg-agent-test-"));
   dirs.push(dir);
   git(dir, "init", "-q");
@@ -38,6 +38,8 @@ function fixture(): string {
   writeFileSync(join(dir, "notes.txt"), "base\n");
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "base");
+  // #4337: --base reads the merge base with origin/main and refuses without one, so a fixture has one.
+  if (withOrigin) git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
   return dir;
 }
 
@@ -206,7 +208,7 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   test("a text-dependents exit of 2 prints UNMEASURED for that router, distinct from an empty selection", () => {
     const dir = textFixture();
-    // #4337: an unreadable merge base is itself named UNMEASURED, so this fixture has one.
+    // #4337: an unreadable merge base is refused under --base, so this fixture has one.
     git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
     const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-stub-")), "text-dependents.ts");
     dirs.push(join(stub, ".."));
@@ -677,11 +679,12 @@ describe("#4337: --base keeps the branch's own census rows", () => {
     expect(readFileSync(w.log, "utf8").trim().split("\n")).toEqual([`--root ${w.dir} --base origin/main`]);
   });
 
-  test("an unreadable merge base is named UNMEASURED, not skipped quietly", () => {
-    const dir = fixture();
+  test("an unreadable merge base under --base is refused (exit 2), not a green run", () => {
+    const dir = fixture(false);
     writeFileSync(join(dir, "c.test.ts"), 'import { test } from "bun:test";\ntest("x", () => {});\n');
-    const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--print"], { stdout: "pipe", stderr: "pipe" });
-    expect(r.stderr.toString()).toMatch(/UNMEASURED — the merge base with origin\/main is unreadable/);
+    const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus()], { stdout: "pipe", stderr: "pipe" });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr.toString()).toMatch(/the merge base with origin\/main is unreadable/);
   });
 
   test("a test both census reads route is run once", () => {

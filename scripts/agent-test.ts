@@ -29,6 +29,7 @@
  * ends on the failing test titles and the log path; bun's exit code passes through.
  *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
+ *   - the merge base is unreadable under `--base` (#4337), and
  *   - the census cannot read the diff (its own exit code is passed through
  *     as a refusal that names the diff), and
  *   - the diff changed no test file and neither the census nor text-dependents routed one.
@@ -110,7 +111,6 @@ function readCensus(ref?: string): string {
 const testLine = (out: string) => out.trim().replace(/^bun test\s*/, "").replace(/(^|\s)--timeout\s+\d+(?=\s|$)/g, "$1").split(/\s+/).filter(Boolean);
 const baseCensusTests = testLine(readCensus(base));
 let mergeCensusTests: string[] = [];
-let mergeUnmeasured: string | undefined;
 // #4337: a census sweep (a test that reads the whole tree) can be turned red by an earlier commit
 // on the branch, and a later commit whose own diff fires no row for it never runs it again. So with
 // `--base <ref>` the census is also read at the merge base, and the branch's own rows stay in every
@@ -120,8 +120,9 @@ if (base) {
   try {
     mergeBase = git(["merge-base", "HEAD", "origin/main"], top).trim();
   } catch {
-    mergeUnmeasured = "the merge base with origin/main is unreadable — the branch's census rows were NOT added to this --base run";
-    console.error(`agent-test: UNMEASURED — ${mergeUnmeasured}`);
+    // Refused, as the no-`--base` read is: a green exit over census rows that were never read is the defect.
+    console.error("agent-test: could not read the diff — the merge base with origin/main is unreadable, so the branch's census rows cannot be added to this --base run");
+    process.exit(REFUSED);
   }
   if (mergeBase && mergeBase !== base && git(["rev-parse", "--verify", `${base}^{commit}`], top).trim() !== mergeBase) {
     mergeCensusTests = testLine(readCensus(mergeBase));
@@ -273,7 +274,6 @@ async function runSuites(): Promise<{ exitCode: number }> {
 const run = await runSuites();
 console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
-if (mergeUnmeasured) console.log(`agent-test: UNMEASURED — ${mergeUnmeasured}`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
 if (recapN !== undefined && recapN !== failedTitles.length) {
   console.log(`agent-test: UNMEASURED — bun's recap names ${recapN} failures, the suites counted ${failedTitles.length}`);
