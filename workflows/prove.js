@@ -80,6 +80,29 @@ const REPRODUCER_SCHEMA = {
   required: ['verdict', 'criteriaResults', 'reproduced'],
 }
 
+const CONTAINER_UP_SCHEMA = {
+  type: 'object',
+  properties: {
+    output: { type: 'string' },
+  },
+  required: ['output'],
+}
+
+// The container's own state, read by a second agent that did not start it (#4298)
+const CONTAINER_HEALTH_SCHEMA = {
+  type: 'object',
+  properties: {
+    httpCode: { type: 'string' },
+  },
+  required: ['httpCode'],
+}
+
+// The container is up only when a health read says so: a start that was issued
+// and never read healthy is not a started container (#4298)
+function containerReadsHealthy(upResult) {
+  return /^[23]\d\d$/.test(String(upResult?.httpCode ?? '').trim())
+}
+
 const QUINN_SCHEMA = {
   type: 'object',
   properties: {
@@ -440,6 +463,9 @@ let latestAfter = { evidence: reproducerResult?.afterEvidence, observer: 'reprod
 let quinnResults = null
 
 // Spawn Quinn for UI ACs if needed
+// Set only from a health read that sees the container up, never from issuing the start (#4298)
+let proveContainerStarted = false
+let proveStartIssued = false
 const needsQuinn = issueData.hasUIACs ||
   (reproducerResult?.quinnNeeded && reproducerResult.quinnNeeded.length > 0)
 
@@ -448,22 +474,50 @@ if (needsQuinn) {
 
   // Start prove container with prod data (config-driven)
   if (!containerConfig) {
-    log('WARN: No container config in the resolved config — skipping prove container')
+    log(configResolved ? 'WARN: No container config in the resolved config — skipping prove container' : 'WARN: config UNRESOLVED, so the container config is UNMEASURED — skipping prove container')
   } else {
-    const proveUpCmd = containerConfig.proveUpCommand || containerConfig.rebuildCommand
+    // proveUpCommand only: a consumer's rebuild command never reaches an agent (#4298)
+    const proveUpCmd = containerConfig.proveUpCommand
     const provePort = containerConfig.port
     const proveHost = (containerConfig.hosts || [])[0]
     const proveHealthPath = containerConfig.healthPath || '/'
 
-    if (proveUpCmd && proveHost && provePort) {
-      await agent(`
+    const proveHealthCurl = `curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}`
+    // The same string declared as both keys is the consumer's rebuild command under another name (#4298)
+    const proveNotRebuild = !(proveUpCmd && proveUpCmd === containerConfig.rebuildCommand)
+    if (!proveNotRebuild) log('WARN: proveUpCommand equals the rebuild command — skipping prove container, a rebuild command is never run by an agent')
+    // Something already answering before the start cannot be told from this run's container, so it is not counted as started (#4298)
+    let proveAddressFree = false
+    if (proveUpCmd && proveNotRebuild && proveHost && provePort) {
+      const preHealth = await agent(`
+You have ONE task: read what already answers on the prove container's address. Run exactly this and report the status code as httpCode (000 if curl failed). Start nothing.
+
+${proveHealthCurl}
+      `, { label: 'prove-container-preflight', phase: 'Validate', schema: CONTAINER_HEALTH_SCHEMA })
+      const preCode = String(preHealth?.httpCode ?? '').trim()
+      proveAddressFree = /^\d{3}$/.test(preCode) && !containerReadsHealthy(preHealth)
+      if (!proveAddressFree) log(`WARN: ${!/^\d{3}$/.test(preCode) ? 'the pre-start health read returned no status code' : 'a responder already answers on the prove container address before the start'} — a container this run did not start is not evidence, so it is not counted as started`)
+    }
+
+    if (proveUpCmd && proveAddressFree && proveHost && provePort) {
+      proveStartIssued = true
+      const upResult = await agent(`
 You have ONE task: start the prove container with prod data. Run this EXACT command and report the output:
 
 ( cd ${shellQuote(PROJECT_ROOT)} && ${proveUpCmd} ) 2>&1 | tail -20
 
-After it completes, verify the container is up: curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}
-Report the output.
-      `, { label: 'prove-container-up', phase: 'Validate' })
+Report the command output. Do not judge whether the container came up: that is read separately.
+      `, { label: 'prove-container-up', phase: 'Validate', schema: CONTAINER_UP_SCHEMA })
+      // The start agent's word is never the evidence: a second agent reads the container's own health endpoint (#4298)
+      const healthResult = upResult ? await agent(`
+You have ONE task: read the prove container's health. Run exactly this and report the status code as httpCode (000 if curl failed). Start nothing.
+
+${proveHealthCurl}
+      `, { label: 'prove-container-health', phase: 'Validate', schema: CONTAINER_HEALTH_SCHEMA }) : null
+      proveContainerStarted = containerReadsHealthy(healthResult)
+      if (!proveContainerStarted) log(`WARN: prove container start issued but its own health read was not 2xx/3xx (httpCode ${healthResult?.httpCode ?? 'none'})`)
+    } else {
+      log('WARN: container not started (no proveUpCommand, host or port, or its address was not free, or proveUpCommand is the rebuild command) — skipping prove container (no rebuild command is used in its place)')
     }
   }
 
@@ -479,7 +533,9 @@ Report the output.
   const inputModeMatch = issueBodyText.match(/\b(email\s*subject|freeform|url|manual\s*entry|csv\s*upload)\s*mode/i)
   const inputMode = inputModeMatch ? inputModeMatch[0] : ''
 
-  quinnResults = await agent(`
+  // No started container, no Quinn: a verdict against a container nobody started is a false proof (#4298)
+  if (!proveContainerStarted) log('WARN: prove container not started — Quinn skipped, UI criteria stay UNMEASURED')
+  quinnResults = !proveContainerStarted ? null : await agent(`
 You are Quinn Torres, QA specialist. You have Playwright MCP tools available.
 
 ## Issue #${ISSUE}: ${issueData.issueTitle}
@@ -549,6 +605,12 @@ Report verdict, criteriaResults and afterEvidence.
   // A reply with no criteriaResults leaves the reproducer's SKIPs in place;
   // computeVerdict reads those as unmeasured (#4308).
   allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, reproducerResult?.quinnNeeded || [])
+  // No container, so no UI criterion was measured, whether or not the reproducer
+  // emitted a SKIP row or listed one in quinnNeeded: record that as a SKIP row
+  // of its own, which computeVerdict reads as unmeasured and self-heal keeps (#4298)
+  if (!proveContainerStarted) {
+    allCriteriaResults = [...allCriteriaResults, { scId: 'UI-UNMEASURED', verdict: 'SKIP', evidence: 'prove container not started: UI criteria were not measured' }]
+  }
   latestAfter = foldQuinnAfterEvidence(latestAfter, quinnResults)
   log(`Quinn: ${quinnResults?.verdict || 'no result'}`)
 }
@@ -1129,7 +1191,7 @@ Create the directory if it doesn't exist: mkdir -p ${HOME}/.claude/MEMORY/LEARNI
 log(`Telemetry logged — prove #${ISSUE}: ${verdict}`)
 
 // Cleanup: stop prove container (config-driven)
-if (containerConfig) {
+if (containerConfig && proveStartIssued) {
   const proveDownCmd = containerConfig.proveDownCommand || 'echo "no prove-down command configured"'
   await agent(`
 Run: ( cd ${shellQuote(PROJECT_ROOT)} && ${proveDownCmd} ) 2>&1 || true
