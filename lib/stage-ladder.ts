@@ -468,6 +468,8 @@ export function shortDifference(head: string | undefined, base: string | undefin
   const measured = (s: string) => new Set([...s.matchAll(/^(?:MET|SHORT)\s+(\S+)/gm)].map((m) => m[1]));
   const baseMeasured = measured(base);
   for (const name of unmeasured(head)) if (baseMeasured.has(name)) return `${name} is UNMEASURED at the head and was measured at the merge base: this diff broke how it is read`;
+  const headNamed = new Set([...head.matchAll(/^(?:MET|SHORT|UNMEASURED)\s+(\S+)/gm)].map((m) => m[1]));
+  for (const name of baseMeasured) if (!headNamed.has(name)) return `${name} was measured at the merge base and the head's output does not name it: this diff dropped the reading`;
   const h = shortReadingsOf(head);
   const b = shortReadingsOf(base);
   if (h.size === 0) return "the head's stdout carries no SHORT reading (it is unmeasured or not a board reading)";

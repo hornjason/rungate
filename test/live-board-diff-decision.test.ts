@@ -318,7 +318,7 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
       ["another issue is short", fieldShort("26 of 27 — 1 short", ["#4400 has no Criteria field"]), /different issues/],
       ["an extra issue is short", fieldShort("25 of 27 — 2 short", ["#4314 has no Criteria field", "#4400 has no Criteria field"]), /different issues|shortfall moved/],
       ["the same reading is UNMEASURED at the head", "UNMEASURED  criteria-field-all   board unread\n             x  [F2]", /no SHORT reading|UNMEASURED at the head/],
-      ["the head is short in another reading only", `SHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`, /not SHORT at the merge base/],
+      ["the head is short in another reading only", `SHORT       criterion-coverage   1 of 2\n             c  [B1]\n               SC-1 names no issue`, /not SHORT at the merge base|does not name it/],
       ["a count with no issue named", "SHORT       criteria-field-all   26 of 27 — 1 short\n             x  [F2]", /names no issue/],
     ];
     for (const [why, head, note] of cases) {
@@ -340,6 +340,10 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     const brokenRead = inheritedBy(`UNMEASURED  criterion-coverage   board unread\n             c  [B1]\n${base}`, `${mets}\n${base}`);
     expect(brokenRead.inherited, "a reading broken by the diff was excused").toEqual([]);
     expect(brokenRead.own[0]?.note).toMatch(/criterion-coverage is UNMEASURED at the head/);
+    // A reading main measured that the head's output no longer names at all: this diff dropped it.
+    const dropped = inheritedBy(base, `${mets}\n${base}`);
+    expect(dropped.inherited, "a reading dropped by the diff was excused").toEqual([]);
+    expect(dropped.own[0]?.note).toMatch(/criterion-coverage was measured at the merge base and the head's output does not name it/);
     // The shortfall moved with the same issues named: more is owed at the head than at main.
     const moreOwed = inheritedBy(fieldShort("24 of 27 — 3 short", ["#4314 has no Criteria field"]), base);
     expect(moreOwed.inherited, "a moved shortfall was excused").toEqual([]);
