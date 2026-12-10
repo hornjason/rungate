@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4344-rg-w489",
+      "paths": [
+        "workflows/prove.js",
+        "lib/issue-extraction.ts",
+        "test/prove-workflow-evidence.test.ts",
+        "test/issue-extraction.test.ts",
+        "scripts/precompute-goal.ts"
+      ],
+      "issue": 4344
+    }
+  ]
+}
