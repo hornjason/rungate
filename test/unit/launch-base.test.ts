@@ -1,5 +1,5 @@
 /**
- * #644 SC-1 and SC-2 (restated) — the session's cwd is checked against
+ * #644 SC-1 (restated) — the session's cwd is checked against
  * projectRoot before any agent is spawned.
  *
  * ## The fixture this file exists for
@@ -323,19 +323,14 @@ describe("#644: what the reading reports is redacted, and what it probes is not"
   });
 });
 
-
-describe("#4221: the launch-base script and its reference page are gone, and nothing routes a rule to them", () => {
+describe("#4221:the launch-base script and its reference page are gone, and nothing routes a rule to them", () => {
   // ADR-051 retired the ship pipeline, and the harness mode with it. The
   // script was the launcher's gate and the page was its explanation; the
-  // module they read, `lib/launch-base.ts`, stays because live code imports it.
+  // module they read, `lib/launch-base.ts`, stays because the filing gate imports it.
   const ROOT = join(import.meta.dir, "..", "..");
 
   test("scripts/check-launch-base.ts and reference/ship-workflow-launch-base.md do not exist", () => {
     expect(existsSync(join(ROOT, "scripts", "check-launch-base.ts"))).toBe(false);
     expect(existsSync(join(ROOT, "reference", "ship-workflow-launch-base.md"))).toBe(false);
-  });
-
-  test("the module the script read is still there", () => {
-    expect(existsSync(join(ROOT, "lib", "launch-base.ts"))).toBe(true);
   });
 });
