@@ -1,5 +1,12 @@
 ---
 description: Key files and documentation routing for this project
+paths:
+  - "project-state.json"
+  - "PROJECT-STATE.md"
+  - "SUCCESS.md"
+  - "package.json"
+  - "tsconfig.json"
+  - "CODE-MAP.md"
 doc-type: reference
 status: active
 owner: jason
