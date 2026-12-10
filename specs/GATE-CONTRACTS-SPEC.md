@@ -1705,7 +1705,7 @@ read.
 - [x] SC-1542: test/worktree-repo-gate.test.ts contains [a removed worktree is its own verdict] — asserted against `match` and against `unreadable` separately, so neither the fail-open nor the collapse that hides it can be reached
 - [x] SC-1543: test/worktree-repo-gate.test.ts contains [no expected repository is a refusal, not a pass] — absent, null, empty and unparseable all refuse, because a run that does not know its own repository would otherwise let a worktree of anything through
 - [x] SC-1544: test/worktree-repo-gate.test.ts contains [worktreeRepoViolations is the one refusal site] — one binding, an empty list refusing as UNMEASURED rather than clean, duplicate paths read once, and the default reader asserted to be the real one rather than the injected stub
-- [x] SC-1545: test/worktree-repo-gate.test.ts contains [ship.js produces the list and run-gate.ts persists it] — the producing half is executed and the threading is a real subprocess, because a reader keyed on a field nothing authors is #315 and sat green for the life of the repository
+- [ ] SC-1545: test/worktree-repo-gate.test.ts contains [ship.js produces the list and run-gate.ts persists it] — the producing half is executed and the threading is a real subprocess, because a reader keyed on a field nothing authors is #315 and sat green for the life of the repository
 - [x] SC-1546: test/worktree-repo-gate.test.ts contains [a refusal never quotes a credential] — a CI checkout's origin is `https://x-access-token:TOKEN@host/owner/name` and a refusal is printed, stored and pasted into an issue, and the redaction is asserted to leave the slug parseable or it would destroy the distinction it protects
 
 ### What was broken to prove it (SC-1540..1546)
