@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4314-rg-w485",
+      "paths": [
+        "lib/rungate-schema.ts",
+        "lib/config-loader.ts",
+        "test/config-resolution.test.ts"
+      ],
+      "issue": 4314
+    }
+  ]
+}
