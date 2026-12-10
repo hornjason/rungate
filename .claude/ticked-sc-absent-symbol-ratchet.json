@@ -3,5 +3,9 @@
   "_howToClear": "Build the thing the criterion names, or untick the criterion, or — if the criterion is right and the detector is wrong — say so in the reason and leave the row. A row with no reason, or a reason under 80 characters, is refused.",
   "_notACoverageList": "This is not a list of exemptions from testing. Every row below is a ticked claim nothing in the tree supports, except where the reason says the detector misread prose. Rows removed when the criterion is fixed, never when it becomes inconvenient.",
   "_clearedBy1217": "Five rows left this file in #1217 and the criteria are the reason, not the tidying: SC-135 (proofOfFix) and SC-237 (canaryResults, directHitRate, fileLoadRate, toolCallCount) are now unticked, so they are no longer violations and the equality refuses them being kept. SC-108 (quinn-journey.yaml) was unticked in the same change and never reached this file at all — the camelCase sweep is structurally blind to a kebab-case filename, and the artifact half added by #1217 is what found it. It is the same defect as SC-135: the other of the two workflow-state fields #317 recorded as declared and touched by nothing.",
-  "rows": {}
+  "rows": {
+    "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-M20::batch-ship.js": "CRC-M20 (ADR-051, #4293) lists this file in order to say it does not exist, so the detector misread a deleted-file claim as a file the criterion needs.",
+    "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-M20::build-workflow-launch.ts": "CRC-M20 (ADR-051, #4293) lists this file in order to say it does not exist, so the detector misread a deleted-file claim as a file the criterion needs.",
+    "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-M20::ship-and-heal.js": "CRC-M20 (ADR-051, #4293) lists this file in order to say it does not exist, so the detector misread a deleted-file claim as a file the criterion needs."
+  }
 }

@@ -1153,7 +1153,7 @@ if (isDirectExecution) {
 
     for (const [specFile, details] of driftResult.drifted) {
       for (const detail of details) {
-        console.log(`  DRIFT: ${detail.scId} in ${specFile} references ${detail.path} but file does not exist`);
+        console.log(`  DRIFT: ${detail.scId} in ${specFile} ${detail.present ? "says" : "references"} ${detail.path} ${detail.present ? "does not exist but it does" : "but file does not exist"}`);
         driftedSCs.add(scopedKey(specFile, detail.scId));
       }
     }

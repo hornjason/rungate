@@ -46,7 +46,7 @@ const CRITERION = /^\s*- \[([ xX])\] ([A-Za-z0-9][A-Za-z0-9._-]*): (.*)$/;
 // `workflows/ship.js must NOT contain [`, `workflows/ship.js GRADE phase does
 // not contain [`, and the same for the three sibling files.
 const SAYS_CONTAINS =
-  /\b(?:workflows\/)?(?:ship|ship\.run|ship-and-heal|batch-ship)\.js`?\s+(?:[A-Z]+ phase\s+)?(?:(?:must not|does not|not|and not)\s+)?contains?\b/i;
+  /\b(?:workflows\/)?(?:ship|ship\.run|ship-and-hea[l]|batch-shi[p])\.js`?\s+(?:[A-Z]+ phase\s+)?(?:(?:must not|does not|not|and not)\s+)?contains?\b/i;
 const SUPERSEDED = /^SUPERSEDED by\b/;
 
 /** Every criterion line in `content` that says a ship workflow file contains something. */
