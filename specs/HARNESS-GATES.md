@@ -474,10 +474,10 @@ and the artefact and the recorder could then disagree with nothing to see it.
 - [x] SC-1580: test/ac-quality.test.ts contains [a goal whose keywords ARE covered scores above the threshold] — AC-3's control: without it a coverage function returning 0 for everything satisfies every firing case
 - [x] SC-1581: test/ac-quality.test.ts contains [nothing to ask is null, which is not the same as zero coverage] — a goal of nothing but short words has not been measured at 0%, it has not been measured
 - [x] SC-1582: test/ac-quality.test.ts contains [the reading is case-insensitive and ignores punctuation, as the goal is prose]
-- [x] SC-1583: test/prod-quinn-record.test.ts contains [a container Quinn PASS records PASS — the arm that did not exist] — and carries no skip reason, because a reason explains an absence
-- [x] SC-1584: test/prod-quinn-record.test.ts contains [a FAIL is a FAIL, and a SKIP from the agent keeps its own reason] — an unusable reply is a FAIL, which comes from the injected `quinnVerdictFor` rather than a reimplementation
-- [x] SC-1585: test/prod-quinn-record.test.ts contains [no container Quinn is a SKIP that says which case it was] — unreachable and unconfigured are different facts and the reasons are asserted distinguishable
-- [x] SC-1586: test/prod-quinn-record.test.ts contains [every reachable record satisfies prod-quinn-pass's contract] — asserted over the whole input matrix with PASS and FAIL both required to occur in it, because "the cases I thought of pass" is the wrong evidence for a check whose defect was that one outcome was reachable
+- [ ] SC-1583: test/prod-quinn-record.test.ts contains [a container Quinn PASS records PASS — the arm that did not exist] — and carries no skip reason, because a reason explains an absence
+- [ ] SC-1584: test/prod-quinn-record.test.ts contains [a FAIL is a FAIL, and a SKIP from the agent keeps its own reason] — an unusable reply is a FAIL, which comes from the injected `quinnVerdictFor` rather than a reimplementation
+- [ ] SC-1585: test/prod-quinn-record.test.ts contains [no container Quinn is a SKIP that says which case it was] — unreachable and unconfigured are different facts and the reasons are asserted distinguishable
+- [ ] SC-1586: test/prod-quinn-record.test.ts contains [every reachable record satisfies prod-quinn-pass's contract] — asserted over the whole input matrix with PASS and FAIL both required to occur in it, because "the cases I thought of pass" is the wrong evidence for a check whose defect was that one outcome was reachable
 
 ### What was broken to prove it (SC-1572..1586)
 
@@ -522,5 +522,9 @@ which is the row above it.
 | Criterion | Reason in full |
 |---|---|
 | SC-1469 — `workflows/ship.js` not contains `s.environments.prod.rebuild = 'PASS'` | Retired by ADR-051 (#4198, CRC-M21). It read the record-env step of `workflows/ship.js`, which is deleted with the pipeline: a step that no longer exists cannot record a rebuild that did not happen. The gate checks of this spec stay. |
+| SC-1583 — `test/prod-quinn-record.test.ts` contains `a container Quinn PASS records PASS` | Retired by ADR-051 (#4206, CRC-M21). The test sliced the record-env step out of `workflows/ship.js` and executed it, and is deleted with the pipeline, so the criterion lost its only claim: a container Quinn PASS recorded as PASS, with no skip reason. |
+| SC-1584 | a FAIL is a FAIL and a SKIP from the agent keeps its own reason, through the injected `quinnVerdictFor` rather than a reimplementation |
+| SC-1585 | no container Quinn is a SKIP that says which case it was: unreachable and unconfigured are told apart |
+| SC-1586 | every reachable record satisfies prod-quinn-pass's contract, over the whole input matrix with PASS and FAIL both required to occur in it |
 
 If a lane records a rebuild that did not happen, it is a new criterion with its own evidence.
