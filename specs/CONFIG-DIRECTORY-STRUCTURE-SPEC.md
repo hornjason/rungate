@@ -24,7 +24,7 @@ the way CRC-M19 retired CRC-M18. If a measured miss turns up, it is a new criter
 
 The 11 rows between SC-708 and SC-2487 that read `test/config-reaches-ceremony-tier.test.ts` and `test/container-probe-target.test.ts`, which slice marked blocks out of `workflows/ship.js` and execute them; both are deleted with the pipeline (#4203, group 3 of the ship workflow readers), so each criterion lost its only claim.
 
-The 7 rows from SC-1712 to SC-1717 and SC-2489 read `test/recorder-command-executed.test.ts` and `test/prod-quinn-record.test.ts`, which build the recorder command and the record-env step out of `workflows/ship.js` and run them; both are deleted with the pipeline (#4206, group 6 of the ship workflow readers), so each criterion lost its only claim.
+SC-2488, deleted with `test/verify-fanout.test.ts` (#4209, group 9), is the last row. The 7 rows from SC-1712 to SC-1717 and SC-2489 read `test/recorder-command-executed.test.ts` and `test/prod-quinn-record.test.ts`, which build the recorder command and the record-env step out of `workflows/ship.js` and run them; both are deleted with the pipeline (#4206, group 6 of the ship workflow readers), so each criterion lost its only claim.
 
 | Criterion | What it asserted |
 |---|---|
@@ -49,6 +49,7 @@ The 7 rows from SC-1712 to SC-1717 and SC-2489 read `test/recorder-command-execu
 | SC-1716 | a project with no commit is refused and not recorded as HEAD, on both routes: an unborn HEAD and a directory that is not a repository |
 | SC-1717 | the step in the prompt is the command the test ran |
 | SC-2489 | a container nothing could address is a FAIL, not a reachability SKIP |
+| SC-2488 | a container with nowhere to reach it says so instead of nothing; the Verify fan-out was run out of `workflows/ship.js` by `test/verify-fanout.test.ts`, deleted with the pipeline (#4209, group 9) |
 
 ## Context
 
@@ -1516,7 +1517,7 @@ the shell-safety primitives.
 - [ ] SC-2485: test/container-probe-target.test.ts contains [safeUrl is what may be recorded] — a consumer may put a token in `container.healthPath`, and the Verify phase logs this line
 - [ ] SC-2486: test/container-probe-target.test.ts contains [no detail can break the command it is interpolated into] — every detail reaches `record-env` as a single-quoted JS literal inside a double-quoted shell string
 - [ ] SC-2487: test/container-probe-target.test.ts contains [a container nothing could address records FAIL, with the reason] — the `record-env` arms are EXECUTED, not read: the block is extracted from its markers and invoked, and what is asserted is the prompt the agent is handed. #312's own SC-A13 is why — four green tests over a command that could never run, because all four read the sentence describing it
-- [x] SC-2488: test/verify-fanout.test.ts contains [a container with nowhere to reach it says so instead of nothing] — the Verify half, run through the same fan-out harness, with the rebuild still firing because it is a command rather than a probe and is the thing most likely to make the container addressable
+- [ ] SC-2488: test/verify-fanout.test.ts contains [a container with nowhere to reach it says so instead of nothing] — the Verify half, run through the same fan-out harness, with the rebuild still firing because it is a command rather than a probe and is the thing most likely to make the container addressable
 - [ ] SC-2489: test/prod-quinn-record.test.ts contains [a container nothing could address is a FAIL, not a reachability SKIP] — `prodQuinnRecord`'s third parameter was `!!containerConfig`, so this case reported `no reachable test container`, which asserts a probe
 
 ### What was broken to prove it (SC-2480..SC-2489)
