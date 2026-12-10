@@ -614,10 +614,11 @@ describe("#4308: computeVerdict never calls an unmeasured criterion PROVEN", () 
 
 describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
   type R = { scId: string; verdict: string; evidence?: string };
-  const { computeVerdict, mergeQuinnCriteria } = proveBlock<{
+  const { computeVerdict, mergeQuinnCriteria, mergeRevalidated } = proveBlock<{
     computeVerdict: (rows: R[], ids?: string[]) => { verdict: string };
     mergeQuinnCriteria: (rows: R[], quinn: R[] | undefined | null) => R[];
-  }>("PROVE-VERDICT", "{ computeVerdict, mergeQuinnCriteria }");
+    mergeRevalidated: (prev: R[], fresh: R[] | undefined) => R[];
+  }>("PROVE-VERDICT", "{ computeVerdict, mergeQuinnCriteria, mergeRevalidated }");
   const b3 = [
     { scId: "AC-1", verdict: "PASS", evidence: "bun test exited 0" },
     { scId: "AC-2", verdict: "SKIP", evidence: "B3 limitation: no browser tools — requires Quinn" },
@@ -633,10 +634,26 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
     expect(computeVerdict(mergeQuinnCriteria(b3, [{ scId: "AC-2", verdict: "SKIP" }]), owed).verdict).toBe("INCONCLUSIVE");
     expect(computeVerdict(mergeQuinnCriteria(b3, [{ scId: "AC-2", verdict: "PASS" }]), owed).verdict).toBe("PROVEN");
   });
-  test("Quinn FAILs the UI criterion: UNPROVEN; after the re-validation replaces the rows with SKIPs it is INCONCLUSIVE, never PROVEN", () => {
+  test("Quinn FAILs the UI criterion: UNPROVEN, also over a reproducer PASS for the same id", () => {
     const afterQuinn = mergeQuinnCriteria(b3, [{ scId: "AC-2", verdict: "FAIL" }]);
     expect(computeVerdict(afterQuinn, owed).verdict).toBe("UNPROVEN");
+    const overPass = mergeQuinnCriteria([{ scId: "AC-2", verdict: "PASS" }], [{ scId: "AC-2", verdict: "FAIL" }]);
+    expect(computeVerdict(overPass, owed).verdict).toBe("UNPROVEN");
     expect(computeVerdict(b3, owed).verdict).toBe("INCONCLUSIVE");
+  });
+  test("self-heal re-validation: an omitted criterion is kept, a SKIP never erases a PASS, a FAIL still fails", () => {
+    const prev = [{ scId: "AC-1", verdict: "FAIL" }, { scId: "AC-2", verdict: "PASS" }, { scId: "AC-3", verdict: "PASS" }];
+    const merged = mergeRevalidated(prev, [{ scId: "AC-1", verdict: "PASS" }, { scId: "AC-2", verdict: "SKIP" }]);
+    expect(merged.map(r => r.scId + ":" + r.verdict).sort()).toEqual(["AC-1:PASS", "AC-2:PASS", "AC-3:PASS"]);
+    expect(computeVerdict(merged, ["AC-2"]).verdict).toBe("PROVEN");
+    const omitted = mergeRevalidated(prev, [{ scId: "AC-3", verdict: "PASS" }]);
+    expect(computeVerdict(omitted, []).verdict).toBe("UNPROVEN");
+    expect(mergeRevalidated(prev, undefined)).toBe(prev);
+    expect(computeVerdict([{ scId: "AC-2", verdict: "PASS" }], ["AC-2, AC-3"]).verdict).toBe("PROVEN");
+    expect(computeVerdict([{ scId: "AC-2", verdict: "PASS" }], ["AC-2."]).verdict).toBe("PROVEN");
+  });
+  test("prove.js re-validates through mergeRevalidated", () => {
+    expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeRevalidated(allCriteriaResults, revalidateResult.criteriaResults)");
   });
   test("quinnNeeded entries carrying prose are read by their leading id", () => {
     const rows = [{ scId: "AC-2", verdict: "PASS" }];

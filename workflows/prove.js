@@ -675,7 +675,12 @@ function selfHealCommitScript(dir, subject) {
 function mergeQuinnCriteria(rows, quinnRows) {
   if (!Array.isArray(quinnRows)) return rows
   const quinnMap = new Map(quinnRows.map(cr => [cr.scId, cr]))
-  const merged = rows.map(cr => (cr.verdict === 'SKIP' && quinnMap.has(cr.scId)) ? quinnMap.get(cr.scId) : cr)
+  // Quinn replaces a SKIP, and a Quinn FAIL overrides a reproducer PASS: a UI
+  // failure is never dropped behind a pass for the same criterion.
+  const merged = rows.map(cr => {
+    const q = quinnMap.get(cr.scId)
+    return (q && (cr.verdict === 'SKIP' || q.verdict === 'FAIL')) ? q : cr
+  })
   // Add any Quinn results for ACs not in B3 output
   for (const qr of quinnRows) {
     if (!merged.some(cr => cr.scId === qr.scId)) merged.push(qr)
@@ -683,10 +688,23 @@ function mergeQuinnCriteria(rows, quinnRows) {
   return merged
 }
 
+// Self-heal re-validation: fresh rows replace earlier ones by id, but a row the
+// reproducer did not re-measure (omitted, or SKIP over an earlier PASS) is kept,
+// so an omission never turns into PROVEN nor erases Quinn's PASS.
+function mergeRevalidated(prev, fresh) {
+  if (!Array.isArray(fresh)) return prev
+  const prevMap = new Map(prev.map(cr => [cr.scId, cr]))
+  const out = fresh.map(cr => (cr.verdict === 'SKIP' && prevMap.get(cr.scId)?.verdict === 'PASS') ? prevMap.get(cr.scId) : cr)
+  for (const cr of prev) {
+    if (!out.some(o => o.scId === cr.scId)) out.push(cr)
+  }
+  return out
+}
+
 function computeVerdict(criteriaResults, requiredIds) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
   const psc = criteriaResults.filter(cr => cr.verdict === 'PASS' || cr.verdict === 'SKIP').length
-  const required = (requiredIds || []).map(id => String(id).trim().split(/[\s:]/)[0]).filter(Boolean)
+  const required = (requiredIds || []).map(id => String(id).trim().split(/[\s:,;]/)[0].replace(/\.$/, "")).filter(Boolean)
   const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
     required.some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
   let v
@@ -779,7 +797,7 @@ Output your verdict, criteriaResults, reproduced, gaps, afterEvidence.
   `, { label: `self-heal-validate-${selfHealIteration}`, phase: 'Verdict', schema: REPRODUCER_SCHEMA })
 
   if (revalidateResult?.criteriaResults) {
-    allCriteriaResults = revalidateResult.criteriaResults
+    allCriteriaResults = mergeRevalidated(allCriteriaResults, revalidateResult.criteriaResults)
     latestAfter = { evidence: revalidateResult.afterEvidence, observer: 'reproducer' }
   }
 
