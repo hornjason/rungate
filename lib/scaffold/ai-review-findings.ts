@@ -3732,7 +3732,11 @@ export function repoPathSpelling(value: unknown): string | null {
   p = out.join("/");
   if (p === "") return null;
 
-  return /^(?:[\w.@+-]+\/)*[\w.@+-]+$/.test(p) ? p : null;
+  // `~` is allowed INSIDE a segment (rungate's own claim files are named
+  // `w~4211-x.json`, #4302), but a segment that is only `~`, or a path opening
+  // with `~/`, reads as a home directory and stays refused. Kept identical to
+  // the pattern in `lib/repo-path.ts`; a test pins that they agree.
+  return /^(?:(?!~\/)[\w.@+~-]+\/)*(?!~$)[\w.@+~-]+$/.test(p) ? p : null;
 }
 
 /** What a changed-file list reduced to, split by whether it could be read. */
