@@ -1571,7 +1571,6 @@ test/rule-retirement.test.ts
 test/rule-row-drift.test.ts
 test/rules-frontmatter.test.ts
 test/run-attribution.test.ts
-test/run-branch-restore-exits.test.ts
 test/run-branch-start.test.ts
 test/rungate-upgrade-workflow.test.ts
 test/runner-home-isolation.test.ts
@@ -1650,7 +1649,6 @@ test/ship-skill-name.test.ts
 test/ship-status-vocabulary.test.ts
 test/ship-worktree-allowlist-order.test.ts
 test/single-adjudicator-variance.test.ts
-test/slug-derivation.test.ts
 test/source-anchor-citations.test.ts
 test/source-census.test.ts
 test/source-slice-structural.test.ts

@@ -80,9 +80,13 @@
  * file this module could not read is not a file with no dependents, so:
  *
  *   - nothing changed, nothing scanned, or no test file found -> UNMEASURED
- *   - a changed path that is not on disk -> UNMEASURED, named. Its anchors
- *     cannot be computed at all, and a deletion is exactly when a lifter
- *     breaks.
+ *   - a changed path that is not on disk is read from the base commit the
+ *     caller names (`git show <base>:<path>`, #4238), and reported in
+ *     `readFromBase` as `read from <base7>: <path>`: a deletion is exactly
+ *     when a lifter breaks, and the deleted text is still its anchors. Every
+ *     anchor of such a file is direct, since the whole file is gone.
+ *   - a changed path that is on disk in neither place, or not on disk with no
+ *     base given -> UNMEASURED, named.
  *   - a changed path that is on disk and unreadable -> UNMEASURED, named
  *   - a changed path that is binary -> recorded in `notText` and NOT
  *     unmeasured. A text-anchor router is definitionally not about bytes,
@@ -92,6 +96,7 @@
  * and the caller is told `filesRead` of `filesSeen` either way, because
  * `36/426` and `426/426` are the same PASS when only the verdict is printed.
  */
+import { execFileSync } from "child_process";
 import { readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { dirname, join } from "path";
 
@@ -326,6 +331,8 @@ export interface TextDependentsReading {
   filesSeen: number;
   filesRead: number;
   unreadable: string[];
+  /** #4238: `read from <base7>: <path>` for each changed path that was gone from the tree and read from the base commit. */
+  readFromBase: string[];
 }
 
 /** Repo-relative, forward slashes, no leading `./`. */
@@ -698,16 +705,46 @@ function looksBinary(s: string): boolean {
   return s.slice(0, 8192).includes("\u0000");
 }
 
+/** The full commit id `base` names (a ref or a SHA), or null when it names no commit. */
+function resolveBase(root: string, base: string): string | null {
+  try {
+    return execFileSync("git", ["-C", root, "rev-parse", "--verify", "--end-of-options", `${base}^{commit}`], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/** `git show <base>:<path>`, or null when the base does not hold the path (or git cannot say). */
+function readAtBase(root: string, base: string, path: string): string | null {
+  try {
+    return execFileSync("git", ["-C", root, "show", `${base}:${path}`], {
+      encoding: "utf-8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Which files read any of `changed` as text, and where.
  *
  * `changed` is repo-relative, with new-side hunks where the caller has them.
+ * `base` is the commit a path that is no longer on disk is read from (#4238).
  */
-export function textDependents(root: string, changed: ChangedFile[]): TextDependentsReading {
+export function textDependents(root: string, changed: ChangedFile[], base?: string): TextDependentsReading {
   const unmeasuredReasons: string[] = [];
   const notText: string[] = [];
   const notAnchorable: string[] = [];
   const unreadable: string[] = [];
+  const readFromBase: string[] = [];
+  // Resolved once, and only when a path turns out to be gone from the tree: a ref
+  // like `origin/main` must print as a 7-character commit id, not as its first 7 letters.
+  let baseSha: string | null | undefined;
 
   const empty = (reasons: string[], filesSeen = 0, filesRead = 0): TextDependentsReading => ({
     reading: "UNMEASURED",
@@ -723,6 +760,7 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     filesSeen,
     filesRead,
     unreadable,
+    readFromBase,
   });
 
   if (changed.length === 0) {
@@ -750,18 +788,33 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     }
     const abs = join(root, c.path);
     let source: string;
+    let fromBase = false;
     try {
       source = readFileSync(abs, "utf-8");
     } catch (e) {
       const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
-      unmeasuredReasons.push(
-        missing
-          ? `${c.path} is not on disk, so its anchors cannot be computed — and a file that ` +
-            "was deleted or renamed is precisely when the files that lift it break"
-          : `${c.path} could not be read (${(e as Error).message.split("\n")[0]}), so an empty ` +
-            "dependent list would be an artefact of not looking",
-      );
-      continue;
+      if (missing && base !== undefined && baseSha === undefined) baseSha = resolveBase(root, base);
+      const old = missing && baseSha ? readAtBase(root, baseSha, c.path) : null;
+      if (old !== null) {
+        source = old;
+        fromBase = true;
+        readFromBase.push(`read from ${baseSha!.slice(0, 7)}: ${c.path}`);
+      } else {
+        unmeasuredReasons.push(
+          missing
+            ? `${c.path} is not on disk${
+                base === undefined
+                  ? ""
+                  : baseSha
+                    ? ` or at ${baseSha.slice(0, 7)}`
+                    : ` and --base ${JSON.stringify(base)} names no commit`
+              }, so its anchors cannot be computed — and a file that ` +
+              "was deleted or renamed is precisely when the files that lift it break"
+            : `${c.path} could not be read (${(e as Error).message.split("\n")[0]}), so an empty ` +
+              "dependent list would be an artefact of not looking",
+        );
+        continue;
+      }
     }
     if (looksBinary(source)) {
       notText.push(c.path);
@@ -783,7 +836,8 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
       starts,
       inComment: commentMask(source),
       touched,
-      knowsLines: c.hunks !== undefined,
+      // A file read from the base is wholly gone: no line of it survives to narrow by.
+      knowsLines: c.hunks !== undefined && !fromBase,
     });
   }
 
@@ -1033,6 +1087,7 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     filesSeen,
     filesRead,
     unreadable,
+    readFromBase,
   };
 }
 
