@@ -790,7 +790,6 @@ scripts/board-status-sweep.ts
 scripts/board-walkthrough.ts
 scripts/body-evidence.ts
 scripts/brief-eval-cases.ts
-scripts/build-workflow-launch.ts
 scripts/census-comment-claims.ts
 scripts/census-routing.ts
 scripts/check-action-pins.ts
@@ -1629,8 +1628,6 @@ test/select-affected-tests.test.ts
 test/selection-path-safety.test.ts
 test/self-inflicted-ratio.test.ts
 test/setup-bun-per-runner-home.test.ts
-test/ship-and-heal.test.ts
-test/ship-launch-scriptpath.test.ts
 test/ship-mode.test.ts
 test/ship-never-writes-main.test.ts
 test/ship-phase-ordering-mutation.test.ts
@@ -1652,7 +1649,6 @@ test/spec-collection-recursive.test.ts
 test/spec-compliance-auto.test.ts
 test/spec-compliance-config.test.ts
 test/spec-compliance-probe.test.ts
-test/spec-compliance.test.ts
 test/spec-discovery.test.ts
 test/spec-drift.test.ts
 test/spec-evidence.test.ts
@@ -1811,7 +1807,6 @@ test/workflow-added-section-comment.test.ts
 test/workflow-census.test.ts
 test/workflow-dispatch-trigger.test.ts
 test/workflow-drift-validation.test.ts
-test/workflow-launch-build.test.ts
 test/workflow-mcp-tools.test.ts
 test/workflow-prompt-top-level-cd.test.ts
 test/workflow-provenance-merge.test.ts
@@ -1835,12 +1830,8 @@ test/worktree-repo.test.ts
 test/worktree-sweep.test.ts
 test/zod-version.test.ts
 tsconfig.json
-workflows/batch-ship.js
 workflows/council.js
 workflows/prove.js
-workflows/ship-and-heal.js
-workflows/ship.js
-workflows/ship.run.js
 workflows/verify.js
 hooks/lib/close-account.ts
 lib/board-membership.ts

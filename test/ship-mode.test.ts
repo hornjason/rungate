@@ -237,9 +237,10 @@ describe('#911 AC-2: "harness" forbids direct shipping and "direct" does not', (
     expect(direct).toContain("auto-merge");
   });
 
-  test("the direct rule says the harness is still there, so nobody reads it as a removal", () => {
+  test("the direct rule says the ship workflow was retired by ADR-051, so nobody looks for a launch path", () => {
     expect(direct).toContain('"harness"');
-    expect(direct).toContain("workflows/ship.js");
+    expect(direct).toContain("ADR-051");
+    expect(direct).not.toContain("workflows/ship.js");
   });
 });
 
@@ -511,8 +512,8 @@ describe("#2930: the generated ship rule names the ship-issue skill, and says wh
 
   // Review round 1 of #2937: until ADR-029 step 1 the skill is installed on
   // one machine, so the direct rule must not say it works everywhere.
-  test("the direct rule says the skill launches the workflow where it is installed, not that it works everywhere", () => {
-    expect(direct).toContain("where that skill is installed");
+  test("the direct rule does not claim the skill launches a workflow, which ADR-051 retired", () => {
+    expect(direct).not.toContain("where that skill is installed");
     expect(direct).not.toMatch(/Skill\("ship-issue"\)`? and\s+`?workflows\/ship\.js`? are unchanged and still work/);
   });
 
