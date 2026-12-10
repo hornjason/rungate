@@ -18,7 +18,7 @@
  * treats as a refusal.
  *
  *   bun lib/approval-floor.ts --root . --author <login> --head <sha> \
- *     --reviews-json '<gh pr view --json reviews .reviews>' [--guardrail-file <f>]
+ *     --reviews-json '<gh pr view --json reviews .reviews>' [--ref <base>] [--guardrail-file <f>]
  *
  * `--guardrail-file` supplies the `rungate guardrail-rates --json` reading
  * instead of taking one, which is how a test pins the breaker.
@@ -135,10 +135,16 @@ function flag(argv: readonly string[], name: string): string | undefined {
 }
 
 /** Take the guardrail reading: from a file when given, else from `scripts/guardrail-rates.ts`. */
-function guardrailOf(root: string, file: string | undefined): GuardrailReading {
+function guardrailOf(root: string, file: string | undefined, ref?: string): GuardrailReading {
   if (file !== undefined) return JSON.parse(readFileSync(file, "utf-8")) as GuardrailReading;
   const script = join(import.meta.dir, "..", "scripts", "guardrail-rates.ts");
-  const r = Bun.spawnSync(["bun", script, "--json", "--project-root", root], { stdout: "pipe", stderr: "pipe" });
+  // #4278: the window is read on the ref the caller names (the pull request's
+  // base), never on the checkout's HEAD, which at a pin is the PR's own branch:
+  // an in-branch revert the squash drops would read as a revert on main.
+  const r = Bun.spawnSync(
+    ["bun", script, "--json", "--project-root", root, ...(ref !== undefined ? ["--ref", ref] : [])],
+    { stdout: "pipe", stderr: "pipe" },
+  );
   if (r.exitCode !== 0) {
     throw new Error(`guardrail-rates exited ${r.exitCode}: ${new TextDecoder().decode(r.stderr).trim()}`);
   }
@@ -150,13 +156,13 @@ export function main(argv: readonly string[]): number {
   const head = flag(argv, "head");
   const reviewsJson = flag(argv, "reviews-json");
   if (author === undefined || !head || reviewsJson === undefined) {
-    console.error("usage: approval-floor --author <login> --head <sha> --reviews-json <json> [--root <dir>] [--guardrail-file <f>]");
+    console.error("usage: approval-floor --author <login> --head <sha> --reviews-json <json> [--root <dir>] [--ref <ref>] [--guardrail-file <f>]");
     return 1;
   }
   try {
     const reviews = JSON.parse(reviewsJson) as PrReview[];
     if (!Array.isArray(reviews)) throw new Error("--reviews-json is not a list");
-    const breaker = readBreaker(guardrailOf(resolve(flag(argv, "root") ?? process.cwd()), flag(argv, "guardrail-file")));
+    const breaker = readBreaker(guardrailOf(resolve(flag(argv, "root") ?? process.cwd()), flag(argv, "guardrail-file"), flag(argv, "ref")));
     console.log(JSON.stringify(approvalFloorReading({ breaker, reviews, prAuthor: author, head })));
     return 0;
   } catch (e) {

@@ -131,3 +131,79 @@ describe("ADR-049: the command a pin spawns", () => {
   });
 
 });
+
+// #4278 (CRC-F5): the breaker reads the revert window on the PULL REQUEST'S BASE.
+// At a pin the checkout's HEAD is the PR's own branch, and a squash merge drops
+// an in-branch revert of the PR's own commit, so counting it opened the breaker
+// on a revert main never gets. The fixtures are real git repositories; the
+// window is the CLI's default (the 30 days to now), so the dates are relative.
+describe("#4278: the breaker's revert window is the base, not the branch HEAD", () => {
+  const dirs: string[] = [];
+  const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const git = (cwd: string, args: string[], daysAgo?: number): void => {
+    const date = daysAgo === undefined ? undefined : new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+    const r = Bun.spawnSync(
+      ["git", "-c", "user.email=f@example.invalid", "-c", "user.name=F", "-c", "commit.gpgsign=false", "-C", cwd, ...args],
+      { env: date ? { ...GIT_ENV, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date } : GIT_ENV, stdout: "pipe", stderr: "pipe" },
+    );
+    if (r.exitCode !== 0) throw new Error(`fixture git ${args.join(" ")}: ${new TextDecoder().decode(r.stderr)}`);
+  };
+  let seq = 0;
+  const commit = (cwd: string, message: string, daysAgo: number): void => {
+    writeFileSync(join(cwd, `f${seq++}.txt`), `${seq}\n`);
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-q", "-m", message], daysAgo);
+  };
+  /** `main` holds two merges in the previous window and two in the current; the PR branch is checked out. */
+  function fixture(onBase?: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "rg-approval-floor-base-"));
+    dirs.push(dir);
+    git(dir, ["init", "-q", "-b", "main"]);
+    commit(dir, "The first change (#1)", 45);
+    commit(dir, "The second change (#2)", 44);
+    commit(dir, "The third change (#3)", 10);
+    if (onBase !== undefined) commit(dir, onBase, 9);
+    git(dir, ["checkout", "-q", "-b", "pr"]);
+    commit(dir, "The pull request's change (#5)", 8);
+    commit(dir, 'Revert "The pull request\'s change (#5)"', 7);
+    return dir;
+  }
+  const ask = (dir: string, ...more: string[]) => {
+    const log = console.log, err = console.error;
+    const out: string[] = [];
+    console.log = (s: string) => void out.push(String(s));
+    console.error = () => {};
+    try {
+      const code = main(["--root", dir, "--author", "rungate-bot", "--head", HEAD, "--reviews-json", "[]", ...more]);
+      return { code, reading: code === 0 ? JSON.parse(out.join("\n")) : null };
+    } finally { console.log = log; console.error = err; }
+  };
+
+  test("an in-branch revert of the PR's own commit opens the breaker on HEAD, and not on the base", () => {
+    const dir = fixture();
+    const onHead = ask(dir);
+    expect(onHead.code).toBe(0);
+    expect(onHead.reading.refuse, "the control: without --ref the fixture reads the branch's revert, as at e6ceba3d6").toBe(true);
+    const onBase = ask(dir, "--ref", "main");
+    expect(onBase.code).toBe(0);
+    expect(onBase.reading.refuse, "--ref main still counted the revert only the PR branch holds").toBe(false);
+  }, 60_000);
+
+  test("a revert that IS on the base opens the breaker whichever ref is read", () => {
+    const dir = fixture('Revert "The third change (#3)" (#4)');
+    const onBase = ask(dir, "--ref", "main");
+    expect(onBase.code).toBe(0);
+    expect(onBase.reading.refuse).toBe(true);
+  }, 60_000);
+
+  test("a base ref that cannot be read is UNMEASURED, not a shut breaker", () => {
+    const dir = fixture();
+    const r = ask(dir, "--ref", "no-such-ref");
+    expect(r.code).toBe(0);
+    expect(r.reading.state, "an unreadable base was read as a measured breaker").toBe("UNMEASURED");
+  }, 60_000);
+
+  test("cleanup", () => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+});

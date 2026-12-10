@@ -1196,3 +1196,78 @@ describe("SC-2792: verify-merge-ref reads the repository it is in, and runs as r
     expect(SOURCE).not.toMatch(/["'`]hornjason\//);
   });
 });
+
+// #4278 (CRC-F5): at a pin the checkout's HEAD is the pull request's own branch,
+// so the breaker's revert window is read on the pull request's BASE, fetched from
+// the remote. The fixtures are real repositories, and nothing passes
+// `--guardrail-file`, so the live `guardrail-rates` runs.
+describe("#4278: the breaker is read on the pull request's base, not the checkout's HEAD", () => {
+  let root = "";
+  let checkout = "";
+  let head = "";
+  const GENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const g = (cwd: string, args: string[], daysAgo?: number) => {
+    const date = daysAgo === undefined ? undefined : new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+    const r = Bun.spawnSync(
+      ["git", "-c", "user.email=f@example.invalid", "-c", "user.name=F", "-c", "commit.gpgsign=false", "-C", cwd, ...args],
+      { env: date ? { ...GENV, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date } : GENV, stdout: "pipe", stderr: "pipe" },
+    );
+    if (r.exitCode !== 0) throw new Error(`fixture git ${args.join(" ")}: ${new TextDecoder().decode(r.stderr)}`);
+    return new TextDecoder().decode(r.stdout).trim();
+  };
+  let n = 0;
+  const commit = (message: string, daysAgo: number) => {
+    writeFileSync(join(checkout, `f${n++}.txt`), `${n}\n`);
+    g(checkout, ["add", "-A"]);
+    g(checkout, ["commit", "-q", "-m", message], daysAgo);
+  };
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "rg-mergeref-base-"));
+    const bare = join(root, "hornjason", "rungate.git");
+    checkout = join(root, "checkout");
+    mkdirSync(join(root, "hornjason"), { recursive: true });
+    mkdirSync(checkout, { recursive: true });
+    g(root, ["init", "--bare", "-q", bare]);
+    g(checkout, ["init", "-q", "-b", "main"]);
+    commit("The first change (#1)", 45);
+    commit("The second change (#2)", 44);
+    commit("The third change (#3)", 10);
+    g(checkout, ["remote", "add", "origin", bare]);
+    g(checkout, ["push", "-q", "origin", "main"]);
+    // The PR branch carries a commit and its own revert; a squash merge drops both.
+    g(checkout, ["checkout", "-q", "-b", "rg/planted"]);
+    commit("The pull request's change (#5)", 8);
+    commit('Revert "The pull request\'s change (#5)"', 7);
+    g(checkout, ["push", "-q", "origin", "rg/planted"]);
+    head = g(checkout, ["rev-parse", "HEAD"]);
+  });
+  afterAll(() => {
+    try { rmSync(root, { recursive: true, force: true }); } catch {}
+  });
+
+  const asked = (payload: Record<string, unknown>, name: string) => {
+    const gh = plantGh(join(root, name), { state: "OPEN", headRefName: "rg/planted", headRefOid: head, mergeCommit: null, ...payload });
+    const bare = join(root, "hornjason", "rungate.git");
+    const r = Bun.spawnSync(["bun", SCRIPT, "--pr", "1", "--remote", bare], {
+      cwd: checkout, env: { ...process.env, PATH: `${gh}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe",
+    });
+    return { code: r.exitCode, out: new TextDecoder().decode(r.stdout).trim(), err: new TextDecoder().decode(r.stderr).trim() };
+  };
+
+  test("an in-branch revert the squash drops does not open the breaker: the base is what is read", () => {
+    const r = asked({ baseRefName: "main" }, "base-main");
+    expect(r.err, "the PR branch's own revert was read as a revert on main").not.toContain("BREAKER_OPEN");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toBe(head);
+  }, 120_000);
+
+  test("a base the remote cannot give, or one the PR does not name, is UNMEASURED and refuses", () => {
+    for (const [name, payload] of [["base-gone", { baseRefName: "no-such-branch" }], ["base-unnamed", {}]] as const) {
+      const r = asked(payload, name);
+      expect(r.code, `${name}: ${r.err}`).toBe(REFUSE_EXIT);
+      expect(r.err, name).toContain("UNMEASURED: the breaker was not read");
+      expect(r.out, name).toBe("");
+    }
+  }, 120_000);
+});
