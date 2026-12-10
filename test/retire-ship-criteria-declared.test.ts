@@ -1,7 +1,7 @@
 /**
  * #4280: the ship pipeline's `workflows/ship.js contains [...]` criteria
  * stay retired. The criterion this serves is the one in CODE-REVIEW-CONVERGENCE-SPEC.md
- * numbered CRC-M21, and this file does NOT claim it yet: nine surviving test
+ * numbered CRC-M21, and this file does NOT claim it yet: eight surviving test
  * files still claim ten retired ids in a declaring position (RESIDUAL_CLAIMS
  * below). The residual sweep ADR-051 files separately empties that list; the
  * change that does adds the declaring claim here and ticks the criterion.
@@ -45,7 +45,7 @@ const CRITERION = /^\s*- \[([ xX])\] ([A-Za-z0-9][A-Za-z0-9._-]*): (.*)$/;
 // `workflows/ship.js must NOT contain [`, `workflows/ship.js GRADE phase does
 // not contain [`, and the same for the three sibling files.
 const SAYS_CONTAINS =
-  /\b(?:workflows\/)?(?:ship|ship\.run|ship-and-heal|batch-ship)\.js\s+(?:[A-Z]+ phase\s+)?(?:(?:must NOT|does not|not|and not)\s+)?contains?\b/;
+  /\b(?:workflows\/)?(?:ship|ship\.run|ship-and-heal|batch-ship)\.js`?\s+(?:[A-Z]+ phase\s+)?(?:(?:must not|does not|not|and not)\s+)?contains?\b/i;
 const SUPERSEDED = /^SUPERSEDED by\b/;
 
 /** Every criterion line in `content` that says a ship workflow file contains something. */
@@ -98,7 +98,7 @@ describe("the ship criteria stay retired (#4280)", () => {
   const lines = specs.flatMap(s => shipContainsLines(s.file, s.content));
 
   test("the reading finds the retired criteria, so the cases below are not vacuous", () => {
-    expect(lines.length, "no criterion says a ship workflow file contains anything").toBeGreaterThan(40);
+    expect(lines.length, "no criterion says a ship workflow file contains anything").toBeGreaterThan(70);
   });
 
   test("no ticked criterion says a ship workflow file contains something", () => {
@@ -149,7 +149,7 @@ describe("the ship criteria stay retired (#4280)", () => {
     expect(
       fresh,
       "a test claims a retired criterion in a declaring position: move the id out of it " +
-        "(.claude/rules/claiming-sc-coverage.md) or delete the test; do not bank it",
+        "(.claude/rules/claiming-sc-coverage.md) or delete the test; do not add it to RESIDUAL_CLAIMS",
     ).toEqual([]);
   });
 
@@ -187,7 +187,7 @@ describe("the ship criteria stay retired (#4280)", () => {
       const section = notAdoptedSection(SPEC);
       expect(hasRowFor(section, "SC-9002")).toBe(true);
       expect(hasRowFor(section, "SC-9003")).toBe(false);
-      expect(hasRowFor(section, "SC-900")).toBe(false);
+      expect(hasRowFor("| SC-90021 — a longer id | x |", "SC-9002")).toBe(false);
     });
   });
 });
