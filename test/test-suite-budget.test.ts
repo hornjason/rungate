@@ -25,7 +25,7 @@
  * 30-minute window cannot constrain a 41-minute run. The run id bounds it
  * instead — a new ship run is a new id and a fresh ceiling.
  *
- * Covers SC-640..SC-644 of HARNESS-STANDARD.md.
+ * Covers SC-640, SC-641 of HARNESS-STANDARD.md.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, utimesSync } from "fs";
@@ -180,7 +180,7 @@ describe("#194 SC-641: a run longer than the window still counts", () => {
   });
 });
 
-describe("#194 SC-643: a corrupt counter is visible, and fails closed", () => {
+describe("#194: a corrupt counter is visible, and fails closed", () => {
   test("a corrupt run counter spends the budget rather than granting it", () => {
     // The issue reported "corrupt returns a FULL budget" at
     // lib/test-suite-lock.ts:467. That was already fixed for the per-worker
@@ -222,7 +222,7 @@ describe("#194 SC-643: a corrupt counter is visible, and fails closed", () => {
   });
 });
 
-describe("#194 SC-642: a guard that cannot evaluate says so", () => {
+describe("#194: a guard that cannot evaluate says so", () => {
   const HOOK = join(import.meta.dir, "..", "hooks", "TestSuiteGuard.hook.ts");
 
   test("the silent catch is gone", () => {

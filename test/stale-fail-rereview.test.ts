@@ -1,5 +1,5 @@
 /**
- * Covers SC-864, SC-865, SC-866, SC-867 (HARNESS-STANDARD.md).
+ * Covers SC-864, SC-865, SC-866 (HARNESS-STANDARD.md).
  *
  * #244, split out of #171 — a stale security FAIL could not be re-reviewed,
  * so the run refused on findings about code the branch had moved past.
@@ -187,7 +187,7 @@ describe("#244 SC-866: a re-review that did not pass refuses, whatever it return
   });
 });
 
-describe("#244 SC-867: exhaustion holding findings refuses under its own name", () => {
+describe("#244: exhaustion holding findings refuses under its own name", () => {
   test("rounds spent on a verdict that is still not a PASS", () => {
     expect(securityRefusalName(FAILING, 1)).toBe(SECURITY_FINDINGS_OUTLIVED_REREVIEW);
     expect(securityRefusalName(FAILING, 2)).toBe(SECURITY_FINDINGS_OUTLIVED_REREVIEW);
