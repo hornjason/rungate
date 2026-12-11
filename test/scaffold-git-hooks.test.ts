@@ -124,7 +124,7 @@ describe("rungate install-hooks (#4292)", () => {
     test("a second --project-root naming a different folder is refused", () => {
       const { a, b, run } = runFromA((a, b) => ["--project-root", a, "--project-root", b]);
       expect(run.status, run.stdout).toBe(1);
-      expect(run.stderr).toContain("--project-root");
+      expect(run.stderr).toContain("names two folders");
       expect(run.stdout).not.toContain("CREATED");
       expect(hookWritten(a)).toBe(false);
       expect(hookWritten(b)).toBe(false);
