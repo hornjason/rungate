@@ -232,8 +232,9 @@ export interface WorktreeState {
   readonly dirty: boolean | null;
   /**
    * #4372: git printed `prunable` for this registration AND its directory is
-   * not on disk. A directory that is gone cannot hold uncommitted work, so
-   * this is a reading, not a failure to read: kept apart from `dirty: null`,
+   * not on disk. Nothing at that path can hold uncommitted work (a directory
+   * moved elsewhere is not read, and the report says so), so this is a
+   * reading, not a failure to read: kept apart from `dirty: null`,
    * which stays "a status that threw for some other reason".
    */
   readonly gone?: boolean;
@@ -281,8 +282,10 @@ export function issuesWithUncommittedWork(
 export function goneWorktreeLines(repoRoot: string, gone: readonly WorktreeState[]): string[] {
   if (gone.length === 0) return [];
   const lines = [
-    `  ${gone.length} worktree registration(s) point at a directory that is gone. They cannot hold ` +
-      `uncommitted work, so they are not counted UNMEASURED. This only reports; run each command to drop its registration:`,
+    `  ${gone.length} worktree registration(s) point at a directory that is gone. Nothing at that path ` +
+      `can hold uncommitted work, so they are not counted UNMEASURED. If the directory was moved or sits on an ` +
+      `unmounted volume, the work is there and this tool does not read it: look before you remove. ` +
+      `This only reports; run each command to drop its registration:`,
   ];
   for (const s of gone) {
     const branchNote =

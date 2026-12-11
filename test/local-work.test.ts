@@ -530,7 +530,10 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
       expect(text).toContain(`git -C '${repo}' worktree remove '${gone[0]!.path}'`);
       expect(text).toContain("rg/4242-gone");
       expect(text).toContain("the branch stays");
-      expect(text).toContain("cannot hold uncommitted work");
+      expect(text).toContain("Nothing at that path can hold uncommitted work");
+      expect(text, "a moved directory's work is not read; the line must say so").toContain(
+        "moved or sits on an unmounted volume",
+      );
       expect(text).not.toContain("prune");
       expect(text).not.toContain("--force");
       expect(goneWorktreeLines(repo, [])).toEqual([]);
