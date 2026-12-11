@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ledgerBlock, ledgerRounds, reshapeThreads, selectRound } from "../lib/ai-review-replay";
+import { ledgerBlock, ledgerRounds, reshapeThreads, selectRound, splitIssueNumbers } from "../lib/ai-review-replay";
 import { AI_REVIEW_LEDGER_COMMENT_MARKER, carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -172,5 +172,131 @@ describe("#4365: --replay reads the ledger and the live threads, and runs the sp
     expect(r.err).toContain("no round 9");
     expect(r.code).not.toBe(0);
   });
+
+  test("an unknown flag (`--rond 1`) is refused: UNMEASURED, non-zero, never a silent default to the last round", async () => {
+    world = { comments: [ledgerOnBot(LEDGER)], threads: [thread(LATE, "split to #99")] };
+    const r = await replay(["--rond", "1"]);
+    expect(r.err).toContain("UNMEASURED");
+    expect(r.out).not.toContain("outcome: CLEAN");
+    expect(r.code).not.toBe(0);
+  });
 });
+
+/**
+ * The workflow keeps its own jq. These tests cut each program out of `.github/workflows/ai-review.yml`
+ * by regex and run it with jq over messy inputs, then compare it with the module, so the two cannot
+ * drift apart without a test going red. A regex that matches nothing fails the test (the cut is asserted).
+ */
+const WORKFLOW = readFileSync(join(ROOT, ".github", "workflows", "ai-review.yml"), "utf8");
+
+function program(re: RegExp, group = 1): string {
+  const m = WORKFLOW.match(re);
+  expect(m, `the workflow no longer holds a program matching ${re}`).not.toBeNull();
+  return (m as RegExpMatchArray)[group];
+}
+
+function jq(args: string[], input: string): string {
+  const r = spawnSync("jq", args, { input, encoding: "utf8" });
+  expect(r.status, `jq failed: ${r.stderr}`).toBe(0);
+  return r.stdout;
+}
+
+const FENCED_JQ = program(/fenced=\$\(printf '%s' "\$\{selected\}" \| jq -r --arg m '[^']*' --arg f '[^']*' '([^']*)'/);
+const READING_JQ = program(/reading=\$\(printf '%s' "\$\{fenced\}" \| jq -r --arg d "\$\{digest\}" '([^']*)'/);
+const ROUND_JQ = program(/--argjson at "\$\{last_round\}" '([^']*)' > "\$\{replay_payload\}"/);
+const THREADS_JQ = program(/--argjson acc "\$\{threads_acc\}" \\\n\s*'([^']*)'\)/);
+const NUMS_JQ = program(/nums=\$\(printf '%s' "\$\{acc\}" \| jq -r '([^']*)' 2>/);
+const MARKER = "<!-- rungate:ai-review-ledger:v1 -->";
+
+describe("#4365: the module and the workflow's jq read the same inputs the same way", () => {
+  const BODIES: Array<[string, string]> = [
+    ["a plain ledger", ledgerComment([{ round: 1, verdict: "BLOCK", findings: [] }])],
+    ["the marker twice", `${MARKER}\nfirst\n${MARKER}\n\n\`\`\`json\n{"rounds":[{"round":1}]}\n\`\`\`\n`],
+    ["two fences, the first one read", `${MARKER}\n\`\`\`json\n[{"round":1}]\n\`\`\`\ntext\n\`\`\`json\n[{"round":2}]\n\`\`\`\n`],
+    ["no marker", "```json\n[]\n```\n"],
+    ["no fence", `${MARKER}\nnothing here`],
+    ["a fence that never closes", `${MARKER}\n\`\`\`json\n[{"round":1}]`],
+    ["a fence line with nothing after it", `${MARKER}\n\`\`\`json`],
+  ];
+
+  for (const [name, body] of BODIES) {
+    test(`the fenced ledger block, ${name}`, () => {
+      const r = spawnSync("jq", ["-r", "--arg", "m", MARKER, "--arg", "f", "```json", FENCED_JQ], {
+        input: JSON.stringify({ body }),
+        encoding: "utf8",
+      });
+      const mine = ledgerBlock(body);
+      if (r.status === 0) expect(mine).toBe(r.stdout.slice(0, -1));
+      else expect(mine, "jq errored, so the module must read no block").toBeNull();
+    });
+  }
+
+  // Out of order, a fractional round, a duplicate round, null and false findings, a missing verdict, junk entries.
+  const MESSY: unknown[] = [
+    { round: 3, verdict: "BLOCK", findings: [{ n: 3 }] },
+    "junk",
+    { round: 1, verdict: "BLOCK", findings: [{ n: 1 }] },
+    { round: 2.5, findings: null },
+    { round: 2, verdict: "BLOCK", findings: false },
+    { round: 2, verdict: "PASS", findings: [{ n: "second 2" }] },
+    { verdict: "BLOCK", findings: [{ n: "no number" }] },
+    { round: "4", verdict: "BLOCK", findings: [{ n: "string round" }] },
+    null,
+  ];
+
+  test("the default round, and the round chosen, match the workflow's reading and round filters", () => {
+    for (const shape of ["array", "object"] as const) {
+      const block = JSON.stringify(shape === "array" ? MESSY : { rounds: MESSY });
+      const reading = jq(["-r", "--arg", "d", "", READING_JQ], block).trim().split(" ");
+      const rounds = ledgerRounds(block) as Record<string, unknown>[];
+      const last = selectRound(rounds, null);
+      expect(last.ok).toBe(true);
+      expect(String(last.ok && last.round), `${shape}: the default last round`).toBe(reading[1]);
+      for (const at of [1, 2, 3]) {
+        const theirs = JSON.parse(jq(["-c", "--argjson", "at", String(at), ROUND_JQ], block));
+        const mine = selectRound(rounds, at);
+        expect(mine.ok, `${shape}: round ${at}`).toBe(true);
+        expect(mine.ok && mine.payload, `${shape}: round ${at}`).toEqual(theirs);
+      }
+    }
+  });
+
+  test("a round the ledger does not hold is a reason here and `{}` there, never a payload", () => {
+    const rounds = ledgerRounds(JSON.stringify(MESSY)) as Record<string, unknown>[];
+    expect(selectRound(rounds, 9).ok).toBe(false);
+    expect(JSON.parse(jq(["-c", "--argjson", "at", "9", ROUND_JQ], JSON.stringify(MESSY)))).toEqual({ findings: [], verdict: null });
+  });
+
+  const NODES: unknown[] = [
+    { id: "A", isResolved: false, comments: { nodes: [{ body: "root", author: { __typename: "Bot", login: "b" } }, { body: "split to #5", author: { __typename: "User", login: "u" } }, { body: null, author: null }] } },
+    { id: "B", isResolved: true, comments: { nodes: [] } },
+    { id: "C", isResolved: false },
+    { id: "D", comments: { nodes: [{ body: "only the root" }] } },
+  ];
+
+  test("the thread reshape equals the workflow's jq, node by node", () => {
+    const response = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: NODES } } } } });
+    const theirs = JSON.parse(jq(["-c", "--argjson", "acc", "[]", THREADS_JQ], response));
+    expect(reshapeThreads(NODES)).toEqual(theirs);
+  });
+
+  test("the split issue numbers equal the workflow's: distinct, string-sorted, capped at ten", () => {
+    const body = (nums: string[]) => nums.map((n) => `split to #${n}`).join(", ");
+    const replies = (b: string) => [{ body: b, bot: false, login: "u" }];
+    const many = Array.from({ length: 12 }, (_, i) => String(i + 1));
+    const cases: Json[][] = [
+      [{ replies: replies("Split To #3, and again split to #3") }, { replies: replies("split to #10") }, { replies: replies("split to #2") }],
+      [{ replies: replies(body(many)) }],
+      [{ replies: [{ body: null }, "junk", { body: 4 }] }, { replies: null }, "junk" as unknown as Json, {}],
+    ];
+    for (const threads of cases) {
+      const theirs = jq(["-r", NUMS_JQ], JSON.stringify(threads)).split("\n").filter((l) => l !== "");
+      expect(splitIssueNumbers(threads)).toEqual(theirs);
+    }
+    expect(splitIssueNumbers([{ replies: replies("Split To #3, split to #10, split to #2") }])).toEqual(["10", "2", "3"]);
+    expect(splitIssueNumbers([{ replies: replies(body(many)) }])).toHaveLength(10);
+  });
+});
+
+type Json = Record<string, unknown>;
 
