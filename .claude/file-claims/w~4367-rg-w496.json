@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4367-rg-w496",
+      "paths": [
+        "scripts/install-hooks.ts",
+        "test/scaffold-git-hooks.test.ts",
+        "lib/cli-commands.ts"
+      ],
+      "issue": 4367
+    }
+  ]
+}
