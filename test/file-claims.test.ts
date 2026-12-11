@@ -552,18 +552,68 @@ describe("#1413: --claim refuses to write a registry the reader cannot read", ()
     }
   });
 
-  test("CONTROL: a second claim by the same owner REPLACES the first", () => {
-    // The registry is a set of owners, not an append log. Two rows for one
-    // branch would both have to be released, and the second release would
-    // find nothing.
+  test("a second claim by the same owner MERGES into the first (#4432)", () => {
+    // Still one row per owner (two rows for one branch would both have to be
+    // released), but the row keeps the paths the first call claimed: a
+    // replace silently uncovered files the branch was still writing.
     const dir = mkdtempSync(join(tmpdir(), "rg1413-"));
     try {
       run(dir, "--claim", "lib/a.ts", "--owner", "rg/x");
-      run(dir, "--claim", "lib/b.ts", "--owner", "rg/x");
+      const r = run(dir, "--claim", "lib/b.ts", "--owner", "rg/x");
+      expect(r.stdout).toContain("claimed 1 new path(s) for rg/x (2 in the claim; kept lib/a.ts)");
       const back = readTree(dir);
       if (back.status !== "read") throw new Error(back.reason);
       expect(back.claims).toHaveLength(1);
-      expect(back.claims[0].paths).toEqual(["lib/b.ts"]);
+      expect(back.claims[0].paths).toEqual(["lib/a.ts", "lib/b.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("claiming a path twice reads it once and says 0 new (#4432)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg1413-"));
+    try {
+      run(dir, "--claim", "lib/a.ts", "--owner", "rg/x");
+      const r = run(dir, "--claim", "lib/a.ts", "--owner", "rg/x");
+      expect(r.stdout).toContain("claimed 0 new path(s) for rg/x (1 in the claim; kept lib/a.ts)");
+      const back = readTree(dir);
+      if (back.status !== "read") throw new Error(back.reason);
+      expect(back.claims[0].paths).toEqual(["lib/a.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a first claim keeps its old output and a later --issue replaces, none keeps (#4432)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg1413-"));
+    try {
+      const first = run(dir, "--claim", "lib/a.ts", "--owner", "rg/x", "--issue", "1", "--note", "n1");
+      expect(first.stdout).toContain("claimed 1 path(s) for rg/x.");
+      run(dir, "--claim", "lib/b.ts", "--owner", "rg/x", "--issue", "2");
+      let back = readTree(dir);
+      if (back.status !== "read") throw new Error(back.reason);
+      expect(back.claims[0].issue).toBe(2);
+      expect(back.claims[0].note).toBe("n1");
+      run(dir, "--claim", "lib/c.ts", "--owner", "rg/x");
+      back = readTree(dir);
+      if (back.status !== "read") throw new Error(back.reason);
+      expect(back.claims[0].issue).toBe(2);
+      expect(back.claims[0].paths).toEqual(["lib/a.ts", "lib/b.ts", "lib/c.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an unreadable existing claim file refuses and is left byte-for-byte (#4432)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg1413-"));
+    try {
+      mkdirSync(join(dir, FILE_CLAIMS_DIR), { recursive: true });
+      const file = join(dir, claimFilePath("rg/x"));
+      const garbage = "{ not json";
+      writeFileSync(file, garbage);
+      const r = run(dir, "--claim", "lib/b.ts", "--owner", "rg/x");
+      expect(r.status).not.toBe(0);
+      expect(readFileSync(file, "utf-8")).toBe(garbage);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
