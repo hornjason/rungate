@@ -22,7 +22,8 @@
  *
  * A run gives bun a per-test timeout (#3924): `--timeout <ms>`, default LOCAL_TIMEOUT_MS. Bun's
  * own 5,000 ms holds on CI's quiet runner and false-fails on a loaded laptop; CI runs
- * `bun test` and keeps it. The first line names the budget, and a test that failed by
+ * `bun test` and keeps it. The first line names the budget, the second (#4399) is the
+ * `bun test --timeout <ms> <files>` line it spawns, and a test that failed by
  * timing out is reported as a timeout. `--print` is unchanged: the bare `bun test` line.
  *
  * A run (#3663) prints the log path first, then one `agent-test: suite …` line as
@@ -226,6 +227,8 @@ if (argv.includes("--print")) {
 const logPath = flag("log") ?? join(mkdtempSync(join(tmpdir(), "rg-agent-test-")), "agent-test.log");
 writeFileSync(logPath, "");
 console.log(`agent-test: log ${logPath} — per-test timeout ${timeoutMs} ms (CI keeps bun's 5000 ms)${argv.includes("--real-home") ? " — HOME is the real one" : " — HOME is a fixture"}`);
+// #4399: the command bun is given, so a body that fences this output holds the project's test command.
+console.log(`agent-test: runs bun test --timeout ${timeoutMs} ${tests.map(arg).map(quote).join(" ")}`);
 
 const SUITE_HEADER = /^(\S.*\.[cm]?[jt]sx?):$/; // bun prints `path:` before a file's tests
 const stripTime = (t: string) => t.replace(/ \[[\d.]+m?s\]$/, "");

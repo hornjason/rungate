@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: e174aa913d850b5e
+generated-sha: 003c17df70d71b89
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -36,8 +36,9 @@ remote.
    run `bun scripts/agent-test.ts`, and see it fail for the
    right reason. Commit it. Then make the change and run the same tests until
    it passes, and commit it. CI's `test` job runs the full suite (`bun test`) on every pull request.
-   Keep that command and its verbatim output for the pull request body: "the
-   tests pass" is a claim, and the output is the evidence.
+   Keep that command and its verbatim output for the pull request body, in one fenced
+   block with the command on its first line: `closing-references` looks for exactly that
+   (CRC-A1), and "the tests pass" is a claim where the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review the diff `git diff origin/HEAD...`
    prints (committed work only), given only that diff and the issue, not your
@@ -55,7 +56,7 @@ remote.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
-   test command with its verbatim output, and the review's findings under
+   test command with its verbatim output (the one fenced block from step 4), and the review's findings under
    the heading `## Pre-PR review`, or a line under that heading saying it
    found none. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
    `closing-references` also needs, for each one, either this PR ticks it
