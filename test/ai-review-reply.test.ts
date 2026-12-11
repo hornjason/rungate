@@ -582,7 +582,7 @@ describe("ai-review-reply --split (#4305)", () => {
     function ballots(denied: string | null): string {
       const d = mkdtempSync(join(tmpdir(), "ai-review-reply-ballots-"));
       const pairs = SUMMARIES.flatMap(s =>
-        SUMMARIES.filter(o => o !== s).map(o => ({ file: "scripts/install-hooks.ts", summary: s, threadKey: keyFor(o), same: s !== denied })),
+        SUMMARIES.filter(o => o !== s).map(o => ({ file: "scripts/install-hooks.ts", summary: s, threadKey: keyFor(o), same: (s === denied) === (o === denied) })),
       );
       for (const n of [1, 2, 3]) writeFileSync(join(d, `verifier-${n}.json`), JSON.stringify({ pairs }));
       return d;

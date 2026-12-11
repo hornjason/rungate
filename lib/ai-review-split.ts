@@ -163,7 +163,8 @@ export interface SameFindingQuery {
 /**
  * #4196: the questions `sameFindingVerifierFromBallots` can only answer if a
  * ballot holds them. For each finding, every thread `splitDemotionFromThreads`
- * would put to its verifier: a single-key thread with an open pipeline-account
+ * would put to its verifier: a thread (single-key, or shared where every key
+ * sits at the finding's file and line text, #4356) with an open pipeline-account
  * `split to #N` reply, not the finding's own key, whose file and line text equal
  * the finding's (#4089), or whose id the finding's `carries` names (#3979). One
  * selection rule in one place is not possible (the gate selects inline), so a
@@ -341,10 +342,10 @@ export function splitDemotionFromThreads(
     if (key === null) return { demote: false, reason: "the finding has no key to find its thread by" };
     const threads = splitThreads(text, pipelineAccount);
     if (typeof threads === "string") return { demote: false, reason: threads };
-    // The full key, and only on a thread that holds this finding alone: a thread
-    // shared by two findings at one file:line cannot say which one the reply
-    // split, so both keep blocking. A `carries` id is added below only where a
-    // verifier confirms it (#3979).
+    // The full key, and only on a thread that holds this finding alone. A thread
+    // shared by several keys is put to the verifier below (#4356), never taken
+    // by key alone. A `carries` id is added below only where a verifier
+    // confirms it (#3979).
     const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true }> = threads
       .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));

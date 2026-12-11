@@ -565,7 +565,8 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
     });
 
     test("one key the verifier does not confirm keeps blocking, and its reason says it was not confirmed", () => {
-      const verifier = (f: unknown) => summaryOf(f) !== summaryOf(R3);
+      // symmetric by pair, as a ballot is: R3 is the same finding only as itself
+      const verifier = (f: unknown, k: string) => (summaryOf(f) === summaryOf(R3)) === (k === keyOf(R3));
       expect(readWith(three(), R1, verifier).outcome).toBe("CLEAN");
       expect(readWith(three(), R2, verifier).outcome).toBe("CLEAN");
       const r = readWith(three(), R3, verifier);
