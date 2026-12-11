@@ -103,7 +103,7 @@ function ledgerOnBot(body: string): unknown {
   return { id: nextCommentId++, user: { type: "Bot", login: "github-actions[bot]" }, body };
 }
 
-async function replay(extra: string[] = []): Promise<{ code: number | null; out: string; err: string }> {
+async function replay(extra: string[] = [], envOver: Record<string, string> = {}): Promise<{ code: number | null; out: string; err: string }> {
   const proc = Bun.spawn(["bun", WRAPPER, "--replay", "--repo", "o/r", "--pr", "7", ...extra], {
     cwd: ROOT,
     env: {
@@ -113,6 +113,7 @@ async function replay(extra: string[] = []): Promise<{ code: number | null; out:
       AI_REVIEW_LEDGER_API: `http://localhost:${server.port}`,
       AI_REVIEW_GRAPHQL_URL: `http://localhost:${server.port}/graphql`,
       AI_REVIEW_CHECKOUT_ROOT: work,
+      ...envOver,
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -164,6 +165,15 @@ describe("#4365: --replay reads the ledger and the live threads, and runs the sp
     expect(r.err).toContain("cannot be established");
     expect(r.out).not.toContain("outcome: CLEAN");
     expect(r.out).not.toContain(REPLAY_LINE);
+    expect(r.code).not.toBe(0);
+  });
+
+  test("AI_REVIEW_CHECKOUT_ROOT unset: UNMEASURED, never an outcome read from the current directory (ai-review round 3)", async () => {
+    world = { comments: [ledgerOnBot(LEDGER)], threads: [] };
+    const r = await replay([], { AI_REVIEW_CHECKOUT_ROOT: "" });
+    expect(r.err).toContain("AI_REVIEW_CHECKOUT_ROOT is unset");
+    expect(r.out).not.toContain("outcome: CLEAN");
+    expect(r.out).not.toContain("outcome: BLOCKED");
     expect(r.code).not.toBe(0);
   });
 

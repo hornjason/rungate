@@ -309,6 +309,11 @@ async function replayArgv(
     return missing;
   };
   if (args.error !== null) return unmeasured(args.error);
+  // The split gate trusts a reply by the pipeline account and reads cited lines from the checkout root. With no
+  // root it would take the current directory, which may be another repository: refuse rather than print an outcome.
+  if ((env.AI_REVIEW_CHECKOUT_ROOT ?? "") === "") {
+    return unmeasured("AI_REVIEW_CHECKOUT_ROOT is unset, so the split gate would read the pipeline account and the cited lines from the current directory; set it to a checkout of the PR's head.");
+  }
   const token = tokenFrom(env);
   if (token === null) return unmeasured("no token: set GH_TOKEN, or log in with `gh auth login`.");
   const built = await buildReplayInputs({
@@ -327,11 +332,6 @@ async function replayArgv(
   process.env[REPLAY_THREADS_VAR] = threadsPath;
   process.env[REPLAY_MODE_VAR] = "1";
   console.error(`ai-review findings replay: round ${built.round} of ${args.repo}#${args.pr} against its live threads.`);
-  if ((env.AI_REVIEW_CHECKOUT_ROOT ?? "") === "") {
-    console.error(
-      "ai-review findings replay: AI_REVIEW_CHECKOUT_ROOT is unset, so the split gate reads cited lines from the current directory; run this from a checkout of the PR's head, or set it, or the reading may differ from CI's.",
-    );
-  }
   return [payloadPath];
 }
 
