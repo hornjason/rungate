@@ -80,6 +80,8 @@ export interface ReleaseInputs {
   conclusion?: string | null;
   /** The last run status the wait read (`in_progress`, `completed`…), or `unread` when every read failed. */
   lastStatus?: string;
+  /** How many of the wait's reads failed, as prose (`1 of 4 reads failed`). */
+  reads?: string;
   /** Did the registry serve the version? Only consulted after a success. */
   served?: boolean;
   /** After a failure: what the Publish log holds. Absent reads as unread. */
@@ -124,7 +126,7 @@ export function releaseReading(input: ReleaseInputs): { reading: Reading; detail
     return {
       reading: "NO_OUTCOME",
       detail:
-        `run ${input.runId} has no readable outcome ('${c}'; last status read: ${input.lastStatus ?? "none"}). ` +
+        `run ${input.runId} has no readable outcome ('${c}'; last status read: ${input.lastStatus ?? "none"}${input.reads ? `; ${input.reads}` : ""}). ` +
         "Nothing is known to be spent; run this again.",
     };
   }
@@ -307,7 +309,8 @@ interface Plan {
 
 /** The I/O: find the run, read its conclusion, then ask the registry. */
 function measure(p: Plan): ReleaseInputs {
-  const { version, tag, pkg, repo, workflow, runAttempts, runIntervalMs, registryAttempts, registryIntervalMs } = p;  const r = repo ? ["-R", repo] : [];
+  const { version, tag, pkg, repo, workflow, runAttempts, runIntervalMs, registryAttempts, registryIntervalMs } = p;
+  const r = repo ? ["-R", repo] : [];
 
   let runId = "";
   for (let i = 0; i < runAttempts && !runId; i++) {
@@ -319,11 +322,13 @@ function measure(p: Plan): ReleaseInputs {
 
   let conclusion: string | null = null;
   let lastStatus: string | undefined;
+  let reads: string | undefined;
   let served = false;
   if (runId) {
     const waited = waitForRun(runId, r, p.waitIntervalMs, p.waitDeadlineMs);
     conclusion = waited.conclusion;
     lastStatus = waited.lastStatus;
+    reads = `${waited.failedReads} of ${waited.reads} reads failed`;
     if (conclusion === "success") {
       for (let i = 0; i < registryAttempts && !served; i++) {
         if (i > 0) sleep(registryIntervalMs);
@@ -354,7 +359,7 @@ function measure(p: Plan): ReleaseInputs {
     }
   }
 
-  return { runId, conclusion, lastStatus, served, logState, registry };
+  return { runId, conclusion, lastStatus, reads, served, logState, registry };
 }
 
 /**

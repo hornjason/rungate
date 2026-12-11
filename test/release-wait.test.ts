@@ -276,15 +276,16 @@ describe("the script: each reading end to end", () => {
   test("NO_OUTCOME: a run still in_progress at the deadline names in_progress, and is never SPENT", () => {
     const r = bothHalves({ runId: "42", viewSeq: ["in_progress"] }, ["--version", VERSION, ...waitFor(150)]);
     expect(r.err).toStartWith(`NO_OUTCOME: v${VERSION}:`);
-    expect(r.err).toContain("in_progress");
+    // the new reading's own wording: the old code's raw-JSON detail also held "in_progress"
+    expect(r.err).toContain("last status read: in_progress; 0 of ");
     expect(r.err).not.toContain("SPENT");
   });
 
-  test("NO_OUTCOME: every read a 403 is NO_OUTCOME, never SPENT, and says the reads failed", () => {
+  test("NO_OUTCOME: every read a 403 is NO_OUTCOME, never SPENT, and counts the failed reads", () => {
     const r = bothHalves({ runId: "42", viewSeq: ["403"] }, ["--version", VERSION, ...waitFor(150)]);
     expect(r.err).toStartWith(`NO_OUTCOME: v${VERSION}:`);
     expect(r.err).not.toContain("SPENT");
-    expect(r.err).toContain("unread");
+    expect(r.err).toMatch(/last status read: unread; (\d+) of \1 reads failed/);
   });
 
   test("a run that fails after a 403 is still SPENT: the recorded conclusion decides", () => {
