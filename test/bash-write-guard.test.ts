@@ -3803,7 +3803,7 @@ describe("#2858: an interpreter body naming a protected artifact beside a write 
       // between the path and the mode: the same row that is refused with a
       // short replacement is allowed once the replacement is long (#4357:
       // a long HOME used to make this trade by accident)
-      `python3 <<'PY'\nopen("/tmp/x/${STATE}".replace("/tmp/x", "${LIVE}/${"d".repeat(80)}/.rungate/run"), "w").write("{}")\nPY`,
+      `python3 <<'PY'\nopen("/tmp/x/${STATE}".replace("/tmp/x", "${LIVE}/${"d".repeat(40)}/.rungate/run"), "w").write("{}")\nPY`,
     ]) expect(decideBashWrite(cmd).blocked, cmd).toBe(false);
   });
 
