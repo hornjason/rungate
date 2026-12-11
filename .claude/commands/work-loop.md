@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 003c17df70d71b89
+generated-sha: 22f92719ee467e13
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -37,8 +37,8 @@ remote.
    right reason. Commit it. Then make the change and run the same tests until
    it passes, and commit it. CI's `test` job runs the full suite (`bun test`) on every pull request.
    Keep that command and its verbatim output for the pull request body, in one fenced
-   block with the command on its first line: `closing-references` looks for exactly that
-   (CRC-A1), and "the tests pass" is a claim where the output is the evidence.
+   block with the command on its first line: `closing-references` looks for that block
+   (CRC-A1). "The tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review the diff `git diff origin/HEAD...`
    prints (committed work only), given only that diff and the issue, not your

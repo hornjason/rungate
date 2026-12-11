@@ -36,8 +36,8 @@ remote.
    right reason. Commit it. Then make the change and run the same tests{{CENSUS_AGAIN}} until
    it passes, and commit it. {{TEST_NOTE}}
    Keep that command and its verbatim output for the pull request body, in one fenced
-   block with the command on its first line: `closing-references` looks for exactly that
-   (CRC-A1), and "the tests pass" is a claim where the output is the evidence.
+   block with the command on its first line: `closing-references` looks for that block
+   (CRC-A1). "The tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review the diff `git diff origin/HEAD...`
    prints (committed work only), given only that diff and the issue, not your

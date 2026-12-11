@@ -694,7 +694,7 @@ describe("#4399: the test-evidence instructions ask for one fenced block", () =>
   const directSteps = structuralCut(ruleFor(DIRECT), "## What to do instead", { endAnchor: "\n## " });
   const loop = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
   const instructions: [string, string][] = [
-    ["the direct ship rule's step 4", fold(structuralCut(directSteps, "\n4. ", { endAnchor: "\n5. " }))],
+    ["the direct ship rule's step 4", fold(structuralCut(directSteps, "4. **Run targeted tests**", { endAnchor: "\n5. " }))],
     ["the work loop's step 4", fold(structuralCut(loop, "4. **Test first:**", { endAnchor: "\n5. " }))],
     ["the work loop's step 6", fold(structuralCut(loop, "6. **Pull request:**", { endAnchor: "\n7. " }))],
   ];

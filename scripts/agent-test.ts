@@ -26,7 +26,7 @@
  * `bun test --timeout <ms> <files>` line it spawns, and a test that failed by
  * timing out is reported as a timeout. `--print` is unchanged: the bare `bun test` line.
  *
- * A run (#3663) prints the log path first, then one `agent-test: suite …` line as
+ * A run (#3663) prints the log path first, then the `bun test` line it spawns, then one `agent-test: suite …` line as
  * each test file finishes, so silence of a minute or two means a hang. The whole
  * output goes to the log (`--log` names it; default a fresh temp dir). A suite's line
  * prints when the next file's header arrives (the last, when bun exits); skipped and
