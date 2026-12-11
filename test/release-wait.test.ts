@@ -369,6 +369,25 @@ describe("the script: each reading end to end", () => {
     expect(spawn(mutant).code, "the mutant refused too — the case did not observe the exit constant").toBe(0);
   });
 
+  // #4375 review: a TLOG failure now asks npm, and npm not starting there is
+  // an unread registry, so the reading stays SPENT; it is not UNMEASURED.
+  test("SPENT: a TLOG failure with npm absent leaves the registry unread, not UNMEASURED", () => {
+    const ghOnly = join(dir, "gh-only");
+    mkdirSync(ghOnly, { recursive: true });
+    writeFileSync(join(ghOnly, "gh"), readFileSync(join(bin, "gh"), "utf-8"));
+    chmodSync(join(ghOnly, "gh"), 0o755);
+    const r = Bun.spawnSync([process.execPath, SCRIPT, "--version", VERSION, ...FAST], {
+      cwd: work, stdout: "pipe", stderr: "pipe",
+      env: {
+        HOME: process.env.HOME ?? "", PATH: ghOnly, FAKE_TAG: `v${VERSION}`, FAKE_RUN_ID: "42", FAKE_CONCLUSION: "failure",
+        FAKE_WATCH_EXIT: "0", FAKE_LOG_TEXT: TLOG_LOG, FAKE_LOG: join(dir, "calls.log"),
+      },
+    });
+    const err = new TextDecoder().decode(r.stderr);
+    expect(r.exitCode, err).toBe(REFUSE_EXIT);
+    expect(err).toStartWith(`SPENT: v${VERSION}:`);
+  });
+
   // A typo naming an OLDER published release would otherwise read PUBLISHED
   // off that release's run and confirm a version nobody checked (review of
   // #2202). The planted run and registry answer for 1.3.0, so only the

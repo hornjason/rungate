@@ -17,12 +17,12 @@
  * |-----------------|------------------------------------------------------|---------|
  * | `PUBLISHED`     | the run succeeded and the registry serves X.Y.Z      | shipped |
  * | `SPENT`         | the run's recorded conclusion is a failure           | spent   |
- * | `NOT_PUBLISHED` | a failure whose Publish log has `TLOG_CREATE_ENTRY_ERROR` and the registry answers E404 | not spent |
+ * | `NOT_PUBLISHED` | a failure whose Publish log has `TLOG_CREATE_ENTRY_ERROR` and the registry answers E404: npm writes the transparency-log entry before it uploads, so nothing arrived | not spent |
  * | `NO_RUN`     | no `release.yml` run registered for vX.Y.Z in time   | not spent |
  * | `NO_OUTCOME` | a run exists and its conclusion could not be read    | unknown |
  * | `NOT_SERVED` | the run succeeded and the registry does not serve it | unknown |
  *
- * A sixth state is not a reading of the release at all: `UNMEASURED`, when
+ * A seventh state is not a reading of the release at all: `UNMEASURED`, when
  * `gh` or `npm` cannot be started. Nothing was read and nothing is spent, and
  * it exits through `REFUSE_EXIT` like the rest rather than as a crash.
  *
@@ -293,8 +293,14 @@ function measure(p: Plan): ReleaseInputs {
     const log = run(["gh", "run", "view", runId, ...r, "--log-failed"], 120_000);
     logState = !log.ok || !log.out ? "unread" : logCarriesTlogRefusal(log.out) ? "tlog" : "other";
     if (logState === "tlog") {
-      const npm = run(["npm", "view", `${pkg}@${version}`, "version"], 60_000);
-      registry = npm.ok && npm.out === version ? "serves" : !npm.ok && npm.err.includes("E404") ? "absent" : "unread";
+      try {
+        const npm = run(["npm", "view", `${pkg}@${version}`, "version"], 60_000);
+        registry = npm.ok && npm.out === version ? "serves" : !npm.ok && npm.err.includes("E404") ? "absent" : "unread";
+      } catch (e) {
+        // npm not starting is an unread registry, so the reading stays SPENT.
+        if (!(e instanceof SpawnFailed)) throw e;
+        registry = "unread";
+      }
     }
   }
 
