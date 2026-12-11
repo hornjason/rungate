@@ -372,22 +372,33 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
  * checkout and outside the reviewer's payload directory (#2664), because
  * `bunx` resolves `bunfig.toml`, `.npmrc` and `package.json` by walking up
  * from where it runs. So the working directory is not the checkout, and the
- * steps name it in `AI_REVIEW_CHECKOUT_ROOT`. The working directory is the
- * fallback only for a step generated before the variable was set. An empty
- * value is no value, which is what `${GITHUB_WORKSPACE:-}` expands to when
- * the runner set nothing.
+ * steps name it in `AI_REVIEW_CHECKOUT_ROOT`. An empty value is no value,
+ * which is what `${GITHUB_WORKSPACE:-}` expands to when the runner set
+ * nothing, and no value is `null`: UNMEASURED (#4368). The working directory
+ * is never the answer, because it is whatever directory the command ran in
+ * and the cited lines, the base-ref git reads and the trusted pipeline
+ * account all come from this root. A step generated before the variable was
+ * set reads nothing and says so (`AI_REVIEW_CHECKOUT_ROOT_UNMEASURED`).
  *
  * One function for both commands. The poster stayed on `process.cwd()` when
  * the adjudicator learned the variable, because each held its own copy of
  * this choice.
  */
-export function suppressionCheckoutRoot(
-  env: Record<string, string | undefined> = process.env,
-  cwd: string = process.cwd(),
-): string {
+export function suppressionCheckoutRoot(env: Record<string, string | undefined> = process.env): string | null {
   const named = env[AI_REVIEW_CHECKOUT_ROOT_VAR];
-  return named !== undefined && named !== "" ? named : cwd;
+  return named !== undefined && named !== "" ? named : null;
 }
+
+/** #4368: the sentence both commands print when no checkout is named. */
+export const AI_REVIEW_CHECKOUT_ROOT_UNMEASURED =
+  "UNMEASURED — AI_REVIEW_CHECKOUT_ROOT is not set, so no cited line, base ref or pipeline account is read from the working directory";
+
+/** #4368: the reader of no checkout: it can read no line, so nothing is keyed on a line's text or counted. */
+const BLIND_LINE_READER = {
+  lineTextFor: (_finding: ReviewFinding): string | undefined => undefined,
+  occurrencesOf: (_file: string, _text: string): number | undefined => undefined,
+  linesOf: (_file: string): readonly string[] | null => null,
+};
 
 /**
  * THE ONE PLACE A PRODUCTION `SuppressionInputs` IS ASSEMBLED (#1861 round 4).
@@ -415,7 +426,8 @@ export function suppressionCheckoutRoot(
  */
 export function productionSuppression(
   threadsPath: string | undefined,
-  root: string,
+  /** `null` is UNMEASURED (#4368): every reader below is blind rather than reading the working directory. */
+  root: string | null,
   env: Record<string, string | undefined> = process.env,
 ): {
   gate: AiReviewSuppressionGate | null;
@@ -436,12 +448,15 @@ export function productionSuppression(
   /** CRC-N8: does this anchor name ONE line of its file; the same counter and rule the suppression gate uses. */
   anchorUnique: (finding: ReviewFinding, anchorKey: string) => boolean;
 } {
-  const reader = checkoutLineReader(root);
+  const reader = root === null ? BLIND_LINE_READER : checkoutLineReader(root);
   // CRC-B4 (#3546): the base read, from the ref the restore step fetched. The
   // runner names the pull request's base in GITHUB_BASE_REF and no repository
   // setting can; a merge-group run has none, so it reads no base and nothing
   // is demoted there.
-  const baseReader = baseRefLineReader(root, env.GITHUB_BASE_REF ?? "");
+  const baseReader =
+    root === null
+      ? { linesOf: () => null, headLinesOf: () => null, revisions: { head: null, base: null } }
+      : baseRefLineReader(root, env.GITHUB_BASE_REF ?? "");
   const citedLines: CitedLines = Object.assign((file: string) => reader.linesOf(file), {
     atBase: baseReader.linesOf,
     atHead: baseReader.headLinesOf,
@@ -471,7 +486,7 @@ export function productionSuppression(
       ? null
       : splitDemotionFromThreads(
           readOrNull(threadsPath),
-          readPipelineAccount(root),
+          root === null ? null : readPipelineAccount(root),
           reader.lineTextFor,
           // #4106: a same-finding verifier only where a ballot directory is named; unset passes none.
           sameFindingVerifierFromBallots(env[SAME_FINDING_BALLOT_DIR_VAR]),
