@@ -2,7 +2,7 @@
 description: This project ships DIRECTLY as of 2026-10-19 — do not route work through the ship workflow
 paths:
   - ".claude/commands/**"
-generated-sha: fb1e62c0fddb44c6
+generated-sha: b4e7e745cf38a682
 ---
 
 ## Direct-ship mode, since 2026-10-19
@@ -46,7 +46,10 @@ and the reason above are the answer.
    after you push the branch and it fetches it. Put
    its findings in the PR body under the heading `## Pre-PR review` (what
    `closing-references` reads), or a line under that heading saying it
-   found none; if you fix any, re-run step 4. Then open the
+   found none; if you fix any, re-run step 4. Look for the regular expression
+   that backtracks super-linearly (`bun scripts/agent-test.ts` reports it, #4360): nested or
+   adjacent quantifiers over overlapping classes (`\s*,\s*`, `(a|a)*`, `\s+$`) on input the
+   code does not control; the fix is a character walk. Then open the
    PR and enable auto-merge. Review continues there, where it is durable and
    where CI already runs.
 6. **Let the PR close the issue. Do not run `gh issue close` yourself.** Put
