@@ -78,7 +78,9 @@ import {
   AI_REVIEW_CARRY_STATE_KEY,
   AI_REVIEW_CARRY_UNMEASURED,
   AI_REVIEW_CHECKOUT_ROOT_VAR,
+  AI_REVIEW_SEVERITIES,
   AI_REVIEW_SNAPSHOT_ROUND_KEY,
+  AI_REVIEW_THREAD_KEY_MARKER,
 } from "./scaffold/ai-review-step";
 import type {
   AiReviewSuppressionGate,
@@ -88,8 +90,10 @@ import type {
   PopulationThread,
 } from "./scaffold/ai-review-findings";
 import {
+  AI_REVIEW_THREAD_SEVERITY_MARKER,
   findingsUnanswered,
   populationOwed,
+  threadKeyFrom,
   type AiReviewRecurrenceGate,
   type CitedLines,
 } from "./scaffold/ai-review-findings";
@@ -243,6 +247,106 @@ export function priorHoldsFile(inputs: Pick<SuppressionInputs, "threads">, findi
   });
 }
 
+
+/**
+ * #4425: one finding an open thread (or an earlier finding of this round)
+ * already holds on a file: where, how bad, and which symbols it names.
+ */
+export interface HeldSymbolFinding {
+  file: string;
+  severity: string | null;
+  symbols: ReadonlySet<string>;
+}
+
+/**
+ * The code symbols a summary names: a backticked word, or a word spelled like
+ * an identifier (camelCase, PascalCase, snake_case). Case kept, because the
+ * thread key lowercases and this is read from the summary itself. A summary
+ * naming none returns an empty set, and an empty set never matches.
+ */
+export function symbolsNamedBy(summary: unknown): ReadonlySet<string> {
+  const out = new Set<string>();
+  if (typeof summary !== "string") return out;
+  for (const m of summary.matchAll(/`([A-Za-z_$][\w$]*)(?:\([^`]*\))?`/g)) out.add(m[1] as string);
+  for (const m of summary.matchAll(/\b[A-Za-z_$][\w$]*\b/g)) {
+    const w = m[0];
+    if (w.includes("_") || /[a-z][A-Z]/.test(w)) out.add(w);
+  }
+  return out;
+}
+
+/** The magnitude words most severe first, as the one severity table declares them. */
+const SEVERITY_ORDER: readonly string[] = Object.keys(AI_REVIEW_SEVERITIES);
+
+/** `true` when `severity` is not more severe than `held`; `false` when either cannot be read. */
+function notWorseThan(severity: unknown, held: string | null): boolean {
+  if (typeof severity !== "string" || held === null) return false;
+  const a = SEVERITY_ORDER.indexOf(severity);
+  const b = SEVERITY_ORDER.indexOf(held);
+  return a !== -1 && b !== -1 && a >= b;
+}
+
+/**
+ * Every finding the pull request's OPEN threads hold, with the file, severity
+ * and symbols each names (#4425). A thread's finding sections are read in
+ * marker order: the text between one key marker and the next belongs to the
+ * later key, its first paragraph is the summary line, and the last severity
+ * marker in it is the severity. Anything unreadable drops out, which is the
+ * direction this is allowed to be wrong in: a finding not held is posted.
+ */
+export function openThreadFindings(threads: string | null): HeldSymbolFinding[] {
+  if (threads === null || threads === "") return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(threads);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const keyOpen = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `;
+  const sevOpen = `<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} `;
+  const out: HeldSymbolFinding[] = [];
+  for (const t of parsed as unknown[]) {
+    if (t === null || typeof t !== "object") continue;
+    const { isResolved, body } = t as { isResolved?: unknown; body?: unknown };
+    if (isResolved === true || typeof body !== "string") continue;
+    let from = 0;
+    for (let at = body.indexOf(keyOpen); at !== -1; at = body.indexOf(keyOpen, at + keyOpen.length)) {
+      const end = body.indexOf("-->", at);
+      if (end === -1) break;
+      const key = threadKeyFrom(body.slice(0, end + 3));
+      const segment = body.slice(from, at);
+      from = end + 3;
+      if (key === null) continue;
+      const file = normaliseRepoPath(key.split("\u0000")[0]);
+      if (file === null) continue;
+      const sevAt = segment.lastIndexOf(sevOpen);
+      const sev = sevAt === -1 ? null : /^([a-z]+) -->/.exec(segment.slice(sevAt + sevOpen.length));
+      const head = segment.replace(/^\s*(?:---\s*)?/, "").split("\n\n")[0] ?? "";
+      const summary = head.replace(/^\*\*[a-z]+\*\* — /, "");
+      out.push({ file: file.toLowerCase(), severity: sev === null || sev === undefined ? null : (sev[1] as string), symbols: symbolsNamedBy(summary) });
+    }
+  }
+  return out;
+}
+
+/**
+ * The finding in `held` this one repeats on a file with no unique anchor
+ * (#4425): same file, every symbol it names is one the held finding names, and
+ * a severity no worse than the held one. `null` when nothing is held.
+ */
+export function heldBySymbol(finding: ReviewFinding, held: readonly HeldSymbolFinding[]): HeldSymbolFinding | null {
+  const file = normaliseRepoPath(finding.file);
+  if (file === null) return null;
+  const symbols = symbolsNamedBy(finding.summary);
+  if (symbols.size === 0) return null;
+  const want = file.toLowerCase();
+  for (const h of held) {
+    if (h.file !== want || !notWorseThan(finding.severity, h.severity)) continue;
+    if ([...symbols].every(s => h.symbols.has(s))) return h;
+  }
+  return null;
+}
 /**
  * Build the gate the adjudicator is handed, or `null` when nothing is plumbed.
  *
@@ -282,6 +386,9 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
     // #2257: how many findings cite a line, and how many of those lines could
     // be read. Read from the SAME calls the keys are built from, not a second
     // pass, so the count cannot disagree with what the keys saw.
+    // #4425: the findings of OPEN threads, and the ones this round has let through so far.
+    const heldOpen = openThreadFindings(inputs.threads);
+    const heldThisRound: HeldSymbolFinding[] = [];
     let located = 0;
     let readable = 0;
     const repeat = candidates.map(c => {
@@ -322,12 +429,31 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
       // 5 of 60 anchors in the corpus — 8.3% — recur in their own file. An
       // unreadable file counts as NOT unique, because "I could not look" and
       // "it appears once" must not be the same reading.
-      if (anchor !== null && anchors.has(anchor) && uniqueAnchor(inputs, f, anchor)) {
+      const uniquelyAnchored = anchor !== null && uniqueAnchor(inputs, f, anchor);
+      if (anchor !== null && anchors.has(anchor) && uniquelyAnchored) {
         return (
           `${where}: ${what} — an earlier round of this pull request already ` +
           `raised a finding at the same line of text in this file, in different words, ` +
           `so this is read as the same finding restated and is not raised again`
         );
+      }
+      // #4425. A file-level finding, or one at a line whose text recurs, has no
+      // anchor the rule above can trust, so every rewording was posted. Where
+      // an open thread, or an earlier finding of this round, holds the file and
+      // names the same symbol at no lower severity, it is that finding again.
+      if (!uniquelyAnchored && heldBySymbol(f, [...heldOpen, ...heldThisRound]) !== null) {
+        return (
+          `${where}: ${what} — an open thread or an earlier finding of this round already holds ` +
+          `this file and names the same symbol at the same or a higher severity, ` +
+          `so this is read as the same finding restated and is not raised again`
+        );
+      }
+      const named = symbolsNamedBy(f.summary);
+      if (named.size > 0) {
+        const heldFile = normaliseRepoPath(f.file);
+        if (heldFile !== null) {
+          heldThisRound.push({ file: heldFile.toLowerCase(), severity: typeof f.severity === "string" ? f.severity : null, symbols: named });
+        }
       }
       seen.add(key);
       // `anchors` is NOT grown here, and the asymmetry with `seen` above is
