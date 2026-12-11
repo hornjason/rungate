@@ -312,8 +312,7 @@ How to read it:
   board-intake, board-ready, board-sweep; skipped when the actor is the
   owner). The REST in tap runs came from `job` tokens, which are not
   rungate-bot's bucket. Summed, the PAT's core REST for the window is about
-  80 units (4 + 7 + 66 + 1 + the gate of board-ready's own 5 comment reads),
-  against 592 on the bucket.
+  78 units (4 + 7 + 66 + 1, from the table), against 592 on the bucket.
 - **The GraphQL product (about 1,366 calls) is above the bucket's 412
   points,** so it overstates. Board-ready's 539 is a local upper bound from
   `--top-up`, which the issue-event runs may not take. The cause is not
