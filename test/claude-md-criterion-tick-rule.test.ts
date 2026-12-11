@@ -32,6 +32,13 @@ describe("CLAUDE.md criterion tick rule (#4414)", () => {
   test("a PR whose issue names a criterion ticks it in the same PR", () => {
     expect(bullet).toMatch(/names a criterion/i);
     expect(bullet).toMatch(/ticks? it in the same PR/i);
+    // a negated rule must fail: no "not"/"never" directly before "tick"
+    expect(bullet).not.toMatch(/\b(not|never|no)\s+(either\s+)?ticks?\b/i);
+  });
+
+  test("the tick goes in the spec, never in the DA-owned SUCCESS.md", () => {
+    expect(bullet).toMatch(/sync-sc-status --only <ID>/);
+    expect(bullet).toMatch(/never in\s+SUCCESS\.md/i);
   });
 
   test("or files the tick issue before the PR merges", () => {
