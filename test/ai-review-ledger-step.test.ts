@@ -724,7 +724,7 @@ describe("CRC-B4: the ledger keeps each verifier's vote on a blocking finding, o
   type Recorded = Record<string, unknown>;
   const recorded = (r: ReturnType<typeof runPersist>, summary: string): Recorded => {
     expect(r.status, r.stderr).toBe(0);
-    const found = (r.rounds?.at(-1)?.findings ?? []).find(f => f.summary === summary);
+    const found = (r.rounds?.at(-1)?.findings ?? []).find((f: { summary?: string }) => f.summary === summary);
     expect(found, `no finding named ${summary} in the round`).toBeDefined();
     return found as unknown as Recorded;
   };
@@ -915,7 +915,7 @@ describe("CRC-B4: the ledger keeps each verifier's vote on a blocking finding, o
       expect(mutant).not.toBe(real);
       const r = runPersist({ payload: PAYLOAD, ballots: GOOD, script: mutant });
       expect(r.status, r.stderr).toBe(0);
-      const high = (r.rounds?.at(-1)?.findings ?? []).find(f => f.summary === HIGH.summary) as unknown as Recorded;
+      const high = (r.rounds?.at(-1)?.findings ?? []).find((f: { summary?: string }) => f.summary === HIGH.summary) as unknown as Recorded;
       expect("votes" in high, "the mutant still wrote votes").toBe(false);
     });
     test("writing [] for an unread ballot differs from the jury's refusal, and the binding case sees it", () => {
