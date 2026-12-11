@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4425-rg-w508",
+      "paths": [
+        "lib/ai-review-suppression.ts",
+        "lib/ai-review-rounds.ts",
+        "test/ai-review-suppression.test.ts"
+      ],
+      "issue": 4425
+    }
+  ]
+}
