@@ -2075,7 +2075,8 @@ export const PROVABLY_UNSENT_ERROR = new RegExp(
 );
 
 /**
- * Whether a Bash command is one simple invocation, so its failure IS its
+ * Whether a Bash command is one simple invocation (or `(cd <dir> && <one
+ * create>)`, see `SUBSHELL_CD_CREATE`), so its failure IS its
  * `gh issue create`'s. Any chaining, pipe, redirection, substitution, newline
  * or backslash fails closed — including one inside a quoted title, which costs
  * that command its release and nothing else. Absent text is not plain.
@@ -2334,7 +2335,7 @@ export function releaseCommandIntents(
     failed: boolean;
     interrupted?: boolean;
     output: string | null | undefined;
-    /** The Bash command text. Released only when it is one plain `gh issue create` (see `isPlainCommand`). */
+    /** The Bash command text. Released only when it is one plain `gh issue create`, bare or as `(cd <dir> && gh issue create …)` (see `isPlainCommand`). */
     command?: string | null;
   },
   io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },

@@ -199,6 +199,13 @@ describe("#3809 releaseCommandIntents", () => {
     expect(budget(ledger)).toBe(0);
   });
 
+  test("#4384 a quoted directory in the subshell releases too", () => {
+    for (const command of [`(cd "/a b" && gh issue create --title t)`, `(cd '/a b' && gh issue create --title t)`]) {
+      const ledger = reserved("toolu_q");
+      expect(releaseCommandIntents({ command, toolUseId: "toolu_q", failed: true, output: MISSING_LABEL }, io(ledger)).outcome, command).toBe("RELEASED");
+    }
+  });
+
   test("#4384 any other chaining around the subshell still fails closed", () => {
     for (const command of [
       `${CD_CMD} ; echo`,
