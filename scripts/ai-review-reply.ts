@@ -39,7 +39,13 @@
 
 import { spawnSync } from "node:child_process";
 
-import { findingFromThreadKey, splitDemotionFromThreads } from "../lib/ai-review-split";
+import {
+  SAME_FINDING_BALLOT_DIR_VAR,
+  type SameFindingVerifier,
+  findingFromThreadKey,
+  sameFindingVerifierFromBallots,
+  splitDemotionFromThreads,
+} from "../lib/ai-review-split";
 import { threadKeysFrom } from "../lib/ai-review-threads";
 import { readPipelineAccount } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
@@ -297,16 +303,16 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
   const thread = read.threads.find(t => t.id === args.thread);
   if (thread === undefined) return refuse(`no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list`);
   const keys = threadKeysFrom(thread.body);
-  if (keys.length !== 1) {
-    return refuse(
-      keys.length === 0
-        ? `thread ${args.thread} is not a finding thread (no key), so there is no finding to split`
-        : `thread ${args.thread} holds ${keys.length} findings, and the gate cannot tell which one a reply split: nothing is posted`,
-    );
+  if (keys.length === 0) return refuse(`thread ${args.thread} is not a finding thread (no key), so there is no finding to split`);
+  // #4356: a thread shared by several keys is split as a whole; the gate then demotes each key its verifier confirms.
+  const targets: Array<{ finding: { file: string; line: number; summary: string }; lineText: string | undefined }> = [];
+  for (const k of keys) {
+    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+    if ("reason" in asKey) return refuse(asKey.reason);
+    targets.push(asKey);
   }
-  const asFinding = findingFromThreadKey(keys[0]!, thread.path ?? "", thread.line);
-  if ("reason" in asFinding) return refuse(asFinding.reason);
-  const { finding, lineText } = asFinding;
+  const shared = targets.length > 1;
+  const { finding } = targets[0]!;
 
   // A push may have moved the line since the thread was posted, and the gate judges the finding at whichever
   // line its round cites: quote the current line and the line it was posted on (`quotesFileLine` reads either).
@@ -317,7 +323,7 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
   const body = replyBody(args, quoted === "" ? `${finding.file}:${finding.line}` : quoted);
   if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
 
-  const gateOver = (threads: SplitReadThread[]) => {
+  const gateOver = (threads: SplitReadThread[], target = targets[0]!, verifier?: SameFindingVerifier) => {
     const text = JSON.stringify(
       threads
         .filter(t => t.id === args.thread)
@@ -328,10 +334,20 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
           issues: { [String(args.split)]: { state: issue.state, body: issue.body ?? "", author: issue.user?.login, pullRequest: false } },
         })),
     );
-    return splitDemotionFromThreads(text, account, () => lineText)(finding);
+    return splitDemotionFromThreads(text, account, () => target.lineText, verifier)(target.finding);
   };
-  const planned = gateOver(read.threads.map(t => (t.id === args.thread ? { ...t, replies: [...t.replies, { body, login }] } : t)));
-  if (!planned.demote) return refuse(`the split gate would not demote on this reply, so nothing is posted: ${planned.reason}`);
+  const withReply = read.threads.map(t => (t.id === args.thread ? { ...t, replies: [...t.replies, { body, login }] } : t));
+  if (!shared) {
+    const planned = gateOver(withReply);
+    if (!planned.demote) return refuse(`the split gate would not demote on this reply, so nothing is posted: ${planned.reason}`);
+  } else {
+    // The ballots that confirm a key come from the review run, so a laptop run usually has none. Ask the gate what it
+    // would do if every key were confirmed: if even that demotes nothing (the successor quotes no line, the keys sit at
+    // two lines), the reply can never work and is not posted. What it does with the real verifier is printed after.
+    const best = targets.map(t => gateOver(withReply, t, () => true));
+    const first = best[0]!;
+    if (!best.some(d => d.demote)) return refuse(`the split gate would demote no key on this shared thread even if the verifier confirmed all of them, so nothing is posted: ${first.reason}`);
+  }
 
   // CI's carry step reads at most ten distinct `split to #N` issues, sorted as strings (ai-review-step.ts, `unique | .[:10]`):
   // a reply naming an issue outside those ten demotes nothing there, so the tool must not call it done.
@@ -347,6 +363,20 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
 
   const reread = readSplitThreads(args.repo, args.pr);
   if (!("threads" in reread)) return refuse(`reply posted, but the threads could not be read again: ${reread.reason}`);
+  if (shared) {
+    const verifier = sameFindingVerifierFromBallots(process.env[SAME_FINDING_BALLOT_DIR_VAR]);
+    const verdicts = targets.map(t => ({ t, d: gateOver(reread.threads, t, verifier) }));
+    const demoted = verdicts.filter(v => v.d.demote);
+    console.log(
+      `ai-review-reply: split reply posted on shared thread ${args.thread} (${targets.length} findings); ` +
+        `split gate demote: ${demoted.length} of ${targets.length} keys with ${verifier === undefined ? "no same-finding verifier here" : "the ballots in " + SAME_FINDING_BALLOT_DIR_VAR}`,
+    );
+    for (const { t, d } of verdicts) console.log(`  ${d.demote ? "demote" : "blocks"}: ${t.finding.summary}: ${d.reason}`);
+    if (demoted.length === 0) {
+      console.log("  no key is demoted here; the review run's verifier group decides in CI, and a key it does not confirm keeps blocking.");
+    }
+    return 0;
+  }
   const after = gateOver(reread.threads);
   if (!after.demote) return refuse(`reply posted, but the split gate does not demote on the re-read: ${after.reason}`);
   console.log(`ai-review-reply: split reply posted on ${args.thread}; split gate demote: true: ${after.reason}`);
