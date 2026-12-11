@@ -24,6 +24,7 @@ import {
   readLocalWork,
   readPushedBranches,
   readWorktreeStates,
+  goneWorktreeLines,
   tallyLocalWork,
   UNPUSHED_ARGS,
   type WorktreeState,
@@ -417,10 +418,11 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
    * registration — which is exactly how the live instance on this machine
    * arose, not a hypothetical.
    */
-  test("a worktree whose directory is gone comes back UNREAD from the runner itself", () => {
+  test("a worktree whose directory is gone reads GONE, and one that will not report still reads UNREAD (#4372)", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-1944-wt-"));
     const repo = join(root, "repo");
     const linked = join(root, "linked");
+    const broken = join(root, "broken");
     const git = (args: string[], cwd: string) =>
       execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" });
     try {
@@ -432,35 +434,60 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
       git(["add", "-A"], repo);
       git(["commit", "-q", "-m", "one"], repo);
       git(["worktree", "add", "-q", "-b", "rg/4242-gone", linked], repo);
+      git(["worktree", "add", "-q", "-b", "rg/4243-broken", broken], repo);
 
-      // Measured first: both worktrees report, nothing is unread. Without
+      // Measured first: all three report, nothing is unread or gone. Without
       // this the assertion below cannot tell a working instrument from a
       // broken one.
       const before = readWorktreeStates(repo);
       expect(before, "the fixture repository would not list its worktrees").not.toBeNull();
-      expect(before!.length).toBe(2);
+      expect(before!.length).toBe(3);
       expect(
-        before!.filter(s => s.dirty === null),
-        "nothing should be unread before the directory is removed",
+        before!.filter(s => s.dirty === null || s.gone === true),
+        "nothing should be unread or gone before the directory is removed",
       ).toEqual([]);
 
-      // Now the event: the directory goes, the registration stays.
+      // Now the events: one directory goes, its registration stays; the other
+      // exists but its `.git` file is corrupt, so its status throws for a
+      // reason that is not "gone".
       rmSync(linked, { recursive: true, force: true });
+      writeFileSync(join(broken, ".git"), "not a gitdir pointer\n");
 
       const after = readWorktreeStates(repo);
       expect(after).not.toBeNull();
-      const unreadable = after!.filter(s => s.dirty === null);
+      const goneStates = after!.filter(s => s.gone === true);
+      expect(goneStates.map(s => s.path.replace(/^\/private/, ""))).toEqual([
+        linked.replace(/^\/private/, ""),
+      ]);
+      expect(goneStates[0]!.branch).toBe("rg/4242-gone");
+      const unreadable = after!.filter(s => s.dirty === null && s.gone !== true);
       expect(
-        unreadable.length,
-        "a worktree whose directory is gone reported a dirty/clean reading. Nobody looked — " +
-          "it cannot be clean, and reporting it clean is what releases a claim on work that " +
-          "may still exist elsewhere",
-      ).toBe(1);
+        unreadable.map(s => s.branch),
+        "a worktree that exists but will not report a status must stay NOT READ: only a " +
+          "gone directory may be told apart, and reporting the other clean releases a claim " +
+          "on work that may still exist",
+      ).toEqual(["rg/4243-broken"]);
 
-      // And it must travel as unread all the way through the tally.
-      const { dirty, unread } = issuesWithUncommittedWork(after!);
+      // Through the tally: gone is not unread, unread is not gone, neither is dirty.
+      const { dirty, unread, gone } = issuesWithUncommittedWork(after!);
       expect(unread.length).toBe(1);
+      expect(unread[0]).toContain("broken");
+      expect(gone.length).toBe(1);
       expect(dirty.has(4242)).toBe(false);
+
+      // The report names the path, the exact remove command, the branch note,
+      // and never `prune`.
+      const text = goneWorktreeLines(repo, gone).join("\n");
+      expect(text).toContain(`git -C ${repo} worktree remove ${gone[0]!.path}`);
+      expect(text).toContain("rg/4242-gone");
+      expect(text).toContain("the branch stays");
+      expect(text).toContain("cannot hold uncommitted work");
+      expect(text).not.toContain("prune");
+      expect(text).not.toContain("--force");
+      expect(goneWorktreeLines(repo, [])).toEqual([]);
+
+      // Reporting only: the registration is still there after the reading.
+      expect(git(["worktree", "list", "--porcelain"], repo)).toContain("rg/4242-gone");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

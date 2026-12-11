@@ -27,6 +27,7 @@
  */
 
 import { execFileSync } from "child_process";
+import { existsSync } from "fs";
 
 /** One commit reachable from a local branch and from no remote-tracking ref. */
 export interface UnpushedCommit {
@@ -229,6 +230,13 @@ export interface WorktreeState {
   readonly branch: string | null;
   /** `null` is NOT READ, exactly as everywhere else in this module. */
   readonly dirty: boolean | null;
+  /**
+   * #4372: git printed `prunable` for this registration AND its directory is
+   * not on disk. A directory that is gone cannot hold uncommitted work, so
+   * this is a reading, not a failure to read: kept apart from `dirty: null`,
+   * which stays "a status that threw for some other reason".
+   */
+  readonly gone?: boolean;
 }
 
 export function issuesWithUncommittedWork(
@@ -237,10 +245,16 @@ export function issuesWithUncommittedWork(
 ): {
   readonly dirty: Map<number, string>;
   readonly unread: string[];
+  readonly gone: WorktreeState[];
 } {
   const dirty = new Map<number, string>();
   const unread: string[] = [];
+  const gone: WorktreeState[] = [];
   for (const s of states) {
+    if (s.gone === true) {
+      gone.push(s);
+      continue;
+    }
     if (s.dirty === null) {
       unread.push(s.path);
       continue;
@@ -252,7 +266,32 @@ export function issuesWithUncommittedWork(
     if (knownIssues !== null && !knownIssues.has(issue)) continue;
     if (!dirty.has(issue)) dirty.set(issue, s.path);
   }
-  return { dirty, unread };
+  return { dirty, unread, gone };
+}
+
+/**
+ * #4372: the lines work-status prints for registrations whose directory is
+ * gone. It only reports: `git worktree remove <path>` on a gone path drops
+ * that one registration (no `--force`), where `git worktree prune` drops every
+ * gone registration on the machine and is forbidden by
+ * `.claude/rules/parallel-sessions.md`. A lane or Ops runs the command; this
+ * never does. `remove` leaves the branch, and a gone worktree that still names
+ * one says so.
+ */
+export function goneWorktreeLines(repoRoot: string, gone: readonly WorktreeState[]): string[] {
+  if (gone.length === 0) return [];
+  const lines = [
+    `  ${gone.length} worktree registration(s) point at a directory that is gone. They cannot hold ` +
+      `uncommitted work, so they are not counted UNMEASURED. This only reports; run each command to drop its registration:`,
+  ];
+  for (const s of gone) {
+    const branchNote =
+      s.branch === null
+        ? ""
+        : ` (still names branch ${s.branch}; remove drops only the registration, the branch stays)`;
+    lines.push(`    ${s.path}${branchNote}: git -C ${repoRoot} worktree remove ${s.path}`);
+  }
+  return lines;
 }
 
 /**
@@ -394,8 +433,20 @@ export function readWorktreeStates(repoRoot: string): WorktreeState[] | null {
   const states: WorktreeState[] = [];
   let path: string | null = null;
   let branch: string | null = null;
+  let prunable = false;
   const flush = () => {
     if (path === null) return;
+    // #4372: `prunable` AND no directory. Either alone is not enough: git can
+    // print `prunable` for other reasons, and a directory that exists but
+    // will not report is NOT READ, as before.
+    if (prunable && !existsSync(path)) {
+      states.push({ path, branch, dirty: null, gone: true });
+      path = null;
+      branch = null;
+      prunable = false;
+      return;
+    }
+    prunable = false;
     let dirty: boolean | null;
     try {
       const st = execFileSync("git", ["-C", path, "status", "--porcelain"], {
@@ -416,6 +467,8 @@ export function readWorktreeStates(repoRoot: string): WorktreeState[] | null {
       path = line.slice("worktree ".length).trim();
     } else if (line.startsWith("branch ")) {
       branch = line.slice("branch ".length).trim().replace(/^refs\/heads\//, "");
+    } else if (line === "prunable" || line.startsWith("prunable ")) {
+      prunable = true;
     }
   }
   flush();

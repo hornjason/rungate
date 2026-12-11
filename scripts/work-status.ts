@@ -81,6 +81,7 @@ import {
   readLocalWork,
   readPushedBranches,
   readWorktreeStates,
+  goneWorktreeLines,
 } from "../lib/local-work";
 import {
   activeMilestone,
@@ -783,6 +784,11 @@ if (uncommitted === null) {
     `  UNMEASURED — ${uncommitted.unread.length} worktree(s) would not report a status, so work in them was not seen: ` +
       uncommitted.unread.join(", "),
   );
+}
+// #4372: a gone directory is a reading, with the command that clears it. Printed
+// only; nothing here runs `git worktree remove` (a lane or Ops does, under the census rule).
+if (uncommitted !== null) {
+  for (const line of goneWorktreeLines(ROOT, uncommitted.gone)) console.log(line);
 }
 
 // `allIssues` rather than `open`: this section runs before the pickable
