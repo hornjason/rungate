@@ -165,7 +165,7 @@ if (!argv.includes("--print")) {
     console.error(`agent-test: UNMEASURED — ${regexUnmeasured}`);
   }
 }
-const regexExit = regexFound ? 1 : 0;
+const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;
 const known = new Set([...testFiles, ...censusTests]);
 console.error(
   `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)`,

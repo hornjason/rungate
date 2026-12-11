@@ -19,7 +19,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { checkFile, findPatterns, readRegex, reportLine } from "../lib/regex-backtracking";
-import { addedLines } from "../scripts/regex-backtracking";
+import { addedLines, headerPath } from "../scripts/regex-backtracking";
 
 setDefaultTimeout(30_000);
 
@@ -226,5 +226,15 @@ describe("#4360: scripts/regex-backtracking.ts", () => {
     expect(vulnerable(B2389).length, "the real reader fails the fixture").toBe(1);
     expect(mutant.checkFile("x.ts", B2389).filter((r) => r.verdict === "vulnerable")).toEqual([]);
     expect(mutant.checkFile("x.ts", R66300).filter((r) => r.verdict === "vulnerable")).toEqual([]);
+  });
+});
+
+describe("#4360: the +++ header path", () => {
+  test("a trailing tab, a quoted name and /dev/null are read; an unreadable header throws", () => {
+    expect(headerPath("b/scripts/my tool.ts\t")).toBe("scripts/my tool.ts");
+    expect(headerPath('"b/a\\"b.ts"')).toBe('a"b.ts');
+    expect(headerPath("/dev/null")).toBeUndefined();
+    expect(() => headerPath("w/x.ts")).toThrow();
+    expect(addedLines("+++ b/scripts/my tool.ts\t\n@@ -0,0 +1 @@\n+x\n").get("scripts/my tool.ts")?.has(1)).toBe(true);
   });
 });

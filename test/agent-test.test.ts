@@ -732,16 +732,17 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
 
   test("an unreadable diff (exit 2) is UNMEASURED by name, not a pass", () => {
     const r = runWith("process.exit(2);\n");
+    expect(r.exitCode, "exit 2 is not a pass").toBe(2);
     expect(r.stderr.toString() + r.stdout.toString()).toContain("UNMEASURED — regex-backtracking exited 2");
   });
 
   test("a mutant that drops the finding's exit goes green on the input the real script fails (the break, observed)", () => {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    expect(src.split("const regexExit = regexFound ? 1 : 0;").length - 1, "the finding exit is one site").toBe(1);
+    expect(src.split("const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;").length - 1, "the finding exit is one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
     const f = join(d, "agent-test.ts");
-    writeFileSync(f, src.replace("const regexExit = regexFound ? 1 : 0;", "const regexExit = 0;"));
+    writeFileSync(f, src.replace("const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;", "const regexExit = 0;"));
     const dir = fixture();
     writeFileSync(join(dir, "ok.test.ts"), PASS("regex wiring"));
     const stub = join(d, "stub.ts");

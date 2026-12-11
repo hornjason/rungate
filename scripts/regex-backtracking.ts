@@ -40,13 +40,29 @@ function git(args: string[], cwd: string): string {
   return r.stdout.toString();
 }
 
+/** The path in a `+++ ` header: git appends a tab to a name holding a space and quotes one holding a quote or control character. A header it cannot read throws, so the script exits 2 rather than skipping the file. */
+export function headerPath(h: string): string | undefined {
+  const raw = h.replace(/\t$/, "");
+  if (raw === "/dev/null") return undefined;
+  let p = raw;
+  if (raw.startsWith('"')) {
+    try {
+      p = JSON.parse(raw) as string;
+    } catch {
+      throw new Error(`cannot read the diff header path ${raw}`);
+    }
+  }
+  if (!p.startsWith("b/")) throw new Error(`cannot read the diff header path ${raw}`);
+  return p.slice(2);
+}
+
 /** The added line numbers per file in a `git diff -U0` text. */
 export function addedLines(diff: string): Map<string, Set<number>> {
   const out = new Map<string, Set<number>>();
   let file: string | undefined;
   for (const line of diff.split("\n")) {
     if (line.startsWith("+++ ")) {
-      file = line.startsWith("+++ b/") ? line.slice(6) : undefined; // `/dev/null` (a deletion) or a quoted path
+      file = headerPath(line.slice(4));
       if (file && !out.has(file)) out.set(file, new Set());
       continue;
     }
