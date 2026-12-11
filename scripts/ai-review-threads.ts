@@ -57,7 +57,7 @@ import {
   readAiReviewFindingsFile,
 } from "../lib/scaffold/ai-review-findings";
 import { carryKey } from "../lib/ai-review-rounds";
-import { productionSuppression, readOrNull, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
+import { AI_REVIEW_CHECKOUT_ROOT_UNMEASURED, productionSuppression, readOrNull, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { verifierDemotionGate } from "../lib/ai-review-jury";
 import { AI_REVIEW_BALLOT_DIR_ENV, AI_REVIEW_THREADS_PATH_VAR } from "../lib/scaffold/ai-review-step";
 import { threadsSummaryLine } from "../lib/ai-review-unmeasured";
@@ -163,9 +163,13 @@ if (!parsed.ok) {
 const REPLY_MUTATION =
   "mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}";
 
+// #4368: no variable is no checkout (null), never the working directory: every
+// reader behind `productionSuppression` is blind then, and this says so.
+const checkoutRoot = suppressionCheckoutRoot();
+if (checkoutRoot === null) console.log(`::warning title=AI review checkout::${COMMAND}: ${AI_REVIEW_CHECKOUT_ROOT_UNMEASURED}`);
 const { gate: suppress, lineTextFor, linesOf, anchorUnique } = productionSuppression(
   process.env[AI_REVIEW_THREADS_PATH_VAR],
-  suppressionCheckoutRoot(),
+  checkoutRoot,
 );
 
 const ballotDirectory = process.env[AI_REVIEW_BALLOT_DIR_ENV];

@@ -66,6 +66,7 @@ import {
   type ReviewFinding,
 } from "../lib/ai-review-rounds";
 import {
+  AI_REVIEW_CHECKOUT_ROOT_UNMEASURED,
   aiReviewSuppressionGate,
   checkoutLineReader,
   checkoutLineText,
@@ -1059,7 +1060,8 @@ describe("AS-9: `rungate ai-review-findings` suppresses a repeat", () => {
     return spawnSync("bun", [join(ROOT, "bin", "rungate.ts"), "ai-review-findings", payload], {
       cwd: root,
       encoding: "utf-8",
-      env: { ...process.env, ...env },
+      // The generated step names the checkout (#2257); since #4368 the working directory no longer stands in for it.
+      env: { ...process.env, [AI_REVIEW_CHECKOUT_ROOT_VAR]: root, ...env },
     });
   }
 
@@ -1290,11 +1292,146 @@ describe("#2669: both commands resolve the checkout through one function", () =>
     }
   });
 
-  test("suppressionCheckoutRoot: the named checkout, else the working directory; an empty name is no name", () => {
-    expect(suppressionCheckoutRoot({ [AI_REVIEW_CHECKOUT_ROOT_VAR]: "/work/tree" }, "/elsewhere")).toBe("/work/tree");
-    expect(suppressionCheckoutRoot({}, "/elsewhere")).toBe("/elsewhere");
-    expect(suppressionCheckoutRoot({ [AI_REVIEW_CHECKOUT_ROOT_VAR]: "" }, "/elsewhere")).toBe("/elsewhere");
+  test("suppressionCheckoutRoot: the named checkout, else UNMEASURED (null), never the working directory (#4368)", () => {
+    expect(suppressionCheckoutRoot({ [AI_REVIEW_CHECKOUT_ROOT_VAR]: "/work/tree" })).toBe("/work/tree");
+    // An unset and an empty variable are the same reading: no checkout named.
+    expect(suppressionCheckoutRoot({})).toBeNull();
+    expect(suppressionCheckoutRoot({ [AI_REVIEW_CHECKOUT_ROOT_VAR]: "" })).toBeNull();
   });
+
+  test("the function takes no working directory to fall back on (#4368)", () => {
+    // A second parameter is the fallback coming back under a new name.
+    expect(suppressionCheckoutRoot.length).toBeLessThanOrEqual(1);
+    const src = readFileSync(join(ROOT, "lib", "ai-review-suppression.ts"), "utf-8");
+    const body = src.slice(src.indexOf("export function suppressionCheckoutRoot("), src.indexOf("export function productionSuppression("));
+    expect(body.includes("process.cwd()"), "suppressionCheckoutRoot reads the working directory").toBe(false);
+  });
+});
+
+// ── #4368: no checkout named is UNMEASURED for every reader, not the cwd ────
+//
+// With `AI_REVIEW_CHECKOUT_ROOT` unset the root used to be `process.cwd()`, so
+// the cited-line reader, the base-ref git reader and the pipeline-account
+// config read all took the directory the command happened to run in. A
+// trusted account and a cited line must come from the checkout under review.
+describe("#4368: productionSuppression with no checkout named reads nothing from the working directory", () => {
+  test("a null root: no cited line, no population, no base read, no split demotion", () => {
+    const threads = join(SCRATCH, "unmeasured-root-threads.json");
+    writeFileSync(threads, raisedBefore());
+    const named = productionSuppression(threads, checkout("named-root"), {});
+    const blind = productionSuppression(threads, null, {});
+    const finding = advisory() as never;
+    // CONTROL: the same finding against a named checkout does read its line.
+    expect(named.lineTextFor(finding)).toBe(CITED_LINE);
+    expect(blind.lineTextFor(finding)).toBeUndefined();
+    expect(blind.linesOf(CITED_FILE)).toBeNull();
+    expect(blind.linesOf.revisions).toEqual({ head: null, base: null });
+    // A real anchor key (file, NUL, `t:<line text>`): the named checkout holds the line once, the blind reader counts nothing.
+    const anchorKey = `${CITED_FILE}\u0000t:${normaliseLineText(CITED_LINE)}`;
+    expect(named.anchorUnique(finding, anchorKey)).toBe(true);
+    expect(blind.anchorUnique(finding, anchorKey)).toBe(false);
+  });
+
+  test("the pipeline account comes from a named root only: the same `split to #N` reply demotes with a root and not without", () => {
+    // A checkout whose config names the pipeline account. Its cited file is absent,
+    // so the line text is undefined for a named root and for a null one alike.
+    const root = join(SCRATCH, "split-root");
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ board: { pipelineAccount: "rungate-bot" } }));
+    const f = blocking();
+    const threads = join(SCRATCH, "split-root-threads.json");
+    writeFileSync(
+      threads,
+      JSON.stringify([
+        {
+          id: "T1",
+          isResolved: false,
+          body: threadBody(f as never, carryKey(f, undefined) as string),
+          replies: [{ body: "split to #77", bot: false, login: "rungate-bot" }],
+          issues: { "77": { state: "open", author: "rungate-bot", body: `${CITED_FILE}:${CITED_AT}` } },
+        },
+      ]),
+    );
+    // CONTROL: with the root named the reply demotes; so it is the null root alone that withholds the account.
+    expect(productionSuppression(threads, root, {}).splitDemotion?.(f as never).demote).toBe(true);
+    expect(productionSuppression(threads, null, {}).splitDemotion?.(f as never).demote).toBe(false);
+  });
+
+  test("a null root builds the one gate the callers' own unmeasured reading is read from", () => {
+    const threads = join(SCRATCH, "unmeasured-root-gate.json");
+    writeFileSync(threads, raisedBefore());
+    const blind = productionSuppression(threads, null, {});
+    const verdict = blind.gate!([advisory({ summary: "this name says nothing about what it holds" })]);
+    expect(verdict.repeat).toEqual([null]);
+    expect(verdict.unmeasured).toContain("no cited line could be read");
+  });
+
+  test("each command, run from inside a checkout with the variable unset, names the root UNMEASURED and reads no line from it", async () => {
+    // The defect: from the checkout's own directory the working-directory
+    // fallback read the cited line, and the reworded repeat was suppressed.
+    const root = checkout("cwd-is-checkout");
+    const payloadDir = mkdtempSync(join(SCRATCH, "payload-cwd-"));
+    const payload = join(payloadDir, "findings.json");
+    writeFileSync(payload, payloadOf("PASS", [advisory({ summary: "this name says nothing about what it holds" })]));
+    const threads = join(payloadDir, "threads.json");
+    writeFileSync(threads, raisedBefore());
+    const env: Record<string, string | undefined> = { ...process.env, [AI_REVIEW_THREADS_PATH_VAR]: threads };
+    delete env[AI_REVIEW_CHECKOUT_ROOT_VAR];
+
+    // ai-review-findings
+    const f = spawnSync("bun", [join(ROOT, "bin", "rungate.ts"), "ai-review-findings", payload], {
+      cwd: root,
+      encoding: "utf-8",
+      env: env as Record<string, string>,
+    });
+    const findingsOut = `${f.stdout}${f.stderr}`;
+    expect(findingsOut).toContain(AI_REVIEW_CHECKOUT_ROOT_UNMEASURED);
+    expect(findingsOut).not.toContain("read as the same finding restated");
+    expect(findingsOut).toContain("no cited line could be read");
+
+    // ai-review-threads, against a stub API that accepts one thread
+    const posted: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const url = new URL(req.url);
+        const json = (body: unknown, status = 200) =>
+          new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+        if (req.method === "POST" && url.pathname === "/repos/o/r/pulls/1/comments") {
+          posted.push(String(((await req.json()) as { path?: string }).path));
+          return json({ id: posted.length }, 201);
+        }
+        if (req.method === "GET" && url.pathname === "/repos/o/r/issues/1/comments") return json([]);
+        if (req.method === "POST" && url.pathname === "/graphql") {
+          return json({
+            data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } },
+          });
+        }
+        return json({ message: "Not Found" }, 404);
+      },
+    });
+    try {
+      const child = Bun.spawn(
+        ["bun", join(ROOT, "bin", "rungate.ts"), "ai-review-threads", payload, "--repo", "o/r", "--pr", "1", "--commit", "a".repeat(40)],
+        {
+          cwd: root,
+          env: { ...env, GITHUB_TOKEN: "stub-token", GH_TOKEN: "stub-token", GITHUB_API_URL: `http://127.0.0.1:${server.port}` } as Record<string, string>,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const killer = setTimeout(() => child.kill(), 30_000);
+      const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      clearTimeout(killer);
+      const threadsOut = `${stdout}${stderr}`;
+      expect(threadsOut).toContain(AI_REVIEW_CHECKOUT_ROOT_UNMEASURED);
+      // The repeat is NOT recognised from the working directory, so it is posted again.
+      expect(posted, `the poster read a cited line from its working directory:\n${threadsOut}`).toEqual([CITED_FILE]);
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
 });
 
 describe("AS-11 (#1168): a prior finding re-raised in different words", () => {
