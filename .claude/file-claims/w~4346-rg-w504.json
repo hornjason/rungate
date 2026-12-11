@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4346-rg-w504",
+      "paths": [
+        "package.json",
+        "SUCCESS.md",
+        ".github/workflows"
+      ],
+      "issue": 4346
+    }
+  ]
+}
