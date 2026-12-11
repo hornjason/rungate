@@ -423,6 +423,7 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
     const repo = join(root, "repo");
     const linked = join(root, "linked");
     const broken = join(root, "broken");
+    const intact = join(root, "intact");
     const git = (args: string[], cwd: string) =>
       execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" });
     try {
@@ -435,13 +436,14 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
       git(["commit", "-q", "-m", "one"], repo);
       git(["worktree", "add", "-q", "-b", "rg/4242-gone", linked], repo);
       git(["worktree", "add", "-q", "-b", "rg/4243-broken", broken], repo);
+      git(["worktree", "add", "-q", "-b", "rg/4244-intact", intact], repo);
 
       // Measured first: all three report, nothing is unread or gone. Without
       // this the assertion below cannot tell a working instrument from a
       // broken one.
       const before = readWorktreeStates(repo);
       expect(before, "the fixture repository would not list its worktrees").not.toBeNull();
-      expect(before!.length).toBe(3);
+      expect(before!.length).toBe(4);
       expect(
         before!.filter(s => s.dirty === null || s.gone === true),
         "nothing should be unread or gone before the directory is removed",
@@ -452,9 +454,21 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
       // reason that is not "gone".
       rmSync(linked, { recursive: true, force: true });
       writeFileSync(join(broken, ".git"), "not a gitdir pointer\n");
+      // A registration git calls `prunable` whose directory EXISTS: deleting the
+      // admin `gitdir` file does it. It must not read gone, so the directory
+      // half of the condition is what this row observes.
+      rmSync(join(repo, ".git", "worktrees", "intact", "gitdir"));
+      expect(
+        git(["worktree", "list", "--porcelain"], repo),
+        "the fixture no longer makes git print `prunable` for an existing directory",
+      ).toMatch(/intact\nHEAD [0-9a-f]+\nbranch refs\/heads\/rg\/4244-intact\nprunable/);
 
       const after = readWorktreeStates(repo);
       expect(after).not.toBeNull();
+      expect(
+        after!.filter(s => s.gone === true).map(s => s.branch),
+        "a directory that exists was read as gone",
+      ).toEqual(["rg/4242-gone"]);
       const goneStates = after!.filter(s => s.gone === true);
       expect(goneStates.map(s => s.path.replace(/^\/private/, ""))).toEqual([
         linked.replace(/^\/private/, ""),
@@ -478,7 +492,7 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
       // The report names the path, the exact remove command, the branch note,
       // and never `prune`.
       const text = goneWorktreeLines(repo, gone).join("\n");
-      expect(text).toContain(`git -C ${repo} worktree remove ${gone[0]!.path}`);
+      expect(text).toContain(`git -C '${repo}' worktree remove '${gone[0]!.path}'`);
       expect(text).toContain("rg/4242-gone");
       expect(text).toContain("the branch stays");
       expect(text).toContain("cannot hold uncommitted work");

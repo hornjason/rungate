@@ -27,7 +27,7 @@
  */
 
 import { execFileSync } from "child_process";
-import { existsSync } from "fs";
+import { lstatSync } from "fs";
 
 /** One commit reachable from a local branch and from no remote-tracking ref. */
 export interface UnpushedCommit {
@@ -289,7 +289,9 @@ export function goneWorktreeLines(repoRoot: string, gone: readonly WorktreeState
       s.branch === null
         ? ""
         : ` (still names branch ${s.branch}; remove drops only the registration, the branch stays)`;
-    lines.push(`    ${s.path}${branchNote}: git -C ${repoRoot} worktree remove ${s.path}`);
+    // Single-quoted so a path with a space or a `$` pastes as one word.
+    const q = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
+    lines.push(`    ${s.path}${branchNote}: git -C ${q(repoRoot)} worktree remove ${q(s.path)}`);
   }
   return lines;
 }
@@ -413,6 +415,22 @@ export function readPushedBranches(
 }
 
 /**
+ * True only when the directory is positively absent (ENOENT or ENOTDIR). Any
+ * other stat error, EACCES under an unreadable parent included, is not "gone":
+ * `existsSync` would say false there, and the worktree would read as unable to
+ * hold work. Such a path falls through to the status read and stays NOT READ.
+ */
+function directoryIsAbsent(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+}
+
+/**
  * `git worktree list --porcelain`, then one `status --porcelain` each.
  *
  * 28 worktrees in this checkout, so this is 29 local commands rather than
@@ -439,7 +457,7 @@ export function readWorktreeStates(repoRoot: string): WorktreeState[] | null {
     // #4372: `prunable` AND no directory. Either alone is not enough: git can
     // print `prunable` for other reasons, and a directory that exists but
     // will not report is NOT READ, as before.
-    if (prunable && !existsSync(path)) {
+    if (prunable && directoryIsAbsent(path)) {
       states.push({ path, branch, dirty: null, gone: true });
       path = null;
       branch = null;
