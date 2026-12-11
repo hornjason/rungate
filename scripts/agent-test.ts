@@ -283,7 +283,9 @@ export function makeFixtureHome(real: string): string {
  * which is under HOME; the fixture HOME holds none, and the stage-ladder live plan cases died with
  * `gh auth login` on every worker run. The folder is passed by `GH_CONFIG_DIR`, never copied: the fixture
  * still holds no hooks or permissions, and no credential is written to disk. `undefined` when the
- * environment already names one (it is inherited) or the real HOME holds none.
+ * environment already names one (it is inherited) or the real HOME holds none. Tradeoff: the suites get
+ * the real, writable folder, so a test that ran `gh auth` subcommands could change the real login; a copy
+ * would put a credential on disk instead. A keychain-held token (macOS) may still depend on HOME.
  */
 export function ghConfigDirFor(real: string, env: Record<string, string | undefined>): string | undefined {
   if (env.GH_CONFIG_DIR) return undefined;
@@ -299,7 +301,7 @@ async function runSuites(): Promise<{ exitCode: number }> {
   if (fixtureHome) {
     const gh = ghConfigDirFor(realHome, env);
     if (gh) env.GH_CONFIG_DIR = gh;
-    else if (!env.GH_CONFIG_DIR) console.log("agent-test: UNMEASURED — no gh config folder under the real HOME, so a case that reads a live gh login reports it, not a diff failure (#4379)");
+    else if (!env.GH_CONFIG_DIR) console.error("agent-test: UNMEASURED — no gh config folder under the real HOME, so the stage-ladder live plan cases will fail with `gh auth login`: that is this machine's missing login, not your diff (#4379)");
     env.HOME = fixtureHome;
   }
   const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });

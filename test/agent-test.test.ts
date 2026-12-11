@@ -606,6 +606,21 @@ describe("#4177: a local run gives the suites a fixture HOME, so the laptop's ow
   // gh's config folder, which lives under HOME. The fixture HOME holds none, and the stage-ladder live plan
   // cases died with `gh auth login` on every worker run. The config folder is passed by GH_CONFIG_DIR, not
   // copied, and the fixture still holds no hooks or permissions.
+  test("#4379: with no gh config folder under the real HOME the run says UNMEASURED and names the failure it will cause", async () => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    writeFileSync(join(dir, "t.test.ts"), `import { test } from "bun:test";\ntest("noop", () => {});\n`);
+    const { GH_CONFIG_DIR: _drop, XDG_CONFIG_HOME: _drop2, ...parent } = process.env;
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log")], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...parent, HOME: realHome },
+    });
+    const [o, e] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect([...o, ...e].join("\n")).toContain("UNMEASURED — no gh config folder under the real HOME");
+  }, 60_000);
+
   test("#4379: under the fixture HOME gh's config folder is still reachable, and the fixture holds no copy of it", async () => {
     const dir = fixture();
     const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
