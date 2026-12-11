@@ -2069,6 +2069,8 @@ export const PROVABLY_UNSENT_ERROR = new RegExp(
     String.raw`must provide \`?--title\`? and \`?--body\``,
     String.raw`accepts \d+ arg\(s\), received \d+`,
     String.raw`unknown command "`,
+    // gh resolves `--label` names before it creates the issue (#4384).
+    String.raw`could not add label: '[^'\n]*' not found`,
   ].join("|"),
 );
 
@@ -2080,8 +2082,20 @@ export const PROVABLY_UNSENT_ERROR = new RegExp(
  */
 export function isPlainCommand(command: string | null | undefined): boolean {
   if (typeof command !== "string" || command.trim() === "") return false;
-  return !/[;&|<>`\\\n\r]|\$\(/.test(command);
+  const inner = SUBSHELL_CD_CREATE.exec(command)?.[1];
+  const text = inner ?? command;
+  return !/[;&|<>`\\\n\r]|\$\(/.test(text);
 }
+
+/**
+ * `(cd <dir> && gh issue create …)`: the form the kit's filing helper prints (#4384).
+ * A subshell of exactly one `cd` to a literal directory and one create joined by
+ * `&&`: the cd's failure ends the subshell before the create runs, so a failure
+ * is still the create's or proves nothing was sent. Capture 1 is the create,
+ * which `isPlainCommand` then checks like any other command; anything around
+ * the subshell, or inside it besides these two, does not match.
+ */
+const SUBSHELL_CD_CREATE = /^\s*\(\s*cd\s+(?:"[^"$`\\\n]*"|'[^'\n]*'|[^\s;&|<>()$`\\'"]+)\s+&&\s+(gh issue create\b[^\n]*)\)\s*$/;
 
 /**
  * The intents a `tool_use_id` reserved that nothing has released yet.
