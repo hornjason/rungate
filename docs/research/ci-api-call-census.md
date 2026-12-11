@@ -215,3 +215,172 @@ four job logs.
 | The pinned status issue's fan-out and its 21-call render | Not filed. It moves no SUCCESS.md claim — it is cleanup — and the filing gate refuses an issue that names none, rightly. Ready to build the moment Jason asks for it. |
 | The four board-writing workflows, unmeasured | Not filed. Counting them needs the project token in a run, the way the suite was counted here: the same two taps, turned on for one run. |
 | RepoRails | Done: #2608 and #2610. |
+
+## 2026-12-11 — what rungate-bot's core bucket spent in one window (#4396)
+
+The 2026-11-21 count above predates #3595's token split. #4396 asks what a
+`RUNGATE_PROJECT_TOKEN` run spends on the rungate-bot identity, because the
+bucket (5,000 core REST an hour) read as spent three hours running. This
+section counts one window; it changes no workflow.
+
+**The result: the spend did not recur in this window.** rungate-bot's core
+`used` was 592 of 5,000 at 17:40:23Z, 11 s before the reset. The
+"about 3,700 unaccounted" of the issue is **not reproduced: a quiet window**.
+What would reproduce it is a window that exhausts the bucket, read the same
+way. The 10% reconciliation against 5,000 is therefore not met, and not
+meetable here.
+
+### The window and the readings
+
+- **Window:** 2026-12-11 16:40:34Z to 17:40:34Z (core resets at 17:40:34Z).
+  `gh api rate_limit` (free) was sampled every 2 minutes. One reading
+  precedes the series, 69 used at 16:43:25Z; the series starts at 16:46:09Z
+  (98 used). The earlier two windows of the "three hours running" were not
+  sampled at all: UNMEASURED.
+- **Bucket:** core `used` 98 at 16:46:09Z, 366 at 17:08:15Z, 567 at
+  17:24:20Z, 592 at 17:40:23Z. The final figure is not readable after the
+  reset. GraphQL runs its own window (16:47:52Z to 17:47:52Z): 412 points at
+  17:40:23Z. These are points, not calls.
+- **nuc01 gh-shim ledger,** rungate-bot, same window, minus `auth token`
+  and `rate_limit`: 1,967 lines, of which 792 are cached, with REST 931 and
+  GraphQL 259 as the ledger's own totals. By caller (REST units, except the
+  GraphQL figure): `(none)` 526 REST and 256 GraphQL; `events.ts` 219;
+  `fleet-status.ts` 114; `pr-watch.ts` 58; `ready.ts` 14.
+- **The ledger's REST (931) is more than the bucket's 592** over the whole
+  window, so the window total leaves no unledgered REST: the ledger
+  overcounts. By 2-minute interval 17:14Z to 17:18Z reads ledger 476
+  against bucket 163. The overcount can hide spend: in other intervals the
+  bucket rose more than the ledger (16:48Z 28 against 17, 16:50Z 25 against
+  5, 17:10Z 10 against 0), so a per-interval unledgered REST spend is not
+  excluded. The GraphQL bucket's 412 points exceed the ledger's 259 calls
+  and are not reconciled. The cause of the overcount is not established; a
+  long call written at its end, or a 304 inside a line not marked cached,
+  are guesses, not findings.
+- **The laptop's ledger** is not reachable from nuc01: UNMEASURED.
+
+### Runs created in the window (`scripts/ci-api-census.ts --runs`)
+
+rungate 126 runs, fleetglass 87. The PAT workflows among them, with the
+conclusions that bear on cost: Hold 9 of 10 runs `skipped`, 1 `success`;
+Consumer issues 3 of 5 `skipped`, 1 `cancelled`, 1 `success`; Status 5 of 13
+`cancelled`, 8 `success`; Board conformance 3 of 3 `failure`; Board — keep
+Ready full 1 `cancelled`, 10 `success`; the other rows all `success`
+(CI's own conclusions were not split out). The products below
+multiply a tapped run by every run, so they overstate where a run was
+skipped or cancelled early. fleetglass conclusions were not read:
+UNMEASURED.
+
+| rungate workflow (event) | Runs |
+|---|---|
+| Board — keep Ready full (issues) | 11 |
+| Status — pinned issue (issues 10, push 3) | 13 |
+| Board — Hold comment (issue_comment) | 10 |
+| Board — one decider (issues 4, pull_request_target 3) | 7 |
+| Board live readings (push 3, schedule 2) | 5 |
+| Consumer issues (issues) | 5 |
+| Board — reconcile every card (issues) | 4 |
+| Board conformance (push) | 3 |
+| Criterion label (issues) | 3 |
+| Board intake (issues) | 1 |
+| Phase order (issues) | 1 |
+| CI (pull_request 5, push 3) | 8 |
+
+fleetglass: Board — keep Ready full 11, Board — one decider 10 (issues 5,
+pull_request_target 5), Criterion label 5, Consumer issues 6, Board intake 4.
+No fleetglass workflow was tapped: UNMEASURED by name, and a fleetglass run's
+calls are not added to the table below. The other runs (Gates, AI Review,
+AI Review Answered, AI Review Unmeasured, Closing references, CodeQL, CI
+reading, Reviewer eval) hold no `RUNGATE_PROJECT_TOKEN`.
+
+### Calls on the PAT per run, and times the window's runs
+
+One `workflow_dispatch` run of each workflow on a diagnostic branch
+(`diag/4396-taps`, never merged), with both taps on and each record labelled
+by token: `job` is the job's `ghs_` token (not rungate-bot's bucket), `ghp_`
+the PAT (rungate-bot). A dispatch run can take a different path from the
+event run; every row says which path it is.
+
+| Workflow | Tap run | PAT GraphQL | PAT REST | Runs | PAT GraphQL × runs | PAT REST × runs |
+|---|---|---|---|---|---|---|
+| board-live-readings | 48839625797 | 40 | 0 | 5 | 200 | 0 |
+| board-sweep | 48839695285 | 28 | 1 (gate) | 4 | 112 | 4 |
+| Status | 48840297273 | 29 | 0 | 13 | 377 | 0 |
+| Phase order | 48840166225 | 51 | 0 | 1 | 51 | 0 |
+| board-conformance | 48839558812 | 3 | 0 | 3 | 9 | 0 |
+| Criterion label | 48840102542 | 0 | 0 | 3 | 0 | 0 |
+| CI, `ghp_` share of the suite | 48839451133 | 8 | 0 | 8 | 64 | 0 |
+| board-flow | local event tap, not CI | 2 | 1 | 7 | 14 | 7 |
+| board-ready (`--top-up`) | local event tap, not CI | 49 | 6 | 11 | 539 | 66 |
+| board-hold | 48839970849, jobs skipped | UNMEASURED | UNMEASURED | 10 | UNMEASURED | UNMEASURED |
+| consumer-intake | 48840036289, jobs skipped | UNMEASURED | UNMEASURED | 5 | UNMEASURED | UNMEASURED |
+| board-intake | 48839904785, `startup_failure` | UNMEASURED | 1 (gate, static) | 1 | UNMEASURED | 1 |
+| adr-accepted | 48840364582, dispatch path calls 0 | UNMEASURED | UNMEASURED | 0 | — | — |
+| specs-placed | 48840231801, tap never started | UNMEASURED | UNMEASURED | 0 | — | — |
+| board-walkthrough | 48840431191, failed, no lines | UNMEASURED | UNMEASURED | 0 | — | — |
+| fleetglass (all five) | not tapped | UNMEASURED | UNMEASURED | 36 | UNMEASURED | UNMEASURED |
+
+How to read it:
+
+- **Finding: the PAT spends GraphQL, not core REST.** In every CI-tapped
+  workflow no PAT REST call appeared; the REST in those tap records came
+  from `job` tokens, which are not rungate-bot's bucket. The one PAT REST
+  call every board workflow makes is the step "May the acting identity move
+  the board?" (`collaborators/<actor>/permission`, board-flow, board-intake,
+  board-ready, board-sweep; skipped when the actor is the owner). It sits
+  before the tap, so it is a **static count**, not a tap record (board-sweep
+  1, board-intake 1). The board-flow and board-ready rows are **local taps
+  run with the bot's own token**, so their REST is counted but its token
+  split is unknown (board-ready: 1 permission and 5 `issues/{n}/comments`).
+  Summed, those REST calls for the window are **at least 78 units**
+  (4 + 7 + 66 + 1, from the table), a floor: board-hold, consumer-intake,
+  fleetglass and the untapped workflows are not in it. Against 592 on the
+  bucket, the tapped part is small.
+- **The GraphQL product (about 1,366 calls) is above the bucket's 412
+  points,** so it overstates. Board-ready's 539 is a local upper bound from
+  `--top-up`, which the issue-event runs may not take. The cause is not
+  established. GraphQL is a separate bucket and is not the one that ran out.
+- **Not counted in the table:** board-flow, board-intake and board-ready on
+  `workflow_dispatch`. board-flow and board-intake end in `startup_failure`
+  with a cause the API does not show; board-ready's dispatch with no `mode`
+  exits 1 before reading anything (run 48839767673, 0 calls).
+- **A tapped run is one path.** A run that early-exits (a status rewrite with
+  nothing to change) costs less than its dispatch run.
+
+### The suite on the PAT, per test file (CI run 48839451133)
+
+Four `test-shard` jobs printed a tap record; the four `test-no-network` jobs
+printed none (3 of the 4 logs held no tap print; the fourth log was not
+readable, a BlobNotFound): UNMEASURED by name. The shards failed with the
+taps on; the records were printed regardless, and the failures are not read
+here. `test/live-sources.test.ts` shows 4 REST calls under a fake token
+(`other-x`) against a made-up repository; they are not the PAT and are left
+out of the table.
+
+| Test file | `ghp_` (PAT) | job token (`ghs_`) |
+|---|---|---|
+| `test/stage-ladder.test.ts` | GraphQL 8 | GraphQL 8, REST 4 |
+| `test/harness-fixed-point.test.ts` | 0 | REST 10 |
+| `test/setup-steps.test.ts` | 0 | GraphQL 4, root 4 |
+| `test/adoption-issues.test.ts` | 0 | GraphQL 1 |
+| `test/finding-promotion.test.ts` | 0 | GraphQL 1 |
+
+The suite's whole share on the PAT is **8 GraphQL calls and 0 REST, all from
+`test/stage-ladder.test.ts`**, against 96 calls from that file on the old
+count above. #3595's split moved its repository reads to the job token;
+only the board reads still land on the PAT.
+
+### What this answers, and what it leaves
+
+1. The window spent 592 core units. The nuc01 ledger's window total (931)
+   covers it, and the tapped PAT workflows account for at least 78 of it.
+   Whether any interval had unledgered spend is not excluded (see the
+   interval readings above); nothing in the window total needs an unseen
+   caller.
+2. The "about 3,700" is not shown here. It is not disproved: the windows that
+   ran out were not sampled.
+3. To reproduce it, run the same 2-minute `rate_limit` sample through a
+   window that exhausts the bucket, and diff it against the ledger of each
+   machine per interval. This needs the laptop's ledger as well.
+
+Records: tap runs are on branch `diag/4396-taps`; the run ids are in the
+tables above.

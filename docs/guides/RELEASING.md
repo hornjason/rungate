@@ -304,8 +304,10 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
     sleep 10
   done
   [ -n "$RUN" ] || { echo "UNMEASURED: no rehearsal run for $HEAD_SHA: no tag"; exit 1; }
-  gh run watch "$RUN" --exit-status --interval 60 >/dev/null || true   # red is expected: the reader judges it
-#    (--interval 60: a bare `gh run watch` polls every 3 s, 1,094 REST requests in one 17.5-minute rehearsal)
+  bun scripts/release-wait.ts --run "$RUN" --wait-only >/dev/null || true   # a red run exits 0 and the reader judges it; an unfinished one exits 1 and the reader refuses it
+#    (release-wait reads `gh run view` once a minute for up to 45 minutes and waits past a failed read, a
+#    rate-limit 403 included; a `gh run watch` polls every 3 s by default, 1,094 REST requests in one
+#    17.5-minute rehearsal, and died on a 403 with the run still going, #4428)
   bun scripts/release-rehearsal-read.ts --run "$RUN" --sha "$HEAD_SHA" )   # exits non-zero unless it ACCEPTED
 #    Record the run URL it prints on the release issue: it is the step 4b reading.
 #    scripts/release-rehearsal-read.ts owns the acceptance (#3542; its tests:

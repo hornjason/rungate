@@ -621,6 +621,37 @@ function writeStore(project: string, claim: FileClaim): void {
 }
 
 /**
+ * The claim `--claim` writes for `owner` (#4432): the paths the owner's claim file already holds, then
+ * this call's paths not already there. `issue` and `note` take this call's value when given and keep the
+ * old one when not. No file is a first claim; a file the reader cannot read throws, and nothing is written.
+ * `kept` is the old paths, `added` how many of this call's paths were new.
+ */
+function mergeClaim(
+  project: string,
+  owner: string,
+  paths: string[],
+  issue: number | undefined,
+  note: string | undefined,
+): { entry: FileClaim; kept: string[]; added: number } {
+  const rel = claimFilePath(owner);
+  const file = join(project, rel);
+  let old: FileClaim | undefined;
+  if (existsSync(file)) {
+    const back = readClaimFiles([{ path: rel, raw: readFileSync(file, "utf-8") }]);
+    if (back.status !== "read") throw new Error(`the claim of ${owner} cannot be read: ${back.reason ?? back.status}. Nothing was written.`);
+    old = back.claims.find(c => c.owner === owner);
+  }
+  const kept = old ? [...old.paths] : [];
+  const fresh = paths.filter((p, i) => !kept.includes(p) && paths.indexOf(p) === i);
+  const entry: FileClaim = { owner, paths: [...kept, ...fresh] };
+  const keepIssue = issue ?? old?.issue;
+  const keepNote = note ?? old?.note;
+  if (keepIssue !== undefined) entry.issue = keepIssue;
+  if (keepNote !== undefined) entry.note = keepNote;
+  return { entry, kept, added: fresh.length };
+}
+
+/**
  * Drop from `owner`'s own claim every path `project` no longer has (#4309): a branch that deletes a
  * file it claimed does not hand-edit its claim file. Only that owner's file is read or written; a
  * claim left with no path is removed, as `--release` removes it. `dropped` is empty when nothing was missing.
@@ -813,12 +844,15 @@ if (import.meta.main) {
             `under that branch's name, so no other session would see it. Use --owner ${here.out}.`,
         );
       }
-      const entry: FileClaim = { owner: args.owner, paths: args.claim };
-      if (args.issue !== undefined) entry.issue = args.issue;
-      if (args.note !== undefined) entry.note = args.note;
-      // The owner's own file is the whole write: a second claim by the same owner replaces the first.
+      // The owner's own file is the whole write, and it keeps the paths it already holds (#4432): a
+      // second claim by the same owner adds to the first, so it never uncovers a file the branch still writes.
+      const { entry, kept, added } = mergeClaim(args.project, args.owner, args.claim, args.issue, args.note);
       writeStore(args.project, entry);
-      console.log(`claimed ${args.claim.length} path(s) for ${args.owner}.`);
+      console.log(
+        kept.length === 0
+          ? `claimed ${args.claim.length} path(s) for ${args.owner}.`
+          : `claimed ${added} new path(s) for ${args.owner} (${entry.paths.length} in the claim; kept ${kept.join(", ")}).`,
+      );
       const { pruned } = prunePass(args.project, args.owner, args.fetch);
       console.log(`Commit and PUSH ${claimFilePath(args.owner)}${pruned > 0 ? " (and the deletions above)" : ""} now — an unpushed claim is invisible, which is the whole defect.`);
     } else if (args.release) {

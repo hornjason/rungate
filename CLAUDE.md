@@ -38,6 +38,10 @@ If you skip any step, the session is invalid.
 - **SUCCESS.md is the measure** — it states the five falsifiable claims that
   mean this works. Before filing an issue, reviewing a PR, or acting on an audit
   finding, say which claim it moves; one that moves none is cleanup, and says so.
+  A PR whose issue names a criterion either ticks it in the same PR, once its
+  proof exists (`sync-sc-status --only <ID>` ticks it in the spec, never in
+  SUCCESS.md, which the DA writes), or files the tick issue before the PR merges. A PR that serves
+  no criterion says "serves no criterion" in its body (#4414).
 - **PROJECT-STATE.md at milestones, and the DA writes it** — update after every
   merge, SC, or milestone, and update SUCCESS.md's standing table in the same edit.
   **`project-state.json`, `PROJECT-STATE.md` and `SUCCESS.md` are DA-owned: an
