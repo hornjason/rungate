@@ -1007,6 +1007,65 @@ describe("#1653 / CRC-A7: REVIEW.md states the four things the criterion asks of
   });
 });
 
+/**
+ * #4404 / CRC-N4: `REVIEW.md` tells the reviewer that a point already split
+ * to an open issue is reported at `info` and does not block again, and where
+ * that rule stops. Each clause is its own case, so dropping one sentence
+ * reddens one line.
+ */
+describe("#4404 / CRC-N4: REVIEW.md has a rule for a point already split to an open issue", () => {
+  const review = readFileSync(join(import.meta.dir, "..", AI_REVIEW_CONVENTIONS_FILE), "utf8");
+  const HEADING = "A point already split to an open issue";
+
+  /** One `## ` section's body, wrapped lines joined, or a failure naming the missing heading. */
+  function section(heading: string): string {
+    const lines = review.split("\n");
+    const at = lines.findIndex(l => l === `## ${heading}`);
+    expect(at, `REVIEW.md has no "## ${heading}" section`).toBeGreaterThan(-1);
+    const end = lines.findIndex((l, i) => i > at && l.startsWith("## "));
+    return lines.slice(at + 1, end === -1 ? undefined : end).join(" ").replace(/\s+/g, " ");
+  }
+
+  test("N4-1: it names the `split to #N` reply from the pipeline account and ai-review-threads.json as the source", () => {
+    const s = section(HEADING);
+    expect(s).toContain("`split to #N`");
+    expect(s).toMatch(/pipeline account/i);
+    expect(s).toContain("`board.pipelineAccount`");
+    expect(s).toContain("`ai-review-threads.json`");
+  });
+
+  test("N4-2: an open #N is the condition", () => {
+    expect(section(HEADING)).toMatch(/`state: open`/);
+  });
+
+  test("N4-3: it names `info`, the summary prefix, and forbids critical and high", () => {
+    const s = section(HEADING);
+    expect(s).toContain("`info`");
+    expect(s).toContain("`Pre-existing, split to #N:`");
+    expect(s).toMatch(/never raised at `critical` or `high`/);
+  });
+
+  test("N4-4: a closed #N, a missing #N and an unreadable file are reviewed as before", () => {
+    const s = section(HEADING);
+    expect(s).toMatch(/#N is closed/i);
+    expect(s).toMatch(/#N is missing from the file/i);
+    expect(s).toMatch(/file is absent or unreadable/i);
+    expect(s).toMatch(/reply from any other account/i);
+    expect(s).toMatch(/new instance the diff adds at a place #N does not name/i);
+    expect(s).toMatch(/reviewed as before/i);
+  });
+
+  test("N4-5: a closed #N blocks again (CRC-N4: re-reported until fixed)", () => {
+    expect(section(HEADING)).toMatch(/#N is closed[^.]*reviewed as before/i);
+  });
+
+  test("N4-6: Cap the nits leaves a split point out of its three classes", () => {
+    const s = section("Cap the nits");
+    expect(s).toMatch(/split to an open issue/i);
+    expect(s).toMatch(/does not count toward/i);
+  });
+});
+
 describe("#1653: the summary is read back against the findings it counts", () => {
   test("A7-6: a summary opening with the listed count reads OPENS_WITH_COUNT, zero included", () => {
     expect(summaryReading({ text: "2 findings: both in the parser.", listed: 2 })).toEqual({
