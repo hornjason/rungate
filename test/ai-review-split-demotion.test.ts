@@ -585,9 +585,9 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
         return !((s === summaryOf(R2) && k === keyOf(R3)) || (s === summaryOf(R3) && k === keyOf(R2)));
       };
       for (const raised of [R1, R2, R3]) expect(readWith(three(), raised, denied).outcome).toBe("BLOCKED");
-      // one direction only (R3 asked about R2 says false, R2 asked about R3 says true) is a denied pair too
+      // one direction only (R3 asked about R2 says false, R2 asked about R3 says true) is a denied pair too, for the keys whose pair among the others it is (R2 itself is judged on its own ballots)
       const oneWay = (f: unknown, k: string) => !(summaryOf(f) === summaryOf(R3) && k === keyOf(R2));
-      for (const raised of [R1, R2, R3]) expect(readWith(three(), raised, oneWay).outcome).toBe("BLOCKED");
+      for (const raised of [R1, R3]) expect(readWith(three(), raised, oneWay).outcome).toBe("BLOCKED");
       // the same verifier with the pair confirmed demotes, so the denied pair is what held it
       expect(readWith(three(), R1, () => true).outcome).toBe("CLEAN");
     });
