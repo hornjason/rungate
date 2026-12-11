@@ -1,4 +1,4 @@
-# generated-sha: caae2b5c32ab577d
+# generated-sha: f1d3a1c9dc17c161
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -511,6 +511,28 @@ jobs:
 
           if [ -z "${AI_REVIEW_LEDGER_TOKEN:-}" ] || [ -z "${AI_REVIEW_LEDGER_REPO:-}" ] || ! command -v jq >/dev/null 2>&1; then finish "the ledger could not be read here, so this round runs in full."; fi
           api="${AI_REVIEW_LEDGER_API:-https://api.github.com}"
+
+          wait_for_earlier_rounds() {
+            local wf st list ids found tries=0
+            wf="${GITHUB_WORKFLOW_REF:-}"; wf="${wf#*/.github/workflows/}"; wf="${wf%%@*}"
+            case "${wf}" in ""|*[!0-9A-Za-z._-]*) return 0 ;; esac
+            case "${GITHUB_RUN_NUMBER:-}" in ""|*[!0-9]*) return 0 ;; esac
+            while :; do
+              found=""
+              for st in in_progress queued; do
+                if ! list=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/actions/workflows/${wf}/runs?event=pull_request&status=${st}&per_page=100"); then return 0; fi
+                if ! ids=$(printf '%s' "${list}" | jq -r --argjson pr "${AI_REVIEW_LEDGER_PR}" --argjson n "${GITHUB_RUN_NUMBER}" --arg self "${GITHUB_RUN_ID:-}" '[.workflow_runs[] | select((.id | tostring) != $self and .run_number < $n and any(.pull_requests[]?; .number == $pr)) | .id | tostring] | join(" ")' 2>/dev/null); then return 0; fi
+                found="${found}${ids}"
+              done
+              if [ -z "${found// /}" ]; then return 0; fi
+              if [ "${tries}" -ge 60 ]; then
+                echo "::notice title=AI review diff digest::an earlier run on this pull request (${found}) was still running after the wait, so its ledger entry may be missing and this round runs as the ledger reads."
+                return 0
+              fi
+              tries=$((tries + 1)); sleep 20
+            done
+          }
+          wait_for_earlier_rounds
 
           selected=""; page=1; complete=no
           while [ "${page}" -le 20 ]; do
