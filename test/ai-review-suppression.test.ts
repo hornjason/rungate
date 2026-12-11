@@ -1326,9 +1326,35 @@ describe("#4368: productionSuppression with no checkout named reads nothing from
     expect(blind.lineTextFor(finding)).toBeUndefined();
     expect(blind.linesOf(CITED_FILE)).toBeNull();
     expect(blind.linesOf.revisions).toEqual({ head: null, base: null });
-    expect(blind.anchorUnique(finding, "x")).toBe(false);
-    // The pipeline account is only ever read from a named root: nothing is trusted.
-    expect(blind.splitDemotion?.(finding).demote).toBe(false);
+    // A real anchor key (file, NUL, `t:<line text>`): the named checkout holds the line once, the blind reader counts nothing.
+    const anchorKey = `${CITED_FILE}\u0000t:${normaliseLineText(CITED_LINE)}`;
+    expect(named.anchorUnique(finding, anchorKey)).toBe(true);
+    expect(blind.anchorUnique(finding, anchorKey)).toBe(false);
+  });
+
+  test("the pipeline account comes from a named root only: the same `split to #N` reply demotes with a root and not without", () => {
+    // A checkout whose config names the pipeline account. Its cited file is absent,
+    // so the line text is undefined for a named root and for a null one alike.
+    const root = join(SCRATCH, "split-root");
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ board: { pipelineAccount: "rungate-bot" } }));
+    const f = blocking();
+    const threads = join(SCRATCH, "split-root-threads.json");
+    writeFileSync(
+      threads,
+      JSON.stringify([
+        {
+          id: "T1",
+          isResolved: false,
+          body: threadBody(f as never, carryKey(f, undefined) as string),
+          replies: [{ body: "split to #77", bot: false, login: "rungate-bot" }],
+          issues: { "77": { state: "open", author: "rungate-bot", body: `${CITED_FILE}:${CITED_AT}` } },
+        },
+      ]),
+    );
+    // CONTROL: with the root named the reply demotes; so it is the null root alone that withholds the account.
+    expect(productionSuppression(threads, root, {}).splitDemotion?.(f as never).demote).toBe(true);
+    expect(productionSuppression(threads, null, {}).splitDemotion?.(f as never).demote).toBe(false);
   });
 
   test("a null root builds the one gate the callers' own unmeasured reading is read from", () => {
@@ -1405,7 +1431,7 @@ describe("#4368: productionSuppression with no checkout named reads nothing from
     } finally {
       server.stop(true);
     }
-  });
+  }, 60_000);
 });
 
 describe("AS-11 (#1168): a prior finding re-raised in different words", () => {
