@@ -1167,6 +1167,74 @@ describe("#3673: a read the runtime refused is counted as a refusal, not as a re
 });
 
 /**
+ * #3693 (the diff-scope reading of the criterion this issue serves): the review job lists Bash in `--disallowedTools`, yet 141 of
+ * the 157 UNMEASURED scope runs in the ledgers of 2026-12-11 (0.8.61 to
+ * 0.8.63-rc.0) name `Bash:UNKNOWN_TOOL` and `denied: null`. The runtime
+ * answered a call to a tool it does not offer with an error `tool_result`
+ * and listed no `permission_denials` entry, so the call read as made. A call
+ * whose own result is an error ran nothing, whatever the list says.
+ */
+function sessionWithResults(
+  calls: Array<{ name: string; input: Record<string, unknown> }>,
+  results: Record<number, { is_error?: unknown }>,
+): string {
+  return JSON.stringify([
+    { type: "system", subtype: "init" },
+    ...calls.flatMap((c, i) => [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: `t${i}`, name: c.name, input: c.input }] } },
+      ...(results[i] === undefined
+        ? []
+        : [{ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `t${i}`, content: "No such tool available", ...results[i] }] } }]),
+    ]),
+    { type: "result", subtype: "success", permission_denials: [] },
+  ]);
+}
+
+describe("#3693: a call of a tool the reader cannot sort, whose result is an error, ran nothing", () => {
+  const BASH = { name: "Bash", input: { command: "git diff" } };
+  const calls = [...CONFINED_CALLS, BASH];
+  const last = calls.length - 1;
+
+  test("EN-1: an errored call of an unknown tool is a refusal, so the round is CONFINED, not UNMEASURED", () => {
+    const r = scopeReadsReading({ executionFileRaw: sessionWithResults(calls, { [last]: { is_error: true } }), ...SCOPE });
+    expect(r.outcome).toBe("CONFINED");
+    expect(r.unresolved).toBe(0);
+    expect(r.unresolvedCalls).toEqual([]);
+    expect(r.denied).toBe(1);
+  });
+
+  test("EN-2: the same call with an answered result is a made call the reader cannot sort, so it stays UNMEASURED", () => {
+    const r = scopeReadsReading({ executionFileRaw: sessionWithResults(calls, { [last]: { is_error: false } }), ...SCOPE });
+    expect(r.outcome).toBe("UNMEASURED");
+    expect(r.reasons).toEqual(["UNRESOLVED_CALL"]);
+    expect(r.unresolvedCalls).toEqual([{ tool: "Bash", rule: "UNKNOWN_TOOL" }]);
+    expect(r.denied).toBe(0);
+  });
+
+  test("EN-3: `is_error` counts only as the boolean true; a string or a missing flag refuses nothing", () => {
+    for (const flag of ["true", 1, undefined, null]) {
+      const r = scopeReadsReading({ executionFileRaw: sessionWithResults(calls, { [last]: { is_error: flag } }), ...SCOPE });
+      expect(r.outcome).toBe("UNMEASURED");
+    }
+  });
+
+  test("EN-4: an errored Read outside the scope is still an attempt at that path, so the round is WIDENED", () => {
+    const other = { name: "Read", input: { file_path: `${ROOT}/lib/other.ts` } };
+    const cs = [...CONFINED_CALLS, other];
+    const r = scopeReadsReading({ executionFileRaw: sessionWithResults(cs, { [cs.length - 1]: { is_error: true } }), ...SCOPE });
+    expect(r.outcome).toBe("WIDENED");
+    expect(r.outsideScope).toEqual([{ tool: "Read", path: "lib/other.ts" }]);
+  });
+
+  test("EN-5: a result whose id belongs to another call refuses nothing", () => {
+    const raw = JSON.parse(sessionWithResults(calls, { [last]: { is_error: true } }));
+    for (const m of raw) for (const b of m.message?.content ?? []) if (b.type === "tool_result") b.tool_use_id = "elsewhere";
+    const r = scopeReadsReading({ executionFileRaw: JSON.stringify(raw), ...SCOPE });
+    expect(r.outcome).toBe("UNMEASURED");
+  });
+});
+
+/**
  * #3253: the CLI takes the scope reading's inputs, through the bin, as the
  * job's persist step will call it. `--scope-json` prints the reading alone,
  * as one JSON line, for a step that records it; without it, the report gains
