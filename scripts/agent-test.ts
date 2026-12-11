@@ -38,6 +38,12 @@
  * line and pattern. A finding makes the run exit 1 even when every test passes; `--regex-backtracking <path>`
  * names the script and `--print` does not run it. Its exit 2 prints UNMEASURED by name.
  *
+ * A fifth reading (#4417) is of the whole tree's types: CI's test job runs `bun run typecheck` after the suite, so a
+ * run runs the project's own `typecheck` script from the git top (after the regex reading, before the suites) and
+ * prints its output. A non-zero exit makes the run exit 1 even when every test passed. A package.json that cannot be
+ * parsed is UNMEASURED by name (exit 2); no package.json, or none with a `typecheck` script, prints one line saying
+ * the types were not checked and changes no exit code. `--print` does not run it.
+ *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
  *   - the merge base is unreadable under `--base` (#4337), and
  *   - the census cannot read the diff (its own exit code is passed through
@@ -51,7 +57,7 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
@@ -200,6 +206,35 @@ if (!argv.includes("--print")) {
   }
 }
 const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;
+// #4417: the fifth reading, of the whole tree's types: CI's test job runs `bun run typecheck` after the suite,
+// so a run that passed every test on a tree whose types fail is a green the next push turns red. The project's
+// own `typecheck` script runs from the git top, after the regex reading and before the suites, and its output
+// is printed. A non-zero exit fails the run; a package.json that cannot be read is UNMEASURED by name; no
+// package.json or no script is said in a line and changes no exit (such a project's CI checks no types either).
+// `--print` does not run it.
+let typecheckFailed: number | undefined;
+let typecheckUnmeasured: string | undefined;
+if (!argv.includes("--print")) {
+  let hasScript = false;
+  const pkgPath = join(top, "package.json");
+  if (existsSync(pkgPath)) {
+    try {
+      hasScript = typeof JSON.parse(readFileSync(pkgPath, "utf8"))?.scripts?.typecheck === "string";
+    } catch {
+      typecheckUnmeasured = "package.json could not be read — whether the project declares a typecheck script is unknown, so the types were NOT checked";
+      console.error(`agent-test: UNMEASURED — ${typecheckUnmeasured}`);
+    }
+  }
+  if (hasScript) {
+    const tc = Bun.spawnSync(["bun", "run", "typecheck"], { cwd: top, stdout: "pipe", stderr: "pipe" });
+    process.stdout.write(tc.stdout.toString());
+    process.stderr.write(tc.stderr.toString());
+    if (tc.exitCode !== 0) typecheckFailed = tc.exitCode ?? 1;
+  } else if (!typecheckUnmeasured) {
+    console.error("agent-test: no typecheck script in package.json — types were not checked");
+  }
+}
+const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 2 : 0;
 const known = new Set([...testFiles, ...censusTests]);
 // bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
 const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)));
@@ -357,6 +392,8 @@ console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
 if (regexUnmeasured) console.log(`agent-test: UNMEASURED — ${regexUnmeasured}`);
 if (regexFound) console.log("agent-test: FAILED — a regular expression on an added line can backtrack super-linearly (named above); rewrite it as a character walk, or waive the line with `regex-backtracking-ok: <reason>`");
+if (typecheckUnmeasured) console.log(`agent-test: UNMEASURED — ${typecheckUnmeasured}`);
+if (typecheckFailed !== undefined) console.log(`agent-test: FAILED — \`bun run typecheck\` exited ${typecheckFailed} (output above); CI's test job runs it after the suite`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
 if (recapN !== undefined && recapN !== failedTitles.length) {
   console.log(`agent-test: UNMEASURED — bun's recap names ${recapN} failures, the suites counted ${failedTitles.length}`);
@@ -367,4 +404,4 @@ if (run.exitCode !== 0) {
   if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
   console.log(`agent-test: full output in ${logPath}`);
 }
-process.exit(run.exitCode || regexExit);
+process.exit(run.exitCode || regexExit || typecheckExit);
