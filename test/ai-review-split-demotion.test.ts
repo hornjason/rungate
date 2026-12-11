@@ -585,6 +585,9 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
         return !((s === summaryOf(R2) && k === keyOf(R3)) || (s === summaryOf(R3) && k === keyOf(R2)));
       };
       for (const raised of [R1, R2, R3]) expect(readWith(three(), raised, denied).outcome).toBe("BLOCKED");
+      // one direction only (R3 asked about R2 says false, R2 asked about R3 says true) is a denied pair too
+      const oneWay = (f: unknown, k: string) => !(summaryOf(f) === summaryOf(R3) && k === keyOf(R2));
+      for (const raised of [R1, R2, R3]) expect(readWith(three(), raised, oneWay).outcome).toBe("BLOCKED");
       // the same verifier with the pair confirmed demotes, so the denied pair is what held it
       expect(readWith(three(), R1, () => true).outcome).toBe("CLEAN");
     });
@@ -623,10 +626,11 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
 
     test("sameFindingQueries asks exactly the keys the gate asks on a shared thread", () => {
       for (const raised of [R1, R2, R4]) {
-        const asked: string[] = [];
-        splitDemotionFromThreads(three(), ACCOUNT, lineText, (_f, k) => (asked.push(k), false))(raised);
+        // an all-true verifier lets the gate reach its pair checks, so it asks everything it can ask
+        const asked = new Set<string>();
+        splitDemotionFromThreads(three(), ACCOUNT, lineText, (f, k) => (asked.add(`${summaryOf(f)}|${k}`), true))(raised);
         const queries = sameFindingQueries(three(), ACCOUNT, [raised], lineText);
-        expect(queries.map(q => q.threadKey)).toEqual(asked);
+        expect(new Set(queries.map(q => `${q.summary}|${q.threadKey}`))).toEqual(asked);
         expect(queries.length).toBeGreaterThan(0);
       }
     });

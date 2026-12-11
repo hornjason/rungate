@@ -203,6 +203,19 @@ export function sameFindingQueries(
         if (out.some(q => q.file === f.file && q.summary === f.summary && q.threadKey === held)) continue;
         out.push({ file: f.file, summary: f.summary, threadKey: held, heldSummary: held.split("\u0000")[2] ?? "" });
       }
+      // The gate also asks, on a shared thread, every pair among the OTHER keys, in both
+      // directions (#4356 round 4); without those ballots a thread of three keys never clears.
+      if (sameAnchor && !single) {
+        const others = thread.keys.filter(k => k !== key);
+        for (const a of others) {
+          for (const b of others) {
+            if (a === b) continue;
+            const summary = a.split("\u0000")[2] ?? "";
+            if (out.some(q => q.file === f.file && q.summary === summary && q.threadKey === b)) continue;
+            out.push({ file: f.file, summary, threadKey: b, heldSummary: b.split("\u0000")[2] ?? "" });
+          }
+        }
+      }
     }
   }
   return out;
@@ -389,7 +402,7 @@ export function splitDemotionFromThreads(
         // And every pair AMONG the other keys, for the same reason: with R1~R2 and
         // R1~R3 confirmed but R2~R3 denied the thread is mixed, and the gate
         // demotes nothing on it (#4356 round 3). A pair is confirmed when the
-        // verifier answers exactly `true` in either direction; a key that does
+        // verifier answers exactly `true` in BOTH directions; a key that does
         // not reproduce, a throw or no ballot leaves it unconfirmed.
         for (let i = 0; confirmed && i < heldKeys.length; i++) {
           for (let j = i + 1; confirmed && j < heldKeys.length; j++) {
@@ -397,8 +410,10 @@ export function splitDemotionFromThreads(
             const b = findingFromThreadKey(heldKeys[j]!, f.file as string, f.line as number);
             let pair = false;
             try {
-              if ("finding" in a && verifier(a.finding, heldKeys[j]!) === true) pair = true;
-              else if ("finding" in b && verifier(b.finding, heldKeys[i]!) === true) pair = true;
+              pair =
+                "finding" in a && "finding" in b &&
+                verifier(a.finding, heldKeys[j]!) === true &&
+                verifier(b.finding, heldKeys[i]!) === true;
             } catch {
               pair = false; // a check that throws confirms nothing
             }
