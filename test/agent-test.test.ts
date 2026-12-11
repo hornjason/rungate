@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "agent-test.ts");
 const dirs: string[] = [];
@@ -896,4 +897,28 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
     expect(m.stdout.toString(), "the mutant ran the stub").toContain("BACKTRACKS a.ts:3:");
     expect(m.exitCode, m.stderr.toString()).toBe(0);
   });
+});
+
+// #4399: a run prints the `bun test` line it spawns, so a pull request body that fences
+// the run's output holds the project's test command, which is what `closing-references` reads.
+describe("#4399: a run prints the bun test command it spawns", () => {
+  const body = (lines: string[]) => `Fixes #1\n\n\`\`\`\n$ bun scripts/agent-test.ts\n${lines.join("\n")}\n\`\`\`\n`;
+  const testEvidence = (lines: string[]) =>
+    prePrEvidenceViolations({ body: body(lines), changedPaths: ["lib/x.ts"], author: null, testCommand: "bun test", filesTotal: 1 }).filter(v =>
+      v.includes("CRC-A1"),
+    );
+
+  test("the second stdout line is the command, and a body fencing the output reads clean", async () => {
+    const dir = fixture();
+    const log = join(dir, "run.log");
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    const p = spawnRun(dir, log);
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code, out.join("\n")).toBe(0);
+    expect(out[0]).toStartWith(`agent-test: log ${log}`);
+    expect(out[1]).toMatch(/^agent-test: runs bun test --timeout \d+ a\.test\.ts$/);
+    expect(testEvidence(out)).toEqual([]);
+    // control: the same block without that line draws the warning
+    expect(testEvidence(out.filter((_, i) => i !== 1))).toHaveLength(1);
+  }, 30_000);
 });

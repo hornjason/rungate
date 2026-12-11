@@ -35,8 +35,9 @@ remote.
    run {{TEST_RUN}}{{CENSUS}}, and see it fail for the
    right reason. Commit it. Then make the change and run the same tests{{CENSUS_AGAIN}} until
    it passes, and commit it. {{TEST_NOTE}}
-   Keep that command and its verbatim output for the pull request body: "the
-   tests pass" is a claim, and the output is the evidence.
+   Keep that command and its verbatim output for the pull request body, in one fenced
+   block with the command on its first line: `closing-references` looks for that block
+   (CRC-A1). "The tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review the diff `git diff origin/HEAD...`
    prints (committed work only), given only that diff and the issue, not your
@@ -54,7 +55,7 @@ remote.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
-   test command with its verbatim output, and the review's findings under
+   test command with its verbatim output (the one fenced block from step 4), and the review's findings under
    the heading `## Pre-PR review`, or a line under that heading saying it
    found none. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
    `closing-references` also needs, for each one, either this PR ticks it
