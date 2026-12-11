@@ -535,11 +535,92 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
     expect(readWith(earlierRound(), RERAISED, undefined).outcome).toBe("BLOCKED");
   });
 
-  test("shared thread: never selected by a verifier, even one that confirms (#4089 ruling)", () => {
-    const asked: string[] = [];
-    const r = readWith(sharedWithMine(), RERAISED, (_f, k) => (asked.push(k), true));
-    expect(r.outcome).toBe("BLOCKED");
-    expect(asked).toEqual([]);
+  // #4356 (CRC claim 4): a shared thread whose keys all sit at one file and line text IS put to the
+  // verifier, key by key; the #4089 ruling left it out and said the case would go to #4106's verifier.
+  describe("#4356: a split reply on a thread shared by rewordings of one finding", () => {
+    const R1 = RERAISED;
+    const R2 = classed({ summary: "the cut list has no pagination at all" });
+    const R3 = classed({ summary: "list is silently truncated at one hundred items" });
+    const R4 = classed({ summary: "items past the first hundred are dropped" }); // raised now, on no thread key
+    const keyOf = (f: Record<string, unknown>) => carryKey(f, LINE_TEXT) as string;
+    const three = () =>
+      thread([
+        [R1, keyOf(R1)],
+        [R2, keyOf(R2)],
+        [R3, keyOf(R3)],
+      ]);
+    const summaryOf = (f: unknown) => (f as Record<string, unknown>)[F.summary];
+
+    test("every key confirmed: each of the three rewordings is demoted and still reported", () => {
+      for (const raised of [R1, R2, R3]) {
+        const r = readWith(three(), raised, () => true);
+        expect(r.outcome).toBe("CLEAN");
+        expect(r.reported).toHaveLength(1);
+        expect(r.detail.join("\n")).toContain("same-finding check");
+      }
+    });
+
+    test("a wording raised now that no thread key holds is demoted when confirmed against a held key", () => {
+      expect(readWith(three(), R4, () => true).outcome).toBe("CLEAN");
+    });
+
+    test("one key the verifier does not confirm keeps blocking, and its reason says it was not confirmed", () => {
+      const verifier = (f: unknown) => summaryOf(f) !== summaryOf(R3);
+      expect(readWith(three(), R1, verifier).outcome).toBe("CLEAN");
+      expect(readWith(three(), R2, verifier).outcome).toBe("CLEAN");
+      const r = readWith(three(), R3, verifier);
+      expect(r.outcome).toBe("BLOCKED");
+      expect(r.detail.join("\n")).toContain("was not split");
+      expect(r.detail.join("\n")).toContain("not confirmed");
+    });
+
+    test("no verifier: every key blocks, and the reason says there was none", () => {
+      for (const raised of [R1, R2, R3]) {
+        const r = readWith(three(), raised, undefined);
+        expect(r.outcome).toBe("BLOCKED");
+        expect(r.detail.join("\n")).toContain("no same-finding verifier");
+      }
+    });
+
+    test("a verifier that throws or answers anything but true confirms nothing", () => {
+      expect(readWith(three(), R1, () => { throw new Error("down"); }).outcome).toBe("BLOCKED");
+      expect(readWith(three(), R1, (() => "yes") as never).outcome).toBe("BLOCKED");
+      expect(readWith(three(), R1, () => false).outcome).toBe("BLOCKED");
+    });
+
+    test("keys at two different line texts: the thread is never put to the verifier", () => {
+      const asked: string[] = [];
+      const split = thread([
+        [R1, keyOf(R1)],
+        [R2, carryKey(R2, "return other();") as string],
+      ]);
+      for (const raised of [R1, R2]) {
+        expect(readWith(split, raised, (_f, k) => (asked.push(k), true)).outcome).toBe("BLOCKED");
+      }
+      expect(asked).toEqual([]);
+    });
+
+    test("the verifier is asked about the other keys on the thread, never the finding's own", () => {
+      const asked: string[] = [];
+      readWith(three(), R2, (_f, k) => (asked.push(k), false));
+      expect(asked.sort()).toEqual([keyOf(R1), keyOf(R3)].sort());
+    });
+
+    test("sameFindingQueries asks exactly the keys the gate asks on a shared thread", () => {
+      for (const raised of [R1, R2, R4]) {
+        const asked: string[] = [];
+        splitDemotionFromThreads(three(), ACCOUNT, lineText, (_f, k) => (asked.push(k), false))(raised);
+        const queries = sameFindingQueries(three(), ACCOUNT, [raised], lineText);
+        expect(queries.map(q => q.threadKey)).toEqual(asked);
+        expect(queries.length).toBeGreaterThan(0);
+      }
+    });
+
+    test("the demotion still needs the reply to name an open issue that quotes the line", () => {
+      const noQuote = JSON.parse(three());
+      noQuote[0].issues = { "3876": { state: "open", author: ACCOUNT, body: "no line here" } };
+      expect(readWith(JSON.stringify(noQuote), R1, () => true).outcome).toBe("BLOCKED");
+    });
   });
 
   test("shared thread, verifier denies / throws / absent: blocks", () => {
