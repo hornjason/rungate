@@ -567,7 +567,7 @@ export function readRegex(source: string, flags = ""): Reading {
     if (e instanceof Unparsed) return { verdict: "unchecked", reason: `does not parse: ${e.message}` };
     throw e;
   }
-  if (flags.includes("m") && hasCaret(tree)) {
+  if (flags.includes("m") && hasCaret(tree) && crossesLines(tree)) {
     const g: Found = { yes: [], unknown: [] };
     walk(dropCaret(tree), false, g, true);
     if (g.yes.length) return { verdict: "vulnerable", reason: [...new Set(g.yes)].join("; ") };
@@ -579,6 +579,33 @@ export function readRegex(source: string, flags = ""): Reading {
   if (f.unknown.length) return { verdict: "unchecked", reason: f.unknown[0]! };
   if (hasBackref(tree)) return { verdict: "unchecked", reason: "has a backreference, which the check does not model" };
   return { verdict: "ok", reason: "" };
+}
+/**
+ * Can any unbounded repeat in the node (lookarounds included) match a line terminator? Under the `m`
+ * flag a `^` matches after one, so a retry can start on a later line only if a repeat can reach it.
+ * When none can, every attempt ends inside the line it began on and `^` costs the input once, not n².
+ * An opaque set (not modelled) counts as crossing: the answer errs toward today's reading.
+ */
+function crossesLines(n: Node): boolean {
+  const line: CharSet = { ranges: LINE, opaque: false };
+  const holdsLine = (m: Node): boolean => {
+    switch (m.t) {
+      case "set": return overlap(m.set, line) !== "no";
+      case "seq": return m.items.some(holdsLine);
+      case "alt": return m.alts.some(holdsLine);
+      case "group": case "look": return holdsLine(m.body);
+      case "quant": return holdsLine(m.item);
+      case "backref": return true; // it can repeat whatever a group matched
+      default: return false;
+    }
+  };
+  switch (n.t) {
+    case "seq": return n.items.some(crossesLines);
+    case "alt": return n.alts.some(crossesLines);
+    case "group": case "look": return crossesLines(n.body);
+    case "quant": return (n.max === Infinity && holdsLine(n.item)) || crossesLines(n.item);
+    default: return false;
+  }
 }
 function dropCaret(n: Node): Node {
   switch (n.t) {

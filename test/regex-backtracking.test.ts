@@ -136,9 +136,8 @@ describe("#4391: ^ under the m flag is a line anchor when no repeat can cross a 
   // The line PR #4341's merge commit 857fa0304 added at test/board-status-sweep.test.ts:2424.
   const COMMENT_STRIP = 'const s = source.replace(/\\/\\*[\\s\\S]*?\\*\\//g, "").replace(/^[ \\t]*\\/\\/.*$/gm, "");\n';
   test("857fa0304's comment strip reads no vulnerable report", () => {
-    const r = checkFile("test/board-status-sweep.test.ts", COMMENT_STRIP);
-    expect(r.length).toBeGreaterThan(0); // the line was read, not skipped
-    expect(r.filter((x) => x.verdict === "vulnerable")).toEqual([]);
+    expect(findPatterns(COMMENT_STRIP).map((p) => p.flags)).toContain("gm"); // the pattern was found, not skipped
+    expect(checkFile("test/board-status-sweep.test.ts", COMMENT_STRIP).filter((x) => x.verdict === "vulnerable")).toEqual([]);
   });
   const ok = [
     "^[ \\t]*\\/\\/.*$",
