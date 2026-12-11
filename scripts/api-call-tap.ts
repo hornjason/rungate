@@ -108,7 +108,18 @@ if (record) {
       where = `unparseable!${encodeURIComponent(raw.split("?")[0])}`;
     }
     try {
-      const from = inherited ?? callerOf(new Error().stack ?? "", process.cwd(), Bun.main);
+      let from = inherited ?? callerOf(new Error().stack ?? "", process.cwd(), Bun.main);
+      // DIAGNOSTIC #4396, never merged: which token signed it, by prefix only.
+      {
+        let auth = "";
+        try {
+          const h = init?.headers ?? (isRequest ? (input as Request).headers : undefined);
+          const hs = new Headers(h as HeadersInit | undefined);
+          auth = hs.get("authorization") ?? "";
+        } catch { auth = ""; }
+        const t = auth.replace(/^(token|bearer)\s+/i, "");
+        from += "|tok=" + (t ? (t.startsWith("ghs_") ? "job" : "other-" + t.slice(0, 4)) : "none");
+      }
       appendFileSync(record, `API-TAP fetch ${method} ${where} from=${from}\n`);
     } catch (e) {
       console.error(`API-TAP-LOST fetch ${method} ${where}: ${e instanceof Error ? e.message : String(e)}`);

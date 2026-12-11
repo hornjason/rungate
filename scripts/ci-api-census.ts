@@ -321,6 +321,7 @@ export function ghTapScript(realGh: string): string {
     'err="$(mktemp "${TMPDIR:-/tmp}/gh-tap.XXXXXX")" || exec "$real" "$@"',
     "# Who asked: scripts/api-call-tap.ts hands every child the caller it read.",
     'from="$(printf %s "${RUNGATE_API_TAP_FROM:--}" | tr -s " \\t" "__")"',
+    't="${GH_TOKEN:-${GITHUB_TOKEN:-}}"; case "$t" in ghs_*) tk=job;; "") tk=none;; *) tk="other-$(printf %s "$t" | cut -c1-4)";; esac; from="$from|tok=$tk"',
     'GH_DEBUG=1 "$real" "$@" 2>"$err"',
     "status=$?",
     'while IFS= read -r line || [ -n "$line" ]; do',

@@ -90,6 +90,13 @@ jobs:
           # each other's bun mid-exec ("Text file busy").
           HOME: ${{ runner.tool_cache }}/bun-home
           USERPROFILE: ${{ runner.tool_cache }}/bun-home
+      - name: DIAG tap (#4396)
+        run: |
+          bun scripts/ci-api-census.ts --install-gh-tap "$RUNNER_TEMP/gh-tap"
+          echo "$RUNNER_TEMP/gh-tap" >> "$GITHUB_PATH"
+          echo "API-TAP-START" > "$RUNNER_TEMP/api-tap.log"
+          echo "RUNGATE_API_TAP=$RUNNER_TEMP/api-tap.log" >> "$GITHUB_ENV"
+          echo "BUN_OPTIONS=--preload=$GITHUB_WORKSPACE/scripts/api-call-tap.ts" >> "$GITHUB_ENV"
       - name: Fill Ready from whatever this event changed
         if: steps.gate.outputs.trusted == 'true'
         env:
@@ -145,3 +152,8 @@ jobs:
             exit 0
           fi
           exit "$code"
+      - name: DIAG print (#4396)
+        if: always()
+        run: |
+          echo "API-TAP-WORKFLOW ${GITHUB_WORKFLOW} event=${GITHUB_EVENT_NAME} run=${GITHUB_RUN_ID}"
+          cat "$RUNNER_TEMP/api-tap.log" || echo "API-TAP-NOLOG"
