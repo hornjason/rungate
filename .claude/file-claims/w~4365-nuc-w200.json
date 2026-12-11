@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4365-nuc-w200",
+      "paths": [
+        ".github/workflows/ai-review.yml",
+        "lib/scaffold/ai-review-step.ts",
+        "scripts/ai-review-findings.ts",
+        "lib/cli-commands.ts",
+        "test/ai-review-findings-replay.test.ts"
+      ],
+      "issue": 4365
+    }
+  ]
+}
