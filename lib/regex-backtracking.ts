@@ -567,13 +567,29 @@ export function readRegex(source: string, flags = ""): Reading {
     if (e instanceof Unparsed) return { verdict: "unchecked", reason: `does not parse: ${e.message}` };
     throw e;
   }
-  if (flags.includes("m") && hasCaret(tree)) return { verdict: "unchecked", reason: "uses ^ under the m flag, where it matches after every newline and is not a start anchor" };
+  if (flags.includes("m") && hasCaret(tree)) {
+    const g: Found = { yes: [], unknown: [] };
+    walk(dropCaret(tree), false, g, true);
+    if (g.yes.length) return { verdict: "vulnerable", reason: [...new Set(g.yes)].join("; ") };
+    return { verdict: "unchecked", reason: "uses ^ under the m flag, where it matches after every newline and is not a start anchor" };
+  }
   const f: Found = { yes: [], unknown: [] };
   walk(tree, false, f, true);
   if (f.yes.length) return { verdict: "vulnerable", reason: [...new Set(f.yes)].join("; ") };
   if (f.unknown.length) return { verdict: "unchecked", reason: f.unknown[0]! };
   if (hasBackref(tree)) return { verdict: "unchecked", reason: "has a backreference, which the check does not model" };
   return { verdict: "ok", reason: "" };
+}
+function dropCaret(n: Node): Node {
+  switch (n.t) {
+    case "assert": return n.kind === "^" ? { t: "seq", items: [] } : n;
+    case "seq": return { t: "seq", items: n.items.map(dropCaret) };
+    case "alt": return { t: "alt", alts: n.alts.map(dropCaret) };
+    case "group": return { t: "group", body: dropCaret(n.body) };
+    case "look": return { ...n, body: dropCaret(n.body) };
+    case "quant": return { ...n, item: dropCaret(n.item) };
+    default: return n;
+  }
 }
 function hasCaret(n: Node): boolean {
   switch (n.t) {
@@ -633,6 +649,7 @@ export function findPatterns(text: string): Pattern[] {
     while (i < n) {
       const c = text[i]!;
       if (c === "\\") {
+        if (text[i + 1] === "\n") line++;
         i += 2;
         continue;
       }

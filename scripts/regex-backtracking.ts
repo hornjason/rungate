@@ -65,7 +65,7 @@ if (import.meta.main) {
   try {
     const top = git(["rev-parse", "--show-toplevel"], root).trim();
     const ref = flag("base") ?? git(["merge-base", "HEAD", "origin/main"], top).trim();
-    const added = addedLines(git(["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=AM", ref], top));
+    const added = addedLines(git(["diff", "-U0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--no-ext-diff", "--no-renames", "--diff-filter=AM", ref], top));
     for (const p of git(["ls-files", "-z", "--others", "--exclude-standard"], top).split("\0").filter(Boolean)) {
       if (!SOURCE.test(p) || !existsSync(join(top, p))) continue;
       const lines = readFileSync(join(top, p), "utf8").split("\n").length;

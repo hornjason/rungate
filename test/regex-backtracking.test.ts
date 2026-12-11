@@ -82,8 +82,11 @@ describe("#4360: the PR #4320 fixtures", () => {
 });
 
 describe("#4360: the rules", () => {
-  test("a leading ^ under the m flag is unchecked, not an anchor", () => {
-    expect(readRegex("^[\\s\\S]*x", "m").verdict).toBe("unchecked");
+  test("a nested repeat is still reported when ^ appears under the m flag", () => {
+    expect(readRegex("^(a+)+\\$", "m").verdict).toBe("vulnerable");
+  });
+  test("a leading ^ under the m flag is not an anchor", () => {
+    expect(readRegex("^[\\s\\S]*x", "m").verdict).toBe("vulnerable");
     expect(readRegex("^[\\s\\S]*x", "").verdict).toBe("ok");
   });
   const bad = ["(a+)+$", "(a|a)*b", "^\\s*,?\\s*x", "(?:\\s*,\\s*)*x"];
