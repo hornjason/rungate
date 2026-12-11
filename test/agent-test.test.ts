@@ -601,6 +601,53 @@ describe("#4177: a local run gives the suites a fixture HOME, so the laptop's ow
     expect(logText).toContain(`PROBE home=${realHome} settings={"hooks":{"MACHINE":"owned"}}`);
     expect(out.join("\n")).toContain("HOME is the real one");
   }, 60_000);
+
+  // #4379: the board reads run `gh` with GH_TOKEN deleted (lib/live-issues.ts), so they read the login in
+  // gh's config folder, which lives under HOME. The fixture HOME holds none, and the stage-ladder live plan
+  // cases died with `gh auth login` on every worker run. The config folder is passed by GH_CONFIG_DIR, not
+  // copied, and the fixture still holds no hooks or permissions.
+  test("#4379: with no gh config folder under the real HOME the run says UNMEASURED and names the failure it will cause", async () => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    writeFileSync(join(dir, "t.test.ts"), `import { test } from "bun:test";\ntest("noop", () => {});\n`);
+    const { GH_CONFIG_DIR: _drop, XDG_CONFIG_HOME: _drop2, ...parent } = process.env;
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log")], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...parent, HOME: realHome },
+    });
+    const [o, e] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect([...o, ...e].join("\n")).toContain("UNMEASURED — no gh config folder under the real HOME");
+  }, 60_000);
+
+  test("#4379: under the fixture HOME gh's config folder is still reachable, and the fixture holds no copy of it", async () => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    mkdirSync(join(realHome, ".config", "gh"), { recursive: true });
+    writeFileSync(join(realHome, ".config", "gh", "hosts.yml"), "github.com:\n    user: fixture-login\n");
+    writeFileSync(
+      join(dir, "gh.test.ts"),
+      `import { expect, test } from "bun:test";\nimport { existsSync, readFileSync } from "fs";\nimport { join } from "path";\n` +
+        `test("gh probe", () => {\n  const c = process.env.GH_CONFIG_DIR;\n  const h = join(process.env.HOME!, ".config", "gh");\n` +
+        `  console.log("GHPROBE dir=" + c + " hosts=" + (c && existsSync(join(c, "hosts.yml")) ? readFileSync(join(c, "hosts.yml"), "utf8").includes("fixture-login") : "absent") + " copied=" + existsSync(h));\n` +
+        `  expect(true).toBe(true);\n});\n`,
+    );
+    const log = join(dir, "run.log");
+    const { GH_CONFIG_DIR: _drop, XDG_CONFIG_HOME: _drop2, ...parent } = process.env;
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...parent, HOME: realHome },
+    });
+    await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    const line = /GHPROBE dir=(\S+) hosts=(\S+) copied=(\S+)/.exec(readFileSync(log, "utf8"));
+    expect(line, readFileSync(log, "utf8")).not.toBeNull();
+    expect(line![1], "the suite was not pointed at the real gh config folder").toBe(join(realHome, ".config", "gh"));
+    expect(line![2], "gh's hosts.yml was not readable from there").toBe("true");
+    expect(line![3], "the credential was copied into the fixture HOME").toBe("false");
+  }, 60_000);
 });
 
 // #4337: after a review fix the re-run is `--base <the commit the last green run measured>`. A census

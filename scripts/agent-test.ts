@@ -277,12 +277,33 @@ export function makeFixtureHome(real: string): string {
   return home;
 }
 
+/**
+ * #4379: where `gh` keeps its login, so a run under the fixture HOME can still reach it. The board reads
+ * run `gh` with `GH_TOKEN` deleted (lib/live-issues.ts), so they read the login in gh's config folder,
+ * which is under HOME; the fixture HOME holds none, and the stage-ladder live plan cases died with
+ * `gh auth login` on every worker run. The folder is passed by `GH_CONFIG_DIR`, never copied: the fixture
+ * still holds no hooks or permissions, and no credential is written to disk. `undefined` when the
+ * environment already names one (it is inherited) or the real HOME holds none. Tradeoff: the suites get
+ * the real, writable folder, so a test that ran `gh auth` subcommands could change the real login; a copy
+ * would put a credential on disk instead. A keychain-held token (macOS) may still depend on HOME.
+ */
+export function ghConfigDirFor(real: string, env: Record<string, string | undefined>): string | undefined {
+  if (env.GH_CONFIG_DIR) return undefined;
+  const candidates = [env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, "gh") : "", join(real, ".config", "gh")];
+  return candidates.find(c => c !== "" && existsSync(c));
+}
+
 async function runSuites(): Promise<{ exitCode: number }> {
   // bun 1.3.14 switches to its quiet reporter for any of these three (checked one by one).
   const { CLAUDECODE: _a, AGENT: _b, REPL_ID: _c, ...env } = process.env;
   const realHome = env.HOME ?? homedir();
   const fixtureHome = argv.includes("--real-home") ? undefined : makeFixtureHome(realHome);
-  if (fixtureHome) env.HOME = fixtureHome;
+  if (fixtureHome) {
+    const gh = ghConfigDirFor(realHome, env);
+    if (gh) env.GH_CONFIG_DIR = gh;
+    else if (!env.GH_CONFIG_DIR) console.error("agent-test: UNMEASURED — no gh config folder under the real HOME, so the stage-ladder live plan cases will fail with `gh auth login`: that is this machine's missing login, not your diff (#4379)");
+    env.HOME = fixtureHome;
+  }
   const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
   try {
     await Promise.all([pump(child.stdout), pump(child.stderr)]);
