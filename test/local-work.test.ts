@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -24,6 +24,7 @@ import {
   readLocalWork,
   readPushedBranches,
   readWorktreeStates,
+  goneWorktreeLines,
   tallyLocalWork,
   UNPUSHED_ARGS,
   type WorktreeState,
@@ -417,10 +418,44 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
    * registration — which is exactly how the live instance on this machine
    * arose, not a hypothetical.
    */
-  test("a worktree whose directory is gone comes back UNREAD from the runner itself", () => {
+  test("#4372: a prunable registration under an unreadable parent is NOT READ, never gone", () => {
+    // Skipped as root, where chmod 000 does not stop a stat; the guard then
+    // observes nothing, so say so rather than pass.
+    if (process.getuid?.() === 0) return;
+    const root = mkdtempSync(join(tmpdir(), "rg-4372-eacces-"));
+    const repo = join(root, "repo");
+    const locked = join(root, "locked");
+    const git = (args: string[], cwd: string) =>
+      execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" });
+    try {
+      mkdirSync(repo);
+      execFileSync("git", ["init", "-q", "-b", "main", repo], { encoding: "utf-8" });
+      git(["config", "user.email", "t@example.invalid"], repo);
+      git(["config", "user.name", "t"], repo);
+      writeFileSync(join(repo, "a.txt"), "one");
+      git(["add", "-A"], repo);
+      git(["commit", "-q", "-m", "one"], repo);
+      mkdirSync(locked);
+      git(["worktree", "add", "-q", "-b", "rg/4372-locked", join(locked, "wt")], repo);
+      chmodSync(locked, 0o000);
+      const states = readWorktreeStates(repo);
+      expect(states).not.toBeNull();
+      const wt = states!.find(s => s.branch === "rg/4372-locked");
+      expect(wt, "the fixture worktree was not listed").toBeDefined();
+      expect(wt!.gone, "a directory that could not be statted was read as gone").not.toBe(true);
+      expect(wt!.dirty).toBeNull();
+    } finally {
+      chmodSync(locked, 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a worktree whose directory is gone reads GONE, and one that will not report still reads UNREAD (#4372)", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-1944-wt-"));
     const repo = join(root, "repo");
     const linked = join(root, "linked");
+    const broken = join(root, "broken");
+    const intact = join(root, "intact");
     const git = (args: string[], cwd: string) =>
       execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" });
     try {
@@ -432,35 +467,81 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
       git(["add", "-A"], repo);
       git(["commit", "-q", "-m", "one"], repo);
       git(["worktree", "add", "-q", "-b", "rg/4242-gone", linked], repo);
+      git(["worktree", "add", "-q", "-b", "rg/4243-broken", broken], repo);
+      git(["worktree", "add", "-q", "-b", "rg/4244-intact", intact], repo);
 
-      // Measured first: both worktrees report, nothing is unread. Without
+      // Measured first: all three report, nothing is unread or gone. Without
       // this the assertion below cannot tell a working instrument from a
       // broken one.
       const before = readWorktreeStates(repo);
       expect(before, "the fixture repository would not list its worktrees").not.toBeNull();
-      expect(before!.length).toBe(2);
+      expect(before!.length).toBe(4);
       expect(
-        before!.filter(s => s.dirty === null),
-        "nothing should be unread before the directory is removed",
+        before!.filter(s => s.dirty === null || s.gone === true),
+        "nothing should be unread or gone before the directory is removed",
       ).toEqual([]);
 
-      // Now the event: the directory goes, the registration stays.
+      // Now the events: one directory goes, its registration stays; the other
+      // exists but its `.git` file is corrupt, so its status throws for a
+      // reason that is not "gone".
       rmSync(linked, { recursive: true, force: true });
+      writeFileSync(join(broken, ".git"), "not a gitdir pointer\n");
+      // A registration git calls `prunable` whose directory EXISTS: point the
+      // admin `gitdir` file at a `.git` that is not there, inside a directory
+      // that is. It must not read gone, so the directory half of the
+      // condition is what this row observes.
+      rmSync(intact, { recursive: true, force: true });
+      mkdirSync(intact);
+      writeFileSync(join(repo, ".git", "worktrees", "intact", "gitdir"), join(intact, ".git") + "\n");
+      expect(
+        git(["worktree", "list", "--porcelain"], repo),
+        "the fixture no longer makes git print `prunable` for an existing directory",
+      ).toMatch(/intact\nHEAD [0-9a-f]+\nbranch refs\/heads\/rg\/4244-intact\nprunable/);
 
       const after = readWorktreeStates(repo);
       expect(after).not.toBeNull();
-      const unreadable = after!.filter(s => s.dirty === null);
       expect(
-        unreadable.length,
-        "a worktree whose directory is gone reported a dirty/clean reading. Nobody looked — " +
-          "it cannot be clean, and reporting it clean is what releases a claim on work that " +
-          "may still exist elsewhere",
-      ).toBe(1);
+        after!.filter(s => s.gone === true).map(s => s.branch),
+        "a directory that exists was read as gone",
+      ).toEqual(["rg/4242-gone"]);
+      const goneStates = after!.filter(s => s.gone === true);
+      expect(goneStates.map(s => s.path.replace(/^\/private/, ""))).toEqual([
+        linked.replace(/^\/private/, ""),
+      ]);
+      expect(goneStates[0]!.branch).toBe("rg/4242-gone");
+      const unreadable = after!.filter(s => s.dirty === null && s.gone !== true);
+      expect(
+        unreadable.map(s => s.branch),
+        "a worktree that exists but will not report a status must stay NOT READ: only a " +
+          "gone directory may be told apart, and reporting the other clean releases a claim " +
+          "on work that may still exist",
+      ).toEqual(["rg/4243-broken", "rg/4244-intact"]);
 
-      // And it must travel as unread all the way through the tally.
-      const { dirty, unread } = issuesWithUncommittedWork(after!);
-      expect(unread.length).toBe(1);
+      // Through the tally: a gone registration is named AND stays unread (a moved or unmounted directory looks the same); never dirty.
+      const { dirty, unread, gone } = issuesWithUncommittedWork(after!);
+      expect(unread.length).toBe(3);
+      expect(unread.some(p => p === gone[0]?.path), "a gone registration must stay UNMEASURED").toBe(true);
+      expect(unread.some(p => p.endsWith("broken"))).toBe(true);
+      expect(gone.length).toBe(1);
       expect(dirty.has(4242)).toBe(false);
+
+      // The report names the path, the exact remove command, the branch note,
+      // and never `prune`.
+      const text = goneWorktreeLines(repo, gone).join("\n");
+      expect(text).toContain(`git -C '${repo}' worktree remove '${gone[0]!.path}'`);
+      expect(text).toContain("rg/4242-gone");
+      expect(text).toContain("the branch stays");
+      expect(text, "the remove command must point at the census first").toContain("bun scripts/worktree-census.ts");
+      expect(text).toContain("Nothing at that path can hold uncommitted work");
+      expect(text, "a moved directory's work is not read; the line must say so").toContain(
+        "moved or sits on an unmounted volume",
+      );
+      expect(text).not.toContain("prune");
+      expect(text).not.toContain("--force");
+      expect(goneWorktreeLines(repo, [])).toEqual([]);
+
+      // Reporting only: the registration is still there after the reading.
+      expect(git(["worktree", "list", "--porcelain"], repo)).toContain("rg/4242-gone");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
