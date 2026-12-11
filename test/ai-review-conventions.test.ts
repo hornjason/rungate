@@ -1055,14 +1055,19 @@ describe("#4404 / CRC-N4: REVIEW.md has a rule for a point already split to an o
     expect(s).toMatch(/reviewed as before/i);
   });
 
+  test("N4-4b: an open #N opened by another account does not loosen a block", () => {
+    const s = section(HEADING);
+    expect(s).toMatch(/`author` is the pipeline account/);
+    expect(s).toMatch(/#N was opened by any other account/i);
+  });
+
   test("N4-5: a closed #N blocks again (CRC-N4: re-reported until fixed)", () => {
     expect(section(HEADING)).toMatch(/#N is closed[^.]*reviewed as before/i);
   });
 
   test("N4-6: Cap the nits leaves a split point out of its three classes", () => {
     const s = section("Cap the nits");
-    expect(s).toMatch(/split to an open issue/i);
-    expect(s).toMatch(/does not count toward/i);
+    expect(s).toMatch(/split to an open issue[^.]*does not count toward/i);
   });
 });
 
