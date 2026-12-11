@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4414-rg-w505",
+      "paths": [
+        "CLAUDE.md",
+        "test/claude-md-criterion-tick-rule.test.ts"
+      ],
+      "issue": 4414
+    }
+  ]
+}
