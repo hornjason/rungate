@@ -82,6 +82,10 @@ describe("#4360: the PR #4320 fixtures", () => {
 });
 
 describe("#4360: the rules", () => {
+  test("a leading ^ under the m flag is unchecked, not an anchor", () => {
+    expect(readRegex("^[\\s\\S]*x", "m").verdict).toBe("unchecked");
+    expect(readRegex("^[\\s\\S]*x", "").verdict).toBe("ok");
+  });
   const bad = ["(a+)+$", "(a|a)*b", "^\\s*,?\\s*x", "(?:\\s*,\\s*)*x"];
   const good = ["^\\s+", "\\w+", "^[a-z]+\\.[a-z]+$", "`([^`]+)`", "^\\d{1,3}$"];
   for (const p of bad) test(`/${p}/ is vulnerable`, () => expect(readRegex(p).verdict).toBe("vulnerable"));
@@ -130,8 +134,8 @@ describe("#4360: scripts/regex-backtracking.ts", () => {
   function repo(): string {
     const dir = tmp("rg-regex-bt-");
     git(dir, "init", "-q");
-    git(dir, "config", "user.email", "t@example.com");
-    git(dir, "config", "user.name", "t");
+    Bun.spawnSync(["git", "-C", dir, "config", "user.email", "t@example.com"]);
+    Bun.spawnSync(["git", "-C", dir, "config", "user.name", "t"]);
     writeFileSync(join(dir, "old.ts"), "export const old = /(a+)+$/;\n");
     git(dir, "add", ".");
     git(dir, "commit", "-qm", "base");

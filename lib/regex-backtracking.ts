@@ -404,7 +404,7 @@ function hasUnbounded(n: Node): boolean {
     case "seq": return n.items.some(hasUnbounded);
     case "alt": return n.alts.some(hasUnbounded);
     case "group": return hasUnbounded(n.body);
-    case "quant": return unbounded(n) || hasUnbounded(n.item);
+    case "quant": return hasUnbounded(n.item) || n.max === Infinity;
     default: return false;
   }
 }
@@ -567,12 +567,23 @@ export function readRegex(source: string, flags = ""): Reading {
     if (e instanceof Unparsed) return { verdict: "unchecked", reason: `does not parse: ${e.message}` };
     throw e;
   }
+  if (flags.includes("m") && hasCaret(tree)) return { verdict: "unchecked", reason: "uses ^ under the m flag, where it matches after every newline and is not a start anchor" };
   const f: Found = { yes: [], unknown: [] };
   walk(tree, false, f, true);
   if (f.yes.length) return { verdict: "vulnerable", reason: [...new Set(f.yes)].join("; ") };
   if (f.unknown.length) return { verdict: "unchecked", reason: f.unknown[0]! };
   if (hasBackref(tree)) return { verdict: "unchecked", reason: "has a backreference, which the check does not model" };
   return { verdict: "ok", reason: "" };
+}
+function hasCaret(n: Node): boolean {
+  switch (n.t) {
+    case "assert": return n.kind === "^";
+    case "seq": return n.items.some(hasCaret);
+    case "alt": return n.alts.some(hasCaret);
+    case "group": case "look": return hasCaret(n.body);
+    case "quant": return hasCaret(n.item);
+    default: return false;
+  }
 }
 function hasBackref(n: Node): boolean {
   switch (n.t) {
