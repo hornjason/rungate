@@ -247,6 +247,8 @@ export function priorHoldsFile(inputs: Pick<SuppressionInputs, "threads">, findi
   });
 }
 
+/** lowerCamelCase words that are product names in prose, not code. */
+const PROSE_CAMEL: ReadonlySet<string> = new Set(["macOS", "iOS", "iPhone", "iPad", "iPadOS", "watchOS", "tvOS", "eBay"]);
 
 /**
  * #4425: one finding an open thread (or an earlier finding of this round)
@@ -256,21 +258,25 @@ export interface HeldSymbolFinding {
   file: string;
   severity: string | null;
   symbols: ReadonlySet<string>;
+  /** The held finding's own summary, so a note can say which finding this repeats. */
+  summary: string;
 }
 
 /**
- * The code symbols a summary names: a backticked word, or a word spelled like
- * an identifier (camelCase, PascalCase, snake_case). Case kept, because the
- * thread key lowercases and this is read from the summary itself. A summary
- * naming none returns an empty set, and an empty set never matches.
+ * The code symbols a summary names: a backticked word, a word called with
+ * `(`, a snake_case word, or a lowerCamelCase word. Case kept, because the
+ * thread key lowercases and this is read from the summary itself. PascalCase
+ * alone is NOT a symbol: `GitHub` and `TypeScript` are prose, and a prose word
+ * must never hide a finding (the reviewer's round-1 finding on #4425). A
+ * summary naming none returns an empty set, and an empty set never matches.
  */
 export function symbolsNamedBy(summary: unknown): ReadonlySet<string> {
   const out = new Set<string>();
   if (typeof summary !== "string") return out;
   for (const m of summary.matchAll(/`([A-Za-z_$][\w$]*)(?:\([^`]*\))?`/g)) out.add(m[1] as string);
-  for (const m of summary.matchAll(/\b[A-Za-z_$][\w$]*\b/g)) {
-    const w = m[0];
-    if (w.includes("_") || /[a-z][A-Z]/.test(w)) out.add(w);
+  for (const m of summary.matchAll(/\b[A-Za-z_$][\w$]*\b(\()?/g)) {
+    const w = m[0].replace(/\($/, "");
+    if (m[1] !== undefined || w.includes("_") || (/^[a-z][a-z0-9]*[A-Z]/.test(w) && !PROSE_CAMEL.has(w))) out.add(w);
   }
   return out;
 }
@@ -324,7 +330,7 @@ export function openThreadFindings(threads: string | null): HeldSymbolFinding[] 
       const sev = sevAt === -1 ? null : /^([a-z]+) -->/.exec(segment.slice(sevAt + sevOpen.length));
       const head = segment.replace(/^\s*(?:---\s*)?/, "").split("\n\n")[0] ?? "";
       const summary = head.replace(/^\*\*[a-z]+\*\* — /, "");
-      out.push({ file: file.toLowerCase(), severity: sev === null || sev === undefined ? null : (sev[1] as string), symbols: symbolsNamedBy(summary) });
+      out.push({ file: file.toLowerCase(), severity: sev === null || sev === undefined ? null : (sev[1] as string), symbols: symbolsNamedBy(summary), summary });
     }
   }
   return out;
@@ -347,6 +353,24 @@ export function heldBySymbol(finding: ReviewFinding, held: readonly HeldSymbolFi
   }
   return null;
 }
+
+/**
+ * Is this finding one the older anchor rule cannot judge (#4425)? Only two
+ * shapes qualify: it cites no line (file-level), or the line's text was read
+ * and occurs more than once in the file. A line that could not be read, a
+ * counter that is not wired and a missing file are NOT this: they post, as
+ * before.
+ */
+function hasNoTrustworthyAnchor(inputs: SuppressionInputs, f: ReviewFinding, anchor: string | null): boolean {
+  if (!(Number.isInteger(f.line) && (f.line as number) >= 1)) return true;
+  if (anchor === null || inputs.anchorOccurrences === undefined) return false;
+  const text = anchorTextOf(anchor);
+  const file = f.file;
+  if (text === null || typeof file !== "string" || file === "") return false;
+  const count = inputs.anchorOccurrences(file, text);
+  return typeof count === "number" && count > 1;
+}
+
 /**
  * Build the gate the adjudicator is handed, or `null` when nothing is plumbed.
  *
@@ -441,10 +465,13 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
       // anchor the rule above can trust, so every rewording was posted. Where
       // an open thread, or an earlier finding of this round, holds the file and
       // names the same symbol at no lower severity, it is that finding again.
-      if (!uniquelyAnchored && heldBySymbol(f, [...heldOpen, ...heldThisRound]) !== null) {
+      const heldBy = hasNoTrustworthyAnchor(inputs, f, anchor)
+        ? heldBySymbol(f, [...heldOpen, ...heldThisRound])
+        : null;
+      if (heldBy !== null) {
         return (
-          `${where}: ${what} — an open thread or an earlier finding of this round already holds ` +
-          `this file and names the same symbol at the same or a higher severity, ` +
+          `${where}: ${what} — an open thread or an earlier finding of this round ("${heldBy.summary}") ` +
+          `already holds this file and names the same symbol at the same or a higher severity, ` +
           `so this is read as the same finding restated and is not raised again`
         );
       }
@@ -452,7 +479,12 @@ export function aiReviewSuppressionGate(inputs: SuppressionInputs): AiReviewSupp
       if (named.size > 0) {
         const heldFile = normaliseRepoPath(f.file);
         if (heldFile !== null) {
-          heldThisRound.push({ file: heldFile.toLowerCase(), severity: typeof f.severity === "string" ? f.severity : null, symbols: named });
+          heldThisRound.push({
+            file: heldFile.toLowerCase(),
+            severity: typeof f.severity === "string" ? f.severity : null,
+            symbols: named,
+            summary: what,
+          });
         }
       }
       seen.add(key);

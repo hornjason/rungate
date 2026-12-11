@@ -1779,6 +1779,7 @@ describe("AS-16 (#4425): the same symbol, severity or lower, on a file with an o
       const why = String(verdict.repeat[i]);
       expect(why).toContain(summary);
       expect(why).toContain("names the same symbol");
+      expect(why).toContain(`("${FIRST}")`);
     }
   });
 
@@ -1829,5 +1830,29 @@ describe("AS-16 (#4425): the same symbol, severity or lower, on a file with an o
     // A different unique line, same symbol: this rule does not apply to it.
     const elsewhere: Record<string, unknown> = { severity: "low", file: FILE, line: 8, summary: SECOND };
     expect(g([elsewhere]).repeat[0]).toBeNull();
+  });
+
+  test("AS-16i: a line that cannot be read, or a counter that is not wired, posts (this rule is for a line read as recurring)", () => {
+    const threads = threadsOf([held(fileLevel(FIRST))]);
+    for (const opts of [{ withOccurrences: false }, { withLineText: false }]) {
+      const verdict = gate({ root: fileLevelRoot(), threads, ...opts })([fileLevel(SECOND)]);
+      expect(verdict.repeat[0]).toBeNull();
+    }
+    // and with the counter wired, the same finding is suppressed: the two differ only in what was read
+    expect(gate({ root: fileLevelRoot(), threads })([fileLevel(SECOND)]).repeat[0]).toBeTypeOf("string");
+  });
+
+  test("AS-16j: a finding naming only a prose word (GitHub, TypeScript, macOS) is never held by symbol", () => {
+    const prior = fileLevel("GitHub and TypeScript behave differently on macOS here");
+    const verdict = gate({ root: fileLevelRoot(), threads: threadsOf([held(prior)]) })([
+      fileLevel("GitHub renders this differently on macOS"),
+    ]);
+    expect(verdict.repeat[0]).toBeNull();
+  });
+
+  test("AS-16k: a finding with no line at all is file-level, and is held by symbol", () => {
+    const noLine = { severity: "low", file: FILE, summary: SECOND };
+    const verdict = gate({ root: fileLevelRoot(), threads: threadsOf([held(fileLevel(FIRST))]) })([noLine]);
+    expect(verdict.repeat[0]).toBeTypeOf("string");
   });
 });
