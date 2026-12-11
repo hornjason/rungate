@@ -1353,6 +1353,8 @@ process.stdout.write(JSON.stringify(rows));
       expect(r.stdout).toContain(
         "UNMEASURED: no claim file was pruned, because the open pull request listing could not be read in full.",
       );
+      // A pass that read nothing must not also say nothing was due.
+      expect(r.stdout).not.toContain("no owner with a claim file has a merged pull request");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1366,6 +1368,19 @@ process.stdout.write(JSON.stringify(rows));
       expect(r.stdout).toContain(
         "UNMEASURED: no claim file was pruned, because the merged pull request listing could not be read in full.",
       );
+      expect(r.stdout).not.toContain("no owner with a claim file has a merged pull request");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(g) a merged listing over bun's default 1 MB spawn buffer is still read", () => {
+    const { root, run, file } = setup();
+    try {
+      // ~100 bytes a row: 20,000 rows is ~2 MB, which fails a spawn left at the default maxBuffer (ENOBUFS).
+      const r = run({ GH_STUB_MERGED: "20000" }, "--prune");
+      expect(r.stdout).toContain(`pruned ${claimFilePath(OWNER)}`);
+      expect(existsSync(file)).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

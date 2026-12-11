@@ -674,20 +674,20 @@ export function pruneClaims(project: string, landed: ReadonlySet<string>, keep?:
   return gone;
 }
 
-/** Prune the landed owners' claim files from this tree, say which, and return how many. */
-function prunePass(project: string, keep?: string, doFetch = true): number {
+/** Prune the landed owners' claim files from this tree, say which, and return how many and what went unread. */
+function prunePass(project: string, keep?: string, doFetch = true): { pruned: number; unread: string | null } {
   const reading = readLocal(project);
   if (reading.status === "unreadable") {
     throw new Error(`the claim files cannot be pruned: ${reading.reason ?? reading.path}. Every reader refuses them too.`);
   }
-  if (reading.status !== "read") return 0;
+  if (reading.status !== "read") return { pruned: 0, unread: null };
   const fetched = doFetch ? refreshRefs(project) : false;
   const { owners, unread } = mergedOwners(project, reading.claims.map(c => c.owner), fetched);
   const gone = pruneClaims(project, owners, keep);
   for (const o of gone) console.log(`pruned ${claimFilePath(o)}: ${o}'s pull request merged.`);
   // Silence here read as "nothing merged" for 4 days after the cap was reached (#4392).
   if (unread !== null) console.log(`UNMEASURED: no claim file was pruned, because ${unread}.`);
-  return gone.length;
+  return { pruned: gone.length, unread };
 }
 
 if (import.meta.main) {
@@ -819,7 +819,7 @@ if (import.meta.main) {
       // The owner's own file is the whole write: a second claim by the same owner replaces the first.
       writeStore(args.project, entry);
       console.log(`claimed ${args.claim.length} path(s) for ${args.owner}.`);
-      const pruned = prunePass(args.project, args.owner, args.fetch);
+      const { pruned } = prunePass(args.project, args.owner, args.fetch);
       console.log(`Commit and PUSH ${claimFilePath(args.owner)}${pruned > 0 ? " (and the deletions above)" : ""} now — an unpushed claim is invisible, which is the whole defect.`);
     } else if (args.release) {
       if (!args.owner) throw new Error("--release needs --owner <branch>");
@@ -835,9 +835,15 @@ if (import.meta.main) {
       if (removed) console.log(`${args.owner} has no path left, so the claim file was removed.`);
       if (dropped.length > 0) console.log(`Commit and PUSH ${claimFilePath(args.owner)} now.`);
     } else if (args.prune) {
-      const pruned = prunePass(args.project, undefined, args.fetch);
-      // The UNMEASURED line above says what was not read; this one is the count.
-      if (pruned === 0) console.log("pruned 0 claim file(s): no owner with a claim file has a merged pull request that left its branch deleted or at the merged head");
+      const { pruned, unread } = prunePass(args.project, undefined, args.fetch);
+      // A pass that read everything says nothing was due; one that did not has said what it could not read, and claims no more.
+      if (pruned === 0) {
+        console.log(
+          unread === null
+            ? "pruned 0 claim file(s): no owner with a claim file has a merged pull request that left its branch deleted or at the merged head"
+            : "pruned 0 claim file(s).",
+        );
+      }
     } else if (args.list) {
       const base = baseRef();
       const reading = readRegistry(args.project, base);
