@@ -289,7 +289,7 @@ export function goneWorktreeLines(repoRoot: string, gone: readonly WorktreeState
     `  ${gone.length} worktree registration(s) point at a directory that is gone. Nothing at that path ` +
       `can hold uncommitted work, but they stay UNMEASURED above because a moved or unmounted directory looks the same. If the directory was moved or sits on an ` +
       `unmounted volume, the work is there and this tool does not read it: look before you remove. ` +
-      `This only reports; run each command to drop its registration:`,
+      `This only reports. Take the census first (bun scripts/worktree-census.ts, .claude/rules/parallel-sessions.md), then run each command to drop its registration:`,
   ];
   for (const s of gone) {
     const branchNote =
