@@ -1,10 +1,9 @@
 /**
  * CLAUDE.md tells a worker what to do with a criterion its issue names (#4414).
  *
- * Serves CRC-N2, CRC-N6 and CRC-M1 only by moving the readout's
- * `criteria-progress` row: on 2026-12-11 it read BROKEN (1443 -> 1443 of 2028
- * ticked, 40 rungate-bot PRs merged in 24h) while those three criteria stayed
- * open. The rule is prose, so the test reads the bullet it lives in, not the
+ * Serves no criterion: it moves the readout's `criteria-progress` row, which
+ * on 2026-12-11 read BROKEN (1443 -> 1443 of 2028 ticked, 40 rungate-bot PRs
+ * merged in 24h) while CRC-N2, CRC-N6 and CRC-M1 stayed open. The rule is prose, so the test reads the bullet it lives in, not the
  * whole file: the same words elsewhere in CLAUDE.md (the DA-owned bullet, a
  * quoted example) must not satisfy it.
  */
@@ -45,7 +44,9 @@ describe("CLAUDE.md criterion tick rule (#4414)", () => {
   });
 
   test("the rule stays out of the DA-owned bullet", () => {
-    const da = claudeMd.slice(claudeMd.indexOf("- **PROJECT-STATE.md at milestones"));
+    const daStart = claudeMd.indexOf("- **PROJECT-STATE.md at milestones");
+    expect(daStart).toBeGreaterThan(-1);
+    const da = claudeMd.slice(daStart);
     const daBullet = da.slice(0, da.search(/\n- \*\*SCs without tests/)).replace(/\s+/g, " ");
     expect(daBullet).not.toMatch(/ticks? it in the same PR/i);
   });
