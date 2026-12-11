@@ -3,9 +3,9 @@
     {
       "owner": "w/3693-nuc-w211",
       "paths": [
-        "lib/review-execution-reading.ts",
-        "test/review-execution-reading.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-unchanged-diff.test.ts",
+        ".github/workflows/ai-review.yml"
       ],
       "issue": 3693
     }
