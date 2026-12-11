@@ -682,3 +682,27 @@ describe("#3259: both pre-PR review instructions name the heading closing-refere
     });
   }
 });
+
+/**
+ * #4399: the instructions that ask for the test evidence say where it goes: one fenced block
+ * holding the command and its output, which is what the reader behind the warning about the
+ * test command looks for. Before this they said "the command and its verbatim output" and an agent
+ * could paste the two apart.
+ */
+describe("#4399: the test-evidence instructions ask for one fenced block", () => {
+  const fold = (text: string) => text.replace(/\s+/g, " ");
+  const directSteps = structuralCut(ruleFor(DIRECT), "## What to do instead", { endAnchor: "\n## " });
+  const loop = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+  const instructions: [string, string][] = [
+    ["the direct ship rule's step 4", fold(structuralCut(directSteps, "\n4. ", { endAnchor: "\n5. " }))],
+    ["the work loop's step 4", fold(structuralCut(loop, "4. **Test first:**", { endAnchor: "\n5. " }))],
+    ["the work loop's step 6", fold(structuralCut(loop, "6. **Pull request:**", { endAnchor: "\n7. " }))],
+  ];
+
+  for (const [where, step] of instructions) {
+    test(`${where} asks for one fenced block and the verbatim output`, () => {
+      expect(step).toContain("one fenced block");
+      expect(step).toContain("verbatim output");
+    });
+  }
+});
