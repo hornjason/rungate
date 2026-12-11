@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -418,6 +418,38 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
    * registration — which is exactly how the live instance on this machine
    * arose, not a hypothetical.
    */
+  test("#4372: a prunable registration under an unreadable parent is NOT READ, never gone", () => {
+    // Skipped as root, where chmod 000 does not stop a stat; the guard then
+    // observes nothing, so say so rather than pass.
+    if (process.getuid?.() === 0) return;
+    const root = mkdtempSync(join(tmpdir(), "rg-4372-eacces-"));
+    const repo = join(root, "repo");
+    const locked = join(root, "locked");
+    const git = (args: string[], cwd: string) =>
+      execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" });
+    try {
+      mkdirSync(repo);
+      execFileSync("git", ["init", "-q", "-b", "main", repo], { encoding: "utf-8" });
+      git(["config", "user.email", "t@example.invalid"], repo);
+      git(["config", "user.name", "t"], repo);
+      writeFileSync(join(repo, "a.txt"), "one");
+      git(["add", "-A"], repo);
+      git(["commit", "-q", "-m", "one"], repo);
+      mkdirSync(locked);
+      git(["worktree", "add", "-q", "-b", "rg/4372-locked", join(locked, "wt")], repo);
+      chmodSync(locked, 0o000);
+      const states = readWorktreeStates(repo);
+      expect(states).not.toBeNull();
+      const wt = states!.find(s => s.branch === "rg/4372-locked");
+      expect(wt, "the fixture worktree was not listed").toBeDefined();
+      expect(wt!.gone, "a directory that could not be statted was read as gone").not.toBe(true);
+      expect(wt!.dirty).toBeNull();
+    } finally {
+      chmodSync(locked, 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a worktree whose directory is gone reads GONE, and one that will not report still reads UNREAD (#4372)", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-1944-wt-"));
     const repo = join(root, "repo");
