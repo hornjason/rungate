@@ -132,6 +132,37 @@ describe("#4360: the rules", () => {
   });
 });
 
+describe("#4391: ^ under the m flag is a line anchor when no repeat can cross a line", () => {
+  // The line PR #4341's merge commit 857fa0304 added at test/board-status-sweep.test.ts:2424.
+  const COMMENT_STRIP = 'const s = source.replace(/\\/\\*[\\s\\S]*?\\*\\//g, "").replace(/^[ \\t]*\\/\\/.*$/gm, "");\n';
+  test("857fa0304's comment strip reads no vulnerable report", () => {
+    expect(findPatterns(COMMENT_STRIP).map((p) => p.flags)).toContain("gm"); // the pattern was found, not skipped
+    expect(checkFile("test/board-status-sweep.test.ts", COMMENT_STRIP).filter((x) => x.verdict === "vulnerable")).toEqual([]);
+  });
+  const ok = [
+    "^[ \\t]*\\/\\/.*$",
+    "^[ \\t]+[-*][ \\t]+\\[[ xX]\\][ \\t]+(SC-\\d+):",
+    "^[ \\t]*#{1,6}[ \\t]",
+    "^[ \\t]*#(?!!)",
+    "^.*\\btimeout:",
+  ];
+  for (const p of ok) test(`/${p}/m is ok: no repeat can cross a line`, () => expect(readRegex(p, "m").verdict).toBe("ok"));
+  const vulnerable = [
+    "^\\s*\\/\\/.*$", // \s matches \n
+    "^[ \\t]*[^x]*x", // a negated class matches \n
+    "^[\\s\\S]*x",
+    "^\\W*x", // \W matches \n
+    "^(?!\\s*#).*bunx", // the \s* sits in a lookahead
+    '^ +# UNPINNED:[\\s\\S]*?bun-version: "latest"$', // repeated prefix lines make it quadratic
+    "^a|[ \\t]*b", // a branch with no ^ starts unanchored
+    "^(a+)+$", // R1 does not depend on the anchor
+  ];
+  for (const p of vulnerable) test(`/${p}/m stays vulnerable`, () => expect(readRegex(p, "m").verdict).toBe("vulnerable"));
+  test("a line-crossing repeat under the s flag makes . cross a line", () => {
+    expect(readRegex("^[ \\t]*\\/\\/.*$", "ms").verdict).toBe("vulnerable");
+  });
+});
+
 describe("#4360: scripts/regex-backtracking.ts", () => {
   const git = (dir: string, ...a: string[]) => {
     const r = Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "pipe" });
