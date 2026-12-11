@@ -185,7 +185,7 @@ export function inertClosingReferences(body: string): InertClosingReference[] {
   if (!body) return [];
   const ranges = maskedRanges(body);
   const pattern = closingKeywordPattern();
-  const seen = new Set<number>();
+  const seen = new Map<number, number>();
   const out: InertClosingReference[] = [];
   for (const m of body.matchAll(pattern)) {
     const hit = ranges.find(r => m.index! >= r.start && m.index! < r.end);
@@ -195,8 +195,16 @@ export function inertClosingReferences(body: string): InertClosingReference[] {
     // repository's #9 is not this one's.
     if (m[2] !== undefined) continue;
     const issue = Number.parseInt(m[3]!, 10);
-    if (seen.has(issue)) continue;
-    seen.add(issue);
+    // #4371: a repeat keeps the first row, except that a code span outranks a
+    // fenced block, because only the span refuses when the PR links an issue.
+    const at = seen.get(issue);
+    if (at !== undefined) {
+      if (out[at]!.reason === "fenced-block" && hit.reason === "code-span") {
+        out[at] = { issue, keyword: m[1]!, reason: hit.reason, text: m[0] };
+      }
+      continue;
+    }
+    seen.set(issue, out.length);
     out.push({ issue, keyword: m[1]!, reason: hit.reason, text: m[0] });
   }
   return out;
@@ -880,15 +888,21 @@ export function commitClosingMessage(refs: readonly CommitClosingReference[], pr
 /**
  * #4371: which of the three cases a refusal is. A keyword in a code span refuses
  * whatever the PR links (#1362); one in a fenced block refuses only when the PR
- * links no issue in this repository, and warns otherwise (`fencedWarningMessage`).
+ * links no issue in this repository, and warns otherwise (`fencedWarningMessage`),
+ * so a refusing fenced row is always one where nothing in this repository is linked.
+ * Every case present among the refusing rows is named, not only the first.
  */
-function inertCaseLine(refs: InertClosingReference[], linksAnIssue: boolean): string {
+function inertCaseLine(refs: InertClosingReference[]): string {
+  const lines: string[] = [];
   if (refs.some(r => r.reason === "code-span")) {
-    return "Case: a closing keyword inside a code span. This refuses whatever else the pull request links.";
+    lines.push("Case: a closing keyword inside a code span. This refuses whatever else the pull request links.");
   }
-  return linksAnIssue
-    ? "Case: a closing keyword inside a fenced block. This refuses only when no linked issue is in this repository."
-    : "Case: a closing keyword inside a fenced block, and the pull request links no issue in this repository, so this refuses.";
+  if (refs.some(r => r.reason === "fenced-block")) {
+    lines.push(
+      "Case: a closing keyword inside a fenced block, and the pull request links no issue in this repository, so this refuses.",
+    );
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -953,7 +967,7 @@ export function inertClosingMessage(
   return (
     opening +
     `${refs.length === 1 ? "an issue" : "issues"} ${closing}:\n${rows}\n\n` +
-    `${inertCaseLine(refs, linked.length > 0)}\n\n` +
+    `${inertCaseLine(refs)}\n\n` +
     `GitHub does not read a reference inside backticks or a fenced block, so this ` +
     `pull request records no link to them and the merge will not close them. ` +
     `Something else still might — PR #1208 carried two inert references and its squash ` +

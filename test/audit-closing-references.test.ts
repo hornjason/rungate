@@ -222,6 +222,22 @@ const SPAN_BESIDE_LIVE = JSON.stringify({
   closingIssuesReferences: [closes(630)],
   files: CODE,
 });
+// The same issue quoted twice, the fence first and the span later: the span still
+// refuses (review of #4371: the first-seen row must not hide the code span).
+const FENCED_THEN_SPAN = JSON.stringify({
+  number: 785,
+  body: `Fixes #630\n\n${FENCE}\nFixes #42\n${FENCE}\n\nand \`Fixes #42\` again\n`,
+  closingIssuesReferences: [closes(630)],
+  files: CODE,
+});
+// A fenced keyword where the only live link is in ANOTHER repository: nothing in
+// this repository is linked, so it refuses.
+const FENCED_BESIDE_FOREIGN_LINK = JSON.stringify({
+  number: 786,
+  body: `Fixes other/repo#9\n\n${FENCE}\nFixes #42\n${FENCE}\n`,
+  closingIssuesReferences: [closes(9, "other/repo")],
+  files: CODE,
+});
 // A fenced keyword and nothing linked at all: still refused.
 const FENCED_NOTHING_LINKED = JSON.stringify({
   number: 784,
@@ -264,6 +280,8 @@ describe("the refusal is observed, against a mutant that cannot refuse", () => {
     ["a linked pull request carrying an inert reference to ANOTHER issue", LINKED_PLUS_INERT],
     ["a code-span keyword beside a live link (#4371)", SPAN_BESIDE_LIVE],
     ["a fenced keyword in a pull request that links nothing (#4371)", FENCED_NOTHING_LINKED],
+    ["a fenced then a code-span keyword for one issue beside a live link (#4371)", FENCED_THEN_SPAN],
+    ["a fenced keyword when the only link is in another repository (#4371)", FENCED_BESIDE_FOREIGN_LINK],
     // SC-2737, with the switch on.
     ["a pull request that closes no issue", DECLARES_NOTHING],
     ["a pull request closing an issue that names no criterion", CLOSES_UNNAMED],
@@ -356,6 +374,10 @@ describe("what it deliberately lets through", () => {
     const fenced = run(SCRIPT, FENCED_NOTHING_LINKED, THIS_REPO, ON);
     expect(fenced.code, fenced.err).toBe(REFUSE_EXIT);
     expect(fenced.err).toContain("Case: a closing keyword inside a fenced block, and the pull request links no issue in this repository");
+    const both = run(SCRIPT, FENCED_THEN_SPAN, THIS_REPO, ON);
+    expect(both.code, both.err).toBe(REFUSE_EXIT);
+    expect(both.err).toContain("inside a code-span");
+    expect(both.err).toContain("Case: a closing keyword inside a code span.");
   });
 
   test("#3227: the refusal for a linked PR names the linked issue, not an empty set", () => {
