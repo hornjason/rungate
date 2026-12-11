@@ -2369,16 +2369,37 @@ export type OpenFindingLines =
   | { status: "MEASURED"; lines: string[] }
   | { status: "UNMEASURED"; reason: string };
 
-export function openFindingLines(threads: readonly AnsweredThread[], citedText?: CitedTextReader): OpenFindingLines {
+/**
+ * #4411 (CRC-B8): every finding thread on the PR, in posting order, with the
+ * state `openFindingLines` would give it: `owes` (a reply is still owed),
+ * `resolve` (answered, still open) or `resolved`. `index` counts finding
+ * threads only, from 1, so a worker holding "finding N" can name its thread.
+ * `openFindingLines` is this reading with the `resolved` ones dropped, so the
+ * two cannot disagree. A thread whose body or resolution was not read is
+ * UNMEASURED, never `resolved`.
+ */
+export type FindingThreadState = "owes" | "resolve" | "resolved";
+export interface FindingThreadEntry {
+  index: number;
+  thread: AnsweredThread;
+  state: FindingThreadState;
+  /** The line `openFindingLines` prints for it; empty for `resolved`. */
+  line: string;
+}
+export type FindingThreadsReading =
+  | { status: "MEASURED"; entries: FindingThreadEntry[] }
+  | { status: "UNMEASURED"; reason: string };
+
+export function findingThreadStates(threads: readonly AnsweredThread[], citedText?: CitedTextReader): FindingThreadsReading {
   const reading = owedReplies(threads, citedText);
   if (reading.status === "UNMEASURED") return { status: "UNMEASURED", reason: reading.reason };
   const owing = new Map(reading.owing.map(o => [o.index, o.form] as const));
   const removed = new Map((reading.removed ?? []).map(r => [r.index, r.commit] as const));
-  const lines: string[] = [];
+  const entries: FindingThreadEntry[] = [];
   for (const [index, t] of threads.entries()) {
     const form = owing.get(index);
     if (form !== undefined) {
-      lines.push(owingLine(t, form));
+      entries.push({ index: entries.length + 1, thread: t, state: "owes", line: owingLine(t, form) });
       continue;
     }
     // A thread whose body was not read cannot be shown not to be a finding.
@@ -2390,11 +2411,25 @@ export function openFindingLines(threads: readonly AnsweredThread[], citedText?:
     if (typeof t.isResolved !== "boolean") {
       return { status: "UNMEASURED", reason: `whether thread ${t.id ?? `#${index}`} is resolved was not read` };
     }
-    if (t.isResolved) continue;
+    if (t.isResolved) {
+      entries.push({ index: entries.length + 1, thread: t, state: "resolved", line: "" });
+      continue;
+    }
     const commit = removed.get(index);
-    lines.push(owingLine(t, commit === undefined ? "resolve (answered)" : `resolve (answered by ${commit.slice(0, 7)})`));
+    entries.push({
+      index: entries.length + 1,
+      thread: t,
+      state: "resolve",
+      line: owingLine(t, commit === undefined ? "resolve (answered)" : `resolve (answered by ${commit.slice(0, 7)})`),
+    });
   }
-  return { status: "MEASURED", lines };
+  return { status: "MEASURED", entries };
+}
+
+export function openFindingLines(threads: readonly AnsweredThread[], citedText?: CitedTextReader): OpenFindingLines {
+  const reading = findingThreadStates(threads, citedText);
+  if (reading.status === "UNMEASURED") return reading;
+  return { status: "MEASURED", lines: reading.entries.filter(e => e.state !== "resolved").map(e => e.line) };
 }
 
 /** The annotation title an unanswered finding is warned under (CRC-B8). */
