@@ -207,6 +207,11 @@ export function sameFindingQueries(
       // directions (#4356 round 4); without those ballots a thread of three keys never clears.
       if (sameAnchor && !single) {
         const others = thread.keys.filter(k => k !== key);
+        for (const held of others) {
+          const summary = held.split("\u0000")[2] ?? "";
+          if (out.some(q => q.file === f.file && q.summary === summary && q.threadKey === key)) continue;
+          out.push({ file: f.file, summary, threadKey: key, heldSummary: key.split("\u0000")[2] ?? "" });
+        }
         for (const a of others) {
           for (const b of others) {
             if (a === b) continue;
@@ -395,6 +400,14 @@ export function splitDemotionFromThreads(
         for (const held of heldKeys) {
           try {
             if (verifier(unclaimed, held) !== true) confirmed = false;
+            // And the reverse ballot, as the held-pair loop asks it: the held
+            // key's finding put against THIS finding's key must also answer
+            // exactly `true`; a held key that does not reproduce leaves it
+            // unconfirmed (#4356 round 4).
+            if (confirmed && thread.keys.length > 1) {
+              const h = findingFromThreadKey(held, f.file as string, f.line as number);
+              if (!("finding" in h) || verifier(h.finding, key) !== true) confirmed = false;
+            }
           } catch {
             confirmed = false; // a check that throws confirms nothing
           }

@@ -592,6 +592,14 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
       expect(readWith(three(), R1, () => true).outcome).toBe("CLEAN");
     });
 
+    test("the reverse ballot for a held key: R2's finding asked about R1's key denies, and R1 stays blocking (#4356 round 4)", () => {
+      // forward (R1 asked about R2's key) and every pair among R2, R3 answer true; only R2 put against R1's key says false
+      const reverseDenied = (f: unknown, k: string) => !(summaryOf(f) === summaryOf(R2) && k === keyOf(R1));
+      expect(readWith(three(), R1, reverseDenied).outcome).toBe("BLOCKED");
+      // the same verifier with that ballot confirmed demotes, so the reverse ballot is what held it
+      expect(readWith(three(), R1, () => true).outcome).toBe("CLEAN");
+    });
+
     test("no verifier: every key blocks, and the reason says there was none", () => {
       for (const raised of [R1, R2, R3]) {
         const r = readWith(three(), raised, undefined);
