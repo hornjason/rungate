@@ -93,6 +93,7 @@ TOPLEVEL=$(git rev-parse --show-toplevel) || exit $REFUSE
 MODULES_ROOT=$(cd "$TOPLEVEL" && cd "$(git rev-parse --git-common-dir)/.." && pwd) || exit $REFUSE
 conformity=0
 unmeasured=0
+repocheck=0
 why=""
 
 # Link the main checkout's modules into the temp checkout, or say why not.
@@ -219,6 +220,24 @@ while read -r _lref lsha _rref _rsha; do
     fi
   fi
 
+  # The repository's own push checks (#4381). A repo that keeps whole-tree
+  # checks in a tracked scripts/pre-push.ts gets them run here, after a green
+  # conformity run, in the checkout of the PUSHED commit: so a branch pushed
+  # from another checkout gets the answer it would get from its own. A repo
+  # without the file is untouched. A non-zero exit refuses, and the script's
+  # own output is what the pusher reads.
+  if [ "$unmeasured" -eq 0 ] && [ "$conformity" -eq 0 ] && [ -f "$tmp/scripts/pre-push.ts" ]; then
+    own=$( cd "$tmp" && bun scripts/pre-push.ts 2>&1 )
+    ownrc=$?
+    if [ "$ownrc" -ne 0 ]; then
+      repocheck=1
+      echo "$own" >&2
+      echo "pre-push: the repository's own scripts/pre-push.ts exited $ownrc" >&2
+    else
+      echo "pre-push: the repository's own scripts/pre-push.ts passed" >&2
+    fi
+  fi
+
   # Always clean up. An early exit here would leak a worktree on every failed
   # push, which is how #68 reached 39 stale worktrees and 243 MB.
   git worktree remove --force "$tmp" 2>/dev/null
@@ -226,6 +245,7 @@ while read -r _lref lsha _rref _rsha; do
 
   [ "$conformity" -ne 0 ] && break
   [ "$unmeasured" -ne 0 ] && break
+  [ "$repocheck" -ne 0 ] && break
 done <<PUSHED_REFS
 $PUSHED
 PUSHED_REFS
@@ -239,6 +259,12 @@ if [ "$unmeasured" -ne 0 ]; then
 fi
 if [ "$conformity" -ne 0 ]; then
   echo "ERROR: Conformity tests failed against the commits being pushed — fix before pushing" >&2
+  echo "       To park work in progress without the run (never a pull request's head):" >&2
+  echo "       git push origin HEAD:refs/heads/wip/<branch>" >&2
+  exit $REFUSE
+fi
+if [ "$repocheck" -ne 0 ]; then
+  echo "ERROR: this repository's own push checks failed against the commits being pushed — fix before pushing" >&2
   echo "       To park work in progress without the run (never a pull request's head):" >&2
   echo "       git push origin HEAD:refs/heads/wip/<branch>" >&2
   exit $REFUSE
