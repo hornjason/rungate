@@ -8,13 +8,9 @@ You should be able to trust that report without checking it again by hand. Codin
 
 ## What it does
 
-RunGate sits between an issue tracker and a coding agent (Claude Code today; the design is agent-agnostic) and runs every change through a fixed pipeline:
+RunGate sits between an issue tracker and a coding agent (Claude Code today; the design is agent-agnostic). An issue that names its files becomes a pull request that closes it, and the pull request merges only when its required checks pass. The steps are in `.claude/rules/ship-workflow.md`.
 
-```
-issue → SCOPE → BUILD → VERIFY → CLOSE → SHIP_PASSED | SHIP_FAILED
-```
-
-- **Gates, not guidelines.** Each phase ends at a gate: typecheck, tests, test-first sequencing, security review, compliance grade, review currency, and commit receipt. A failed gate stops the ship. It is not just written into a log.
+- **Gates, not guidelines.** What stops a bad change is the set of required checks on its pull request: `test`, `ai-review`, `ai-review-answered` and `closing-references`, with `verify-merge-ref` and `pr-wait` reading the merge itself. A failed check stops the merge. It is not just written into a log.
 - **Specs with checkable criteria.** Work is driven by specs whose success criteria name the evidence that proves them. A criterion ticked without evidence is refused.
 - **Spec → board, automatically.** A spec's phases become milestones, issues and `blocked by` edges on the GitHub project board. Nobody has to place the plan there by hand. See [From spec to merged PR](#from-spec-to-merged-pr).
 - **Project-specific agent rules.** `scaffold` gives a repo its agent files and a conformity suite. `extract-constraints` mines the repo's own docs and history for rules an agent couldn't work out from the code.
