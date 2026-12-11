@@ -167,12 +167,12 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   function mutantNoTextStep(): string {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];";
+    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...textTests, ...givenTests])];";
     expect(src.split(union).length - 1, "the union is one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
     const f = join(d, "agent-test.ts");
-    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests])];"));
+    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests, ...givenTests])];"));
     return f;
   }
 
@@ -498,6 +498,100 @@ describe("#3924: agent-test gives a local run a per-test timeout and CI keeps bu
     expect(r.stdout.toString().trim()).toBe("bun test a.test.ts");
     const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8"));
     expect(pkg.scripts.test, "CI keeps bun's default budget").toBe("bun test");
+  });
+});
+
+// #4387: a positional word was dropped without a word, so a check a worker named ran by hand outside the
+// fixture HOME. Each word is now a flag, a flag's value, or a test file to add; the rest is refused by name.
+describe("#4387: agent-test adds a positional test file and refuses a word it does not read", () => {
+  function given(...args: string[]) {
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/x.test.ts"), PASS("given"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "x"); // committed, so the diff itself routes no test file
+    return { dir, ...run(dir, "HEAD", SCRIPT, args) };
+  }
+
+  test("a positional test file is on the printed line and named on the router count", () => {
+    const r = given("test/x.test.ts");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.out).toContain("test/x.test.ts");
+    expect(r.err).toContain("given 1");
+  });
+
+  test("a mutant that drops the positional paths from the line turns the case red", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    expect(src.split("...textTests, ...givenTests]").length - 1, "the list is built at one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace("...textTests, ...givenTests]", "...textTests]"));
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/x.test.ts"), PASS("given"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "x");
+    writeFileSync(join(dir, "other.test.ts"), PASS("other")); // untracked: the diff routes this one, so the mutant prints a real line
+    const real = run(dir, "HEAD", SCRIPT, ["test/x.test.ts"]);
+    const mutant = run(dir, "HEAD", f, ["test/x.test.ts"]);
+    expect(real.out.split(/\s+/)).toContain("test/x.test.ts");
+    expect(mutant.out.split(/\s+/), "the mutant lost the given path").not.toContain("test/x.test.ts");
+    expect(mutant.out.split(/\s+/), "the mutant printed a real line (the diff-routed file), not a crash").toContain("other.test.ts");
+    expect(mutant.code, mutant.err).toBe(0);
+  });
+
+  test("an unknown flag and a path that is no test file exit 2 and name the word, before any router runs", () => {
+    for (const word of ["--bogus", "test/missing.test.ts", "notes.txt"]) {
+      const dir = fixture();
+      const real = run(dir, "HEAD", SCRIPT, [word]);
+      expect(real.code, `${word}: ${real.err}`).toBe(2);
+      expect(real.err).toContain(`"${word}"`);
+      expect(real.err, "refused before the census ran").not.toContain("routers added");
+      const mutant = run(dir, "HEAD", mutantScript(), [word]);
+      expect(mutant.code, `${word}: the mutant (REFUSED = 0) does not refuse`).not.toBe(2);
+    }
+  });
+
+  test("a path outside the root is refused", () => {
+    const dir = fixture();
+    const r = run(dir, "HEAD", SCRIPT, [join(import.meta.dir, "agent-test.test.ts")]);
+    expect(r.code, r.err).toBe(2);
+    expect(r.err).toContain("agent-test.test.ts");
+  });
+
+  test("a flag with no value and a nested node_modules test file are refused", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "pkg/node_modules/m"), { recursive: true });
+    writeFileSync(join(dir, "pkg/node_modules/m/z.test.ts"), PASS("z"));
+    for (const args of [["--base"], ["--root"], ["pkg/node_modules/m/z.test.ts"]]) {
+      const r = run(dir, "HEAD", SCRIPT, args);
+      expect(r.code, `${args}: ${r.err}`).toBe(2);
+      expect(r.err, `${args}`).toContain("REFUSED");
+    }
+  });
+
+  test("with --root a subdirectory, a given path is handed to bun relative to the git top", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "sub/test"), { recursive: true });
+    writeFileSync(join(dir, "sub/test/y.test.ts"), PASS("sub"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "sub");
+    const p = Bun.spawnSync([process.execPath, SCRIPT, "--root", join(dir, "sub"), "--base", "HEAD", "--census", stubCensus(), "--print", "test/y.test.ts"], { stdout: "pipe", stderr: "pipe" });
+    const out = p.stdout.toString();
+    expect(p.exitCode, p.stderr.toString()).toBe(0);
+    expect(out.split(/\s+/), out).toContain("sub/test/y.test.ts");
+    expect(out.split(/\s+/), "not the root-relative spelling").not.toContain("test/y.test.ts");
+  });
+
+  test("a flag's value is not read as a positional word", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    const r = run(dir, "HEAD", SCRIPT, ["--timeout", "9000", "--log", join(dir, "l.log")]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out, "no positional: the line is what the routers alone print").toBe(run(dir).out);
+    expect(r.out.split(/\s+/)).toContain("a.test.ts");
+    expect(r.err).not.toContain("given");
   });
 });
 
