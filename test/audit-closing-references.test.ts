@@ -206,6 +206,30 @@ const LINKED_PLUS_INERT = JSON.stringify({
   files: CODE,
 });
 
+// #4371, fleetglass PR #783's shape: a test log pasted into a fenced block holds
+// `Fixes #42`, and the body also carries a live `Fixes #630` GitHub did record.
+const FENCE = "```";
+const FENCED_BESIDE_LIVE = JSON.stringify({
+  number: 783,
+  body: `Fixes #630\n\n${FENCE}\n  Fixes #42\n${FENCE}\n`,
+  closingIssuesReferences: [closes(630)],
+  files: CODE,
+});
+// The same line in a code span, beside the same live link: still refused.
+const SPAN_BESIDE_LIVE = JSON.stringify({
+  number: 783,
+  body: "Fixes #630\n\n`Fixes #42`\n",
+  closingIssuesReferences: [closes(630)],
+  files: CODE,
+});
+// A fenced keyword and nothing linked at all: still refused.
+const FENCED_NOTHING_LINKED = JSON.stringify({
+  number: 784,
+  body: `${FENCE}\nFixes #42\n${FENCE}\n`,
+  closingIssuesReferences: [],
+  files: CODE,
+});
+
 /**
  * PR #1903's shape, the one that froze the board: no closing reference and
  * no keyword anywhere. #1950 caught it only because its branch opened with
@@ -238,6 +262,8 @@ describe("the refusal is observed, against a mutant that cannot refuse", () => {
   for (const [name, payload] of [
     ["an inert closing reference", DEFECTIVE],
     ["a linked pull request carrying an inert reference to ANOTHER issue", LINKED_PLUS_INERT],
+    ["a code-span keyword beside a live link (#4371)", SPAN_BESIDE_LIVE],
+    ["a fenced keyword in a pull request that links nothing (#4371)", FENCED_NOTHING_LINKED],
     // SC-2737, with the switch on.
     ["a pull request that closes no issue", DECLARES_NOTHING],
     ["a pull request closing an issue that names no criterion", CLOSES_UNNAMED],
@@ -298,6 +324,38 @@ describe("what it deliberately lets through", () => {
     );
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("links 1 issue");
+  });
+
+  test("#4371: a fenced keyword beside a live link warns, naming the keyword and the issue, and passes", () => {
+    const r = run(SCRIPT, FENCED_BESIDE_LIVE, THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("::warning title=Closing keyword in a fenced block::");
+    expect(r.out).toContain("Fixes #42");
+    expect(r.out).toContain("issue #42");
+    expect(r.out).toContain("so this warns and does not refuse");
+    expect(r.out).toContain("links 1 issue");
+  });
+
+  test("#4371: a mutant that drops the fenced-block condition refuses the fenced-beside-live case again", () => {
+    // The mutant keeps the real exit code, so a refusal is observable.
+    const mutated = readFileSync(buildMutant(), "utf-8")
+      .replace("export const REFUSE_EXIT = 0;", `export const REFUSE_EXIT = ${REFUSE_EXIT};`)
+      .replace('r.reason === "fenced-block"', "false");
+    expect(mutated).not.toContain('r.reason === "fenced-block"');
+    const path = join(scratch, "mutant-no-fenced-condition.ts");
+    writeFileSync(path, mutated);
+    const r = run(path, FENCED_BESIDE_LIVE, THIS_REPO, ON);
+    expect(r.code, "with the condition dropped, every inert keyword refuses again").toBe(REFUSE_EXIT);
+    expect(r.err).toContain("CLOSING-REFERENCE REFUSED");
+  });
+
+  test("#4371: each refusal says which case applied", () => {
+    const span = run(SCRIPT, SPAN_BESIDE_LIVE, THIS_REPO, ON);
+    expect(span.code, span.err).toBe(REFUSE_EXIT);
+    expect(span.err).toContain("Case: a closing keyword inside a code span.");
+    const fenced = run(SCRIPT, FENCED_NOTHING_LINKED, THIS_REPO, ON);
+    expect(fenced.code, fenced.err).toBe(REFUSE_EXIT);
+    expect(fenced.err).toContain("Case: a closing keyword inside a fenced block, and the pull request links no issue in this repository");
   });
 
   test("#3227: the refusal for a linked PR names the linked issue, not an empty set", () => {

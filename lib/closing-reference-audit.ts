@@ -878,6 +878,43 @@ export function commitClosingMessage(refs: readonly CommitClosingReference[], pr
 }
 
 /**
+ * #4371: which of the three cases a refusal is. A keyword in a code span refuses
+ * whatever the PR links (#1362); one in a fenced block refuses only when the PR
+ * links no issue in this repository, and warns otherwise (`fencedWarningMessage`).
+ */
+function inertCaseLine(refs: InertClosingReference[], linksAnIssue: boolean): string {
+  if (refs.some(r => r.reason === "code-span")) {
+    return "Case: a closing keyword inside a code span. This refuses whatever else the pull request links.";
+  }
+  return linksAnIssue
+    ? "Case: a closing keyword inside a fenced block. This refuses only when no linked issue is in this repository."
+    : "Case: a closing keyword inside a fenced block, and the pull request links no issue in this repository, so this refuses.";
+}
+
+/**
+ * #4371: the annotation for a keyword found only in a fenced block when the PR
+ * already links an issue in this repository. It names the keyword and the issue
+ * and does not refuse: a fenced block is quoted output, and the live link closes
+ * what the author meant to close (fleetglass PR #783, `Fixes #42` in a test log).
+ */
+export function fencedWarningMessage(
+  fenced: InertClosingReference[],
+  prNumber: number,
+  linkedIssues: ReadonlySet<number>,
+): string {
+  const linked = [...linkedIssues].sort((a, b) => a - b).map(n => `#${n}`).join(", ");
+  const rows = fenced.map(r => `  ${r.text}  — inside a fenced block (issue #${r.issue})`).join("\n");
+  return (
+    `PR #${prNumber} links ${linked}, and its body also quotes ` +
+    `${fenced.length === 1 ? "a closing keyword" : "closing keywords"} inside a fenced block:\n${rows}\n\n` +
+    `Case: a closing keyword inside a fenced block, and the pull request already links an issue in this repository, ` +
+    `so this warns and does not refuse. GitHub does not read a fenced block, so ` +
+    `${fenced.length === 1 ? "that issue" : "those issues"} will not close on this merge. ` +
+    `If you meant it to close, move the line out of the fence.`
+  );
+}
+
+/**
  * The refusal text. It names the issue, the markup and the remedy, because
  * `.claude/rules/self-referential-tests.md` is explicit that a check without a
  * remedy is an obstacle.
@@ -916,6 +953,7 @@ export function inertClosingMessage(
   return (
     opening +
     `${refs.length === 1 ? "an issue" : "issues"} ${closing}:\n${rows}\n\n` +
+    `${inertCaseLine(refs, linked.length > 0)}\n\n` +
     `GitHub does not read a reference inside backticks or a fenced block, so this ` +
     `pull request records no link to them and the merge will not close them. ` +
     `Something else still might — PR #1208 carried two inert references and its squash ` +
