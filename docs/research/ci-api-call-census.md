@@ -233,27 +233,42 @@ meetable here.
 ### The window and the readings
 
 - **Window:** 2026-12-11 16:40:34Z to 17:40:34Z (core resets at 17:40:34Z).
-  `gh api rate_limit` (free) was sampled every 2 minutes. The first sample
-  was 16:46:09Z (98 used); the 5 min before it is unsampled. The earlier two
-  windows of the "three hours running" were not sampled at all: UNMEASURED.
+  `gh api rate_limit` (free) was sampled every 2 minutes. One reading
+  precedes the series, 69 used at 16:43:25Z; the series starts at 16:46:09Z
+  (98 used). The earlier two windows of the "three hours running" were not
+  sampled at all: UNMEASURED.
 - **Bucket:** core `used` 98 at 16:46:09Z, 366 at 17:08:15Z, 567 at
   17:24:20Z, 592 at 17:40:23Z. The final figure is not readable after the
-  reset. GraphQL runs its own window (16:47:32Z to 17:47:32Z): 412 points at
+  reset. GraphQL runs its own window (16:47:52Z to 17:47:52Z): 412 points at
   17:40:23Z. These are points, not calls.
-- **nuc01 gh-shim ledger,** rungate-bot, same window, uncached lines, minus
-  `auth token` and `rate_limit`: 1,967 lines, 792 cached, REST 931, GraphQL
-  259. By caller: `(none)` 526 REST and 256 GraphQL; `events.ts` 219;
+- **nuc01 gh-shim ledger,** rungate-bot, same window, minus `auth token`
+  and `rate_limit`: 1,967 lines, of which 792 are cached, with REST 931 and
+  GraphQL 259 as the ledger's own totals. By caller (REST units, except the
+  GraphQL figure): `(none)` 526 REST and 256 GraphQL; `events.ts` 219;
   `fleet-status.ts` 114; `pr-watch.ts` 58; `ready.ts` 14.
-- **The ledger's REST (931) is more than the bucket's 592**, so no spend is
-  left unledgered here, and the ledger overcounts. By 2-minute interval
-  17:14Z to 17:18Z reads ledger 476 against bucket 163. The cause is not
-  established; a long call written at its end, or a 304 inside a line not
-  marked cached, are guesses, not findings.
+- **The ledger's REST (931) is more than the bucket's 592** over the whole
+  window, so the window total leaves no unledgered REST: the ledger
+  overcounts. By 2-minute interval 17:14Z to 17:18Z reads ledger 476
+  against bucket 163. The overcount can hide spend: in other intervals the
+  bucket rose more than the ledger (16:48Z 28 against 17, 16:50Z 25 against
+  5, 17:10Z 10 against 0), so a per-interval unledgered REST spend is not
+  excluded. The GraphQL bucket's 412 points exceed the ledger's 259 calls
+  and are not reconciled. The cause of the overcount is not established; a
+  long call written at its end, or a 304 inside a line not marked cached,
+  are guesses, not findings.
 - **The laptop's ledger** is not reachable from nuc01: UNMEASURED.
 
 ### Runs created in the window (`scripts/ci-api-census.ts --runs`)
 
-rungate 126 runs, fleetglass 87. The PAT workflows among them:
+rungate 126 runs, fleetglass 87. The PAT workflows among them, with the
+conclusions that bear on cost: Hold 9 of 10 runs `skipped`, 1 `success`;
+Consumer issues 3 of 5 `skipped`, 1 `cancelled`, 1 `success`; Status 5 of 13
+`cancelled`, 8 `success`; Board conformance 3 of 3 `failure`; Board — keep
+Ready full 1 `cancelled`, 10 `success`; the other rows all `success`
+(CI's own conclusions were not split out). The products below
+multiply a tapped run by every run, so they overstate where a run was
+skipped or cancelled early. fleetglass conclusions were not read:
+UNMEASURED.
 
 | rungate workflow (event) | Runs |
 |---|---|
@@ -306,13 +321,20 @@ event run; every row says which path it is.
 
 How to read it:
 
-- **Finding: the PAT spends GraphQL, not core REST.** In every tapped
-  workflow the PAT's REST is the one `collaborators/<actor>/permission` call
-  of the step "May the acting identity move the board?" (board-flow,
-  board-intake, board-ready, board-sweep; skipped when the actor is the
-  owner). The REST in tap runs came from `job` tokens, which are not
-  rungate-bot's bucket. Summed, the PAT's core REST for the window is about
-  78 units (4 + 7 + 66 + 1, from the table), against 592 on the bucket.
+- **Finding: the PAT spends GraphQL, not core REST.** In every CI-tapped
+  workflow no PAT REST call appeared; the REST in those tap records came
+  from `job` tokens, which are not rungate-bot's bucket. The one PAT REST
+  call every board workflow makes is the step "May the acting identity move
+  the board?" (`collaborators/<actor>/permission`, board-flow, board-intake,
+  board-ready, board-sweep; skipped when the actor is the owner). It sits
+  before the tap, so it is a **static count**, not a tap record (board-sweep
+  1, board-intake 1). The board-flow and board-ready rows are **local taps
+  run with the bot's own token**, so their REST is counted but its token
+  split is unknown (board-ready: 1 permission and 5 `issues/{n}/comments`).
+  Summed, those REST calls for the window are **at least 78 units**
+  (4 + 7 + 66 + 1, from the table), a floor: board-hold, consumer-intake,
+  fleetglass and the untapped workflows are not in it. Against 592 on the
+  bucket, the tapped part is small.
 - **The GraphQL product (about 1,366 calls) is above the bucket's 412
   points,** so it overstates. Board-ready's 539 is a local upper bound from
   `--top-up`, which the issue-event runs may not take. The cause is not
@@ -327,8 +349,12 @@ How to read it:
 ### The suite on the PAT, per test file (CI run 48839451133)
 
 Four `test-shard` jobs printed a tap record; the four `test-no-network` jobs
-printed none, by design: UNMEASURED by name. The shards failed with the taps
-on; the records were printed regardless, and the failures are not read here.
+printed none (3 of the 4 logs held no tap print; the fourth log was not
+readable, a BlobNotFound): UNMEASURED by name. The shards failed with the
+taps on; the records were printed regardless, and the failures are not read
+here. `test/live-sources.test.ts` shows 4 REST calls under a fake token
+(`other-x`) against a made-up repository; they are not the PAT and are left
+out of the table.
 
 | Test file | `ghp_` (PAT) | job token (`ghs_`) |
 |---|---|---|
@@ -345,9 +371,11 @@ only the board reads still land on the PAT.
 
 ### What this answers, and what it leaves
 
-1. The window spent 592 core units, of which the ledger accounts for all and
-   the tapped CI workflows for about 78 at most. Nothing in this window needs
-   an unseen caller.
+1. The window spent 592 core units. The nuc01 ledger's window total (931)
+   covers it, and the tapped PAT workflows account for at least 78 of it.
+   Whether any interval had unledgered spend is not excluded (see the
+   interval readings above); nothing in the window total needs an unseen
+   caller.
 2. The "about 3,700" is not shown here. It is not disproved: the windows that
    ran out were not sampled.
 3. To reproduce it, run the same 2-minute `rate_limit` sample through a
