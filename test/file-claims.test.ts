@@ -613,6 +613,7 @@ describe("#1413: --claim refuses to write a registry the reader cannot read", ()
       writeFileSync(file, garbage);
       const r = run(dir, "--claim", "lib/b.ts", "--owner", "rg/x");
       expect(r.status).not.toBe(0);
+      expect(r.stderr + r.stdout).toContain("cannot be read");
       expect(readFileSync(file, "utf-8")).toBe(garbage);
     } finally {
       rmSync(dir, { recursive: true, force: true });
