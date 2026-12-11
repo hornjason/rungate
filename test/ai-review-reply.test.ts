@@ -409,7 +409,7 @@ describe("ai-review-reply --list (#3848)", () => {
     test("--all without --list is refused", () => {
       const r = run(["--all"]);
       expect(r.code).toBe(1);
-      expect(r.out).toContain("--all");
+      expect(r.out).toContain("--all goes with --list");
     });
 
     test("--all on an unfinished head lists the threads, then still refuses", () => {
