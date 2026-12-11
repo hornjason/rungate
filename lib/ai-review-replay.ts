@@ -30,11 +30,12 @@
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { AI_REVIEW_LEDGER_COMMENT_MARKER } from "./ai-review-rounds";
+import { ghAuthToken } from "./github";
+import { nextCursor } from "./graphql-cursor";
 
 const FENCE = "```json";
 const LEDGER_BOT_LOGIN = "github-actions[bot]";
@@ -215,11 +216,10 @@ export async function buildReplayInputs(env: ReplayEnv): Promise<ReplayInputs> {
         : null;
       if (!isObject(conn) || !Array.isArray(conn.nodes)) return { ok: false, reason: `the GraphQL response held no review-thread list on page ${page}.` };
       nodes = nodes.concat(conn.nodes);
-      const info = isObject(conn.pageInfo) ? conn.pageInfo : {};
-      if (typeof info.hasNextPage !== "boolean") return { ok: false, reason: `page ${page} carried no boolean hasNextPage, so the end of the list could not be established.` };
-      if (!info.hasNextPage) done = true;
-      else if (typeof info.endCursor !== "string" || info.endCursor === "") return { ok: false, reason: "GraphQL reported another page and gave no cursor to reach it." };
-      else cursor = info.endCursor;
+      const next = nextCursor(conn.pageInfo);
+      if (next.kind === "unreadable") return { ok: false, reason: `page ${page}: ${next.why}.` };
+      if (next.kind === "done") done = true;
+      else cursor = next.cursor;
     }
     if (!done) return { ok: false, reason: `this pull request has more than ${MAX_PAGES} pages of review threads.` };
 
@@ -288,9 +288,7 @@ function tokenFrom(env: Record<string, string | undefined>): string | null {
     const v = env[k];
     if (v !== undefined && v !== "") return v;
   }
-  const r = spawnSync("gh", ["auth", "token"], { encoding: "utf8" });
-  const t = r.status === 0 ? r.stdout.trim() : "";
-  return t === "" ? null : t;
+  return ghAuthToken() ?? null;
 }
 
 /**
