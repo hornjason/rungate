@@ -218,6 +218,38 @@ only when you can name the file, the line, and the input that breaks. For a
 convention break the input is the quoted sentence and the line that does what
 it forbids; that meets this bar.
 
+A point already split to an open issue (see the next section) does not count
+toward the three classes.
+
+## A point already split to an open issue
+
+Before you raise a blocking finding, read `ai-review-threads.json` in the
+directory beside the findings payload. A thread there that holds a
+`split to #N` reply from the pipeline account (`board.pipelineAccount` in
+`.claude/rungate/config.json`) records that the point was ruled out of this
+pull request and filed as issue #N. The thread's `issues` entry for N says
+whether it is still open.
+
+When that entry reads `state: open`, and your finding is the same design
+point (it quotes #N's text or the cited line of the split thread, or names
+the same defect in the same file), report it at `info`. Open its summary with
+`Pre-existing, split to #N:`. Such a point is never raised at `critical` or
+`high`, so it reports but does not block, and it does not spend one of the
+three classes in "Cap the nits".
+
+The rule stops there. Each of these is reviewed as before, at whatever
+severity the evidence earns:
+
+- #N is closed: the point is reviewed as before and blocks again, because a
+  point is re-reported until it is fixed.
+- #N is missing from the file.
+- The file is absent or unreadable.
+- There is a reply from any other account, not the pipeline account.
+- The finding is a new instance the diff adds at a place #N does not name.
+
+A split issue's own wording varies; do not look for a particular sentence in
+it. Match the point, not the phrasing.
+
 ## Open the summary with the count
 
 Write a top-level `review_summary` beside `verdict` in the payload. It opens with
