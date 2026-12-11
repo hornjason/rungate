@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import {
   boardWritesOf,
   excuseHoldRunWrites,
@@ -34,8 +37,14 @@ import {
 
 const BOT = "rungate-bot";
 
+/**
+ * A write signed by the pipeline account is made as a pipeline run's write
+ * (`holdRun` set: a Bot's marker accounts for it) unless the case says
+ * otherwise with `holdRun: undefined` (#4227). Every other actor's write
+ * carries no run evidence, as GitHub records it.
+ */
 function write(over: Partial<BoardWrite> = {}): BoardWrite {
-  return {
+  const w: BoardWrite = {
     issue: 9001,
     kind: "milestoned",
     detail: "Convergence Phase 1",
@@ -44,10 +53,12 @@ function write(over: Partial<BoardWrite> = {}): BoardWrite {
     at: "2026-11-18T10:00:00Z",
     ...over,
   };
+  if (!("holdRun" in over) && w.actor !== null && w.actor.toLowerCase() === BOT) w.holdRun = "1";
+  return w;
 }
 
 describe("#1722: who counts as a person", () => {
-  test("a User other than the pipeline account is a person; Bots and the account are not", () => {
+  test("a User other than the pipeline account is a person; Bots and an accounted-for account write are not", () => {
     expect(isPersonWrite(write({ actor: "hornjason" }), BOT)).toBe(true);
     expect(isPersonWrite(write({ actor: "github-actions", actorType: "Bot" }), BOT)).toBe(false);
     expect(isPersonWrite(write({ actor: "github-project-automation", actorType: "Bot" }), BOT)).toBe(false);
@@ -58,6 +69,12 @@ describe("#1722: who counts as a person", () => {
     expect(isPersonWrite(write({ actor: "Rungate-Bot" }), BOT)).toBe(false);
     expect(isPersonWrite(write({ actor: "rungate-bot2" }), BOT)).toBe(true);
     expect(isPersonWrite(write({ actor: "rungate-bo" }), BOT)).toBe(true);
+  });
+
+  // #4227: every agent session signs as the pipeline account, so the signer alone proves nothing.
+  test("a write signed by the pipeline account that no run accounts for is a hand edit", () => {
+    expect(isPersonWrite(write({ actor: BOT, holdRun: undefined }), BOT)).toBe(true);
+    expect(isPersonWrite(write({ actor: "Rungate-Bot", holdRun: undefined }), BOT)).toBe(true);
   });
 
   test("a write with no actor is counted: nothing shows the pipeline made it", () => {
@@ -331,5 +348,175 @@ describe("#3794: a hold run's own writes under the owner's token", () => {
     expect(parseHoldRunMarker(holdRunMarker("77", LISTED))).toEqual({ run: "77", wrote: LISTED });
     expect(parseHoldRunMarker(`see ${holdRunMarker("77", LISTED)}`)).toBeNull();
     expect(parseHoldRunMarker(undefined)).toBeNull();
+  });
+});
+
+/**
+ * #4227 (SC-2625): every agent session signs as `rungate-bot`, so a write by
+ * the pipeline account is the pipeline's only when a run's marker accounts
+ * for it. Rows: the issue's four "How we will know" lines, and a marker the
+ * agent's own account posts.
+ */
+describe("#4227: a pipeline-account write counts as the pipeline's only when a run accounts for it", () => {
+  const SINCE = "2026-12-05T05:19:29Z";
+  const ID = { account: BOT, since: SINCE };
+  const pageOf = (nodes: unknown[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+  const OPENER = write({ at: "2026-12-06T10:00:00Z" }); // a run-accounted pipeline write: opens the window
+  const AGENT_EDIT = "2026-12-09T12:00:00Z";
+  const issueOf = (nodes: unknown[], edits: unknown[]) => {
+    const r = boardWritesOf({
+      number: 4194,
+      createdAt: "2026-12-01T00:00:00Z",
+      userContentEdits: pageOf(edits),
+      timelineItems: pageOf(nodes),
+    });
+    if (!("writes" in r)) throw new Error(r.why);
+    return handEditVerdict([OPENER, ...r.writes], ID, null);
+  };
+  const bodyEdit = (editor: { __typename: string; login: string }, at = AGENT_EDIT) => ({ editedAt: at, editor });
+  const AS_BOT = { __typename: "User", login: BOT };
+  const marker = (at: string, wrote: string[], by = { __typename: "Bot", login: "github-actions" }) => ({
+    __typename: "IssueComment",
+    createdAt: at,
+    author: by,
+    body: holdRunMarker("555", wrote),
+  });
+
+  test("a body edit signed rungate-bot that no run accounts for reads SHORT and names the write", () => {
+    const v = issueOf([], [bodyEdit(AS_BOT)]);
+    expect(v.status).toBe("short");
+    expect(v.status === "short" && v.edits).toEqual([
+      `#4194 body edited — by rungate-bot (the pipeline account; no pipeline run accounts for it) at ${AGENT_EDIT}`,
+    ]);
+  });
+
+  test("the same write inside a run that accounts for it still reads as the pipeline's", () => {
+    const v = issueOf([marker("2026-12-09T12:00:30Z", ["body edited"])], [bodyEdit(AS_BOT)]);
+    expect(v.status).toBe("met");
+  });
+
+  test("a marker comment the pipeline account itself signs accounts for nothing", () => {
+    const forged = marker("2026-12-09T12:00:30Z", ["body edited"], AS_BOT);
+    expect(issueOf([forged], [bodyEdit(AS_BOT)]).status).toBe("short");
+  });
+
+  test("an owner-account edge still reads as a hand edit", () => {
+    const edge = {
+      __typename: "BlockedByAddedEvent",
+      createdAt: "2026-12-09T13:00:00Z",
+      actor: { __typename: "User", login: "hornjason" },
+      blockingIssue: { number: 3555 },
+    };
+    const v = issueOf([edge], []);
+    expect(v.status === "short" && v.edits).toEqual(["#4194 blocked-by added #3555 — by hornjason at 2026-12-09T13:00:00Z"]);
+  });
+
+  test("a label the pipeline account puts on in a workflow that posts no marker reads SHORT, naming the ambiguity", () => {
+    // adr-accepted, board-ready, phase-order, specs-placed and criterion-label write as the account
+    // and post no run marker; their writes read as unaccounted until they do.
+    const label = {
+      __typename: "LabeledEvent",
+      createdAt: "2026-12-09T14:00:00Z",
+      actor: { __typename: "User", login: BOT },
+      label: { name: "engine" },
+    };
+    const v = issueOf([label], []);
+    expect(v.status).toBe("short");
+    expect(v.status === "short" && v.edits).toEqual([
+      "#4194 labeled engine — by rungate-bot (the pipeline account; no pipeline run accounts for it) at 2026-12-09T14:00:00Z",
+    ]);
+  });
+
+  test("with no run-accounted write, the window is not open and the reading is never MET", () => {
+    const only = write({ holdRun: undefined, at: AGENT_EDIT });
+    expect(handEditVerdict([only], ID, null).status).toBe("short");
+    // Nothing but a bot's write that is not the account's: no pipeline run has been seen, so no certificate.
+    const v = handEditVerdict([write({ actor: "github-actions", actorType: "Bot" })], ID, null);
+    expect(v.status).toBe("unmeasured");
+    expect(v.status === "unmeasured" && v.why).toContain("that a pipeline run accounts for");
+  });
+});
+
+/**
+ * #4228: a `Blocked-by:` / `Unblocked-by:` run's edge writes are excused by
+ * the marker it leaves, like a hold run's. Six agent edges (#3555, #3525
+ * against #4144; #3693 against #4145) read SHORT on 2026-12-09 for want of one.
+ */
+describe("#4228: an edge a run wrote and left a marker for", () => {
+  const OWNER = "hornjason";
+  const ID = { account: BOT, since: "2026-11-18T10:00:00Z" };
+  const pageOf = (nodes: unknown[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+  const edge = (typename: string, field: string, n: number, at: string, actor = OWNER) => ({
+    __typename: typename,
+    createdAt: at,
+    actor: { __typename: "User", login: actor },
+    [field]: { number: n },
+  });
+  const added = (at: string, actor = OWNER) => edge("BlockedByAddedEvent", "blockingIssue", 4144, at, actor);
+  const marker = (at: string, wrote: string[], by = { __typename: "Bot", login: "github-actions" }) => ({
+    __typename: "IssueComment",
+    createdAt: at,
+    author: by,
+    body: holdRunMarker("321", wrote),
+  });
+  const piped = write({ kind: "milestoned", at: "2026-11-18T10:30:00Z" }); // opens the window
+  const verdictOf = (nodes: unknown[]) => {
+    const r = boardWritesOf({
+      number: 3555,
+      createdAt: "2026-11-16T00:00:00Z",
+      userContentEdits: pageOf([]),
+      timelineItems: pageOf(nodes),
+    });
+    if (!("writes" in r)) throw new Error(r.why);
+    return handEditVerdict([piped, ...r.writes], ID, null);
+  };
+
+  test("an edge whose run's marker lists it is the pipeline's, not a hand edit", () => {
+    const v = verdictOf([added("2026-12-09T10:00:00Z"), marker("2026-12-09T10:00:04Z", ["blocked-by added #4144"])]);
+    expect(v.status).toBe("met");
+  });
+
+  test("the blocker's mirror event, `blocking added #N`, is excused by its own marker", () => {
+    const mirror = edge("BlockingAddedEvent", "blockedIssue", 3555, "2026-12-09T10:00:00Z");
+    expect(verdictOf([mirror, marker("2026-12-09T10:00:04Z", ["blocking added #3555"])]).status).toBe("met");
+    expect(verdictOf([mirror]).status).toBe("short");
+  });
+
+  test("the same edge with no marker is a hand edit, and is named", () => {
+    const v = verdictOf([added("2026-12-09T10:00:00Z")]);
+    expect(v.status === "short" && v.edits).toEqual(["#3555 blocked-by added #4144 — by hornjason at 2026-12-09T10:00:00Z"]);
+  });
+
+  test("a marker listing a different edge, or a removal, excuses nothing", () => {
+    expect(verdictOf([added("2026-12-09T10:00:00Z"), marker("2026-12-09T10:00:04Z", ["blocked-by added #9999"])]).status).toBe("short");
+    expect(verdictOf([added("2026-12-09T10:00:00Z"), marker("2026-12-09T10:00:04Z", ["blocked-by removed #4144"])]).status).toBe("short");
+  });
+
+  test("a marker a person posts excuses no edge", () => {
+    const forged = marker("2026-12-09T10:00:04Z", ["blocked-by added #4144"], { __typename: "User", login: OWNER });
+    expect(verdictOf([added("2026-12-09T10:00:00Z"), forged]).status).toBe("short");
+  });
+
+  test("a marker lists only kinds a run writes: a milestone it names is still a hand edit", () => {
+    const ms = { __typename: "MilestonedEvent", createdAt: "2026-12-09T10:00:00Z", actor: { __typename: "User", login: OWNER }, milestoneTitle: "X" };
+    expect(verdictOf([ms, marker("2026-12-09T10:00:04Z", ["milestoned X"])]).status).toBe("short");
+  });
+
+  test("a mutant that drops the edge kinds from the marker excuse reads the first case SHORT", async () => {
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "hand-edits.ts"), "utf8");
+    const needle = "  ...EDGE_WRITE_KINDS,\n";
+    expect(src.split(needle).length - 1).toBe(1);
+    const dir = mkdtempSync(join(tmpdir(), "hand-edits-mutant-"));
+    try {
+      const file = join(dir, "hand-edits.ts");
+      writeFileSync(file, src.replace(needle, ""));
+      const mutant = (await import(file)) as typeof import("../lib/hand-edits");
+      const w = write({ kind: "blocked-by added", detail: "#4144", actor: OWNER, actorType: "User", holdRun: undefined, at: "2026-12-09T10:00:00Z", issue: 3555 });
+      const m = { issue: 3555, run: "321", wrote: ["blocked-by added #4144"], at: "2026-12-09T10:00:04Z" };
+      expect(isPersonWrite(excuseHoldRunWrites([w], [m])[0]!, BOT)).toBe(false);
+      expect(mutant.isPersonWrite(mutant.excuseHoldRunWrites([w], [m])[0]!, BOT)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

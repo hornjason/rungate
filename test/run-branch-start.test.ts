@@ -100,10 +100,14 @@
  * None of the seven mutations is left in the tree; all were run and reverted
  * from `cp` backups, never `git checkout --`, and `lib/run-branch.ts` and
  * `workflows/ship.js` were confirmed byte-identical by sha256 afterwards.
+ *
+ * The inlined `workflows/ship.js` copy, its wiring checks and the two rows that
+ * mutated it (M5, M6) went with the ship pipeline (ADR-051, #4207); the `lib/`
+ * rows above still describe what this file measures.
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -114,36 +118,6 @@ import {
   runBranchStartRefusal,
 } from "../lib/run-branch";
 
-const REPO_ROOT = join(import.meta.dir, "..");
-const shipSource = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
-
-const SETUP_START = "// ──── RUN-BRANCH-SETUP-START ────";
-const SETUP_END = "// ──── RUN-BRANCH-SETUP-END ────";
-
-/**
- * Module scope on purpose. A missing marker throws and the whole file fails
- * to load, rather than skipping — a skipped parity check reads exactly like
- * a passing one.
- */
-const inlined = (() => {
-  const start = shipSource.indexOf(SETUP_START);
-  const end = shipSource.indexOf(SETUP_END);
-  if (start === -1 || end === -1) {
-    throw new Error(`ship.js is missing the ${SETUP_START} / ${SETUP_END} markers`);
-  }
-  const body = shipSource.slice(start + SETUP_START.length, end);
-  const fns = new Function(
-    `${body}\nreturn { runBranchSetupScript, runBranchStart, runBranchStartRefusal }`,
-  )();
-  for (const n of ["runBranchSetupScript", "runBranchStart", "runBranchStartRefusal"]) {
-    if (typeof fns[n] !== "function") throw new Error(`ship.js's block does not define ${n}`);
-  }
-  return fns as {
-    runBranchSetupScript: typeof runBranchSetupScript;
-    runBranchStart: typeof runBranchStart;
-    runBranchStartRefusal: typeof runBranchStartRefusal;
-  };
-})();
 
 function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: repo, encoding: "utf-8" }).trim();
@@ -237,7 +211,6 @@ function drive(
  */
 const IMPLS: [string, typeof runBranchSetupScript, typeof runBranchStart][] = [
   ["lib/run-branch.ts", runBranchSetupScript, runBranchStart],
-  ["workflows/ship.js (inlined)", inlined.runBranchSetupScript, inlined.runBranchStart],
 ];
 
 for (const [name, script, reading] of IMPLS) {
@@ -346,29 +319,7 @@ describe("#702 AC-2: the three outcomes are distinguishable, and absent is UNMEA
   });
 });
 
-describe("#702 AC-3: the reading is wired into the run, and both copies agree", () => {
-  test("ship.js computes the start reading and logs it", () => {
-    // A perfect binding nobody calls is #530's shape: the block can be
-    // flawless while `establishRunRef` never consults it.
-    expect(shipSource, "ship.js never calls runBranchStart").toContain("runBranchStart({");
-    expect(shipSource, "the reading is computed and never logged").toContain("RUN_BRANCH_START:");
-    expect(
-      shipSource,
-      "the setup shell is spelled inline again instead of going through the binding",
-    ).toContain("${runBranchSetupScript(shellQuote(ref))}");
-  });
-
-  test("the agent is asked for priorTip and headAfter, and the schema declares them", () => {
-    // A schema is a FILTER on the reply (#646): an undeclared field is
-    // stripped on the way back, so a prompt that asks and a schema that does
-    // not declare produce `undefined` — which reads UNMEASURED on every run
-    // and would make the whole reading permanently blind.
-    expect(shipSource, "the prompt does not ask for priorTip").toContain("as priorTip");
-    expect(shipSource, "the prompt does not ask for headAfter").toContain("as headAfter");
-    expect(shipSource, "priorTip is not declared in the reply schema").toContain("priorTip: { type: 'string' }");
-    expect(shipSource, "headAfter is not declared in the reply schema").toContain("headAfter: { type: 'string' }");
-  });
-
+describe("#702 AC-3: a local branch is seen, and the matrix reaches distinct readings", () => {
   test("an unpushed LOCAL branch at the derived name is what the fixture proves is seen", () => {
     // AC-3. The planted repo has no remote at all, so the branch the resume
     // case adopts can only have been found in `refs/heads`.
@@ -383,7 +334,7 @@ describe("#702 AC-3: the reading is wired into the run, and both copies agree", 
     }
   });
 
-  test("the two copies of each binding agree over a matrix", () => {
+  test("a matrix of reports reaches more than two distinct readings", () => {
     const MATRIX = [
       { branchBefore: "main", branchAfter: "rungate/run-1", headAfter: "aaa", priorTip: "aaa" },
       { branchBefore: "main", branchAfter: "rungate/run-1", headAfter: "aaa", priorTip: "bbb" },
@@ -392,13 +343,6 @@ describe("#702 AC-3: the reading is wired into the run, and both copies agree", 
       { branchBefore: "", branchAfter: "", headAfter: "", priorTip: null },
     ];
     const readings = MATRIX.map(m => runBranchStart(m));
-    for (const [i, m] of MATRIX.entries()) {
-      expect(inlined.runBranchStart(m), `copies disagree on ${JSON.stringify(m)}`).toBe(readings[i]);
-      expect(inlined.runBranchStartRefusal(readings[i], "b", ["x"])).toEqual(
-        runBranchStartRefusal(readings[i], "b", ["x"]),
-      );
-    }
-    expect(new Set(readings).size, "every matrix row produces the same reading").toBeGreaterThan(2);
-    expect(runBranchSetupScript("'r'")).toBe(inlined.runBranchSetupScript("'r'"));
+    expect(new Set(readings).size, "the matrix reaches more than two distinct readings").toBeGreaterThan(2);
   });
 });

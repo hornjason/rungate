@@ -497,52 +497,31 @@ describe("#626 AC-10: an external-tool probe has three outcomes, not one", () =>
 // ── the categories this file does not otherwise drive ───────────────────────
 
 describe("#626: the remaining categories read a real corpus", () => {
-  test("transport parity round-trips a payload full of shell metacharacters", () => {
-    const reading = transportParity(REPO_ROOT);
-    expect(reading.coverage.examined, "the transport was never exercised").toBeGreaterThan(1);
-    expect(reading.verdict, `transport parity: ${reading.violations.join("; ")}`).toBe("PASS");
-  });
+  // The case that ran transport parity over this repository's own
+  // `workflows/ship.js` was deleted with the ship workflow it read (#4212,
+  // ADR-051). The foreign-root case below stays.
 
   /**
-   * Transport parity is the only category that EXECUTES the inspected tree —
-   * `new Function` over a block sliced out of `<root>/workflows/ship.js`. A
-   * security review flagged that `--root` therefore chooses whose code runs,
-   * and the first draft answered it with a comment saying "first-party by
-   * assumption". This is that assumption made executable.
-   *
-   * The canary is the point. Asserting UNMEASURED on its own is satisfied by a
-   * run that compiled the foreign block, executed it, and then happened to
-   * discard the result — so the fixture's block is written to be LOUD if it is
-   * ever evaluated: its transports return `CANARY-EXECUTED`, which disagrees
-   * with the library and would push a violation and turn the category FAIL.
-   * UNMEASURED and an empty site list is the only reading in which nothing ran.
+   * Transport parity is the only category that EXECUTES something: it spawns a
+   * shell probe over the library transport. Until #4217 deleted the read it
+   * also evaluated a block sliced out of `<root>/workflows/ship.js`, which is
+   * why `--root` choosing whose code runs was a security finding. The refusal
+   * stays. `sites` and `violations` empty is the reading in which the probe
+   * did not run: without the refusal the probe would add its round-trip site.
    */
-  test("transport parity refuses a foreign root instead of compiling its code", () => {
+  test("transport parity refuses a foreign root instead of running its probe", () => {
     const root = scratchDir("foreign-transport");
-    put(
-      root,
-      join("workflows", "ship.js"),
-      [
-        "// AC-PAYLOAD-TRANSPORT-START",
-        "function acPayloadShellArgument() { return 'CANARY-EXECUTED' }",
-        "function acPayloadReadExpression() { return 'CANARY-EXECUTED' }",
-        "// AC-PAYLOAD-TRANSPORT-END",
-        "writeACs({})",
-      ].join("\n"),
-    );
 
     const reading = transportParity(root);
 
     expect(reading.verdict).toBe("UNMEASURED");
     expect(reading.unmeasured.map(u => u.kind)).toContain("unresolved-source");
     expect(named(reading, "is a different tree")).toBe(true);
-    // The canary: any of these three means the foreign block was evaluated.
-    expect(JSON.stringify(reading)).not.toContain("CANARY-EXECUTED");
     expect(reading.sites).toEqual([]);
     expect(reading.violations).toEqual([]);
     // Coverage still reports what the category CAN see, not what it read —
-    // `0/3`, not `0/0`, which would be a refusal hiding behind a full fraction.
-    expect(reading.coverage.reading).toBe("0/3");
+    // `0/1`, not `0/0`, which would be a refusal hiding behind a full fraction.
+    expect(reading.coverage.reading).toBe("0/1");
   });
 
   test("field reachability and write accountability see more than a handful of sites", () => {

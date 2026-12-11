@@ -123,3 +123,72 @@ export function landedOnMain(dir: string, head: string): LandedReading {
   });
   return { ok: true, landed: differing.length === 0, base, paths: paths.length, differing: differing.slice(0, NAMED) };
 }
+
+/**
+ * Is the first-parent chain from `top` down to `bottom` clean merges of the base only?
+ *
+ * True when all three hold: (1) every commit in `bottom..top` along the
+ * first-parent chain is a two-parent merge and the chain runs down to
+ * `bottom`; (2) the second parent of every one is on `origin/<base>`
+ * (`mainRef`); (3) each merge's tree is exactly the tree
+ * `git merge-tree --write-tree <first> <second>` produces, so a conflict
+ * resolution, `-s ours` or `-X ours` leaves a different tree and reads false.
+ * Anything else, an unreadable ref or a failed git call is false.
+ */
+function cleanMergeChain(dir: string, top: string, bottom: string): boolean {
+  const base = mainRef(dir);
+  if (!base) return false;
+  const chainLog = git(["-C", dir, "log", "--first-parent", "--format=%H %P", `${bottom}..${top}`]);
+  if (chainLog.status !== 0) return false;
+  const chain = chainLog.out.split("\n").filter(Boolean).map(line => line.trim().split(" "));
+  if (chain.length === 0) return false;
+  for (let i = 0; i < chain.length; i++) {
+    const [hash, first, second, ...rest] = chain[i];
+    if (!first || !second || rest.length > 0) return false; // not a two-parent merge
+    const below = i + 1 < chain.length ? chain[i + 1][0] : bottom;
+    if (first !== below) return false; // the chain does not run down to `bottom`
+    const extra = git(["-C", dir, "log", "-1", "--format=%H", `${base}..${second}`]);
+    if (extra.status !== 0 || extra.out.trim() !== "") return false;
+    const merged = git(["-C", dir, "merge-tree", "--write-tree", first, second]);
+    const actual = git(["-C", dir, "rev-parse", `${hash}^{tree}`]);
+    if (merged.status !== 0 || actual.status !== 0) return false;
+    const expected = merged.out.split("\n")[0].trim();
+    if (!expected || expected !== actual.out.trim()) return false;
+  }
+  return true;
+}
+
+/**
+ * Did HEAD leave the merged PR head only through clean merges of the base? (#4120)
+ *
+ * The chain from `head` down to `mergedOid` is clean merges of the base only
+ * (`cleanMergeChain`); anything else leaves the row MERGED_BUT_MOVED.
+ *
+ * It lives here because `scripts/worktree-census.ts` may not ask an ancestry
+ * question (`test/worktree-census.test.ts`), and the chain is a range.
+ */
+export function movedOnlyByCleanMerges(dir: string, head: string, mergedOid: string): boolean {
+  return cleanMergeChain(dir, head, mergedOid);
+}
+
+/**
+ * Did the merged PR head move past HEAD only through clean merges of the base? (#4236)
+ *
+ * The reverse of `movedOnlyByCleanMerges`: GitHub's update-branch adds a merge
+ * of main to the branch, the pull request merges at that head, and the
+ * worktree never fetched it. True when the chain from `mergedOid` down to
+ * `head` is clean merges of the base only, which also means every commit of
+ * HEAD is on the merged head, so a local commit the merged head lacks reads
+ * false. When `mergedOid` is not in the local object store that one commit is
+ * fetched (`git fetch origin <oid>`); a failed fetch is false, so nothing
+ * unreadable becomes removable.
+ */
+export function headBehindByCleanMerges(dir: string, head: string, mergedOid: string): boolean {
+  const have = git(["-C", dir, "cat-file", "-e", `${mergedOid}^{commit}`]);
+  if (have.status !== 0) {
+    const fetched = git(["-C", dir, "fetch", "-q", "--no-write-fetch-head", "origin", mergedOid]);
+    if (fetched.status !== 0) return false;
+    if (git(["-C", dir, "cat-file", "-e", `${mergedOid}^{commit}`]).status !== 0) return false;
+  }
+  return cleanMergeChain(dir, mergedOid, head);
+}

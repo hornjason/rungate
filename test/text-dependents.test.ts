@@ -32,7 +32,7 @@
  *   WITNESS  "the reader is named with its anchor and its line span" — the
  *            thing none of the three existing answers produced.
  *   WITNESS  "a helper that lifts is reported, and the tests that import it
- *            are what runs" — `test/helpers/consumer-ship-sites.ts` is not a
+ *            are what runs" — a helper under `test/helpers/` is not a
  *            test file, so naming it alone is not an answer.
  *   CONTROL  "a change OUTSIDE the lifted region is not a direct hit" — a
  *            router that flags every reader of a file on any change to it is
@@ -99,12 +99,14 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
+import { execFileSync } from "child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
 import {
   ANCHOR_READERS_MAX,
+  HUB_IMPORTING_TESTS,
   literalRuns,
   regexAnchors,
   stringLiterals,
@@ -932,5 +934,163 @@ describe("#4051: a bare call token is not an anchor", () => {
   test("a bare call with a long uppercase run is gated like any other", () => {
     const src = 'import { parseHTTPSRESPONSE } from "./x";\nexport function g() {\n  parseHTTPSRESPONSE(1);\n}\n';
     expect(targetRouted(src, "parseHTTPSRESPONSE(")).toBe(false);
+  });
+});
+
+// #4177: the walk outward from a reader that is not a test file. On merged PRs #4081,
+// #4107 and #4116 this router added 392, 175 and 181 tests, nearly all through a
+// production reader (`lib/scaffold/steps.ts`) whose importers are everything.
+describe("#4177: a production reader routes the tests that import it, not the import closure", () => {
+  const fixture = (): string => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4177-"));
+    made.push(root);
+    put(root, "workflows/subject.js", SUBJECT);
+    // A production reader: lifts the probe region as text.
+    put(
+      root,
+      "lib/reader.ts",
+      'import { readFileSync } from "fs";\n' +
+        'export const S = readFileSync("workflows/subject.js", "utf-8");\n' +
+        "export const decl = /^const probeTarget = config\\.probe \\|\\| null$/m.exec(S);\n",
+    );
+    put(root, "test/reader.test.ts", 'import { decl } from "../lib/reader";\nexport const d = decl;\n');
+    // Two hops away: a production file importing the reader, and a test importing that.
+    put(root, "lib/mid.ts", 'import { decl } from "./reader";\nexport const m = decl;\n');
+    put(root, "test/far.test.ts", 'import { m } from "../lib/mid";\nexport const f = m;\n');
+    // A test helper that reads the region, one more helper over it, and a test over both.
+    put(
+      root,
+      "test/helpers/lift.ts",
+      'import { readFileSync } from "fs";\n' +
+        'const S = readFileSync("workflows/subject.js", "utf-8");\n' +
+        "export const decl = /^const probeTarget = config\\.probe \\|\\| null$/m.exec(S);\n",
+    );
+    put(root, "test/helpers/wrap.ts", 'import { decl } from "./lift";\nexport const w = decl;\n');
+    put(root, "test/through-helpers.test.ts", 'import { w } from "./helpers/wrap";\nexport const t = w;\n');
+    return root;
+  };
+
+  test("the test that imports the production reader runs; the test two hops away does not", () => {
+    const r = textDependents(fixture(), touching(7));
+    expect(r.reading, r.unmeasuredReasons.join("; ")).toBe("MEASURED");
+    expect(readersOf(r)).toContain("lib/reader.ts");
+    expect(r.tests, "the test that imports the reader directly was dropped").toContain("test/reader.test.ts");
+    expect(r.tests, "a test two import hops from the reader was routed").not.toContain("test/far.test.ts");
+  });
+
+  test("a test helper's importers are still walked through other helpers", () => {
+    const r = textDependents(fixture(), touching(7));
+    expect(readersOf(r)).toContain("test/helpers/lift.ts");
+    expect(r.tests, "a test reaching the lifting helper through a second helper was dropped").toContain(
+      "test/through-helpers.test.ts",
+    );
+  });
+});
+
+describe("#4177: a hub reader routes the tests named for it and is reported", () => {
+  const hubFixture = (importing: number): string => {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4177-hub-"));
+    made.push(root);
+    put(root, "workflows/subject.js", SUBJECT);
+    put(
+      root,
+      "lib/hubby.ts",
+      'import { readFileSync } from "fs";\n' +
+        'export const S = readFileSync("workflows/subject.js", "utf-8");\n' +
+        "export const decl = /^const probeTarget = config\\.probe \\|\\| null$/m.exec(S);\n",
+    );
+    put(root, "test/hubby.test.ts", 'import { decl } from "../lib/hubby";\nexport const d = decl;\n');
+    // named for the hub by containing its stem, not only by starting with it
+    put(root, "test/lib-hubby-contract.test.ts", 'import { decl } from "../lib/hubby";\nexport const d = decl;\n');
+    for (let i = 0; i < importing; i++) {
+      put(root, `test/other-${i}.test.ts`, 'import { S } from "../lib/hubby";\nexport const s = S;\n');
+    }
+    return root;
+  };
+
+  test("over the limit: only the test named for the hub runs, and the hub is named", () => {
+    const r = textDependents(hubFixture(HUB_IMPORTING_TESTS + 1), touching(7));
+    expect(r.tests).toContain("test/hubby.test.ts");
+    expect(r.tests, "a test whose name contains the hub's stem was dropped").toContain("test/lib-hubby-contract.test.ts");
+    expect(r.tests.filter(t => t.startsWith("test/other-")), "an unrelated importer of the hub was routed").toEqual([]);
+    expect(r.hubs).toEqual([{ reader: "lib/hubby.ts", importingTests: HUB_IMPORTING_TESTS + 3 }]);
+  });
+
+  test("at the limit: every importing test runs and nothing is reported", () => {
+    const r = textDependents(hubFixture(HUB_IMPORTING_TESTS - 2), touching(7));
+    expect(r.tests.filter(t => t.startsWith("test/other-")).length).toBe(HUB_IMPORTING_TESTS - 2);
+    expect(r.hubs).toEqual([]);
+  });
+});
+
+describe("#4238: a deleted file is read from the base commit, not reported UNMEASURED", () => {
+  const sh = (cwd: string, ...args: string[]): string =>
+    execFileSync("git", args, {
+      cwd,
+      encoding: "utf-8",
+      env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+    }).trim();
+
+  /** A repo whose first commit holds `test/pipeline.test.ts` and a reader of it; the second deletes the test and edits the spec. */
+  function deleted(): { root: string; base: string } {
+    const root = mkdtempSync(join(tmpdir(), "text-dependents-4238-"));
+    made.push(root);
+    sh(root, "init", "-q");
+    // The deleted file's own text carries a literal found nowhere else, so only a read of
+    // the deleted text can route `lifter.test.ts` (reader.test.ts is reached through the spec too).
+    put(root, "test/pipeline.test.ts", 'export const a = "runShipPipeline(1);";\nexport const z = "deletedOnlyAnchor();";\n');
+    put(root, "test/lifter.test.ts", 'const p = "test/pipeline.test.ts";\nexport const c = "deletedOnlyAnchor();";\n');
+    put(root, "test/reader.test.ts", 'const p = "test/pipeline.test.ts";\nexport const b = "runShipPipeline(1);";\n');
+    put(root, "specs/S.md", "- [ ] runShipPipeline(1); runs\n");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "base");
+    const base = sh(root, "rev-parse", "HEAD");
+    sh(root, "rm", "-q", "test/pipeline.test.ts");
+    put(root, "specs/S.md", "- [ ] runShipPipeline(1); is gone\n");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "delete");
+    return { root, base };
+  }
+  const change: ChangedFile[] = [
+    { path: "test/pipeline.test.ts", hunks: [{ start: 0, lines: 0 }] },
+    { path: "specs/S.md", hunks: [{ start: 1, lines: 1 }] },
+  ];
+
+  test("a path deleted from the tree is read from --base and routes its lifters", () => {
+    const { root, base } = deleted();
+    const r = textDependents(root, change, base);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.tests).toContain("test/reader.test.ts");
+    expect(r.tests).toContain("test/lifter.test.ts");
+    expect(r.readFromBase).toEqual([`read from ${base.slice(0, 7)}: test/pipeline.test.ts`]);
+  });
+
+  test("a --base that is a ref name prints as a 7-character commit id", () => {
+    const { root, base } = deleted();
+    sh(root, "tag", "the-base", base);
+    const r = textDependents(root, change, "the-base");
+    expect(r.readFromBase).toEqual([`read from ${base.slice(0, 7)}: test/pipeline.test.ts`]);
+  });
+
+  test("a --base that names no commit is UNMEASURED and says so", () => {
+    const { root } = deleted();
+    const r = textDependents(root, change, "no-such-ref");
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join("\n")).toContain("names no commit");
+  });
+
+  test("a path missing at the base too is UNMEASURED and named", () => {
+    const { root, base } = deleted();
+    const r = textDependents(root, [{ path: "test/never-existed.test.ts" }], base);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join("\n")).toContain("test/never-existed.test.ts");
+    expect(r.readFromBase).toEqual([]);
+  });
+
+  test("with no base given a missing path is UNMEASURED, as before", () => {
+    const { root } = deleted();
+    const r = textDependents(root, change);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join("\n")).toContain("test/pipeline.test.ts");
   });
 });

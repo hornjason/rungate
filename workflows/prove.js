@@ -80,6 +80,29 @@ const REPRODUCER_SCHEMA = {
   required: ['verdict', 'criteriaResults', 'reproduced'],
 }
 
+const CONTAINER_UP_SCHEMA = {
+  type: 'object',
+  properties: {
+    output: { type: 'string' },
+  },
+  required: ['output'],
+}
+
+// The container's own state, read by a second agent that did not start it (#4298)
+const CONTAINER_HEALTH_SCHEMA = {
+  type: 'object',
+  properties: {
+    httpCode: { type: 'string' },
+  },
+  required: ['httpCode'],
+}
+
+// The container is up only when a health read says so: a start that was issued
+// and never read healthy is not a started container (#4298)
+function containerReadsHealthy(upResult) {
+  return /^[23]\d\d$/.test(String(upResult?.httpCode ?? '').trim())
+}
+
 const QUINN_SCHEMA = {
   type: 'object',
   properties: {
@@ -248,8 +271,11 @@ log(`Goal: "${issueData.issueTitle}" — UI ACs: ${issueData.hasUIACs ? 'yes' : 
 // is the subprocess boundary: it understands every supported layout,
 // normalises the keys, and refuses rather than returning an empty object.
 const projectConfigResult = await agent(`
-Run exactly this and report the result:
+Run exactly these two commands in order and report the result of the second
+(the first clears a file a previous run left in this work directory, so a
+refused config leaves nothing behind for a later step to read):
 
+rm -f ${RESOLVED_CONFIG_PATH}
 bun ${HARNESS_ROOT}/scripts/resolve-config.ts --project ${shellQuote(PROJECT_ROOT)} --out ${RESOLVED_CONFIG_PATH}
 
 It writes this project's resolved rungate config to that path and prints the
@@ -273,6 +299,7 @@ state from one that configures no container.
     uiUrl: { type: 'string' },
     container: { type: 'object', properties: {
       port: { type: 'number' },
+      rebuildCommand: { type: 'string' },
       proveUpCommand: { type: 'string' },
       proveDownCommand: { type: 'string' },
       healthPath: { type: 'string' },
@@ -285,7 +312,9 @@ if (!configResolved) {
   log(`Config UNRESOLVED at ${PROJECT_ROOT} — container and page config are UNMEASURED, not absent`)
 }
 const projectConfig = projectConfigResult || {}
-const containerConfig = projectConfig.container || null
+// A config the resolver refused (a container command the consumer's
+// forbiddenCommands forbids, #4314) is never read from the agent's report.
+const containerConfig = configResolved ? (projectConfig.container || null) : null
 
 // ════════════════════════════════════════════════════════════
 // PHASE 2: VERIFY-DEPLOYED — Confirm fix is on main
@@ -434,6 +463,9 @@ let latestAfter = { evidence: reproducerResult?.afterEvidence, observer: 'reprod
 let quinnResults = null
 
 // Spawn Quinn for UI ACs if needed
+// Set only from a health read that sees the container up, never from issuing the start (#4298)
+let proveContainerStarted = false
+let proveStartIssued = false
 const needsQuinn = issueData.hasUIACs ||
   (reproducerResult?.quinnNeeded && reproducerResult.quinnNeeded.length > 0)
 
@@ -442,22 +474,50 @@ if (needsQuinn) {
 
   // Start prove container with prod data (config-driven)
   if (!containerConfig) {
-    log('WARN: No container config in the resolved config — skipping prove container')
+    log(configResolved ? 'WARN: No container config in the resolved config — skipping prove container' : 'WARN: config UNRESOLVED, so the container config is UNMEASURED — skipping prove container')
   } else {
-    const proveUpCmd = containerConfig.proveUpCommand || containerConfig.rebuildCommand
+    // proveUpCommand only: a consumer's rebuild command never reaches an agent (#4298)
+    const proveUpCmd = containerConfig.proveUpCommand
     const provePort = containerConfig.port
     const proveHost = (containerConfig.hosts || [])[0]
     const proveHealthPath = containerConfig.healthPath || '/'
 
-    if (proveUpCmd && proveHost && provePort) {
-      await agent(`
+    const proveHealthCurl = `curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}`
+    // The same string declared as both keys is the consumer's rebuild command under another name (#4298)
+    const proveNotRebuild = !(proveUpCmd && proveUpCmd === containerConfig.rebuildCommand)
+    if (!proveNotRebuild) log('WARN: proveUpCommand equals the rebuild command — skipping prove container, a rebuild command is never run by an agent')
+    // Something already answering before the start cannot be told from this run's container, so it is not counted as started (#4298)
+    let proveAddressFree = false
+    if (proveUpCmd && proveNotRebuild && proveHost && provePort) {
+      const preHealth = await agent(`
+You have ONE task: read what already answers on the prove container's address. Run exactly this and report the status code as httpCode (000 if curl failed). Start nothing.
+
+${proveHealthCurl}
+      `, { label: 'prove-container-preflight', phase: 'Validate', schema: CONTAINER_HEALTH_SCHEMA })
+      const preCode = String(preHealth?.httpCode ?? '').trim()
+      proveAddressFree = /^\d{3}$/.test(preCode) && !containerReadsHealthy(preHealth)
+      if (!proveAddressFree) log(`WARN: ${!/^\d{3}$/.test(preCode) ? 'the pre-start health read returned no status code' : 'a responder already answers on the prove container address before the start'} — a container this run did not start is not evidence, so it is not counted as started`)
+    }
+
+    if (proveUpCmd && proveAddressFree && proveHost && provePort) {
+      proveStartIssued = true
+      const upResult = await agent(`
 You have ONE task: start the prove container with prod data. Run this EXACT command and report the output:
 
 ( cd ${shellQuote(PROJECT_ROOT)} && ${proveUpCmd} ) 2>&1 | tail -20
 
-After it completes, verify the container is up: curl -s -o /dev/null -w "%{http_code}" http://${proveHost}:${provePort}${proveHealthPath}
-Report the output.
-      `, { label: 'prove-container-up', phase: 'Validate' })
+Report the command output. Do not judge whether the container came up: that is read separately.
+      `, { label: 'prove-container-up', phase: 'Validate', schema: CONTAINER_UP_SCHEMA })
+      // The start agent's word is never the evidence: a second agent reads the container's own health endpoint (#4298)
+      const healthResult = upResult ? await agent(`
+You have ONE task: read the prove container's health. Run exactly this and report the status code as httpCode (000 if curl failed). Start nothing.
+
+${proveHealthCurl}
+      `, { label: 'prove-container-health', phase: 'Validate', schema: CONTAINER_HEALTH_SCHEMA }) : null
+      proveContainerStarted = containerReadsHealthy(healthResult)
+      if (!proveContainerStarted) log(`WARN: prove container start issued but its own health read was not 2xx/3xx (httpCode ${healthResult?.httpCode ?? 'none'})`)
+    } else {
+      log('WARN: container not started (no proveUpCommand, host or port, or its address was not free, or proveUpCommand is the rebuild command) — skipping prove container (no rebuild command is used in its place)')
     }
   }
 
@@ -473,7 +533,9 @@ Report the output.
   const inputModeMatch = issueBodyText.match(/\b(email\s*subject|freeform|url|manual\s*entry|csv\s*upload)\s*mode/i)
   const inputMode = inputModeMatch ? inputModeMatch[0] : ''
 
-  quinnResults = await agent(`
+  // No started container, no Quinn: a verdict against a container nobody started is a false proof (#4298)
+  if (!proveContainerStarted) log('WARN: prove container not started — Quinn skipped, UI criteria stay UNMEASURED')
+  quinnResults = !proveContainerStarted ? null : await agent(`
 You are Quinn Torres, QA specialist. You have Playwright MCP tools available.
 
 ## Issue #${ISSUE}: ${issueData.issueTitle}
@@ -540,20 +602,14 @@ Report verdict, criteriaResults and afterEvidence.
   `, { label: 'quinn-prove', phase: 'Validate', schema: QUINN_SCHEMA })
 
   // Merge Quinn results into allCriteriaResults (replace SKIPs from B3)
-  if (quinnResults?.criteriaResults) {
-    const quinnMap = new Map(quinnResults.criteriaResults.map(cr => [cr.scId, cr]))
-    allCriteriaResults = allCriteriaResults.map(cr => {
-      if (cr.verdict === 'SKIP' && quinnMap.has(cr.scId)) {
-        return quinnMap.get(cr.scId)
-      }
-      return cr
-    })
-    // Add any Quinn results for ACs not in B3 output
-    for (const qr of quinnResults.criteriaResults) {
-      if (!allCriteriaResults.some(cr => cr.scId === qr.scId)) {
-        allCriteriaResults.push(qr)
-      }
-    }
+  // A reply with no criteriaResults leaves the reproducer's SKIPs in place;
+  // computeVerdict reads those as unmeasured (#4308).
+  allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, reproducerResult?.quinnNeeded || [])
+  // No container, so no UI criterion was measured, whether or not the reproducer
+  // emitted a SKIP row or listed one in quinnNeeded: record that as a SKIP row
+  // of its own, which computeVerdict reads as unmeasured and self-heal keeps (#4298)
+  if (!proveContainerStarted) {
+    allCriteriaResults = [...allCriteriaResults, { scId: 'UI-UNMEASURED', verdict: 'SKIP', evidence: 'prove container not started: UI criteria were not measured' }]
   }
   latestAfter = foldQuinnAfterEvidence(latestAfter, quinnResults)
   log(`Quinn: ${quinnResults?.verdict || 'no result'}`)
@@ -675,21 +731,93 @@ function selfHealCommitScript(dir, subject) {
 }
 // ──── SELF-HEAL-COMMIT-END ────
 
-function computeVerdict(criteriaResults) {
+// ──── PROVE-VERDICT-START ────
+// #4308: a criterion nobody measured is not proven. A SKIP row (the
+// reproducer's "requires Quinn" that Quinn never replaced, or Quinn's own), and
+// a criterion the reproducer owed to Quinn that no row passes, both make the
+// run INCONCLUSIVE. A FAIL still wins, so self-heal still runs. Extracted and
+// executed by test/prove-workflow-evidence.test.ts.
+//
+// quinnNeeded is free text from the reproducer ("AC-2" or "AC-2: renders X"),
+// so each entry is read as its leading token, the id.
+function mergeQuinnCriteria(rows, quinnRows, owed = []) {
+  const owedIds = new Set(quinnIds(owed))
+  if (!Array.isArray(quinnRows)) return rows
+  // Duplicate ids in Quinn's reply: a FAIL is never dropped behind a later PASS.
+  const quinnMap = new Map()
+  for (const cr of quinnRows) {
+    const had = quinnMap.get(cr.scId)
+    if (!had || (had.verdict !== 'FAIL' && (cr.verdict === 'FAIL' || cr.verdict === 'PASS'))) quinnMap.set(cr.scId, cr)
+  }
+  // Quinn replaces a SKIP, and a Quinn FAIL overrides a reproducer PASS: a UI
+  // failure is never dropped behind a pass for the same criterion.
+  const merged = rows.map(cr => {
+    const q = quinnMap.get(cr.scId)
+    return (q && (cr.verdict === 'SKIP' || q.verdict === 'FAIL' || (q.verdict === 'SKIP' && owedIds.has(cr.scId)))) ? q : cr
+  })
+  // Add any Quinn results for ACs not in B3 output
+  for (const qr of quinnMap.values()) {
+    if (!merged.some(cr => cr.scId === qr.scId)) merged.push(qr)
+  }
+  return merged
+}
+
+// Self-heal re-validation: fresh rows replace earlier ones by id. A row the
+// reproducer did not re-measure was measured against code that has since
+// changed: a FAIL stays FAIL, a PASS becomes SKIP (not measured after the fix),
+// so an omission, or a SKIP over an earlier PASS, is INCONCLUSIVE, never PROVEN.
+function mergeRevalidated(prev, fresh) {
+  if (!Array.isArray(fresh)) return prev
+  const prevMap = new Map(prev.map(cr => [cr.scId, cr]))
+  // A fresh SKIP does not clear an earlier FAIL: it is not a re-measurement.
+  const out = fresh.map(cr => (cr.verdict === 'SKIP' && prevMap.get(cr.scId)?.verdict === 'FAIL') ? prevMap.get(cr.scId) : cr)
+  for (const cr of prev) {
+    if (out.some(o => o.scId === cr.scId)) continue
+    out.push(cr.verdict === 'PASS' ? { scId: cr.scId, verdict: 'SKIP', evidence: 'not re-measured after the self-heal fix' } : cr)
+  }
+  return out
+}
+
+// quinnNeeded is free text: "AC-2", "AC-2: prose", or a list "AC-2, AC-3".
+// Read every id before a colon, split on whitespace, comma, semicolon, "and".
+function quinnIds(entries) {
+  const ids = []
+  for (const e of (entries || [])) {
+    const head = String(e).split(":")[0]
+    for (const tok of head.split(/[\s,;]+/)) {
+      const t = tok.replace(/\.$/, "")
+      if (/^[A-Za-z]+-\d/.test(t)) ids.push(t)
+    }
+    if (!ids.length || !/^[A-Za-z]+-\d/.test(head.trim().split(/[\s,;]+/)[0])) { const f = head.trim().split(/[\s,;]+/)[0]; if (f && !ids.includes(f) && !/^[A-Za-z]+-\d/.test(f)) ids.push(f) }
+  }
+  return ids
+}
+
+function computeVerdict(criteriaResults, requiredIds) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
   const psc = criteriaResults.filter(cr => cr.verdict === 'PASS' || cr.verdict === 'SKIP').length
+  const required = quinnIds(requiredIds)
+  const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
+    required.some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
   let v
   if (criteriaResults.length === 0) {
     v = 'INCONCLUSIVE'
   } else if (fc > 0) {
     v = 'UNPROVEN'
+  } else if (unmeasured) {
+    v = 'INCONCLUSIVE'
   } else {
     v = 'PROVEN'
   }
   return { verdict: v, failCount: fc, passSkipCount: psc }
 }
+// ──── PROVE-VERDICT-END ────
 
-let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults)
+// The criteria the reproducer sent to Quinn: they must each carry a PASS row
+// at every verdict, including the recompute after self-heal re-validation.
+const quinnOwedIds = reproducerResult?.quinnNeeded || []
+
+let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, quinnOwedIds)
 log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
 
 // ── Self-heal loop: on UNPROVEN, spawn Marcus to fix, re-prove ──
@@ -751,7 +879,7 @@ Run: git -C ${shellQuote(PROJECT_ROOT || '.')} rev-parse --short HEAD
 ## Instructions
 1. For CODE ACs: run evidence commands (grep, bun test, curl) against current code.
 2. For UI/OUTCOME ACs: output SKIP with reason "B3 limitation: no browser tools — requires Quinn".
-3. Focus on the previously failed criteria — verify the fix resolved them.
+3. Re-measure EVERY criterion, not only the previously failed ones: the fix may have broken another. A criterion you leave out is recorded as not measured.
 4. Read ${PROVE_PROMPT} for the afterEvidence format, then report
    afterEvidence: the after-state you observed in THIS re-validation, and
    where (local or prod). Leave it out if you observed none — never carry over
@@ -761,11 +889,11 @@ Output your verdict, criteriaResults, reproduced, gaps, afterEvidence.
   `, { label: `self-heal-validate-${selfHealIteration}`, phase: 'Verdict', schema: REPRODUCER_SCHEMA })
 
   if (revalidateResult?.criteriaResults) {
-    allCriteriaResults = revalidateResult.criteriaResults
+    allCriteriaResults = mergeRevalidated(allCriteriaResults, revalidateResult.criteriaResults)
     latestAfter = { evidence: revalidateResult.afterEvidence, observer: 'reproducer' }
   }
 
-  const recomputed = computeVerdict(allCriteriaResults)
+  const recomputed = computeVerdict(allCriteriaResults, quinnOwedIds)
   verdict = recomputed.verdict
   failCount = recomputed.failCount
   passSkipCount = recomputed.passSkipCount
@@ -1018,7 +1146,7 @@ Create the directory if it doesn't exist: mkdir -p ${HOME}/.claude/MEMORY/LEARNI
 log(`Telemetry logged — prove #${ISSUE}: ${verdict}`)
 
 // Cleanup: stop prove container (config-driven)
-if (containerConfig) {
+if (containerConfig && proveStartIssued) {
   const proveDownCmd = containerConfig.proveDownCommand || 'echo "no prove-down command configured"'
   await agent(`
 Run: ( cd ${shellQuote(PROJECT_ROOT)} && ${proveDownCmd} ) 2>&1 || true

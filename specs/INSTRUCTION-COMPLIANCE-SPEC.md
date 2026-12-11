@@ -279,7 +279,7 @@ All design decisions in this spec are backed by research in `docs/research/`:
 - [x] SC-404: Hill climb mode runs test-brief up to 5 iterations — tweaks brief between runs using 7 compliance factors, stops when target score reached
 - [x] SC-405: All 6 agent briefs score ≥80% directive compliance on standard task before shipping through harness
 - [x] SC-406: briefedAgent() parses brief Context section at prompt-build time and generates explicit numbered Read steps — no hardcoded file paths in workflow
-- [x] SC-407: Ship workflow runs compliance pre-flight gate before IMPLEMENT — agent must score ≥80% on test-brief or workflow halts (behavioral)
+- [ ] SC-407: Ship workflow runs compliance pre-flight gate before IMPLEMENT — agent must score ≥80% on test-brief or workflow halts (behavioral)
 - [x] SC-408: Standard tasks defined per role in config (behavioral)
 - [x] SC-409: Behavioral canary test — prompt contains a unique practice rule, transcript output verified to reflect it (read ≠ followed) (behavioral)
 
@@ -394,11 +394,11 @@ list and not a prefix match, and it went red. A gate that refuses correct runs
 gets switched off, which is how a gate dies — so the comparison is a whole
 token, with a paired case proving the id inside ordinary prose still trips it.
 
-- [x] SC-764: workflows/ship.js contains [unmeasuredGradeViolations, no grade for] — a run refuses when the grades omit a role it spawned, when the grades array is empty, or when `rawGradeOutput` is absent, because a measurement that did not happen is not one that passed
-- [x] SC-765: workflows/ship.js contains [violationIds] and the grade schema requires it — the blocking decision reads a structured id array; the prose prefix stays as a second reading so a violation survives either representation, but it is no longer the only one
-- [x] SC-766: workflows/ship.js contains [gradeSummaryDisagreements] — the agent returns the grading script's own stdout and a summary that omits a blocking id the script printed refuses, because the summary is not the authority over the thing it summarises
-- [x] SC-767: workflows/ship.js must NOT contain [If no transcripts found] — the prompt stops instructing the agent to report emptiness as a successful result. Worded for `content-not-contains` rather than the issue's `not contains`, which no matcher owns; the bracket payload also carries no comma or `]`, since items are comma-split and the regex ends at the first bracket — `return` on its own would match everywhere in the file and the clause would assert nothing
-- [x] SC-768: test/blocking-grades-trust.test.ts contains [ship.js actually records the roles it spawns] — the AGENT-TIMING block is executed and `SPAWNED_ROLES` read back from it, because every other case injects that set and stays green when the production wiring is removed
+- [ ] SC-764: workflows/ship.js contains [unmeasuredGradeViolations, no grade for] — a run refuses when the grades omit a role it spawned, when the grades array is empty, or when `rawGradeOutput` is absent, because a measurement that did not happen is not one that passed — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [ ] SC-765: workflows/ship.js contains [violationIds] and the grade schema requires it — the blocking decision reads a structured id array; the prose prefix stays as a second reading so a violation survives either representation, but it is no longer the only one — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [ ] SC-766: workflows/ship.js contains [gradeSummaryDisagreements] — the agent returns the grading script's own stdout and a summary that omits a blocking id the script printed refuses, because the summary is not the authority over the thing it summarises — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [ ] SC-767: workflows/ship.js must NOT contain [If no transcripts found] — the prompt stops instructing the agent to report emptiness as a successful result. Worded for `content-not-contains` rather than the issue's `not contains`, which no matcher owns; the bracket payload also carries no comma or `]`, since items are comma-split and the regex ends at the first bracket — `return` on its own would match everywhere in the file and the clause would assert nothing — RETIRED (ADR-051, #4198): see Deliberately not adopted
+- [ ] SC-768: test/blocking-grades-trust.test.ts contains [ship.js actually records the roles it spawns] — the AGENT-TIMING block is executed and `SPAWNED_ROLES` read back from it, because every other case injects that set and stays green when the production wiring is removed
 
 ### What was broken to prove it (SC-764..768)
 
@@ -442,7 +442,7 @@ green. So the real line is extracted and evaluated against planted arguments,
 then its output is fed into the real decision block — the skill's argument,
 through ship.js's own binding, into ship.js's own refusal.
 
-- [x] SC-773: test/blocking-grades-trust.test.ts contains [the binding feeds the block it is read by] — `skipGrade` is traced from the caller's argument through ship.js's real binding into its real decision block, because injecting the constant proves the block honours a flag without proving any caller can set it
+- [ ] SC-773: test/blocking-grades-trust.test.ts contains [the binding feeds the block it is read by] — `skipGrade` is traced from the caller's argument through ship.js's real binding into its real decision block, because injecting the constant proves the block honours a flag without proving any caller can set it
 
 **The limit, stated rather than counted as met.** This is the real source of
 both links, executed. It is not a live pipeline run with real agents — #69
@@ -1582,3 +1582,18 @@ branch before the selector is reached, and whether a tier-2 recommendation
 should also leave a brief bullet is a separate decision. The third gap,
 the 57 that resolved and were never committed, is #624's and is explicitly
 out of scope here.
+
+
+## Deliberately not adopted
+
+| Criterion | Reason in full |
+|---|---|
+| SC-764 — `workflows/ship.js` contains `unmeasuredGradeViolations, no grade for` | Retired by ADR-051 (#4198, CRC-M21). The refusal it named lived in `workflows/ship.js`'s GRADE block, which the pipeline deletion removes. Ticked, it would assert over a missing file. |
+| SC-765 — `workflows/ship.js` contains `violationIds` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-764: the grade schema it read is in the deleted file. |
+| SC-766 — `workflows/ship.js` contains `gradeSummaryDisagreements` | Retired by ADR-051 (#4198, CRC-M21), for the same reason as SC-764. |
+| SC-767 — `workflows/ship.js` must NOT contain `If no transcripts found` | Retired by ADR-051 (#4198, CRC-M21). A prompt that no longer exists cannot instruct an agent to report emptiness as success; the criterion has nothing left to forbid. |
+| SC-768 — `test/blocking-grades-trust.test.ts` contains `ship.js actually records the roles it spawns` | Retired by ADR-051 (#4202, CRC-M21). The test executed the AGENT-TIMING block out of `workflows/ship.js` and read `SPAWNED_ROLES` back from it; it is deleted with the pipeline, so its tick would sit over a missing file. |
+| SC-773 — `test/blocking-grades-trust.test.ts` contains `the binding feeds the block it is read by` | Retired by ADR-051 (#4202, CRC-M21), for the same reason as SC-768: it traced `skipGrade` through `workflows/ship.js`'s real binding into its decision block. |
+| SC-407 — `test/test-brief-roles.test.ts`: ship.js contains the preflightScore gate that halts below 80% | Retired by ADR-051 (#4208, CRC-M21). The test read `workflows/ship.js` for the pre-flight gate and was trimmed out of `test/test-brief-roles.test.ts`; the pipeline it described is retired, so its tick would sit over a missing claim. |
+
+If a grading run is again found to read empty as clean, it is a new criterion with its own evidence.

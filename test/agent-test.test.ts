@@ -16,7 +16,7 @@
  *   CONTROL  a test file the diff deleted is not named.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -29,7 +29,7 @@ function git(dir: string, ...args: string[]) {
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
 }
 
-function fixture(): string {
+function fixture(withOrigin = true): string {
   const dir = mkdtempSync(join(tmpdir(), "rg-agent-test-"));
   dirs.push(dir);
   git(dir, "init", "-q");
@@ -38,6 +38,8 @@ function fixture(): string {
   writeFileSync(join(dir, "notes.txt"), "base\n");
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "base");
+  // #4337: --base reads the merge base with origin/main and refuses without one, so a fixture has one.
+  if (withOrigin) git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
   return dir;
 }
 
@@ -206,6 +208,8 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   test("a text-dependents exit of 2 prints UNMEASURED for that router, distinct from an empty selection", () => {
     const dir = textFixture();
+    // #4337: an unreadable merge base is refused under --base, so this fixture has one.
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
     const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-stub-")), "text-dependents.ts");
     dirs.push(join(stub, ".."));
     writeFileSync(stub, 'console.error("text-dependents: UNMEASURED — stub"); process.exit(2);\n');
@@ -553,4 +557,141 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
     expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
     expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
   }, 30_000);
+});
+
+describe("#4177: a local run gives the suites a fixture HOME, so the laptop's own settings are not read", () => {
+  const probe = (dir: string, realHome: string) =>
+    writeFileSync(
+      join(dir, "home.test.ts"),
+      `import { expect, test } from "bun:test";\nimport { existsSync, readFileSync } from "fs";\nimport { join } from "path";\n` +
+        `test("home probe", () => {\n  const h = process.env.HOME!;\n  const s = join(h, ".claude", "settings.json");\n` +
+        `  console.log("PROBE home=" + h + " settings=" + (existsSync(s) ? readFileSync(s, "utf8").trim() : "absent"));\n` +
+        `  expect(h).toBe(${JSON.stringify(realHome)});\n});\n`,
+    );
+  const runIt = async (extra: string[]) => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    mkdirSync(join(realHome, ".claude"));
+    writeFileSync(join(realHome, ".claude", "settings.json"), '{"hooks":{"MACHINE":"owned"}}');
+    writeFileSync(join(realHome, ".gitconfig"), "[user]\n\tname = fixture\n");
+    probe(dir, realHome);
+    const log = join(dir, "run.log");
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log, ...extra], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, HOME: realHome },
+    });
+    const [out] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    return { out, logText: readFileSync(log, "utf8"), realHome };
+  };
+
+  test("by default the suite sees an empty settings file, not the machine's, and the fixture is removed", async () => {
+    const { logText, realHome, out } = await runIt([]);
+    const line = /PROBE home=(\S+) settings=(.*)/.exec(logText);
+    expect(line, logText).not.toBeNull();
+    expect(line![1], "the suite ran on the real HOME").not.toBe(realHome);
+    expect(line![2], "the suite read the machine's settings").toBe("{}");
+    expect(out.join("\n")).toContain("HOME is a fixture");
+    expect(existsSync(line![1]), "the fixture HOME was left behind").toBe(false);
+  }, 60_000);
+
+  test("--real-home is the same run with the real HOME, and says so (the break, observed)", async () => {
+    const { logText, realHome, out } = await runIt(["--real-home"]);
+    expect(logText).toContain(`PROBE home=${realHome} settings={"hooks":{"MACHINE":"owned"}}`);
+    expect(out.join("\n")).toContain("HOME is the real one");
+  }, 60_000);
+});
+
+// #4337: after a review fix the re-run is `--base <the commit the last green run measured>`. A census
+// sweep an earlier commit turned red must stay in it, so the census is also read at the merge base.
+describe("#4337: --base keeps the branch's own census rows", () => {
+  const sha = (dir: string) => Bun.spawnSync(["git", "-C", dir, "rev-parse", "HEAD"], { stdout: "pipe" }).stdout.toString().trim();
+  // A branch off main (root): commit A adds a.txt, commit B adds b.txt. The census row fires only
+  // when it is read at the merge base, and every census call is logged with its arguments.
+  function branch() {
+    const dir = fixture();
+    const root = sha(dir);
+    git(dir, "update-ref", "refs/remotes/origin/main", root);
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "A");
+    const first = sha(dir);
+    writeFileSync(join(dir, "b.txt"), "b\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "B");
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-census-"));
+    dirs.push(d);
+    const log = join(d, "calls.log");
+    const f = join(d, "census.ts");
+    writeFileSync(
+      f,
+      `import { appendFileSync } from "fs";\nconst a = process.argv.slice(2);\nappendFileSync(${JSON.stringify(log)}, a.join(" ") + "\\n");\n` +
+        `const i = a.indexOf("--base");\nconsole.log(i >= 0 && [${JSON.stringify(root)}, "origin/main"].includes(a[i + 1]) ? "bun test sweep.test.ts" : "bun test");\n`,
+    );
+    const td = join(d, "text-dependents.ts");
+    writeFileSync(td, 'console.log("bun test");\n');
+    return { dir, root, first, census: f, td, log };
+  }
+  const go = (script: string, w: ReturnType<typeof branch>, args: string[]) =>
+    Bun.spawnSync(["bun", script, "--root", w.dir, "--census", w.census, "--text-dependents", w.td, "--print", ...args], { stdout: "pipe", stderr: "pipe" });
+
+  test("--base <first commit> still routes the row the first commit fired", () => {
+    const w = branch();
+    const r = go(SCRIPT, w, ["--base", w.first]);
+    expect(r.stdout.toString().split(/\s+/), r.stderr.toString()).toContain("sweep.test.ts");
+    expect(readFileSync(w.log, "utf8").trim().split("\n").sort()).toEqual([`--root ${w.dir} --base ${w.first}`, `--root ${w.dir} --base ${w.root}`].sort());
+  });
+
+  test("a mutant that passes --base <ref> to the census again loses the row (the break, observed)", () => {
+    const w = branch();
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    expect(src.split("readCensus(mergeBase)").length - 1, "the merge-base read is one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace("readCensus(mergeBase)", "readCensus(base)"));
+    const r = go(f, w, ["--base", w.first]);
+    // the mutant routes nothing at all: its census never sees the merge base
+    expect(r.stderr.toString()).toContain("ran nothing");
+    expect(r.stdout.toString().split(/\s+/)).not.toContain("sweep.test.ts");
+  });
+
+  test("with no --base the census is read once, as before", () => {
+    const w = branch();
+    writeFileSync(join(w.dir, "c.test.ts"), 'import { test } from "bun:test";\ntest("x", () => {});\n');
+    const r = go(SCRIPT, w, []);
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+    expect(readFileSync(w.log, "utf8").trim().split("\n")).toEqual([`--root ${w.dir}`]);
+  });
+
+  test("--base the merge base reads the census once", () => {
+    const w = branch();
+    const r = go(SCRIPT, w, ["--base", w.root]);
+    expect(r.stdout.toString().split(/\s+/)).toContain("sweep.test.ts");
+    expect(readFileSync(w.log, "utf8").trim().split("\n")).toEqual([`--root ${w.dir} --base ${w.root}`]);
+  });
+
+  test("--base origin/main (a symbolic ref that is the merge base) reads the census once", () => {
+    const w = branch();
+    const r = go(SCRIPT, w, ["--base", "origin/main"]);
+    expect(r.stdout.toString().split(/\s+/)).toContain("sweep.test.ts");
+    expect(readFileSync(w.log, "utf8").trim().split("\n")).toEqual([`--root ${w.dir} --base origin/main`]);
+  });
+
+  test("an unreadable merge base under --base is refused (exit 2), not a green run", () => {
+    const dir = fixture(false);
+    writeFileSync(join(dir, "c.test.ts"), 'import { test } from "bun:test";\ntest("x", () => {});\n');
+    const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus()], { stdout: "pipe", stderr: "pipe" });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr.toString()).toMatch(/the merge base with origin\/main is unreadable/);
+  });
+
+  test("a test both census reads route is run once", () => {
+    const w = branch();
+    writeFileSync(w.census, 'console.log("bun test sweep.test.ts");\n');
+    const r = go(SCRIPT, w, ["--base", w.first]);
+    expect(r.stdout.toString().split(/\s+/).filter(t => t === "sweep.test.ts")).toHaveLength(1);
+    expect(r.stderr.toString()).toMatch(/census 1,/);
+  });
 });

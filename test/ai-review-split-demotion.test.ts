@@ -1,9 +1,21 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, chmodSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { findingId, splitDemotionFromThreads, quotesFileLine, splitTargets } from "../lib/ai-review-split";
+import { productionSuppression } from "../lib/ai-review-suppression";
+import {
+  SAME_FINDING_BALLOT_DIR_VAR,
+  SAME_FINDING_GROUP_SIZE,
+  findingId,
+  listSameFindingPairs,
+  quotesFileLine,
+  sameFindingQueries,
+  sameFindingVerifierFromBallots,
+  splitDemotionFromThreads,
+  splitTargets,
+} from "../lib/ai-review-split";
+import { VERIFIER_GROUP_SIZE } from "../lib/finding-jury";
 import { carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -156,6 +168,52 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     const parsed = JSON.parse(threadsText());
     parsed[0].body = threadBody(finding(), carryKey(finding(), undefined)) + "\n" + threadBody(other, carryKey(other, undefined));
     expect(read(JSON.stringify(parsed)).outcome).toBe("BLOCKED");
+  });
+
+  // #4340 (CRC-N4): a kept-blocking finding whose thread carries a split reply says why.
+  test("#4340: a shared thread with a split reply prints the gate's reason for the finding it keeps blocking", () => {
+    const other = finding({ summary: "a second defect on the same line" });
+    const parsed = JSON.parse(threadsText());
+    parsed[0].body = threadBody(finding(), carryKey(finding(), undefined)) + "\n" + threadBody(other, carryKey(other, undefined));
+    const r = read(JSON.stringify(parsed));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).toContain("finding 0 was not split: no thread carries this finding's key alone");
+  });
+
+  test("#4340: a split reply on an own thread whose issue does not quote the line prints that reason", () => {
+    const r = read(threadsText({ issue: { state: "open", author: ACCOUNT, body: "no line here" } }));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).toContain(
+      "finding 0 was not split: no pipeline-account `split to #N` reply names an open issue that quotes this file:line",
+    );
+  });
+
+  test("#4340: a blocking finding no split reply names prints no 'was not split' line", () => {
+    const noReply = JSON.parse(threadsText());
+    noReply[0].replies = [{ body: "a plain remark", bot: false, login: ACCOUNT }];
+    expect(read(JSON.stringify(noReply)).detail.join("\n")).not.toContain("was not split");
+    const sharedNoReply = JSON.parse(JSON.stringify(noReply));
+    const other = finding({ summary: "a second defect on the same line" });
+    sharedNoReply[0].body += "\n" + threadBody(other, carryKey(other, undefined));
+    expect(read(JSON.stringify(sharedNoReply)).detail.join("\n")).not.toContain("was not split");
+    // a split reply by another login is no split attempt either
+    expect(read(threadsText({ login: "someone-else" })).detail.join("\n")).not.toContain("was not split");
+    expect(read(null).detail.join("\n")).not.toContain("was not split");
+  });
+
+  test("#4340: a split reply on ANOTHER finding's thread prints no line for this finding", () => {
+    const other = finding({ summary: "a different defect elsewhere" });
+    const parsed = JSON.parse(threadsText());
+    parsed[0].body = threadBody(other, carryKey(other, undefined));
+    const r = read(JSON.stringify(parsed));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).not.toContain("was not split");
+  });
+
+  test("#4340: a demoted finding prints as before, with no 'was not split' line", () => {
+    const d = read(threadsText()).detail.join("\n");
+    expect(d).toContain("held by an open issue");
+    expect(d).not.toContain("was not split");
   });
 
   test("a reply that names a different issue than the one fetched does not hold the finding", () => {
@@ -502,5 +560,285 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
     readWith(earlierRound(), { ...RERAISED, carries: "0123456789ab" }, f => ((seen = f as Record<string, unknown>), false));
     expect(seen).toBeDefined();
     expect("carries" in (seen as object)).toBe(false);
+  });
+});
+
+describe("#4106: the production same-finding verifier reads a unanimous ballot, and fails closed", () => {
+  const CLASS = "unpaginated-list";
+  const LINE_TEXT = "const page = list.slice(0, 100);";
+  const lineText = () => LINE_TEXT;
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const classed = (over: Record<string, unknown> = {}) => finding({ [F.defectClass]: CLASS, ...over });
+  const A = classed({ summary: "the cut list silently truncates at 100" });
+  const A_REWORDED = classed({ summary: "pagination is missing from the cut list" });
+  const B_OTHER = classed({ summary: "the slice index is off by one at the cut" });
+  const heldKey = carryKey(A, LINE_TEXT) as string;
+  const issues = { "3876": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } };
+  const threads = JSON.stringify([
+    {
+      id: "T1",
+      isResolved: false,
+      body: threadBody(A, heldKey),
+      replies: [{ body: "split to #3876", bot: false, login: ACCOUNT }],
+      issues,
+    },
+  ]);
+
+  const dirs: string[] = [];
+  function ballotDir(votes: Array<Record<string, unknown> | string | null>): string {
+    const dir = mkdtempSync(join(tmpdir(), "same-finding-ballot-"));
+    dirs.push(dir);
+    votes.forEach((v, i) => {
+      if (v === null) return;
+      writeFileSync(join(dir, `verifier-${i + 1}.json`), typeof v === "string" ? v : JSON.stringify(v));
+    });
+    return dir;
+  }
+  const pair = (finding_: Record<string, unknown>, same: unknown) => ({
+    file: finding_[F.file],
+    summary: finding_[F.summary],
+    threadKey: heldKey,
+    same,
+  });
+  const vote = (finding_: Record<string, unknown>, same: unknown) => ({ pairs: [pair(finding_, same)] });
+  const ALL_SAME = (f: Record<string, unknown>) => [vote(f, true), vote(f, true), vote(f, true)];
+
+  function outcome(dir: string | undefined, raised: Record<string, unknown>) {
+    return readAiReviewFindings(
+      payload(raised),
+      undefined,
+      null,
+      null,
+      undefined,
+      null,
+      splitDemotionFromThreads(threads, ACCOUNT, lineText, sameFindingVerifierFromBallots(dir)),
+    );
+  }
+
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  test("the group is as large as the verifier group the jury counts", () => {
+    expect(SAME_FINDING_GROUP_SIZE).toBe(VERIFIER_GROUP_SIZE);
+  });
+
+  test("A is split; a reworded A, voted the same finding by all three, is demoted and still reported", () => {
+    const r = outcome(ballotDir(ALL_SAME(A_REWORDED)), A_REWORDED);
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.reported).toHaveLength(1);
+    expect(r.detail.join("\n")).toContain("same-finding check");
+  });
+
+  test("a different defect B at the same line and class, voted not the same, still blocks", () => {
+    const dir = ballotDir([vote(B_OTHER, false), vote(B_OTHER, false), vote(B_OTHER, false)]);
+    expect(outcome(dir, B_OTHER).outcome).toBe("BLOCKED");
+  });
+
+  test("B is not rescued by the ballot written for the reworded A (the pair is the identity)", () => {
+    expect(outcome(ballotDir(ALL_SAME(A_REWORDED)), B_OTHER).outcome).toBe("BLOCKED");
+  });
+
+  test("every shape short of three agreeing ballots blocks", () => {
+    const cases: Record<string, string | undefined> = {
+      "no directory": undefined,
+      "empty string": "",
+      "a directory that does not exist": join(tmpdir(), "same-finding-ballot-absent-4106"),
+      "two of three agree": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true), vote(A_REWORDED, false)]),
+      "only two ballot files": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true)]),
+      "a fourth file": ballotDir([...ALL_SAME(A_REWORDED), vote(A_REWORDED, true)]),
+      "one file is not JSON": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true), "{not json"]),
+      "one ballot names no pair for this finding": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true), vote(B_OTHER, true)]),
+      "`same` is the string true": ballotDir([vote(A_REWORDED, "true"), vote(A_REWORDED, true), vote(A_REWORDED, true)]),
+      "a ballot with no pairs list": ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, true), { votes: [] }]),
+      "a pair twice, once dissenting": ballotDir([
+        vote(A_REWORDED, true),
+        vote(A_REWORDED, true),
+        { pairs: [pair(A_REWORDED, true), pair(A_REWORDED, false)] },
+      ]),
+    };
+    for (const [name, dir] of Object.entries(cases)) {
+      expect({ name, outcome: outcome(dir, A_REWORDED).outcome }).toEqual({ name, outcome: "BLOCKED" });
+    }
+  });
+
+  test("a ballot is about one thread key: the same finding put against another key is false", () => {
+    const verifier = sameFindingVerifierFromBallots(ballotDir(ALL_SAME(A_REWORDED)));
+    expect(verifier?.(A_REWORDED, heldKey)).toBe(true);
+    expect(verifier?.(A_REWORDED, "some other key")).toBe(false);
+  });
+
+  test("the gate puts the verifier only the held thread's key, never the finding's own", () => {
+    const asked: string[] = [];
+    readAiReviewFindings(
+      payload(A_REWORDED),
+      undefined,
+      null,
+      null,
+      undefined,
+      null,
+      splitDemotionFromThreads(threads, ACCOUNT, lineText, (_f, k) => (asked.push(k), false)),
+    );
+    expect(asked).toEqual([heldKey]);
+    expect(asked).not.toContain(carryKey(A_REWORDED, LINE_TEXT) as string);
+  });
+
+  // #4196: the reader counts every `.json` entry whatever its case.
+  test("a directory holding verifier-1.json, verifier-2.json and verifier-3.JSON reads three ballots", () => {
+    const dir = ballotDir(ALL_SAME(A_REWORDED));
+    renameSync(join(dir, "verifier-3.json"), join(dir, "verifier-3.JSON"));
+    expect(sameFindingVerifierFromBallots(dir)?.(A_REWORDED, heldKey)).toBe(true);
+  });
+
+  test("a fourth verifier-4.JSON is counted, so a group of four is not read as three", () => {
+    const dir = ballotDir(ALL_SAME(A_REWORDED));
+    writeFileSync(join(dir, "verifier-4.JSON"), JSON.stringify(vote(A_REWORDED, true)));
+    expect(sameFindingVerifierFromBallots(dir)?.(A_REWORDED, heldKey)).toBe(false);
+  });
+
+  // #4196: the questions the verifier group is asked are the ones the gate would put to a verifier.
+  test("sameFindingQueries asks exactly the thread key the gate asks, for the reworded A and for B", () => {
+    for (const raised of [A_REWORDED, B_OTHER]) {
+      const asked: string[] = [];
+      splitDemotionFromThreads(threads, ACCOUNT, lineText, (_f, k) => (asked.push(k), false))(raised);
+      const queries = sameFindingQueries(threads, ACCOUNT, [raised], lineText);
+      expect(queries.map(q => q.threadKey)).toEqual(asked as string[]);
+      expect(queries).toEqual([
+        { file: raised[F.file] as string, summary: raised[F.summary] as string, threadKey: heldKey, heldSummary: A[F.summary] as string },
+      ]);
+    }
+  });
+
+  test("sameFindingQueries asks nothing without a pipeline account, an open split reply, or a readable list", () => {
+    expect(sameFindingQueries(threads, null, [A_REWORDED], lineText)).toEqual([]);
+    expect(sameFindingQueries(null, ACCOUNT, [A_REWORDED], lineText)).toEqual([]);
+    const unsplit = threads.replace("split to #3876", "will look");
+    expect(sameFindingQueries(unsplit, ACCOUNT, [A_REWORDED], lineText)).toEqual([]);
+    expect(sameFindingQueries(threads, ACCOUNT, [A], lineText)).toEqual([]); // its own key is never asked
+  });
+
+  test("the pair listing prints every pair each ballot voted on, case-blind, and names an unreadable one", () => {
+    const dir = ballotDir([vote(A_REWORDED, true), vote(A_REWORDED, false), "{not json"]);
+    renameSync(join(dir, "verifier-2.json"), join(dir, "verifier-2.JSON"));
+    const { votes, unreadable } = listSameFindingPairs(dir);
+    expect(votes.map(v => [v.ballot, v.same])).toEqual([
+      ["verifier-1.json", true],
+      ["verifier-2.JSON", false],
+    ]);
+    expect(votes[0]).toMatchObject({ file: FILE, summary: A_REWORDED[F.summary], threadKey: heldKey });
+    expect(unreadable).toEqual(["verifier-3.json"]);
+  });
+});
+
+describe("#4106: productionSuppression passes the verifier only where a ballot directory is named", () => {
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const LINE_TEXT = "const page = list.slice(0, 100);";
+  const A = finding({ [F.defectClass]: "unpaginated-list", summary: "the cut list silently truncates at 100" });
+  const REWORDED = finding({ [F.defectClass]: "unpaginated-list", summary: "pagination is missing from the cut list" });
+  const root = mkdtempSync(join(tmpdir(), "same-finding-root-"));
+  const ballots = mkdtempSync(join(tmpdir(), "same-finding-ballots-"));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(ballots, { recursive: true, force: true });
+  });
+
+  test("with the variable set a unanimous ballot demotes a reworded re-raise; unset, it blocks", () => {
+    mkdirSync(join(root, "lib"), { recursive: true });
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, "lib", "touched.ts"), [...Array(LINE - 1).fill("//"), LINE_TEXT, ""].join("\n"));
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ board: { pipelineAccount: ACCOUNT } }));
+    const key = carryKey(A, LINE_TEXT) as string;
+    const threadsPath = join(root, "threads.json");
+    writeFileSync(
+      threadsPath,
+      JSON.stringify([
+        {
+          id: "T1",
+          isResolved: false,
+          body: threadBody(A, key),
+          replies: [{ body: "split to #3876", bot: false, login: ACCOUNT }],
+          issues: { "3876": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } },
+        },
+      ]),
+    );
+    for (let i = 1; i <= SAME_FINDING_GROUP_SIZE; i++) {
+      writeFileSync(
+        join(ballots, `verifier-${i}.json`),
+        JSON.stringify({ pairs: [{ file: FILE, summary: REWORDED[F.summary], threadKey: key, same: true }] }),
+      );
+    }
+    const named = productionSuppression(threadsPath, root, { [SAME_FINDING_BALLOT_DIR_VAR]: ballots }).splitDemotion;
+    const unnamed = productionSuppression(threadsPath, root, {}).splitDemotion;
+    expect(named?.(REWORDED).demote).toBe(true);
+    expect(unnamed?.(REWORDED).demote).toBe(false);
+  });
+});
+
+describe("#4226: the split gate also accepts the file:line the `split to #N` reply quotes", () => {
+  // The successor is written against main's line numbers; the finding's line is the PR head's.
+  const MAIN_BODY = `The slash test, ${FILE}:${LINE - 10}-${LINE - 1}.`;
+  const staleBody = { state: "open", author: ACCOUNT, body: MAIN_BODY };
+
+  test("body quotes another range, the pipeline reply quotes the finding's line: demotes, and the reason says the reply", () => {
+    const r = read(threadsText({ issue: staleBody, reply: `split to #3876: ${FILE}:${LINE}` }));
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.detail.join("\n")).toContain("the reply quotes");
+  });
+
+  test("the same reply from another account does not demote", () => {
+    const r = read(threadsText({ issue: staleBody, reply: `split to #3876: ${FILE}:${LINE}`, login: "someone-else" }));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("a reply quoting another line, another file, or no file:line does not demote", () => {
+    for (const reply of [`split to #3876: ${FILE}:${LINE + 300}`, `split to #3876: lib/other.ts:${LINE}`, "split to #3876"]) {
+      expect(read(threadsText({ issue: staleBody, reply })).outcome, reply).toBe("BLOCKED");
+    }
+  });
+
+  test("a reply that quotes the line but names no issue, or another issue than the fetched one, does not demote", () => {
+    const parsed = JSON.parse(threadsText({ issue: staleBody, reply: `split to #9999: ${FILE}:${LINE}` }));
+    expect(read(JSON.stringify(parsed)).outcome).toBe("BLOCKED");
+    // the quote sits in a different reply than the one naming #3876
+    const two = JSON.parse(threadsText({ issue: staleBody }));
+    two[0].replies.push({ body: `${FILE}:${LINE}`, bot: false, login: ACCOUNT });
+    expect(read(JSON.stringify(two)).outcome).toBe("BLOCKED");
+  });
+
+  test("the reply's quote does not revive a closed issue", () => {
+    const r = read(threadsText({ issue: { ...staleBody, state: "closed" }, reply: `split to #3876: ${FILE}:${LINE}` }));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("the body-only case keeps demoting, and its reason names the body", () => {
+    const r = read(threadsText());
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.detail.join("\n")).toContain("its body quotes");
+  });
+});
+
+describe("#4226: the reply's quote is bound to the pipeline account and to the issue it names", () => {
+  const staleBody = { state: "open", author: ACCOUNT, body: `${FILE}:${LINE - 10}-${LINE - 1}` };
+
+  test("another account's quoting reply beside the pipeline account's bare reply does not demote", () => {
+    const parsed = JSON.parse(threadsText({ issue: staleBody, reply: "split to #3876" }));
+    parsed[0].replies.push({ body: `split to #3876: ${FILE}:${LINE}`, bot: false, login: "someone-else" });
+    expect(read(JSON.stringify(parsed)).outcome).toBe("BLOCKED");
+  });
+
+  test("one reply naming two issues: each quote belongs to its own issue", () => {
+    const closed = { state: "closed", author: ACCOUNT, body: "x" };
+    // #1111 is open and is named first; the quote after #3876's mark is #3876's (closed), not #1111's
+    const a = JSON.parse(threadsText({ issue: closed, reply: `split to #1111: lib/other.ts:9; split to #3876: ${FILE}:${LINE}` }));
+    a[0].issues["1111"] = staleBody;
+    expect(read(JSON.stringify(a)).outcome).toBe("BLOCKED");
+    // and the quote before #3876's mark is #1111's (closed), not #3876's
+    const b = JSON.parse(threadsText({ issue: staleBody, reply: `split to #1111: ${FILE}:${LINE}; split to #3876: lib/other.ts:9` }));
+    b[0].issues["1111"] = closed;
+    expect(read(JSON.stringify(b)).outcome).toBe("BLOCKED");
+    // control: each quote beside its own open issue demotes
+    const ok = JSON.parse(threadsText({ issue: staleBody, reply: `split to #1111: lib/other.ts:9; split to #3876: ${FILE}:${LINE}` }));
+    ok[0].issues["1111"] = closed;
+    expect(read(JSON.stringify(ok)).outcome).toBe("CLEAN");
   });
 });

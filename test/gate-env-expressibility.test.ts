@@ -1,5 +1,5 @@
 /**
- * Covers SC-1718..SC-1720 (GATE-CONTRACTS-SPEC.md), #297 SC-5 / #274 AC-6.
+ * Covers SC-1718, SC-1720 (GATE-CONTRACTS-SPEC.md), #297 SC-5 / #274 AC-6.
  *
  * #274 produced an acceptance criterion whose evidence is a piece of PROSE:
  * record in writing whether one consumer's test-environment-before-production
@@ -14,24 +14,20 @@
  * text rather than from the source would have been wrong on the day it
  * landed, and nothing would have said so.
  *
- * So the three tests below do different jobs on purpose:
+ * So the two tests below do different jobs on purpose:
  *
  *   SC-1718 — the four elements are present (the literal AC, threshold == 4)
- *   SC-1719 — the two sites the answer DESCRIBES are re-measured from source,
- *             so the prose cannot drift away from the tree in silence
  *   SC-1720 — the gap the answer records is asserted as a fact about the
  *             source, so closing the gap turns this red rather than leaving a
  *             spec section confidently describing a problem somebody fixed
  *
- * SC-1719 and SC-1720 are the ones that matter. Without them this file is a
- * word search over a document, which is a check that passes because of what
- * it never looked at.
+ * A third test re-measured the two `ship.js` sites the answer describes. It
+ * was retired with the file it read (ADR-051, #4213), and its criterion is
+ * unticked in GATE-CONTRACTS-SPEC.md.
  */
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
-
-import { anchorCitations, resolveCitation } from "../lib/source-anchor";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf-8");
@@ -70,11 +66,11 @@ describe("#297 SC-5: the written answer, checked rather than trusted", () => {
       "test port": /\b7776\b/.test(ANSWER),
       "production port": /\b7777\b/.test(ANSWER),
       "verdict token": /\b(?:NOT-EXPRESSIBLE|PARTIALLY-EXPRESSIBLE|EXPRESSIBLE)\b/.test(ANSWER),
-      // An ANCHOR citation since #514, not `ship.js:N`. AC-6's element is
-      // "the answer names the ship.js site", and a citation that names what
-      // the site SAYS satisfies it more strongly than one naming where the
-      // site happened to sit on the day it was written.
-      "record-env site": anchorCitations(ANSWER).some(c => c.path.endsWith("ship.js")),
+      // The site lived in `workflows/ship.js`, which is retired (#4219,
+      // ADR-051), so a source anchor into it can no longer resolve. AC-6's
+      // element is now that the answer still names the file that held it,
+      // and says it is retired rather than leaving the site unexplained.
+      "record-env site": /workflows\/ship\.js[^\n]*retired|retired[^\n]*workflows\/ship\.js/.test(ANSWER),
     };
     const missing = Object.entries(elements).filter(([, present]) => !present).map(([k]) => k);
     expect(missing, `the answer is missing: ${missing.join(", ")}`).toEqual([]);
@@ -87,82 +83,6 @@ describe("#297 SC-5: the written answer, checked rather than trusted", () => {
     // And the consumer is not named. The ports identify a configuration, not
     // a project; `test/anti.test.ts` SC-A1 is the rule and #304 is why.
     expect(ANSWER, "the written answer names a consumer").not.toContain("DailyBriefDashboard");
-  });
-
-  test("SC-1719: the answer describes the tree it is about - not the tree it was written from", () => {
-    const ship = read("workflows/ship.js");
-
-    // Claim 1: the `prod.rebuild = 'PASS'` site #274 named is GONE. If it
-    // ever comes back, the answer's "that site is gone" paragraph becomes a
-    // false statement in a spec, and this is the only thing that would say so.
-    expect(
-      /environments\.prod\.rebuild\s*=\s*'PASS'/.test(ship),
-      "ship.js writes prod.rebuild = 'PASS' again — the #297 answer says it does not",
-    ).toBe(false);
-
-    // Claim 2: every production-record arm writes SKIP with a reason. A SKIP
-    // with no reason is the same silence in a different word.
-    //
-    // Two spellings, and the first draft of this test only knew one. Two arms
-    // assign the property (`…prod.rebuild = 'SKIP'`) and the third builds the
-    // whole object (`…prod = {rebuild:'SKIP', …}`), so a regex anchored on
-    // `=` counted 2 and would have reported the third arm as having been
-    // changed — a detector narrower than what it detects, in a test whose
-    // entire job is noticing that the tree moved.
-    const skips = [...ship.matchAll(/\brebuild\s*[:=]\s*'SKIP'/g)];
-    expect(skips.length, "the production record no longer has three SKIP arms").toBe(3);
-    // Four reasons against three SKIPs since #312. The fourth arm writes
-    // `rebuild = 'FAIL'` for a container the config gave nowhere to reach,
-    // and carries the detail in `rebuildSkipReason` because that is the
-    // field `EnvironmentProdSchema` declares — an invented `rebuildFailReason`
-    // would validate under `.passthrough()`, persist, and be read by nothing.
-    // So the count is reasons, not SKIPs, and the two no longer coincide.
-    expect(
-      [...ship.matchAll(/rebuildSkipReason\s*[:=]\s*'[^']+'/g)].length,
-      "a production-record arm lost its reason",
-    ).toBe(4);
-    expect(
-      [...ship.matchAll(/\brebuild\s*[:=]\s*'FAIL'/g)].length,
-      "the unmeasured-container arm stopped refusing (#312)",
-    ).toBe(1);
-
-    // Claim 3: the sites the answer cites still exist and still say what the
-    // answer says they say.
-    //
-    // By ANCHOR TEXT since #514, not by line number. The line-number form
-    // cost three hand edits of five numbers across two PRs, and — measured
-    // in #514 — three of this file's four UNGUARDED line citations were
-    // already pointing at plausible wrong lines. An anchor that no longer
-    // appears is a refusal; so is one that appears twice, because an
-    // ambiguous citation is how a stale one lands somewhere believable.
-    //
-    // The historical site the answer discusses — the `prod.rebuild = 'PASS'`
-    // write #274 named — stays prose ("line 4462 of ship.js as it then
-    // stood"). A citation to a line that no longer exists is the point of
-    // that paragraph, not a defect in it, and `resolveCitation` would
-    // rightly refuse it.
-    const cited = anchorCitations(ANSWER).filter(c => c.path.endsWith("ship.js"));
-    expect(cited.length, "the answer cites no ship.js site at all").toBeGreaterThan(0);
-    for (const cite of cited) {
-      const r = resolveCitation(ROOT, cite);
-      expect(r.ok, r.ok ? "" : `the #297 answer cites ${cite.path}@"${cite.anchor}" — ${r.reason}`).toBe(true);
-      if (!r.ok) continue;
-      // Resolving is not enough: a unique string somewhere unrelated in
-      // ship.js would resolve perfectly and say nothing about the
-      // production record. This is a different question from uniqueness and
-      // each has an input only it reaches — an unrelated unique line passes
-      // the resolver and fails here, and `containerConfig` alone passes here
-      // and fails the resolver.
-      expect(
-        /prod\.rebuild|prod = \{rebuild|containerConfig|rebuildCmd|prod\.smoke/.test(r.text),
-        `the #297 answer cites ${cite.path}@"${cite.anchor}", which resolves to line ${r.line} ` +
-          `but says nothing about the production record or the container rebuild`,
-      ).toBe(true);
-    }
-
-    // Claim 4: the loader side of #294 really is closed, which is the half
-    // the answer reports as fixed.
-    expect(read("lib/config-loader.ts")).toContain("parsed.dev?.testCmd ?? parsed.test?.command");
   });
 
   test("SC-1720: the gate checks' own loader is still monolith-only - and the suite check returns before asserting", () => {

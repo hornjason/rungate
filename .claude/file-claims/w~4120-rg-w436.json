@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4120-rg-w436",
+      "paths": [
+        "lib/worktree-landed.ts",
+        "scripts/worktree-census.ts",
+        "test/worktree-census.test.ts"
+      ],
+      "issue": 4120
+    }
+  ]
+}

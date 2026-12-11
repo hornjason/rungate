@@ -49,6 +49,7 @@ import ts from "typescript";
 
 import { LINE_CITATION } from "../lib/line-citation";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
+import { DA_OWNED_STATE } from "../lib/project-state-derivation";
 import { SC_SOURCE_DIRS, scMentionPattern, TRACKED_ID_PREFIX_SOURCE } from "../lib/sc-ids";
 import { repoRootIdents } from "../lib/scratch-roots";
 import { stripJsComments } from "../lib/strip-js-comments";
@@ -156,16 +157,9 @@ export const WORKFLOW_SUITES_THE_WALK_CANNOT_SEE = [
 const isMarkdown = (p: string) => p.endsWith(".md");
 const inDir = (p: string, dir: string) => p.startsWith(`${dir}/`);
 
-/**
- * The DA-owned session state (#296, #1515), at the repo root and nowhere
- * else.
- *
- * These are a single shared state document: `project-state.json` is the
- * source, `PROJECT-STATE.md` is rendered from it, and `SUCCESS.md`'s standing
- * table moves in the same edit. They are listed here rather than inline so
- * the row's predicate and the test's membership guard read one binding.
- */
-export const DA_OWNED_STATE = ["project-state.json", "PROJECT-STATE.md", "SUCCESS.md"];
+// `DA_OWNED_STATE` (#296, #1515) is declared in lib/project-state-derivation.ts
+// and read here by the `state-write` row (#4165): board-ready cannot import
+// this script, which the published package does not carry.
 
 /**
  * What `#541`'s ratchet counts as a line citation — asked of the ratchet's
@@ -343,11 +337,17 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     // `.claude/rules/` file the scaffold generates carries a count derived
     // from a scan, so adding two documents to `reference/` made `scaffold .
     // --fix` rewrite a tracked file. Local census said green; CI did not.
+    //
+    // `commands-routed` is here because it counts the always-loaded surface
+    // (`excluded === null` entries, with a floor): scoping a rule behind
+    // `paths:` or adding one moves that count. #4273 passed its targeted tests
+    // and went red only in CI (#4323).
     event: "added or edited CLAUDE.md, AGENTS.md or a .claude/rules/ doc",
     tests: [
       "test/rule-provenance.test.ts",
       "test/instruction-surface-budget.test.ts",
       "test/harness-fixed-point.test.ts",
+      "test/commands-routed.test.ts",
     ],
     fires: c =>
       isMarkdown(c.path) &&

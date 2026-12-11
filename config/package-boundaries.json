@@ -4,17 +4,17 @@
     "rungate": [
       "create-spec", "create-success", "create-sc", "convert-spec", "split-spec",
       "audit-specs", "audit-spec-evidence", "sync-sc-status", "sync-spec-tests", "detect-sc-drift",
-      "scaffold-project", "check-installed-hook-currency", "owned-jobs", "finding-promotion",
+      "scaffold-project", "install-hooks", "check-installed-hook-currency", "owned-jobs", "finding-promotion",
       "check-instruction-surface", "extract-constraints",
       "audit-transcript", "worktree-census", "worktree-sweep",
       "generate-code-map", "prompt-audit",
       "ci-reading", "specs-changed", "revert-rate", "guardrail-rates",
-      "feature-map", "fleet-view"
+      "feature-map", "fleet-view", "junit-failures", "rungate-upgrade"
     ],
     "worktrees": ["claim-files", "verify-merge-ref", "pr-wait"],
     "review": [
-      "ai-review-findings", "ai-review-threads", "ai-review-merge-drafts", "ai-review-answered", "ai-review-reply",
-      "record-ai-review-unmeasured", "read-review-execution", "arbitrate-finding"
+      "ai-review-findings", "ai-review-threads", "ai-review-merge-drafts", "ai-review-answered", "ai-review-reply", "ai-review-waiver",
+      "record-ai-review-unmeasured", "read-review-execution", "arbitrate-finding", "same-finding-pairs"
     ],
     "board": [
       "board-mirror", "board-conformance", "board-snapshot", "board-scope", "board-ready",

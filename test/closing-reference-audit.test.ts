@@ -7,9 +7,13 @@
  * and verified. `closingIssuesReferences` is empty.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   CLOSING_KEYWORDS,
+  closingCriteria,
   closingRequirement,
   closingRequirementMessage,
   inertClosingMessage,
@@ -17,6 +21,8 @@ import {
   isDependencyManifest,
   isUpdateBotBump,
   owesNoClosingReference,
+  refsLinkedConflicts,
+  releaseCandidateRefs,
   updateBotAuthored,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
@@ -337,6 +343,53 @@ describe("#3888: a release pull request never closes an issue that carries a cri
   });
 });
 
+// #4303: a candidate's PR refers to its version's release issue and closes nothing; the final closes it.
+describe("#4303: a release candidate's PR may close nothing when it refers to its version's open release issue", () => {
+  const open = (issue: number, title: string) => ({ issue, state: "open", title });
+  const noIssue = (title: string | null, refs: ReturnType<typeof open>[]) =>
+    closingRequirement(["package.json"], null, new Map(), { ids: [], unticked: [] }, "Refs #4191", 0, "o/r", "rerun-it", title, refs);
+
+  test("an -rc.N title with an open `Release <same version>` issue owes no closing reference", () => {
+    expect(noIssue("chore(release): 0.8.63-rc.0", [open(4191, "Release 0.8.63: ships x")])).toBeNull();
+    expect(noIssue("chore(release): 0.8.63-rc.12 — pin", [open(4191, "Release 0.8.63")])).toBeNull();
+  });
+
+  test("a final's title, a closed issue, another version or another title is refused NO_ISSUE", () => {
+    const issue = open(4191, "Release 0.8.63: ships x");
+    expect(noIssue("chore(release): 0.8.63", [issue])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [{ ...issue, state: "closed" }])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [open(4191, "Fix the thing")])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [open(4191, "Release 0.8.630: x")])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [open(4191, "Release 0.8.6: x")])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("feat: 0.8.63-rc.0", [issue])?.kind).toBe("NO_ISSUE");
+    expect(noIssue(null, [issue])?.kind).toBe("NO_ISSUE");
+    expect(noIssue("chore(release): 0.8.63-rc.0", [])?.kind).toBe("NO_ISSUE");
+  });
+
+  test("a candidate-titled PR that changes anything beyond the bump, the standing line and the pins still owes a reference", () => {
+    const issue = [open(4191, "Release 0.8.63: ships x")];
+    const withPaths = (paths: string[]) => closingRequirement(paths, null, new Map(), { ids: [], unticked: [] }, "Refs #4191", 0, "o/r", "rerun-it", "chore(release): 0.8.63-rc.0", issue);
+    expect(withPaths(["lib/x.ts", "package.json"])?.kind).toBe("NO_ISSUE");
+    expect(withPaths(["lib/x.ts"])?.kind).toBe("NO_ISSUE");
+    expect(withPaths(["package.json", "SUCCESS.md", ".github/workflows/closing-references.yml"])).toBeNull();
+    expect(withPaths([])?.kind).toBe("NO_ISSUE");
+  });
+
+  test("a Refs list is read whole: the second issue counts for the candidate exemption and for the #4180 conflict guard", () => {
+    expect(releaseCandidateRefs("chore(release): 0.8.63-rc.0", "Refs #100, #4191 and #7", "o/r")).toEqual([7, 100, 4191]);
+    const body = "Refs #100, #140\n\nMerging this must not close #140.";
+    expect(refsLinkedConflicts(new Set([140]), body, "o/r").map(c => c.issue)).toEqual([140]);
+    expect(refsLinkedConflicts(new Set([140]), "Refs #100. Closes #140", "o/r")).toEqual([]);
+  });
+
+  test("releaseCandidateRefs reads `Refs #N` of this repository outside code, only for a candidate's title", () => {
+    const body = "Refs #4191 and refs other/repo#7\n\n`Refs #9`\n";
+    expect(releaseCandidateRefs("chore(release): 0.8.63-rc.0", body, "o/r")).toEqual([4191]);
+    expect(releaseCandidateRefs("chore(release): 0.8.63", body, "o/r")).toEqual([]);
+    expect(releaseCandidateRefs("chore(release): 0.8.63-rc.0", "Fixes #4191", "o/r")).toEqual([]);
+  });
+});
+
 // #4104: the refusal named "Refs" as the remedy even when the carrier was the release issue itself.
 describe("#4104: the release-carrier refusal gives each carrier the remedy that fits it", () => {
   const criteria = { ids: ["SC-12"], unticked: ["SC-12"] };
@@ -373,5 +426,58 @@ describe("#4104: the release-carrier refusal gives each carrier the remedy that 
     expect(refs).not.toContain("For #3967");
     expect(reword).toContain("#3967");
     expect(reword).not.toContain("#3768");
+  });
+});
+
+describe("#4296: a criterion a spec tables as retired is not owed a tick", () => {
+  const roots: string[] = [];
+  afterAll(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })));
+
+  /** A checkout whose specs are the given name → text pairs. */
+  const checkout = (specs: Record<string, string>): string => {
+    const root = mkdtempSync(join(tmpdir(), "closing-retired-"));
+    roots.push(root);
+    mkdirSync(join(root, "specs"));
+    for (const [name, text] of Object.entries(specs)) writeFileSync(join(root, "specs", name), text);
+    return root;
+  };
+
+  // The shape of specs/GATE-CONTRACTS-SPEC.md's SC-1719: a table row under
+  // "Deliberately not adopted" and the criterion line left unchecked.
+  const RETIRED_SPEC = [
+    "# Fixture",
+    "",
+    "## Deliberately not adopted",
+    "",
+    "| Criterion | What it asserted |",
+    "|---|---|",
+    "| SC-9201 | a thing that was retired |",
+    "",
+    "## Success Criteria",
+    "",
+    "- [ ] SC-9201: retired, left unchecked",
+    "- [ ] SC-9202: still owed",
+    "- [x] SC-9203: ticked",
+    "",
+  ].join("\n");
+
+  test("a tabled retired id leaves unticked; an untabled unticked id stays; ids keeps both", () => {
+    const c = closingCriteria(checkout({ "RETIRED-SPEC.md": RETIRED_SPEC }))!;
+    expect(c.unticked).toEqual(["SC-9202"]);
+    expect(c.ids).toContain("SC-9201");
+    expect(c.ids).toContain("SC-9202");
+  });
+
+  test("an id tabled in one spec but unticked and untabled in another that states it stays unticked", () => {
+    const tableOnly = "# A\n\n## Deliberately not adopted\n\n| SC-9301 | retired here |\n";
+    const stater = "# B\n\n- [ ] SC-9301: owed here\n";
+    const c = closingCriteria(checkout({ "A-SPEC.md": tableOnly, "B-SPEC.md": stater }))!;
+    expect(c.unticked).toEqual(["SC-9301"]);
+    expect(c.ids).toContain("SC-9301");
+  });
+
+  test("a row outside the heading does not retire the id", () => {
+    const text = "# C\n\n## Other\n\n| SC-9401 | not under the heading |\n\n- [ ] SC-9401: owed\n";
+    expect(closingCriteria(checkout({ "C-SPEC.md": text }))!.unticked).toEqual(["SC-9401"]);
   });
 });

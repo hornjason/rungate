@@ -95,6 +95,12 @@ describe("#2233: scaffold emits intake.yml as an owned workflow", () => {
     expect(uses.filter(u => u !== actionRef(u.split("@")[0]!).split(" #")[0])).toEqual([]);
   });
 
+  test("#4327: the emitted header names no person — a consumer's name check reads added lines", () => {
+    expect(yml, `scaffold wrote no ${INTAKE_WORKFLOW_FILE}`).not.toBe("");
+    const named = yml.split("\n").filter(l => /\bJason\b/i.test(l));
+    expect(named, "the generated intake.yml names the owner; write \"the owner\"").toEqual([]);
+  });
+
   test("this repository's copy is the generated one, untouched", () => {
     const row = workflowCensus(ROOT).files.find(f => f.name === INTAKE_WORKFLOW_FILE);
     expect(row?.status, row?.detail).toBe("generated-and-unchanged");
@@ -214,6 +220,19 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
     expect(reader.with.claude_args, "the relocated credential is out of the reader's reach").toMatch(/--disallowedTools \S+\$\{\{ steps\.ai-review-creds-relocate\.outputs\.denyread \}\}/);
     const ids = read.steps.map((s: any) => s.id);
     expect(ids.indexOf("ai-review-creds-relocate"), "relocated before the reader runs").toBeLessThan(ids.indexOf("dependency-reader"));
+  });
+
+  test("#4127: a ci.vertex of two variable references reaches the intake reader unchanged, with no literal anywhere", () => {
+    const ref = "${{ vars.RG_VERTEX_PROJECT }}";
+    const text = generated({
+      vertex: { project: ref, workloadIdentityProvider: "${{ vars.RG_VERTEX_WIF_PROVIDER }}", model: "claude-opus-5-5" },
+    });
+    const v = Bun.YAML.parse(text) as any;
+    const reader = v.jobs[DEPENDENCY_READ_JOB].steps.find((s: any) => s.id === "dependency-reader");
+    expect(reader.env.ANTHROPIC_VERTEX_PROJECT_ID).toBe(ref);
+    const auth = v.jobs[DEPENDENCY_READ_JOB].steps.find((s: any) => String(s.uses ?? "").startsWith("google-github-actions/auth@"));
+    expect(auth.with.workload_identity_provider).toBe("${{ vars.RG_VERTEX_WIF_PROVIDER }}");
+    expect(text).not.toMatch(/projects\/\d/);
   });
 
   describe("SC-2826: the reader and the issues token never share a runner", () => {

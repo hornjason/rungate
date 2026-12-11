@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4348-nuc-w196",
+      "paths": [
+        "test/unit/hook-currency-session-start.test.ts"
+      ],
+      "issue": 4348
+    }
+  ]
+}

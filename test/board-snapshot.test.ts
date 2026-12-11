@@ -34,6 +34,7 @@ import {
   main as boardSnapshotMain,
   readDeclaredWork,
   plannedByUnmergedAdr,
+  criteriaOnMainOnly,
   type BoardSnapshotGitHub,
   type GitSpawn,
   type ProducedSnapshot,
@@ -2578,7 +2579,7 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       const HEAD_SHA = "a".repeat(40);
       const MAIN_SHA = "b".repeat(40);
       /** A git whose HEAD carries the fixture spec and whose origin/main carries a file that is no spec at all. */
-      const forkedGit = (dir: string, log: string[][], over: { headShow?: { ok: boolean } } = {}) => (_root: string): GitRunner => args => {
+      const forkedGit = (dir: string, log: string[][], over: { headShow?: { ok: boolean }; headSpec?: string; mainSpec?: string } = {}) => (_root: string): GitRunner => args => {
         log.push([...args]);
         const res = (stdout: string, okay = true) => ({ ok: okay, code: okay ? 0 : 128, stdout, stderr: okay ? "" : "fatal: boom" });
         if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return res(`${realpathSync(dir)}\n`);
@@ -2586,7 +2587,9 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
         if (args[0] === "rev-parse" && args[1] === "origin/main") return res(`${MAIN_SHA}\n`);
         if (args[0] === "ls-tree") return res("blob\0");
         if (args[0] === "show") {
-          if (args[1]!.startsWith(HEAD_SHA)) return over.headShow?.ok === false ? res("", false) : res(SPEC);
+          if (args[1]!.startsWith(HEAD_SHA)) return over.headShow?.ok === false ? res("", false) : res(over.headSpec ?? SPEC);
+          // #4159: the one read of main a PR run makes, by path, for the pending-placement comparison.
+          if ((args[1]!.startsWith("origin/main:") || args[1]!.startsWith(MAIN_SHA)) && over.mainSpec !== undefined) return res(over.mainSpec);
           return res("# not a spec\n");
         }
         return res("");
@@ -2612,12 +2615,103 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
           const pr = await run(argvFor(dir, at, "--pr", "7"), spy(CONFORMANT_LIVE, { issues: [carrier, other], closing: [10] }).gh, forkedGit(dir, prLog), {});
           expect(pr.err).toContain("spec read from HEAD (the PR's tree) at aaaaaaaa");
           expect(pr.code, "HEAD carries the fixture spec, so the PR run must succeed on it").toBe(0);
-          expect(prLog.flat().some(a => a.includes("origin/main") || a.startsWith(MAIN_SHA))).toBe(false);
+          // The spec's source never touches main: only #4159 and #4167 by-path reads of origin/main (and the merge-base, and #4233's ls-tree of specs/) may name it.
+          const mainReads = prLog.filter(a => a.some(x => x.includes("origin/main") || x.startsWith(MAIN_SHA)));
+          expect(mainReads.every(a => (a[0] === "show" && a[1]!.startsWith("origin/main:")) || (a[0] === "merge-base" && a[2] === "origin/main") || (a[0] === "ls-tree" && a.includes("origin/main"))), JSON.stringify(mainReads)).toBe(true);
 
           const mainLog: string[][] = [];
           const outside = await run(argvFor(dir, at), spy(CONFORMANT_LIVE, { issues: [carrier, other] }).gh, forkedGit(dir, mainLog), {});
           expect(outside.err).toContain("spec read from origin/main at bbbbbbbb");
           expect(outside.code, "origin/main's copy is no spec, so reading it must refuse").not.toBe(0);
+        });
+      });
+
+
+      // #4233: a tree older than main — an issue placed since cites a criterion only origin/main's spec states.
+      test("#4233: the producer records an id only origin/main states as namesOnMain, and not an id neither spec states", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const mainSpec = `${SPEC}\n- [ ] SC-9100: stated on main after this tree\n`;
+          const base = forkedGit(dir, [], { headSpec: SPEC, mainSpec });
+          // The fork answers every ls-tree with one blob; the specs/ listing at origin/main is the one this case adds.
+          const git = (root: string): GitRunner => args =>
+            args[0] === "merge-base" ? { ok: true, code: 0, stdout: "c".repeat(40) + "\n", stderr: "" }
+            : args[0] === "show" && args[1]!.startsWith("c".repeat(40)) ? { ok: true, code: 0, stdout: SPEC, stderr: "" }
+            :             args[0] === "ls-tree" && args.includes("origin/main") && args.includes("specs/")
+              ? { ok: true, code: 0, stdout: "specs/FIXTURE-SPEC.md\n", stderr: "" }
+              : base(root)(args);
+          const onMain = iss({ number: 12, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9100" });
+          const chunks: string[] = [];
+          const write = process.stdout.write.bind(process.stdout);
+          process.stdout.write = ((c: string) => (chunks.push(c), true)) as typeof process.stdout.write;
+          try {
+            const code = await boardSnapshotMain(argvFor(dir, at, "--pr", "7"), spy(CONFORMANT_LIVE, { issues: [carrier, other, onMain], closing: [] }).gh, git, {});
+            expect(code).toBe(0);
+          } finally {
+            process.stdout.write = write;
+          }
+          const snap = JSON.parse(chunks.join("")) as ProducedSnapshot;
+          const byNumber = new Map(snap.repoIssues!.map(i => [i.number, i]));
+          expect(byNumber.get(12)).toMatchObject({ names: [], namesOnMain: ["SC-9100"] });
+          // SC-9999 is in neither spec: no namesOnMain, so the reading still counts it short.
+          expect(byNumber.get(10)!.namesOnMain).toBeUndefined();
+          expect(byNumber.get(11)!.namesOnMain).toBeUndefined();
+        });
+      });
+      // #4159: the PR adds SC-9004 to phase 0; the board still carries exactly what main's spec derives.
+      const HEAD_SPEC_PLUS = SPEC.replace("- [ ] SC-9003: the third thing", "- [ ] SC-9003: the third thing\n- [ ] SC-9004: the fourth thing").replace("SC-9001, SC-9002 |", "SC-9001, SC-9002, SC-9004 |");
+      const phasesOf = async (dir: string, at: string, live: Live[], args: string[], env: NodeJS.ProcessEnv, over: { headSpec?: string; mainSpec?: string }) => {
+        const chunks: string[] = [];
+        const write = process.stdout.write.bind(process.stdout);
+        process.stdout.write = ((c: string) => (chunks.push(c), true)) as typeof process.stdout.write;
+        const realError = console.error;
+        const errs: string[] = [];
+        console.error = (...a: unknown[]) => void errs.push(a.join(" "));
+        try {
+          const code = await boardSnapshotMain(argvFor(dir, at, ...args), spy(live, { issues: [carrier, other], closing: [10] }).gh, forkedGit(dir, [], over), env);
+          expect(code, errs.join("\n")).toBe(0);
+        } finally {
+          console.error = realError;
+          process.stdout.write = write;
+        }
+        return (JSON.parse(chunks.join("")) as ProducedSnapshot).phases;
+      };
+
+      test("#4159: a PR that adds a criterion to a phase marks it pending-placement, from 2 to 3; the same run outside a PR does not", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const over = { headSpec: HEAD_SPEC_PLUS, mainSpec: SPEC };
+          const inPr = await phasesOf(dir, at, CONFORMANT_LIVE, ["--pr", "7"], {}, over);
+          expect(inPr.find(p => p.phase === 0)).toMatchObject({ milestoneState: "update", pendingPlacement: { from: 2, to: 3 } });
+          expect(inPr.find(p => p.phase === 1)?.pendingPlacement, "the untouched phase was marked").toBeUndefined();
+          // Outside a PR the spec is main's own and the board matches it: nothing changes, nothing is pending.
+          const outside = await phasesOf(dir, at, CONFORMANT_LIVE, [], {}, { headSpec: HEAD_SPEC_PLUS, mainSpec: SPEC });
+          expect(outside.every(p => p.milestoneState === "unchanged")).toBe(true);
+          expect(outside.some(p => p.pendingPlacement !== undefined)).toBe(false);
+        });
+      });
+
+      test("#4159: a board description changed by hand to a wrong count is update and NOT pending", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const hand: Live[] = [{ ...CONFORMANT_LIVE[0]!, description: BODY(["SC-9001", "SC-9002", "SC-9099"]) }, CONFORMANT_LIVE[1]!];
+          const inPr = await phasesOf(dir, at, hand, ["--pr", "7"], {}, { headSpec: HEAD_SPEC_PLUS, mainSpec: SPEC });
+          expect(inPr.find(p => p.phase === 0)?.milestoneState).toBe("update");
+          expect(inPr.find(p => p.phase === 0)?.pendingPlacement, "a hand edit was excused").toBeUndefined();
+        });
+      });
+
+      test("#4159: origin/main's spec unreadable, or main's spec equal to the head's, marks nothing", async () => {
+        await withSpecsDir(async (dir, at) => {
+          writeBoardConfig(dir, BOARD);
+          const stale: Live[] = [{ ...CONFORMANT_LIVE[0]!, description: BODY(["SC-9001"]) }, CONFORMANT_LIVE[1]!];
+          // main unreadable ("# not a spec" parses to no phases).
+          const unreadable = await phasesOf(dir, at, stale, ["--pr", "7"], {}, {});
+          expect(unreadable.find(p => p.phase === 0)?.milestoneState).toBe("update");
+          expect(unreadable.some(p => p.pendingPlacement !== undefined), "an unreadable main excused a short").toBe(false);
+          // main's spec is the head's: the board is short against both, so this PR did not move it.
+          const same = await phasesOf(dir, at, stale, ["--pr", "7"], {}, { mainSpec: SPEC });
+          expect(same.some(p => p.pendingPlacement !== undefined), "a short the PR did not cause was excused").toBe(false);
         });
       });
 
@@ -2666,12 +2760,11 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       });
     });
 
-    test("closing references that cannot be read omit `repoIssues` — an unread list is not an empty one", async () => {
+    test("closing references that cannot be read refuse the snapshot — an unread list is not an empty one", async () => {
       await withSpecsDir(async (dir, at) => {
         writeBoardConfig(dir, BOARD);
         const { gh } = spy(CONFORMANT_LIVE, { issues: [carrier, other], closingThrow: new Error("gh down") });
-        const snap = await emitted(argvFor(dir, at, "--pr", "7"), gh);
-        expect(snap.repoIssues).toBeUndefined();
+        expect(await boardSnapshotMain(argvFor(dir, at, "--pr", "7"), gh)).toBe(REFUSAL_EXIT);
       });
     });
   });
@@ -2767,6 +2860,96 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       expect(unlabelled.offenders.join("\n")).toContain("#60");
     });
   });
+
+/**
+ * #4069: in a `pull_request` job `GITHUB_TOKEN` is the job's built-in token, which
+ * cannot read a pull request, so the live closing-references read (#3998) failed
+ * and every reading built on `repoIssues` read UNMEASURED. The read takes the board
+ * credential instead (`ghForBoard`). Driven through a fake `gh` that answers only
+ * the board token, the way GitHub answers the built-in one. Broken to prove it:
+ * reverting the live reader to `ghWithoutGhToken` alone (which keeps the job's
+ * `GITHUB_TOKEN`) makes the first case read "Resource not accessible"; dropping the fallback fails the second and third.
+ */
+describe("#4069: the live closing-references read uses the board credential, not the job's built-in token", () => {
+  const withFakeGh = async <T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> => {
+    const dir = mkdtempSync(join(tmpdir(), "fake-gh-"));
+    const saved: Record<string, string | undefined> = {};
+    const keys = ["PATH", "GITHUB_ACTIONS", "GITHUB_TOKEN", "GH_TOKEN", "RUNGATE_BOARD_TOKEN"];
+    try {
+      writeFileSync(
+        join(dir, "gh"),
+        '#!/bin/sh\nif [ "$GITHUB_TOKEN" = "board-tok" ] || [ "$GITHUB_TOKEN" = "builtin-ok" ]; then\n' +
+          `  echo '{"closingIssuesReferences":[{"number":10,"repository":{"name":"n","owner":{"login":"o"}}}]}'\n  exit 0\nfi\n` +
+          'echo "Resource not accessible by integration" >&2\nexit 1\n',
+        { mode: 0o755 },
+      );
+      for (const k of keys) saved[k] = process.env[k];
+      for (const k of keys) delete process.env[k];
+      Object.assign(process.env, { PATH: `${dir}:${saved.PATH ?? ""}`, GITHUB_ACTIONS: "true", ...env });
+      return await fn();
+    } finally {
+      for (const k of keys) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("the job's built-in token alone cannot read it; with the board token the read answers", async () => {
+    const { LIVE_GITHUB } = await import("../scripts/board-snapshot");
+    await withFakeGh({ GITHUB_TOKEN: "builtin-tok", RUNGATE_BOARD_TOKEN: "board-tok" }, async () => {
+      expect(await LIVE_GITHUB.readClosingReferences!("o/n", 7)).toEqual([10]);
+    });
+  });
+
+  test("with no board token and a job token that cannot read it, both refusals are named", async () => {
+    const { LIVE_GITHUB } = await import("../scripts/board-snapshot");
+    await withFakeGh({ GITHUB_TOKEN: "builtin-tok" }, async () => {
+      const err = await LIVE_GITHUB.readClosingReferences!("o/n", 7).then(() => "", e => (e as Error).message);
+      expect(err).toContain("RUNGATE_BOARD_TOKEN is not set");
+      expect(err).toContain("Resource not accessible");
+    });
+  });
+
+  test("with no board token, a job token that can read it still answers — no regression for a run without a board", async () => {
+    const { LIVE_GITHUB } = await import("../scripts/board-snapshot");
+    await withFakeGh({ GITHUB_TOKEN: "builtin-ok" }, async () => {
+      expect(await LIVE_GITHUB.readClosingReferences!("o/n", 7)).toEqual([10]);
+    });
+  });
+
+  test("a pull_request run whose read is refused names the cause and reads UNMEASURED, never 0 of 0", async () => {
+    await withSpecsDir(async (dir, at) => {
+      writeBoardConfig(dir, BOARD);
+      const carrier = iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9999" });
+      const { gh } = spy(CONFORMANT_LIVE, {
+        issues: [carrier],
+        closingThrow: new Error("Resource not accessible by integration"),
+      });
+      const errs: string[] = [];
+      const writeErr = console.error;
+      console.error = (...a: unknown[]) => void errs.push(a.join(" "));
+      const chunks: string[] = [];
+      let code = -1;
+      const write = process.stdout.write.bind(process.stdout);
+      process.stdout.write = ((c: string) => (chunks.push(c), true)) as typeof process.stdout.write;
+      try {
+        const eventPath = join(dir, "event.json");
+        writeFileSync(eventPath, JSON.stringify({ number: 7 }));
+        code =await boardSnapshotMain(
+          [at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir],
+          gh,
+          undefined,
+          { GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: eventPath },
+        );
+      } finally {
+        process.stdout.write = write;
+        console.error = writeErr;
+      }
+      expect(errs.join("\n")).toContain("could not read what #7 closes: Resource not accessible by integration");
+      expect(code, "an unread closing list still emitted populations built from the closing issues").toBe(REFUSAL_EXIT);
+      expect(chunks.join(""), "a refused snapshot printed a measured population").toBe("");
+    });
+  });
+});
 });
 
 /**
@@ -3099,5 +3282,58 @@ describe("#2951: unreadPlanNamesOpenIssue — an unreadable plan row naming an o
     expect(unreadPlanNamesOpenIssue(plan("| CRC-1 | Fix the parser | lib/a.ts | — | — |\n| bad |"), open)).toBe(true);
     expect(unreadPlanNamesOpenIssue(plan("| CRC-1 | Another title | lib/a.ts | — | — |"), open)).toBe(false);
     expect(unreadPlanNamesOpenIssue([], open)).toBe(false);
+  });
+});
+
+/**
+ * #4233: the producer records which criteria an issue names that only
+ * origin/main's specs state, so a release final's older tree can count them.
+ */
+describe("#4233: criteriaOnMainOnly reads origin/main's specs for ids this tree lacks", () => {
+  const MAIN_SPEC = "# Spec\n\n- [ ] CRC-X1: a thing added on main\n- [ ] CRC-X2: already in the tree\n";
+  const fake = (over: { ls?: { ok: boolean; stdout: string }; files?: Record<string, string>; base?: Record<string, string> } = {}): GitRunner => args => {
+    const run =(ok: boolean, stdout: string) => ({ ok, stdout, stderr: "", code: ok ? 0 : 1 }) as ReturnType<GitRunner>;
+    if (args[0] === "ls-tree") {
+      const ls = over.ls ?? { ok: true, stdout: "specs/A.md\nspecs/SPEC-TEMPLATE.md\nspecs/notes.txt\n" };
+      return run(ls.ok, ls.stdout);
+    }
+    if (args[0] === "merge-base") return run(true, "basesha\n");
+    if (args[0] === "show" && String(args[1]).startsWith("basesha:")) {
+      const t = (over.base ?? {})[String(args[1]).replace("basesha:", "")];
+      return t === undefined ? run(false, "") : run(true, t);
+    }
+    if (args[0] === "show") {
+      const text = (over.files ?? { "specs/A.md": MAIN_SPEC })[String(args[1]).replace("origin/main:", "")];
+      return text === undefined ? run(false, "") : run(true, text);
+    }
+    return run(false, "");
+  };
+
+  test("returns the ids main states that the tree lacks, and not the ones the tree has", () => {
+    expect(criteriaOnMainOnly(fake(), ["CRC-X2"])).toEqual(["CRC-X1"]);
+  });
+
+  test("an id the merge-base states was removed by the tree, not added on main, so it is not returned", () => {
+    expect(criteriaOnMainOnly(fake({ base: { "specs/A.md": MAIN_SPEC } }), ["CRC-X2"])).toEqual([]);
+    expect(criteriaOnMainOnly(fake({ base: { "specs/A.md": "- [ ] CRC-X2: old\n" } }), ["CRC-X2"])).toEqual(["CRC-X1"]);
+  });
+
+  test("no merge-base supplies nothing", () => {
+    const noBase: GitRunner = args => (args[0] === "merge-base" ? ({ ok: false, stdout: "", stderr: "", code: 1 } as ReturnType<GitRunner>) : fake()(args));
+    expect(criteriaOnMainOnly(noBase, ["CRC-X2"])).toEqual([]);
+  });
+
+  test("on main itself (the tree has every id) it returns nothing", () => {
+    expect(criteriaOnMainOnly(fake(), ["CRC-X1", "CRC-X2"])).toEqual([]);
+  });
+
+  test("an unreadable listing or spec supplies nothing, so the id stays short", () => {
+    expect(criteriaOnMainOnly(fake({ ls: { ok: false, stdout: "" } }), [])).toEqual([]);
+    expect(criteriaOnMainOnly(fake({ files: {} }), [])).toEqual([]);
+  });
+
+  test("a template or a non-markdown path is not a spec", () => {
+    const files = { "specs/SPEC-TEMPLATE.md": "- [ ] CRC-T1: template\n", "specs/notes.txt": "- [ ] CRC-T2: text\n" };
+    expect(criteriaOnMainOnly(fake({ ls: { ok: true, stdout: "specs/SPEC-TEMPLATE.md\nspecs/notes.txt\n" }, files }), [])).toEqual([]);
   });
 });

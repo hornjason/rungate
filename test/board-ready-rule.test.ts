@@ -69,6 +69,8 @@ import {
   rankableFromRestIssue,
   withoutHeldLabels,
   heldByLabelLines,
+  withoutDaOwnedFiles,
+  heldByDaOwnedLines,
   workNextReading,
   WORK_NEXT_FACTS,
   WORK_NEXT_ROWS,
@@ -77,6 +79,7 @@ import {
   type Rankable,
 } from "../lib/board-ready-rule";
 import { NEEDS_CRITERION_LABEL } from "../lib/board-mirror";
+import { issueFilesReading } from "../lib/issue-file-overlap";
 // #1905's premise lives in another module, so it is imported and asserted
 // rather than restated. A docblock claiming `laneFor` always returns
 // `In progress` would be the reason nobody checks.
@@ -2255,7 +2258,7 @@ describe("#3759: the writer applies the hold filter before every later step", ()
   test("eligible is what withoutHeldLabels kept, read from this project's config", () => {
     // #3884: read once into `holdLabelsNow`, which the incumbent demotion shares.
     expect(script).toContain("const holdLabelsNow = readHoldLabels(root);");
-    expect(script).toContain("const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);");
+    expect(script).toContain("const { kept: afterLabels, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);");
     expect(script).toContain("heldByLabelLines(heldByLabel)");
   });
 });
@@ -2370,5 +2373,90 @@ describe("#3912: every Ready depth caller goes through the floor", () => {
       const wrapped = [...src.matchAll(/(?:readyDepth\(|byThroughput =)[^;]*?readyCap\(/g)].length;
       expect(wrapped, `${rel}: ${calls} readyCap( call(s), ${wrapped} inside readyDepth(`).toBe(calls);
     }
+  });
+});
+
+describe("#4165: a card whose Files section names a DA-owned file is not promoted", () => {
+  const FILES_H = "## Files this will change";
+  const bodies: Record<number, string> = {
+    10: `x\n\n${FILES_H}\n\n- \`SUCCESS.md:61-62\` (Claim 5)\n`,
+    11: `x\n\n${FILES_H}\n\n- \`lib/a.ts\`\n`,
+    12: `SUCCESS.md is DA-owned.\n\n${FILES_H}\n\n- \`lib/b.ts\`\n`,
+  };
+  const bodyOf = (n: number) => bodies[n];
+  const pool = [item(10, 1), item(11, 1), item(12, 1)];
+
+  test("the first-ranked candidate names SUCCESS.md: the next is promoted and the line names both", () => {
+    const { kept, held } = withoutDaOwnedFiles(pool, bodyOf);
+    expect(held).toEqual([{ number: 10, files: ["SUCCESS.md"] }]);
+    expect(selectReady(kept, atDepth(1, 2), null, new Set()).promote.map(c => c.number)).toEqual([11]);
+    expect(heldByDaOwnedLines(held)).toEqual([
+      "#10 held out of Ready: its Files this will change names SUCCESS.md, which is DA-owned (#296); the DA writes it, not a lane worker",
+    ]);
+    expect(heldByDaOwnedLines([])).toEqual([]);
+  });
+
+  test("without the filter the same pool promotes #10 first (the case can fail)", () => {
+    expect(selectReady(pool, atDepth(1, 2), null, new Set()).promote.map(c => c.number)).toEqual([10]);
+  });
+
+  test("a name in prose outside the section, and an unreadable body, keep the card", () => {
+    const { kept, held } = withoutDaOwnedFiles([item(12, 1), item(13, 1)], bodyOf);
+    expect(held).toEqual([]);
+    expect(kept.map(c => c.number)).toEqual([12, 13]);
+  });
+
+  test("several files are all named, in the one sentence", () => {
+    const two = { 20: `${FILES_H}\n\n- PROJECT-STATE.md\n- \`project-state.json:3\`\n` };
+    const { held } = withoutDaOwnedFiles([item(20, 1)], n => two[n as 20]);
+    expect(heldByDaOwnedLines(held)[0]).toContain("names project-state.json, PROJECT-STATE.md, which are DA-owned (#296)");
+  });
+
+  test("a DA-owned file read from a marked comment holds the card too (filesOf)", () => {
+    const filesOf = (n: number) => (n === 11 ? ["lib/a.ts", "SUCCESS.md"] : []);
+    const { kept, held } = withoutDaOwnedFiles(pool, bodyOf, filesOf);
+    expect(held.map(h => h.number)).toEqual([10, 11]);
+    expect(kept.map(c => c.number)).toEqual([12]);
+  });
+
+  test("#4193: a card whose only DA-owned file is a bare SUCCESS.md in a trusted marked comment stays out of Ready", () => {
+    const empty = `x\n\n${FILES_H}\n\nNot named yet\n`;
+    const comment = (body: string) =>
+      [{ body, user: { login: "rungate-bot" }, author_association: "OWNER", created_at: "2026-12-09T00:00:00Z" }] as any;
+    const comments: Record<number, any> = {
+      30: comment("<!-- rungate:files -->\n- SUCCESS.md\n- README.md"),
+      31: comment("<!-- rungate:files -->\n- README.md"),
+    };
+    const filesOf = (n: number) => issueFilesReading(empty, comments[n]).files;
+    const { kept, held } = withoutDaOwnedFiles([item(30, 1), item(31, 1)], () => empty, filesOf);
+    expect(held).toEqual([{ number: 30, files: ["SUCCESS.md"] }]);
+    expect(kept.map(c => c.number)).toEqual([31]);
+  });
+
+  test("#4193: board-mirror's naming filter reads the claimed files (marked comment) as well as the body", () => {
+    const mirror = readFileSync(join(import.meta.dir, "..", "scripts", "board-mirror.ts"), "utf-8");
+    expect(mirror).toContain("daOwnedAmong(fileClaims?.filesOf.get(i.number) ?? [])");
+    expect(mirror.match(/daOwnedAmong\(/g)?.length).toBe(1);
+  });
+
+  test("selectReady skips a card whose claimed files are DA-owned, and promotes the next", () => {
+    const r = selectReady(
+      [item(1, 1), item(2, 1)],
+      atDepth(1, 2),
+      null,
+      new Set(),
+      { filesOf: new Map([[1, ["SUCCESS.md"]], [2, ["lib/a.ts"]]]), held: new Map() },
+    );
+    expect(r.promote.map(c => c.number)).toEqual([2]);
+    expect(r.skipped).toEqual([{ number: 1, file: "SUCCESS.md", holder: "DA-owned state (#296)" }]);
+  });
+
+  test("board-ready applies it beside the hold-label filter, from the body it already read", () => {
+    const script = readFileSync(join(import.meta.dir, "..", "scripts", "board-ready.ts"), "utf-8");
+    // body AND marked comment, read before workNextReading sees the card
+    expect(script).toMatch(/withoutDaOwnedFiles\(\s*afterLabels,\s*n => fileIssueOf\.get\(n\)\?\.body,\s*filesOf,?\s*\)/);
+    expect(script.indexOf("readFilesOf(afterLabels")).toBeGreaterThan(-1);
+    expect(script.indexOf("readFilesOf(afterLabels")).toBeLessThan(script.indexOf("workNextReading("));
+    expect(script).toContain("heldByDaOwnedLines(heldByDaOwned)");
   });
 });

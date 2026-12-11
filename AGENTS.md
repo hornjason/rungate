@@ -2,7 +2,7 @@
 doc-type: reference
 status: active
 owner: jason
-updated: 2026-12-04
+updated: 2026-12-10
 ---
 
 # rungate
@@ -21,35 +21,27 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
    carry checkboxes. Nobody works from them — work comes off the tracker.
 2. **Work is an issue, and the issue names the files it will change.** Cannot
    name them → not ready → split it before starting, not during review.
-3. **Under ten files per issue.** Google's own published distribution: ~90%
-   of their changes touch fewer than ten files, median 24 lines. What
-   predicts a failed change is how many separate files it spreads across.
-4. **Ordering is data, not prose.** Use GitHub's `blocked by`. "Not adoptable
-   before X" in a sentence is unreadable by every tool we own. *What's next*
-   is then everything unblocked.
+3. **Under ten files per issue.** ~90% of Google's changes touch fewer than
+   ten; what predicts a failed change is how many files it spreads across.
+4. **Ordering is data, not prose.** Use GitHub's `blocked by`; a sentence is
+   unreadable by every tool we own. *What's next* is everything unblocked.
 5. **At the third review round, stop repairing and re-scope.** Not an
    automatic close — say what a fourth round would fix that the third did
    not, and if that is a different problem it is a second issue. Rounds are
-   a rejection signal, not progress: across 40,214 PRs each extra reviewer
-   comment *lowered* merge odds 2.8% on agent-authored changes and *raised*
-   them 2.7% on human ones (Yoshioka et al., MSR '26, arXiv:2601.18749;
-   review activity explains ~5% of the outcome). **We are above three
-   today, and three is the target rather than the norm** — O1 in
-   `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` reads 4.50 rounds per change and
-   that spec marks it untrustworthy twice: the cohort spans two mechanism
-   changes, and #1592 records the counter counting run ATTEMPTS where the
-   sentence says ROUNDS.
+   a rejection signal, not progress: each extra reviewer comment *lowered*
+   merge odds 2.8% on agent-authored changes (Yoshioka et al., MSR '26,
+   arXiv:2601.18749). **We are above three today, and three is the target
+   rather than the norm** — O1 in `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`
+   reads 4.50 rounds per change, and that spec marks it untrustworthy.
 6. **The proof is a test, not a tick.** `proved-by:` names what ran, blank fails
    the build; a `needs: run` one is `run <date> <command>`, tool-written (ADR-046).
 7. **A review finding is a PR comment by default** — an issue only when it is
    out of that PR's scope *and* somebody will act on it. Watch issues opened
-   against issues closed: above 1 the backlog diverges however fast the work
-   goes. A swarm once ran at three-to-one.
+   against issues closed: above 1 the backlog diverges.
 8. **Three attempts on a blocker, then change method** — research it, ask for
-   a second opinion, find another route. Bounded, not a rabbit hole. Only if
-   that comes back empty is it logged as a blocker and left for the next
-   unblocked item. Abandoning on the third try throws away the problems that
-   were one search away from solved. Jason's call, 2026-10-30.
+   a second opinion, find another route. Only if that comes back empty is it
+   logged as a blocker and left for the next unblocked item. Jason's call,
+   2026-10-30.
 9. **An agreement is not real until it is an issue — four steps.**
    (1) Agree and file one issue the same turn, naming its files.
    (2) Bigger than one issue, or a rule or gate change: an ADR from
@@ -62,14 +54,13 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
    — as its PR closes the issue it was filed under; step 4 skips a PR whose
    files are all `project-state.json`, `PROJECT-STATE.md`, `SUCCESS.md`
    (DA-owned, never written from a worktree, #296) —
-   the diff decides, never the branch name. Nine gaps lived only in prose (#1938-#1946).
+   the diff decides, never the branch name.
 10. **The engine's build order is `project-state.json`'s `goal`, `goals` and
-    `stages`; all other work is an issue first (rule 9).** Each item carries the command that proves it; a stage is
-    complete when every command exits 0, never because a document says so,
-    and carries a `retro` before the next may start. Read it before any
-    stage; `bun test test/stage-ladder.test.ts` runs it. **Never restate a
-    done-condition elsewhere** — three copies is how Stage A was scored
-    wrong twice.
+    `stages`; all other work is an issue first (rule 9).** Each item carries
+    the command that proves it; a stage is complete when every command exits
+    0 and carries a `retro` before the next starts. Read it before any stage;
+    `bun test test/stage-ladder.test.ts` runs it. **Never restate a
+    done-condition elsewhere.**
 
 ## Rules
 
@@ -92,9 +83,10 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
 | Create spec | `bun bin/rungate.ts create-spec "title"` |
 | Create SC | `bun bin/rungate.ts create-sc --pattern <name> --params '<json>'` |
 | Re-scaffold | `bun bin/rungate.ts scaffold .` |
+| Install git hooks (a fresh clone has none) | `bun bin/rungate.ts install-hooks` |
 | Tick a criterion | `bun bin/rungate.ts sync-sc-status --dry-run`, then `bun bin/rungate.ts sync-sc-status --only SC-<N>` (the proving test carries the id) |
 | Convert spec | `bun scripts/convert-spec.ts <file> [--dry-run] [--title "..."] [--governs "..."]` |
-| Every CLI command | `scaffold`, `create-spec`, `create-success`, `prompt-audit`, `create-sc`, `convert-spec`, `audit-specs`, `sync-sc-status`, `audit-spec-evidence`, `plan-spec`, `criterion-inventory`, `board-mirror`, `board-conformance`, `plan-issues`, `consumer-triage`, `criterion-label`, `adoption-issues`, `board-scope`, `board`, `work-status`, `fleet-view`, `verify-merge-ref`, `pr-wait`, `plan-deps`, `board-ready`, `board-flow`, `board-id`, `owned-jobs`, `board-init`, `ci-reading`, `specs-changed`, `board-intake-move`, `unaccounted-work`, `intake`, `feature-map`, `revert-rate`, `guardrail-rates`, `audit-closing-references`, `close-merged-references`, `criterion-successor`, `sync-spec-tests`, `generate-code-map`, `extract-constraints`, `finding-promotion`, `claim-files`, `ai-review-findings`, `ai-review-threads`, `ai-review-merge-drafts`, `ai-review-answered`, `ai-review-reply`, `record-ai-review-unmeasured`, `read-review-execution`; each is described in the commands-routing rule, which loads when you edit bin/, lib/cli-commands.ts, package.json or specs/ (--help prints arguments) |
+| Every CLI command | `scaffold`, `install-hooks`, `create-spec`, `create-success`, `prompt-audit`, `create-sc`, `convert-spec`, `audit-specs`, `sync-sc-status`, `junit-failures`, `audit-spec-evidence`, `plan-spec`, `criterion-inventory`, `board-mirror`, `board-conformance`, `plan-issues`, `consumer-triage`, `criterion-label`, `adoption-issues`, `board-scope`, `board`, `work-status`, `fleet-view`, `verify-merge-ref`, `pr-wait`, `upgrade`, `plan-deps`, `board-ready`, `board-flow`, `board-id`, `owned-jobs`, `board-init`, `ci-reading`, `specs-changed`, `board-intake-move`, `unaccounted-work`, `intake`, `feature-map`, `revert-rate`, `guardrail-rates`, `audit-closing-references`, `close-merged-references`, `criterion-successor`, `sync-spec-tests`, `generate-code-map`, `extract-constraints`, `finding-promotion`, `claim-files`, `ai-review-findings`, `ai-review-threads`, `ai-review-merge-drafts`, `ai-review-answered`, `ai-review-reply`, `ai-review-waiver`, `record-ai-review-unmeasured`, `read-review-execution`, `same-finding-pairs`; each is described in the commands-routing rule, which loads when you edit bin/, lib/cli-commands.ts, package.json or specs/ (--help prints arguments) |
 
 ## Workflow
 - **Repo:** https://github.com/hornjason/rungate

@@ -3,7 +3,7 @@
  * files its diff changes, plus the `bun test` lines `scripts/census-routing.ts`
  * and `scripts/text-dependents.ts` print. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home]
  *
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
@@ -29,6 +29,7 @@
  * ends on the failing test titles and the log path; bun's exit code passes through.
  *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
+ *   - the merge base is unreadable under `--base` (#4337), and
  *   - the census cannot read the diff (its own exit code is passed through
  *     as a refusal that names the diff), and
  *   - the diff changed no test file and neither the census nor text-dependents routed one.
@@ -40,8 +41,8 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { homedir, tmpdir } from "os";
 import { join } from "path";
 
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
@@ -92,19 +93,42 @@ try {
 
 // The census's own reading, so its stderr (UNMEASURED nodes, the reasons a row
 // fired) reaches the operator unchanged.
-const censusArgs = ["bun", flag("census") ?? join(import.meta.dir, "census-routing.ts"), "--root", root];
-if (base) censusArgs.push("--base", base);
-const census = Bun.spawnSync(censusArgs, { stdout: "pipe", stderr: "pipe" });
-const censusErr = census.stderr.toString();
-process.stderr.write(censusErr);
-if (census.exitCode !== 0 || /UNMEASURED/.test(censusErr)) {
-  console.error(`agent-test: could not read the diff — census-routing exited ${census.exitCode}${/UNMEASURED/.test(censusErr) ? " with UNMEASURED nodes" : ""}`);
-  process.exit(REFUSED);
+const censusScript = flag("census") ?? join(import.meta.dir, "census-routing.ts");
+function readCensus(ref?: string): string {
+  const censusArgs = ["bun", censusScript, "--root", root];
+  if (ref) censusArgs.push("--base", ref);
+  const census = Bun.spawnSync(censusArgs, { stdout: "pipe", stderr: "pipe" });
+  const censusErr = census.stderr.toString();
+  process.stderr.write(censusErr);
+  if (census.exitCode !== 0 || /UNMEASURED/.test(censusErr)) {
+    console.error(`agent-test: could not read the diff — census-routing exited ${census.exitCode}${/UNMEASURED/.test(censusErr) ? " with UNMEASURED nodes" : ""}`);
+    process.exit(REFUSED);
+  }
+  return census.stdout.toString();
 }
 // #4093: the census line carries `--timeout <ms>`; that pair is a budget, not two test paths,
 // and the run passes its own once (runSuites).
 const testLine = (out: string) => out.trim().replace(/^bun test\s*/, "").replace(/(^|\s)--timeout\s+\d+(?=\s|$)/g, "$1").split(/\s+/).filter(Boolean);
-const censusTests = testLine(census.stdout.toString());
+const baseCensusTests = testLine(readCensus(base));
+let mergeCensusTests: string[] = [];
+// #4337: a census sweep (a test that reads the whole tree) can be turned red by an earlier commit
+// on the branch, and a later commit whose own diff fires no row for it never runs it again. So with
+// `--base <ref>` the census is also read at the merge base, and the branch's own rows stay in every
+// re-run. Only the census reads the merge base; text-dependents keeps reading the diff since `<ref>`.
+if (base) {
+  let mergeBase: string | undefined;
+  try {
+    mergeBase = git(["merge-base", "HEAD", "origin/main"], top).trim();
+  } catch {
+    // Refused, as the no-`--base` read is: a green exit over census rows that were never read is the defect.
+    console.error("agent-test: could not read the diff — the merge base with origin/main is unreadable, so the branch's census rows cannot be added to this --base run");
+    process.exit(REFUSED);
+  }
+  if (mergeBase && mergeBase !== base && git(["rev-parse", "--verify", `${base}^{commit}`], top).trim() !== mergeBase) {
+    mergeCensusTests = testLine(readCensus(mergeBase));
+  }
+}
+const censusTests = [...new Set([...baseCensusTests, ...mergeCensusTests])];
 
 // #3996: the third router, with the census's own --root and --base. Exit 2 is
 // UNMEASURED (or REFUSED on an unsafe path) and stdout is empty then, so the exit
@@ -144,7 +168,7 @@ if (argv.includes("--print")) {
 // would leave nothing to read a suite from, so the child runs without it.
 const logPath = flag("log") ?? join(mkdtempSync(join(tmpdir(), "rg-agent-test-")), "agent-test.log");
 writeFileSync(logPath, "");
-console.log(`agent-test: log ${logPath} — per-test timeout ${timeoutMs} ms (CI keeps bun's 5000 ms)`);
+console.log(`agent-test: log ${logPath} — per-test timeout ${timeoutMs} ms (CI keeps bun's 5000 ms)${argv.includes("--real-home") ? " — HOME is the real one" : " — HOME is a fixture"}`);
 
 const SUITE_HEADER = /^(\S.*\.[cm]?[jt]sx?):$/; // bun prints `path:` before a file's tests
 const stripTime = (t: string) => t.replace(/ \[[\d.]+m?s\]$/, "");
@@ -216,13 +240,35 @@ async function pump(stream: ReadableStream<Uint8Array>) {
   if (buf) onLine(buf);
 }
 
+/**
+ * #4177: a fixture HOME, so a test that reads `~/.claude/settings.json` reads the same
+ * file on every machine. On a fleet laptop that file holds the user's hooks and permissions;
+ * 3 of one run's 4 failures read it, not the diff. Holds an empty settings file and the real
+ * `.gitconfig` (tests that commit in a temp repo need an identity). `--real-home` runs on
+ * the real one, to see whether a failure depends on it.
+ */
+export function makeFixtureHome(real: string): string {
+  const home = mkdtempSync(join(tmpdir(), "rg-agent-test-home-"));
+  mkdirSync(join(home, ".claude"));
+  writeFileSync(join(home, ".claude", "settings.json"), "{}\n");
+  if (existsSync(join(real, ".gitconfig"))) copyFileSync(join(real, ".gitconfig"), join(home, ".gitconfig"));
+  return home;
+}
+
 async function runSuites(): Promise<{ exitCode: number }> {
   // bun 1.3.14 switches to its quiet reporter for any of these three (checked one by one).
   const { CLAUDECODE: _a, AGENT: _b, REPL_ID: _c, ...env } = process.env;
+  const realHome = env.HOME ?? homedir();
+  const fixtureHome = argv.includes("--real-home") ? undefined : makeFixtureHome(realHome);
+  if (fixtureHome) env.HOME = fixtureHome;
   const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
-  await Promise.all([pump(child.stdout), pump(child.stderr)]);
-  endSuite();
-  return { exitCode: (await child.exited) ?? REFUSED };
+  try {
+    await Promise.all([pump(child.stdout), pump(child.stderr)]);
+    endSuite();
+    return { exitCode: (await child.exited) ?? REFUSED };
+  } finally {
+    if (fixtureHome) rmSync(fixtureHome, { recursive: true, force: true });
+  }
 }
 
 const run = await runSuites();

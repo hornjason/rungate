@@ -1,6 +1,6 @@
 {
   "name": "rungate",
-  "version": "0.8.61",
+  "version": "0.8.63-rc.0",
   "type": "module",
   "description": "Ship harness — conformity tests, scaffold, and agent briefs for AI-first development",
   "repository": {
@@ -49,8 +49,10 @@
     "scripts/owned-jobs.ts",
     "scripts/board-init.ts",
     "scripts/ci-reading.ts",
+    "scripts/junit-failures.ts",
     "scripts/specs-changed.ts",
     "scripts/unaccounted-work.ts",
+    "scripts/install-hooks.ts",
     "scripts/intake.ts",
     "scripts/revert-rate.ts",
     "scripts/feature-map.ts",
@@ -68,8 +70,10 @@
     "scripts/ai-review-merge-drafts.ts",
     "scripts/ai-review-answered.ts",
     "scripts/ai-review-reply.ts",
+    "scripts/ai-review-waiver.ts",
     "scripts/record-ai-review-unmeasured.ts",
     "scripts/read-review-execution.ts",
+    "scripts/same-finding-pairs.ts",
     "scripts/finding-promotion.ts",
     "scripts/claim-files.ts",
     "scripts/arbitrate-finding.ts",
@@ -96,7 +100,6 @@
     "sync-scs": "bun scripts/sync-sc-status.ts",
     "typecheck": "bun scripts/typecheck.ts",
     "verify-merge": "bun scripts/verify-merge-content.ts",
-    "build:launch": "bun scripts/build-workflow-launch.ts",
     "build:packages": "bun scripts/build-packages.ts",
     "test:structure": "bun test test/structure.test.ts",
     "test:external-deps": "bun test test/external-deps.test.ts"

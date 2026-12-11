@@ -38,8 +38,11 @@ import {
   asIssueFiles,
   collisionsWith,
   contestedFiles,
+  daOwnedAmong,
+  daOwnedFilesNamed,
   declaredFiles,
   fileOverlapGroups,
+  issueFilesReading,
   overlapLines,
   overlapNote,
   sharedFiles,
@@ -538,5 +541,120 @@ describe("FO-85: no reader of another issue's files takes the body alone", () =>
     const src = readFileSync(join(ROOT, "lib", "issue-file-overlap.ts"), "utf-8");
     const body = src.slice(src.indexOf("export function asIssueFiles("), src.indexOf("export function collisionsWith("));
     expect(body).not.toContain("declaredFiles(");
+  });
+});
+
+describe("#4165: daOwnedFilesNamed reads the DA-owned root files a Files section names", () => {
+  const under = (...lines: string[]) => `Prose.\n\n${FILES}\n\n${lines.join("\n")}\n`;
+
+  test("a name with a :line, a :from-to or no suffix is read, inside or outside backticks", () => {
+    expect(
+      daOwnedFilesNamed(
+        under("- `SUCCESS.md:5` (the table)", "- PROJECT-STATE.md", "- `project-state.json:12-14`", "- lib/a.ts"),
+      ),
+    ).toEqual(["project-state.json", "PROJECT-STATE.md", "SUCCESS.md"]);
+  });
+
+  test("a name in prose outside the section does not count", () => {
+    const body = `SUCCESS.md is DA-owned.\n\n${FILES}\n\n- \`lib/a.ts\`\n\n## How we will know\n\n- SUCCESS.md moves\n`;
+    expect(daOwnedFilesNamed(body)).toEqual([]);
+  });
+
+  test("a path that merely ends in the name is not the root file, and case matters", () => {
+    expect(daOwnedFilesNamed(under("- `test/fixtures/project-state.json`", "- `success.md`", "- `docs/SUCCESS.md`"))).toEqual([]);
+  });
+
+  test("a ./ prefix is still the root file; ../ and a deeper path are not", () => {
+    expect(daOwnedFilesNamed(under("- `./SUCCESS.md:5`"))).toEqual(["SUCCESS.md"]);
+    expect(daOwnedFilesNamed(under("- `../SUCCESS.md`", "- `docs/./SUCCESS.md`"))).toEqual([]);
+  });
+
+  test("a name inside a longer word is not read", () => {
+    expect(daOwnedFilesNamed(under("- `MY-SUCCESS.md`", "- `SUCCESS.mdx`"))).toEqual([]);
+  });
+
+  test("#4143's Files section as filed (recorded 2026-12-09) answers [\"SUCCESS.md\"]", () => {
+    const body = [
+      "Claim 5: SUCCESS.md still checks Claim 5 with a run direct ship mode cannot produce.",
+      "",
+      FILES,
+      "",
+      "- `docs/adr/ADR-050-engine-phase-12-a-consumer-runs-the-current-rungate.md:5` (`updated:`), `:33-40` (Decisions 7-9) and `:42-50`.",
+      "- `SUCCESS.md:5` (`updated:`) and `:61-62` (Claim 5's `Check:` sentence).",
+      "",
+      "## How we will know",
+      "",
+      "- `git grep -n projectRoot -- SUCCESS.md` prints nothing.",
+    ].join("\n");
+    expect(daOwnedFilesNamed(body)).toEqual(["SUCCESS.md"]);
+  });
+});
+
+describe("#4165: a DA-owned file named only in a trusted marked comment is still seen", () => {
+  const marked = (body: string) =>
+    [{ body, user: { login: "rungate-bot" }, author_association: "OWNER", created_at: "2026-12-09T00:00:00Z" }] as any;
+  const none = "## Files this will change\n\nNot named yet\n";
+
+  test("./SUCCESS.md in a marked comment reads as SUCCESS.md and daOwnedAmong names it", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- `./SUCCESS.md`\n- `lib/a.ts`"));
+    expect(r.from).toBe("comment");
+    expect(daOwnedAmong(r.files)).toEqual(["SUCCESS.md"]);
+  });
+
+  test("a bare root DA-owned name reads in a marked comment, next to another bare root name (#4193)", () => {
+    for (const name of ["SUCCESS.md", "PROJECT-STATE.md", "project-state.json"]) {
+      const r = issueFilesReading(none, marked(`<!-- rungate:files -->\n- ${name}\n- README.md`));
+      expect(r.files).toEqual([name, "README.md"]);
+      expect(daOwnedAmong(r.files)).toEqual([name]);
+    }
+  });
+
+  test("a line suffix on a DA-owned name in a marked comment reads as the bare name, as in a body", () => {
+    const r = issueFilesReading(
+      none,
+      marked("<!-- rungate:files -->\n- SUCCESS.md:5\n- `./project-state.json:12-14`\n- `docs/SUCCESS.md:5`\n- README.md:5"),
+    );
+    expect(r.files).toEqual(["SUCCESS.md", "project-state.json"]);
+    expect(daOwnedAmong(r.files)).toEqual(["project-state.json", "SUCCESS.md"]);
+  });
+
+  test("an ordinary comment list names no DA-owned file (the case can fail)", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- `lib/a.ts`"));
+    expect(daOwnedAmong(r.files)).toEqual([]);
+  });
+});
+
+describe("#4193: a marked comment's lines read a bare root name with an extension; prose keeps the slash rule", () => {
+  const marked = (body: string) =>
+    [{ body, user: { login: "rungate-bot" }, author_association: "OWNER", created_at: "2026-12-09T00:00:00Z" }] as any;
+  const none = "## Files this will change\n\nNot named yet\n";
+
+  test("a trusted marked comment listing SUCCESS.md yields SUCCESS.md, and README.md too", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- SUCCESS.md\n- README.md\n- `lib/a.ts`"));
+    expect(r.files).toEqual(["SUCCESS.md", "README.md", "lib/a.ts"]);
+    expect(daOwnedAmong(r.files)).toEqual(["SUCCESS.md"]);
+  });
+
+  test("a prose line naming SUCCESS.md in a body's Files section is still not a path for declaredFiles", () => {
+    expect(declaredFiles("## Files this will change\n\nSee SUCCESS.md for the rule.\n- README.md\n")).toEqual([]);
+  });
+
+  test("a prose line in a marked comment (more than one word, no list item) is not read", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- see SUCCESS.md for why\n- lib/a.ts"));
+    expect(r.files).toEqual(["lib/a.ts"]);
+  });
+
+  test("an extension-less or URL bare word in a marked line still reads nothing", () => {
+    const r = issueFilesReading(none, marked("<!-- rungate:files -->\n- Makefile\n- https://x.io/a.md\n- e.g."));
+    expect(r.files).toEqual([]);
+  });
+
+  test("two cards whose marked comments both name README.md collide on it", () => {
+    const issue = (number: number): any => ({
+      number,
+      body: none,
+      fileComments: marked("<!-- rungate:files -->\n- README.md"),
+    });
+    expect(fileOverlapGroups([issue(1), issue(2)]).map(c => c.file)).toEqual(["README.md"]);
   });
 });

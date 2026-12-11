@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: 04ff6b739b5c815c
+generated-sha: b53694ef287c6013
 ---
 
 ## Command Routing
@@ -16,6 +16,7 @@ Generated from the CLI's command registry. Run one as
 | Command | What it does |
 |---------|--------------|
 | `scaffold` | Generate or refresh a project's agent files, rules and conformity suite. Without --fix, scaffold rehearses against a discarded copy and writes nothing to the tree; --fix writes. --board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config only with --fix; an audit refuses them. |
+| `install-hooks` | Install only the generated git hooks (pre-commit, pre-push) into this checkout, keeping any hand-written hook |
 | `create-spec` | Create a spec file with the required frontmatter |
 | `create-success` | Seed SUCCESS.md — what this project is for, and the claims that prove it |
 | `prompt-audit` | Lint what this project's agents load; draft rungate's findings as upstream reports |
@@ -23,6 +24,7 @@ Generated from the CLI's command registry. Run one as
 | `convert-spec` | Convert an existing document into a testable spec |
 | `audit-specs` | Report which success criteria are matched, unmatched or uncovered |
 | `sync-sc-status` | Tick each criterion a passing test claims, in this project's specs |
+| `junit-failures` | Name the failing cases of a test shard from its JUnit report |
 | `audit-spec-evidence` | Refuse a ticked criterion that does not name what proved it |
 | `plan-spec` | Derive a repo's milestones from each criterion's placement line |
 | `criterion-inventory` | Trace every criterion to the tests, issues and pull requests that name it |
@@ -38,6 +40,7 @@ Generated from the CLI's command registry. Run one as
 | `fleet-view` | Every live session, its helpers, and each one's issue, lane, PR and CI |
 | `verify-merge-ref` | Print the head to pin a merge to, or confirm after a merge that the work is on main |
 | `pr-wait` | Wait on a PR and print one terminal state: merged, red, closed, blocked or held-by-review |
+| `upgrade` | Set the rungate pin in package.json and bun.lock, run that version's scaffold --fix, and open one rungate-upgrade pull request |
 | `plan-deps` | Write the blocked-by links accepted ADRs declare onto the tracker |
 | `board-ready` | Move work a closed blocker freed, or the backlog's top, into the Ready lane |
 | `board-flow` | Move an issue's card to the lane an issue or pull request event decides |
@@ -65,5 +68,7 @@ Generated from the CLI's command registry. Run one as
 | `ai-review-merge-drafts` | Merge an AI review round's drafts into one payload, duplicates removed |
 | `ai-review-answered` | Set the answered status from finding threads |
 | `ai-review-reply` | List the finding threads that owe a reply, or post one reply to one |
+| `ai-review-waiver` | Decide whether the override label may waive a blocked AI review |
 | `record-ai-review-unmeasured` | Record which kind of unmeasured each AI-review round was |
 | `read-review-execution` | Read what an AI review run did — tool calls, reviews posted; refuse on UNMEASURED |
+| `same-finding-pairs` | Write the same-finding questions the verifier group votes on, or list the pairs its ballots voted on |

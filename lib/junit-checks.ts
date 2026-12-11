@@ -255,6 +255,12 @@ export interface JunitOutcomeReading {
   passed: string[] | null;
   /** Full names of the testcases that ran and failed. Empty when unreadable. */
   failed: string[];
+  /**
+   * The same failing cases with the file each ran in, off the same scan (#4128).
+   * Kept beside `failed`, not instead of it: `failed` has readers that want
+   * the names alone. Empty when unreadable.
+   */
+  failedCases: { name: string; file: string }[];
   /** Why `passed` is null. */
   reason?: string;
 }
@@ -277,11 +283,12 @@ export interface JunitOutcomeReading {
  */
 export function parseJunitOutcomes(xml: string): JunitOutcomeReading {
   const scan = scanJunitTestcases(xml);
-  if (scan === null) return { passed: null, failed: [], reason: NOT_A_REPORT };
+  if (scan === null) return { passed: null, failed: [], failedCases: [], reason: NOT_A_REPORT };
   const ran = scan.cases.filter(c => c.ran);
   return {
     passed: ran.filter(c => c.failure === null).map(c => c.name),
     failed: ran.filter(c => c.failure !== null).map(c => c.name),
+    failedCases: ran.filter(c => c.failure !== null).map(c => ({ name: c.name, file: c.file })),
   };
 }
 
@@ -291,7 +298,7 @@ export function readJunitOutcomes(path: string): JunitOutcomeReading {
   try {
     xml = readFileSync(path, "utf-8");
   } catch (e: any) {
-    return { passed: null, failed: [], reason: `the JUnit report could not be read (${e?.code || e?.name || "unknown"})` };
+    return { passed: null, failed: [], failedCases: [], reason: `the JUnit report could not be read (${e?.code || e?.name || "unknown"})` };
   }
   return parseJunitOutcomes(xml);
 }

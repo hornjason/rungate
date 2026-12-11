@@ -1,5 +1,5 @@
 /**
- * #659 AC-3, AC-4 — the deletion check compares BUILD COMMIT against BUILD
+ * #659 AC-3, AC-4 (the pair) — the deletion check compares BUILD COMMIT against BUILD
  * COMMIT, and names exactly what left.
  *
  * Measured on `wf_2abbe96f-546` (issue #646). The verify gate recorded AC-9
@@ -25,7 +25,6 @@
  * comparison everything else in the harness makes.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "fs";
 import { spawnSync } from "child_process";
 import { join } from "path";
 import { caseNames, deletedCases } from "../../lib/test-case-deletion";
@@ -212,29 +211,5 @@ describe("#659 AC-4: build commit against build commit", () => {
     const base = git(["rev-parse", `${BASE}^{commit}`]).trim();
     const changed = git(["diff", "--name-only", base, BUILD_2]).split("\n");
     expect(changed).toContain(DELETED_FILE);
-  });
-});
-
-describe("#659 AC-4: the caller passes the two build commits", () => {
-  const ship = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
-
-  test("the repair path captures the pre-repair HEAD and hands it to the check", () => {
-    // The library can only compare what it is given. On the repair path the
-    // pre-repair HEAD IS the recorded buildCommit — the commit the gate
-    // graded — so capturing it before the commit is what makes the pair
-    // exist. A call site that passed a merge base, `origin/main`, or the
-    // repair commit's own parent range would satisfy "the check is called"
-    // and measure the window this issue is about from the wrong end.
-    const call = ship.split("\n").filter(l => l.includes("verify-no-deleted-cases.ts"));
-    expect(call.length, "the deletion check is not called exactly once").toBe(1);
-    const block = ship.slice(ship.indexOf(call[0]) - 2000, ship.indexOf(call[0]) + 500);
-    // `git -C ${commitDir}` since #1056 — the repair block names its
-    // repository rather than reaching it with a top-level `cd`.
-    expect(block, "the pre-repair HEAD is never captured")
-      .toMatch(/prevBuild=\$\(git (?:-C \S+ )?rev-parse HEAD\)/);
-    expect(block).toContain('--previous "$prevBuild"');
-    expect(block).toContain('--current "$sha"');
-    expect(block, "the comparison was pointed at a base ref rather than the build commit")
-      .not.toContain("--previous origin/main");
   });
 });

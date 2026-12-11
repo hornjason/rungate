@@ -109,6 +109,15 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Generate or refresh a project's agent files, rules and conformity suite. Without --fix, scaffold rehearses against a discarded copy and writes nothing to the tree; --fix writes. --board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config only with --fix; an audit refuses them.",
     usage: "rungate scaffold <path> [--type code|workflow] [--fix] [--force] [--commit] [--no-auto-fix] [--prune-consumers]",
   },
+  // #4292: `createGitHooks` alone. A clone carries no `.git/hooks`, and a full
+  // scaffold run was the only way to get them. `projectRootFlag` is load-bearing:
+  // the hooks are written under the consumer's `.git`, not rungate's.
+  "install-hooks": {
+    script: "scripts/install-hooks.ts",
+    summary: "Install only the generated git hooks (pre-commit, pre-push) into this checkout, keeping any hand-written hook",
+    usage: "rungate install-hooks   (prints CREATED, UPDATED or SKIP per hook; exit 1 when there is no .git/hooks folder)",
+    projectRootFlag: true,
+  },
   "create-spec": {
     script: "scripts/create-spec.ts",
     summary: "Create a spec file with the required frontmatter",
@@ -159,6 +168,13 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Tick each criterion a passing test claims, in this project's specs",
     usage: "rungate sync-sc-status [--dry-run] [--report] [--only <SC-id,…>] [--project-root <dir>]",
     projectRootFlag: true,
+  },
+  // #4128: a red test shard names its failing cases from its own JUnit report.
+  // Reads one file, so no `projectRootFlag`.
+  "junit-failures": {
+    script: "scripts/junit-failures.ts",
+    summary: "Name the failing cases of a test shard from its JUnit report",
+    usage: "rungate junit-failures <report> [--annotate] [--summary-file <path>]   (a reading always exits 0, UNMEASURED naming why; a bad command line exits 2)",
   },
   // Registered because `create-spec` SHIPS and stamps every generated spec
   // with `evidence: required`, and this is the only thing that enforces that
@@ -355,6 +371,14 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Wait on a PR and print one terminal state: merged, red, closed, blocked or held-by-review",
     usage: "rungate pr-wait --pr <N> [--repo <owner/name>] [--max-min <minutes>]",
   },
+  // SC-2855, ADR-050: the pin pull request a release needs, opened by the
+  // tool. It runs in the consumer's working directory, so no projectRootFlag
+  // (the script defaults its root to the cwd and takes --project-root itself).
+  upgrade: {
+    script: "lib/rungate-upgrade.ts",
+    summary: "Set the rungate pin in package.json and bun.lock, run that version's scaffold --fix, and open one rungate-upgrade pull request",
+    usage: "rungate upgrade <version> [--project-root <dir>] [--registry <url>] [--base <branch>] | rungate upgrade --check [--project-root <dir>] [--registry <url>]",
+  },
   // Step 5 of ADR-003, as ADR-021 reworded it: the `blocked by` links an
   // accepted ADR's Decomposition declares, never the order of the milestones
   // (SC-2606). AGENTS.md rule 4 — ordering is data, not prose.
@@ -482,8 +506,8 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     script: "scripts/guardrail-rates.ts",
     summary: "Revert and incident rates over a window and the one before it, and whether either rose",
     usage:
-      "rungate guardrail-rates [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] [--ref <ref>] [--project-root <dir>] [--json]   " +
-      "(a reading always exits 0, UNMEASURED naming why; a bad argument exits 2)",
+      "rungate guardrail-rates [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] --ref <ref> [--project-root <dir>] [--json]   " +
+      "(a reading always exits 0, UNMEASURED naming why; a bad argument, a missing --ref included, exits 2)",
   },
   // Reads a `gh pr view`-shaped payload on stdin, which the dispatcher passes
   // through (`stdio: "inherit"`), or `--fixture` offline.
@@ -635,7 +659,18 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "List the finding threads that owe a reply, or post one reply to one",
     usage:
       "rungate ai-review-reply --repo <owner/name> --pr <n> (--list | --thread <id> " +
-      "--word <Fixed|Wrong|Intentional|Unimportant> --reason <text> [--population <N>,<M> --search <text>])",
+      "--word <Fixed|Wrong|Intentional|Unimportant> --reason <text> [--population <N>,<M> --search <text>]), or " +
+      "--thread <id> --word Intentional --split <N> --reason <text> for a finding a Decisions ruling split into open issue #N",
+  },
+  // #4187: run by the generated `ai-review` job in a consumer's repository,
+  // through `bunx rungate@<pin>`, when the override label is on a pull request
+  // whose review BLOCKED. Every argument is a flag and nothing reads the tree.
+  "ai-review-waiver": {
+    script: "scripts/ai-review-waiver.ts",
+    summary: "Decide whether the override label may waive a blocked AI review",
+    usage:
+      "rungate ai-review-waiver --repo <owner/name> --pr <n> --head-sha <sha> " +
+      "[--payload <findings.json>] [--actors <login>,<login>]",
   },
   "record-ai-review-unmeasured": {
     script: "scripts/record-ai-review-unmeasured.ts",
@@ -666,6 +701,18 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "EXECUTION_FILE_ABSENT, EXECUTION_FILE_UNREADABLE, NO_CHANGED_FILES, CHECKOUT_ROOT_UNUSABLE, " +
       "UNRESOLVED_CALL or NO_READ_IN_SCOPE; --scope-json prints only that reading as one JSON line, takes no " +
       "census and exits 0)",
+  },
+  // #4196 (slice 2 of #4106): the generated `ai-review` job runs in a consumer's
+  // repository, which holds no copy of rungate's sources, so the evidence step
+  // reaches the question writer through this registry. `--root` is a flag the
+  // script owns, so there is no `projectRootFlag`.
+  "same-finding-pairs": {
+    script: "scripts/same-finding-pairs.ts",
+    summary: "Write the same-finding questions the verifier group votes on, or list the pairs its ballots voted on",
+    usage:
+      "rungate same-finding-pairs queries --findings <findings.json> --threads <threads.json> --root <checkout> " +
+      "--out <queries.json>   |   rungate same-finding-pairs list <ballot-dir>   (an unreadable " +
+      "input writes an empty question list and says why)",
   },
 };
 

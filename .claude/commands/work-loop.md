@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: bfbff8fddd7cdf23
+generated-sha: e174aa913d850b5e
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -50,7 +50,7 @@ remote.
    ask it to run git in your checkout: an isolated reviewer is refused there and reviews blind. A reviewer that must
    run tests does so in its own isolated worktree, at your head (push the branch, then
    `git fetch` it there), never by changing into yours. Fix what it finds that is real, commit, and
-   run the same tests again as `bun scripts/agent-test.ts --base <the commit your last green run measured>` (it routes only what changed since that run, census included, so run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers.
+   run the same tests again as `bun scripts/agent-test.ts --base <the commit your last green run measured>` (it routes the text-dependents of only what changed since that run, and keeps the branch's own census rows, read at the merge base, so a sweep an earlier commit turned red is run again; run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
@@ -65,6 +65,7 @@ remote.
 7. **Merge pinned:** `bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
+   A release PR (the guide puts `ai-review-override` on it) merges by hand and never with `--auto`: pin it with `bun bin/rungate.ts verify-merge-ref --pr <PR> --by-hand`, then merge in the mode the repository's release guide names for it. When the tag sits on the release branch's commit that is `gh pr merge <PR> --merge --match-head-commit <sha>`, because a squash leaves that commit off main and the release cannot be published from it; where the guide says `--squash`, as for a final, it is that.
    A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
    `ai-review` check with no `Important` thread is carried replies, not a finding: reply to each thread, then `gh run rerun`
    the ai-review run. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
@@ -76,7 +77,10 @@ remote.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `bun bin/rungate.ts pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, push,
-   and pin again from step 7), `closed` (closed without merging: stop and
+   and pin again from step 7; but a line naming only `ai-review-answered (failure` means replies
+   are owed, not code (beside another failed check it says only "reply on each thread": fix that check from step 7 too): list and answer the threads with
+   `bun bin/rungate.ts ai-review-reply --pr <PR>` with this repository's owner/name as its
+   repo flag (`--list` first), never push for it, then run pr-wait again), `closed` (closed without merging: stop and
    say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:
    the line says which) or `held-by-review` (every check passed and the merge
    still waits; read the line's reason for which hold it is. `changes

@@ -38,7 +38,7 @@
  */
 
 import { readFileSync } from "fs";
-import { homedir } from "os";
+import { homedir, tmpdir } from "os";
 import { join, resolve, sep } from "path";
 import {
   hookRegistration,
@@ -343,6 +343,52 @@ export const liveScopePaths = (repoRoot: string) => scopePathsAt(repoRoot, homed
 export const liveUserSettingsPath = () => join(homedir(), ".claude", "settings.json");
 /** {@link settingsMentions} over this machine's user settings file. */
 export const liveUserSettingsMentions = (needle: string) => settingsMentions(liveUserSettingsPath(), needle);
+
+// ── What a test may ASSERT about this machine (#4163) ─────────────────────
+
+/**
+ * The one switch that lets a test assert on what the machine's own user
+ * settings hold. Unset, every `asserted*` reader below sees a machine with no
+ * user settings, so a laptop and a runner give the same verdict whatever
+ * `~/.claude/settings.json` registers; a test that asserted it was red on any
+ * machine that registers a hook, whatever the branch. Set to `1`, the reading
+ * is the live one and the assertion is real.
+ */
+export const ASSERT_LIVE_USER_SETTINGS_ENV = "RUNGATE_ASSERT_LIVE_USER_SETTINGS";
+
+/** True only when `env` opts in with exactly `1`: a blank or `0` is not an opt-in. */
+export const liveUserSettingsOptedIn = (env: Record<string, string | undefined> = process.env): boolean =>
+  env[ASSERT_LIVE_USER_SETTINGS_ENV] === "1";
+
+/**
+ * The home a test may assert against: the machine's own on opt-in, otherwise
+ * a directory that does not exist (never created), whose settings read as absent.
+ */
+export function assertedHome(env: Record<string, string | undefined> = process.env, home: string = homedir()): string {
+  return liveUserSettingsOptedIn(env) ? home : join(tmpdir(), `no-user-settings-${process.pid}`);
+}
+
+/** {@link liveUserSettingsMentions}, but `null` (absent) unless opted in. */
+export const assertedUserSettingsMentions = (
+  needle: string,
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+) => settingsMentions(join(assertedHome(env, home), ".claude", "settings.json"), needle);
+/** {@link liveWrongTree}, with the user scopes read only on opt-in. */
+export const assertedWrongTree = (
+  repoRoot: string,
+  owned: string[],
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+) => wrongTreeAt(repoRoot, assertedHome(env, home), owned);
+/** {@link liveTreeCensus}, with the user scopes read only on opt-in. */
+export const assertedTreeCensus = (
+  repoRoot: string,
+  registry: string[],
+  owned: string[],
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+) => treeCensusAt(repoRoot, assertedHome(env, home), registry, owned);
 
 /**
  * A path under `home` that is not a settings file, such as `~/.pai/hooks`.

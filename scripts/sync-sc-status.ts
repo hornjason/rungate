@@ -96,6 +96,8 @@ const reportMode = process.argv.includes("--report");
 /**
  * `--only SC-1,SC-2` (#2054): flip only these. Absent means every passing
  * criterion, as before. A flag with no value is a mistake, not "all".
+ * It also scopes the runs (#4129): only the test files crediting a named id
+ * run, and only named ids reach the conformity check.
  */
 const onlyIds: string[] | null = parseOnlyArg(process.argv.slice(2));
 
@@ -820,6 +822,20 @@ export function checkConformitySCs(uncheckedSCs: UncheckedSC[], root: string): C
 }
 
 /**
+ * Narrow the criteria a run measures to those `--only` names (#4129), so
+ * Step 3 runs only the test files crediting a named id.
+ */
+export function onlyScope<T extends { id: string }>(
+  unchecked: readonly T[],
+  only: readonly string[] | null,
+): T[] {
+  // `[]` falls through to the refusal at Step 5; it must not narrow to nothing here.
+  if (only === null || only.length === 0) return [...unchecked];
+  const want = new Set(only);
+  return unchecked.filter(s => want.has(s.id));
+}
+
+/**
  * Narrow the per-spec flip list to `only` (#2054). Returns the ids asked for
  * that are not passing as `missing`, so the caller refuses rather than
  * flipping zero and exiting clean — the same observable as a real tick.
@@ -1106,11 +1122,24 @@ if (isDirectExecution) {
   // run — not the credit, the conformity check, the duplicate warning or the
   // per-spec tally. Filtering one leg at a time left the next one reading
   // them (review rounds 2 and 3 of #2372); this is the one site upstream.
-  const unchecked = findUncheckedSCs(undefined, { authoredOnly: true });
-  if (unchecked.length === 0) {
+  const allUnchecked = findUncheckedSCs(undefined, { authoredOnly: true });
+  if (allUnchecked.length === 0) {
     console.log("All SCs are already checked off");
     process.exit(0);
   }
+  // #4129: `--only` scopes the RUNS, not only the flips. Every list below
+  // (the credit map, the untested list, the conformity check) is built from
+  // `unchecked`, so narrowing it here means Step 3 runs only the files that
+  // credit a named id. The filter is by id, across every spec that declares
+  // it, so an id declared in two specs still reaches `selectOnly`'s
+  // ambiguity refusal; an id no spec declares leaves nothing to pass, so
+  // `selectOnly` still reports it `missing`. `[]` (a flag with no value) is
+  // refused below, and null (no flag) keeps the whole set.
+  if (onlyIds !== null && onlyIds.length === 0) {
+    console.error("--only needs a comma-separated list of criterion ids");
+    process.exit(1);
+  }
+  const unchecked = onlyScope(allUnchecked, onlyIds);
 
   console.log(`Found ${unchecked.length} unchecked SCs across specs`);
 
@@ -1124,7 +1153,7 @@ if (isDirectExecution) {
 
     for (const [specFile, details] of driftResult.drifted) {
       for (const detail of details) {
-        console.log(`  DRIFT: ${detail.scId} in ${specFile} references ${detail.path} but file does not exist`);
+        console.log(`  DRIFT: ${detail.scId} in ${specFile} ${detail.present ? "says" : "references"} ${detail.path} ${detail.present ? "does not exist but it does" : "but file does not exist"}`);
         driftedSCs.add(scopedKey(specFile, detail.scId));
       }
     }
@@ -1265,6 +1294,18 @@ if (isDirectExecution) {
       passingSCs.delete(key);
       const scId = key.split("::")[1];
       console.log(`\n⚠️  Not flipping ${scId}: drifted (references nonexistent file)`);
+    }
+  }
+  // #4306: a criterion that names a retired file is not drift, but only a test
+  // that claims it may tick it. The conformity engine passing it on text alone
+  // would tick a criterion over a file that is gone (SC-2772).
+  for (const [specFile, details] of driftResult.retired) {
+    for (const detail of details) {
+      const key = scopedKey(specFile, detail.scId);
+      if (passingSCs.has(key) && !testedKeys.has(key)) {
+        passingSCs.delete(key);
+        console.log(`\n⚠️  Not flipping ${detail.scId}: names ${detail.path}, retired by ${detail.by}, and no test claims it`);
+      }
     }
   }
   for (const key of staleSCs) {

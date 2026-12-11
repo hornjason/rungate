@@ -294,6 +294,34 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     ).not.toContain("lib/untouched.ts");
   });
 
+  test("CF-3b (#4302): a change that is only rungate's own file claim reads MEASURED", () => {
+    // rungate names a claim `.claude/file-claims/<owner with / as ~>.json`. A
+    // pull request changing nothing else read UNMEASURED
+    // (CHANGED_FILES_UNREADABLE) on every round, so it could never go green.
+    const f = checkout();
+    const claim = ".claude/file-claims/w~4211-rg-w464.json";
+    mkdirSync(join(f.work, ".claude/file-claims"), { recursive: true });
+    writeFileSync(join(f.work, claim), "{}\n");
+    const git = (...a: string[]) => {
+      const r = Bun.spawnSync(["git", "-C", f.work, ...a], { env: GIT_ENV() });
+      expect(r.exitCode, `git ${a.join(" ")}`).toBe(0);
+    };
+    git("branch", "-f", "claim-base", "HEAD");
+    git("add", "-A");
+    git("commit", "-qm", "claim");
+    const r = runStep({ ...f, base: "claim-base" });
+    expect(r.code, `the step refused: ${r.stderr}`).toBe(0);
+    expect(readFileSync(f.dest, "utf-8").split("\n").filter(l => l.length > 0)).toEqual([claim]);
+
+    const scope = readAiReviewChangedFiles(f.dest);
+    const reading = readAiReviewFindings(
+      JSON.stringify({ verdict: "PASS", findings: [] }),
+      scope,
+    );
+    expect(reading.unmeasuredReasons).toEqual([]);
+    expect(reading.scopeDropped).toEqual([]);
+  });
+
   test("CF-4: a FAILED diff writes nothing at all, not an empty file", () => {
     // The issue's own words. `CHANGED_FILES_UNREADABLE` and
     // `CHANGED_FILES_EMPTY` are different facts with different fixes, and an

@@ -257,7 +257,7 @@ The `~/.rungate/` directory accumulates workflow state slugs with no archival me
 - [ ] GI-2: DISCOVERY_SCHEMA threshold.op has enum constraint matching schema.ts values
 - [ ] GI-3: DISCOVERY_SCHEMA evidenceMethod.type has enum constraint matching schema.ts values
 - [ ] GI-4: Enum values exported as const arrays from schema.ts (single source of truth)
-- [ ] GI-5: schema-parity.test.ts asserts DISCOVERY_SCHEMA enums match Zod enums
+- [ ] GI-5: schema-parity.test.ts asserts DISCOVERY_SCHEMA enums match Zod enums — RETIRED (ADR-051, #4218): see Deliberately not adopted
 - [ ] GI-6: Heal agent write prompts in ship.js route through writeWorkflowState() (not Write tool)
 - [ ] GI-7: SCHEMA-GUIDE.md references validated write path (not Write tool)
 - [ ] GI-8: writeWorkflowState() and workflow.test.ts use same parse strictness
@@ -363,7 +363,7 @@ leaves `smoke = 'PASS'`, which is the one thing the curl does establish.
 - [x] SC-1466: test/gate-check-audit.test.ts contains [no check warns without being on the list, no name on the list has quietly gained an assertion] — the warn-tier list fails in both directions so it cannot outlive what it describes
 - [x] SC-1467: lib/gate-check-audit.ts contains [WARN_TIER_CHECKS, STANDALONE_STUB_NAME] — one binding for the list and a separate category for the placeholder stub whose emptiness is asserted rather than assumed
 - [x] SC-1468: test/gate-check-audit.test.ts contains [the parse count matches the number of test( lines] — the positive control: a parser returning nothing would satisfy the whole audit vacuously
-- [x] SC-1469: workflows/ship.js not contains [s.environments.prod.rebuild = 'PASS'] — a container that answers a health check is recorded as SKIP with a reason rather than as a rebuild that happened
+- [ ] SC-1469: workflows/ship.js not contains [s.environments.prod.rebuild = 'PASS'] — a container that answers a health check is recorded as SKIP with a reason rather than as a rebuild that happened — RETIRED (ADR-051, #4198): see Deliberately not adopted
 - [x] SC-1470: test/gate-check-audit.test.ts contains [the same reading does NOT block when the rebuild says PASS] — the suppression the false verdict was switching off is executed from both sides
 
 ### What was broken to prove it
@@ -474,10 +474,10 @@ and the artefact and the recorder could then disagree with nothing to see it.
 - [x] SC-1580: test/ac-quality.test.ts contains [a goal whose keywords ARE covered scores above the threshold] — AC-3's control: without it a coverage function returning 0 for everything satisfies every firing case
 - [x] SC-1581: test/ac-quality.test.ts contains [nothing to ask is null, which is not the same as zero coverage] — a goal of nothing but short words has not been measured at 0%, it has not been measured
 - [x] SC-1582: test/ac-quality.test.ts contains [the reading is case-insensitive and ignores punctuation, as the goal is prose]
-- [x] SC-1583: test/prod-quinn-record.test.ts contains [a container Quinn PASS records PASS — the arm that did not exist] — and carries no skip reason, because a reason explains an absence
-- [x] SC-1584: test/prod-quinn-record.test.ts contains [a FAIL is a FAIL, and a SKIP from the agent keeps its own reason] — an unusable reply is a FAIL, which comes from the injected `quinnVerdictFor` rather than a reimplementation
-- [x] SC-1585: test/prod-quinn-record.test.ts contains [no container Quinn is a SKIP that says which case it was] — unreachable and unconfigured are different facts and the reasons are asserted distinguishable
-- [x] SC-1586: test/prod-quinn-record.test.ts contains [every reachable record satisfies prod-quinn-pass's contract] — asserted over the whole input matrix with PASS and FAIL both required to occur in it, because "the cases I thought of pass" is the wrong evidence for a check whose defect was that one outcome was reachable
+- [ ] SC-1583: test/prod-quinn-record.test.ts contains [a container Quinn PASS records PASS — the arm that did not exist] — and carries no skip reason, because a reason explains an absence
+- [ ] SC-1584: test/prod-quinn-record.test.ts contains [a FAIL is a FAIL, and a SKIP from the agent keeps its own reason] — an unusable reply is a FAIL, which comes from the injected `quinnVerdictFor` rather than a reimplementation
+- [ ] SC-1585: test/prod-quinn-record.test.ts contains [no container Quinn is a SKIP that says which case it was] — unreachable and unconfigured are different facts and the reasons are asserted distinguishable
+- [ ] SC-1586: test/prod-quinn-record.test.ts contains [every reachable record satisfies prod-quinn-pass's contract] — asserted over the whole input matrix with PASS and FAIL both required to occur in it, because "the cases I thought of pass" is the wrong evidence for a check whose defect was that one outcome was reachable
 
 ### What was broken to prove it (SC-1572..1586)
 
@@ -515,3 +515,17 @@ which is the row above it.
 - [x] SC-2520: lib/gate-check-audit.ts contains [unassertedWarnPaths,checksThatCannotFail]
 - [x] SC-2521: test/gate-check-audit.test.ts contains [the body-level predicate is blind to a warn-return path,the widened predicate names it]
 - [x] SC-2771: lib/gate-enforcement.ts contains [excludeArchivedRuns] — A run archived under `~/.rungate/.archive` never counts toward a gate's strike threshold.
+
+
+## Deliberately not adopted
+
+| Criterion | Reason in full |
+|---|---|
+| SC-1469 — `workflows/ship.js` not contains `s.environments.prod.rebuild = 'PASS'` | Retired by ADR-051 (#4198, CRC-M21). It read the record-env step of `workflows/ship.js`, which is deleted with the pipeline: a step that no longer exists cannot record a rebuild that did not happen. The gate checks of this spec stay. |
+| SC-1583 — `test/prod-quinn-record.test.ts` contains `a container Quinn PASS records PASS` | Retired by ADR-051 (#4206, CRC-M21). The test sliced the record-env step out of `workflows/ship.js` and executed it, and is deleted with the pipeline, so the criterion lost its only claim: a container Quinn PASS recorded as PASS, with no skip reason. |
+| SC-1584 | Retired by ADR-051 (#4206, CRC-M21), as SC-1583 was: its test is deleted with the pipeline it executed. It asserted a FAIL is a FAIL and a SKIP from the agent keeps its own reason, through the injected `quinnVerdictFor` rather than a reimplementation. |
+| SC-1585 | Retired by ADR-051 (#4206, CRC-M21), as SC-1583 was. It asserted no container Quinn is a SKIP that says which case it was: unreachable and unconfigured are told apart. |
+| SC-1586 | Retired by ADR-051 (#4206, CRC-M21), as SC-1583 was. It asserted every reachable record satisfies prod-quinn-pass's contract, over the whole input matrix with PASS and FAIL both required to occur in it. |
+| GI-5 | Retired by ADR-051 (#4218, CRC-M21). It was never ticked: its only reader, the `GI-5` block of `gates/schema-parity.test.ts`, sliced `DISCOVERY_SCHEMA` out of `workflows/ship.js` and compared its two enums with `THRESHOLD_OPS` and `EVIDENCE_METHOD_TYPES`. The block is deleted with the file it read, and the rest of that test file stays. |
+
+If a lane records a rebuild that did not happen, it is a new criterion with its own evidence.

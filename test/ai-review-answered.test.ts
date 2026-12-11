@@ -415,7 +415,7 @@ esac
   }
 }
 
-const graphqlThreads = (threads: AnsweredThread[]) => ({
+const graphqlThreads = (threads: AnsweredThread[], isResolved = true) => ({
   data: {
     repository: {
       pullRequest: {
@@ -425,7 +425,7 @@ const graphqlThreads = (threads: AnsweredThread[]) => ({
             id: `T${i}`,
             path: "a.ts",
             line: 3,
-            isResolved: true,
+            isResolved,
             comments: {
               nodes: [
                 { body: t.body, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: t.commitOid } },
@@ -476,6 +476,28 @@ describe("ai-review-answered: the script sets the status", () => {
       trigger: "reply",
     });
     expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+  });
+
+  // #4289 (CRC-B8): the job log prints the same lines `ai-review-reply --list` does, open-but-answered threads included.
+  test("the job log names an open thread that owes no reply as a resolve line, and the status stays success", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered but open", { replies: [person("ok")] })], false),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+    });
+    expect(r.out).toContain("T0 a.ts:3 Answered but open resolve (answered)");
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("control: the same thread, resolved, adds no line to the log", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered but open", { replies: [person("ok")] })], true),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+    });
+    expect(r.out).not.toContain("resolve (");
   });
 
   test("an unreadable thread list sets error, and exits 0 because the status carries the reading", () => {
@@ -596,6 +618,59 @@ describe("ai-review-answered: a reply reads the head's measured round (#4022)", 
 
   test("control: a ledger with no round for the head, on the same gh, is still 'no measured round'", () => {
     const r = runScript({ threads: answered(), runs: ranOk, comments: [[other], [LEDGER(OLD)]], trigger: "reply", oldGh: true });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("no measured round");
+  });
+
+  // #4234: the round shape fleetglass #470's ledger carries at the head the status
+  // read "no measured round" on (head 3f2359549, rungate 0.8.61): the sixteen keys its
+  // rounds carry (none named `measured`; the writer can also record `unchanged`,
+  // `remedies_dropped` and `unmeasured`), with three rounds on the one head.
+  const REAL_ROUND = (verdict: string, findings: unknown) => ({
+    at: "2026-12-09T18:40:00Z",
+    sha: HEAD,
+    merge: "",
+    run: "48355723622",
+    attempt: 1,
+    identity: "file+text+summary@v1",
+    version: "0.8.61",
+    round: 2,
+    turns: 12,
+    verdict,
+    review_scope: "full",
+    scope_reads: 3,
+    digest: "d",
+    base: OLD,
+    findings,
+    posted: 0,
+  });
+  const realLedger = (rounds: unknown[]) => ({
+    id: 1,
+    body: `<!-- rungate:ai-review-ledger:v1 -->\n\`\`\`json\n${JSON.stringify({ truncated: 0, rounds })}\n\`\`\``,
+    user: { login: "github-actions[bot]", type: "Bot" },
+  });
+
+  for (const oldGh of [false, true]) {
+    test(`rounds in the writer's own shape, verdict PASS, on a success run: covered (oldGh ${oldGh})`, () => {
+      const r = runScript({
+        threads: answered(),
+        runs: ranOk,
+        comments: [[other], [realLedger([REAL_ROUND("BLOCK", [{}]), REAL_ROUND("PASS", []), REAL_ROUND("PASS", [{}, {}])])]],
+        trigger: "reply",
+        oldGh,
+      });
+      expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+      expect(r.status!.description).not.toContain("no measured round");
+    });
+  }
+
+  test("control: a round with a null findings payload is still 'no measured round'", () => {
+    const r = runScript({
+      threads: answered(),
+      runs: ranOk,
+      comments: [[other], [realLedger([REAL_ROUND("PASS", null)])]],
+      trigger: "reply",
+    });
     expect(r.status).toMatchObject({ state: "error" });
     expect(r.status!.description).toContain("no measured round");
   });
@@ -1007,5 +1082,126 @@ describe("CRC-B18: the script reads the head's file and the pull request's commi
   test("a removal in another file is not this file's removal", () => {
     const r = run(base({ commits: { [COMMIT_FIX]: { files: [{ filename: "b.ts", patch: patch(CITED) }] }, [HEAD]: { files: [] } } }));
     expect(r.status).toMatchObject({ state: "failure" });
+  });
+});
+
+/**
+ * Covers CRC-B19 (CODE-REVIEW-CONVERGENCE-SPEC.md): after a reply with no new
+ * push, `ai-review-answered` reads the head's latest measured round from the
+ * ledger and counts the reply, and says "no measured round" only when the
+ * ledger holds no measured round for that head. The ledger below is modelled on
+ * fleetglass PR #222's of 2026-12-07 (synthetic shas): a round on an earlier
+ * head and two on the reviewed head, an attempt and its re-run. The two cases
+ * that decide a covered head run with `oldGh`, a `gh` that refuses `--slurp`
+ * (the cause on #222, #4022), so putting the flag back turns them red.
+ */
+describe("CRC-B19: a reply with no new push is counted against the head's latest measured round", () => {
+  const ranOk = { workflow_runs: [{ id: 47895999887, name: "AI Review", status: "completed", conclusion: "success" }] };
+  const ledgerOf = (rounds: unknown[]) => ({
+    id: 1,
+    body: `<!-- rungate:ai-review-ledger:v1 -->\n\`\`\`json\n${JSON.stringify({ truncated: 0, rounds })}\n\`\`\``,
+    user: { login: "github-actions[bot]", type: "Bot" },
+  });
+  const round = (sha: string, n: number, findings: unknown = []) => ({ round: n, sha, findings, verdict: "BLOCK" });
+  const infoThread = (replies: AnsweredThread["replies"]): AnsweredThread => ({
+    body: `**info** — A pre-existing comparator\n\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} info -->\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from("i").toString("base64")} -->`,
+    replies,
+    commitOid: HEAD,
+  });
+  const twoRounds = [round(OLD, 1), round(HEAD, 2), round(HEAD, 2)];
+
+  test("every thread replied to: success, never \"no measured round\"", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("Fixed in abc1234")] }), finding("B", { replies: [person("Intentional: x")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+      oldGh: true,
+    });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+    expect(r.status!.description).not.toContain("no measured round");
+  });
+
+  test("one thread still unreplied: failure naming the count, not error", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("Fixed in abc1234")] }), finding("B")]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+    });
+    expect(r.status).toMatchObject({ state: "failure" });
+    expect(r.status!.description).toContain("1 thread(s) owe a reply");
+  });
+
+  test("a later measured round counts when an earlier round on the same head was not measured", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("Fixed in abc1234")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf([round(HEAD, 2, null), round(HEAD, 2)])]],
+      trigger: "reply",
+    });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("the ledger on a later page of comments is read the same way", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("Fixed in abc1234")] })]),
+      runs: ranOk,
+      comments: [[{ id: 2, body: "a human comment", user: { login: "someone", type: "User" } }], [ledgerOf(twoRounds)]],
+      trigger: "reply",
+      oldGh: true,
+    });
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("\"no measured round\" is reported when the ledger holds none for the head", () => {
+    const other = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("ok")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf([round(OLD, 1)])]],
+      trigger: "reply",
+    });
+    expect(other.status).toMatchObject({ state: "error" });
+    expect(other.status!.description).toContain("no measured round");
+    const unmeasured = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("ok")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf([round(HEAD, 1, null)])]],
+      trigger: "reply",
+    });
+    expect(unmeasured.status).toMatchObject({ state: "error" });
+    expect(unmeasured.status!.description).toContain("no measured round");
+  });
+
+  test("a ledger that could not be read is named as unread, not as holding no round", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("A", { replies: [person("ok")] })]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+      commentsFail: true,
+    });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("ledger not read");
+    expect(r.status!.description).not.toContain("no measured round");
+  });
+
+  test("a thread of info severity is never error: unreplied it is failure, replied it is success", () => {
+    const owed = runScript({
+      threads: graphqlThreads([infoThread([])]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+    });
+    expect(owed.status).toMatchObject({ state: "failure" });
+    expect(owed.status!.description).toContain("1 thread(s) owe a reply");
+    const answered = runScript({
+      threads: graphqlThreads([infoThread([person("Unimportant: pre-existing")])]),
+      runs: ranOk,
+      comments: [[ledgerOf(twoRounds)]],
+      trigger: "reply",
+    });
+    expect(answered.status).toMatchObject({ state: "success" });
   });
 });

@@ -786,9 +786,11 @@ edit or drop on that pull request.
       placement: Phase 11
       proved-by: test/live-board-diff-decision.test.ts "SC-2850: an item short at the merge base too is inherited, and one the merge base reads met stays the pull request's"
       fingerprint: 7a385dbf
-- [ ] SC-2851: Every case in the required `test` whose verdict reads a source outside the tree (the GitHub API, the npm registry) is named in one declared list; a pull request's or push's required `test` runs a declared case only under SC-2850's merge-base rule, and otherwise it runs in `release.yml` or as a reading on main; the SC-823 registry cases are on the list; and a non-required CI job runs the suite with network access refused and goes red naming every case whose verdict changes that the list does not name (ADR-048) (behavioral)
+- [x] SC-2851: Every case in the required `test` whose verdict reads a source outside the tree (the GitHub API, the npm registry) is named in one declared list; a pull request's or push's required `test` runs a declared case only under SC-2850's merge-base rule, and otherwise it runs in `release.yml` or as a reading on main; the SC-823 registry cases are on the list; and a non-required CI job runs the suite with network access refused and goes red naming every case whose verdict changes that the list does not name (ADR-048) (behavioral)
       needs: test
       placement: Phase 11
+      proved-by: test/protect-merge-base.test.ts "SC-2851: PROTECT-1 is read under the merge-base rule"
+      fingerprint: 280bf053
 - [x] SC-2852: An issue declares it serves no criterion when its title or body contains the words `serves no criterion`, in any letter case; the words with any other spelling still answer nothing and are named by `nearMissDeclaration`, and the label, `criteria-named` and `closing-references` read that one decider (ADR-048; amends SC-2609's exact-literal rule) (behavioral)
       needs: test
       placement: Phase 11
@@ -804,15 +806,21 @@ edit or drop on that pull request.
       placement: Phase 11
       proved-by: test/board-ready-rule.test.ts "SC-2854 (#3912): Ready's depth has a floor at the lanes' total workers (board.readyFloor)"
       fingerprint: be1dd49e
-- [ ] SC-2855: `rungate upgrade <version>`, run in a consumer, sets the rungate pin in `package.json` and `bun.lock`, runs that version's `scaffold . --fix`, opens one pull request labelled `rungate-upgrade` that carries both changes, and files no issue; a version the registry does not serve is refused, and a run that cannot push prints UNMEASURED and names the missing credential (ADR-050) (behavioral)
+- [x] SC-2855: `rungate upgrade <version>`, run in a consumer, sets the rungate pin in `package.json` and `bun.lock`, runs that version's `scaffold . --fix`, opens one pull request labelled `rungate-upgrade` that carries both changes, and files no issue; a version the registry does not serve is refused, and a run that cannot push prints UNMEASURED and names the missing credential (ADR-050) (behavioral)
       needs: test
       placement: Phase 12
-- [ ] SC-2856: `rungate upgrade --check` prints the consumer's pin beside its channel's dist-tag; the channel is `latest`, or `next` when the consumer's committed config opts in; the line reads CURRENT, or BEHIND with the number of releases between, and an unreadable registry reads UNMEASURED (ADR-050) (behavioral)
+      proved-by: test/rungate-upgrade.test.ts "SC-2855: opens one labelled pull request carrying the pin, the lock and the re-scaffold, and files no issue"
+      fingerprint: da73d5ca
+- [x] SC-2856: `rungate upgrade --check` prints the consumer's pin beside its channel's dist-tag; the channel is `latest`, or `next` when the consumer's committed config opts in; the line reads CURRENT, or BEHIND with the number of releases between, and an unreadable registry reads UNMEASURED (ADR-050) (behavioral)
       needs: test
       placement: Phase 12
-- [ ] SC-2857: The generated Renovate rule for the rungate pin follows the consumer's channel, with no weekly schedule and no `minimumReleaseAge` for rungate, because a candidate's soak is its age gate; every other package keeps ADR-031's weekly policy (ADR-050; amends ADR-031 Decision 2) (behavioral)
+      proved-by: test/rungate-upgrade-check.test.ts "SC-2856: upgrade --check reads the pin against its channel"
+      fingerprint: 2abdc167
+- [x] SC-2857: The generated Renovate rule for the rungate pin follows the consumer's channel, with no weekly schedule and no `minimumReleaseAge` for rungate, because a candidate's soak is its age gate; every other package keeps ADR-031's weekly policy (ADR-050; amends ADR-031 Decision 2) (behavioral)
       needs: test
       placement: Phase 12
+      proved-by: test/scaffold-renovate-config.test.ts "SC-2857: the rungate pin's Renovate rule follows the consumer's channel and has no weekly window"
+      fingerprint: 3bde5488
 - [x] SC-2858: `scaffold --setup` lists `RUNGATE_UPGRADE_TOKEN` as a person step, read by name from the repository's secret list, and a consumer whose `rungate-upgrade.yml` would push nothing reads OWED, never `SETUP: nothing owed` (ADR-050) (behavioral)
       needs: test
       placement: Phase 12

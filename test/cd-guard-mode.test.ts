@@ -20,7 +20,8 @@
  *
  * AC-11 did NOT move. `~/.claude/settings.json` is machine state no PR
  * carries, and this branch still does not touch it — which is the honest
- * limit of what "registered" means here.
+ * limit of what "registered" means here. AC-11 is asserted only when
+ * RUNGATE_ASSERT_LIVE_USER_SETTINGS=1 names the machine (#4163).
  *
  * ## What was actually missing
  *
@@ -66,7 +67,7 @@ import {
   topLevelCdRewrite,
 } from "../lib/top-level-cd";
 import { isHarnessProject } from "../lib/harness-project";
-import { liveUserSettingsMentions, settingsMentions } from "./helpers/user-settings";
+import { assertedUserSettingsMentions, settingsMentions } from "./helpers/user-settings";
 
 const ROOT = join(import.meta.dir, "..");
 const HOOK = join(ROOT, "hooks", "TopLevelCdGuard.hook.ts");
@@ -317,12 +318,33 @@ describe("#992 — one decider, and registered where the repo can see it", () =>
     // `~/.claude/settings.json`, which no PR carries and which 45 other
     // hooks share, so it stays a separate, deliberate action.
     //
-    // Stated as a reading rather than a promise. If a future change
-    // registers it at user level this arm says so on the author's machine
-    // and is simply absent on a runner — recorded as a limit, not hidden.
+    // Stated as a reading rather than a promise. Asserted only when
+    // RUNGATE_ASSERT_LIVE_USER_SETTINGS=1 names the machine (#4163): a
+    // machine that registers the guard at user level made this red on every
+    // branch. Without the opt-in the arm is absent, the same on a laptop and
+    // on a runner — recorded as a limit, not hidden.
     // A count, never the file: a failing `not.toContain` prints its whole
     // subject (#2786), and the count is taken inside the helper (#2792).
-    assertNoUserRegistration(liveUserSettingsMentions(GUARD));
+    assertNoUserRegistration(assertedUserSettingsMentions(GUARD));
+  });
+
+  test("#4163: AC-11 reads the machine's user settings only on opt-in", () => {
+    const home = mkdtempSync(join(tmpdir(), "rg-4163-cd-home-"));
+    try {
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      writeFileSync(
+        join(home, ".claude", "settings.json"),
+        JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "bun /x/TopLevelCdGuard.hook.ts" }] }] } }),
+      );
+      expect(assertedUserSettingsMentions(GUARD, {}, home), "no opt-in, yet the file was read").toBeNull();
+      expect(assertedUserSettingsMentions(GUARD, { RUNGATE_ASSERT_LIVE_USER_SETTINGS: "1" }, home)).toBe(1);
+      expect(() => assertNoUserRegistration(assertedUserSettingsMentions(GUARD, {}, home))).not.toThrow();
+      expect(() =>
+        assertNoUserRegistration(assertedUserSettingsMentions(GUARD, { RUNGATE_ASSERT_LIVE_USER_SETTINGS: "1" }, home)),
+      ).toThrow(/registers TopLevelCdGuard/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("#2786: AC-11's reading counts where the guard is registered, and its failure prints no text from the file", () => {

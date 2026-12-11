@@ -338,7 +338,7 @@ export async function main(
     return {
       code: 0,
       lines: [
-        `${COMMAND}: MET — no board write by a person since ${verdict.since} ` +
+        `${COMMAND}: MET — no board write by a person, and none that no pipeline run accounts for, since ${verdict.since} ` +
           `(${verdict.read} writes read on ${issues} issues in the ${prefix} family${inversion})`,
       ],
     };

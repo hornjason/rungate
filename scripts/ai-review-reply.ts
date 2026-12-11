@@ -8,11 +8,24 @@
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>" \
  *     [--population <N>,<M> --search "<text>"]
+ *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
+ *     --word Intentional --split <N> --reason "<text>"
+ *
+ * `--split <N>` (#4305, CRC-N4) is for a finding a Decisions ruling split into
+ * its own open issue #N. It posts the reply the split gate reads
+ * (`lib/ai-review-split.ts`): `split to #N` and the thread's `file:line`, as the
+ * board's pipeline account, on a thread that may already hold an answer. It
+ * refuses, posting nothing, when #N is closed, is a pull request, was not opened
+ * by that account, or when the gate would not demote on the reply; after the
+ * post it reads the threads again and exits non-zero unless the gate does.
  *
  * Which threads owe, and in which form, is `owedReplies` in
  * `lib/scaffold/ai-review-findings.ts`: the decision the `ai-review-answered`
  * status is written from. Nothing here decides it again. `--list` prints the
- * same lines the status job's log prints, from the same `owingLine`.
+ * same lines the status job's log prints, from the same `openFindingLines`:
+ * threads that owe a reply, and open ones that owe none but still need
+ * resolving (#4289). While the head's AI Review has not finished, `--list`
+ * says so and exits non-zero rather than print the all-clear.
  *
  * One call is one reply on one thread, with its own reason. There is no bulk
  * answer: this removes the guessing about which reply a thread wants, and the
@@ -26,13 +39,22 @@
 
 import { spawnSync } from "node:child_process";
 
+import { findingFromThreadKey, splitDemotionFromThreads } from "../lib/ai-review-split";
+import { threadKeysFrom } from "../lib/ai-review-threads";
+import { readPipelineAccount } from "../lib/config-readers";
+import { nextCursor } from "../lib/graphql-cursor";
 import { replyDisposition } from "../lib/finding-reply-disposition";
 import {
+  answeredStatus,
+  openFindingLines,
   owedReplies,
-  owingLine,
   populationDeclared,
 } from "../lib/scaffold/ai-review-findings";
-import { citedTextReader, readThreads } from "./ai-review-answered";
+import { citedTextReader, readHead, readHeadReviewState, readThreads } from "./ai-review-answered";
+
+/** What `--list` ends with after the threads, and what a refusal points at (#4305). */
+export const SPLIT_HINT =
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> --reason "<why>"';
 
 /** The one exit code for every refusal. */
 export const REPLY_REFUSED = 1;
@@ -52,6 +74,8 @@ type Args =
       word: (typeof WORDS)[number];
       reason: string;
       population: { sites: number; defective: number; search: string } | null;
+      /** #4305: the open successor issue the finding was split into. */
+      split: number | null;
     }
   | { error: string };
 
@@ -64,6 +88,7 @@ export function parseArgs(argv: string[]): Args {
   let reason: string | null = null;
   let population: string | null = null;
   let search: string | null = null;
+  let split: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--list") {
@@ -79,6 +104,7 @@ export function parseArgs(argv: string[]): Args {
     else if (a === "--reason") reason = v;
     else if (a === "--population") population = v;
     else if (a === "--search") search = v;
+    else if (a === "--split") split = v;
     else return { error: `unknown argument ${a}` };
   }
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: "--repo owner/name is required" };
@@ -86,7 +112,7 @@ export function parseArgs(argv: string[]): Args {
   if (!Number.isSafeInteger(n) || n < 1 || String(n) !== pr) return { error: `--pr needs a number, got ${JSON.stringify(pr)}` };
 
   if (list) {
-    if (thread !== "" || word !== null || reason !== null || population !== null || search !== null) {
+    if (thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null) {
       return { error: "--list takes no other argument: one thing per call" };
     }
     return { mode: "list", repo, pr: n };
@@ -107,11 +133,22 @@ export function parseArgs(argv: string[]): Args {
     if (search.trim() === "") return { error: "--search is required with --population: it is what lets the next reader re-run it" };
     parsed = { sites, defective, search: search.trim() };
   }
-  return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed };
+  let splitIssue: number | null = null;
+  if (split !== null) {
+    splitIssue = Number.parseInt(split, 10);
+    if (!Number.isSafeInteger(splitIssue) || splitIssue < 1 || String(splitIssue) !== split) {
+      return { error: `--split needs an issue number, got ${JSON.stringify(split)}` };
+    }
+    if (canonical !== "Intentional") return { error: "--split goes with --word Intentional: a split leaves the finding for now, and that is what Intentional says" };
+    if (parsed !== null) return { error: "--split and --population do not go together" };
+  }
+  return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed, split: splitIssue };
 }
 
 /** The reply's body: `<Word>: <reason>`, then the population line when given. */
-export function replyBody(a: Extract<Args, { mode: "reply" }>): string {
+export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string): string {
+  // The gate reads `split to #N` and, from the reply or the issue, the thread's `file:line` (#4226): write both.
+  if (a.split !== null && quoted !== undefined) return `${a.word}: split to #${a.split} (${quoted}): ${a.reason}`;
   const head = `${a.word}: ${a.reason}`;
   return a.population === null
     ? head
@@ -127,33 +164,221 @@ function refuse(message: string): number {
   return REPLY_REFUSED;
 }
 
+/**
+ * `--list` (#4289, CRC-B8). The all-clear prints only for a head whose review
+ * finished AND covered it, and whose finding threads are all answered and
+ * resolved. Every read that fails refuses with its reason; none falls through.
+ *
+ * Order matters: the head's run state is read BEFORE the threads, so a thread
+ * the finished review posted is in the list read after it.
+ */
+function listMode(args: Extract<Args, { mode: "list" }>): number {
+  const headSha = gh(["api", `repos/${args.repo}/pulls/${args.pr}`, "--jq", ".head.sha"]);
+  const sha = headSha.stdout.trim();
+  if (headSha.status !== 0 || !/^[0-9a-f]{40}$/.test(sha)) {
+    return refuse("the head sha was not read, so whether its review finished is UNMEASURED");
+  }
+  const state = readHeadReviewState(args.repo, sha);
+  if ("reason" in state) return refuse(`UNMEASURED: ${state.reason}`);
+  // #4347: an unfinished review cannot change the threads already on the PR, so they are listed before the
+  // refusal, as on #4305's uncovered path. The all-clear is never printed on this path.
+  let uncovered: string | null = null;
+  if (state.state === "unfinished") {
+    uncovered = `the head's review has not finished on ${sha}: ${state.why}. Threads may still be posted; list again when it has.`;
+  } else {
+    // What the status reads: a review that ended failure, or success with no measured round, covers nothing.
+    const facts = readHead(args.repo, args.pr, sha);
+    if ("reason" in facts) return refuse(`UNMEASURED: AI Review not read: ${facts.reason}`);
+    const covered = answeredStatus({ trigger: "review", threads: [], head: facts, headSha: sha });
+    // #4305: a head no review covered is where a finding gets split, and the split needs the thread ids, so
+    // the open threads are listed before the refusal. The all-clear is never printed on this path.
+    uncovered =
+      covered.write && covered.state !== "success"
+        ? covered.description.startsWith("No review covered this head")
+          ? `UNMEASURED: ${covered.description.replace(/\s*re-run the review\.?$/i, "").replace(/\.+$/, "")}. ` +
+            "A push starts a new review round; the same head's review is not replayed."
+          : `UNMEASURED: ${covered.description}`
+        : null;
+  }
+  const read = readThreads(args.repo, args.pr);
+  if (!("threads" in read)) return refuse(uncovered ?? `review threads not read: ${read.reason}`);
+  const open = openFindingLines(read.threads, citedTextReader(args.repo, args.pr, sha));
+  if (open.status === "UNMEASURED") return refuse(uncovered ?? `UNMEASURED: threads not read: ${open.reason}`);
+  if (open.lines.length === 0 && uncovered === null) console.log("ai-review-reply: no thread owes a reply.");
+  for (const line of open.lines) console.log(line);
+  if (open.lines.length > 0) console.log(SPLIT_HINT);
+  return uncovered === null ? 0 : refuse(uncovered);
+}
+
+/** One review thread with what the split gate reads and `readThreads` drops: reply logins and the line first cited. */
+interface SplitReadThread {
+  id: string;
+  path: string | null;
+  line: number | null;
+  /** The line the finding was posted on, when a later push has moved `line`. */
+  originalLine: number | null;
+  body: string;
+  replies: { body: string; login: string }[];
+}
+
+const SPLIT_THREADS_QUERY =
+  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine comments(first:50){nodes{body author{login}}}}}}}}";
+
+/** The same threads `readThreads` reads (same query shape), with the fields the split gate needs. */
+function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[] } | { reason: string } {
+  const [owner, name] = repo.split("/") as [string, string];
+  const threads: SplitReadThread[] = [];
+  let cursor = "";
+  for (let page = 1; page <= 20; page++) {
+    const call = ["api", "graphql", "-f", `query=${SPLIT_THREADS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`];
+    if (cursor !== "") call.push("-f", `cursor=${cursor}`);
+    const r = gh(call);
+    if (r.status !== 0) return { reason: `the GraphQL query failed on page ${page}` };
+    let res: any;
+    try {
+      res = JSON.parse(r.stdout);
+    } catch {
+      return { reason: `the GraphQL response on page ${page} was not JSON` };
+    }
+    const conn = res?.data?.repository?.pullRequest?.reviewThreads;
+    if (res?.errors || !Array.isArray(conn?.nodes)) return { reason: `no thread list on page ${page}` };
+    for (const node of conn.nodes) {
+      const comments: any[] = Array.isArray(node?.comments?.nodes) ? node.comments.nodes : [];
+      if (comments.some(c => typeof c !== "object" || c === null)) return { reason: `a comment on page ${page} was null, so it was not read` };
+      threads.push({
+        id: typeof node?.id === "string" ? node.id : "",
+        path: typeof node?.path === "string" ? node.path : null,
+        // `line` first, as `--list` prints it; `originalLine` is where the finding was posted.
+        line: typeof node?.line === "number" ? node.line : typeof node?.originalLine === "number" ? node.originalLine : null,
+        originalLine: typeof node?.originalLine === "number" ? node.originalLine : null,
+        body: typeof comments[0]?.body === "string" ? comments[0].body : "",
+        replies: comments.slice(1).map(c => ({ body: typeof c.body === "string" ? c.body : "", login: String(c.author?.login ?? "") })),
+      });
+    }
+    const next = nextCursor(conn.pageInfo);
+    if (next.kind === "done") return { threads };
+    if (next.kind === "unreadable") return { reason: `page ${page}: ${next.why}` };
+    cursor = next.cursor;
+  }
+  return { reason: "more than 20 pages of review threads" };
+}
+
+/**
+ * `--split <N>` (#4305). Everything the gate's four rules need is checked here
+ * before the post, by the gate itself run over the thread list as it will read
+ * once the reply is there, so a reply the gate would not honour is never posted.
+ */
+function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): number {
+  const account = readPipelineAccount(process.cwd());
+  if (account === null) return refuse("board.pipelineAccount is not configured, so no reply is trusted as a split and none is posted");
+  const who = gh(["api", "user", "--jq", ".login"]);
+  const login = who.stdout.trim();
+  if (who.status !== 0 || login === "") return refuse("the account this token posts as was not read, so nothing is posted");
+  if (login.toLowerCase() !== account.toLowerCase()) {
+    return refuse(`this token posts as ${login}, and the split gate trusts only ${account}'s reply: nothing is posted. Post as ${account}.`);
+  }
+
+  const issueRead = gh(["api", `repos/${args.repo}/issues/${args.split}`]);
+  let issue: any;
+  try {
+    if (issueRead.status !== 0) throw new Error("read failed");
+    issue = JSON.parse(issueRead.stdout);
+  } catch {
+    return refuse(`#${args.split} could not be read on ${args.repo}, so nothing is posted`);
+  }
+  if (issue?.pull_request !== undefined && issue?.pull_request !== null) return refuse(`#${args.split} is a pull request, not an issue: the gate does not count it as a successor`);
+  if (issue?.state !== "open") return refuse(`#${args.split} is ${String(issue?.state)}, not open: the gate demotes only while the successor is open`);
+  if (String(issue?.user?.login ?? "").toLowerCase() !== account.toLowerCase()) {
+    return refuse(`#${args.split} was opened by ${String(issue?.user?.login ?? "(unknown)")}, not ${account}: the gate counts only a successor the pipeline account opened`);
+  }
+
+  const read = readSplitThreads(args.repo, args.pr);
+  if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
+  const thread = read.threads.find(t => t.id === args.thread);
+  if (thread === undefined) return refuse(`no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list`);
+  const keys = threadKeysFrom(thread.body);
+  if (keys.length !== 1) {
+    return refuse(
+      keys.length === 0
+        ? `thread ${args.thread} is not a finding thread (no key), so there is no finding to split`
+        : `thread ${args.thread} holds ${keys.length} findings, and the gate cannot tell which one a reply split: nothing is posted`,
+    );
+  }
+  const asFinding = findingFromThreadKey(keys[0]!, thread.path ?? "", thread.line);
+  if ("reason" in asFinding) return refuse(asFinding.reason);
+  const { finding, lineText } = asFinding;
+
+  // A push may have moved the line since the thread was posted, and the gate judges the finding at whichever
+  // line its round cites: quote the current line and the line it was posted on (`quotesFileLine` reads either).
+  const quoted = [thread.line, thread.originalLine]
+    .filter((n, i, all): n is number => n !== null && all.indexOf(n) === i)
+    .map(n => `${finding.file}:${n}`)
+    .join(", ");
+  const body = replyBody(args, quoted === "" ? `${finding.file}:${finding.line}` : quoted);
+  if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
+
+  const gateOver = (threads: SplitReadThread[]) => {
+    const text = JSON.stringify(
+      threads
+        .filter(t => t.id === args.thread)
+        .map(t => ({
+          id: t.id,
+          body: t.body,
+          replies: t.replies,
+          issues: { [String(args.split)]: { state: issue.state, body: issue.body ?? "", author: issue.user?.login, pullRequest: false } },
+        })),
+    );
+    return splitDemotionFromThreads(text, account, () => lineText)(finding);
+  };
+  const planned = gateOver(read.threads.map(t => (t.id === args.thread ? { ...t, replies: [...t.replies, { body, login }] } : t)));
+  if (!planned.demote) return refuse(`the split gate would not demote on this reply, so nothing is posted: ${planned.reason}`);
+
+  // CI's carry step reads at most ten distinct `split to #N` issues, sorted as strings (ai-review-step.ts, `unique | .[:10]`):
+  // a reply naming an issue outside those ten demotes nothing there, so the tool must not call it done.
+  const named = new Set<string>([String(args.split)]);
+  for (const t of read.threads) for (const r of [...t.replies]) for (const m of r.body.matchAll(/split to #(\d+)/gi)) named.add(m[1]!);
+  const carried = [...named].sort().slice(0, 10);
+  if (!carried.includes(String(args.split))) {
+    return refuse(`the CI carry step reads only ten distinct split-to issues per PR (` + carried.map(n => `#` + n).join(", ") + `), and #${args.split} is not among them, so the reply would not demote there: nothing is posted`);
+  }
+
+  const post = gh(["api", "graphql", "-f", `query=${POST_REPLY_MUTATION}`, "-f", `id=${args.thread}`, "-f", `body=${body}`]);
+  if (post.status !== 0) return refuse(`could not post the reply, nothing was posted: ${(post.stderr ?? "").trim()}`);
+
+  const reread = readSplitThreads(args.repo, args.pr);
+  if (!("threads" in reread)) return refuse(`reply posted, but the threads could not be read again: ${reread.reason}`);
+  const after = gateOver(reread.threads);
+  if (!after.demote) return refuse(`reply posted, but the split gate does not demote on the re-read: ${after.reason}`);
+  console.log(`ai-review-reply: split reply posted on ${args.thread}; split gate demote: true: ${after.reason}`);
+  return 0;
+}
+
 export function main(argv: string[]): number {
   const args = parseArgs(argv);
   if ("error" in args) return refuse(args.error);
 
+  if (args.mode === "list") return listMode(args);
+  if (args.split !== null) return splitMode(args as Extract<Args, { mode: "reply" }> & { split: number });
+
   const read = readThreads(args.repo, args.pr);
   if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
-  // CRC-B18: the same reader the status uses, so --list and the status read one decision.
+  // CRC-B18: the same reader the status uses, so a reply and the status read one decision.
   const headSha = gh(["api", `repos/${args.repo}/pulls/${args.pr}`, "--jq", ".head.sha"]);
   const citedText =
     headSha.status === 0 && /^[0-9a-f]{40}$/.test(headSha.stdout.trim())
       ? citedTextReader(args.repo, args.pr, headSha.stdout.trim())
       : undefined;
+
   const before = owedReplies(read.threads, citedText);
   if (before.status === "UNMEASURED") return refuse(`replies not read: ${before.reason}`);
-
-  if (args.mode === "list") {
-    if (before.owing.length === 0) console.log("ai-review-reply: no thread owes a reply.");
-    for (const o of before.owing) console.log(owingLine(read.threads[o.index]!, o.form));
-    return 0;
-  }
 
   const target = before.owing.find(o => read.threads[o.index]!.id === args.thread);
   if (target === undefined) {
     const known = read.threads.some(t => t.id === args.thread);
     return refuse(
       known
-        ? `thread ${args.thread} owes no reply, so nothing is posted. List the threads that do: rungate ai-review-reply --list`
+        ? `thread ${args.thread} owes no reply, so nothing is posted. List the threads that do: rungate ai-review-reply --list. ` +
+          "A finding split into its own issue takes --split <N>, on a thread that is already answered too."
         : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads that owe: rungate ai-review-reply --list`,
     );
   }

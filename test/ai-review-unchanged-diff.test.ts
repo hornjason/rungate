@@ -123,6 +123,7 @@ dir=${JSON.stringify(dir)}
 printf '%s\\n' "$*" >> "$dir/curl-argv.txt"
 case "$*" in
   *"-X PATCH"*) cat > "$dir/patch.json"; printf '{}' ;;
+  *"/actions/runs/"*"/attempts/"*) all="$*"; n="\${all##*/attempts/}"; n="\${n%% *}"; [ -f "$dir/attempt-$n-conclusion.txt" ] || exit 22; printf '{"conclusion":"%s"}' "$(cat "$dir/attempt-$n-conclusion.txt")" ;;
   *"/actions/runs/"*) [ -f "$dir/conclusion.txt" ] || exit 22; printf '{"conclusion":"%s"}' "$(cat "$dir/conclusion.txt")" ;;
   *"/compare/"*) [ -f "$dir/compare.json" ] || exit 22; cat "$dir/compare.json" ;;
   *"/comments"*) [ -f "$dir/comments.json" ] || exit 22; cat "$dir/comments.json" ;;
@@ -292,6 +293,65 @@ describe("UD: the decide step", () => {
       }
     } finally {
       rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  // #4312: a full re-run keeps its run id, so the ledger's last round names the run in
+  // progress, and that run has no conclusion. The conclusion is the previous attempt's.
+  test("UD-4b: a re-run of the round's own run reads the previous attempt's conclusion and replays", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      ledger(rig.dir, [entry(d0, { run: RUN_ID })]);
+      // The run itself is in progress (the API answers 200 with a null conclusion); attempt 1 failed.
+      writeFileSync(join(rig.dir, "conclusion.txt"), "");
+      rmSync(join(rig.dir, "curl-argv.txt"), { force: true });
+      writeFileSync(join(rig.dir, "attempt-1-conclusion.txt"), "failure");
+      const env = decideEnv(rig, rig.base1, { GITHUB_RUN_ATTEMPT: "2" });
+      const r = run(buildUnchangedScript(PINNED), rig, env);
+      expect(r.stdout).not.toContain("no readable conclusion");
+      expect(r.outputs).toMatchObject({ unchanged: "yes", of_round: "1", conclusion: "failure", digest: d0 });
+      expect(readFileSync(join(rig.dir, "curl-argv.txt"), "utf8")).toContain(`/actions/runs/${RUN_ID}/attempts/1`);
+
+      // The mutant: a step that reads the run itself, as main does, runs in full.
+      const real = buildUnchangedScript(PINNED);
+      const clause = "/attempts/@{prev_attempt}".replace("@{", "${");
+      expect(real.split(clause).length - 1).toBe(1);
+      const m = run(real.replace(clause, ""), rig, env);
+      expect(m.outputs.unchanged).toBe("no");
+      expect(m.stdout).toContain("has no readable conclusion (none), so this round runs in full");
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+      rmSync(join(rig.dir, "attempt-1-conclusion.txt"), { force: true });
+    }
+  });
+
+  test("UD-4c: a re-run whose previous attempt cannot be read runs in full and names the attempt; a first attempt reads the run as before", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      ledger(rig.dir, [entry(d0, { run: RUN_ID })]);
+      rmSync(join(rig.dir, "conclusion.txt"), { force: true });
+      rmSync(join(rig.dir, "attempt-1-conclusion.txt"), { force: true });
+      const unread = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { GITHUB_RUN_ATTEMPT: "2" }));
+      expect(unread.outputs.unchanged).toBe("no");
+      expect(unread.stdout).toContain("round 1 (attempt 1)'s conclusion could not be read");
+
+      // Attempt 1 with the run's own id: not a re-run, so today's reading of the run.
+      writeFileSync(join(rig.dir, "attempt-1-conclusion.txt"), "failure");
+      const first = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { GITHUB_RUN_ATTEMPT: "1" }));
+      expect(first.outputs.unchanged).toBe("no");
+      expect(first.stdout).toContain("round 1's conclusion could not be read");
+      // A last round that is another run's is read as before, whatever the attempt.
+      ledger(rig.dir, [entry(d0)]);
+      writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
+      const other = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { GITHUB_RUN_ATTEMPT: "3" }));
+      expect(other.outputs).toMatchObject({ unchanged: "yes", conclusion: "failure" });
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+      rmSync(join(rig.dir, "attempt-1-conclusion.txt"), { force: true });
     }
   });
 
@@ -573,12 +633,22 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     replyBy?: string;
     issue?: { state?: string; body?: string; user?: { login: string } } | null;
     graphql?: "ok" | "errors";
+    /** A second blocking finding in the round, with no thread of its own. */
+    second?: boolean;
   }
+
+  const other = {
+    [f.severity]: blocking,
+    [f.file]: "src/other.ts",
+    [f.line]: 9,
+    [f.summary]: "the other path never closes its handle",
+    [f.failureScenario]: "a long run exhausts descriptors",
+  };
 
   /** A blocked round 1 at this diff, the threads and the issue a fresh round would read. */
   function plant(rig: Rig, p: Plant = {}) {
     const d0 = digestAt(rig, rig.merge0, rig.base0);
-    ledger(rig.dir, [entry(d0, { findings: [raised] })]);
+    ledger(rig.dir, [entry(d0, { findings: p.second ? [raised, other] : [raised] })]);
     writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
     const comments = [{ body: threadBody(raised, carryKey(raised, LINE_TEXT)), author: { __typename: "Bot", login: "github-actions[bot]" } }];
     if (p.reply !== null) comments.push({ body: p.reply ?? "split to #99", author: { __typename: "User", login: p.replyBy ?? ACCOUNT } });
@@ -629,6 +699,50 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     const r = decide(rig);
     expect(r.outputs).toMatchObject({ unchanged: "yes", conclusion: "failure" });
     expect(existsSync(join(rig.dir, "bunx-argv.txt"))).toBe(true); // it was replayed, and said BLOCKED
+  });
+
+  test("#4307: a replay that still blocks names the finding that blocks, by file:line and its first words", () => {
+    const rig = makeRig();
+    plant(rig, { reply: null });
+    const r = decide(rig);
+    expect(r.outputs.conclusion).toBe("failure");
+    expect(r.stdout).toContain(`Counted: finding 0 is ${blocking} at ${FILE}:${LINE}: the cut list is not paginated`);
+    expect(r.stdout).not.toContain("the reader named no finding");
+  });
+
+  test("#4307: a replay that blocks on two findings names both", () => {
+    const rig = makeRig();
+    plant(rig, { reply: null, second: true });
+    const r = decide(rig);
+    expect(r.outputs.conclusion).toBe("failure");
+    expect(r.stdout).toContain(`Counted: finding 0 is ${blocking} at ${FILE}:${LINE}: the cut list is not paginated`);
+    expect(r.stdout).toContain(`|finding 1 is ${blocking} at src/other.ts:9: the other path never closes its handle`);
+  });
+
+  test("#4307: a replay whose output names no finding says so, and the red is still repeated", () => {
+    const rig = makeRig();
+    plant(rig);
+    const r = withBunx(rig, "bunx-silent", `echo "${AI_REVIEW_SPLIT_REPLAY_MARKER}"; echo "${AI_REVIEW_OUTCOME_LINE} BLOCKED"; exit 1`);
+    expect(r.outputs.conclusion).toBe("failure");
+    expect(r.stdout).toContain("still reads blocked (exit 1");
+    expect(r.stdout).toContain("Counted: the reader named no finding");
+  });
+
+  test("#4307: a finding with no file recorded is still named", () => {
+    const rig = makeRig();
+    plant(rig);
+    const err = `::error title=AI review findings::The AI review reported 1 blocking finding(s). finding 0 is ${blocking} at (no file recorded): the file was lost.`;
+    const r = withBunx(rig, "bunx-nofile", `echo "${AI_REVIEW_SPLIT_REPLAY_MARKER}"; echo "${AI_REVIEW_OUTCOME_LINE} BLOCKED"; echo "${err}"; exit 1`);
+    expect(r.stdout).toContain(`Counted: finding 0 is ${blocking} at (no file recorded): the file was lost.`);
+  });
+
+  test("#4307: the CLEAN path names no blocking finding", () => {
+    const rig = makeRig();
+    plant(rig);
+    const r = decide(rig);
+    expect(r.outputs.conclusion).toBe("success");
+    expect(r.stdout).not.toContain("Counted:");
+    expect(r.stdout).not.toContain("the reader named no finding");
   });
 
   test("every leg of the split still has to hold: a reply by another login, a closed issue, an issue that quotes another line, an unfetched issue", () => {
@@ -715,6 +829,14 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     expect(real.split(call).length - 1).toBe(1);
     plant(rig);
     expect(decide(rig, real.replace(call, "false ")).outputs.conclusion).toBe("failure");
+    // #4307, what was broken: the extraction of the findings' words. The red is unchanged, and the naming is gone.
+    const naming = "grep -oE 'finding [0-9]+ is";
+    expect(real.split(naming).length - 1).toBe(1);
+    plant(rig, { reply: null });
+    const mutant = decide(rig, real.replace(naming, "grep -oE 'xfinding [0-9]+ is"));
+    expect(mutant.outputs.conclusion).toBe("failure");
+    expect(mutant.stdout).not.toContain("Counted: finding 0");
+    expect(mutant.stdout).toContain("Counted: the reader named no finding");
     // The reader runs in replay mode, set on that one command.
     expect(real).toContain(`${AI_REVIEW_SPLIT_REPLAY_VAR}=1 bunx`);
   });

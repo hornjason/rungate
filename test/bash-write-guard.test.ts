@@ -2536,27 +2536,13 @@ describe("#1269 WITNESS: a computed destination in an interpreter body", () => {
  * made executable: this block went RED — 600 corpus commands and every row
  * below — against the predicate while it existed, which is the evidence that
  * it can fail. Reach for that fix again and the suite says what it breaks.
+ *
+ * `workflows/ship.js` is retired (ADR-051), so the PREMISE row that
+ * read it is deleted in #4201; the rows below are what remains.
  */
 describe("#1214 WITNESS: the harness's own prescribed commands stay allowed", () => {
   const HARNESS = "/opt/bwprobe/harness";
   const WORK = "/opt/bwprobe/runstore";
-
-  /**
-   * The premise, checked rather than asserted. If `ship.js` ever stops
-   * prescribing this shape, the reason these rows are allowed has gone away
-   * and the question deserves re-opening — so this goes red instead of
-   * quietly becoming a permission nobody can justify.
-   */
-  test("PREMISE: ship.js really does emit the shape #1214 filed", () => {
-    const ship = readFileSync(join(import.meta.dir, "..", "workflows", "ship.js"), "utf8");
-    expect(ship).toContain("import {initWorkflow, writeACs} from");
-    expect(ship).toContain("gates/orchestrator.ts");
-    expect(ship).toContain("Run this EXACTLY as written");
-    // The payload spelling is generated, not hand-written, and it is the
-    // fingerprint that identifies the filed command as the harness's own.
-    const transport = readFileSync(join(import.meta.dir, "..", "lib", "evidence-command-transport.ts"), "utf8");
-    expect(transport).toContain("JSON.parse(process.argv[");
-  });
 
   test("the filed command — GOAL phase step 1 — is allowed", () => {
     const cmd = `mkdir -p ${WORK} && bun -e "

@@ -8,9 +8,9 @@ import { stripJsComments } from "../lib/strip-js-comments";
  * exist.
  *
  * `ARCHITECTURE.md` is not in this repo and never has been, yet
- * `workflows/ship.js`, `workflows/verify.js` and `workflows/batch-ship.js`
+ * `workflows/ship.js`, `workflows/verify.js` and the batch workflow
  * each instructed an agent to "Read ${PROJECT_ROOT}/ARCHITECTURE.md" with no
- * qualifier. Two other sites in the same codebase — `batch-ship.js:181` and
+ * qualifier. Two other sites in the same codebase — the batch workflow (line 181) and
  * `gates/brief-assembler.ts:143` — already said "(if exists)" and "(ONLY if
  * MODEL.md doesn't exist)", so the correct form was present the whole time;
  * three sites simply did not use it.

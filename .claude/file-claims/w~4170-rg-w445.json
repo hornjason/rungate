@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4170-rg-w445",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/code-review-convergence-spec.test.ts"
+      ],
+      "issue": 4170
+    }
+  ]
+}

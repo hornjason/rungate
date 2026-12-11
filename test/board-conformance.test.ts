@@ -53,6 +53,7 @@ import {
   type BoardSnapshot,
   type Flags,
 } from "../scripts/board-conformance.ts";
+import { refusalExcerpt } from "../lib/stage-ladder";
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts/board-conformance.ts");
@@ -381,6 +382,66 @@ describe("SC-2795: criteria-named does not count a consumer issue short for its 
 
   test("a met reading with nobody in the window prints no grace line", () => {
     expect(formatReading(named(completeBoard()))).not.toContain("not yet counted");
+  });
+});
+
+/**
+ * #4233: a release final's worktree is the last candidate's tag, older than
+ * main. An issue placed during the soak cites a criterion only origin/main's
+ * specs carry, so the tree's own sweep reads it as naming nothing. The producer
+ * records those ids as `namesOnMain`; `criteria-named` counts them named and
+ * says which it took from main. A criterion in neither spec still reads short.
+ */
+describe("#4233: criteria-named counts a criterion added on main after this tree as named", () => {
+  const named = (b: BoardSnapshot) => takeReading(READINGS.find(r => r.name === "criteria-named")!, b);
+
+  test("an issue naming only a criterion origin/main added reads met, and the line names it", () => {
+    const b = completeBoard();
+    b.repoIssues!.push({ number: 50, names: [], servesNone: false, namesOnMain: ["CRC-X1"] });
+    const r = named(b);
+    expect(r.status).toBe("met");
+    expect(r.measured).toBe(b.repoIssues!.length);
+    expect(r.offenders).toEqual([]);
+    expect(r.later).toEqual(["CRC-X1 (#50) — added on main after this tree"]);
+    expect(formatReading(r)).toContain("added on main after this tree (1): CRC-X1");
+  });
+
+  test("the same issue without the origin/main read (as on main itself) reads short", () => {
+    const b = completeBoard();
+    b.repoIssues!.push({ number: 50, names: [], servesNone: false });
+    const r = named(b);
+    expect(r.status).toBe("short");
+    expect(r.offenders.join("\n")).toContain("#50");
+    expect(r.later).toEqual([]);
+  });
+
+  test("an issue naming a criterion neither spec has still reads short", () => {
+    const b = completeBoard();
+    // CRC-X9 is in neither spec, so the producer recorded nothing for #51.
+    b.repoIssues!.push({ number: 51, names: [], servesNone: false, namesOnMain: [] });
+    const r = named(b);
+    expect(r.status).toBe("short");
+    expect(r.offenders.join("\n")).toContain("#51");
+  });
+
+  test("a young consumer issue counted named from main is not also named as graced", () => {
+    const b = completeBoard();
+    b.repoIssues!.push({ number: 40, names: [], servesNone: false, namesOnMain: ["CRC-X1"] });
+    b.consumerIntake!.issues.push({ number: 40, createdAt: "2026-11-19T00:00:00.000Z", milestone: null, verdict: null });
+    const r = named(b);
+    expect(r.status).toBe("met");
+    expect(r.graced).toEqual([]);
+    expect(r.later).toEqual(["CRC-X1 (#40) — added on main after this tree"]);
+  });
+
+  test("the normaliser keeps namesOnMain and drops junk entries", () => {
+    const b = completeBoard();
+    b.repoIssues!.push({ number: 50, names: [], servesNone: false, namesOnMain: ["CRC-X1"] });
+    const parsed = readSnapshotText(JSON.stringify(b));
+    expect(parsed.board!.repoIssues!.find(i => i.number === 50)!.namesOnMain).toEqual(["CRC-X1"]);
+    const raw = JSON.parse(JSON.stringify(b));
+    raw.repoIssues.find((i: { number: number }) => i.number === 50).namesOnMain = ["", 7, "CRC-X2"];
+    expect(readSnapshotText(JSON.stringify(raw)).board!.repoIssues!.find(i => i.number === 50)!.namesOnMain).toEqual(["CRC-X2"]);
   });
 });
 
@@ -881,6 +942,75 @@ describe("the refusals, each proved against the mutant", () => {
     expect(swapped.offenders, "the swap names a different criterion").not.toEqual(reading.offenders);
   });
 
+  // #4182: an ADR PR's new criteria have no issue until it merges. declared-work
+  // already reads that as planned; criterion-coverage reads the same rows.
+  describe("#4182: criterion-coverage lists a criterion an accepted ADR in the same change plans", () => {
+    const ADR = "docs/adr/ADR-099-a-plan.md";
+    const coverage = READINGS.find(r => r.name === "criterion-coverage")!;
+    const withUncovered = (planned: boolean) => {
+      const b = completeBoard();
+      b.criteria.push({ id: "CRC-M20", satisfiedByIssue: null });
+      b.declaredWork!.push({ kind: "criterion", id: "CRC-M20", source: "specs/E.md", ...(planned ? { planned: ADR } : {}) });
+      return b;
+    };
+
+    test("a criterion an accepted ADR's Decomposition row names is listed under planned and not counted short", () => {
+      const r = takeReading(coverage, withUncovered(true));
+      expect(r.status, "a planned criterion read short").toBe("met");
+      expect(r.offenders).toEqual([]);
+      expect(r.planned).toEqual([`CRC-M20 (specs/E.md) — ${ADR}`]);
+      expect(formatReading(r)).toContain(`planned by an ADR this change accepts (1): CRC-M20 (specs/E.md) — ${ADR}`);
+    });
+
+    test("the same criterion with no ADR row reads short, by name, with today's exact offender text", () => {
+      const r = takeReading(coverage, withUncovered(false));
+      expect(r.status).toBe("short");
+      expect(r.offenders).toEqual(["CRC-M20 names no open issue on the board"]);
+      expect(r.planned).toEqual([]);
+    });
+
+    test("a planned criterion does not hide an unplanned one beside it", () => {
+      const b = withUncovered(true);
+      b.criteria.push({ id: "CRC-M21", satisfiedByIssue: null });
+      b.declaredWork!.push({ kind: "criterion", id: "CRC-M21", source: "specs/E.md" });
+      const r = takeReading(coverage, b);
+      expect(r.status).toBe("short");
+      expect(r.offenders).toEqual(["CRC-M21 names no open issue on the board"]);
+      expect(r.planned).toEqual([`CRC-M20 (specs/E.md) — ${ADR}`]);
+    });
+
+    test("a snapshot with no declared-work population plans nothing", () => {
+      const b = withUncovered(true);
+      delete b.declaredWork;
+      expect(takeReading(coverage, b).status).toBe("short");
+    });
+
+    test("a short print names the Criteria field and the command that writes it; a met print does not", () => {
+      const short = formatReading(takeReading(coverage, withUncovered(false)));
+      expect(short).toContain("board Criteria field");
+      expect(short).toContain("issue body is not read");
+      expect(short).toContain("rungate board-mirror --field Criteria --write");
+      const met = formatReading(takeReading(coverage, completeBoard()));
+      expect(met).not.toContain("Criteria field");
+      // declared-work names its offenders, so the early return on an empty list does not hide a leak.
+      const unplanned = completeBoard();
+      unplanned.declaredWork!.push({ kind: "criterion", id: "SC-9601", source: "specs/E.md" });
+      const other = takeReading(READINGS.find(r => r.name === "declared-work")!, unplanned);
+      // Without this the not-contain below holds vacuously on a MET or UNMEASURED reading.
+      expect(other.status).toBe("short");
+      expect(other.offenders.length).toBeGreaterThan(0);
+      expect(formatReading(other), "another reading's SHORT print carries the Criteria line").not.toContain("Criteria field");
+    });
+
+    test("a planned criterion that is also outside every phase is declared, not planned", () => {
+      const b = withUncovered(true);
+      b.criteria.find(c => c.id === "CRC-M20")!.outside = "Not observable here";
+      const r = takeReading(coverage, b);
+      expect(r.planned).toEqual([]);
+      expect(r.declared).toEqual(["CRC-M20 — Not observable here"]);
+    });
+  });
+
   test("an absent field never throws, and only an absent IDENTITY field refuses the whole board", () => {
     // Rounds 1 and 6. `i.blockedBy.length` and `i.labels.includes(...)`
     // assume a present array, so a hand-written fixture or a half-wired
@@ -1258,6 +1388,41 @@ describe("the milestones reading (B1)", () => {
     expect(takeReading(milestones(), ok).status, "`unchanged` everywhere was not met — the control").toBe("met");
   });
 
+  // #4159: pending-placement. The producer marks an `update` phase whose board description is what main's
+  // spec derives; the reading counts it met, names it, and nothing else changes.
+  test("pending-placement: an update phase the producer marked is met and named; unmarked, create, or off a PR it stays short", () => {
+    const pending = completeBoard();
+    pending.phases[1]!.milestoneState = "update";
+    pending.phases[1]!.pendingPlacement = { from: 1, to: 2 };
+    const r = takeReading(milestones(), pending);
+    expect(r.status, "a marked update was not counted").toBe("met");
+    expect(r.pending, "the phase was not named").toEqual([expect.stringContaining("PENDING-PLACEMENT phase 1: milestone description 1 to 2 criteria")]);
+    expect(formatReading(r)).toContain("pending-placement (1)");
+
+    const unmarked = completeBoard();
+    unmarked.phases[1]!.milestoneState = "update";
+    expect(takeReading(milestones(), unmarked).status, "an update with no marker was excused").toBe("short");
+
+    const created = completeBoard();
+    created.phases[1]!.milestoneState = "create";
+    created.phases[1]!.pendingPlacement = { from: 1, to: 2 };
+    expect(takeReading(milestones(), created).status, "a marker on a create was honoured").toBe("short");
+
+    expect(takeReading(milestones(), completeBoard()).pending, "a clean board names nothing pending").toEqual([]);
+  });
+
+  test("pending-placement: the marker survives readSnapshotText on an update phase and is dropped on any other, or malformed", () => {
+    const board = completeBoard();
+    board.phases[1]!.milestoneState = "update";
+    board.phases[1]!.pendingPlacement = { from: 1, to: 2 };
+    expect(readSnapshotText(JSON.stringify(board)).board!.phases[1]!.pendingPlacement).toEqual({ from: 1, to: 2 });
+    (board.phases[1]!.pendingPlacement as unknown) = { from: "one", to: 2 };
+    expect(readSnapshotText(JSON.stringify(board)).board!.phases[1]!.pendingPlacement, "a malformed marker was trusted").toBeUndefined();
+    board.phases[1]!.milestoneState = "rename";
+    board.phases[1]!.pendingPlacement = { from: 1, to: 2 };
+    expect(readSnapshotText(JSON.stringify(board)).board!.phases[1]!.pendingPlacement, "a marker on a rename was kept").toBeUndefined();
+  });
+
   test("a board with no phases is unmeasured, not met", () => {
     const board = completeBoard();
     board.phases = [];
@@ -1304,6 +1469,8 @@ describe("every field the snapshot declares is read by something", () => {
     { field: "BoardCriterion.unknownPlacement", effect: "reading", apply: b => void (b.criteria[0]!.unknownPlacement = "Parked") },
     { field: "BoardPhase.criteria", effect: "reading", apply: b => void (b.phases[1]!.criteria = [...b.phases[1]!.criteria, "SC-9999"]) },
     { field: "BoardPhase.milestoneState", effect: "reading", apply: b => void (b.phases[1]!.milestoneState = "create") },
+    // #4159: the marker keeps an `update` met, so the status does not move; the reading's named pending list does.
+    { field: "BoardPhase.pendingPlacement", effect: "reading", apply: b => void ((b.phases[1]!.milestoneState = "update"), (b.phases[1]!.pendingPlacement = { from: 1, to: 2 })) },
   ];
 
   test("the perturbation list is exactly the declared fields — a new field cannot slip in inert", () => {
@@ -1393,8 +1560,8 @@ describe("every field the snapshot declares is read by something", () => {
         ).toBeNull();
         return;
       }
-      const before = takeReadings(completeBoard()).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}`);
-      const after = takeReadings(board).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}`);
+      const before = takeReadings(completeBoard()).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}:${(r.pending ?? []).length}`);
+      const after = takeReadings(board).map(r => `${r.name}:${r.status}:${r.measured}/${r.target}:${(r.pending ?? []).length}`);
       expect(
         after,
         `perturbing ${p.field} changed no reading's status, numerator or denominator. The field is declared ` +
@@ -1517,6 +1684,24 @@ process.stdout.write(${JSON.stringify(JSON.stringify(completeBoard()))});
       "the API said 502",
     );
   });
+
+  test("#4069: a producer's UNMEASURED note rides to the end of stderr, where a refusal excerpt looks", () => {
+    // The producer says WHY a reading is unmeasured early, on a run that exits 0;
+    // the verdict comes much later. A refusal excerpt keeps only the last lines of
+    // stderr (`refusalExcerpt`), so the cause never reached the shard log.
+    const note = "board-snapshot: UNMEASURED — could not read what #7 closes: HTTP 403 (the #4069 cause)";
+    const board = completeBoard() as unknown as Record<string, unknown>;
+    delete board.repoIssues;
+    const { command } = stage(
+      `process.stderr.write(${JSON.stringify(`board-snapshot: resolved ${"x".repeat(30)}\n${note}\n` + "preamble line\n".repeat(30))});\n` +
+        `process.stdout.write(${JSON.stringify(JSON.stringify(board))});`,
+    );
+    const r = run(command, ["--produce", "--spec", "specs/X.md", "--prefix", "Pipeline"]);
+    expect(r.code, "the premise: an unmeasured reading refuses").not.toBe(0);
+    const excerpt = refusalExcerpt(r.out, r.err);
+    expect(excerpt, "the producer's cause did not reach the refusal excerpt").toContain("the #4069 cause");
+    expect(excerpt).toContain("reading(s) are not met");
+  }, 30_000);
 
   test("a producer that exits 0 with unreadable output is UNMEASURED, not an empty board", () => {
     const { command } = stage(`process.stdout.write("not a snapshot");`);

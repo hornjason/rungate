@@ -35,6 +35,7 @@
 
 import { ISSUE_SECTIONS, headingFor, headingOccurrencesOf } from "./issue-shape";
 import { readFences } from "./markdown-fence";
+import { DA_OWNED_STATE } from "./project-state-derivation";
 import { TRUSTED_ASSOCIATIONS, WORKFLOW_BOT_LOGIN, workflowBotAuthored } from "./github";
 
 /** An issue reduced to the thing this file reasons about. */
@@ -84,6 +85,36 @@ export function declaredFiles(body: string): string[] {
     for (const path of pathsOnLine(line)) if (!out.includes(path)) out.push(path);
   }
   return out;
+}
+
+/**
+ * The DA-owned root files (`DA_OWNED_STATE`, #296) a line under the files
+ * heading names — #4165. `declaredFiles` cannot see them: it keeps only a word
+ * with a `/`, and all three sit at the root.
+ *
+ * A name counts as a whole word: not after a path character (so
+ * `test/fixtures/project-state.json` and `docs/SUCCESS.md` are other files) and
+ * not before a word character (`SUCCESS.mdx`), with or without a `:<line>` or
+ * `:<from>-<to>` suffix, inside or outside backticks. Exact and case-sensitive.
+ * Reads only the files section, so a name in prose elsewhere does not count.
+ * Answers in `DA_OWNED_STATE` order, once each.
+ */
+export function daOwnedFilesNamed(body: string): string[] {
+  const lines = filesSectionLines(body);
+  return DA_OWNED_STATE.filter(name => {
+    // `./SUCCESS.md` is the root file too; `docs/SUCCESS.md` and `../SUCCESS.md` are not.
+    const re = new RegExp(`(?:(?<![\\w./-])|(?<=(?<![\\w./-])\\./))${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`);
+    return lines.some(line => re.test(line));
+  });
+}
+
+/**
+ * The DA-owned root files (#296) among an already-read file list — #4165. The
+ * list may come from a trusted marked comment (`./SUCCESS.md` reads as
+ * `SUCCESS.md`), which `daOwnedFilesNamed` cannot see because it reads the body.
+ */
+export function daOwnedAmong(files: readonly string[]): string[] {
+  return DA_OWNED_STATE.filter(name => files.includes(name));
 }
 
 /** The lines under the file-list heading, outside any fenced block. */
@@ -139,7 +170,9 @@ function filesSectionLines(body: string): string[] {
  *
  * ## What this MISSES, said out loud
  *
- * - **Every root file** — `package.json`, `AGENTS.md`, `CLAUDE.md`. The
+ * - **Every root file, outside a marked comment** (#4193: a marked comment's
+ *   list lines read a root name with an extension, `README.md`; prose and a
+ *   body's Files section do not) — `package.json`, `AGENTS.md`, `CLAUDE.md`. The
  *   deliberate cost of the separator, and the one real loss: those files are
  *   contested often. Buying them back needs a mechanism rather than a
  *   heuristic — the repository's own tracked-file list, which this module
@@ -160,12 +193,22 @@ function filesSectionLines(body: string): string[] {
  * report against a file that is not there, which is how the channel becomes
  * noise people skip.
  */
-function pathsOnLine(line: string): string[] {
+function pathsOnLine(line: string, bareRootNames = false): string[] {
   const bare = line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").trim();
   const quoted = [...bare.matchAll(/`([^`]+)`/g)].map(m => m[1].trim());
   const candidates = quoted.length > 0 ? quoted : [bare];
 
-  return candidates.filter(isPath).map(c => c.replace(/^\.\//, ""));
+  // A DA-owned root name with a `:<line>` or `:<from>-<to>` suffix reads as the
+  // bare name, as `daOwnedFilesNamed` reads the same line in a body (#4165).
+  const unsuffixed = (c: string): string => {
+    const bareName = c.replace(/^\.\//, "").replace(/:\d+(?:-\d+)?$/, "");
+    return DA_OWNED_STATE.includes(bareName) ? bareName : c;
+  };
+
+  return candidates
+    .map(unsuffixed)
+    .filter(c => isPath(c, bareRootNames))
+    .map(c => c.replace(/^\.\//, ""));
 }
 
 /**
@@ -175,10 +218,15 @@ function pathsOnLine(line: string): string[] {
  * the rule that was missing. See `pathsOnLine` for why it is here rather than
  * a fourth special case.
  */
-function isPath(candidate: string): boolean {
+function isPath(candidate: string, bareRootNames = false): boolean {
   if (candidate === "" || /\s/.test(candidate)) return false;
   if (candidate.includes("://")) return false; // a URL, not a file
-  if (!candidate.includes("/")) return false;
+  // The three DA-owned root files (#296) sit at the root, so they have no `/`;
+  // every other bare name stays unread in prose, so no other collision reading
+  // changes (#4165). A marked comment's list lines are meant to be paths, so
+  // `markedFiles` alone passes `bareRootNames` and reads a root name with an
+  // extension (`README.md`) too (#4193).
+  if (!candidate.includes("/") && !bareRootNames) return DA_OWNED_STATE.includes(candidate);
   // A letter, then anything but `/`, then a dot and two to five letters at the
   // end: all of it lies in the last segment, and the extension is the only dot
   // with nothing but letters after it. Read in two steps because the single
@@ -311,7 +359,7 @@ function markedFiles(body: string): string[] | null {
   while (i < lines.length && roles[i] === "prose" && lines[i]!.trim() === "") i++;
   for (; i < lines.length; i++) {
     if (roles[i] !== "prose" || !/^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[i]!)) break;
-    for (const path of pathsOnLine(lines[i]!)) if (!out.includes(path)) out.push(path);
+    for (const path of pathsOnLine(lines[i]!, true)) if (!out.includes(path)) out.push(path);
   }
   return out;
 }

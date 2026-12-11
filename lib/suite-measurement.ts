@@ -208,11 +208,10 @@ export interface SuiteCurrency {
  * module: it decides whether a run may ship, and a throw is a refusal the
  * caller's error handling could turn back into a ship.
  *
- * `workflows/ship.run.js` runs this function's own code: the Workflow sandbox
- * has no module loading (#69), so scripts/build-workflow-launch.ts bundles it,
+ * `workflows/ship.run.js` ran this function's own code: the Workflow sandbox
+ * has no module loading (#69), so the launch build script (retired, ADR-051) bundled it,
  * and what it reaches, into the launch file (#2400). There is no hand copy to
- * keep in step. test/suite-measurement-parity.test.ts runs its input matrix
- * over the bundled text, and the bundle uses only names this module declares:
+ * keep in step. The bundle uses only names this module declares:
  * `describeSuiteValue` is named so it cannot collide with ship.js's own.
  */
 export function suiteCurrency(measuredSha: unknown, headSha: unknown): SuiteCurrency {

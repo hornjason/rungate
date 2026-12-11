@@ -29,6 +29,7 @@ import {
   readyScopeLines,
   resolveFocus,
   scopeNamingLines,
+  workStatusCandidates,
 } from "../lib/work-status";
 import {
   NO_WORK_NEXT,
@@ -1371,7 +1372,8 @@ describe("#1853 H4: the candidate list says how many are UNPLACED", () => {
     const order = [none, REST_2434].map(rankableFromRestIssue).sort(readyOrderFor("Engine", new Set())).map(r => r.number);
     expect(order, "the lower number won, so the unblock count was not read").toEqual([2434, 2000]);
     // And the report sorts THIS mapping's output, not a second copy of it.
-    expect(code).toContain("pickable.map(rankableFromRestIssue)");
+    expect(code).toContain("workStatusCandidates(");
+    expect(readFileSync(join(ROOT, "lib", "work-status.ts"), "utf-8")).toContain("pickable.map(rankableFromRestIssue)");
   });
 
   test("the candidates are sorted with readyOrder, so the report shows plan order", () => {
@@ -2210,5 +2212,46 @@ describe("ADR-035 row 1c: board-ready names each unplaced card Ready would pull,
     expect(code).toContain("scopeNamingLines(scopedCandidates(namedPool,");
     expect(code, "the movers AND the unplaced cards already in Ready are what it names (#3409)").toContain("...readyIncumbents");
     expect(code).not.toMatch(/eligible issue\(s\) are held out of Ready/);
+  });
+});
+
+describe("#4165: work-status leaves a held issue out of Ready's eligible count and says why", () => {
+  const FILES_H = "## Files this will change";
+  const rest = (number: number, body: string, labels: string[] = []) => ({
+    number,
+    title: `t${number}`,
+    body,
+    labels: labels.map(name => ({ name })),
+    milestone: { title: "Pipeline Phase 7 — x" },
+  });
+  const clean = `x\n\n${FILES_H}\n\n- \`lib/a.ts\`\n`;
+  const da = `x\n\n${FILES_H}\n\n- \`SUCCESS.md:61-62\`\n`;
+  const pickable = [rest(1, clean), rest(2, da), rest(3, clean, ["helm-hold"])];
+  const active = (cs: Rankable[]) => activeMilestone(cs, "Pipeline");
+
+  test("a DA-owned file and a hold label each take an issue out of the eligible count", () => {
+    const r = workStatusCandidates(pickable, ["helm-hold"]);
+    expect(r.candidates.map(c => c.number)).toEqual([1]);
+    const lines = readyScopeLines(r.candidates, active(r.candidates), "Pipeline", new Set(), pickable.length).lines;
+    expect(lines[0]).toContain("Eligible for Ready: 1 of 3");
+    expect(r.daOwnedLines).toEqual([
+      "#2 held out of Ready: its Files this will change names SUCCESS.md, which is DA-owned (#296); the DA writes it, not a lane worker",
+    ]);
+  });
+
+  test("with the DA-owned filter removed the eligible count is one higher (the case can fail)", () => {
+    const withoutFilter = workStatusCandidates(
+      pickable.map(i => (i.number === 2 ? rest(2, clean) : i)),
+      ["helm-hold"],
+    );
+    expect(withoutFilter.candidates.map(c => c.number)).toEqual([1, 2]);
+    expect(withoutFilter.daOwnedLines).toEqual([]);
+  });
+
+  test("the script prints those lines and takes its candidates from workStatusCandidates", () => {
+    const code = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
+    expect(code).toContain("workStatusCandidates(\n  pickable,\n  readHoldLabels(ROOT),");
+    expect(code).toContain("issueFilesReading(i.body ?? \"\", i.fileComments).files");
+    expect(code).toContain("for (const line of heldCandidates.daOwnedLines) console.log(line);");
   });
 });
