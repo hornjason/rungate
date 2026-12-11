@@ -5,7 +5,8 @@
       "paths": [
         "scripts/release-wait.ts",
         "docs/guides/RELEASING.md",
-        "test/release-wait.test.ts"
+        "test/release-wait.test.ts",
+        "test/releasing-guide-candidate.test.ts"
       ],
       "issue": 4428
     }

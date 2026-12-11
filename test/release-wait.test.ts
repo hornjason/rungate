@@ -117,7 +117,6 @@ interface Plant {
   runId?: string;
   conclusion?: string;
   viewFails?: boolean;
-  watchExit?: number;
   /** The `package@version` the fake `npm view` answers for. */
   npmSpec?: string;
   npmServes?: string;
@@ -145,7 +144,6 @@ function runScript(path: string, plant: Plant, args: string[]) {
     FAKE_RUN_ID: plant.runId ?? "",
     FAKE_CONCLUSION: plant.conclusion ?? "",
     FAKE_VIEW_FAIL: plant.viewFails ? "1" : "",
-    FAKE_WATCH_EXIT: String(plant.watchExit ?? 0),
     FAKE_NPM_SPEC: plant.npmSpec ?? `fakepkg@${VERSION}`,
     FAKE_NPM_SERVES: plant.npmServes ?? "",
     FAKE_LOG_TEXT: plant.failedLog ?? "",
@@ -196,7 +194,7 @@ case "$1 $2" in
     done
     [ "$branch" = "$FAKE_TAG" ] && [ "$wf" = "release.yml" ] && printf '%s' "$FAKE_RUN_ID"
     exit 0 ;;
-  "run watch") exit "$FAKE_WATCH_EXIT" ;;
+  "run watch") echo "the script must not call gh run watch (#4428)" >&2; exit 3 ;;
   "run view")
     case "$*" in *--log-failed*) [ -n "$FAKE_LOG_FAIL" ] && exit 1; printf '%s' "$FAKE_LOG_TEXT"; exit 0 ;; esac
     [ -n "$FAKE_VIEW_FAIL" ] && exit 1
@@ -256,15 +254,6 @@ describe("the script: each reading end to end", () => {
     const r = runScript(SCRIPT, { runId: "42", conclusion: "success", npmServes: VERSION }, ["--version", VERSION, ...FAST]);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toBe(`PUBLISHED: fakepkg@${VERSION} (run 42)`);
-  });
-
-  // The watch's exit code is not the outcome. A dropped connection makes it
-  // fail on a run that succeeded, and that must not read as anything but the
-  // recorded conclusion.
-  test("a failed WATCH on a successful run is still PUBLISHED", () => {
-    const r = runScript(SCRIPT, { runId: "42", conclusion: "success", watchExit: 1, npmServes: VERSION }, ["--version", VERSION, ...FAST]);
-    expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain("PUBLISHED");
   });
 
   // #4428: the wait reads `gh run view` itself, so a rate-limit 403 mid-wait is
@@ -479,7 +468,7 @@ describe("the script: each reading end to end", () => {
       cwd: work, stdout: "pipe", stderr: "pipe",
       env: {
         HOME: process.env.HOME ?? "", PATH: ghOnly, FAKE_TAG: `v${VERSION}`, FAKE_RUN_ID: "42", FAKE_CONCLUSION: "failure",
-        FAKE_WATCH_EXIT: "0", FAKE_LOG_TEXT: TLOG_LOG, FAKE_LOG: join(dir, "calls.log"),
+        FAKE_LOG_TEXT: TLOG_LOG, FAKE_LOG: join(dir, "calls.log"),
       },
     });
     const err = new TextDecoder().decode(r.stderr);
