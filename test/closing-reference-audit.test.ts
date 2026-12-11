@@ -452,19 +452,19 @@ describe("#4104: the release-carrier refusal gives each carrier the remedy that 
   });
 });
 
-// #4421: the 0.8.63 pin PR closed release issue #4346, whose line 9 read `- #<N> (<id>) reads ...`
+// #4421: the 0.7.4 pin PR closed release issue #4346, whose line 9 read `- #<N> (<id>) reads ...`
 // for another issue; that id was counted as the release issue's own carrier.
 describe("#4421: an id written only after another issue's number is not this issue's carrier", () => {
   const criteria = { ids: ["SC-12", "SC-13"], unticked: ["SC-12", "SC-13"] };
-  const release = (body: string) => ({ title: "Release 0.8.63", body });
+  const release = (body: string) => ({ title: "Release 0.7.4", body });
   const carriersOf = (issue: number, body: string) =>
-    releaseCarriers("chore(release): 0.8.63 — x", new Map([[issue, release(body)]]), criteria);
+    releaseCarriers("chore(release): 0.7.4 — x", new Map([[issue, release(body)]]), criteria);
 
   test("`- #<other> (<id>) reads ...` alone names no carrier, and the check passes", () => {
     const body = "Carries:\n- #4300 (SC-12) reads the release issue\n- #4301 (SC-12, SC-13) reads two";
     expect(carriersOf(4346, body)).toEqual([]);
     const run = (prBody: string) =>
-      closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, prBody, 1, "o/r", "r", "chore(release): 0.8.63 — x");
+      closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, prBody, 1, "o/r", "r", "chore(release): 0.7.4 — x");
     // The release-carrier refusal is gone; the ordinary UNTICKED rule (unchanged, #4421) still reads the whole body.
     expect(run("")?.kind).toBe("UNTICKED");
     expect(run("Fixes #4346. This PR does not complete SC-12. This PR does not complete SC-13.")).toBeNull();
@@ -473,7 +473,7 @@ describe("#4421: an id written only after another issue's number is not this iss
   test("the same id also named bare still makes the issue a carrier, and the check fails", () => {
     const body = "Carries:\n- #4300 (SC-12) reads it\n\nThis release ships SC-12.";
     expect(carriersOf(4346, body).map(c => c.ids)).toEqual([["SC-12"]]);
-    const f = closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, "", 1, "o/r", "r", "chore(release): 0.8.63 — x");
+    const f = closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, "", 1, "o/r", "r", "chore(release): 0.7.4 — x");
     expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
   });
 
