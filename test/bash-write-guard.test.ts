@@ -2865,6 +2865,10 @@ describe("#1277 WITNESS: a computed destination that leaves no non-scratch liter
   // (agent-test's fixture HOME is 74 on macOS) moved this row's "w" out of
   // sight and turned it red (#4357). The destination's location never decided
   // it, only its length.
+  // The refusal is therefore the window's, not the run store's: the CONCESSION
+  // row below certifies that a replacement longer than the window is allowed
+  // (ADR-027 decision 3). The test after the table pins that this row stays
+  // on the refused side of that line.
   const RUN2 = `${LIVE}/.rungate/run`;
   const escapes: [string, string][] = [
     [
@@ -2887,6 +2891,11 @@ describe("#1277 WITNESS: a computed destination that leaves no non-scratch liter
 
   test.each(escapes)("%s is refused", (_n, cmd) => {
     expect(decideBashWrite(cmd).blocked, cmd).toBe(true);
+  });
+
+  test("MECHANISM: the heredoc witness keeps its replacement shorter than the CONCESSION row", () => {
+    // 40 is the replacement length the CONCESSION row proves is past the window.
+    expect(RUN2.length).toBeLessThan(40);
   });
 
   test("MECHANISM: programBody keeps inner quoting, which dequote destroys", () => {
