@@ -28,6 +28,11 @@
  * todo tests are not counted. A failure
  * ends on the failing test titles and the log path; bun's exit code passes through.
  *
+ * A fourth reading (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
+ * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,
+ * line and pattern. A finding makes the run exit 1 even when every test passes; `--regex-backtracking <path>`
+ * names the script and `--print` does not run it. Its exit 2 prints UNMEASURED by name.
+ *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
  *   - the merge base is unreadable under `--base` (#4337), and
  *   - the census cannot read the diff (its own exit code is passed through
@@ -144,6 +149,23 @@ const textUnmeasured =
     : `text-dependents exited ${textRun.exitCode} (UNMEASURED or REFUSED) — the tests that read the changed text were NOT routed; run \`bun scripts/text-dependents.ts\` and read why`;
 const textTests = textUnmeasured ? [] : testLine(textRun.stdout.toString());
 if (textUnmeasured) console.error(`agent-test: UNMEASURED — ${textUnmeasured}`);
+// #4360: the fourth reading, of the diff's added lines rather than of which tests to run: a regular
+// expression that can backtrack super-linearly is what CodeQL's js/polynomial-redos reports after the
+// push. Exit 1 is a finding (printed, and the run exits non-zero even when every test passed); exit 2
+// is UNMEASURED by name. `--regex-backtracking <path>` names the script; `--print` does not run it.
+let regexFound = false;
+let regexUnmeasured: string | undefined;
+if (!argv.includes("--print")) {
+  const rx = Bun.spawnSync(["bun", flag("regex-backtracking") ?? join(import.meta.dir, "regex-backtracking.ts"), "--root", top], { stdout: "pipe", stderr: "pipe" });
+  process.stdout.write(rx.stdout.toString());
+  process.stderr.write(rx.stderr.toString());
+  regexFound = rx.exitCode === 1;
+  if (rx.exitCode !== 0 && rx.exitCode !== 1) {
+    regexUnmeasured = `regex-backtracking exited ${rx.exitCode} — the added lines were NOT read for a super-linear regular expression; run \`bun scripts/regex-backtracking.ts\` and read why`;
+    console.error(`agent-test: UNMEASURED — ${regexUnmeasured}`);
+  }
+}
+const regexExit = regexFound ? 1 : 0;
 const known = new Set([...testFiles, ...censusTests]);
 console.error(
   `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)`,
@@ -274,6 +296,8 @@ async function runSuites(): Promise<{ exitCode: number }> {
 const run = await runSuites();
 console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
+if (regexUnmeasured) console.log(`agent-test: UNMEASURED — ${regexUnmeasured}`);
+if (regexFound) console.log("agent-test: FAILED — a regular expression on an added line can backtrack super-linearly (named above); rewrite it as a character walk, or waive the line with `regex-backtracking-ok: <reason>`");
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
 if (recapN !== undefined && recapN !== failedTitles.length) {
   console.log(`agent-test: UNMEASURED — bun's recap names ${recapN} failures, the suites counted ${failedTitles.length}`);
@@ -284,4 +308,4 @@ if (run.exitCode !== 0) {
   if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
   console.log(`agent-test: full output in ${logPath}`);
 }
-process.exit(run.exitCode);
+process.exit(run.exitCode || regexExit);
