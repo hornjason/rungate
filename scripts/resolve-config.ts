@@ -51,6 +51,9 @@ export function main(): void {
   // anything can refuse, so a refusal (no --project, absent config, schema
   // failure, a loader throw) leaves nothing for a later reader to take for
   // this run's resolved config (#4377).
+  if (process.argv.includes("--out") && (!outPath || outPath.startsWith("--"))) {
+    refuse("--out needs a file path");
+  }
   if (outPath) {
     try {
       rmSync(outPath, { force: true });

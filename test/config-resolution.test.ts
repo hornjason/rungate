@@ -233,7 +233,9 @@ describe("container commands the consumer forbids", () => {
       expect(existsSync(out)).toBe(false);
     });
 
-    test("a config that fails the schema refuses and removes the earlier run's file", () => {
+    // The loader validates against the same schema, so this throws there (the
+    // script's own safeParse branch is not reachable through the CLI).
+    test("a config with a wrongly typed value refuses in the loader and removes the earlier run's file", () => {
       const dir = layout("schema", ddbShaped({ ...forbidden, container: { proveUpCommand: 42 } }));
       const out = staleOut();
       const ran = run(dir, out);
@@ -254,7 +256,20 @@ describe("container commands the consumer forbids", () => {
       mkdirSync(join(out, "child"), { recursive: true });
       const ran = run(dir, out);
       expect(ran.exitCode).not.toBe(0);
+      expect(ran.stderr.toString()).toContain("resolve-config: could not remove");
       expect(ran.stderr.toString()).toContain(out);
+    });
+
+    test("--out followed by another flag refuses and removes no file named after that flag", () => {
+      const dir = layout("flaglike", ddbShaped({ ...forbidden, container: { proveUpCommand: "make test-up" } }));
+      const cwd = join(TMP, "cwd");
+      mkdirSync(cwd, { recursive: true });
+      const bystander = join(cwd, "--project");
+      writeFileSync(bystander, "keep");
+      const ran = Bun.spawnSync(["bun", script, "--out", "--project", dir], { cwd, stderr: "pipe", stdout: "pipe" });
+      expect(ran.exitCode).not.toBe(0);
+      expect(ran.stderr.toString()).toContain("--out needs a file path");
+      expect(existsSync(bystander)).toBe(true);
     });
 
     test("a config that resolves overwrites the earlier run's file with the new config", () => {
