@@ -1238,7 +1238,7 @@ export interface MergedPullRequest {
 export type MergedCriterionReading = {
   readonly pr: number;
   readonly issue: number | null;
-  readonly kind: "UNTICKED" | "TICKED" | "SERVES NONE" | "NAMES NONE" | "CLOSES NO ISSUE";
+  readonly kind: "UNTICKED" | "NOT OWED" | "SERVES NONE" | "NAMES NONE" | "CLOSES NO ISSUE";
   readonly criterion: string | null;
   readonly title: string;
 };
@@ -1263,7 +1263,7 @@ export function mergedCriterionReadings(
       const answer = criterionAnswer(issue, criteria.ids);
       if (answer.names.length > 0) {
         for (const id of answer.names) {
-          out.push({ pr: pr.number, issue: issue.number, kind: unticked.has(id) ? "UNTICKED" : "TICKED", criterion: id, title: issue.title });
+          out.push({ pr: pr.number, issue: issue.number, kind: unticked.has(id) ? "UNTICKED" : "NOT OWED", criterion: id, title: issue.title });
         }
       } else {
         out.push({ pr: pr.number, issue: issue.number, kind: answer.servesNone ? "SERVES NONE" : "NAMES NONE", criterion: null, title: issue.title });
@@ -1286,8 +1286,8 @@ export function mergedCriterionLines(
   const owed = rows.filter(r => r.kind === "UNTICKED");
   const count = (k: MergedCriterionReading["kind"]) => rows.filter(r => r.kind === k).length;
   const lines = [
-    `  ${merged.length} pull request(s) merged in ${windowHours}h; ${owed.length} serve a criterion whose box is still UNTICKED ` +
-      `(${count("TICKED")} ticked, ${count("SERVES NONE")} serve none, ${count("NAMES NONE")} name none, ${count("CLOSES NO ISSUE")} close no issue).`,
+    `  ${merged.length} pull request(s) merged in ${windowHours}h; ${owed.length} reading(s) name a criterion whose box is still UNTICKED ` +
+      `(${count("NOT OWED")} not owed a tick (ticked, retired or ambiguous id), ${count("SERVES NONE")} serve none, ${count("NAMES NONE")} name none, ${count("CLOSES NO ISSUE")} close no issue).`,
   ];
   for (const r of owed) {
     lines.push(`    PR #${r.pr} -> #${r.issue} serves ${r.criterion}, UNTICKED: tick it (sync-sc-status --only ${r.criterion}) or file the tick issue`);

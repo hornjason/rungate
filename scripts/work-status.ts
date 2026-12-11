@@ -766,7 +766,7 @@ try {
       merged.push({
         number: n.number,
         title: n.title,
-        closes: (n.closingIssuesReferences?.nodes ?? []).filter((c: any) => c.repository?.nameWithOwner === REPO),
+        closes: (n.closingIssuesReferences?.nodes ?? []).filter((c: any) => String(c.repository?.nameWithOwner).toLowerCase() === REPO.toLowerCase()),
         closesTruncated: n.closingIssuesReferences?.pageInfo?.hasNextPage === true,
       });
     }

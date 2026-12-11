@@ -2281,15 +2281,15 @@ describe("mergedCriterionLines — a merge whose box is unticked reads as work t
 
   test("a merge serving an unticked criterion is named, with the command that ticks it", () => {
     const lines = mergedCriterionLines([served], criteria, 24);
-    expect(lines[0]).toContain("1 serve a criterion whose box is still UNTICKED");
+    expect(lines[0]).toContain("1 reading(s) name a criterion whose box is still UNTICKED");
     expect(lines.join("\n")).toContain("PR #10 -> #100 serves SC-2, UNTICKED");
     expect(lines.join("\n")).toContain("sync-sc-status --only SC-2");
   });
 
   test("a ticked criterion is counted, not listed as owed", () => {
     const lines = mergedCriterionLines([pr(11, [{ number: 101, title: "serve SC-1", body: "Criterion: SC-1" }])], criteria, 24);
-    expect(lines[0]).toContain("0 serve a criterion whose box is still UNTICKED");
-    expect(lines[0]).toContain("1 ticked");
+    expect(lines[0]).toContain("0 reading(s) name a criterion whose box is still UNTICKED");
+    expect(lines[0]).toContain("1 not owed a tick");
     expect(lines).toHaveLength(1);
   });
 
@@ -2309,7 +2309,7 @@ describe("mergedCriterionLines — a merge whose box is unticked reads as work t
     const lines = mergedCriterionLines([served], null, 24);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toStartWith("  UNMEASURED:");
-    expect(lines[0]).not.toContain("UNTICKED");
+    expect(lines[0]).not.toContain("reading(s) name a criterion");
   });
 
   test("a truncated closing list is said, since the reading is short", () => {
@@ -2320,5 +2320,15 @@ describe("mergedCriterionLines — a merge whose box is unticked reads as work t
   test("the script prints the section from the lib's lines", () => {
     const src = readFileSync(join(import.meta.dir, "..", "scripts", "work-status.ts"), "utf-8");
     expect(src).toContain("mergedCriterionLines(merged, closingCriteria(ROOT), MERGED_WINDOW_HOURS)");
+  });
+});
+
+describe("mergedCriterionReadings — an id outside the owed list is 'not owed', never 'ticked' (#4426)", () => {
+  test("a collided or retired id the sweep answers to but does not owe reads NOT OWED", () => {
+    const rows = mergedCriterionReadings(
+      [{ number: 20, title: "p", closesTruncated: false, closes: [{ number: 200, title: "t", body: "Criterion: SC-9" }] }],
+      { ids: ["SC-9"], unticked: [] },
+    );
+    expect(rows.map(r => [r.kind, r.criterion])).toEqual([["NOT OWED", "SC-9"]]);
   });
 });
