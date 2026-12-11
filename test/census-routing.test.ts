@@ -2327,6 +2327,40 @@ describe("#2150: an edit that adds a criterion id or a write site routes the cen
     }
   });
 
+  // #4418: sync-sc-status reads an id in a test's comment or describe/test/it
+  // title as a claim, and ticked-sc-cover refuses a tick nobody banked. The
+  // fixtures below use ids in the Z range, never a live criterion.
+  const TICK_COVER = "test/ticked-sc-cover.test.ts";
+
+  test("a test title naming two ids routes the tick-cover suite beside both namespace suites", () => {
+    const { tests } = censusTestsFor([
+      change({ path: "test/x.test.ts", added: ['  test("SC-Z1 and SC-Z2 hold together", () => {'] }),
+    ]);
+    expect(tests, `${TICK_COVER} was not routed`).toContain(TICK_COVER);
+    for (const t of NAMESPACE) expect(tests, `${t} was not routed`).toContain(t);
+  });
+
+  test("an id in a test comment, and an id in a describe title, each route the tick-cover suite", () => {
+    for (const c of [
+      change({ path: "test/x.test.ts", added: ["  // covers SC-Z3"] }),
+      change({ path: "test/y.test.tsx", added: ['describe("SC-Z4: a group", () => {'] }),
+    ]) {
+      expect(censusTestsFor([c]).tests, `${c.path}: ${c.added[0]} did not route`).toContain(TICK_COVER);
+    }
+  });
+
+  test("control: no id, a removed id, a doc, lib/, or a non-test helper does not route the tick-cover suite", () => {
+    for (const c of [
+      change({ path: "test/x.test.ts", added: ['  test("a fixture", () => {'] }),
+      change({ path: "test/x.test.ts", removed: ['  test("SC-Z5: gone", () => {'] }),
+      change({ path: "docs/x.md", added: ["SC-Z6 is cited here"] }),
+      change({ path: "lib/x.ts", added: ['const s = "SC-Z7";'] }),
+      change({ path: "test/helpers/ids.ts", added: ['export const ID = "SC-Z8";'] }),
+    ]) {
+      expect(censusTestsFor([c]).tests, `${c.path} routed ${TICK_COVER}`).not.toContain(TICK_COVER);
+    }
+  });
+
   // #2148: a writeFileSync added to lib/scaffold/steps.ts reddened
   // spec-write-chokepoint on CI, and the router never named it.
   test("an added write call in a swept directory routes the chokepoint suite", () => {
