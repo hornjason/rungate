@@ -24,8 +24,10 @@
  * otherwise be shown to be about it (#4062 Decisions rulings, #4089). That holds
  * for a thread SHARED by several keys too (#4356, the case #4089 left to the
  * production verifier), but only where every key on it has the finding's file
- * and line text: each key the verifier confirms is demoted, and one it does not
- * confirm, or any key with no verifier, keeps blocking. A `carries` id selects a thread only beside a
+ * and line text, and then only when EVERY pair of keys on it is confirmed (the
+ * finding against each other key, and those other keys against one another):
+ * one denied or unanswered pair, or no verifier, and every key on it keeps
+ * blocking. A `carries` id selects a thread only beside a
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
@@ -382,6 +384,25 @@ export function splitDemotionFromThreads(
             if (verifier(unclaimed, held) !== true) confirmed = false;
           } catch {
             confirmed = false; // a check that throws confirms nothing
+          }
+        }
+        // And every pair AMONG the other keys, for the same reason: with R1~R2 and
+        // R1~R3 confirmed but R2~R3 denied the thread is mixed, and the gate
+        // demotes nothing on it (#4356 round 3). A pair is confirmed when the
+        // verifier answers exactly `true` in either direction; a key that does
+        // not reproduce, a throw or no ballot leaves it unconfirmed.
+        for (let i = 0; confirmed && i < heldKeys.length; i++) {
+          for (let j = i + 1; confirmed && j < heldKeys.length; j++) {
+            const a = findingFromThreadKey(heldKeys[i]!, f.file as string, f.line as number);
+            const b = findingFromThreadKey(heldKeys[j]!, f.file as string, f.line as number);
+            let pair = false;
+            try {
+              if ("finding" in a && verifier(a.finding, heldKeys[j]!) === true) pair = true;
+              else if ("finding" in b && verifier(b.finding, heldKeys[i]!) === true) pair = true;
+            } catch {
+              pair = false; // a check that throws confirms nothing
+            }
+            if (!pair) confirmed = false;
           }
         }
         if (confirmed) mine.push({ thread, byId: null, byCheck: true });

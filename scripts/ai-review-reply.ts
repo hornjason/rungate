@@ -353,6 +353,8 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
   // a reply naming an issue outside those ten demotes nothing there, so the tool must not call it done.
   const named = new Set<string>([String(args.split)]);
   for (const t of read.threads) for (const r of t.replies.filter(x => x.login.toLowerCase() === account.toLowerCase())) for (const m of r.body.matchAll(/split to #(\d+)/gi)) named.add(m[1]!);
+  // The reply about to be posted counts too: a reason that quotes another `split to #N` is read by CI beside the rest.
+  for (const m of body.matchAll(/split to #(\d+)/gi)) named.add(m[1]!);
   const carried = [...named].sort().slice(0, 10);
   if (!carried.includes(String(args.split))) {
     return refuse(`the CI carry step reads only ten distinct split-to issues per PR (` + carried.map(n => `#` + n).join(", ") + `), and #${args.split} is not among them, so the reply would not demote there: nothing is posted`);

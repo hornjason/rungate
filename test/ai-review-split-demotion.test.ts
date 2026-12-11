@@ -578,6 +578,17 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
       }
     });
 
+    test("a denied pair AMONG the other keys keeps every key blocking, R1 included (#4356 round 3)", () => {
+      // R1~R2 and R1~R3 confirmed, R2~R3 denied in both directions: R1 alone would clear if only its own pairs were read.
+      const denied = (f: unknown, k: string) => {
+        const s = summaryOf(f);
+        return !((s === summaryOf(R2) && k === keyOf(R3)) || (s === summaryOf(R3) && k === keyOf(R2)));
+      };
+      for (const raised of [R1, R2, R3]) expect(readWith(three(), raised, denied).outcome).toBe("BLOCKED");
+      // the same verifier with the pair confirmed demotes, so the denied pair is what held it
+      expect(readWith(three(), R1, () => true).outcome).toBe("CLEAN");
+    });
+
     test("no verifier: every key blocks, and the reason says there was none", () => {
       for (const raised of [R1, R2, R3]) {
         const r = readWith(three(), raised, undefined);

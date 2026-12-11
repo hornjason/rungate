@@ -657,6 +657,15 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(human.posts).toBe(1);
   });
 
+  test("the reply's own reason counts toward the ten: a `split to #1` inside it crowds #4299 out (#4356 round 3)", () => {
+    const nine = Array.from({ length: 9 }, (_, i) => ({ body: `Intentional: split to #${100 + i} (x.ts:1): r`, login: PIPELINE }));
+    const args = ["--thread", "T0", "--word", "Intentional", "--split", "4299", "--reason", "see split to #1 for context"];
+    const r = run(args, { threads: [thread(nine)], issues: { "4299": openByPipeline } });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("ten distinct");
+  });
+
   test("an unknown thread id is refused", () => {
     const r = run(["--thread", "T9", "--word", "Intentional", "--split", "4299", "--reason", "r"], { threads: [thread()], issues: { "4299": openByPipeline } });
     expect(r.code).toBe(1);
