@@ -238,7 +238,7 @@ describe("the script: each reading end to end", () => {
     expect(r.err).toStartWith(`SPENT: v${VERSION}:`);
   });
 
-  // #4375: the lines are those of 0.8.63-rc.1 (run 48744279783), in `gh run
+  // #4375: the lines are those of a failed rc publish (run 48744279783), in `gh run
   // view --log-failed`'s `job<TAB>step<TAB>timestamp text` form.
   const TLOG_LOG = [
     "release\tPublish\t2026-12-10T10:00:01Z npm notice Publishing to https://registry.npmjs.org/ with tag next and public access",
