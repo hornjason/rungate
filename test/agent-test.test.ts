@@ -695,3 +695,64 @@ describe("#4337: --base keeps the branch's own census rows", () => {
     expect(r.stderr.toString()).toMatch(/census 1,/);
   });
 });
+
+// #4360: the fourth reading. A finding from scripts/regex-backtracking.ts makes the run exit 1 even
+// when every test passed; an exit it does not know is UNMEASURED by name, not a pass.
+describe("#4360: agent-test runs the regex-backtracking reading", () => {
+  function runWith(stub: string) {
+    const dir = fixture();
+    writeFileSync(join(dir, "ok.test.ts"), PASS("regex wiring"));
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-regex-"));
+    dirs.push(d);
+    const f = join(d, "regex-backtracking.ts");
+    writeFileSync(f, stub);
+    return Bun.spawnSync(
+      ["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--regex-backtracking", f],
+      { stdout: "pipe", stderr: "pipe", env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" } },
+    );
+  }
+  const finding = 'console.log("BACKTRACKS a.ts:3: /(a+)+$/ — nested");\nprocess.exit(1);\n';
+
+  test("a finding exits 1 with every test green, and names the line", () => {
+    const r = runWith(finding);
+    expect(r.stdout.toString()).toContain("BACKTRACKS a.ts:3:");
+    expect(r.stdout.toString()).toContain("2 pass, 0 fail");
+    expect(r.exitCode, r.stderr.toString()).toBe(1);
+  });
+
+  test("--base is passed to the reading, so a re-run reads the lines since that base", () => {
+    const r = runWith('console.log("ARGS " + process.argv.slice(2).join(" "));\n');
+    expect(r.stdout.toString()).toMatch(/ARGS --root \S+ --base HEAD/);
+  });
+
+  test("a clean reading exits 0", () => {
+    const r = runWith("process.exit(0);\n");
+    expect(r.exitCode, r.stdout.toString() + r.stderr.toString()).toBe(0);
+  });
+
+  test("an unreadable diff (exit 2) is UNMEASURED by name, not a pass", () => {
+    const r = runWith("process.exit(2);\n");
+    expect(r.exitCode, "exit 2 is not a pass").toBe(2);
+    expect(r.stderr.toString() + r.stdout.toString()).toContain("UNMEASURED — regex-backtracking exited 2");
+  });
+
+  test("a mutant that drops the finding's exit goes green on the input the real script fails (the break, observed)", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    expect(src.split("const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;").length - 1, "the finding exit is one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace("const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;", "const regexExit = 0;"));
+    const dir = fixture();
+    writeFileSync(join(dir, "ok.test.ts"), PASS("regex wiring"));
+    const stub = join(d, "stub.ts");
+    writeFileSync(stub, finding);
+    const m = Bun.spawnSync(["bun", f, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--regex-backtracking", stub], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" },
+    });
+    expect(m.stdout.toString(), "the mutant ran the stub").toContain("BACKTRACKS a.ts:3:");
+    expect(m.exitCode, m.stderr.toString()).toBe(0);
+  });
+});
