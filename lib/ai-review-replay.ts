@@ -100,7 +100,7 @@ export function selectRound(
   return {
     ok: true,
     round: want,
-    payload: { verdict: hit.verdict === undefined ? null : hit.verdict, findings: hit.findings ?? [] },
+    payload: { verdict: hit.verdict === undefined ? null : hit.verdict, findings: hit.findings === null || hit.findings === undefined || hit.findings === false ? [] : hit.findings }, // jq's `//`
   };
 }
 
@@ -163,7 +163,9 @@ export interface ReplayEnv {
 
 /** Build both replay files' contents from the PR, the way the workflow does. Never throws. */
 export async function buildReplayInputs(env: ReplayEnv): Promise<ReplayInputs> {
-  const doFetch = env.fetchImpl ?? fetch;
+  // The workflow's issue fetch has `--max-time 20`; a hung API must not hang this command either.
+  const doFetch = (url: string, init?: RequestInit) =>
+    (env.fetchImpl ?? fetch)(url, { ...init, signal: AbortSignal.timeout(20_000) });
   const headers = { Authorization: `Bearer ${env.token}`, Accept: "application/vnd.github+json" };
   const slash = env.repo.split("/");
   if (slash.length !== 2 || slash[0] === "" || slash[1] === "") {
@@ -269,6 +271,7 @@ export function parseReplayArgs(argv: readonly string[]): ReplayArgs {
     else if (a === "--repo") out.repo = argv[++i] ?? null;
     else if (a === "--pr") out.pr = num("--pr", argv[++i]);
     else if (a === "--round") out.round = num("--round", argv[++i]);
+    else if (out.error === null) out.error = `--replay does not take '${a}' (a mistyped --round would read the last round and say CLEAN for it).`;
   }
   if (out.replay && out.error === null && (out.repo === null || out.pr === null)) {
     out.error = "--replay needs --repo <owner/name> and --pr <n>.";
@@ -292,7 +295,7 @@ function tokenFrom(env: Record<string, string | undefined>): string | null {
  * environment is left alone and the argv names a file that does not exist, so the reader's own
  * refusal (UNMEASURED, non-zero) is the answer and the wrapper declares no exit of its own.
  */
-export async function prepareReplay(
+async function replayArgv(
   argv: string[],
   env: Record<string, string | undefined> = process.env,
 ): Promise<string[]> {
@@ -324,5 +327,21 @@ export async function prepareReplay(
   process.env[REPLAY_THREADS_VAR] = threadsPath;
   process.env[REPLAY_MODE_VAR] = "1";
   console.error(`ai-review findings replay: round ${built.round} of ${args.repo}#${args.pr} against its live threads.`);
+  if ((env.AI_REVIEW_CHECKOUT_ROOT ?? "") === "") {
+    console.error(
+      "ai-review findings replay: AI_REVIEW_CHECKOUT_ROOT is unset, so the split gate reads cited lines from the current directory; run this from a checkout of the PR's head, or set it, or the reading may differ from CI's.",
+    );
+  }
   return [payloadPath];
+}
+
+/**
+ * The entry point for `scripts/ai-review-findings.ts`: it rewrites `process.argv` in place, so the
+ * wrapper's own `process.exit(main(process.argv.slice(2), …` line, which a test pins as text, reads the
+ * replay's payload path and nothing else changes in it.
+ */
+export async function prepareReplay(argv: string[], env: Record<string, string | undefined> = process.env): Promise<void> {
+  if (!parseReplayArgs(argv).replay) return;
+  const next = await replayArgv(argv, env);
+  process.argv.splice(2, process.argv.length - 2, ...next);
 }

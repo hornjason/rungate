@@ -105,8 +105,8 @@ import {
 
 // #4365: `--replay --repo <owner/name> --pr <n> [--round <k>]` builds the split-gate replay's two
 // files from the PR, the way the workflow does, and points the environment at them. It runs before
-// anything below reads `AI_REVIEW_THREADS_PATH`. Without `--replay` the arguments are returned as given.
-const argv = await prepareReplay(process.argv.slice(2));
+// anything below reads `AI_REVIEW_THREADS_PATH`, and rewrites `process.argv` to the payload's path. Without `--replay` it touches nothing.
+await prepareReplay(process.argv.slice(2));
 
 const ballotDir = process.env[AI_REVIEW_BALLOT_DIR_ENV];
 const jury =
@@ -164,4 +164,4 @@ const gates = replay
   ? { jury: null, suppress: null, owed: null, unanswered: null, recurrence: null, onDemotion: null, verifier: null }
   : { jury, suppress, owed: populationOwed, unanswered: findingsUnanswered, recurrence, onDemotion: recordIdentifierDemotions, verifier: verifierDemotion };
 
-process.exit(main(argv, gates.jury, gates.suppress, citedLines, lineCounts, gates.owed, gates.unanswered, gates.recurrence, gates.onDemotion, gates.verifier, splitDemotion));
+process.exit(main(process.argv.slice(2), gates.jury, gates.suppress, citedLines, lineCounts, gates.owed, gates.unanswered, gates.recurrence, gates.onDemotion, gates.verifier, splitDemotion));

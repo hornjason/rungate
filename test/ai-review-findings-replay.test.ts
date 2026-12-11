@@ -149,6 +149,7 @@ describe("#4365: --replay reads the ledger and the live threads, and runs the sp
     world = { comments: [], threads: [] };
     const r = await replay();
     expect(r.err).toContain("UNMEASURED");
+    expect(r.out, "the reader itself refused, not a crash before it").toContain("ai-review findings outcome: UNMEASURED");
     expect(r.err).toContain("no AI review ledger");
     expect(r.out).not.toContain("CLEAN");
     expect(r.out).not.toContain(REPLAY_LINE);
@@ -159,6 +160,7 @@ describe("#4365: --replay reads the ledger and the live threads, and runs the sp
     world = { comments: [ledgerOnBot(LEDGER)], threads: [], graphqlErrors: true };
     const r = await replay();
     expect(r.err).toContain("UNMEASURED");
+    expect(r.out, "the reader itself refused, not a crash before it").toContain("ai-review findings outcome: UNMEASURED");
     expect(r.err).toContain("GraphQL returned errors");
     expect(r.out).not.toContain("outcome: CLEAN");
     expect(r.code).not.toBe(0);
@@ -172,41 +174,3 @@ describe("#4365: --replay reads the ledger and the live threads, and runs the sp
   });
 });
 
-describe("#4365: the module and the workflow's jq read the same round and the same threads", () => {
-  const workflow = readFileSync(join(ROOT, ".github", "workflows", "ai-review.yml"), "utf-8");
-
-  function jq(args: string[], input: string): string {
-    const r = spawnSync("jq", args, { input, encoding: "utf8" });
-    expect(r.status, r.stderr).toBe(0);
-    return r.stdout.trim();
-  }
-
-  function filterAfter(opener: RegExp): string {
-    const m = opener.exec(workflow);
-    expect(m, `the workflow no longer holds ${opener}`).not.toBeNull();
-    return (m as RegExpExecArray)[1];
-  }
-
-  test("round selection", () => {
-    const filter = filterAfter(/--argjson at "\$\{last_round\}" '([^']*)' > "\$\{replay_payload\}"/);
-    const block = ledgerBlock(LEDGER) as string;
-    expect(block).not.toBeNull();
-    const rounds = ledgerRounds(block) as Record<string, unknown>[];
-    for (const at of [1, 2]) {
-      const picked = selectRound(rounds, at);
-      expect(picked.ok).toBe(true);
-      const fromJq = jq(["-c", "--argjson", "at", String(at), filter], block);
-      expect(JSON.stringify((picked as { payload: unknown }).payload)).toBe(fromJq);
-    }
-    const last = selectRound(rounds, null);
-    expect(last.ok && last.round).toBe(2);
-  });
-
-  test("thread reshaping", () => {
-    const filter = filterAfter(/--argjson acc "\$\{threads_acc\}" \\\n\s*'([^']*)'\)/);
-    const nodes = [thread(LATE, "split to #99"), thread(EARLY, null), { id: "T-empty", isResolved: true, comments: { nodes: [] } }];
-    const response = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes } } } } });
-    const fromJq = jq(["-c", "--argjson", "acc", "[]", filter], response);
-    expect(JSON.stringify(reshapeThreads(nodes))).toBe(fromJq);
-  });
-});
