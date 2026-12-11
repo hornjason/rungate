@@ -57,6 +57,7 @@ import {
   readAiReviewFindingsFile,
 } from "../lib/scaffold/ai-review-findings";
 import { carryKey } from "../lib/ai-review-rounds";
+import { citedTextReader } from "./ai-review-answered";
 import { AI_REVIEW_CHECKOUT_ROOT_UNMEASURED, productionSuppression, readOrNull, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { verifierDemotionGate } from "../lib/ai-review-jury";
 import { AI_REVIEW_BALLOT_DIR_ENV, AI_REVIEW_THREADS_PATH_VAR } from "../lib/scaffold/ai-review-step";
@@ -330,7 +331,7 @@ if (result.outcome === "FAILED") {
 const THREADS_QUERY = `query($owner:String!,$name:String!,$pr:Int!,$after:String){
   repository(owner:$owner,name:$name){ pullRequest(number:$pr){
     reviewThreads(first:100, after:$after){ pageInfo{ hasNextPage endCursor }
-      nodes{ id isResolved path comments(first:100){ pageInfo{ hasNextPage } nodes{ author{ login } body url } } } } } } }`;
+      nodes{ id isResolved path comments(first:100){ pageInfo{ hasNextPage } nodes{ author{ __typename login } body url originalCommit{ oid } } } } } } } }`;
 let threadNodes: unknown[] | null = null;
 let threadsError = "the review threads were not read";
 try {
@@ -357,7 +358,14 @@ try {
 } catch (e) {
   threadsError = `the review threads could not be read (${escapeAnnotation((e as Error).message)})`;
 }
-const unreasoned = unreasonedResolutions(threadNodes, threadsError);
+// CRC-B18 (ADR-048): a finding whose cited line is gone at the head is answered by the commit that removed it,
+// and `ai-review-reply` will not post on it, so it is not asked for a reason here either. A commit that is
+// not a full sha cannot be read at, and leaves such a thread unreasoned.
+const unreasoned = unreasonedResolutions(
+  threadNodes,
+  threadsError,
+  /^[0-9a-f]{40}$/.test(parsed.commit) ? citedTextReader(`${parsed.owner}/${parsed.repo}`, parsed.pr, parsed.commit) : undefined,
+);
 if (unreasoned.status === "UNMEASURED") {
   console.log(`${COMMAND}: UNMEASURED — ${unreasoned.reason}, so a thread resolved with no reason is not reported this round`);
 } else if (unreasoned.unreasoned.length === 0) {
