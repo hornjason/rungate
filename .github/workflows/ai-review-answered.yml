@@ -1,4 +1,4 @@
-# generated-sha: 9be9dce161ade688
+# generated-sha: 8a32899752d2751d
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Holds the last round's finding threads to an answer (ADR-045, CRC-B8).
@@ -62,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -u
-          bunx rungate@0.8.63-rc.0 ai-review-answered \
+          bunx rungate@0.8.63-rc.1 ai-review-answered \
             --repo "${AI_REVIEW_ANSWERED_REPO}" \
             --pr "${AI_REVIEW_ANSWERED_PR}" \
             --sha "${AI_REVIEW_ANSWERED_SHA}" \
