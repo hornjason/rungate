@@ -263,6 +263,10 @@ export function parseReplayArgs(argv: readonly string[]): ReplayArgs {
       out.error = `${flag} takes a whole number, not '${v ?? ""}'.`;
       return null;
     }
+    if (!Number.isSafeInteger(Number(v))) {
+      out.error = `${flag} takes a whole number this command can hold, not '${v}'.`;
+      return null;
+    }
     return Number(v);
   };
   for (let i = 0; i < argv.length; i++) {

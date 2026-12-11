@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ledgerBlock, ledgerRounds, reshapeThreads, selectRound, splitIssueNumbers } from "../lib/ai-review-replay";
+import { ledgerBlock, ledgerRounds, parseReplayArgs, reshapeThreads, selectRound, splitIssueNumbers } from "../lib/ai-review-replay";
 import { AI_REVIEW_LEDGER_COMMENT_MARKER, carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -180,6 +180,11 @@ describe("#4365: --replay reads the ledger and the live threads, and runs the sp
     expect(r.out).not.toContain("outcome: CLEAN");
     expect(r.code).not.toBe(0);
   });
+
+  test("a PR number too large to hold exactly is refused, not rounded to another PR", () => {
+    expect(parseReplayArgs(["--replay", "--repo", "o/r", "--pr", "99999999999999999999"]).error).toContain("--pr");
+    expect(parseReplayArgs(["--replay", "--repo", "o/r", "--pr", "7"]).error).toBeNull();
+  });
 });
 
 /**
@@ -273,6 +278,14 @@ describe("#4365: the module and the workflow's jq read the same inputs the same 
     { id: "C", isResolved: false },
     { id: "D", comments: { nodes: [{ body: "only the root" }] } },
   ];
+
+  test("the literals the module copies from the workflow are still in the workflow", () => {
+    const query = (readFileSync(join(ROOT, "lib", "ai-review-replay.ts"), "utf8").match(/const THREADS_QUERY =\s*"([^"]+)"/) ?? [])[1];
+    expect(query, "the module's GraphQL query").toBeTruthy();
+    expect(WORKFLOW, "the workflow's GraphQL query").toContain(query);
+    expect(WORKFLOW).toContain("github-actions[bot]");
+    expect(WORKFLOW).toContain(MARKER);
+  });
 
   test("the thread reshape equals the workflow's jq, node by node", () => {
     const response = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: NODES } } } } });
