@@ -92,7 +92,7 @@
  * `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`.
  */
 import { aiReviewJuryGate, recordIdentifierDemotions, verifierDemotionGate } from "../lib/ai-review-jury";
-import { productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
+import { AI_REVIEW_CHECKOUT_ROOT_UNMEASURED, productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { main, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings";
 import {
   AI_REVIEW_BALLOT_DIR_ENV,
@@ -120,7 +120,10 @@ const verifierDemotion = ballotDir === undefined || ballotDir === "" ? null : ve
 // checkout on purpose, so the working directory is not the checkout; it is
 // the fallback only for a step generated before the variable was set. Resolved
 // in `lib/`, as the poster resolves it (#2669).
+// #4368: no variable is no checkout (null), never the working directory: every
+// reader behind `productionSuppression` is blind then, and this says so.
 const root = suppressionCheckoutRoot();
+if (root === null) console.log(`::warning title=AI review checkout::ai-review-findings: ${AI_REVIEW_CHECKOUT_ROOT_UNMEASURED}`);
 // #1883: `linesOf` reads the same checkout, so a finding's population is counted by its search.
 // CRC-N7 (#1818): `populationOwed` reads the same thread list, and so does
 // CRC-B8's `findingsUnanswered` (#2832), and `recurrence` (#3276).
