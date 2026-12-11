@@ -3,7 +3,11 @@
  * files its diff changes, plus the `bun test` lines `scripts/census-routing.ts`
  * and `scripts/text-dependents.ts` print. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home] [<test file>...]
+ *
+ * A positional test file (#4387) joins the run beside what the routers chose, under the same fixture HOME
+ * and budget; the stderr router line names it (`given N`). An unknown flag, or a path that is not an
+ * existing `*.test.ts` or `*.test.tsx` under the root, exits 2 (REFUSED) naming the word, before any router runs.
  *
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
@@ -28,6 +32,11 @@
  * todo tests are not counted. A failure
  * ends on the failing test titles and the log path; bun's exit code passes through.
  *
+ * A fourth reading (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
+ * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,
+ * line and pattern. A finding makes the run exit 1 even when every test passes; `--regex-backtracking <path>`
+ * names the script and `--print` does not run it. Its exit 2 prints UNMEASURED by name.
+ *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
  *   - the merge base is unreadable under `--base` (#4337), and
  *   - the census cannot read the diff (its own exit code is passed through
@@ -41,9 +50,9 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
-import { join } from "path";
+import { isAbsolute, join, relative, resolve } from "path";
 
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 
@@ -58,7 +67,36 @@ const flag = (n: string) => {
   const i = argv.indexOf(`--${n}`);
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
 };
+// #4387: every word is either a flag this file reads, that flag's value, or a test file to add. Nothing else
+// is dropped without a word: an unknown flag or a path that is not an existing test file under the root is
+// refused by name, before any router runs.
+const VALUE_FLAGS = new Set(["root", "base", "timeout", "census", "text-dependents", "regex-backtracking", "log"]);
+const BARE_FLAGS = new Set(["print", "real-home"]);
 const root = flag("root") ?? process.cwd();
+const givenAbs: string[] = [];
+for (let i = 0; i < argv.length; i++) {
+  const w = argv[i];
+  if (w.startsWith("--") && VALUE_FLAGS.has(w.slice(2))) {
+    if (i + 1 >= argv.length) {
+      console.error(`agent-test: REFUSED — "${w}" needs a value`);
+      process.exit(REFUSED);
+    }
+    i++; // its value
+  } else if (w.startsWith("--") && BARE_FLAGS.has(w.slice(2))) {
+    continue;
+  } else if (w.startsWith("-")) {
+    console.error(`agent-test: REFUSED — "${w}" is not a flag agent-test reads`);
+    process.exit(REFUSED);
+  } else {
+    const abs = resolve(root, w);
+    const rel = relative(root, abs);
+    if (rel === ".." || rel.startsWith("../") || rel.startsWith("node_modules/") || rel.includes("/node_modules/") || isAbsolute(rel) || !/\.test\.tsx?$/.test(rel) || !existsSync(abs) || !statSync(abs).isFile()) {
+      console.error(`agent-test: REFUSED — "${w}" is not an existing test file (*.test.ts or *.test.tsx) under ${root}`);
+      process.exit(REFUSED);
+    }
+    if (!givenAbs.includes(abs)) givenAbs.push(abs);
+  }
+}
 const base = flag("base");
 const timeoutArg = flag("timeout");
 const timeoutMs = timeoutArg === undefined && !argv.includes("--timeout") ? LOCAL_TIMEOUT_MS : /^[1-9]\d*$/.test(timeoutArg ?? "") ? Number(timeoutArg) : NaN;
@@ -144,12 +182,31 @@ const textUnmeasured =
     : `text-dependents exited ${textRun.exitCode} (UNMEASURED or REFUSED) — the tests that read the changed text were NOT routed; run \`bun scripts/text-dependents.ts\` and read why`;
 const textTests = textUnmeasured ? [] : testLine(textRun.stdout.toString());
 if (textUnmeasured) console.error(`agent-test: UNMEASURED — ${textUnmeasured}`);
+// #4360: the fourth reading, of the diff's added lines rather than of which tests to run: a regular
+// expression that can backtrack super-linearly is what CodeQL's js/polynomial-redos reports after the
+// push. Exit 1 is a finding (printed, and the run exits non-zero even when every test passed); exit 2
+// is UNMEASURED by name. `--regex-backtracking <path>` names the script; `--print` does not run it.
+let regexFound = false;
+let regexUnmeasured: string | undefined;
+if (!argv.includes("--print")) {
+  const rx = Bun.spawnSync(["bun", flag("regex-backtracking") ?? join(import.meta.dir, "regex-backtracking.ts"), "--root", top, ...(base ? ["--base", base] : [])], { stdout: "pipe", stderr: "pipe" });
+  process.stdout.write(rx.stdout.toString());
+  process.stderr.write(rx.stderr.toString());
+  regexFound = rx.exitCode === 1;
+  if (rx.exitCode !== 0 && rx.exitCode !== 1) {
+    regexUnmeasured = `regex-backtracking exited ${rx.exitCode} — the added lines were NOT read for a super-linear regular expression; run \`bun scripts/regex-backtracking.ts\` and read why`;
+    console.error(`agent-test: UNMEASURED — ${regexUnmeasured}`);
+  }
+}
+const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;
 const known = new Set([...testFiles, ...censusTests]);
+// bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
+const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)));
 console.error(
-  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)`,
+  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
 
-const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];
+const tests = [...new Set([...testFiles, ...censusTests, ...textTests, ...givenTests])];
 const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - would parse as a bun option
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {
@@ -255,12 +312,33 @@ export function makeFixtureHome(real: string): string {
   return home;
 }
 
+/**
+ * #4379: where `gh` keeps its login, so a run under the fixture HOME can still reach it. The board reads
+ * run `gh` with `GH_TOKEN` deleted (lib/live-issues.ts), so they read the login in gh's config folder,
+ * which is under HOME; the fixture HOME holds none, and the stage-ladder live plan cases died with
+ * `gh auth login` on every worker run. The folder is passed by `GH_CONFIG_DIR`, never copied: the fixture
+ * still holds no hooks or permissions, and no credential is written to disk. `undefined` when the
+ * environment already names one (it is inherited) or the real HOME holds none. Tradeoff: the suites get
+ * the real, writable folder, so a test that ran `gh auth` subcommands could change the real login; a copy
+ * would put a credential on disk instead. A keychain-held token (macOS) may still depend on HOME.
+ */
+export function ghConfigDirFor(real: string, env: Record<string, string | undefined>): string | undefined {
+  if (env.GH_CONFIG_DIR) return undefined;
+  const candidates = [env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, "gh") : "", join(real, ".config", "gh")];
+  return candidates.find(c => c !== "" && existsSync(c));
+}
+
 async function runSuites(): Promise<{ exitCode: number }> {
   // bun 1.3.14 switches to its quiet reporter for any of these three (checked one by one).
   const { CLAUDECODE: _a, AGENT: _b, REPL_ID: _c, ...env } = process.env;
   const realHome = env.HOME ?? homedir();
   const fixtureHome = argv.includes("--real-home") ? undefined : makeFixtureHome(realHome);
-  if (fixtureHome) env.HOME = fixtureHome;
+  if (fixtureHome) {
+    const gh = ghConfigDirFor(realHome, env);
+    if (gh) env.GH_CONFIG_DIR = gh;
+    else if (!env.GH_CONFIG_DIR) console.error("agent-test: UNMEASURED — no gh config folder under the real HOME, so the stage-ladder live plan cases will fail with `gh auth login`: that is this machine's missing login, not your diff (#4379)");
+    env.HOME = fixtureHome;
+  }
   const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
   try {
     await Promise.all([pump(child.stdout), pump(child.stderr)]);
@@ -274,6 +352,8 @@ async function runSuites(): Promise<{ exitCode: number }> {
 const run = await runSuites();
 console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
+if (regexUnmeasured) console.log(`agent-test: UNMEASURED — ${regexUnmeasured}`);
+if (regexFound) console.log("agent-test: FAILED — a regular expression on an added line can backtrack super-linearly (named above); rewrite it as a character walk, or waive the line with `regex-backtracking-ok: <reason>`");
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
 if (recapN !== undefined && recapN !== failedTitles.length) {
   console.log(`agent-test: UNMEASURED — bun's recap names ${recapN} failures, the suites counted ${failedTitles.length}`);
@@ -284,4 +364,4 @@ if (run.exitCode !== 0) {
   if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
   console.log(`agent-test: full output in ${logPath}`);
 }
-process.exit(run.exitCode);
+process.exit(run.exitCode || regexExit);

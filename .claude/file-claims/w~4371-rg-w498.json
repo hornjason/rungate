@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4371-rg-w498",
+      "paths": [
+        "scripts/audit-closing-references.ts",
+        "lib/closing-reference-audit.ts",
+        "test/audit-closing-references.test.ts"
+      ],
+      "issue": 4371
+    }
+  ]
+}

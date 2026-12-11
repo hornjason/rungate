@@ -1269,3 +1269,143 @@ describe("#3654: --prune runs on its own and refuses to mix with other modes", (
     expect(r.stdout).toContain("--prune runs alone");
   });
 });
+
+// #4392: the prune pass reads every merged pull request, and says so when it could not.
+describe("#4392: pruning survives more than 2000 merged pull requests and names what it could not read", () => {
+  const SCRIPT = join(REPO, "scripts", "claim-files.ts");
+  const OWNER = "w/7-a";
+  const HEAD = "a".repeat(40);
+
+  /** A `gh` that answers `pr list` like GitHub: newest first, at most `--limit` rows. */
+  const GH_STUB = `#!/usr/bin/env bun
+const a = process.argv.slice(2);
+if (process.env.GH_STUB_FAIL === "1") process.exit(1);
+const arg = (f) => a[a.indexOf(f) + 1];
+const state = arg("--state");
+const limit = Number(arg("--limit"));
+const total = state === "open" ? 0 : process.env.GH_STUB_MERGED === "fill" ? Infinity : Number(process.env.GH_STUB_MERGED);
+const n = Math.min(limit, total);
+const rows = [];
+for (let i = 0; i < n; i++) {
+  rows.push(i === 4 ? { headRefName: "${OWNER}", headRefOid: "${HEAD}" } : { headRefName: "other/" + i, headRefOid: String(i).padStart(40, "0") });
+}
+process.stdout.write(JSON.stringify(rows));
+`;
+
+  /** A project whose origin is github.com/acme/repo, served from a local bare repository, plus its stubs. */
+  const setup = () => {
+    const root = mkdtempSync(join(tmpdir(), "rg4392-"));
+    const bare = join(root, "bare.git");
+    const project = join(root, "project");
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    spawnSync("git", ["init", "-q", "--bare", bare]);
+    mkdirSync(project);
+    gitIn(project, "init", "-q");
+    gitIn(project, "remote", "add", "origin", "git@github.com:acme/repo.git");
+    writeFileSync(join(bin, "gh"), GH_STUB, { mode: 0o755 });
+    writeFileSync(join(bin, "ssh"), `#!/bin/sh\nexec git-upload-pack ${JSON.stringify(bare)}\n`, { mode: 0o755 });
+    const run = (extra: Record<string, string>, ...args: string[]) =>
+      spawnSync("bun", [SCRIPT, "--project", project, ...args], {
+        encoding: "utf-8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          GIT_SSH_COMMAND: join(bin, "ssh"),
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+          ...extra,
+        },
+      });
+    run({}, "--claim", "lib/a.ts", "--owner", OWNER, "--no-fetch");
+    const file = join(project, claimFilePath(OWNER));
+    expect(existsSync(file)).toBe(true);
+    return { root, run, file };
+  };
+
+  test("(a) 2190 merged pull requests: --prune deletes the merged owner's claim file and names it", () => {
+    const { root, run, file } = setup();
+    try {
+      const r = run({ GH_STUB_MERGED: "2190" }, "--prune");
+      expect(r.stdout).toContain(`pruned ${claimFilePath(OWNER)}`);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(b) the 1999 control prunes it too", () => {
+    const { root, run, file } = setup();
+    try {
+      const r = run({ GH_STUB_MERGED: "1999" }, "--prune");
+      expect(r.stdout).toContain(`pruned ${claimFilePath(OWNER)}`);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(c) gh failing keeps the file and names the open listing", () => {
+    const { root, run, file } = setup();
+    try {
+      const r = run({ GH_STUB_FAIL: "1" }, "--prune");
+      expect(existsSync(file)).toBe(true);
+      expect(r.stdout).toContain(
+        "UNMEASURED: no claim file was pruned, because the open pull request listing could not be read in full.",
+      );
+      // A pass that read nothing must not also say nothing was due.
+      expect(r.stdout).not.toContain("no owner with a claim file has a merged pull request");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(d) a merged listing that fills any limit keeps the file and names the merged listing", () => {
+    const { root, run, file } = setup();
+    try {
+      const r = run({ GH_STUB_MERGED: "fill" }, "--prune");
+      expect(existsSync(file)).toBe(true);
+      expect(r.stdout).toContain(
+        "UNMEASURED: no claim file was pruned, because the merged pull request listing could not be read in full.",
+      );
+      expect(r.stdout).not.toContain("no owner with a claim file has a merged pull request");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(g) a merged listing over bun's default 1 MB spawn buffer is still read", () => {
+    const { root, run, file } = setup();
+    try {
+      // ~100 bytes a row: 20,000 rows is ~2 MB, which fails a spawn left at the default maxBuffer (ENOBUFS).
+      const r = run({ GH_STUB_MERGED: "20000" }, "--prune");
+      expect(r.stdout).toContain(`pruned ${claimFilePath(OWNER)}`);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(e) --claim --no-fetch says the remote refs were not fetched, and prunes nothing", () => {
+    const { root, run, file } = setup();
+    try {
+      const r = run({ GH_STUB_MERGED: "5" }, "--claim", "lib/b.ts", "--owner", "w/8-b", "--no-fetch");
+      expect(r.stdout).toContain("UNMEASURED: no claim file was pruned, because the remote refs were not fetched.");
+      expect(existsSync(file)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(f) --claim with a fetch prints no UNMEASURED line once the pass read everything", () => {
+    const { root, run, file } = setup();
+    try {
+      const r = run({ GH_STUB_MERGED: "2190" }, "--claim", "lib/b.ts", "--owner", "w/8-b");
+      expect(r.stdout).not.toContain("UNMEASURED");
+      expect(r.stdout).toContain(`pruned ${claimFilePath(OWNER)}`);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

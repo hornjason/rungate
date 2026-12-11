@@ -1877,6 +1877,17 @@ describe("#1944: the report names local work every run, from the one decider", (
     ).toEqual([]);
   });
 
+  test("#4372: a gone worktree is printed with its remove command, and the script never runs it", () => {
+    expect(section, "the gone registrations must be printed through goneWorktreeLines").toContain(
+      "goneWorktreeLines(ROOT, uncommitted.gone)",
+    );
+    expect(
+      section.match(/execFileSync|execSync|spawnSync|Bun\.spawn|\$`/),
+      "work-status reports the remove command; a lane or Ops runs it under the census rule",
+    ).toBeNull();
+    expect(section).not.toMatch(/worktree["',\s]+(remove|prune)/);
+  });
+
   test("an unreadable reading is announced, never dropped", () => {
     const announcements = section.match(/UNMEASURED —/g) ?? [];
     expect(

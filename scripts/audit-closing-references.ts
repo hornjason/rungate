@@ -103,6 +103,7 @@ import {
   closingRequirementMessage,
   commitClosingMessage,
   commitClosingReferences,
+  fencedWarningMessage,
   inertClosingMessage,
   inertClosingReferences,
   isUpdateBotBump,
@@ -334,7 +335,19 @@ async function main(): Promise<void> {
   // this one asks whether a written
   // reference LANDED, so when both could speak the written one is the
   // better remedy and the other is reported by the next run if it survives.
-  if (inert.length > 0) refuse(inertClosingMessage(inert, prNumber, linkedIssues, linked.length));
+  //
+  // #4371: a keyword inside a FENCED block, in a pull request that already links
+  // an issue in this repository, is quoted output (fleetglass PR #783 pasted a
+  // test log holding `Fixes #42` beside a live `Fixes #630`). That warns. A code
+  // span still refuses, as does a fenced keyword when nothing is linked.
+  const warnOnly = linkedIssues.size > 0 ? inert.filter(r => r.reason === "fenced-block") : [];
+  const refusing = inert.filter(r => !warnOnly.includes(r));
+  if (refusing.length > 0) refuse(inertClosingMessage(refusing, prNumber, linkedIssues, linked.length));
+  if (warnOnly.length > 0) {
+    console.log(
+      `::warning title=Closing keyword in a fenced block::${fencedWarningMessage(warnOnly, prNumber, linkedIssues).replace(/\n/g, "%0A")}`,
+    );
+  }
 
   // A list GitHub cut short is not a list of every issue this closes. The
   // workflow passes the total beside the nodes; when it exceeds them, an

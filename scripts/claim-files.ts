@@ -284,11 +284,15 @@ function pullsForBranch(slug: string, branch: string): PullState[] | null {
  * a complete reading.
  */
 function headsIn(slug: string, state: "open" | "merged"): Map<string, Set<string>> | null {
-  const limit = 2000;
+  // The tracker passed 2000 merged pull requests on 2026-12-07, and a cap it can reach turns every
+  // later pass into "read nothing" (#4392). This one is out of practical reach; a listing that still
+  // fills it is unread, as before. `maxBuffer` is sized for the JSON, since the default ~1 MB fails
+  // the spawn (ENOBUFS, status null) long before 100,000 rows.
+  const limit = 100_000;
   const r = spawnSync(
     "gh",
     ["pr", "list", "--repo", slug, "--state", state, "--limit", String(limit), "--json", "headRefName,headRefOid"],
-    { encoding: "utf-8" },
+    { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024 },
   );
   if (r.status !== 0) return null;
   try {
@@ -314,20 +318,22 @@ function headsIn(slug: string, state: "open" | "merged"): Map<string, Set<string
  * repository, a failed or truncated listing, leaves every owner in the file. CLOSED-unmerged does
  * not count, because that branch may still be revived.
  */
-function mergedOwners(project: string, owners: readonly string[], fetched: boolean): Set<string> {
+function mergedOwners(project: string, owners: readonly string[], fetched: boolean): MergedOwners {
+  const unread = (why: string): MergedOwners => ({ owners: new Set(), unread: why });
   // Pruning deletes a lock, and a stale or missing local ref cannot tell a merged branch from one
   // pushed again: without a successful fetch nothing is dropped (ai-review round 5).
-  if (!fetched) return new Set();
+  if (!fetched) return unread("the remote refs were not fetched");
   const origin = git(project, "remote", "get-url", "origin");
   const slug = origin.ok ? repoSlug(origin.out) : null;
-  if (slug === null) return new Set();
+  if (slug === null) return unread("origin does not name a GitHub repository");
   const open = headsIn(slug, "open");
-  const merged = open === null ? null : headsIn(slug, "merged");
-  if (open === null || merged === null) return new Set();
+  if (open === null) return unread("the open pull request listing could not be read in full");
+  const merged = headsIn(slug, "merged");
+  if (merged === null) return unread("the merged pull request listing could not be read in full");
   // A branch whose ref is still here with a tip no merged pull request carries was pushed again
   // after it merged: somebody is writing, so its claim stays. A ref that does not resolve here
   // is a deleted branch and prunes as before.
-  return new Set(
+  const landed = new Set(
     owners.filter(o => {
       const tips = merged.get(o);
       if (tips === undefined) return false;
@@ -341,7 +347,11 @@ function mergedOwners(project: string, owners: readonly string[], fetched: boole
       return ownerState(pulls, t.tip !== null, true, t.tip).state === "landed";
     }),
   );
+  return { owners: landed, unread: null };
 }
+
+/** The owners whose claim protects nothing, and, when the tracker or refs were not read, why not. */
+type MergedOwners = { owners: Set<string>; unread: string | null };
 
 /**
  * Which of `owners` are still being worked on.
@@ -664,17 +674,20 @@ export function pruneClaims(project: string, landed: ReadonlySet<string>, keep?:
   return gone;
 }
 
-/** Prune the landed owners' claim files from this tree, say which, and return how many. */
-function prunePass(project: string, keep?: string, doFetch = true): number {
+/** Prune the landed owners' claim files from this tree, say which, and return how many and what went unread. */
+function prunePass(project: string, keep?: string, doFetch = true): { pruned: number; unread: string | null } {
   const reading = readLocal(project);
   if (reading.status === "unreadable") {
     throw new Error(`the claim files cannot be pruned: ${reading.reason ?? reading.path}. Every reader refuses them too.`);
   }
-  if (reading.status !== "read") return 0;
+  if (reading.status !== "read") return { pruned: 0, unread: null };
   const fetched = doFetch ? refreshRefs(project) : false;
-  const gone = pruneClaims(project, mergedOwners(project, reading.claims.map(c => c.owner), fetched), keep);
+  const { owners, unread } = mergedOwners(project, reading.claims.map(c => c.owner), fetched);
+  const gone = pruneClaims(project, owners, keep);
   for (const o of gone) console.log(`pruned ${claimFilePath(o)}: ${o}'s pull request merged.`);
-  return gone.length;
+  // Silence here read as "nothing merged" for 4 days after the cap was reached (#4392).
+  if (unread !== null) console.log(`UNMEASURED: no claim file was pruned, because ${unread}.`);
+  return { pruned: gone.length, unread };
 }
 
 if (import.meta.main) {
@@ -806,7 +819,7 @@ if (import.meta.main) {
       // The owner's own file is the whole write: a second claim by the same owner replaces the first.
       writeStore(args.project, entry);
       console.log(`claimed ${args.claim.length} path(s) for ${args.owner}.`);
-      const pruned = prunePass(args.project, args.owner, args.fetch);
+      const { pruned } = prunePass(args.project, args.owner, args.fetch);
       console.log(`Commit and PUSH ${claimFilePath(args.owner)}${pruned > 0 ? " (and the deletions above)" : ""} now — an unpushed claim is invisible, which is the whole defect.`);
     } else if (args.release) {
       if (!args.owner) throw new Error("--release needs --owner <branch>");
@@ -822,8 +835,15 @@ if (import.meta.main) {
       if (removed) console.log(`${args.owner} has no path left, so the claim file was removed.`);
       if (dropped.length > 0) console.log(`Commit and PUSH ${claimFilePath(args.owner)} now.`);
     } else if (args.prune) {
-      const pruned = prunePass(args.project, undefined, args.fetch);
-      if (pruned === 0) console.log("pruned 0 claim file(s): no owner has a merged pull request (or the tracker could not be read in full, or the fetch failed or --no-fetch was given: a stale ref cannot show a branch was not pushed again)");
+      const { pruned, unread } = prunePass(args.project, undefined, args.fetch);
+      // A pass that read everything says nothing was due; one that did not has said what it could not read, and claims no more.
+      if (pruned === 0) {
+        console.log(
+          unread === null
+            ? "pruned 0 claim file(s): no owner with a claim file has a merged pull request that left its branch deleted or at the merged head"
+            : "pruned 0 claim file(s).",
+        );
+      }
     } else if (args.list) {
       const base = baseRef();
       const reading = readRegistry(args.project, base);

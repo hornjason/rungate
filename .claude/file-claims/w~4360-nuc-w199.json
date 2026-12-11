@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4360-nuc-w199",
+      "paths": [
+        "scripts/regex-backtracking.ts"
+      ],
+      "issue": 4360
+    }
+  ]
+}

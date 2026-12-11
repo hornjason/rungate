@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4372-nuc-w201",
+      "paths": [
+        "lib/local-work.ts",
+        "scripts/work-status.ts",
+        "test/local-work.test.ts",
+        "test/work-status.test.ts"
+      ],
+      "issue": 4372
+    }
+  ]
+}

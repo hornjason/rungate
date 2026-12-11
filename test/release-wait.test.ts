@@ -60,6 +60,37 @@ describe("releaseReading: only a recorded failure spends the version", () => {
   test("a failed run is SPENT even if the registry somehow serves the version", () => {
     expect(releaseReading({ runId: "42", conclusion: "failure", served: true }).reading).toBe("SPENT");
   });
+
+  // #4375: npm writes the transparency-log entry before it uploads, so a
+  // TLOG_CREATE_ENTRY_ERROR for a version the registry does not serve means
+  // nothing was uploaded.
+  test("a TLOG failure for a version the registry does not serve is NOT_PUBLISHED, and spends nothing", () => {
+    const r = releaseReading({ runId: "42", conclusion: "failure", logState: "tlog", registry: "absent" });
+    expect(r.reading).toBe("NOT_PUBLISHED");
+    expect(r.detail).toContain("gh run rerun 42");
+    expect(r.detail).toContain("never --failed");
+    expect(r.detail).toContain("status.sigstore.dev");
+    expect(r.detail).toContain("nothing is spent");
+  });
+
+  test("a TLOG failure for a version the registry serves is SPENT", () => {
+    expect(releaseReading({ runId: "42", conclusion: "failure", logState: "tlog", registry: "serves" }).reading).toBe("SPENT");
+  });
+
+  test("a TLOG failure whose registry answer could not be read is SPENT", () => {
+    expect(releaseReading({ runId: "42", conclusion: "failure", logState: "tlog", registry: "unread" }).reading).toBe("SPENT");
+  });
+
+  test("a failure whose log is not a TLOG one is SPENT, even for an unserved version", () => {
+    expect(releaseReading({ runId: "42", conclusion: "failure", logState: "other", registry: "absent" }).reading).toBe("SPENT");
+  });
+
+  test("an unread log is SPENT, and the detail says the log was unread", () => {
+    const r = releaseReading({ runId: "42", conclusion: "failure", logState: "unread", registry: "absent" });
+    expect(r.reading).toBe("SPENT");
+    expect(r.detail).toContain("log was unread");
+    expect(releaseReading({ runId: "42", conclusion: "failure" }).detail).toContain("log was unread");
+  });
 });
 
 // ── the script, spawned for real ────────────────────────────
@@ -82,6 +113,10 @@ interface Plant {
   /** The `package@version` the fake `npm view` answers for. */
   npmSpec?: string;
   npmServes?: string;
+  /** What `gh run view --log-failed` prints; undefined makes it fail (an unreadable log). */
+  failedLog?: string;
+  /** The fake `npm view` answers E404 on stderr for an unserved version, not a bare exit 1. */
+  npm404?: boolean;
 }
 
 function runScript(path: string, plant: Plant, args: string[]) {
@@ -95,6 +130,9 @@ function runScript(path: string, plant: Plant, args: string[]) {
     FAKE_WATCH_EXIT: String(plant.watchExit ?? 0),
     FAKE_NPM_SPEC: plant.npmSpec ?? `fakepkg@${VERSION}`,
     FAKE_NPM_SERVES: plant.npmServes ?? "",
+    FAKE_LOG_TEXT: plant.failedLog ?? "",
+    FAKE_LOG_FAIL: plant.failedLog === undefined ? "1" : "",
+    FAKE_NPM_404: plant.npm404 ? "1" : "",
     FAKE_LOG: join(dir, "calls.log"),
   };
   const r = Bun.spawnSync(["bun", path, ...args], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
@@ -139,7 +177,9 @@ case "$1 $2" in
     [ "$branch" = "$FAKE_TAG" ] && [ "$wf" = "release.yml" ] && printf '%s' "$FAKE_RUN_ID"
     exit 0 ;;
   "run watch") exit "$FAKE_WATCH_EXIT" ;;
-  "run view") [ -n "$FAKE_VIEW_FAIL" ] && exit 1; printf '%s' "$FAKE_CONCLUSION"; exit 0 ;;
+  "run view")
+    case "$*" in *--log-failed*) [ -n "$FAKE_LOG_FAIL" ] && exit 1; printf '%s' "$FAKE_LOG_TEXT"; exit 0 ;; esac
+    [ -n "$FAKE_VIEW_FAIL" ] && exit 1; printf '%s' "$FAKE_CONCLUSION"; exit 0 ;;
 esac
 exit 2
 `,
@@ -150,6 +190,7 @@ exit 2
     `#!/bin/sh
 echo "npm $*" >> "$FAKE_LOG"
 [ "$1" = "view" ] && [ "$2" = "$FAKE_NPM_SPEC" ] && [ -n "$FAKE_NPM_SERVES" ] && { printf '%s' "$FAKE_NPM_SERVES"; exit 0; }
+[ -n "$FAKE_NPM_404" ] && echo "npm error code E404" >&2
 exit 1
 `,
   );
@@ -195,6 +236,63 @@ describe("the script: each reading end to end", () => {
   test("SPENT: the run's recorded conclusion is a failure", () => {
     const r = bothHalves({ runId: "42", conclusion: "failure" }, ["--version", VERSION, ...FAST]);
     expect(r.err).toStartWith(`SPENT: v${VERSION}:`);
+  });
+
+  // #4375: the lines are those of a failed rc publish (run 48744279783), in `gh run
+  // view --log-failed`'s `job<TAB>step<TAB>timestamp text` form.
+  const TLOG_LOG = [
+    "release\tPublish\t2026-12-10T10:00:01Z npm notice Publishing to https://registry.npmjs.org/ with tag next and public access",
+    "release\tPublish\t2026-12-10T10:00:02Z npm error code TLOG_CREATE_ENTRY_ERROR",
+    "release\tPublish\t2026-12-10T10:00:02Z npm error error creating tlog entry - (500) unexpected result from transparency log",
+  ].join("\n");
+  const failedArgs = ["--version", VERSION, ...FAST];
+
+  test("NOT_PUBLISHED: the rc.1 TLOG failure for a version the registry does not serve", () => {
+    const r = bothHalves({ runId: "42", conclusion: "failure", failedLog: TLOG_LOG, npm404: true }, failedArgs);
+    expect(r.err).toStartWith(`NOT_PUBLISHED: v${VERSION}:`);
+    expect(r.err).toContain("gh run rerun 42");
+    expect(r.err).not.toContain("SPENT");
+  });
+
+  test("SPENT: the same TLOG lines, but the registry serves the version", () => {
+    const r = bothHalves({ runId: "42", conclusion: "failure", failedLog: TLOG_LOG, npmServes: VERSION }, failedArgs);
+    expect(r.err).toStartWith(`SPENT: v${VERSION}:`);
+  });
+
+  test("SPENT: the same TLOG lines, but the registry could not be reached (no E404)", () => {
+    const r = bothHalves({ runId: "42", conclusion: "failure", failedLog: TLOG_LOG }, failedArgs);
+    expect(r.err).toStartWith(`SPENT: v${VERSION}:`);
+  });
+
+  test("SPENT: a test failure log, even for an unserved version", () => {
+    const log = "release\tTest\t2026-12-10T10:00:01Z error: expect(received).toBe(expected)\nrelease\tTest\t2026-12-10T10:00:02Z 3 fail";
+    const r = bothHalves({ runId: "42", conclusion: "failure", failedLog: log, npm404: true }, failedArgs);
+    expect(r.err).toStartWith(`SPENT: v${VERSION}:`);
+    expect(r.err).not.toContain("log was unread");
+  });
+
+  test("SPENT: the TLOG text sits in a step other than Publish", () => {
+    const r = bothHalves({ runId: "42", conclusion: "failure", failedLog: TLOG_LOG.replaceAll("\tPublish\t", "\tTest\t"), npm404: true }, failedArgs);
+    expect(r.err).toStartWith(`SPENT: v${VERSION}:`);
+  });
+
+  test("SPENT: the log cannot be read, and the detail says so", () => {
+    const r = bothHalves({ runId: "42", conclusion: "failure", npm404: true }, failedArgs);
+    expect(r.err).toStartWith(`SPENT: v${VERSION}:`);
+    expect(r.err).toContain("log was unread");
+  });
+
+  // The mutant for the log read itself: `--log-failed` swapped for a call the
+  // fake answers with the conclusion, so the log carries no TLOG line.
+  test("mutant: with the log read taken out the rc.1 case reads SPENT", () => {
+    const hits = SOURCE.split('"--log-failed"').length - 1;
+    expect(hits, "the log read must name --log-failed exactly once").toBe(1);
+    const noLog = join(dir, "nolog", "release-wait.ts");
+    mkdirSync(dirname(noLog), { recursive: true });
+    writeFileSync(noLog, SOURCE.replace('"--log-failed"', '"--json", "conclusion"'));
+    const plant = { runId: "42", conclusion: "failure", failedLog: TLOG_LOG, npm404: true };
+    expect(runScript(SCRIPT, plant, failedArgs).err).toStartWith(`NOT_PUBLISHED: v${VERSION}:`);
+    expect(runScript(noLog, plant, failedArgs).err).toStartWith(`SPENT: v${VERSION}:`);
   });
 
   test("NO_RUN: nothing registered for the tag", () => {
@@ -269,6 +367,25 @@ describe("the script: each reading end to end", () => {
     expect(real.err).toContain("could not run `gh`");
     expect(real.err, "an uncaught throw, not a refusal").not.toContain("    at ");
     expect(spawn(mutant).code, "the mutant refused too — the case did not observe the exit constant").toBe(0);
+  });
+
+  // #4375 review: a TLOG failure now asks npm, and npm not starting there is
+  // an unread registry, so the reading stays SPENT; it is not UNMEASURED.
+  test("SPENT: a TLOG failure with npm absent leaves the registry unread, not UNMEASURED", () => {
+    const ghOnly = join(dir, "gh-only");
+    mkdirSync(ghOnly, { recursive: true });
+    writeFileSync(join(ghOnly, "gh"), readFileSync(join(bin, "gh"), "utf-8"));
+    chmodSync(join(ghOnly, "gh"), 0o755);
+    const r = Bun.spawnSync([process.execPath, SCRIPT, "--version", VERSION, ...FAST], {
+      cwd: work, stdout: "pipe", stderr: "pipe",
+      env: {
+        HOME: process.env.HOME ?? "", PATH: ghOnly, FAKE_TAG: `v${VERSION}`, FAKE_RUN_ID: "42", FAKE_CONCLUSION: "failure",
+        FAKE_WATCH_EXIT: "0", FAKE_LOG_TEXT: TLOG_LOG, FAKE_LOG: join(dir, "calls.log"),
+      },
+    });
+    const err = new TextDecoder().decode(r.stderr);
+    expect(r.exitCode, err).toBe(REFUSE_EXIT);
+    expect(err).toStartWith(`SPENT: v${VERSION}:`);
   });
 
   // A typo naming an OLDER published release would otherwise read PUBLISHED

@@ -13,14 +13,14 @@
  * calls the loader, and writes what it got.
  *
  * It cannot fail open. There is no `|| echo "{}"` equivalent: an unresolvable
- * config exits non-zero and writes nothing, so the next reader faces a missing
- * file it must handle rather than an empty object that reads as "configured
- * with nothing".
+ * config exits non-zero and leaves nothing at --out (it removes any earlier
+ * run's file first), so the next reader faces a missing file it must handle
+ * rather than an empty object, or a stale config, that reads as "configured".
  *
  * The output is a RUN ARTEFACT, not a cache: written once per run into the
  * work directory, never into the project tree, never reused across runs.
  */
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { dirname } from "path";
 import { z } from "zod";
 import { resolveConfig, ResolvedConfigSchema } from "../lib/config-loader";
@@ -46,6 +46,21 @@ function refuse(message: string): never {
 export function main(): void {
   const projectRoot = flag("project");
   const outPath = flag("out");
+
+  // The file at --out is a run artefact. Remove any earlier run's file before
+  // anything can refuse, so a refusal (no --project, absent config, schema
+  // failure, a loader throw) leaves nothing for a later reader to take for
+  // this run's resolved config (#4377).
+  if (process.argv.includes("--out") && (!outPath || outPath.startsWith("--"))) {
+    refuse("--out needs a file path");
+  }
+  if (outPath) {
+    try {
+      rmSync(outPath, { force: true });
+    } catch (error) {
+      refuse(`could not remove ${outPath} before resolving — ${(error as Error).message}`);
+    }
+  }
 
   if (!projectRoot) refuse("--project <projectRoot> is required");
 
