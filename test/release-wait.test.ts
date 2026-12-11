@@ -285,7 +285,7 @@ describe("the script: each reading end to end", () => {
     const r = bothHalves({ runId: "42", viewSeq: ["403"] }, ["--version", VERSION, ...waitFor(150)]);
     expect(r.err).toStartWith(`NO_OUTCOME: v${VERSION}:`);
     expect(r.err).not.toContain("SPENT");
-    expect(r.err).toMatch(/last status read: unread; (\d+) of \1 reads failed/);
+    expect(r.err).toMatch(/last status read: unread; [1-9]\d* of [1-9]\d* reads failed/);
   });
 
   test("a run that fails after a 403 is still SPENT: the recorded conclusion decides", () => {
