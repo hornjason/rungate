@@ -7,7 +7,7 @@
  *
  * A positional test file (#4387) joins the run beside what the routers chose, under the same fixture HOME
  * and budget; the stderr router line names it (`given N`). An unknown flag, or a path that is not an
- * existing `*.test.ts` under the root, exits 2 (REFUSED) naming the word, before any router runs.
+ * existing `*.test.ts` or `*.test.tsx` under the root, exits 2 (REFUSED) naming the word, before any router runs.
  *
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
@@ -50,7 +50,7 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
@@ -91,7 +91,7 @@ for (let i = 0; i < argv.length; i++) {
     const abs = resolve(root, w);
     const rel = relative(root, abs);
     if (rel === ".." || rel.startsWith("../") || rel.startsWith("node_modules/") || rel.includes("/node_modules/") || isAbsolute(rel) || !/\.test\.tsx?$/.test(rel) || !existsSync(abs) || !statSync(abs).isFile()) {
-      console.error(`agent-test: REFUSED — "${w}" is not an existing test file (*.test.ts) under ${root}`);
+      console.error(`agent-test: REFUSED — "${w}" is not an existing test file (*.test.ts or *.test.tsx) under ${root}`);
       process.exit(REFUSED);
     }
     if (!givenAbs.includes(abs)) givenAbs.push(abs);
@@ -201,7 +201,7 @@ if (!argv.includes("--print")) {
 const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;
 const known = new Set([...testFiles, ...censusTests]);
 // bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
-const givenTests = givenAbs.map(a => relative(top, a));
+const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)));
 console.error(
   `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
