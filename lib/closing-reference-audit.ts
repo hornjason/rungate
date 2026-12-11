@@ -185,7 +185,7 @@ export function inertClosingReferences(body: string): InertClosingReference[] {
   if (!body) return [];
   const ranges = maskedRanges(body);
   const pattern = closingKeywordPattern();
-  const seen = new Set<number>();
+  const seen = new Map<number, number>();
   const out: InertClosingReference[] = [];
   for (const m of body.matchAll(pattern)) {
     const hit = ranges.find(r => m.index! >= r.start && m.index! < r.end);
@@ -195,8 +195,16 @@ export function inertClosingReferences(body: string): InertClosingReference[] {
     // repository's #9 is not this one's.
     if (m[2] !== undefined) continue;
     const issue = Number.parseInt(m[3]!, 10);
-    if (seen.has(issue)) continue;
-    seen.add(issue);
+    // #4371: a repeat keeps the first row, except that a code span outranks a
+    // fenced block, because only the span refuses when the PR links an issue.
+    const at = seen.get(issue);
+    if (at !== undefined) {
+      if (out[at]!.reason === "fenced-block" && hit.reason === "code-span") {
+        out[at] = { issue, keyword: m[1]!, reason: hit.reason, text: m[0] };
+      }
+      continue;
+    }
+    seen.set(issue, out.length);
     out.push({ issue, keyword: m[1]!, reason: hit.reason, text: m[0] });
   }
   return out;
@@ -878,6 +886,49 @@ export function commitClosingMessage(refs: readonly CommitClosingReference[], pr
 }
 
 /**
+ * #4371: which of the three cases a refusal is. A keyword in a code span refuses
+ * whatever the PR links (#1362); one in a fenced block refuses only when the PR
+ * links no issue in this repository, and warns otherwise (`fencedWarningMessage`),
+ * so a refusing fenced row is always one where nothing in this repository is linked.
+ * Every case present among the refusing rows is named, not only the first.
+ */
+function inertCaseLine(refs: InertClosingReference[]): string {
+  const lines: string[] = [];
+  if (refs.some(r => r.reason === "code-span")) {
+    lines.push("Case: a closing keyword inside a code span. This refuses whatever else the pull request links.");
+  }
+  if (refs.some(r => r.reason === "fenced-block")) {
+    lines.push(
+      "Case: a closing keyword inside a fenced block, and the pull request links no issue in this repository, so this refuses.",
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * #4371: the annotation for a keyword found only in a fenced block when the PR
+ * already links an issue in this repository. It names the keyword and the issue
+ * and does not refuse: a fenced block is quoted output, and the live link closes
+ * what the author meant to close (fleetglass PR #783, `Fixes #42` in a test log).
+ */
+export function fencedWarningMessage(
+  fenced: InertClosingReference[],
+  prNumber: number,
+  linkedIssues: ReadonlySet<number>,
+): string {
+  const linked = [...linkedIssues].sort((a, b) => a - b).map(n => `#${n}`).join(", ");
+  const rows = fenced.map(r => `  ${r.text}  — inside a fenced block (issue #${r.issue})`).join("\n");
+  return (
+    `PR #${prNumber} links ${linked}, and its body also quotes ` +
+    `${fenced.length === 1 ? "a closing keyword" : "closing keywords"} inside a fenced block:\n${rows}\n\n` +
+    `Case: a closing keyword inside a fenced block, and the pull request already links an issue in this repository, ` +
+    `so this warns and does not refuse. GitHub does not read a fenced block, so ` +
+    `${fenced.length === 1 ? "that issue" : "those issues"} will not close on this merge. ` +
+    `If you meant it to close, move the line out of the fence.`
+  );
+}
+
+/**
  * The refusal text. It names the issue, the markup and the remedy, because
  * `.claude/rules/self-referential-tests.md` is explicit that a check without a
  * remedy is an obstacle.
@@ -916,6 +967,7 @@ export function inertClosingMessage(
   return (
     opening +
     `${refs.length === 1 ? "an issue" : "issues"} ${closing}:\n${rows}\n\n` +
+    `${inertCaseLine(refs)}\n\n` +
     `GitHub does not read a reference inside backticks or a fenced block, so this ` +
     `pull request records no link to them and the merge will not close them. ` +
     `Something else still might — PR #1208 carried two inert references and its squash ` +
