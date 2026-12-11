@@ -637,11 +637,12 @@ export function findPatterns(text: string): Pattern[] {
     const start = i;
     i++;
     while (i < n && text[i] !== q) {
+      if (text[i] === "\n") break; // a quoted string never spans a line; an apostrophe in JSX text must not hide the lines after it
       if (text[i] === "\\") i++;
       if (text[i] === "\n") line++;
       i++;
     }
-    i++;
+    if (text[i] === q) i++;
     return text.slice(start, i);
   };
   const template = (): void => {

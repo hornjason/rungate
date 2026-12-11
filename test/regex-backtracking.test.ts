@@ -82,6 +82,10 @@ describe("#4360: the PR #4320 fixtures", () => {
 });
 
 describe("#4360: the rules", () => {
+  test("an apostrophe in JSX text does not hide a regex on the next line", () => {
+    const src = "<p>Don't</p>\nconst r = /(a+)+$/;\nconst s = 'x';\n";
+    expect(findPatterns(src).map(p => p.line)).toEqual([2]);
+  });
   test("a nested repeat is still reported when ^ appears under the m flag", () => {
     expect(readRegex("^(a+)+\\$", "m").verdict).toBe("vulnerable");
   });
