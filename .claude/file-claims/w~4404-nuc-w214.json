@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4404-nuc-w214",
+      "paths": [
+        "REVIEW.md",
+        "test/ai-review-conventions.test.ts"
+      ],
+      "issue": 4404
+    }
+  ]
+}
