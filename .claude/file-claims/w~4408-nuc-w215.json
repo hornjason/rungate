@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4408-nuc-w215",
+      "paths": [
+        "lib/ai-review-threads.ts",
+        "test/ai-review-threads.test.ts"
+      ],
+      "issue": 4408
+    }
+  ]
+}
