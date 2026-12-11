@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/3693-nuc-w211",
+      "paths": [
+        "lib/review-execution-reading.ts",
+        "test/review-execution-reading.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3693
+    }
+  ]
+}
