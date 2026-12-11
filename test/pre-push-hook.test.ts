@@ -717,6 +717,7 @@ describe("#4381: a repo's own scripts/pre-push.ts runs after a green conformity 
   test("a script that exits 0 lets the push through, and ran", () => {
     const r = runHook(withScript("own-green", GREEN_SCRIPT), prePushHookScript());
     expect(r.code).toBe(0);
+    expect(r.out).toContain("scripts/pre-push.ts passed");
     expect(r.out).not.toContain("ERROR");
   });
 

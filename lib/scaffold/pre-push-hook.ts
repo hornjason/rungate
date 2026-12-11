@@ -227,7 +227,7 @@ while read -r _lref lsha _rref _rsha; do
   # without the file is untouched. A non-zero exit refuses, and the script's
   # own output is what the pusher reads.
   if [ "$unmeasured" -eq 0 ] && [ "$conformity" -eq 0 ] && [ -f "$tmp/scripts/pre-push.ts" ]; then
-    own=$( cd "$tmp" && bun scripts/pre-push.ts 2>&1 )
+    own=$( cd "$tmp" && bun scripts/pre-push.ts 2>&1 </dev/null )
     ownrc=$?
     if [ "$ownrc" -ne 0 ]; then
       repocheck=1
