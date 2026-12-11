@@ -532,11 +532,12 @@ describe("#4387: agent-test adds a positional test file and refuses a word it do
     writeFileSync(join(dir, "test/x.test.ts"), PASS("given"));
     git(dir, "add", ".");
     git(dir, "commit", "-qm", "x");
+    writeFileSync(join(dir, "other.test.ts"), PASS("other")); // untracked: the diff routes this one, so the mutant prints a real line
     const real = run(dir, "HEAD", SCRIPT, ["test/x.test.ts"]);
     const mutant = run(dir, "HEAD", f, ["test/x.test.ts"]);
     expect(real.out.split(/\s+/)).toContain("test/x.test.ts");
     expect(mutant.out.split(/\s+/), "the mutant lost the given path").not.toContain("test/x.test.ts");
-    expect(mutant.out, "it printed a real line (census tests) rather than crashing").toMatch(/^bun test \S/);
+    expect(mutant.out.split(/\s+/), "the mutant printed a real line (the diff-routed file), not a crash").toContain("other.test.ts");
     expect(mutant.code, mutant.err).toBe(0);
   });
 
