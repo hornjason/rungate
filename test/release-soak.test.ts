@@ -14,7 +14,7 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
@@ -309,5 +309,53 @@ describe("treeDifferences: a workflow's generated-sha stamp (#3768)", () => {
     r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
     r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0"), "docs/g.md": stamped("0.9.0") });
     expect(diff(r)).toEqual(["docs/g.md"]);
+  });
+});
+
+// #4363: a final's tree is the candidate's with the version rewritten in a fixed
+// set of files (package.json, the generated workflow pins, SUCCESS.md's standing
+// line). A test fixture naming that version is outside the set, so the final
+// either fails treeDifferences or, rewritten, changes what the fixture means.
+// The cut that ships such a fixture cannot be repaired after the soak.
+const TREE_VERSION_REMEDY =
+  "a final cannot change a file outside the rewrite set: fix it on main (a fixture uses a version no cut will carry, e.g. 7.7.73) so the next candidate ships it, then re-cut (docs/guides/RELEASING.md step 3)";
+
+/** Paths in `files` whose text holds `version`'s X.Y.Z, bare or with any `-rc.N` suffix. */
+export function filesNamingVersion(version: string, files: Record<string, string>): string[] {
+  const core = /^\d+\.\d+\.\d+/.exec(version)?.[0];
+  if (!core) throw new Error(`not a version: ${version}`);
+  const re = new RegExp(`(?<![\\d.])${core.replace(/\./g, "\\.")}(?!\\d)`);
+  return Object.keys(files).filter((p) => re.test(files[p])).sort();
+}
+
+describe("no file under test/ names package.json's version (#4363)", () => {
+  const V = "5.4.3";
+  test("the checker names a fixture holding the bare version, any -rc.N, and rc.12 (which holds rc.1)", () => {
+    expect(filesNamingVersion(`${V}-rc.0`, { "a.ts": `x ${V}`, "b.ts": `x ${V}-rc.12`, "c.ts": `x ${V}-rc.0`, "d.ts": "x 5.4.4" })).toEqual(["a.ts", "b.ts", "c.ts"]);
+  });
+  test("it names the next candidate's fixture too: the version in package.json is a final's core, not the rc", () => {
+    expect(filesNamingVersion(V, { "a.ts": `Release ${V}-rc.7` })).toEqual(["a.ts"]);
+  });
+  test("a different version, a longer one and a clean tree are not named", () => {
+    expect(filesNamingVersion(V, { "a.ts": "5.4.30", "b.ts": "15.4.3", "c.ts": "5.4.2", "d.ts": "none" })).toEqual([]);
+  });
+
+  test("the committed test/ tree names none", () => {
+    const root = join(import.meta.dir, "..");
+    const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version as string;
+    const listed = spawnSync("git", ["-C", root, "ls-files", "-z", "test"], { maxBuffer: 64 * 1024 * 1024 });
+    const paths = listed.stdout.toString().split("\0").filter((p) => p !== "");
+    expect(paths.length).toBeGreaterThan(100); // a listing that failed would pass vacuously
+    const files: Record<string, string> = {};
+    for (const p of paths) {
+      try {
+        files[p] = readFileSync(join(root, p), "utf8");
+      } catch {
+        /* deleted in the working tree: not a file that ships */
+      }
+    }
+    const named = filesNamingVersion(version, files);
+    if (named.length > 0) throw new Error(`${version}'s X.Y.Z is named in:\n${named.join("\n")}\n${TREE_VERSION_REMEDY}`);
+    expect(named).toEqual([]);
   });
 });

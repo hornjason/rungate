@@ -282,7 +282,7 @@ export function owesNoClosingReference(paths: readonly string[], author: PullReq
   return isSessionRecordOnly(paths) || isUpdateBotBump(paths, author);
 }
 
-/** `chore(release): 0.8.63-rc.0 — x` → "0.8.63"; a final, or any other title, → null (#4303). */
+/** `chore(release): 7.7.73-rc.0 — x` → "7.7.73"; a final, or any other title, → null (#4303). */
 export function releaseCandidateVersion(prTitle: string | null): string | null {
   if (prTitle === null) return null;
   const m = /^chore\(release\)!?:\s*v?(\d+\.\d+\.\d+)-rc\.\d+(?![\w.])/i.exec(prTitle.trim());
