@@ -230,10 +230,10 @@ directory beside the findings payload. A thread there that holds a
 pull request and filed as issue #N. The thread's `issues` entry for N says
 whether it is still open.
 
-When that entry reads `state: open` and its `author` is the pipeline account,
-and your finding is the same design point (it quotes #N's text or the cited
-line of the split thread, or names the same defect in the same file, whether
-or not at a line #N names), report it at `info`. Open its summary with
+When that entry reads `state: open`, is an issue and not a pull request
+(`pullRequest` is not true), and its `author` is the pipeline account, and
+#N's body or the split reply quotes your finding's `file:line`, report it at
+`info`. Open its summary with
 `Pre-existing, split to #N:`. Such a point is never raised at `critical` or
 `high`, so it reports but does not block, and it does not spend one of the
 three classes in "Cap the nits".
@@ -247,10 +247,12 @@ severity the evidence earns:
 - The file is absent or unreadable.
 - There is a reply from any other account, not the pipeline account.
 - #N was opened by any other account.
-- The finding is a new instance the diff adds at a place #N does not name: a
-  line the diff adds or changes. Unchanged code at an unnamed line that shows
-  the same defect is still the split point and is demoted; a new instance is
-  judged on its own severity.
+- #N is a pull request, not an issue.
+- Neither #N's body nor the split reply quotes your finding's `file:line`: the
+  same defect at a line #N never names, or a reworded finding at the quoted
+  line that may be another defect, is a new instance and is judged on its own
+  severity. That is the gate's rule (`lib/ai-review-split.ts`), and this one
+  is never looser than it.
 
 A split issue's own wording varies; do not look for a particular sentence in
 it. Match the point, not the phrasing.

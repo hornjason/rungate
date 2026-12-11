@@ -1035,7 +1035,17 @@ describe("#4404 / CRC-N4: REVIEW.md has a rule for a point already split to an o
   });
 
   test("N4-2: an open #N is the condition", () => {
-    expect(section(HEADING)).toMatch(/`state: open`/);
+    const s = section(HEADING);
+    expect(s).toMatch(/When that entry reads `state: open`, is an issue and not a pull request/);
+    expect(s).not.toMatch(/`state: closed`/);
+    expect(s).toMatch(/#N is a pull request, not an issue/i);
+  });
+
+  test("N4-2b: the match is the gate's: #N or the reply quotes the finding's file:line, never a same-defect judgment", () => {
+    const s = section(HEADING);
+    expect(s).toMatch(/body or the split reply quotes your finding.s `file:line`, report it at `info`/);
+    expect(s).not.toMatch(/same defect in the same file/);
+    expect(s).toMatch(/never looser than/);
   });
 
   test("N4-3: it names `info`, the summary prefix, and forbids critical and high", () => {
@@ -1051,7 +1061,8 @@ describe("#4404 / CRC-N4: REVIEW.md has a rule for a point already split to an o
     expect(s).toMatch(/#N is missing from the file/i);
     expect(s).toMatch(/file is absent or unreadable/i);
     expect(s).toMatch(/reply from any other account/i);
-    expect(s).toMatch(/new instance the diff adds at a place #N does not name/i);
+    expect(s).toMatch(/Neither #N.s body nor the split reply quotes your finding.s `file:line`/);
+    expect(s).toMatch(/new instance and is judged on its own\s+severity/i);
     expect(s).toMatch(/reviewed as before/i);
   });
 
