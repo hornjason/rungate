@@ -218,44 +218,27 @@ only when you can name the file, the line, and the input that breaks. For a
 convention break the input is the quoted sentence and the line that does what
 it forbids; that meets this bar.
 
-A point already split to an open issue (see the next section) does not count
+A point already split to an open issue does not count
 toward the three classes.
 
 ## A point already split to an open issue
 
-Before you raise a blocking finding, read `ai-review-threads.json` in the
-directory beside the findings payload. A thread there that holds a
-`split to #N` reply from the pipeline account (`board.pipelineAccount` in
-`.claude/rungate/config.json`) records that the point was ruled out of this
-pull request and filed as issue #N. The thread's `issues` entry for N says
-whether it is still open.
+Whether a split point still blocks is decided by the gate
+(`lib/ai-review-split.ts`), not by you; this file gives you no rule that
+demotes a finding. All it says is where the exemption stops. A point split to
+an open issue does not count toward the three classes in "Cap the nits". Each
+of these is reviewed as before, at whatever severity the evidence earns:
 
-When that entry reads `state: open`, is an issue and not a pull request
-(`pullRequest` is not true), and its `author` is the pipeline account, and
-#N's body or the split reply quotes your finding's `file:line`, report it at
-`info`. Open its summary with
-`Pre-existing, split to #N:`. Such a point is never raised at `critical` or
-`high`, so it reports but does not block, and it does not spend one of the
-three classes in "Cap the nits".
-
-The rule stops there. Each of these is reviewed as before, at whatever
-severity the evidence earns:
-
-- #N is closed: the point is reviewed as before and blocks again, because a
+- The issue the split names is closed: the point blocks again, because a
   point is re-reported until it is fixed.
-- #N is missing from the file.
-- The file is absent or unreadable.
-- There is a reply from any other account, not the pipeline account.
+- The issue is missing, or `ai-review-threads.json` is absent or unreadable.
+- The `split to #N` reply is from any account other than the pipeline account
+  (`board.pipelineAccount` in `.claude/rungate/config.json`).
 - #N was opened by any other account.
 - #N is a pull request, not an issue.
 - Neither #N's body nor the split reply quotes your finding's `file:line`: the
-  same defect at a line #N never names, or a reworded finding at the quoted
-  line that may be another defect, is a new instance and is judged on its own
-  severity. That is the gate's rule (`lib/ai-review-split.ts`), and this one
-  is never looser than it.
-
-A split issue's own wording varies; do not look for a particular sentence in
-it. Match the point, not the phrasing.
+  same defect at a line #N never names is a new instance and is judged on its
+  own severity.
 
 ## Open the summary with the count
 

@@ -1026,54 +1026,34 @@ describe("#4404 / CRC-N4: REVIEW.md has a rule for a point already split to an o
     return lines.slice(at + 1, end === -1 ? undefined : end).join(" ").replace(/\s+/g, " ");
   }
 
-  test("N4-1: it names the `split to #N` reply from the pipeline account and ai-review-threads.json as the source", () => {
+  test("N4-1: the gate decides; REVIEW.md gives no rule that demotes a finding", () => {
     const s = section(HEADING);
-    expect(s).toContain("`split to #N`");
-    expect(s).toMatch(/pipeline account/i);
-    expect(s).toContain("`board.pipelineAccount`");
-    expect(s).toContain("`ai-review-threads.json`");
-  });
-
-  test("N4-2: an open #N is the condition", () => {
-    const s = section(HEADING);
-    expect(s).toMatch(/When that entry reads `state: open`, is an issue and not a pull request/);
-    expect(s).not.toMatch(/`state: closed`/);
-    expect(s).toMatch(/#N is a pull request, not an issue/i);
-  });
-
-  test("N4-2b: the match is the gate's: #N or the reply quotes the finding's file:line, never a same-defect judgment", () => {
-    const s = section(HEADING);
-    expect(s).toMatch(/body or the split reply quotes your finding.s `file:line`, report it at `info`/);
-    expect(s).not.toMatch(/same defect in the same file/);
-    expect(s).toMatch(/never looser than/);
-  });
-
-  test("N4-3: it names `info`, the summary prefix, and forbids critical and high", () => {
-    const s = section(HEADING);
-    expect(s).toContain("`info`");
-    expect(s).toContain("`Pre-existing, split to #N:`");
-    expect(s).toMatch(/never raised at `critical` or `high`/);
+    expect(s).toContain("`lib/ai-review-split.ts`");
+    expect(s).toMatch(/decided by the gate/i);
+    expect(s).not.toMatch(/report it at `info`/);
+    expect(s).not.toContain("`Pre-existing, split to #N:`");
   });
 
   test("N4-4: a closed #N, a missing #N and an unreadable file are reviewed as before", () => {
     const s = section(HEADING);
-    expect(s).toMatch(/#N is closed/i);
-    expect(s).toMatch(/#N is missing from the file/i);
-    expect(s).toMatch(/file is absent or unreadable/i);
-    expect(s).toMatch(/reply from any other account/i);
+    expect(s).toMatch(/issue the split names is closed/i);
+    expect(s).toMatch(/issue is missing/i);
+    expect(s).toMatch(/absent or unreadable/i);
+    expect(s).toMatch(/any account other than the pipeline account/i);
+    expect(s).toContain("`board.pipelineAccount`");
     expect(s).toMatch(/Neither #N.s body nor the split reply quotes your finding.s `file:line`/);
-    expect(s).toMatch(/new instance and is judged on its own\s+severity/i);
+    expect(s).toMatch(/new instance and is judged on its own severity/i);
     expect(s).toMatch(/reviewed as before/i);
   });
 
-  test("N4-4b: an open #N opened by another account does not loosen a block", () => {
+  test("N4-4b: an open #N opened by another account, or a pull request as #N, does not loosen a block", () => {
     const s = section(HEADING);
-    expect(s).toMatch(/`author` is the pipeline account/);
     expect(s).toMatch(/#N was opened by any other account/i);
+    expect(s).toMatch(/#N is a pull request, not an issue/i);
   });
 
   test("N4-5: a closed #N blocks again (CRC-N4: re-reported until fixed)", () => {
-    expect(section(HEADING)).toMatch(/#N is closed[^.]*reviewed as before/i);
+    expect(section(HEADING)).toMatch(/is closed[^.]*blocks again/i);
   });
 
   test("N4-6: Cap the nits leaves a split point out of its three classes", () => {
