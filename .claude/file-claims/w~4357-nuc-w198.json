@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4357-nuc-w198",
+      "paths": [
+        "test/bash-write-guard.test.ts"
+      ],
+      "issue": 4357
+    }
+  ]
+}

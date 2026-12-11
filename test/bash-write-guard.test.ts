@@ -2860,7 +2860,16 @@ describe("#1239 BATTERY: an escaped quote must not swallow the redirect", () => 
  * written the escape; that is the same position #1270 was in.
  */
 describe("#1277 WITNESS: a computed destination that leaves no non-scratch literal", () => {
-  const RUN2 = `${process.env.HOME}/.rungate/run`;
+  // Built from LIVE, never from HOME: the interpreter-body arm only sees a
+  // write mode within a fixed window of the path, so a HOME of 40+ characters
+  // (agent-test's fixture HOME is 74 on macOS) moved this row's "w" out of
+  // sight and turned it red (#4357). The destination's location never decided
+  // it, only its length.
+  // The refusal is therefore the window's, not the run store's: the CONCESSION
+  // row below certifies that a replacement longer than the window is allowed
+  // (ADR-027 decision 3). The test after the table pins that this row stays
+  // on the refused side of that line.
+  const RUN2 = `${LIVE}/.rungate/run`;
   const escapes: [string, string][] = [
     [
       "a heredoc, which had no body gate at all",
@@ -2882,6 +2891,11 @@ describe("#1277 WITNESS: a computed destination that leaves no non-scratch liter
 
   test.each(escapes)("%s is refused", (_n, cmd) => {
     expect(decideBashWrite(cmd).blocked, cmd).toBe(true);
+  });
+
+  test("MECHANISM: the heredoc witness keeps its replacement shorter than the CONCESSION row", () => {
+    // 40 is the replacement length the CONCESSION row proves is past the window.
+    expect(RUN2.length).toBeLessThan(40);
   });
 
   test("MECHANISM: programBody keeps inner quoting, which dequote destroys", () => {
@@ -3794,6 +3808,11 @@ describe("#2858: an interpreter body naming a protected artifact beside a write 
       // a path bound to a name, written through it more than the window later
       // (the assignment readers that followed it were deleted with the rest)
       `python3 -c "p = '${LIVE}/${STATE}'${"\nx = 1".repeat(20)}\nopen(p, 'w').write('{}')"`,
+      // the #1277 heredoc with a fixed replacement longer than the window
+      // between the path and the mode: the same row that is refused with a
+      // short replacement is allowed once the replacement is long (#4357:
+      // a long HOME used to make this trade by accident)
+      `python3 <<'PY'\nopen("/tmp/x/${STATE}".replace("/tmp/x", "${LIVE}/${"d".repeat(40)}/.rungate/run"), "w").write("{}")\nPY`,
     ]) expect(decideBashWrite(cmd).blocked, cmd).toBe(false);
   });
 
