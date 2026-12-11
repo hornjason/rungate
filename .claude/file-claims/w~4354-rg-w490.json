@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4354-rg-w490",
+      "paths": [
+        "CLAUDE.md",
+        "docs/guides/RELEASING.md"
+      ],
+      "issue": 4354
+    }
+  ]
+}
