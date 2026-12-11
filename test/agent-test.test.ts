@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "agent-test.ts");
 const dirs: string[] = [];
@@ -167,12 +168,12 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   function mutantNoTextStep(): string {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];";
+    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...textTests, ...givenTests])];";
     expect(src.split(union).length - 1, "the union is one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
     const f = join(d, "agent-test.ts");
-    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests])];"));
+    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests, ...givenTests])];"));
     return f;
   }
 
@@ -501,6 +502,100 @@ describe("#3924: agent-test gives a local run a per-test timeout and CI keeps bu
   });
 });
 
+// #4387: a positional word was dropped without a word, so a check a worker named ran by hand outside the
+// fixture HOME. Each word is now a flag, a flag's value, or a test file to add; the rest is refused by name.
+describe("#4387: agent-test adds a positional test file and refuses a word it does not read", () => {
+  function given(...args: string[]) {
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/x.test.ts"), PASS("given"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "x"); // committed, so the diff itself routes no test file
+    return { dir, ...run(dir, "HEAD", SCRIPT, args) };
+  }
+
+  test("a positional test file is on the printed line and named on the router count", () => {
+    const r = given("test/x.test.ts");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.out).toContain("test/x.test.ts");
+    expect(r.err).toContain("given 1");
+  });
+
+  test("a mutant that drops the positional paths from the line turns the case red", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    expect(src.split("...textTests, ...givenTests]").length - 1, "the list is built at one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace("...textTests, ...givenTests]", "...textTests]"));
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/x.test.ts"), PASS("given"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "x");
+    writeFileSync(join(dir, "other.test.ts"), PASS("other")); // untracked: the diff routes this one, so the mutant prints a real line
+    const real = run(dir, "HEAD", SCRIPT, ["test/x.test.ts"]);
+    const mutant = run(dir, "HEAD", f, ["test/x.test.ts"]);
+    expect(real.out.split(/\s+/)).toContain("test/x.test.ts");
+    expect(mutant.out.split(/\s+/), "the mutant lost the given path").not.toContain("test/x.test.ts");
+    expect(mutant.out.split(/\s+/), "the mutant printed a real line (the diff-routed file), not a crash").toContain("other.test.ts");
+    expect(mutant.code, mutant.err).toBe(0);
+  });
+
+  test("an unknown flag and a path that is no test file exit 2 and name the word, before any router runs", () => {
+    for (const word of ["--bogus", "test/missing.test.ts", "notes.txt"]) {
+      const dir = fixture();
+      const real = run(dir, "HEAD", SCRIPT, [word]);
+      expect(real.code, `${word}: ${real.err}`).toBe(2);
+      expect(real.err).toContain(`"${word}"`);
+      expect(real.err, "refused before the census ran").not.toContain("routers added");
+      const mutant = run(dir, "HEAD", mutantScript(), [word]);
+      expect(mutant.code, `${word}: the mutant (REFUSED = 0) does not refuse`).not.toBe(2);
+    }
+  });
+
+  test("a path outside the root is refused", () => {
+    const dir = fixture();
+    const r = run(dir, "HEAD", SCRIPT, [join(import.meta.dir, "agent-test.test.ts")]);
+    expect(r.code, r.err).toBe(2);
+    expect(r.err).toContain("agent-test.test.ts");
+  });
+
+  test("a flag with no value and a nested node_modules test file are refused", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "pkg/node_modules/m"), { recursive: true });
+    writeFileSync(join(dir, "pkg/node_modules/m/z.test.ts"), PASS("z"));
+    for (const args of [["--base"], ["--root"], ["pkg/node_modules/m/z.test.ts"]]) {
+      const r = run(dir, "HEAD", SCRIPT, args);
+      expect(r.code, `${args}: ${r.err}`).toBe(2);
+      expect(r.err, `${args}`).toContain("REFUSED");
+    }
+  });
+
+  test("with --root a subdirectory, a given path is handed to bun relative to the git top", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "sub/test"), { recursive: true });
+    writeFileSync(join(dir, "sub/test/y.test.ts"), PASS("sub"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "sub");
+    const p = Bun.spawnSync([process.execPath, SCRIPT, "--root", join(dir, "sub"), "--base", "HEAD", "--census", stubCensus(), "--print", "test/y.test.ts"], { stdout: "pipe", stderr: "pipe" });
+    const out = p.stdout.toString();
+    expect(p.exitCode, p.stderr.toString()).toBe(0);
+    expect(out.split(/\s+/), out).toContain("sub/test/y.test.ts");
+    expect(out.split(/\s+/), "not the root-relative spelling").not.toContain("test/y.test.ts");
+  });
+
+  test("a flag's value is not read as a positional word", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    const r = run(dir, "HEAD", SCRIPT, ["--timeout", "9000", "--log", join(dir, "l.log")]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out, "no positional: the line is what the routers alone print").toBe(run(dir).out);
+    expect(r.out.split(/\s+/)).toContain("a.test.ts");
+    expect(r.err).not.toContain("given");
+  });
+});
+
 // #4030: in a long run bun 1.3.14 prints, after the last file, `N tests failed:`
 // and each `(fail)` line again with no `path:` header. A `bun` shim on PATH
 // replays bun's output for `bun test` (every other call goes to the real bun),
@@ -600,6 +695,53 @@ describe("#4177: a local run gives the suites a fixture HOME, so the laptop's ow
     const { logText, realHome, out } = await runIt(["--real-home"]);
     expect(logText).toContain(`PROBE home=${realHome} settings={"hooks":{"MACHINE":"owned"}}`);
     expect(out.join("\n")).toContain("HOME is the real one");
+  }, 60_000);
+
+  // #4379: the board reads run `gh` with GH_TOKEN deleted (lib/live-issues.ts), so they read the login in
+  // gh's config folder, which lives under HOME. The fixture HOME holds none, and the stage-ladder live plan
+  // cases died with `gh auth login` on every worker run. The config folder is passed by GH_CONFIG_DIR, not
+  // copied, and the fixture still holds no hooks or permissions.
+  test("#4379: with no gh config folder under the real HOME the run says UNMEASURED and names the failure it will cause", async () => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    writeFileSync(join(dir, "t.test.ts"), `import { test } from "bun:test";\ntest("noop", () => {});\n`);
+    const { GH_CONFIG_DIR: _drop, XDG_CONFIG_HOME: _drop2, ...parent } = process.env;
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log")], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...parent, HOME: realHome },
+    });
+    const [o, e] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect([...o, ...e].join("\n")).toContain("UNMEASURED — no gh config folder under the real HOME");
+  }, 60_000);
+
+  test("#4379: under the fixture HOME gh's config folder is still reachable, and the fixture holds no copy of it", async () => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    mkdirSync(join(realHome, ".config", "gh"), { recursive: true });
+    writeFileSync(join(realHome, ".config", "gh", "hosts.yml"), "github.com:\n    user: fixture-login\n");
+    writeFileSync(
+      join(dir, "gh.test.ts"),
+      `import { expect, test } from "bun:test";\nimport { existsSync, readFileSync } from "fs";\nimport { join } from "path";\n` +
+        `test("gh probe", () => {\n  const c = process.env.GH_CONFIG_DIR;\n  const h = join(process.env.HOME!, ".config", "gh");\n` +
+        `  console.log("GHPROBE dir=" + c + " hosts=" + (c && existsSync(join(c, "hosts.yml")) ? readFileSync(join(c, "hosts.yml"), "utf8").includes("fixture-login") : "absent") + " copied=" + existsSync(h));\n` +
+        `  expect(true).toBe(true);\n});\n`,
+    );
+    const log = join(dir, "run.log");
+    const { GH_CONFIG_DIR: _drop, XDG_CONFIG_HOME: _drop2, ...parent } = process.env;
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...parent, HOME: realHome },
+    });
+    await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    const line = /GHPROBE dir=(\S+) hosts=(\S+) copied=(\S+)/.exec(readFileSync(log, "utf8"));
+    expect(line, readFileSync(log, "utf8")).not.toBeNull();
+    expect(line![1], "the suite was not pointed at the real gh config folder").toBe(join(realHome, ".config", "gh"));
+    expect(line![2], "gh's hosts.yml was not readable from there").toBe("true");
+    expect(line![3], "the credential was copied into the fixture HOME").toBe("false");
   }, 60_000);
 });
 
@@ -755,4 +897,28 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
     expect(m.stdout.toString(), "the mutant ran the stub").toContain("BACKTRACKS a.ts:3:");
     expect(m.exitCode, m.stderr.toString()).toBe(0);
   });
+});
+
+// #4399: a run prints the `bun test` line it spawns, so a pull request body that fences
+// the run's output holds the project's test command, which is what `closing-references` reads.
+describe("#4399: a run prints the bun test command it spawns", () => {
+  const body = (lines: string[]) => `Fixes #1\n\n\`\`\`\n$ bun scripts/agent-test.ts\n${lines.join("\n")}\n\`\`\`\n`;
+  const testEvidence = (lines: string[]) =>
+    prePrEvidenceViolations({ body: body(lines), changedPaths: ["lib/x.ts"], author: null, testCommand: "bun test", filesTotal: 1 }).filter(v =>
+      v.includes("CRC-A1"),
+    );
+
+  test("the second stdout line is the command, and a body fencing the output reads clean", async () => {
+    const dir = fixture();
+    const log = join(dir, "run.log");
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    const p = spawnRun(dir, log);
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code, out.join("\n")).toBe(0);
+    expect(out[0]).toStartWith(`agent-test: log ${log}`);
+    expect(out[1]).toMatch(/^agent-test: runs bun test --timeout \d+ a\.test\.ts$/);
+    expect(testEvidence(out)).toEqual([]);
+    // control: the same block without that line draws the warning
+    expect(testEvidence(out.filter((_, i) => i !== 1))).toHaveLength(1);
+  }, 30_000);
 });

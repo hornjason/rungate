@@ -36,7 +36,12 @@ import {
 import { anchorOnlyKey, carryKey, heldThreadFor, REPEAT_REPLY_MARKER, type HeldThread } from "../lib/ai-review-rounds";
 import { anchorIsUnique } from "../lib/ai-review-suppression";
 import { heldThreadsFromJson, threadKeysFrom } from "../lib/ai-review-threads";
-import type { AiReviewFindingsReading, AiReviewThreadRequest } from "../lib/scaffold/ai-review-findings";
+import type {
+  AiReviewFindingsReading,
+  AiReviewThreadRequest,
+  CitedTextReader,
+  CitedTextReading,
+} from "../lib/scaffold/ai-review-findings";
 import { readAiReviewFindings, reviewThreadRequests, threadBody } from "../lib/scaffold/ai-review-findings";
 import { mergeDrafts } from "../lib/ai-review-drafts";
 import { REPLY_CONVENTION, replyDisposition } from "../lib/finding-reply-disposition";
@@ -1167,6 +1172,61 @@ describe("CRC-C3: a review thread resolved with no stated reason is reported on 
     const silent = { ...thread("T3", true, [opened("k3")]), comments: { nodes: [opened("k3")] } };
     const r = unreasonedResolutions([long, short, silent], "unread");
     expect(r.status === "MEASURED" && r.unreasoned.map(u => u.id)).toEqual(["T2"]);
+  });
+
+  // #4408: CRC-B18 (ADR-048) answers a finding by the commit that removed its
+  // cited line, and `ai-review-reply` then refuses to post ("owes no reply").
+  // CRC-C3 asking for a reason on the same thread is a demand nothing can meet.
+  describe("a finding whose cited line is gone at the head is answered by the commit that removed it", () => {
+    const readerOf =
+      (by: Record<string, CitedTextReading | null>): CitedTextReader =>
+      key =>
+        by[key] ?? null;
+    const gone: CitedTextReading = { kind: "gone", commit: "abc1234def" };
+    const ids = (r: ReturnType<typeof unreasonedResolutions>) => (r.status === "MEASURED" ? r.unreasoned.map(u => u.id) : r.status);
+
+    test("the thread with its line gone is not named; the same thread with its line standing, unreadable or unanchored still is", () => {
+      const threads = [
+        thread("GONE", true, [opened("k-gone")]),
+        thread("STANDS", true, [opened("k-stands")]),
+        thread("UNREAD", true, [opened("k-unread")]),
+        thread("NOANCHOR", true, [opened("k-none")]),
+      ];
+      const reader = readerOf({
+        "k-gone": gone,
+        "k-stands": { kind: "stands" },
+        "k-unread": { kind: "unreadable", why: "the head could not be read" },
+      });
+      expect(ids(unreasonedResolutions(threads, "unread", reader))).toEqual(["STANDS", "UNREAD", "NOANCHOR"]);
+      // Today's reading, and the one with no reader: all four are named.
+      expect(ids(unreasonedResolutions(threads, "unread"))).toEqual(["GONE", "STANDS", "UNREAD", "NOANCHOR"]);
+    });
+
+    test("it reads the thread's path and opening commit, as the reply tool's reader is given them", () => {
+      const seen: unknown[] = [];
+      const reader: CitedTextReader = (key, t) => {
+        seen.push([key, t.path, t.commitOid]);
+        return gone;
+      };
+      const t = thread("T1", true, [{ ...opened("k1"), originalCommit: { oid: "c0ffee" } }], "lib/a.ts");
+      expect(ids(unreasonedResolutions([t], "unread", reader))).toEqual([]);
+      expect(seen).toEqual([["k1", "lib/a.ts", "c0ffee"]]);
+    });
+
+    test("a person's reply still answers, so the reader is not asked", () => {
+      let asked = 0;
+      const reader: CitedTextReader = () => (asked++, { kind: "stands" });
+      const t = thread("T1", true, [opened("k1"), { author: { login: "jason" }, body: "Not reachable." }]);
+      expect(ids(unreasonedResolutions([t], "unread", reader))).toEqual([]);
+      expect(asked).toBe(0);
+    });
+
+    test("a bot's own reply does not stand in for the removing commit or for a reason", () => {
+      const botReply = { author: { __typename: "Bot", login: bot }, body: "carried forward" };
+      const reader = readerOf({ "k-gone": gone });
+      const t = [thread("GONE", true, [opened("k-gone"), botReply]), thread("OTHER", true, [opened("k-x"), botReply])];
+      expect(ids(unreasonedResolutions(t, "unread", reader))).toEqual(["OTHER"]);
+    });
   });
 
   test("threads that could not be read are UNMEASURED, not 'none resolved without a reason'", () => {

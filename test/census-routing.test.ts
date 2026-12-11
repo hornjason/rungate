@@ -489,6 +489,43 @@ describe("#1306: adding a spec is a third event, with its own blast radius", () 
   });
 });
 
+describe("#4388: a worker claim file does not fire the new-file row", () => {
+  const NEW_FILE_SUITES = [
+    "test/scaffold-conformity.test.ts",
+    "test/package-closure.test.ts",
+    "test/harness-fixed-point.test.ts",
+  ];
+  const claim = () =>
+    change({ path: ".claude/file-claims/w~1-x.json", isNew: true, added: ["{}"] });
+  const unrelated = () =>
+    change({ path: "lib/unrelated.ts", isNew: true, added: ["export const a = 1;"] });
+
+  test("a new claim file routes none of the three new-file suites", () => {
+    const { tests } = censusTestsFor([claim()]);
+    for (const t of NEW_FILE_SUITES) {
+      expect(tests, `a claim file routed to ${t}, which never reads it`).not.toContain(t);
+    }
+  });
+
+  test("a new file elsewhere under .claude/ still routes all three", () => {
+    const { tests } = censusTestsFor([
+      change({ path: ".claude/rules/x.md", isNew: true, added: ["# x"] }),
+    ]);
+    for (const t of NEW_FILE_SUITES) expect(tests).toContain(t);
+  });
+
+  test("a new lib/ file still routes all three", () => {
+    const { tests } = censusTestsFor([unrelated()]);
+    for (const t of NEW_FILE_SUITES) expect(tests).toContain(t);
+  });
+
+  test("a claim file beside a code file routes what the code file alone routes", () => {
+    const both = censusTestsFor([claim(), unrelated()]).tests;
+    const alone = censusTestsFor([unrelated()]).tests;
+    expect([...both].sort()).toEqual([...alone].sort());
+  });
+});
+
 describe("#990: the diff parser does not invent a tick", () => {
   test("a `--- a/path` header is not read as a removed line", () => {
     // `--- a/specs/X.md` starts with `-`. Counted as a removal, every diff

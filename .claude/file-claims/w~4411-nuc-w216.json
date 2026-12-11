@@ -1,12 +1,13 @@
 {
   "claims": [
     {
-      "owner": "w/4347-nuc-w197",
+      "owner": "w/4411-nuc-w216",
       "paths": [
         "scripts/ai-review-reply.ts",
+        "lib/scaffold/ai-review-findings.ts",
         "test/ai-review-reply.test.ts"
       ],
-      "issue": 4347
+      "issue": 4411
     }
   ]
 }

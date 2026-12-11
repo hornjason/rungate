@@ -684,3 +684,86 @@ describe("#4257: the buffered push input keeps its edge cases", () => {
     expect(r.out).toContain("git push origin HEAD:refs/heads/wip/<branch>");
   });
 });
+
+describe("#4381: a repo's own scripts/pre-push.ts runs after a green conformity run", () => {
+  const ZERO_SHA = "0000000000000000000000000000000000000000";
+  const STEP_ANCHOR = `bun scripts/pre-push.ts`;
+  const RED_SCRIPT = `console.log("test/big.test.ts is 1,501 lines, over the 1,500 cap");\nprocess.exit(1);\n`;
+  const GREEN_SCRIPT = `console.log("repo-push-check-ran");\nprocess.exit(0);\n`;
+
+  function pushRefs(repo: { root: string; sha: string }, script: string, refs: string[], cwd = repo.root): Run {
+    const path = join(cwd, `hook-own-${Math.abs(hash(script))}.sh`);
+    writeFileSync(path, script, { mode: 0o755 });
+    const r = spawnSync("sh", [path], {
+      cwd,
+      encoding: "utf-8",
+      input: refs.map((ref) => `${ref} ${repo.sha} ${ref} ${ZERO_SHA}\n`).join(""),
+      timeout: 120_000,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    });
+    return { code: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  }
+  const withScript = (name: string, body: string | null) =>
+    plant(name, { suite: PASSING_SUITE, tracked: body === null ? {} : { "scripts/pre-push.ts": body } });
+
+  test("a script that exits 1 refuses the push and its own output is printed", () => {
+    const r = runHook(withScript("own-red", RED_SCRIPT), prePushHookScript());
+    expect(r.code).toBe(REFUSES);
+    expect(r.out).toContain("test/big.test.ts is 1,501 lines, over the 1,500 cap");
+    expect(r.out).toContain("scripts/pre-push.ts");
+    expect(r.out).not.toContain("Conformity tests failed");
+  });
+
+  test("a script that exits 0 lets the push through, and ran", () => {
+    const r = runHook(withScript("own-green", GREEN_SCRIPT), prePushHookScript());
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("scripts/pre-push.ts passed");
+    expect(r.out).not.toContain("ERROR");
+  });
+
+  test("a repo with no scripts/pre-push.ts pushes as it did before", () => {
+    const r = runHook(withScript("own-none", null), prePushHookScript());
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("conformity suite passed");
+    expect(r.out).not.toContain("scripts/pre-push.ts");
+  });
+
+  test("a red conformity run is refused as conformity, and the script is not run", () => {
+    const repo = plant("own-conf-red", { suite: FAILING_SUITE, tracked: { "scripts/pre-push.ts": RED_SCRIPT } });
+    const r = runHook(repo, prePushHookScript());
+    expect(r.code).toBe(REFUSES);
+    expect(r.out).toContain("Conformity tests failed");
+    expect(r.out).not.toContain("1,501 lines");
+  });
+
+  test("a push of only wip/ refs skips the script too", () => {
+    const r = pushRefs(withScript("own-wip", RED_SCRIPT), prePushHookScript(), ["refs/heads/wip/w/1-x"]);
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("1,501 lines");
+  });
+
+  test("the script is read from the pushed commit, not from the checked-out one", () => {
+    // Commit A carries a passing script. Commit B (checked out) carries a red
+    // one. Pushing A from B's checkout must answer as pushing A from its own.
+    const repo = withScript("own-pushed", GREEN_SCRIPT);
+    const git = (...args: string[]) => {
+      const g = spawnSync("git", args, { cwd: repo.root, encoding: "utf-8" });
+      if (g.status !== 0) throw new Error(`git ${args.join(" ")}: ${g.stderr}`);
+    };
+    writeFileSync(join(repo.root, "scripts/pre-push.ts"), RED_SCRIPT);
+    git("commit", "-qam", "red script on the checked-out branch");
+    const pushedA = pushRefs(repo, prePushHookScript(), ["refs/heads/other"]);
+    expect(pushedA.code).toBe(0);
+    expect(pushedA.out).not.toContain("1,501 lines");
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo.root, encoding: "utf-8" }).stdout.trim();
+    const pushedB = pushRefs({ root: repo.root, sha: head }, prePushHookScript(), ["refs/heads/main"]);
+    expect(pushedB.code).toBe(REFUSES);
+    expect(pushedB.out).toContain("1,501 lines");
+  });
+
+  test("MUTATION: with the step removed, the red script no longer refuses", () => {
+    const r = runHook(withScript("own-mut", RED_SCRIPT), mutate(STEP_ANCHOR, "true"));
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("1,501 lines");
+  });
+});
