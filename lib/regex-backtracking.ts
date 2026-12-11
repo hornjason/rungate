@@ -700,7 +700,10 @@ export function findPatterns(text: string): Pattern[] {
         if (m) {
           const at = i + m[0].length;
           const startLine = line + (text.slice(i, at).match(/\n/g)?.length ?? 0);
-          const arg = readStringArg(text, at);
+          let arg = readStringArg(text, at);
+          // `new RegExp("^x" + "(a+)+$")`: only the first literal was read, so the rest of the pattern is
+          // unknown. Anything but `,` or `)` after the argument makes the whole call unreadable.
+          if (arg && !/^\s*[,)]/.test(text.slice(arg.end))) arg = { value: undefined, raw: text.slice(at, arg.end) + " + …", end: arg.end };
           const flags = arg ? /^\s*,\s*(["'`])([a-z]*)\1/.exec(text.slice(arg.end))?.[2] ?? "" : "";
           out.push({ line: startLine, source: arg?.value, flags, text: arg?.raw ?? text.slice(at, at + 40).split("\n")[0]! });
         }

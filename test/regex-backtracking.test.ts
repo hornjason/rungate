@@ -98,6 +98,17 @@ describe("#4360: the rules", () => {
     expect(r.map((x) => [x.line, x.verdict])).toEqual([[1, "unchecked"], [2, "vulnerable"]]);
   });
 
+  test("new RegExp with a concatenated argument is unchecked, never read as its first fragment", () => {
+    for (const src of [
+      'const b = new RegExp("^x" + "(a+)+$");',
+      'const a = new RegExp("^" + part + "(\\\\s*,\\\\s*)*x");',
+      "const c = new RegExp(String.raw`^x` + String.raw`(a+)+$`);",
+    ]) {
+      expect(reports(src).map((r) => r.verdict), src).toEqual(["unchecked"]);
+    }
+    expect(reports('const ok = new RegExp("^a+$", "i");')).toEqual([]);
+  });
+
   test("a regex-backtracking-ok: comment on the line waives it", () => {
     expect(vulnerable("const a = /(a+)+$/; // regex-backtracking-ok: input is a 3-char token\n")).toEqual([]);
     expect(vulnerable("const a = /(a+)+$/;\n").length).toBe(1);

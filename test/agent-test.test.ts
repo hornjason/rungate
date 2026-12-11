@@ -720,6 +720,11 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
     expect(r.exitCode, r.stderr.toString()).toBe(1);
   });
 
+  test("--base is passed to the reading, so a re-run reads the lines since that base", () => {
+    const r = runWith('console.log("ARGS " + process.argv.slice(2).join(" "));\n');
+    expect(r.stdout.toString()).toMatch(/ARGS --root \S+ --base HEAD/);
+  });
+
   test("a clean reading exits 0", () => {
     const r = runWith("process.exit(0);\n");
     expect(r.exitCode, r.stdout.toString() + r.stderr.toString()).toBe(0);

@@ -156,7 +156,7 @@ if (textUnmeasured) console.error(`agent-test: UNMEASURED — ${textUnmeasured}`
 let regexFound = false;
 let regexUnmeasured: string | undefined;
 if (!argv.includes("--print")) {
-  const rx = Bun.spawnSync(["bun", flag("regex-backtracking") ?? join(import.meta.dir, "regex-backtracking.ts"), "--root", top], { stdout: "pipe", stderr: "pipe" });
+  const rx = Bun.spawnSync(["bun", flag("regex-backtracking") ?? join(import.meta.dir, "regex-backtracking.ts"), "--root", top, ...(base ? ["--base", base] : [])], { stdout: "pipe", stderr: "pipe" });
   process.stdout.write(rx.stdout.toString());
   process.stderr.write(rx.stderr.toString());
   regexFound = rx.exitCode === 1;
