@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4365-nuc-w200",
+      "paths": [
+        "lib/ai-review-replay.ts",
+        "CODE-MAP.md"
+      ],
+      "issue": 4365
+    }
+  ]
+}

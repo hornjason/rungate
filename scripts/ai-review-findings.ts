@@ -92,6 +92,7 @@
  * `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`.
  */
 import { aiReviewJuryGate, recordIdentifierDemotions, verifierDemotionGate } from "../lib/ai-review-jury";
+import { prepareReplay } from "../lib/ai-review-replay";
 import { AI_REVIEW_CHECKOUT_ROOT_UNMEASURED, productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { main, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings";
 import {
@@ -101,6 +102,11 @@ import {
   AI_REVIEW_SPLIT_REPLAY_VAR,
   AI_REVIEW_THREADS_PATH_VAR,
 } from "../lib/scaffold/ai-review-step";
+
+// #4365: `--replay --repo <owner/name> --pr <n> [--round <k>]` builds the split-gate replay's two
+// files from the PR, the way the workflow does, and points the environment at them. It runs before
+// anything below reads `AI_REVIEW_THREADS_PATH`, and rewrites `process.argv` to the payload's path. Without `--replay` it touches nothing.
+await prepareReplay(process.argv.slice(2));
 
 const ballotDir = process.env[AI_REVIEW_BALLOT_DIR_ENV];
 const jury =
