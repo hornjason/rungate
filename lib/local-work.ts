@@ -253,7 +253,11 @@ export function issuesWithUncommittedWork(
   const gone: WorktreeState[] = [];
   for (const s of states) {
     if (s.gone === true) {
+      // Gone is named for its cleanup command, but it stays UNMEASURED too: a
+      // directory moved away or on an unmounted volume looks the same, and its
+      // work was not seen (review round 1 and 2).
       gone.push(s);
+      unread.push(s.path);
       continue;
     }
     if (s.dirty === null) {
@@ -283,7 +287,7 @@ export function goneWorktreeLines(repoRoot: string, gone: readonly WorktreeState
   if (gone.length === 0) return [];
   const lines = [
     `  ${gone.length} worktree registration(s) point at a directory that is gone. Nothing at that path ` +
-      `can hold uncommitted work, so they are not counted UNMEASURED. If the directory was moved or sits on an ` +
+      `can hold uncommitted work, but they stay UNMEASURED above because a moved or unmounted directory looks the same. If the directory was moved or sits on an ` +
       `unmounted volume, the work is there and this tool does not read it: look before you remove. ` +
       `This only reports; run each command to drop its registration:`,
   ];

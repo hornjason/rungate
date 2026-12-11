@@ -517,9 +517,10 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
           "on work that may still exist",
       ).toEqual(["rg/4243-broken", "rg/4244-intact"]);
 
-      // Through the tally: gone is not unread, unread is not gone, neither is dirty.
+      // Through the tally: a gone registration is named AND stays unread (a moved or unmounted directory looks the same); never dirty.
       const { dirty, unread, gone } = issuesWithUncommittedWork(after!);
-      expect(unread.length).toBe(2);
+      expect(unread.length).toBe(3);
+      expect(unread.some(p => p === gone[0]?.path), "a gone registration must stay UNMEASURED").toBe(true);
       expect(unread.some(p => p.endsWith("broken"))).toBe(true);
       expect(gone.length).toBe(1);
       expect(dirty.has(4242)).toBe(false);
