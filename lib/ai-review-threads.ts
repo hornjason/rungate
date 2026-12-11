@@ -27,8 +27,19 @@ import { anchorOnlyKey, heldThreadFor, repeatReply } from "./ai-review-rounds";
 import type { HeldThread, ThreadReading } from "./ai-review-rounds";
 import { REPLY_CONVENTION } from "./finding-reply-disposition";
 import { nextCursor } from "./graphql-cursor";
-import { escapeAnnotation, repoPathSpelling, reviewThreadPlan, threadKeyFrom } from "./scaffold/ai-review-findings";
-import type { AiReviewFindingsReading, AiReviewThreadRequest } from "./scaffold/ai-review-findings";
+import {
+  escapeAnnotation,
+  findingsUnanswered,
+  repoPathSpelling,
+  reviewThreadPlan,
+  threadKeyFrom,
+} from "./scaffold/ai-review-findings";
+import type {
+  AiReviewFindingsReading,
+  AiReviewThreadRequest,
+  CitedTextReader,
+  PopulationThread,
+} from "./scaffold/ai-review-findings";
 import { AI_REVIEW_THREAD_KEY_MARKER } from "./scaffold/ai-review-step";
 
 /**
@@ -1066,15 +1077,25 @@ export type UnreasonedReading =
   | { status: "UNMEASURED"; reason: string };
 
 /** `{ author: { login }, body, url }`, asserted field by field. */
-function commentOf(c: unknown): { login: string | null; body: string; url: string | null } | null {
+function commentOf(c: unknown): { login: string | null; body: string; url: string | null; bot: boolean } | null {
   if (c === null || typeof c !== "object") return null;
   const o = c as { author?: unknown; body?: unknown; url?: unknown };
   const author = o.author !== null && typeof o.author === "object" ? (o.author as { login?: unknown }).login : null;
+  const kind = o.author !== null && typeof o.author === "object" ? (o.author as { __typename?: unknown }).__typename : null;
   return {
     login: typeof author === "string" ? author : null,
     body: typeof o.body === "string" ? o.body : "",
     url: typeof o.url === "string" ? o.url : null,
+    bot: kind === "Bot",
   };
+}
+
+/** The commit the opening comment was made on, when GitHub returned one. */
+function firstCommitOid(c: unknown): string | null {
+  if (c === null || typeof c !== "object") return null;
+  const oc = (c as { originalCommit?: unknown }).originalCommit;
+  const oid = oc !== null && typeof oc === "object" ? (oc as { oid?: unknown }).oid : null;
+  return typeof oid === "string" ? oid : null;
 }
 
 /**
@@ -1088,8 +1109,21 @@ function commentOf(c: unknown): { login: string | null; body: string; url: strin
  *
  * A node that cannot be read is skipped, as `threadReading` skips it; a list
  * that could not be read at all is UNMEASURED, never "none".
+ *
+ * CRC-B18 (ADR-048) answers a finding by the commit that removed its cited
+ * line, and `ai-review-reply` then refuses to post on it ("owes no reply"), so
+ * CRC-C3 must not ask for a reason that tool will not take. Given `citedText`,
+ * a thread `findingsUnanswered` puts in `removed` is reasoned: the commit is
+ * the reason. It is the same function the status and the reply tool read, over
+ * the same reader, so the three agree. Without a reader, or with a head the
+ * reader cannot read, the thread stays unreasoned: an unmeasured read never
+ * counts as an answer.
  */
-export function unreasonedResolutions(raw: readonly unknown[] | null | undefined, reason: string): UnreasonedReading {
+export function unreasonedResolutions(
+  raw: readonly unknown[] | null | undefined,
+  reason: string,
+  citedText?: CitedTextReader,
+): UnreasonedReading {
   if (raw === null || raw === undefined) return { status: "UNMEASURED", reason };
   const unreasoned: UnreasonedResolution[] = [];
   for (const t of raw) {
@@ -1108,11 +1142,23 @@ export function unreasonedResolutions(raw: readonly unknown[] | null | undefined
     if (nextCursor((node.comments as { pageInfo?: unknown }).pageInfo).kind !== "done") continue;
     const first = commentOf(nodes[0]);
     if (first === null || threadKeyFrom(first.body) === null) continue;
-    const answered = nodes
-      .slice(1)
-      .map(commentOf)
-      .some(c => c !== null && c.login !== first.login && c.body.trim() !== "");
+    const replies = nodes.slice(1).map(commentOf);
+    const answered = replies.some(c => c !== null && c.login !== first.login && c.body.trim() !== "");
     if (answered) continue;
+    if (citedText !== undefined) {
+      const reading = findingsUnanswered(
+        [
+          {
+            body: first.body,
+            replies: replies.flatMap(c => (c === null ? [] : [{ body: c.body, bot: c.bot }])),
+            commitOid: firstCommitOid(nodes[0]),
+            path: typeof node.path === "string" ? node.path : null,
+          } as PopulationThread,
+        ],
+        citedText,
+      );
+      if (reading.status === "MEASURED" && (reading.removed ?? []).length > 0) continue;
+    }
     unreasoned.push({ id: node.id, path: typeof node.path === "string" ? node.path : null, url: first.url });
   }
   return { status: "MEASURED", unreasoned };
