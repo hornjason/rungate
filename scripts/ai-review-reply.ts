@@ -352,7 +352,7 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
   // CI's carry step reads at most ten distinct `split to #N` issues, sorted as strings (ai-review-step.ts, `unique | .[:10]`):
   // a reply naming an issue outside those ten demotes nothing there, so the tool must not call it done.
   const named = new Set<string>([String(args.split)]);
-  for (const t of read.threads) for (const r of [...t.replies]) for (const m of r.body.matchAll(/split to #(\d+)/gi)) named.add(m[1]!);
+  for (const t of read.threads) for (const r of t.replies.filter(x => x.login.toLowerCase() === account.toLowerCase())) for (const m of r.body.matchAll(/split to #(\d+)/gi)) named.add(m[1]!);
   const carried = [...named].sort().slice(0, 10);
   if (!carried.includes(String(args.split))) {
     return refuse(`the CI carry step reads only ten distinct split-to issues per PR (` + carried.map(n => `#` + n).join(", ") + `), and #${args.split} is not among them, so the reply would not demote there: nothing is posted`);
@@ -372,8 +372,9 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
         `split gate demote: ${demoted.length} of ${targets.length} keys with ${verifier === undefined ? "no same-finding verifier here" : "the ballots in " + SAME_FINDING_BALLOT_DIR_VAR}`,
     );
     for (const { t, d } of verdicts) console.log(`  ${d.demote ? "demote" : "blocks"}: ${t.finding.summary}: ${d.reason}`);
+    // The header promises a non-zero exit unless the gate demotes: a reply that demotes no key here is posted but not done.
     if (demoted.length === 0) {
-      console.log("  no key is demoted here; the review run's verifier group decides in CI, and a key it does not confirm keeps blocking.");
+      return refuse("reply posted, but the split gate demotes no key on this shared thread here: the review run's verifier group decides in CI, and a key it does not confirm keeps blocking");
     }
     return 0;
   }

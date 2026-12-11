@@ -588,10 +588,11 @@ describe("ai-review-reply --split (#4305)", () => {
       return d;
     }
 
-    test("is no longer refused: the reply is posted and each key's decision is printed (no verifier here: all block)", () => {
+    test("is no longer refused: the reply is posted and each key's decision is printed (no verifier here: all block, exit non-zero)", () => {
       const r = run(SPLIT, { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true });
       expect(r.out).not.toContain("cannot tell which");
-      expect(r.code).toBe(0);
+      // The header's contract: exit 0 only when the gate demotes. No key is demoted here, so the exit is REPLY_REFUSED.
+      expect(r.code).toBe(1);
       expect(r.posts).toBe(1);
       expect(r.body).toContain("split to #4299");
       for (const s of SUMMARIES) expect(r.out).toContain(`blocks: ${s}`);
@@ -614,7 +615,7 @@ describe("ai-review-reply --split (#4305)", () => {
       const dir = ballots(SUMMARIES[2]!);
       try {
         const r = run(SPLIT, { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true, env: { AI_REVIEW_SAME_FINDING_BALLOT_DIR: dir } });
-        expect(r.code).toBe(0);
+        expect(r.code).toBe(1);
         expect(r.posts).toBe(1);
         expect(r.out).toContain("demote: 0 of 3");
         for (const s of SUMMARIES) expect(r.out).toContain(`blocks: ${s}`);
@@ -649,6 +650,11 @@ describe("ai-review-reply --split (#4305)", () => {
     const nine = run(SPLIT, { threads: [thread(ten.slice(0, 9))], issues: { "4299": openByPipeline }, echoPost: true });
     expect(nine.code).toBe(0);
     expect(nine.posts).toBe(1);
+    // The gate and the carry step read the pipeline account's replies alone: ten `split to` mentions from another login do not crowd #4299 out.
+    const others = ten.map(r => ({ ...r, login: "someone-else" }));
+    const human = run(SPLIT, { threads: [thread(others)], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(human.code).toBe(0);
+    expect(human.posts).toBe(1);
   });
 
   test("an unknown thread id is refused", () => {
