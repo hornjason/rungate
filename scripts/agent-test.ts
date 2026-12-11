@@ -3,7 +3,11 @@
  * files its diff changes, plus the `bun test` lines `scripts/census-routing.ts`
  * and `scripts/text-dependents.ts` print. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home] [<test file>...]
+ *
+ * A positional test file (#4387) joins the run beside what the routers chose, under the same fixture HOME
+ * and budget; the stderr router line names it (`given N`). An unknown flag, or a path that is not an
+ * existing `*.test.ts` under the root, exits 2 (REFUSED) naming the word, before any router runs.
  *
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
@@ -46,9 +50,9 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
-import { join } from "path";
+import { isAbsolute, join, relative, resolve } from "path";
 
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 
@@ -63,7 +67,32 @@ const flag = (n: string) => {
   const i = argv.indexOf(`--${n}`);
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
 };
+// #4387: every word is either a flag this file reads, that flag's value, or a test file to add. Nothing else
+// is dropped without a word: an unknown flag or a path that is not an existing test file under the root is
+// refused by name, before any router runs.
+const VALUE_FLAGS = new Set(["root", "base", "timeout", "census", "text-dependents", "regex-backtracking", "log"]);
+const BARE_FLAGS = new Set(["print", "real-home"]);
 const root = flag("root") ?? process.cwd();
+const givenTests: string[] = [];
+for (let i = 0; i < argv.length; i++) {
+  const w = argv[i];
+  if (w.startsWith("--") && VALUE_FLAGS.has(w.slice(2))) {
+    i++; // its value (a missing one is the flag's own refusal, below)
+  } else if (w.startsWith("--") && BARE_FLAGS.has(w.slice(2))) {
+    continue;
+  } else if (w.startsWith("-")) {
+    console.error(`agent-test: REFUSED — "${w}" is not a flag agent-test reads`);
+    process.exit(REFUSED);
+  } else {
+    const abs = resolve(root, w);
+    const rel = relative(root, abs);
+    if (rel.startsWith("..") || isAbsolute(rel) || !/\.test\.tsx?$/.test(rel) || !existsSync(abs) || !statSync(abs).isFile()) {
+      console.error(`agent-test: REFUSED — "${w}" is not an existing test file (*.test.ts) under ${root}`);
+      process.exit(REFUSED);
+    }
+    givenTests.push(rel);
+  }
+}
 const base = flag("base");
 const timeoutArg = flag("timeout");
 const timeoutMs = timeoutArg === undefined && !argv.includes("--timeout") ? LOCAL_TIMEOUT_MS : /^[1-9]\d*$/.test(timeoutArg ?? "") ? Number(timeoutArg) : NaN;
@@ -168,10 +197,10 @@ if (!argv.includes("--print")) {
 const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;
 const known = new Set([...testFiles, ...censusTests]);
 console.error(
-  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)`,
+  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
 
-const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];
+const tests = [...new Set([...testFiles, ...censusTests, ...textTests, ...givenTests])];
 const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - would parse as a bun option
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {
