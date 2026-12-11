@@ -567,12 +567,15 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
     test("one key the verifier does not confirm keeps blocking, and its reason says it was not confirmed", () => {
       // symmetric by pair, as a ballot is: R3 is the same finding only as itself
       const verifier = (f: unknown, k: string) => (summaryOf(f) === summaryOf(R3)) === (k === keyOf(R3));
-      expect(readWith(three(), R1, verifier).outcome).toBe("CLEAN");
-      expect(readWith(three(), R2, verifier).outcome).toBe("CLEAN");
-      const r = readWith(three(), R3, verifier);
-      expect(r.outcome).toBe("BLOCKED");
-      expect(r.detail.join("\n")).toContain("was not split");
-      expect(r.detail.join("\n")).toContain("not confirmed");
+      // A reply cannot say which key it split, so a thread holding a different
+      // defect (R3) beside two rewordings (R1, R2) demotes none of them: R1 is
+      // not confirmed against R3 (round 1 review, #4359).
+      for (const raised of [R1, R2, R3]) {
+        const r = readWith(three(), raised, verifier);
+        expect(r.outcome).toBe("BLOCKED");
+        expect(r.detail.join("\n")).toContain("was not split");
+        expect(r.detail.join("\n")).toContain("not confirmed");
+      }
     });
 
     test("no verifier: every key blocks, and the reason says there was none", () => {

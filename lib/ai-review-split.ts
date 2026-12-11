@@ -373,15 +373,15 @@ export function splitDemotionFromThreads(
         // excludes `held === key`).
         const heldKeys = thread.keys.filter(k => k !== key);
         if (heldKeys.length === 0) continue;
-        let confirmed = false;
+        // Every other key on the thread must be confirmed as this finding: a
+        // reply cannot say which key it split, so one confirmed rewording beside
+        // a different defect (A1, A2, B) would otherwise demote an unsplit key.
+        let confirmed = true;
         for (const held of heldKeys) {
           try {
-            if (verifier(unclaimed, held) === true) {
-              confirmed = true;
-              break;
-            }
+            if (verifier(unclaimed, held) !== true) confirmed = false;
           } catch {
-            // a check that throws confirms nothing
+            confirmed = false; // a check that throws confirms nothing
           }
         }
         if (confirmed) mine.push({ thread, byId: null, byCheck: true });

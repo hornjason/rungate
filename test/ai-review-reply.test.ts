@@ -598,16 +598,26 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.out).toContain("no same-finding verifier");
     });
 
-    test("with the review run's ballots, the confirmed keys are listed as demoted and the denied one as blocking", () => {
+    test("with the review run's ballots confirming every pair, every key is listed as demoted", () => {
+      const dir = ballots(null);
+      try {
+        const r = run(SPLIT, { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true, env: { AI_REVIEW_SAME_FINDING_BALLOT_DIR: dir } });
+        expect(r.code).toBe(0);
+        expect(r.out).toContain("demote: 3 of 3");
+        for (const s of SUMMARIES) expect(r.out).toContain(`demote: ${s}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("with one denied key beside two rewordings, none is demoted (a reply cannot say which key it split)", () => {
       const dir = ballots(SUMMARIES[2]!);
       try {
         const r = run(SPLIT, { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true, env: { AI_REVIEW_SAME_FINDING_BALLOT_DIR: dir } });
         expect(r.code).toBe(0);
         expect(r.posts).toBe(1);
-        expect(r.out).toContain("demote: 2 of 3");
-        expect(r.out).toContain(`demote: ${SUMMARIES[0]}`);
-        expect(r.out).toContain(`demote: ${SUMMARIES[1]}`);
-        expect(r.out).toContain(`blocks: ${SUMMARIES[2]}`);
+        expect(r.out).toContain("demote: 0 of 3");
+        for (const s of SUMMARIES) expect(r.out).toContain(`blocks: ${s}`);
         expect(r.out).toContain("not confirmed");
       } finally {
         rmSync(dir, { recursive: true, force: true });
