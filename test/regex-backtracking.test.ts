@@ -151,6 +151,7 @@ describe("#4391: ^ under the m flag is a line anchor when no repeat can cross a 
     "^\\s*\\/\\/.*$", // \s matches \n
     "^[ \\t]*[^x]*x", // a negated class matches \n
     "^[\\s\\S]*x",
+    "^\\W*x", // \W matches \n
     "^(?!\\s*#).*bunx", // the \s* sits in a lookahead
     '^ +# UNPINNED:[\\s\\S]*?bun-version: "latest"$', // repeated prefix lines make it quadratic
     "^a|[ \\t]*b", // a branch with no ^ starts unanchored
