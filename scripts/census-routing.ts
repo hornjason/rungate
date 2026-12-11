@@ -473,6 +473,18 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     fires: c => SC_SOURCE_DIRS.some(d => inDir(c.path, d)) && c.added.some(l => scMentionPattern().test(l)),
   },
   {
+    // #4418. sync-sc-status reads a criterion id in a test's comment, or in a
+    // describe/test/it title, as a claim, and ticked-sc-cover refuses a tick
+    // nobody banked. `source-criterion-id` stops at the two namespace suites,
+    // so a title naming two live ids passed locally and went red on CI (PR
+    // #4181 and three others). Test files only: no claim is read from lib/,
+    // scripts/ or gates/, and the #990 control for a non-specs change stays.
+    id: "test-criterion-claim",
+    event: "added a criterion id in a test file",
+    tests: ["test/ticked-sc-cover.test.ts"],
+    fires: c => /^test\/.*\.test\.tsx?$/.test(c.path) && c.added.some(l => scMentionPattern().test(l)),
+  },
+  {
     // #2150, second instance (#2148): an added writeFileSync in lib/scaffold
     // reddened spec-write-chokepoint on CI. The directories and the call
     // names are the sweep's own, so this row and that suite read one list.
