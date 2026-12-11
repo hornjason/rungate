@@ -311,7 +311,8 @@ async function replayArgv(
   if (args.error !== null) return unmeasured(args.error);
   // The split gate trusts a reply by the pipeline account and reads cited lines from the checkout root. With no
   // root it would take the current directory, which may be another repository: refuse rather than print an outcome.
-  // The producer's own cwd fallback (suppressionCheckoutRoot) is split to #4368; --replay refuses here meanwhile.
+  // suppressionCheckoutRoot no longer falls back to the working directory (#4368); this refusal keeps --replay
+  // from printing an outcome when the variable is unset.
   if ((env.AI_REVIEW_CHECKOUT_ROOT ?? "") === "") {
     return unmeasured("AI_REVIEW_CHECKOUT_ROOT is unset, so the split gate would read the pipeline account and the cited lines from the current directory; set it to a checkout of the PR's head.");
   }
