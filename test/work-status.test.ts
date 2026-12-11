@@ -16,6 +16,8 @@ import { repoFilingsCap } from "../lib/issue-filing-gate";
 import { structuralCut } from "../lib/source-slice";
 import {
   NO_MILESTONE,
+  mergedCriterionLines,
+  mergedCriterionReadings,
   isPickable,
   milestoneOf,
   goalLines,
@@ -2264,5 +2266,59 @@ describe("#4165: work-status leaves a held issue out of Ready's eligible count a
     expect(code).toContain("workStatusCandidates(\n  pickable,\n  readHoldLabels(ROOT),");
     expect(code).toContain("issueFilesReading(i.body ?? \"\", i.fileComments).files");
     expect(code).toContain("for (const line of heldCandidates.daOwnedLines) console.log(line);");
+  });
+});
+
+describe("mergedCriterionLines — a merge whose box is unticked reads as work to finish (#4426)", () => {
+  const criteria = { ids: ["SC-1", "SC-2"], unticked: ["SC-2"] };
+  const pr = (number: number, closes: { number: number; title: string; body: string }[], closesTruncated = false) => ({
+    number,
+    title: `pr ${number}`,
+    closes,
+    closesTruncated,
+  });
+  const served = pr(10, [{ number: 100, title: "serve SC-2", body: "Criterion: SC-2" }]);
+
+  test("a merge serving an unticked criterion is named, with the command that ticks it", () => {
+    const lines = mergedCriterionLines([served], criteria, 24);
+    expect(lines[0]).toContain("1 serve a criterion whose box is still UNTICKED");
+    expect(lines.join("\n")).toContain("PR #10 -> #100 serves SC-2, UNTICKED");
+    expect(lines.join("\n")).toContain("sync-sc-status --only SC-2");
+  });
+
+  test("a ticked criterion is counted, not listed as owed", () => {
+    const lines = mergedCriterionLines([pr(11, [{ number: 101, title: "serve SC-1", body: "Criterion: SC-1" }])], criteria, 24);
+    expect(lines[0]).toContain("0 serve a criterion whose box is still UNTICKED");
+    expect(lines[0]).toContain("1 ticked");
+    expect(lines).toHaveLength(1);
+  });
+
+  test("serves-none, names-none and closes-no-issue are each counted apart", () => {
+    const rows = mergedCriterionReadings(
+      [
+        pr(12, [{ number: 102, title: "x", body: "Criterion: serves no criterion" }]),
+        pr(13, [{ number: 103, title: "x", body: "nothing here" }]),
+        pr(14, []),
+      ],
+      criteria,
+    );
+    expect(rows.map(r => r.kind)).toEqual(["SERVES NONE", "NAMES NONE", "CLOSES NO ISSUE"]);
+  });
+
+  test("criteria that could not be read are UNMEASURED, never 'nothing unticked'", () => {
+    const lines = mergedCriterionLines([served], null, 24);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith("  UNMEASURED:");
+    expect(lines[0]).not.toContain("UNTICKED");
+  });
+
+  test("a truncated closing list is said, since the reading is short", () => {
+    const lines = mergedCriterionLines([pr(15, [], true)], criteria, 24);
+    expect(lines.join("\n")).toContain("PR #15: its closing list did not fit one page");
+  });
+
+  test("the script prints the section from the lib's lines", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts", "work-status.ts"), "utf-8");
+    expect(src).toContain("mergedCriterionLines(merged, closingCriteria(ROOT), MERGED_WINDOW_HOURS)");
   });
 });

@@ -51,6 +51,10 @@ import {
   readySection,
   gateRun,
   workStatusCandidates,
+  mergedCriterionLines,
+  MERGED_AUTHOR,
+  MERGED_WINDOW_HOURS,
+  type MergedPullRequest,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -96,6 +100,7 @@ import {
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
+import { closingCriteria } from "../lib/closing-reference-audit";
 import {
   attachFileComments,
   fileOverlapGroups,
@@ -735,6 +740,45 @@ view.sections.pullRequests = {
     : null,
 };
 for (const line of pullRequestViewLines(view)) console.log(line);
+
+// ── merged pull requests and the criterion each served — #4426 ─────────────
+//
+// The `criteria-progress` readout row counts ticked boxes at origin/main, so a
+// merge that did the work and left its box unticked moves nothing. This names,
+// per merged pull request, the criterion it served and whether the box is
+// ticked, so an unticked one reads as a tick task and not as done.
+bar("MERGED, CRITERION TICK — pull requests by the lane's account in the last 24h");
+try {
+  const sinceMs = Date.now() - MERGED_WINDOW_HOURS * 3_600_000;
+  const since = new Date(sinceMs).toISOString().replace(/\.\d+Z$/, "Z");
+  const merged: MergedPullRequest[] = [];
+  let mergedAfter: string | null = null;
+  do {
+    const page: any = await gql(
+      `query($q:String!,$c:String){search(query:$q,type:ISSUE,first:100,after:$c){
+         pageInfo{hasNextPage endCursor}
+         nodes{... on PullRequest{number title
+           closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number title body repository{nameWithOwner}}}}}}}`,
+      { q: `repo:${REPO} is:pr is:merged author:${MERGED_AUTHOR} merged:>=${since}`, c: mergedAfter },
+    );
+    for (const n of page.search.nodes) {
+      if (!n?.number) continue;
+      merged.push({
+        number: n.number,
+        title: n.title,
+        closes: (n.closingIssuesReferences?.nodes ?? []).filter((c: any) => c.repository?.nameWithOwner === REPO),
+        closesTruncated: n.closingIssuesReferences?.pageInfo?.hasNextPage === true,
+      });
+    }
+    const step = nextCursor(page.search.pageInfo);
+    if (step.kind === "unreadable") throw new Error(`the merged list stopped paging — ${step.why}`);
+    mergedAfter = step.kind === "more" ? step.cursor : null;
+  } while (mergedAfter);
+  // The checkout's specs, not origin/main's: run from a current checkout this is the same tree.
+  for (const line of mergedCriterionLines(merged, closingCriteria(ROOT), MERGED_WINDOW_HOURS)) console.log(line);
+} catch (e) {
+  console.log(`  UNMEASURED: the merged pull requests could not be read — ${(e as Error).message}`);
+}
 
 // ── what is actually being worked ──────────────────────────────────────────
 //
