@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4428-rg-w509",
+      "paths": [
+        "scripts/release-wait.ts",
+        "docs/guides/RELEASING.md",
+        "test/release-wait.test.ts"
+      ],
+      "issue": 4428
+    }
+  ]
+}
