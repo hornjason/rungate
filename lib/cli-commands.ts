@@ -115,7 +115,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   "install-hooks": {
     script: "scripts/install-hooks.ts",
     summary: "Install only the generated git hooks (pre-commit, pre-push) into this checkout, keeping any hand-written hook",
-    usage: "rungate install-hooks   (prints CREATED, UPDATED or SKIP per hook; exit 1 when there is no .git/hooks folder)",
+    usage: "rungate install-hooks [--project-root <dir>]   (prints CREATED, UPDATED or SKIP per hook; exit 1 when there is no .git/hooks folder)",
     projectRootFlag: true,
   },
   "create-spec": {

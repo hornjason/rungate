@@ -81,6 +81,68 @@ describe("rungate install-hooks (#4292)", () => {
     expect(existsSync(join(elsewhere, ".git", "hooks", "pre-commit"))).toBe(false);
   });
 
+  // #4367: an argument the command does not read is refused by name, and no hook is written anywhere.
+  describe("refuses an argument it does not read (#4367)", () => {
+    const hookWritten = (root: string) =>
+      GENERATED_HOOKS.some(h => existsSync(join(root, ".git", "hooks", h.name)));
+
+    function runFromA(args: (a: string, b: string) => string[]) {
+      const a = tempRepo();
+      const b = tempRepo();
+      const given = args(a, b);
+      const run = spawnSync("bun", [RUNGATE, "install-hooks", ...given], { encoding: "utf-8", cwd: a });
+      return { a, b, given, run };
+    }
+
+    test("a positional path is refused by name; neither checkout gets a hook", () => {
+      const { a, b, run } = runFromA((_a, b) => [b]);
+      expect(run.status, run.stdout).toBe(1);
+      expect(run.stderr).toContain(b);
+      expect(run.stdout).not.toContain("CREATED");
+      expect(hookWritten(a)).toBe(false);
+      expect(hookWritten(b)).toBe(false);
+    });
+
+    test("--dry-run is refused by name; nothing is written", () => {
+      const { a, b, run } = runFromA(() => ["--dry-run"]);
+      expect(run.status, run.stdout).toBe(1);
+      expect(run.stderr).toContain("--dry-run");
+      expect(run.stdout).not.toContain("CREATED");
+      expect(hookWritten(a)).toBe(false);
+      expect(hookWritten(b)).toBe(false);
+    });
+
+    test("a mistyped --project-roo <dir> is refused by name; neither checkout gets a hook", () => {
+      const { a, b, run } = runFromA((_a, b) => ["--project-roo", b]);
+      expect(run.status, run.stdout).toBe(1);
+      expect(run.stderr).toContain("--project-roo");
+      expect(run.stdout).not.toContain("CREATED");
+      expect(hookWritten(a)).toBe(false);
+      expect(hookWritten(b)).toBe(false);
+    });
+
+    test("a second --project-root naming a different folder is refused", () => {
+      const { a, b, run } = runFromA((a, b) => ["--project-root", a, "--project-root", b]);
+      expect(run.status, run.stdout).toBe(1);
+      expect(run.stderr).toContain("--project-root");
+      expect(run.stdout).not.toContain("CREATED");
+      expect(hookWritten(a)).toBe(false);
+      expect(hookWritten(b)).toBe(false);
+    });
+
+    test("an unknown flag after a valid --project-root is refused, nothing written", () => {
+      const { a, run } = runFromA((a) => [`--project-root=${a}`, "--force"]);
+      expect(run.status, run.stdout).toBe(1);
+      expect(run.stderr).toContain("--force");
+      expect(hookWritten(a)).toBe(false);
+    });
+
+    test("the usage line names [--project-root <dir>]", () => {
+      const help = spawnSync("bun", [RUNGATE, "install-hooks", "--help"], { encoding: "utf-8" });
+      expect(help.stdout + help.stderr).toContain("[--project-root <dir>]");
+    });
+  });
+
   test("a linked worktree installs into its main checkout's shared hooks folder", () => {
     const main = tempRepo();
     const git = (...a: string[]) =>
