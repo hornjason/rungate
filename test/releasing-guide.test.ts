@@ -381,7 +381,10 @@ describe("CLAUDE.md's DA-owned rule names the one release exception, and RELEASI
     if (!/never write them/.test(para.replace(/\s+/g, " "))) return "CLAUDE.md no longer says the three files are DA-owned";
     if (!/#178, SC-413/.test(para.replace(/\s+/g, " "))) return "CLAUDE.md dropped the collection guard's reason";
     if (!/CLAUDE\.md/.test(stepText3(guide))) return "RELEASING.md step 3 does not say CLAUDE.md allows the line";
-    if (!/waives only an UNREAD review/.test(guide.replace(/\s+/g, " "))) return "RELEASING.md step 9's note does not say the label waives only an unread review";
+    const flat = guide.replace(/\s+/g, " ");
+    if (!/waives an UNREAD review/.test(flat)) return "RELEASING.md step 9's note does not say the label waives an unread review";
+    if (!/never a read finding on its own/.test(flat)) return "RELEASING.md step 9's note does not say the label never waives a read finding on its own";
+    if (!/narrow three-round route/.test(flat)) return "RELEASING.md step 9's note omits the owner's three-round waiver route";
     return "";
   }
 
@@ -410,8 +413,14 @@ describe("CLAUDE.md's DA-owned rule names the one release exception, and RELEASI
   });
 
   test("the guard can fail: step 9's note that still says the label waives the review is caught", () => {
-    const guide = GUIDE.replace(/waives only an UNREAD review/g, "waives the review");
+    const guide = GUIDE.replace(/waives an UNREAD review/g, "waives the review");
     expect(guide).not.toBe(GUIDE);
-    expect(exceptionViolation(CLAUDE, guide)).toBe("RELEASING.md step 9's note does not say the label waives only an unread review");
+    expect(exceptionViolation(CLAUDE, guide)).toBe("RELEASING.md step 9's note does not say the label waives an unread review");
+  });
+
+  test("the guard can fail: a note that drops the owner's three-round route is caught", () => {
+    const guide = GUIDE.replace(/narrow three-round route/g, "route");
+    expect(guide).not.toBe(GUIDE);
+    expect(exceptionViolation(CLAUDE, guide)).toBe("RELEASING.md step 9's note omits the owner's three-round waiver route");
   });
 });

@@ -429,9 +429,12 @@ MODE=--merge   # candidate; set MODE=--squash for a final
 Steps 5 and 9 run in that order: the package publishes before the PR merges.
 Step 8's label is required (see below). Step 9 is a hand merge because the
 label waives the AI review when it was never read, so auto-merge would land a
-diff nobody has read. The label waives only an UNREAD review (no payload, or
-the action did not complete), never a read finding on its own (`lib/ai-review-waiver.ts`): a finding read on a release PR is fixed or split, as on PR #4353, where run
-48673965181 refused the merge with the label on.
+diff nobody has read. The label waives an UNREAD review (no payload, or
+the action did not complete), and a read finding only through the repository
+owner's narrow three-round route, once every remaining finding has its own
+successor issue (`lib/ai-review-waiver.ts`); never a read finding on its own.
+Otherwise a finding read on a release PR is fixed or split, as on PR #4353,
+where run 48673965181 refused the merge with the label on.
 
 ## A command a generated workflow calls ships BEFORE the workflow that calls it
 
