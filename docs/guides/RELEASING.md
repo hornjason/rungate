@@ -242,7 +242,10 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    A final also holds to the soak's rule: no other change. Every file naming
 #    the candidate's version gets the final's, so `git grep -l 'X.Y.Z-rc.N'`
 #    must list nothing before you commit, and `git checkout --` below must not
-#    undo one of them.
+#    undo one of them. If the grep lists a file that is not a pin (a test
+#    fixture, say), stop: a final cannot change it. Fix it on `main`, ship the fix
+#    in the next candidate, and cut the final from that one. `test/release-soak.test.ts`
+#    ("no file under test/ names package.json's version") catches it in a candidate.
 #    The pin in .github/workflows/closing-references.yml moves with the others,
 #    and the run-proof recorder reads it from git: its window start is the
 #    commit time of the first-parent commit that set that pin to its current

@@ -26,6 +26,9 @@ import { closingCriteria } from "../lib/closing-reference-audit";
 import { adrPlacement, hasDecompositionTable, parseDecompositionPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { PRE_PR_EVIDENCE_PREFIX } from "../lib/pre-pr-evidence";
 
+// A version no release cut will carry (#4363); see test/closing-reference-audit.test.ts.
+const CUT = "7.7.73";
+
 const SCRIPT = join(import.meta.dir, "..", "scripts", "audit-closing-references.ts");
 const LIB_DIR = join(import.meta.dir, "..", "lib");
 const LIB = join(LIB_DIR, "closing-reference-audit.ts");
@@ -1354,19 +1357,19 @@ describe("#4303: a release candidate's PR refers to its version's open release i
   );
   const pr = (title: string) => JSON.stringify({ number: 4310, title, body: "Refs #4191\n", closingIssuesReferences: [], files: [{ path: "package.json" }] });
   const tracked = (script: string, title: string, env: Record<string, string>) =>
-    run(script, pr(title), THIS_REPO, { ...ON, PATH: `${stubDir}:${process.env.PATH}`, STUB_STATE: "open", STUB_TITLE: "Release 0.8.63: ships x", ...env });
+    run(script, pr(title), THIS_REPO, { ...ON, PATH: `${stubDir}:${process.env.PATH}`, STUB_STATE: "open", STUB_TITLE: `Release ${CUT}: ships x`, ...env });
 
   test("a candidate referring to its open release issue exits 0; the final's title is refused", () => {
-    const ok = tracked(SCRIPT, "chore(release): 0.8.63-rc.0", {});
+    const ok = tracked(SCRIPT, `chore(release): ${CUT}-rc.0`, {});
     expect(ok.code, ok.err).toBe(0);
-    expect(tracked(SCRIPT, "chore(release): 0.8.63", {}).code).toBe(REFUSE_EXIT);
+    expect(tracked(SCRIPT, `chore(release): ${CUT}`, {}).code).toBe(REFUSE_EXIT);
   });
 
   test("the final, a closed issue and another title are each refused NO_ISSUE", () => {
     const cases: [string, Record<string, string>][] = [
-      ["chore(release): 0.8.63", {}],
-      ["chore(release): 0.8.63-rc.0", { STUB_STATE: "closed" }],
-      ["chore(release): 0.8.63-rc.0", { STUB_TITLE: "Fix a thing" }],
+      [`chore(release): ${CUT}`, {}],
+      [`chore(release): ${CUT}-rc.0`, { STUB_STATE: "closed" }],
+      [`chore(release): ${CUT}-rc.0`, { STUB_TITLE: "Fix a thing" }],
     ];
     for (const [title, env] of cases) {
       const r = tracked(SCRIPT, title, env);
@@ -1376,7 +1379,7 @@ describe("#4303: a release candidate's PR refers to its version's open release i
   });
 
   test("a tracker that cannot be read is UNMEASURED and refused", () => {
-    const r = tracked(SCRIPT, "chore(release): 0.8.63-rc.0", { STUB_FAIL: "1" });
+    const r = tracked(SCRIPT, `chore(release): ${CUT}-rc.0`, { STUB_FAIL: "1" });
     expect(r.code, r.out).toBe(REFUSE_EXIT);
     expect(r.err).toContain("UNMEASURED");
   });
@@ -1390,7 +1393,7 @@ describe("#4303: a release candidate's PR refers to its version's open release i
     const script = readFileSync(SCRIPT, "utf-8").replace(/from "\.\.\/lib\/closing-reference-audit"/, `from ${JSON.stringify(lib)}`).replace(/from "\.\.\/lib\/([^"]+)"/g, (_m, p: string) => `from ${JSON.stringify(join(LIB_DIR, `${p}.ts`))}`);
     const mutant = join(scratch, "mutant-release.ts");
     writeFileSync(mutant, script);
-    const r = tracked(mutant, "chore(release): 0.8.63", {});
+    const r = tracked(mutant, `chore(release): ${CUT}`, {});
     expect(r.err, r.out).not.toContain("UNMEASURED");
     expect(r.code, r.err).toBe(0);
   });
