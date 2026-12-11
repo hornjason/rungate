@@ -80,11 +80,38 @@ import {
   AI_REVIEW_LEDGER_SCOPE_PATHS_MAX,
   AI_REVIEW_LEDGER_SCOPE_PATH_CHARS,
   AI_REVIEW_SCOPE_READER_FAILED,
+  AI_REVIEW_BALLOT_BASENAME,
+  AI_REVIEW_BALLOT_DIR_ENV,
+  AI_REVIEW_BALLOT_DIR_OUTPUT,
+  AI_REVIEW_EVIDENCE_STEP_ID,
+  AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX,
+  AI_REVIEW_VOTES_CATEGORIES,
+  AI_REVIEW_VOTES_GROUP_SIZE,
+  AI_REVIEW_VOTES_INCOMPLETE_GROUP,
+  AI_REVIEW_VOTES_NO_GROUP_CONVENED,
+  AI_REVIEW_VOTES_REPEATED_VERIFIER,
+  AI_REVIEW_VOTES_SEVERITIES,
+  ledgerVotesJq,
 } from "../lib/scaffold/ai-review-step";
 // The reader, imported here on purpose. The recorder's whole job is to hand
 // `carryForward` something it can tell apart, and asserting the shape without
 // running it through the consumer is how `text: ""` passed review twice.
 import { carryForward } from "../lib/ai-review-rounds";
+// #4397: the jury's own readers, which the votes the persist step writes are bound to.
+import {
+  BALLOT_UNREADABLE_PREFIX,
+  NO_GROUP_CONVENED,
+  juryGate,
+  readBallotDirectory,
+  type JuryGateVerdict,
+} from "../lib/ai-review-jury";
+import {
+  INCOMPLETE_GROUP,
+  JURY_VOTE_SEVERITIES,
+  REPEATED_VERIFIER,
+  VERIFIER_GROUP_SIZE,
+  parseVotes,
+} from "../lib/finding-jury";
 import { readAiReviewFindings } from "../lib/scaffold/ai-review-findings";
 // The reader, imported by the TEST only. Neither production file imports the
 // other — the step stays import-free because mutation batteries copy it into
@@ -318,6 +345,14 @@ interface Rig {
   scope?: { carry?: string; changedFiles?: string; cited?: string; bunx?: "cli" | "census" | "silent" | "no-unresolved-field" };
   /** The script under test — defaulted, so a mutant runs the identical rig. */
   script?: string;
+  /**
+   * #4397, CRC-B4: the verifiers' ballots. `unset` binds no directory, `missing`
+   * binds one that does not exist, and a record plants each key as a path under
+   * the ballot directory (`verifier-1/ai-review-ballot.json`) with that text. The
+   * rig reads the same directory with the jury's own readers before it is removed,
+   * and returns what they said as `jury`.
+   */
+  ballots?: "unset" | "missing" | Record<string, string>;
 }
 
 function runPersist(rig: Rig = {}) {
@@ -524,6 +559,28 @@ function runPersist(rig: Rig = {}) {
     ].join("\n");
     writeFileSync(join(bin, "bunx"), `${bunx}\n`, { mode: 0o755 });
 
+    // #4397. The ballot directory, and the jury's reading of it, taken here
+    // because the directory leaves with the case.
+    const ballotRoot = join(dir, "ballots");
+    const ballotEnv: Record<string, string> = {};
+    let jury: { source: ReturnType<typeof readBallotDirectory>; verdicts: JuryGateVerdict[] } | null = null;
+    if (rig.ballots === "missing") ballotEnv[AI_REVIEW_BALLOT_DIR_ENV] = ballotRoot;
+    else if (rig.ballots !== undefined && rig.ballots !== "unset") {
+      mkdirSync(ballotRoot);
+      for (const [rel, text] of Object.entries(rig.ballots)) {
+        mkdirSync(dirname(join(ballotRoot, rel)), { recursive: true });
+        writeFileSync(join(ballotRoot, rel), text);
+      }
+      ballotEnv[AI_REVIEW_BALLOT_DIR_ENV] = ballotRoot;
+    }
+    if (rig.ballots !== undefined && typeof rig.payload === "object") {
+      const blocking = ((rig.payload as { findings?: Array<{ severity?: string }> }).findings ?? []).filter(
+        f => f.severity === "critical" || f.severity === "high",
+      );
+      const source = readBallotDirectory(ballotRoot);
+      jury = { source, verdicts: juryGate(blocking, source.ballots).verdicts };
+    }
+
     const script = join(dir, "persist.sh");
     writeFileSync(script, rig.script ?? buildPersistScript());
 
@@ -553,6 +610,7 @@ function runPersist(rig: Rig = {}) {
         [AI_REVIEW_LEDGER_TOKEN_VAR]: "t",
         ...listEnv,
         ...scopeEnv,
+        ...ballotEnv,
         ...rig.env,
       },
       encoding: "utf8",
@@ -580,7 +638,7 @@ function runPersist(rig: Rig = {}) {
       }
     }
     const method = argv.includes("PATCH") ? "PATCH" : argv.includes("POST") ? "POST" : null;
-    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", argv, rounds, doc, method, sentRaw, bunxCalls };
+    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", argv, rounds, doc, method, sentRaw, bunxCalls, jury };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
