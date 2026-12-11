@@ -462,7 +462,7 @@ export const RELEASE_ISSUE_TITLE = /^Release\s+v?\d+\.\d+\.\d+/i;
  * issue's own `#<issue> (<id>)` stays. Only the release-carrier check calls this: `criterionAnswer`
  * and every other gate that asks the criterion question read the whole text.
  */
-const OTHER_ISSUES_IDS = /#(\d+)(\s*)\(\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+(?:\s*,\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+)*\s*\)/g;
+const OTHER_ISSUES_IDS = /#(\d+)\s*\(\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+(?:\s*,\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+)*\s*\)/g;
 
 function withoutOtherIssuesIds(issue: ClosedIssue, own: number): ClosedIssue {
   const strip = (text: string) => text.replace(OTHER_ISSUES_IDS, (whole, n: string) => (Number(n) === own ? whole : `#${n}`));
