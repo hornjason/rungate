@@ -173,6 +173,102 @@ describe("container commands the consumer forbids", () => {
     expect(existsSync(out)).toBe(false);
   });
 
+  describe("resolve-config leaves nothing at --out after a refusal (#4377)", () => {
+    const script = join(import.meta.dir, "..", "scripts", "resolve-config.ts");
+    const STALE = JSON.stringify({ stale: "previous run" });
+
+    function layout(name: string, config: unknown): string {
+      const projectDir = join(TMP, name);
+      const configDir = join(projectDir, ".claude", "rungate");
+      mkdirSync(configDir, { recursive: true });
+      if (config !== undefined) {
+        writeFileSync(
+          join(configDir, "config.json"),
+          typeof config === "string" ? config : JSON.stringify(config),
+        );
+        writeFileSync(join(configDir, "roles.json"), "{}");
+        writeFileSync(join(configDir, "hooks.json"), "[]");
+        writeFileSync(join(configDir, "compliance.json"), "{}");
+      }
+      return projectDir;
+    }
+
+    function staleOut(): string {
+      const out = join(TMP, "work", "resolved.json");
+      mkdirSync(join(TMP, "work"), { recursive: true });
+      writeFileSync(out, STALE);
+      return out;
+    }
+
+    function run(projectDir: string, out: string) {
+      return Bun.spawnSync(["bun", script, "--project", projectDir, "--out", out], {
+        stderr: "pipe",
+        stdout: "pipe",
+      });
+    }
+
+    test("a forbidden container command refuses and removes the earlier run's file", () => {
+      const dir = layout("forbidden", ddbShaped({ ...forbidden, container: { proveUpCommand: "make rebuild" } }));
+      const out = staleOut();
+      const ran = run(dir, out);
+      expect(ran.exitCode).not.toBe(0);
+      expect(ran.stderr.toString()).toContain("runs `make rebuild`");
+      expect(existsSync(out)).toBe(false);
+    });
+
+    test("a corrupt config refuses and removes the earlier run's file", () => {
+      const dir = layout("corrupt", "{ not json");
+      const out = staleOut();
+      const ran = run(dir, out);
+      expect(ran.exitCode).not.toBe(0);
+      expect(existsSync(out)).toBe(false);
+    });
+
+    test("an absent config refuses and removes the earlier run's file", () => {
+      const dir = layout("absent", undefined);
+      const out = staleOut();
+      const ran = run(dir, out);
+      expect(ran.exitCode).not.toBe(0);
+      expect(ran.stderr.toString()).toContain("no rungate config found");
+      expect(existsSync(out)).toBe(false);
+    });
+
+    test("a config that fails the schema refuses and removes the earlier run's file", () => {
+      const dir = layout("schema", ddbShaped({ ...forbidden, container: { proveUpCommand: 42 } }));
+      const out = staleOut();
+      const ran = run(dir, out);
+      expect(ran.exitCode).not.toBe(0);
+      expect(existsSync(out)).toBe(false);
+    });
+
+    test("a missing --project refuses and removes the earlier run's file", () => {
+      const out = staleOut();
+      const ran = Bun.spawnSync(["bun", script, "--out", out], { stderr: "pipe", stdout: "pipe" });
+      expect(ran.exitCode).not.toBe(0);
+      expect(existsSync(out)).toBe(false);
+    });
+
+    test("a path it cannot remove refuses and names the path", () => {
+      const dir = layout("unremovable", ddbShaped({ ...forbidden, container: { proveUpCommand: "make test-up" } }));
+      const out = join(TMP, "work-dir-as-out");
+      mkdirSync(join(out, "child"), { recursive: true });
+      const ran = run(dir, out);
+      expect(ran.exitCode).not.toBe(0);
+      expect(ran.stderr.toString()).toContain(out);
+    });
+
+    test("a config that resolves overwrites the earlier run's file with the new config", () => {
+      const dir = layout("good", ddbShaped({ ...forbidden, container: { proveUpCommand: "make test-up" } }));
+      const out = staleOut();
+      const ran = run(dir, out);
+      expect(ran.exitCode).toBe(0);
+      const written = JSON.parse(readFileSync(out, "utf8"));
+      expect(written.stale).toBeUndefined();
+      expect(written.container.proveUpCommand).toBe("make test-up");
+      expect(ran.stdout.toString()).toBe(readFileSync(out, "utf8"));
+    });
+  });
+
   test("prove.js reads the container block only from a config the resolver accepted", () => {
     const source = readFileSync(join(import.meta.dir, "..", "workflows", "prove.js"), "utf8");
     expect(source).toMatch(/const containerConfig = configResolved \? \(projectConfig\.container \|\| null\) : null/);
