@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4377-rg-w500",
+      "paths": [
+        "scripts/resolve-config.ts",
+        "test/config-resolution.test.ts"
+      ],
+      "issue": 4377
+    }
+  ]
+}
