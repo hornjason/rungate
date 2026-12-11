@@ -239,6 +239,8 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    it, because a cd inside one step's subshell does not carry to the next.
 #    package.json  "version": "X.Y.Z"
 #    SUCCESS.md    - **Distribution standing (<today>)** — tree `X.Y.Z`, published `rungate@<PUBLISHED>`.
+#                  (CLAUDE.md allows this one line in a worktree; SUCCESS.md is
+#                  otherwise DA-owned, so touch nothing else in it.)
 #    A final also holds to the soak's rule: no other change. Every file naming
 #    the candidate's version gets the final's, so `git grep -l 'X.Y.Z-rc.N'`
 #    must list nothing before you commit, and `git checkout --` below must not
@@ -426,7 +428,11 @@ MODE=--merge   # candidate; set MODE=--squash for a final
 
 Steps 5 and 9 run in that order: the package publishes before the PR merges.
 Step 8's label is required (see below). Step 9 is a hand merge because the
-label waives the AI review, so auto-merge would land a diff nobody has read.
+label waives the AI review when it was never read, so auto-merge would land a
+diff nobody has read. The label waives only an UNREAD review (no payload, or
+the action did not complete), never a read finding (`lib/ai-review-waiver.ts`):
+a finding read on a release PR is fixed or split, as on PR #4353, where run
+48673965181 refused the merge with the label on.
 
 ## A command a generated workflow calls ships BEFORE the workflow that calls it
 

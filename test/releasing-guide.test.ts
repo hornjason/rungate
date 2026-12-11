@@ -368,3 +368,50 @@ describe("RELEASING.md step 9: answered threads are resolved and an unanswered o
     expect(threadsBeforeMerge(mutant)).toBe("no stop on an unanswered thread");
   });
 });
+
+describe("CLAUDE.md's DA-owned rule names the one release exception, and RELEASING.md names it back (#4354)", () => {
+  const CLAUDE = readFileSync(join(ROOT, "CLAUDE.md"), "utf-8");
+
+  /** What is wrong with the pair of documents, or "" when both name the exception. */
+  function exceptionViolation(claude: string, guide: string): string {
+    const para = claude.split(/\n\s*\n/).find((p) => /DA-owned/.test(p)) ?? "";
+    if (!/Distribution standing/.test(para)) return "CLAUDE.md's DA-owned paragraph does not name the Distribution standing line";
+    if (!/RELEASING\.md/.test(para)) return "CLAUDE.md's exception does not name RELEASING.md step 3";
+    if (!/nothing else in (that file|`?SUCCESS\.md`?)/.test(para.replace(/\s+/g, " "))) return "CLAUDE.md's exception is not limited to that one line";
+    if (!/never write them/.test(para.replace(/\s+/g, " "))) return "CLAUDE.md no longer says the three files are DA-owned";
+    if (!/#178, SC-413/.test(para.replace(/\s+/g, " "))) return "CLAUDE.md dropped the collection guard's reason";
+    if (!/CLAUDE\.md/.test(stepText3(guide))) return "RELEASING.md step 3 does not say CLAUDE.md allows the line";
+    if (!/waives only an UNREAD review/.test(guide.replace(/\s+/g, " "))) return "RELEASING.md step 9's note does not say the label waives only an unread review";
+    return "";
+  }
+
+  function stepText3(guide: string): string {
+    const lines = sequenceBlock(guide);
+    const start = lines.findIndex((l) => l.startsWith("# 3."));
+    let end = lines.findIndex((l, i) => i > start && /^# \d+[a-z]?\./.test(l));
+    if (end === -1) end = lines.length;
+    return lines.slice(start, end).join("\n");
+  }
+
+  test("both documents name the exception", () => {
+    expect(exceptionViolation(CLAUDE, GUIDE)).toBe("");
+  });
+
+  test("the guard can fail: a CLAUDE.md with no exception is caught", () => {
+    const mutant = CLAUDE.replace(/Distribution standing/g, "standing");
+    expect(mutant).not.toBe(CLAUDE);
+    expect(exceptionViolation(mutant, GUIDE)).toBe("CLAUDE.md's DA-owned paragraph does not name the Distribution standing line");
+  });
+
+  test("the guard can fail: step 3 without the back-reference is caught", () => {
+    const guide = GUIDE.replace(/CLAUDE\.md allows/g, "this permits");
+    expect(guide).not.toBe(GUIDE);
+    expect(exceptionViolation(CLAUDE, guide)).toBe("RELEASING.md step 3 does not say CLAUDE.md allows the line");
+  });
+
+  test("the guard can fail: step 9's note that still says the label waives the review is caught", () => {
+    const guide = GUIDE.replace(/waives only an UNREAD review/g, "waives the review");
+    expect(guide).not.toBe(GUIDE);
+    expect(exceptionViolation(CLAUDE, guide)).toBe("RELEASING.md step 9's note does not say the label waives only an unread review");
+  });
+});
