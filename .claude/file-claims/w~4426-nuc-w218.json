@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4426-nuc-w218",
+      "paths": [
+        "lib/work-status.ts"
+      ],
+      "issue": 4426
+    }
+  ]
+}
