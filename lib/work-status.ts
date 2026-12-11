@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { dirname } from "path";
 import type { LaneReading } from "./board-lane-health";
 import type { NetGrowthBasis } from "./issue-filing-gate";
-import { NEEDS_CRITERION_LABEL, phaseOf } from "./board-mirror";
+import { NEEDS_CRITERION_LABEL, criterionAnswer, phaseOf } from "./board-mirror";
 import {
   STATUS_VIEW_LABEL,
   placementOf,
@@ -1019,6 +1019,7 @@ export const JSON_OMITTED_BARS: Readonly<Record<string, string>> = {
   "FILING CAP": "a filing-side budget, read by the filing gate",
   "MILESTONE": "the per-issue detail of one `--milestone`; `milestones` carries its rollup row",
   "BOARD LANE HEALTH": "a human diagnosis of the lanes; its gate verdict is `readyGate`",
+  "MERGED, CRITERION TICK": "a human reading of recent merges against the specs; the `criteria-progress` readout row counts ticks at origin/main and not this",
 };
 
 export type StatusView = {
@@ -1216,3 +1217,87 @@ export function endedJson(view: StatusView, exit: number, reason: string): strin
 export function statusJson(view: StatusView): string {
   return JSON.stringify(view, null, 2);
 }
+
+/**
+ * #4426: what each recently merged pull request did for the criterion it
+ * served. The `criteria-progress` readout row counts ticked boxes at
+ * origin/main only, so a merge that did the work and left the box unticked
+ * moves nothing and looks like any other merge. This names, per merged pull
+ * request, the criterion each closed issue carries and whether its box is
+ * ticked, so an unticked one reads as a tick task and not as done.
+ */
+export interface MergedPullRequest {
+  readonly number: number;
+  readonly title: string;
+  /** The issues it closed (`closingIssuesReferences`), with the text the criterion is read from. */
+  readonly closes: readonly { readonly number: number; readonly title: string; readonly body: string }[];
+  /** The closing list did not fit one page: the reading of this pull request is short. */
+  readonly closesTruncated: boolean;
+}
+
+export type MergedCriterionReading = {
+  readonly pr: number;
+  readonly issue: number | null;
+  readonly kind: "UNTICKED" | "NOT OWED" | "SERVES NONE" | "NAMES NONE" | "CLOSES NO ISSUE";
+  readonly criterion: string | null;
+  readonly title: string;
+};
+
+/**
+ * One reading per (pull request, closed issue, criterion). `criteria` is
+ * `closingCriteria(root)`: `null` is UNMEASURED and is handed back by the
+ * caller, never read here as "nothing is unticked".
+ */
+export function mergedCriterionReadings(
+  merged: readonly MergedPullRequest[],
+  criteria: { readonly ids: readonly string[]; readonly unticked: readonly string[] },
+): MergedCriterionReading[] {
+  const unticked = new Set(criteria.unticked);
+  const out: MergedCriterionReading[] = [];
+  for (const pr of merged) {
+    if (pr.closes.length === 0) {
+      out.push({ pr: pr.number, issue: null, kind: "CLOSES NO ISSUE", criterion: null, title: pr.title });
+      continue;
+    }
+    for (const issue of pr.closes) {
+      const answer = criterionAnswer(issue, criteria.ids);
+      if (answer.names.length > 0) {
+        for (const id of answer.names) {
+          out.push({ pr: pr.number, issue: issue.number, kind: unticked.has(id) ? "UNTICKED" : "NOT OWED", criterion: id, title: issue.title });
+        }
+      } else {
+        out.push({ pr: pr.number, issue: issue.number, kind: answer.servesNone ? "SERVES NONE" : "NAMES NONE", criterion: null, title: issue.title });
+      }
+    }
+  }
+  return out;
+}
+
+/** The section's lines: a verdict line, then every UNTICKED reading, then the rest counted. */
+export function mergedCriterionLines(
+  merged: readonly MergedPullRequest[],
+  criteria: { readonly ids: readonly string[]; readonly unticked: readonly string[] } | null,
+  windowHours: number,
+): string[] {
+  if (criteria === null) {
+    return [`  UNMEASURED: the criteria in specs/ could not be read, so ${merged.length} merged pull request(s) were not judged for a tick.`];
+  }
+  const rows = mergedCriterionReadings(merged, criteria);
+  const owed = rows.filter(r => r.kind === "UNTICKED");
+  const count = (k: MergedCriterionReading["kind"]) => rows.filter(r => r.kind === k).length;
+  const lines = [
+    `  ${merged.length} pull request(s) merged in ${windowHours}h; ${owed.length} reading(s) name a criterion whose box is still UNTICKED ` +
+      `(${count("NOT OWED")} not owed a tick (ticked, retired or ambiguous id), ${count("SERVES NONE")} serve none, ${count("NAMES NONE")} name none, ${count("CLOSES NO ISSUE")} close no issue).`,
+  ];
+  for (const r of owed) {
+    lines.push(`    PR #${r.pr} -> #${r.issue} serves ${r.criterion}, UNTICKED: tick it (sync-sc-status --only ${r.criterion}) or file the tick issue`);
+  }
+  for (const pr of merged.filter(p => p.closesTruncated)) {
+    lines.push(`    PR #${pr.number}: its closing list did not fit one page, so its criteria are read short`);
+  }
+  return lines;
+}
+
+/** The account whose merges the readout's `criteria-progress` row judges, and its window (#4426). */
+export const MERGED_AUTHOR = "rungate-bot";
+export const MERGED_WINDOW_HOURS = 24;

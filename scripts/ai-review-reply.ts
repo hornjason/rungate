@@ -4,7 +4,7 @@
  * (#3848, CRC-B8).
  *
  * Usage:
- *   rungate ai-review-reply --repo owner/name --pr <n> --list
+ *   rungate ai-review-reply --repo owner/name --pr <n> --list [--all]
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>" \
  *     [--population <N>,<M> --search "<text>"]
@@ -46,6 +46,7 @@ import { nextCursor } from "../lib/graphql-cursor";
 import { replyDisposition } from "../lib/finding-reply-disposition";
 import {
   answeredStatus,
+  findingThreadStates,
   openFindingLines,
   owedReplies,
   populationDeclared,
@@ -65,7 +66,7 @@ const POST_REPLY_MUTATION =
   "mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}";
 
 type Args =
-  | { mode: "list"; repo: string; pr: number }
+  | { mode: "list"; repo: string; pr: number; all: boolean }
   | {
       mode: "reply";
       repo: string;
@@ -83,6 +84,7 @@ export function parseArgs(argv: string[]): Args {
   let repo = "";
   let pr = "";
   let list = false;
+  let all = false;
   let thread = "";
   let word: string | null = null;
   let reason: string | null = null;
@@ -93,6 +95,10 @@ export function parseArgs(argv: string[]): Args {
     const a = argv[i];
     if (a === "--list") {
       list = true;
+      continue;
+    }
+    if (a === "--all") {
+      all = true;
       continue;
     }
     const v = argv[++i];
@@ -111,11 +117,12 @@ export function parseArgs(argv: string[]): Args {
   const n = Number.parseInt(pr, 10);
   if (!Number.isSafeInteger(n) || n < 1 || String(n) !== pr) return { error: `--pr needs a number, got ${JSON.stringify(pr)}` };
 
+  if (all && !list) return { error: "--all goes with --list: it lists every finding thread, resolved ones too" };
   if (list) {
     if (thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null) {
       return { error: "--list takes no other argument: one thing per call" };
     }
-    return { mode: "list", repo, pr: n };
+    return { mode: "list", repo, pr: n, all };
   }
   if (thread === "") return { error: "--list, or --thread <id> with --word and --reason, is required" };
   const canonical = WORDS.find(w => w.toLowerCase() === (word ?? "").toLowerCase());
@@ -202,6 +209,18 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
   }
   const read = readThreads(args.repo, args.pr);
   if (!("threads" in read)) return refuse(uncovered ?? `review threads not read: ${read.reason}`);
+  // #4411: --all names every finding thread by index and id, so a brief's "finding N" maps to a thread.
+  if (args.all) {
+    const every = findingThreadStates(read.threads, citedTextReader(args.repo, args.pr, sha));
+    if (every.status === "UNMEASURED") return refuse(uncovered ?? `UNMEASURED: threads not read: ${every.reason}`);
+    if (every.entries.length === 0 && uncovered === null) console.log("ai-review-reply: no finding thread on this PR.");
+    for (const e of every.entries) {
+      const t = e.thread;
+      const where = t.path ? `${t.path}${t.line ? `:${t.line}` : ""}` : "(no path)";
+      console.log(`${e.index} ${t.id ?? "(no id)"} ${where} ${e.state}`);
+    }
+    return uncovered === null ? 0 : refuse(uncovered);
+  }
   const open = openFindingLines(read.threads, citedTextReader(args.repo, args.pr, sha));
   if (open.status === "UNMEASURED") return refuse(uncovered ?? `UNMEASURED: threads not read: ${open.reason}`);
   if (open.lines.length === 0 && uncovered === null) console.log("ai-review-reply: no thread owes a reply.");

@@ -2,7 +2,7 @@
 description: This project ships DIRECTLY as of 2026-10-19 — do not route work through the ship workflow
 paths:
   - ".claude/commands/**"
-generated-sha: b4e7e745cf38a682
+generated-sha: 7ceb03e87c9d574c
 ---
 
 ## Direct-ship mode, since 2026-10-19
@@ -30,7 +30,8 @@ and the reason above are the answer.
 3. **Write the regression test first, and prove it can fail** before writing
    the fix. See `.claude/rules/checks-must-be-able-to-fail.md`.
 4. **Run targeted tests**, not the whole suite — name the files your change
-   touches. Paste the command and its verbatim output into the PR body; "tests
+   touches. Paste the command and its verbatim output into the PR body in one fenced
+   block, the command on its first line: `closing-references` looks for that block, and "tests
    pass" in prose is not evidence.
 5. **Before the PR opens, commit, then have a fresh-context subagent review
    `git diff origin/main...`**, given only the diff and the issue. Write that
