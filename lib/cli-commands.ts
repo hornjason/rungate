@@ -603,7 +603,8 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     // per line (#1204, #1435). It is OPTIONAL: no generated job supplies it
     // yet, and an absent list reports its own state rather than switching a
     // check off in silence.
-    usage: "rungate ai-review-findings <path-to-findings.json> [<path-to-changed-files.txt>]",
+    usage:
+      "rungate ai-review-findings <path-to-findings.json> [<path-to-changed-files.txt>] | rungate ai-review-findings --replay --repo <owner/name> --pr <n> [--round <k>]",
   },
   // Registered for the same reason `ai-review-findings` is, one workflow
   // over (#1488): the generated `ai-review-unmeasured.yml` runs in a

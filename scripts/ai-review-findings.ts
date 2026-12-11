@@ -92,6 +92,7 @@
  * `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`.
  */
 import { aiReviewJuryGate, recordIdentifierDemotions, verifierDemotionGate } from "../lib/ai-review-jury";
+import { prepareReplay } from "../lib/ai-review-replay";
 import { productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { main, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings";
 import {
@@ -101,6 +102,11 @@ import {
   AI_REVIEW_SPLIT_REPLAY_VAR,
   AI_REVIEW_THREADS_PATH_VAR,
 } from "../lib/scaffold/ai-review-step";
+
+// #4365: `--replay --repo <owner/name> --pr <n> [--round <k>]` builds the split-gate replay's two
+// files from the PR, the way the workflow does, and points the environment at them. It runs before
+// anything below reads `AI_REVIEW_THREADS_PATH`. Without `--replay` the arguments are returned as given.
+const argv = await prepareReplay(process.argv.slice(2));
 
 const ballotDir = process.env[AI_REVIEW_BALLOT_DIR_ENV];
 const jury =
@@ -158,4 +164,4 @@ const gates = replay
   ? { jury: null, suppress: null, owed: null, unanswered: null, recurrence: null, onDemotion: null, verifier: null }
   : { jury, suppress, owed: populationOwed, unanswered: findingsUnanswered, recurrence, onDemotion: recordIdentifierDemotions, verifier: verifierDemotion };
 
-process.exit(main(process.argv.slice(2), gates.jury, gates.suppress, citedLines, lineCounts, gates.owed, gates.unanswered, gates.recurrence, gates.onDemotion, gates.verifier, splitDemotion));
+process.exit(main(argv, gates.jury, gates.suppress, citedLines, lineCounts, gates.owed, gates.unanswered, gates.recurrence, gates.onDemotion, gates.verifier, splitDemotion));
