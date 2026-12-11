@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4271-rg-w472",
+      "paths": [
+        "specs/GATE-CONTRACTS-SPEC.md",
+        "specs/PARALLEL-AGENT-COORDINATION-SPEC.md",
+        "test/retired-criteria-table-rows.test.ts"
+      ],
+      "issue": 4271
+    }
+  ]
+}

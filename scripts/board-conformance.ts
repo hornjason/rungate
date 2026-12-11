@@ -541,6 +541,13 @@ export interface RepoIssueCriteria {
   /** The criterion ids the issue names. Empty is a BLANK cell, not a denial. */
   names: string[];
   /**
+   * Criterion ids the issue names that this tree's specs lack and origin/main's
+   * carry — #4233. A release final's tree is the last candidate's tag, older than
+   * main, so an issue placed during the soak cites ids the tree cannot answer.
+   * Absent or empty on main itself, and for an id neither spec has.
+   */
+  namesOnMain?: string[];
+  /**
    * Set when the issue declares that it serves no criterion.
    *
    * This is the whole point of the criterion: `names: []` with this false is
@@ -625,7 +632,7 @@ export interface Reading {
    * a short. Empty off a pull request, where nothing is pending.
    */
   pending?: string[];
-  /** Criteria origin/main ticked after the tree read, left out of the count and named (#4167). */
+  /** Criteria origin/main ticked after the tree read, named apart from the figure: a #4167 criterion is left out of the count, a #4233 one is counted as named and listed here too. */
   later?: string[];
   /**
    * Set (to true, never false) on a report-only reading — #2951. It is
@@ -732,14 +739,18 @@ const onBoard = (b: BoardSnapshot): Set<number> => new Set(b.issues.map(i => i.n
  * consumer's grace window AND naming nothing. One predicate for the measure,
  * the offenders and the named-apart list, so the three cannot disagree.
  */
+/** The tail of a `later` entry for a criterion main added after the tree — #4233; the formatter groups on it. */
+const ADDED_ON_MAIN = "added on main after this tree";
+
 /** The open issues `criteria-named` counts short: naming nothing, declaring nothing, not held back. */
 const namesNothing = (b: BoardSnapshot): RepoIssueCriteria[] => {
   const held = heldBack(b);
-  return b.repoIssues!.filter(i => i.names.length === 0 && !i.servesNone && !held(i));
+  return b.repoIssues!.filter(i => i.names.length === 0 && !i.servesNone && !held(i) && (i.namesOnMain ?? []).length === 0);
 };
 const heldBack = (b: BoardSnapshot) => {
   const young = consumerGrace(b);
-  return (i: RepoIssueCriteria): boolean => young.has(i.number) && i.names.length === 0 && !i.servesNone;
+  // #4233: an issue counted named from origin/main is not held back either, or the grace line would name it twice.
+  return (i: RepoIssueCriteria): boolean => young.has(i.number) && i.names.length === 0 && !i.servesNone && (i.namesOnMain ?? []).length === 0;
 };
 
 /**
@@ -1051,6 +1062,12 @@ export const READINGS: readonly ReadingSpec[] = [
     offenders: b =>
       namesNothing(b).map(i => `#${i.number} — names no criterion and does not declare that it serves none`),
     graced: b => b.repoIssues!.filter(heldBack(b)).map(i => `#${i.number}`),
+    // #4233: a criterion only origin/main's specs carry counts as named, and
+    // the line says which ids were taken from main.
+    later: b =>
+      b.repoIssues!
+        .filter(i => i.names.length === 0 && !i.servesNone)
+        .flatMap(i => (i.namesOnMain ?? []).map(id => `${id} (#${i.number}) — ${ADDED_ON_MAIN}`)),
   },
   {
     name: "criteria-field-all",
@@ -1379,8 +1396,13 @@ export function formatReading(r: Reading): string {
   const waiting = r.pending ?? [];
   const pending = waiting.length === 0 ? "" : `\n             pending-placement (${waiting.length}): ${waiting.join("; ")}`;
   // #4167: criteria main ticked after this tree, not counted owed.
-  const after = r.later ?? [];
-  const later = after.length === 0 ? "" : `\n             ticked on main after this tree (${after.length}): ${after.map(a => a.split(" ")[0]).join(", ")}`;
+  const afterAll = r.later ?? [];
+  const added = afterAll.filter(a => a.endsWith(ADDED_ON_MAIN));
+  const after = afterAll.filter(a => !a.endsWith(ADDED_ON_MAIN));
+  const later =
+    (after.length === 0 ? "" : `\n             ticked on main after this tree (${after.length}): ${after.map(a => a.split(" ")[0]).join(", ")}`) +
+    // #4233: criteria an issue names that only origin/main's specs carry.
+    (added.length === 0 ? "" : `\n             ${ADDED_ON_MAIN} (${new Set(added.map(a => a.split(" ")[0])).size}): ${[...new Set(added.map(a => a.split(" ")[0]))].join(", ")}`);
   const only = r.reportOnly === true ? " — report only, not counted in the exit" : "";
   const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${only}${declared}${planned}${graced}${pending}${later}`;
   if (r.offenders.length === 0) return head;
@@ -1552,6 +1574,10 @@ const normaliseRepoIssue = (v: unknown): RepoIssueCriteria | null => {
   return {
     number: i.number,
     names: asList<string>(i.names).filter(n => typeof n === "string" && n.trim() !== ""),
+    // #4233: present-only, so a producer that never read main emits nothing and reads as before.
+    ...(Array.isArray(i.namesOnMain)
+      ? { namesOnMain: i.namesOnMain.filter((n): n is string => typeof n === "string" && n.trim() !== "") }
+      : {}),
     // `=== true`, so a producer that omits the key produces a BLANK cell
     // rather than a declaration. The omission must not be able to say
     // something the issue did not.

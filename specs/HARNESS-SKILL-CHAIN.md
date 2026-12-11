@@ -77,7 +77,7 @@ INTAKE → DEFINE → SHIP → PROVE → RELEASE
 - Council ran when uncertain? (councilRan: true/false)
 - Spec written for M/L? (specWritten: true/false)
 
-### Step 3: SHIP (`Skill("ship-issue")`)
+### Step 3: SHIP (the retired ship skill; the work loop ships now, ADR-051)
 
 **Trigger:** Issue exists with ACs. Scope gate passes.
 

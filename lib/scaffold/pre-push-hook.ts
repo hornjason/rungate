@@ -110,9 +110,25 @@ link_modules() {
   ln -s "$MODULES_ROOT/node_modules" "$1/node_modules" 2>/dev/null
 }
 
+# A parking ref (#4257). A worker that hands off mid-row parks its work on
+# \`refs/heads/wip/<branch>\`, which is never a pull request's head, and work in
+# progress is red by nature. The run is skipped only when EVERY ref in the push
+# is under that exact prefix: a push that also carries any other ref is checked
+# as before. The prefix is compared, not a substring, so \`w/1-wipe\` is checked.
+PUSHED=$(cat)
+nonwip=$(printf '%s\\n' "$PUSHED" | awk 'NF && index($3, "refs/heads/wip/") != 1 { n++ } END { print n+0 }')
+total=$(printf '%s\\n' "$PUSHED" | awk 'NF { n++ } END { print n+0 }')
+if [ "$total" -gt 0 ] && [ "$nonwip" -eq 0 ]; then
+  echo "pre-push: conformity run skipped — every ref pushed is a wip/ parking ref" >&2
+  exit 0
+fi
+
 while read -r _lref lsha _rref _rsha; do
   # Branch deletion: there is no commit to check out.
   [ "$lsha" = "$ZERO" ] && continue
+  # No ref line at all (everything up to date): the heredoc below still feeds
+  # the loop one blank line, and a blank sha would check out HEAD.
+  [ -z "$lsha" ] && continue
 
   tmp=$(mktemp -d) || exit $REFUSE
   if ! git worktree add --detach --quiet "$tmp" "$lsha"; then
@@ -210,7 +226,9 @@ while read -r _lref lsha _rref _rsha; do
 
   [ "$conformity" -ne 0 ] && break
   [ "$unmeasured" -ne 0 ] && break
-done
+done <<PUSHED_REFS
+$PUSHED
+PUSHED_REFS
 
 if [ "$unmeasured" -ne 0 ]; then
   echo "ERROR: pre-push did NOT run the conformity suite — $why." >&2
@@ -221,6 +239,8 @@ if [ "$unmeasured" -ne 0 ]; then
 fi
 if [ "$conformity" -ne 0 ]; then
   echo "ERROR: Conformity tests failed against the commits being pushed — fix before pushing" >&2
+  echo "       To park work in progress without the run (never a pull request's head):" >&2
+  echo "       git push origin HEAD:refs/heads/wip/<branch>" >&2
   exit $REFUSE
 fi
 exit 0

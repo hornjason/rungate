@@ -1549,17 +1549,18 @@ describe("AC-T1 (AC-1): the carry step writes the review threads", () => {
     expect(runCarry({ threadPages: pages }).threads).not.toBeNull();
   });
 
-  test("AC-T1i: the path is declared in the four steps that use it", () => {
+  test("AC-T1i: the path is declared in the five steps that use it", () => {
     // One writer and TWO readers — the adjudicator and the thread poster —
     // and a step's `env:` does not carry forward. The poster is the one that
     // can open a duplicate, so a declaration missing there is AC-3 failing
     // while AC-1 looks satisfied. The fourth since #3030: the step that
-    // re-reads the replies just before the adjudicator.
+    // re-reads the replies just before the adjudicator. The fifth since #4196:
+    // the verifier-evidence step, which reads the sealed list for the questions.
     const yml = readFileSync(WORKFLOW, "utf8");
     const declarations = yml
       .split("\n")
       .filter(l => new RegExp(`^\\s+${AI_REVIEW_THREADS_PATH_VAR}: \\S`).test(l));
-    expect(declarations, declarations.join("\n")).toHaveLength(4);
+    expect(declarations, declarations.join("\n")).toHaveLength(5);
     expect(new Set(declarations.map(l => l.trim())).size, "the steps name different paths").toBe(1);
     expect(yml).toContain(`/${AI_REVIEW_THREADS_BASENAME}`);
   });

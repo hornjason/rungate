@@ -26,7 +26,7 @@ import { join } from "path";
 
 /** The files the probe runs. Read by the caller, never restated by it. */
 export const SPEC_COMPLIANCE_FILES = [
-  "test/spec-compliance.test.ts",
+  "test/spec-compliance-config.test.ts",
   "test/spec-compliance-auto.test.ts",
 ] as const;
 

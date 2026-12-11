@@ -1,6 +1,6 @@
 /**
  * #2933 (ADR-029, its last row): rungate's own instructions, specs and tests
- * tell an agent to invoke the ship skill as `Skill("ship-issue")`, and every
+ * tell an agent to invoke the ship skill by its current name, ship-issue, and every
  * test that reads the skill's folder reads it through `shipSkillPath`.
  *
  * #2949: the scan below also refuses the skill's old name typed as a slash
@@ -46,7 +46,7 @@ const DATED = ["docs/adr/", "docs/research/", "reference/"];
  * file tests. Exact, so a new copy there and a removed one both fail.
  */
 const FIXTURES = new Map<string, number>([
-  ["test/ship-mode.test.ts", 5],
+  ["test/ship-mode.test.ts", 4],
   // The one sentence that names Claude Code's built-in slash command on
   // purpose, to say why the skill was renamed (#2949).
   ["specs/HARNESS-STANDARD.md", 1],
@@ -142,8 +142,8 @@ describe("#2933: rungate tells an agent to invoke the ship skill by its new name
     runScaffoldWriteSteps(root, "node" as never, [], { rehearsing: true });
     const files = walk(root);
     expect(files.length, "the scaffold wrote almost nothing, so this case measured nothing").toBeGreaterThan(20);
-    const told = files.filter(f => readFileSync(join(root, f), "utf-8").includes(`Skill("${NEW}")`));
-    expect(told.length, "no generated file names the skill at all").toBeGreaterThan(0);
+    // ADR-051 (#4220) retired the generated rule that named the skill, so no
+    // generated file need name it any more; what stays is that none names the old one.
     expect(files.filter(f => oldInvocations(readFileSync(join(root, f), "utf-8")) > 0)).toEqual([]);
     const commands = join(root, ".claude", "commands");
     expect(existsSync(commands), "the scaffold wrote no commands, so the next line measures nothing").toBe(true);

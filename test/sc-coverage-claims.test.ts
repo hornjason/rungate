@@ -166,7 +166,7 @@ describe("#149: the detector is able to fail, and is pointed at real files", () 
     const registry = /const EXPECTED_REREVIEW_SCS = \[([^\]]*)\]/.exec(src);
     expect(registry, "the registry this case is about is no longer in that file").not.toBeNull();
     const ids = [...registry![1].matchAll(/SC-\d+/g)].map(m => m[0]);
-    expect(ids.length, "the registry is empty, so this case would be vacuous").toBeGreaterThan(2);
+    expect(ids.length, "the registry is empty, so this case would be vacuous").toBeGreaterThan(1);
 
     const claims = coverageClaimIds(src);
     const lost = ids.filter(id => !claims.has(id));

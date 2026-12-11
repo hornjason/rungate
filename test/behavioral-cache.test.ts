@@ -269,7 +269,11 @@ describe("behavioral-cache: lookup table structure", () => {
     // Engine Phase 12's behavioural claims, each proved by the row the ADR's
     // plan names, and the ceiling stays what is left. Decided by default;
     // reply on #4038 to reverse (drop the tag instead, as #2898 did).
-    expect(untestable).toBeLessThanOrEqual(50);
+    // 50 → 52 with ADR-051 (#4112): CRC-M20 and CRC-M21 are the pipeline
+    // retirement's behavioural claims, each proved by the rows the ADR's plan
+    // names. Decided by default; reply on #4112 to reverse (drop the tag instead).
+
+    expect(untestable).toBeLessThanOrEqual(52);
   });
 });
 

@@ -517,6 +517,20 @@ function prClosedIssues(pr: number): number[] | string {
   return issues;
 }
 
+/** The PR's own title, for a merge commit whose body is empty (#4276); "(title unread)" when `gh` cannot say. */
+function prTitle(pr: number): string {
+  const r = spawnSync("gh", ["pr", "view", String(pr), "--json", "title"], { cwd: ROOT, encoding: "utf-8" });
+  try {
+    const title = (JSON.parse(r.stdout) as { title?: unknown }).title;
+    if (r.status === 0 && typeof title === "string" && title.trim() !== "") return title.trim();
+  } catch { /* fall through */ }
+  return "(title unread)";
+}
+
+/** #4276: what `startNewSession` reports to the command's output: merge-commit PRs with their titles, and commits it could not count. */
+let newSessionLeftOut: string[] = [];
+const newSessionMergeCommits: string[] = [];
+
 /**
  * `--new-session` (#4092): append session N+1 to `state`, or return why it
  * cannot, with `state` untouched.
@@ -556,16 +570,23 @@ function startNewSession(state: ProjectState, today: string): string | null {
     .filter(r => r.trim() !== "")
     .map(r => {
       const [sha, at, message] = r.split("\x1f");
-      const subject = (message ?? "").split("\n")[0]!;
-      const pr = /\(#(\d+)\)\s*$/.exec(subject);
+      const lines = (message ?? "").split("\n");
+      const subject = lines[0]!;
+      const squash = /\(#(\d+)\)\s*$/.exec(subject);
+      // #4276: a PR merged with a merge commit: "Merge pull request #N from <ref>", the PR title as the body's first line.
+      const mergeForm = /^Merge pull request #(\d+) from \S+/.exec(subject);
+      const pr = squash ?? mergeForm;
       return {
         sha: sha!,
         message: message ?? "",
         at: new Date(at!),
         pr: pr && Number(pr[1]) > 0 ? Number(pr[1]) : null, // "(#0)" is no pull request number
-        subject: subject.replace(/\s*\(#\d+\)\s*$/, ""),
+        subject: squash ? subject.replace(/\s*\(#\d+\)\s*$/, "") : mergeForm ? (lines.slice(1).find(l => l.trim() !== "") ?? "").trim() : subject,
+        merge: !squash && mergeForm !== null,
       };
     });
+  // #4276: a first-parent commit that is neither form is named in the output, never dropped silently.
+  newSessionLeftOut = commits.filter(c => c.pr === null).map(c => `${c.sha.slice(0, 8)} ${c.subject}`);
   // One entry per PR number: two first-parent commits ending "(#N)" must not write N twice into prs_merged.
   const seenPrs = new Set<number>();
   const merges = (commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number })[]).filter(c => !seenPrs.has(c.pr) && !!seenPrs.add(c.pr));
@@ -576,6 +597,10 @@ function startNewSession(state: ProjectState, today: string): string | null {
     const r = prClosedIssues(m.pr);
     if (typeof r === "string") return r;
     for (const n of r) if (!closed.includes(n)) closed.push(n);
+    if (m.merge) {
+      const title = m.subject !== "" ? m.subject : prTitle(m.pr);
+      newSessionMergeCommits.push(`#${m.pr} ${title}`);
+    }
   }
 
   const day = (c: { at: Date }) => localCalendarDay(c.at, MERGE_DAY_ZONE);
@@ -751,7 +776,9 @@ if (NEW_SESSION) {
   }
   newSessionNote =
     `project-state: --new-session wrote session ${state.session?.number} (${state.session?.prs_merged?.length ?? 0} PRs, ${state.session?.issues_closed?.length ?? 0} issues closed). ` +
-    `Write its heading's summary clause, summary, suite and narrative items: \`--check\` refuses while "${SESSION_PLACEHOLDER}" remains.`;
+    `Write its heading's summary clause, summary, suite and narrative items: \`--check\` refuses while "${SESSION_PLACEHOLDER}" remains.` +
+    (newSessionMergeCommits.length > 0 ? `\nproject-state: merged with a merge commit, read from the commit body or the PR title: ${newSessionMergeCommits.join("; ")}.` : "") +
+    (newSessionLeftOut.length > 0 ? `\nproject-state: ${newSessionLeftOut.length} first-parent commit(s) are neither "(#N)" nor "Merge pull request #N" and are left out of prs_merged: ${newSessionLeftOut.join("; ")}.` : "");
 }
 
 // #2809: a session's date is typed by hand, so the writer holds the session it

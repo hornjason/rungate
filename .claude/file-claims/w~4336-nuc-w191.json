@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4336-nuc-w191",
+      "paths": [
+        "scripts/board-status-sweep.ts",
+        "test/board-status-sweep.test.ts"
+      ],
+      "issue": 4336
+    }
+  ]
+}

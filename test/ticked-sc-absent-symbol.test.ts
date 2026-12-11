@@ -107,20 +107,39 @@ describe("#1161: the real tree carries no unbanked absent symbol", () => {
     // things exist.
     //
     // Measured, one input, both readings: 7 rows with the exclusions and 0
-    // without them. Asserted as a relation rather than as the number 7, so
-    // the case survives the bank changing size and still fails the moment
-    // the exclusion stops being load-bearing.
+    // without them. Asserted as a relation rather than as a number, so the
+    // case survives the bank changing size and still fails the moment the
+    // exclusion stops being load-bearing. The input is a planted spec naming
+    // the symbol THIS file spells in a string literal, over the real tree:
+    // the bank is empty since #4200 and a relation over an empty bank is
+    // vacuous, so the case no longer depends on what the bank holds.
     expect(SELF_REFERENTIAL_FILES.length, "the exclusion list is empty").toBe(2);
-    const guarded = scanRepo().violations.length;
-    const unguarded = scanRepo([]).violations.length;
-    expect(guarded, "nothing is banked, so this comparison is vacuous").toBeGreaterThan(0);
+    const root = mkdtempSync(join(tmpdir(), "rg-1161-selfref-"));
+    mkdirSync(join(root, "specs"), { recursive: true });
+    writeFileSync(
+      join(root, "specs", "SELFREF.md"),
+      "- [x] SC-9716: runBehavioralCompliance spawns fresh agent + auditor\n",
+    );
+    let guarded: number;
+    let unguarded: number;
+    try {
+      const planted = (exclude?: readonly string[]) =>
+        scanTickedScSymbols({ specsDir: join(root, "specs"), projectRoot: REPO, exclude })
+          .violations.length;
+      guarded = planted();
+      unguarded = planted([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    expect(guarded, "the planted symbol was not seen as absent, so this comparison is vacuous")
+      .toBeGreaterThan(0);
     expect(
       unguarded,
       "indexing the bank and this suite did not change the reading — either " +
         "the exclusion is not applied, or they have stopped naming the symbols " +
         "they discuss",
     ).toBeLessThan(guarded);
-  });
+  }, 30_000);
 
   test("the original criterion, replayed against the REAL tree, is still caught", () => {
     // The defect itself, permanently. The statement below is verbatim what

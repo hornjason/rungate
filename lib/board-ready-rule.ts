@@ -44,6 +44,7 @@
 
 import { NAMES_NONE, NEEDS_CRITERION_LABEL, nearMissDeclaration, nearMissLine, openFrontier, phaseOf } from "./board-mirror";
 import { inMilestoneFamily } from "./live-issues";
+import { daOwnedAmong, daOwnedFilesNamed } from "./issue-file-overlap";
 
 /**
  * How much work was delivered, over how long.
@@ -1281,6 +1282,13 @@ export function selectReady<T extends Rankable>(
   for (const issue of ranked) {
     if (promote.length >= occ.free) break;
     const files = claims?.filesOf.get(issue.number) ?? [];
+    // #4165: a DA-owned file (#296), in the body or a trusted marked comment,
+    // is never promoted — the same reading `board-ready` holds by.
+    const daOwned = daOwnedAmong(files);
+    if (daOwned.length > 0) {
+      skipped.push({ number: issue.number, file: daOwned[0]!, holder: "DA-owned state (#296)" });
+      continue;
+    }
     const hit = fileCollision(files, taken);
     if (hit !== null) {
       skipped.push({ number: issue.number, file: hit.file, holder: hit.holder });
@@ -1436,6 +1444,56 @@ export function withoutHeldLabels<T extends Rankable>(
     else held.push({ number: c.number, labels: carried });
   }
   return { kept, held };
+}
+
+/** A candidate whose Files section names DA-owned files — #4165. */
+export interface HeldByDaOwned {
+  readonly number: number;
+  readonly files: readonly string[];
+}
+
+/**
+ * Split candidates into those Ready may draw from and those whose body's
+ * "## Files this will change" names a DA-owned file (#4165). The DA writes
+ * `project-state.json`, `PROJECT-STATE.md` and `SUCCESS.md`; a lane worker
+ * never does (#296), so Ready must not hand it one. `bodyOf` returns `undefined`
+ * for a body that was not read, which keeps the card (a miss reads fewer files,
+ * never invents one). Order is preserved. Applied to candidates only: a card
+ * already in Ready is not moved.
+ */
+export function withoutDaOwnedFiles<T extends { readonly number: number }>(
+  candidates: readonly T[],
+  bodyOf: (number: number) => string | undefined,
+  filesOf?: (number: number) => readonly string[],
+): { readonly kept: T[]; readonly held: HeldByDaOwned[] } {
+  const kept: T[] = [];
+  const held: HeldByDaOwned[] = [];
+  for (const c of candidates) {
+    // The body's Files section, or the files a trusted marked comment names
+    // (`filesOf`, #3192): one decider for every reader (#4165).
+    const files = [
+      ...new Set([...daOwnedFilesNamed(bodyOf(c.number) ?? ""), ...daOwnedAmong(filesOf?.(c.number) ?? [])]),
+    ];
+    if (files.length === 0) kept.push(c);
+    else held.push({ number: c.number, files });
+  }
+  return { kept, held };
+}
+
+/**
+ * The one sentence for a card held out for naming a DA-owned file, shared by
+ * `board-ready`'s run summary and `work-status`.
+ */
+export function heldByDaOwnedLine(h: HeldByDaOwned): string {
+  return (
+    `#${h.number} held out of Ready: its Files this will change names ${h.files.join(", ")}, ` +
+    `which ${h.files.length === 1 ? "is" : "are"} DA-owned (#296); the DA writes it, not a lane worker`
+  );
+}
+
+/** One line per held card; `[]` when none, so an unaffected tree prints what it did before. */
+export function heldByDaOwnedLines(held: readonly HeldByDaOwned[]): string[] {
+  return held.map(heldByDaOwnedLine);
 }
 
 /**

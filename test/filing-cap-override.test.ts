@@ -35,8 +35,8 @@ import { resolveShipPolicy, shipWorkflowRule } from "../lib/ship-mode";
 const DIRECT = { mode: "direct", since: "2026-10-19", reason: "stabilising" };
 
 describe("#2070: board.filingsPerRun sets the cap whatever the ship mode", () => {
-  test("a harness project with an override gets the override", () => {
-    const r = filingsPerRunFor(() => ({ ship: { mode: "harness" }, board: { filingsPerRun: 5 } }));
+  test("an implied-direct project (no ship block) with an override gets the override", () => {
+    const r = filingsPerRunFor(() => ({ board: { filingsPerRun: 5 } }));
     expect(r).toEqual({ cap: 5, unreadable: false, direct: false });
   });
 
@@ -49,7 +49,7 @@ describe("#2070: board.filingsPerRun sets the cap whatever the ship mode", () =>
   });
 
   test("CONTROL: no override is exactly the ship-mode derivation, unchanged", () => {
-    expect(filingsPerRunFor(() => ({ ship: { mode: "harness" } }))).toEqual({
+    expect(filingsPerRunFor(() => ({}))).toEqual({
       cap: FILINGS_PER_RUN,
       unreadable: false,
       direct: false,
@@ -141,12 +141,12 @@ describe("#2070: board.filingsPerRun sets the cap whatever the ship mode", () =>
   });
 
   test("the override does not touch the generated ship-workflow rule", () => {
-    const plain = shipWorkflowRule(resolveShipPolicy({ ship: { mode: "harness" } }));
+    const plain = shipWorkflowRule(resolveShipPolicy({}));
     const raised = shipWorkflowRule(
-      resolveShipPolicy({ ship: { mode: "harness" }, board: { filingsPerRun: 12 } }),
+      resolveShipPolicy({ board: { filingsPerRun: 12 } }),
     );
     expect(raised).toBe(plain);
-    expect(raised, "a harness project's rule stopped requiring the harness").toContain("Skill(\"ship-issue\")");
+    expect(raised, "the implied-direct rule lost its statement of the retirement").toContain("ADR-051");
   });
 });
 

@@ -1,5 +1,5 @@
 /**
- * Covers SC-868, SC-869, SC-870, SC-871, SC-872 (HARNESS-STANDARD.md).
+ * Covers SC-868, SC-869, SC-870 (HARNESS-STANDARD.md). SC-872's block went with ship.js (ADR-051, #4206).
  *
  * #223 — issue #209 was shipped TWICE. Measured cost of the one occurrence:
  * 45 minutes, 20 agents, 911k tokens, and two divergent open PRs for one
@@ -37,10 +37,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { shipPrelude } from "../scripts/build-workflow-launch";
 
 import {
   detectExistingPR,
@@ -268,7 +267,7 @@ describe("#223 SC-870: a prior branch is found by its commits, not only its name
  * It is "an open PR exists for this issue that this run is NOT working on",
  * which is exactly what run 2 of #209 could not see.
  */
-describe("#223 SC-871: an open PR this run is not on stops it before implementing", () => {
+describe("#223: an open PR this run is not on stops it before implementing", () => {
   const OPEN_PR = { prNumber: 219, branch: "worktree-wf_5e3ed885-98c-9" };
   const ON_PR_BRANCH = {
     branch: "worktree-wf_5e3ed885-98c-9",
@@ -338,201 +337,4 @@ describe("#223 SC-871: an open PR this run is not on stops it before implementin
       expect(() => priorWorkRefusal(209, bad as never, bad as never)).not.toThrow();
     }
   });
-});
-
-describe("#223 SC-871: ship.js consults it before it implements", () => {
-  const shipSource = readFileSync(join(import.meta.dir, "..", "workflows", "ship.js"), "utf-8");
-
-  test("the refusal is reached before the implement phase", () => {
-    const refusalAt = shipSource.indexOf("priorWorkRefusal(");
-    const implementAt = shipSource.indexOf("PHASE 4: IMPLEMENT");
-    expect(refusalAt, "ship.js never consults the refusal").toBeGreaterThan(-1);
-    expect(implementAt).toBeGreaterThan(-1);
-    expect(refusalAt, "the refusal runs after the implementation it exists to prevent")
-      .toBeLessThan(implementAt);
-  });
-
-  test("it refuses by returning, not by logging", () => {
-    // A warning the run then ignores is the 911k tokens again with a note
-    // attached. The block must leave the workflow.
-    const start = shipSource.indexOf("// ──── PRIOR-WORK-REFUSAL-START ────");
-    const end = shipSource.indexOf("// ──── PRIOR-WORK-REFUSAL-END ────");
-    expect(start, "the PRIOR-WORK-REFUSAL markers are gone").toBeGreaterThan(-1);
-    const block = shipSource.slice(start, end);
-    expect(block).toContain("PRIOR_WORK_OPEN_PR");
-    expect(block).toMatch(/return\s*\{\s*status:\s*'PRIOR_WORK_OPEN_PR'/);
-  });
-
-  test("the existing-PR lookup happens — the refusal is not fed a constant null", () => {
-    // `detectExistingPR` sat in lib/ with no caller for its whole life. The
-    // refusal is only worth having if something actually looks.
-    //
-    // Asserted on the ASSIGNMENT, not on the name appearing somewhere. The
-    // first draft of this test grepped for `detectExistingPR` and stayed
-    // green when the agent call was replaced by `= null`, because the name
-    // survived inside the now-dead template literal — a detector narrower
-    // than what it detects, in the test for a detector narrower than what it
-    // detects.
-    expect(
-      shipSource,
-      "existingPrReply is not the awaited result of an agent that runs detectExistingPR",
-    ).toMatch(/const existingPrReply = [^\n]*await timedAgent\(`[\s\S]*?detectExistingPR/);
-    expect(
-      shipSource,
-      "the normalised result is not derived from the reply",
-    ).toContain("const existingPrResult = normalizeExistingPr(existingPrReply, prLookup.reason)");
-    expect(
-      shipSource,
-      "the refusal is not fed what the lookup returned",
-    ).toContain("priorWorkRefusal(ISSUE, priorBranchResult, existingPrResult)");
-  });
-
-  test("priorWorkRefusal has exactly one definition in the launched file", () => {
-    // Since #2410 the definition is bundled from lib/prior-branch.ts into
-    // ship.run.js, the file a run launches, and ship.js carries none.
-    const launched = readFileSync(join(import.meta.dir, "..", "workflows", "ship.run.js"), "utf-8");
-    expect(
-      (launched.match(/function priorWorkRefusal\b/g) ?? []).length,
-      "there is no single binding to mutate",
-    ).toBe(1);
-  });
-});
-
-/**
- * Raised by security review of `93ff36a8`, and both were real.
- *
- * The lookup command is a double-quoted shell string wrapping TypeScript
- * wrapping a single-quoted literal, and `ISSUE`/`ISSUE_REPO` come straight
- * off `parsedArgs` — three nesting levels where a quote in either value
- * stops being data. The number is also what `issueReference` builds a RegExp
- * from, so `".*"` would match every PR in the repo.
- *
- * And the reply schema had every field optional, so an agent reporting `{}`
- * meant "no open PR" — the original fail-open, rebuilt one layer up in the
- * step added to close it.
- */
-describe("#223 SC-872: the lookup's inputs and its reply are both checked", () => {
-  const shipSource = readFileSync(join(import.meta.dir, "..", "workflows", "ship.js"), "utf-8");
-
-  function slice(name: string): Function {
-    const m = shipSource.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`));
-    if (!m) throw new Error(`could not slice ${name} out of ship.js`);
-    return new Function(`${m[0]}; return ${name};`)();
-  }
-
-  test("a non-integer issue number is not interpolated into the command", () => {
-    const targets = slice("lookupTargets");
-    for (const bad of ['209"; rm -rf /; echo "', ".*", "209 OR 1", 1.5, -1, null, undefined, {}]) {
-      const out = targets(bad, "owner/repo");
-      expect(out.issue, JSON.stringify(bad)).toBeUndefined();
-      expect(out.reason, JSON.stringify(bad)).toContain("not a non-negative integer");
-    }
-  });
-
-  test("a repo that is not an owner/name slug is not interpolated either", () => {
-    const targets = slice("lookupTargets");
-    for (const bad of ["owner/repo'; cat /etc/passwd; '", "owner repo", "owner", "", null, "a/b/c"]) {
-      const out = targets(209, bad);
-      expect(out.repo, JSON.stringify(bad)).toBeUndefined();
-      expect(out.reason, JSON.stringify(bad)).toContain("owner/name slug");
-    }
-  });
-
-  test("the real values pass through unchanged", () => {
-    // The control: a validator that rejects everything blocks every run.
-    const targets = slice("lookupTargets");
-    expect(targets(223, "hornjason/pai-harness")).toEqual({ issue: 223, repo: "hornjason/pai-harness" });
-    expect(targets("223", "a.b-c/d_e")).toEqual({ issue: 223, repo: "a.b-c/d_e" });
-  });
-
-  test("a rejected input becomes unreadable, which refuses — it is not skipped", () => {
-    const normalize = slice("normalizeExistingPr");
-    const out = normalize(null, "the issue number is null, not a non-negative integer");
-    expect(out.unreadable).toBe(true);
-    expect(priorWorkRefusal(209, null, out)).not.toBeNull();
-  });
-
-  test("only a positive 'none' means no open PR", () => {
-    const normalize = slice("normalizeExistingPr");
-    expect(normalize({ outcome: "none" }, undefined)).toBeNull();
-
-    // Everything else lands on unreadable. `{}` is the one that matters:
-    // under the first schema every field was optional, so an agent that
-    // reported nothing reported "no open PR".
-    for (const reply of [{}, null, undefined, "none", { outcome: "" }, { outcome: "NONE" }, { prNumber: 219 }]) {
-      const out = normalize(reply, undefined);
-      expect(out, JSON.stringify(reply)).not.toBeNull();
-      expect(out.unreadable, JSON.stringify(reply)).toBe(true);
-      expect(priorWorkRefusal(209, null, out), JSON.stringify(reply)).not.toBeNull();
-    }
-  });
-
-  test("'found' without a PR number is unreadable, not a clean issue", () => {
-    // The schema can require `outcome`; it cannot require that prNumber
-    // comes with it. So the normaliser does.
-    const normalize = slice("normalizeExistingPr");
-    expect(normalize({ outcome: "found" }, undefined).unreadable).toBe(true);
-    expect(normalize({ outcome: "found", prNumber: "219" }, undefined).unreadable).toBe(true);
-  });
-
-  test("a well-formed 'found' becomes the PR, and refuses", () => {
-    const normalize = slice("normalizeExistingPr");
-    const out = normalize({ outcome: "found", prNumber: 219, branch: "worktree-wf_5e3ed885-98c-9" }, undefined);
-    expect(out).toEqual({ prNumber: 219, branch: "worktree-wf_5e3ed885-98c-9" });
-    expect(priorWorkRefusal(209, null, out)).toContain("#219");
-  });
-
-  test("the schema requires the discriminator", () => {
-    // Without `required`, an agent omitting outcome is schema-valid, and the
-    // normaliser's unreadable branch is the only thing left standing.
-    const block = shipSource.slice(
-      shipSource.indexOf("label: 'existing-pr'"),
-      shipSource.indexOf("function normalizeExistingPr"),
-    );
-    expect(block).toContain("enum: ['none', 'found', 'unreadable']");
-    expect(block, "outcome is optional, so an empty reply is schema-valid")
-      .toContain("required: ['outcome']");
-  });
-});
-
-describe("#223 SC-871: ship.js's inlined copy agrees with the library", () => {
-  // ship.js runs in a sandbox with no module loading. Since #2410 the
-  // refusal it runs is the one ship.run.js bundles from lib/prior-branch.ts,
-  // not a hand copy, and this drives that bundled code over the same input
-  // set as the library — the pattern that found a real divergence on its
-  // first run in #244. A build that stops bundling it fails here.
-  function inlinedRefusal(): (n: number, b: unknown, p: unknown) => string | null {
-    return new Function(`${shipPrelude()}\nreturn priorWorkRefusal;`)() as never;
-  }
-
-  test("ship.js carries no copy of priorWorkRefusal; the launch file carries one (#2410)", () => {
-    const ship = readFileSync(join(import.meta.dir, "..", "workflows", "ship.js"), "utf-8");
-    expect(ship.match(/function priorWorkRefusal\(/g) ?? []).toHaveLength(0);
-    expect(shipPrelude().match(/function priorWorkRefusal\(/g) ?? []).toHaveLength(1);
-  });
-
-  const CASES: Array<[string, unknown, unknown]> = [
-    ["no PR, no branch", null, null],
-    ["open PR, no branch", null, { prNumber: 219, branch: "worktree-wf_5e3ed885-98c-9" }],
-    ["open PR, same branch", { branch: "b" }, { prNumber: 7, branch: "b" }],
-    ["open PR, other branch", { branch: "a" }, { prNumber: 7, branch: "b" }],
-    ["open PR, unnamed head", { branch: "a" }, { prNumber: 7, branch: "" }],
-    ["open PR, head not a string", { branch: "a" }, { prNumber: 7, branch: 7 }],
-    ["unreadable with a reason", null, { unreadable: true, reason: "API is unreachable" }],
-    ["unreadable with no reason", null, { unreadable: true }],
-    ["branch but no PR", { branch: "a" }, null],
-    ["PR with no number", null, { branch: "b" }],
-    ["empty PR record", null, {}],
-    ["PR number as a string", null, { prNumber: "219" }],
-    ["PR number NaN", null, { prNumber: NaN }],
-    ["junk branch", 7, { prNumber: 7, branch: "b" }],
-    ["junk PR", null, "nope"],
-    ["both junk", "x", 0],
-  ];
-
-  for (const [name, branch, pr] of CASES) {
-    test(`parity: ${name}`, () => {
-      expect(inlinedRefusal()(209, branch, pr)).toEqual(priorWorkRefusal(209, branch, pr));
-    });
-  }
 });

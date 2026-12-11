@@ -205,6 +205,34 @@ describe("#2479: the install is checked before a command runs", () => {
     expect(r.stderr).not.toContain("Cannot find package");
   });
 
+  // #4282: the guard ran after a static import chain (package-boundaries >
+  // package-closure > ts-ast > acorn), so a torn install missing acorn died in
+  // module load with `Cannot find package 'acorn'`, before the guard spoke.
+  for (const missingPackage of ["acorn", "zod"]) {
+    test(`#4282: ai-review-reply --list from an install missing ${missingPackage} prints the incomplete-install line, not a module crash`, () => {
+      const { pkg, project } = install({ omit: [missingPackage] });
+      const r = run(pkg, project, ["ai-review-reply", "--list"]);
+      expect(r.stderr, `no guard message; stderr was:\n${r.stderr}`).toContain(MARK);
+      expect(r.stderr).toContain(missingPackage);
+      expect(r.stderr, "the boundary table is intact and not read").not.toContain("package-boundaries.json");
+      expect(r.stderr, "the CLI crashed on the import chain before the guard").not.toContain("Cannot find package");
+      expect(r.code).toBe(INCOMPLETE_INSTALL_EXIT);
+    });
+  }
+
+  test("#4282: bin/rungate.ts statically imports only node builtins and lib/install-integrity", () => {
+    const bin = readFileSync(join(ROOT, "bin/rungate.ts"), "utf8");
+    // Every `import ... from "x"` and bare `import "x"` at the start of a line.
+    const specifiers = [
+      ...bin.matchAll(/^import\s+(?:[^"'()]*?\s+from\s+)?["']([^"']+)["']/gm),
+      ...bin.matchAll(/^export\s+[^"'()]*?\s+from\s+["']([^"']+)["']/gm),
+    ].map(m => m[1]);
+    expect(specifiers, "no static import read, so the check is over nothing").toContain("../lib/install-integrity");
+    const allowed = new Set(["fs", "path", "url", "child_process", "os", "../lib/install-integrity"]);
+    const offenders = specifiers.filter(s => !allowed.has(s) && !s.startsWith("node:"));
+    expect(offenders, "a static import that can reach a dependency runs before the install guard").toEqual([]);
+  });
+
   test("control: --version and --help need no dependency and are not checked", () => {
     const { pkg, project } = install({ omit: ["zod"] });
     const v = run(pkg, project, ["--version"]);

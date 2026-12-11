@@ -415,7 +415,7 @@ esac
   }
 }
 
-const graphqlThreads = (threads: AnsweredThread[]) => ({
+const graphqlThreads = (threads: AnsweredThread[], isResolved = true) => ({
   data: {
     repository: {
       pullRequest: {
@@ -425,7 +425,7 @@ const graphqlThreads = (threads: AnsweredThread[]) => ({
             id: `T${i}`,
             path: "a.ts",
             line: 3,
-            isResolved: true,
+            isResolved,
             comments: {
               nodes: [
                 { body: t.body, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: t.commitOid } },
@@ -476,6 +476,28 @@ describe("ai-review-answered: the script sets the status", () => {
       trigger: "reply",
     });
     expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+  });
+
+  // #4289 (CRC-B8): the job log prints the same lines `ai-review-reply --list` does, open-but-answered threads included.
+  test("the job log names an open thread that owes no reply as a resolve line, and the status stays success", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered but open", { replies: [person("ok")] })], false),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+    });
+    expect(r.out).toContain("T0 a.ts:3 Answered but open resolve (answered)");
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("control: the same thread, resolved, adds no line to the log", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered but open", { replies: [person("ok")] })], true),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+    });
+    expect(r.out).not.toContain("resolve (");
   });
 
   test("an unreadable thread list sets error, and exits 0 because the status carries the reading", () => {
@@ -596,6 +618,59 @@ describe("ai-review-answered: a reply reads the head's measured round (#4022)", 
 
   test("control: a ledger with no round for the head, on the same gh, is still 'no measured round'", () => {
     const r = runScript({ threads: answered(), runs: ranOk, comments: [[other], [LEDGER(OLD)]], trigger: "reply", oldGh: true });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("no measured round");
+  });
+
+  // #4234: the round shape fleetglass #470's ledger carries at the head the status
+  // read "no measured round" on (head 3f2359549, rungate 0.8.61): the sixteen keys its
+  // rounds carry (none named `measured`; the writer can also record `unchanged`,
+  // `remedies_dropped` and `unmeasured`), with three rounds on the one head.
+  const REAL_ROUND = (verdict: string, findings: unknown) => ({
+    at: "2026-12-09T18:40:00Z",
+    sha: HEAD,
+    merge: "",
+    run: "48355723622",
+    attempt: 1,
+    identity: "file+text+summary@v1",
+    version: "0.8.61",
+    round: 2,
+    turns: 12,
+    verdict,
+    review_scope: "full",
+    scope_reads: 3,
+    digest: "d",
+    base: OLD,
+    findings,
+    posted: 0,
+  });
+  const realLedger = (rounds: unknown[]) => ({
+    id: 1,
+    body: `<!-- rungate:ai-review-ledger:v1 -->\n\`\`\`json\n${JSON.stringify({ truncated: 0, rounds })}\n\`\`\``,
+    user: { login: "github-actions[bot]", type: "Bot" },
+  });
+
+  for (const oldGh of [false, true]) {
+    test(`rounds in the writer's own shape, verdict PASS, on a success run: covered (oldGh ${oldGh})`, () => {
+      const r = runScript({
+        threads: answered(),
+        runs: ranOk,
+        comments: [[other], [realLedger([REAL_ROUND("BLOCK", [{}]), REAL_ROUND("PASS", []), REAL_ROUND("PASS", [{}, {}])])]],
+        trigger: "reply",
+        oldGh,
+      });
+      expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+      expect(r.status!.description).not.toContain("no measured round");
+    });
+  }
+
+  test("control: a round with a null findings payload is still 'no measured round'", () => {
+    const r = runScript({
+      threads: answered(),
+      runs: ranOk,
+      comments: [[other], [realLedger([REAL_ROUND("PASS", null)])]],
+      trigger: "reply",
+    });
     expect(r.status).toMatchObject({ state: "error" });
     expect(r.status!.description).toContain("no measured round");
   });

@@ -220,6 +220,35 @@ export function specFilesIn(
   }
 }
 
+const NOT_ADOPTED = /^(#{2,3})\s+Deliberately not adopted\b/i;
+const HEADING = /^(#{1,6})\s/;
+const TABLE_ID = /^\s*\|\s*\**([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b/;
+
+/**
+ * The ids that are the first cell of a row under a spec's "Deliberately not
+ * adopted" heading: the way the daily readout reads a retired criterion
+ * (`retiredIds`, hornjason/agent-workbench `scripts/health/readout.ts`), and
+ * the one `test/retired-criteria-table-rows.test.ts` binds each retirement to
+ * (#4271). One reader here, so the readout and every reader of `unticked`
+ * agree (#4296).
+ */
+export function tabledIds(text: string): Set<string> {
+  const ids = new Set<string>();
+  let scope = 0;
+  for (const line of text.split("\n")) {
+    const h = HEADING.exec(line);
+    if (h) {
+      if (scope > 0 && h[1]!.length <= scope) scope = 0;
+      const n = NOT_ADOPTED.exec(line);
+      if (n) scope = n[1]!.length;
+      continue;
+    }
+    const r = scope > 0 ? TABLE_ID.exec(line) : null;
+    if (r) ids.add(r[1]!);
+  }
+  return ids;
+}
+
 export function specCriteriaIn(root: string, readDir: SpecDirReader = readSpecDir): SpecSweep {
   const dir = join(root, "specs");
   const listed = specFilesIn(root, readDir);
@@ -244,7 +273,10 @@ export function specCriteriaIn(root: string, readDir: SpecDirReader = readSpecDi
       // observable changes and the guard is for the case that arrives.
       const text = readFileSync(join(root, path), "utf-8");
       ids = criterionIdsIn(text);
-      unticked = [...new Set(parseCriteria(text).filter(c => !c.ticked).map(c => c.id))];
+      // A criterion THIS spec tables as retired is owed no tick (#4296), per
+      // spec: an id tabled in one spec and unticked in another stays owed there.
+      const retired = tabledIds(text);
+      unticked = [...new Set(parseCriteria(text).filter(c => !c.ticked && !retired.has(c.id)).map(c => c.id))];
     } catch (e) {
       // One unreadable spec does not make a SHORTER id list — it makes the
       // whole sweep unmeasured, because a shorter list is exactly what a

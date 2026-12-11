@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4290-rg-w481",
+      "paths": [
+        "test/harness-fixed-point.test.ts"
+      ],
+      "issue": 4290
+    }
+  ]
+}

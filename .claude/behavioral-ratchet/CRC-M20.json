@@ -1,0 +1,7 @@
+{
+  "id": "CRC-M20",
+  "issue": 4293,
+  "date": "2026-12-10",
+  "unmeasured": true,
+  "reason": "is ticked by test/ship-pipeline-retired.test.ts, which asserts the five pipeline files are absent, SHIP_MODES is [\"direct\"] and a \"harness\" config is refused by name, no tracked file outside docs/adr, docs/research and reference (retired criterion lines and three allow-listed pinned records aside) names a retired launch path, and every ADR-051 Decision 3 gate file exists; the lane gates' behaviour is not run by it."
+}

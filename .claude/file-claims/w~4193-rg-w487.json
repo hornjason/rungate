@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4193-rg-w487",
+      "paths": [
+        "lib/issue-file-overlap.ts",
+        "scripts/board-ready.ts",
+        "scripts/board-mirror.ts",
+        "test/issue-file-overlap.test.ts",
+        "test/board-ready-rule.test.ts"
+      ],
+      "issue": 4193
+    }
+  ]
+}

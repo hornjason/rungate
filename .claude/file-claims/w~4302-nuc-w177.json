@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4302-nuc-w177",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/repo-path.ts",
+        "test/ai-review-findings.test.ts",
+        "test/ai-review-changed-files-step.test.ts"
+      ],
+      "issue": 4302
+    }
+  ]
+}

@@ -38,7 +38,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -228,61 +228,6 @@ describe("#892 AC-5: the line carries the WHOLE set, every branch, every time", 
   test("the verdict and its coverage are both on the line", () => {
     expect(lines[0]).toContain("IDENTICAL (read 3/3)");
     expect(lines[1]).toContain("DIFFERS (read 2/3)");
-  });
-});
-
-/**
- * The ship.js half. Source-text assertions, which are the weaker instrument
- * and are used here because `workflows/ship.js` cannot be imported (#69) —
- * stated rather than left for a reader to infer from their absence elsewhere.
- * What they can establish is that the three positions #892 depends on exist
- * and name each other; the BEHAVIOUR of the reading is the sixteen cases
- * above, which execute it.
- */
-describe("#892 AC-7: ship.js relays the reading rather than re-deriving it", () => {
-  const shipSource = readFileSync(join(import.meta.dir, "..", "workflows", "ship.js"), "utf-8");
-  const block = (name: string) => {
-    const s = shipSource.indexOf(`// ──── ${name}-START ────`);
-    const e = shipSource.indexOf(`// ──── ${name}-END ────`);
-    if (s < 0 || e < 0) throw new Error(`${name} markers not found in ship.js`);
-    return shipSource.slice(s, e);
-  };
-  const preserve = block("PRESERVE-REFUSED");
-  const collect = block("COLLECT-AGENT-WORK");
-
-  test("the cuts found their sections", () => {
-    expect(preserve.length).toBeGreaterThan(500);
-    expect(collect.length).toBeGreaterThan(500);
-  });
-
-  test("the schema DECLARES overlapLines, or the relay silently drops it", () => {
-    // A structured-output schema is a filter on the reply, not a description
-    // of it (#646). An undeclared field is removed on the way back with no
-    // error and no shorter output, and the refusal would print nothing while
-    // every test over the script stayed green.
-    expect(preserve).toContain("overlapLines:");
-  });
-
-  test("the refusal funnel is handed the audit's own paths", () => {
-    // Not a second list derived from the results rows: the paths reported must
-    // be the paths refused, or the comparison answers a question nobody asked.
-    expect(collect).toContain("audit.violations.map(v => v.path)");
-  });
-
-  test("ship.js does not re-render the lines — it joins what the script sent", () => {
-    // One formatter. A second rendering here would agree with
-    // `overlapLines()` today and drift the first time either is edited, which
-    // is two deciders for one question.
-    expect(preserve).toContain("out.overlapLines");
-    expect(preserve).not.toContain("UNREAD(");
-    expect(preserve).not.toContain("(read ");
-  });
-
-  test("asked-and-silent is UNMEASURED, not an omitted clause", () => {
-    // A refusal that simply left the reading out would be byte-identical to
-    // one taken before #892 existed, and silence reads as "nothing to say
-    // about the bytes" rather than "the comparison did not happen".
-    expect(preserve).toContain("UNMEASURED");
   });
 });
 

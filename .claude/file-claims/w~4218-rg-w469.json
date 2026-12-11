@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4218-rg-w469",
+      "paths": [
+        "gates/schema-parity.test.ts",
+        "config/package-closure-acknowledged.json",
+        "specs/HARNESS-GATES.md"
+      ],
+      "issue": 4218
+    }
+  ]
+}

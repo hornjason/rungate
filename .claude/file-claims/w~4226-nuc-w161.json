@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4226-nuc-w161",
+      "paths": [
+        "lib/ai-review-split.ts",
+        "test/ai-review-split-demotion.test.ts"
+      ],
+      "issue": 4226
+    }
+  ]
+}

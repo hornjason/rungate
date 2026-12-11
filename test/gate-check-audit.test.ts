@@ -1,7 +1,7 @@
 /**
  * The audit of the ported gate-check list (#183, Phase 2 of #176).
  *
- * Covers SC-1466, SC-1467, SC-1468, SC-1469, SC-1470 (HARNESS-GATES.md).
+ * Covers SC-1466, SC-1467, SC-1468, SC-1470 (HARNESS-GATES.md).
  *
  * #176 fixed three checks that could not fail. #183 is the audit of the rest
  * of the list for the same two shapes — an early return with no tail, and a
@@ -40,7 +40,6 @@ import {
 const REPO_ROOT = join(import.meta.dir, "..");
 const GATE_SUITE = join(REPO_ROOT, "gates", "workflow.test.ts");
 const gateSource = readFileSync(GATE_SUITE, "utf-8");
-const shipSource = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
 
 // ── SC-1466 ─────────────────────────────────────────────────────────────────
 
@@ -806,22 +805,11 @@ describe("SC-2520, SC-2521 (#1555): every way a warn path can terminate", () => 
   });
 });
 
-// ── SC-1469 ─────────────────────────────────────────────────────────────────
+// ── the environments the gate suite reads ───────────────────────────────────
+// The two tests that read workflows/ship.js here went with the file (ADR-051);
+// the enumeration of reads below reads only the gate suite.
 
-describe("SC-1469: a container that answers is not a rebuild that happened", () => {
-  test("the ship prompt no longer writes prod.rebuild = PASS from a health curl", () => {
-    expect(shipSource, "the health-curl arm records an unmeasured rebuild as PASS again")
-      .not.toContain("s.environments.prod.rebuild = 'PASS'");
-  });
-
-  test("it records SKIP with a reason, which is the standard #176 AC-3 set", () => {
-    expect(shipSource).toContain("s.environments.prod.rebuild = 'SKIP'");
-    expect(shipSource).toContain("s.environments.prod.rebuildSkipReason =");
-    // The control. An arm that wrote SKIP for everything would satisfy the two
-    // assertions above and throw away the one thing the curl does measure.
-    expect(shipSource).toContain("s.environments.prod.smoke = 'PASS'");
-  });
-
+describe("the gate suite's environments reads are enumerated", () => {
   test("every environments read in the gate suite is still enumerated", () => {
     // Shape 2 is an audit of READS against their writers, and the reads are
     // the part a machine can keep current. A new one appearing means a new

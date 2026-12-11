@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join } from 'path'
 import {
   detectExistingPR,
   issueClosingReference,
@@ -142,25 +140,6 @@ describe('#887: issueClosingReference matches what GitHub matches', () => {
     expect(m('Fixes GH-2091')).toBe(false)
     expect(m('Resolves https://github.com/o/r/issues/2091')).toBe(false)
     expect(m('see GH-209')).toBe(false)
-  })
-
-  test('AC-6c: ship.js PR-body template is matched by this predicate', () => {
-    // Two positions naming one fact, with nothing comparing them until now
-    // (#621's shape). `workflows/ship.js` writes the closing line into every
-    // PR it opens; this predicate is what reads it back. If the template is
-    // reworded -- to defuse the keyword, say, which this repository's own
-    // AFK rules ask for in hand-written bodies -- the harness silently stops
-    // finding its own PRs and the issue ships twice.
-    //
-    // Asked of the FILE rather than of a copy of the string, so the two
-    // cannot drift. Requested by security review.
-    const ship = readFileSync(join(import.meta.dir, '..', 'workflows', 'ship.js'), 'utf-8')
-    const line = ship.split('\n').find(l => /^(close[sd]?|fix(e[sd])?|resolve[sd]?)\s*:?\s*#\$\{ISSUE\}/i.test(l.trim()))
-    expect(line, 'ship.js no longer writes a closing line into the PR bodies it opens').toBeTruthy()
-    expect(
-      issueClosingReference(209)(line!.replace('${ISSUE}', '209')),
-      `ship.js writes ${JSON.stringify(line)} and this predicate does not match it`,
-    ).toBe(true)
   })
 
   test('AC-7: the boundary cases the bare reading already had', () => {

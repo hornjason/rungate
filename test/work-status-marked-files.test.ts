@@ -216,7 +216,7 @@ describe("#3192: dropping the comment read takes the fixture issue out of the ro
   test("real: in the rows. mutant: out of them", async () => {
     const src = readFileSync(LIB_SRC, "utf-8");
     const relative = [...src.matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]);
-    expect(relative.sort()).toEqual(["github", "issue-shape", "markdown-fence"]);
+    expect(relative.sort()).toEqual(["github", "issue-shape", "markdown-fence", "project-state-derivation"]);
 
     const mutantSrc = src
       .replace(/from "\.\/([^"]+)"/g, (_m, name) => `from "${join(ROOT, "lib", `${name}.ts`)}"`)
@@ -292,10 +292,15 @@ describe("#3192: work-status feeds the comments to both collision readings", () 
   const src = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
 
   test("both lists go to attachFileComments, through the comments endpoint, before either reading", () => {
-    const call = "await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));";
-    expect(src.split(call).length - 1).toBe(1);
-    expect(src.indexOf(call)).toBeLessThan(src.indexOf("fileOverlapGroups(readyNow)"));
-    expect(src.indexOf(call)).toBeLessThan(src.indexOf("fileOverlapGroups(pickable)"));
+    // #4165: pickable is read first, so the DA-owned hold sees a marked comment;
+    // the Ready lane follows. Each list once.
+    const rest = "n => restAll(`repos/${REPO}/issues/${n}/comments`));";
+    for (const list of ["pickable", "readyNow"]) {
+      const call = `await attachFileComments([${list}], ${rest}`;
+      expect(src.split(call).length - 1).toBe(1);
+      expect(src.indexOf(call)).toBeLessThan(src.indexOf(`fileOverlapGroups(${list})`));
+    }
+    expect(src.indexOf("await attachFileComments([pickable]")).toBeLessThan(src.indexOf("workStatusCandidates("));
   });
 
   test("both lists are read through the comments, and both print what was ignored", () => {

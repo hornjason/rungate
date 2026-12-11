@@ -1881,7 +1881,7 @@ export async function runScopePreflights(state: Record<string, any>, harnessRoot
     const v = classifySpecComplianceRun({ ok, output, missing });
     if (v.verdict === "DRIFT") {
       console.error(`SPEC DRIFT DETECTED: ${v.detail}`);
-      console.error(`Run: bun test test/spec-compliance.test.ts — to see which claims drifted`);
+      console.error(`Run: bun test test/spec-compliance-config.test.ts test/spec-compliance-auto.test.ts — to see which claims drifted`);
       if (v.failures.length) console.error(v.failures.join("\n"));
     } else if (v.verdict === "UNMEASURED") {
       // Not an alarm, and not silence either. An alarm naming zero drifted

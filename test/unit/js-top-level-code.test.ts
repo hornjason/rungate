@@ -104,59 +104,12 @@ describe("#89: stripStringsAndComments keeps code a regex would eat", () => {
   });
 });
 
-describe("#89: the guard can see all of ship.js", () => {
-  const shipSource = (() => {
-    const { readFileSync } = require("fs") as typeof import("fs");
-    const { join } = require("path") as typeof import("path");
-    return readFileSync(join(import.meta.dir, "..", "..", "workflows", "ship.js"), "utf-8");
-  })();
-
-  test("every top-level function declaration survives stripping", () => {
-    // The coverage assertion #89 asked for. A stripper that eats
-    // `function buildSafeGitAdd(` has failed, and must say so rather than
-    // reporting a clean scan of the fragment it left behind.
-    const declared = [...shipSource.matchAll(/^function\s+([A-Za-z0-9_$]+)\s*\(/gm)].map(m => m[1]);
-    expect(declared.length, "no top-level functions found — the probe itself is broken").toBeGreaterThan(5);
-
-    const stripped = stripStringsAndComments(shipSource);
-    const missing = declared.filter(name => !new RegExp(`function\\s+${name}\\s*\\(`).test(stripped));
-    expect(missing, "these functions are invisible to the #69 guard").toEqual([]);
-  });
-
-  test("the helpers #69 is about are visible", () => {
-    const stripped = stripStringsAndComments(shipSource);
-    // ship.js's own shell builders. lib/workflow-security.ts's rules
-    // (validateFilePaths and the rest) are not ship.js's to keep: since #2684
-    // the launch file bundles the library's code, and #2685 keeps this list
-    // true on both sides of that move.
-    for (const fn of ["buildSafeGitAdd", "safeGitAddCommand", "safeSSHCommand"]) {
-      expect(stripped, `${fn} is invisible to the guard that protects it`).toContain(fn);
-    }
-  });
-
-  test("stripping discards far less than the regex version did", () => {
-    // 61% was discarded before. Prompts are genuinely most of this file, so the
-    // bar is deliberately loose — this catches a catastrophic regression, not a
-    // few percent of drift.
-    const kept = stripStringsAndComments(shipSource).length / shipSource.length;
-    expect(kept).toBeGreaterThan(0.2);
-  });
-});
-
 describe("#89 review: the tokenizer is checked against a real parser", () => {
   // Hand-rolling a lexer invites parser differentials — a construct the real
   // engine reads one way and this reads another, letting a require() hide from
   // the guard. Removing string and comment CONTENT cannot change whether the
   // source is syntactically valid, so a real parser is an independent witness
   // that nothing was eaten.
-  test("stripping ship.js preserves its syntactic validity", () => {
-    const { readFileSync } = require("fs") as typeof import("fs");
-    const { join } = require("path") as typeof import("path");
-    const src = readFileSync(join(import.meta.dir, "..", "..", "workflows", "ship.js"), "utf-8");
-    const result = strippingPreservesSyntax(src);
-    expect(result.ok, `stripped ship.js no longer parses — the tokenizer ate something: ${result.detail}`).toBe(true);
-  });
-
   test("a regex literal is replaced by a valid placeholder, not blanked", () => {
     // Blanking left `const X = ` with no right-hand side, which is how the
     // parser check caught the first version of this module.

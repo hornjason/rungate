@@ -550,22 +550,22 @@ describe("gitSource reads the merged ref, not the working tree", () => {
       mkdirSync(join(root, PLAN_DIR), { recursive: true });
       mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
       writeFileSync(join(root, PLAN_DIR, "ADR-009-plan.md"), PLAN);
-      writeFileSync(config, JSON.stringify({ project: "x", ship: { mode: "harness" } }));
+      writeFileSync(config, JSON.stringify({ project: "x", marker: "A" }));
       git("add", "-A");
-      git("commit", "-q", "-m", "commit A: a plan, and harness mode");
+      git("commit", "-q", "-m", "commit A: a plan, and config marker A");
       publish(root);
       const anchor = remoteMainCommit(root);
       expect("sha" in anchor, `the remote's main could not be read: ${JSON.stringify(anchor)}`).toBe(true);
 
       rmSync(join(root, PLAN_DIR), { recursive: true });
-      writeFileSync(config, JSON.stringify({ project: "x", ship: { mode: "direct" } }));
+      writeFileSync(config, JSON.stringify({ project: "x", marker: "B" }));
       git("add", "-A");
-      git("commit", "-q", "-m", "commit B: no plan, direct mode");
+      git("commit", "-q", "-m", "commit B: no plan, config marker B");
       git("push", "-q", "origin", "HEAD:refs/heads/main");
 
       // The control: read afresh, the remote really is at B now.
       expect(plannedFiling("plan-deps refuses a single-phase reading", gitSource(root)).planned).toBe(false);
-      expect(gitCommittedFiles(root).show(".claude/rungate/config.json") ?? "").toContain('"direct"');
+      expect(gitCommittedFiles(root).show(".claude/rungate/config.json") ?? "").toContain('"marker":"B"');
 
       // Handed A, both read A.
       expect(
@@ -575,7 +575,7 @@ describe("gitSource reads the merged ref, not the working tree", () => {
       expect(
         gitCommittedFiles(root, anchor).show(".claude/rungate/config.json") ?? "",
         "the cap's config ignored the reading it was handed and read the remote again",
-      ).toContain('"harness"');
+      ).toContain('"marker":"A"');
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(`${root}.remote.git`, { recursive: true, force: true });

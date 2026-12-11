@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4212-rg-w465",
+      "paths": [
+        "test/consumer-no-rebuild-delegation.test.ts",
+        "test/consumer-scope-gate-prevalidation.test.ts",
+        "test/contract-parity-derivation.test.ts",
+        "test/contract-parity.test.ts",
+        "test/discovery-branch-coverage.test.ts",
+        "test/evidence-prevalidation-at-verify.test.ts",
+        "specs/HARNESS-STANDARD.md",
+        "evals/ai-review-control/base-keeps.txt"
+      ],
+      "issue": 4212
+    }
+  ]
+}

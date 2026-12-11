@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4233-nuc-w165",
+      "paths": [
+        "scripts/board-conformance.ts",
+        "scripts/board-snapshot.ts",
+        "test/board-conformance.test.ts",
+        "test/board-snapshot.test.ts"
+      ],
+      "issue": 4233
+    }
+  ]
+}

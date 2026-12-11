@@ -5,6 +5,7 @@ import { join } from "path";
 import {
   containsClauses,
   containsSubject,
+  absentPaths,
   detectDrift,
   driftLine,
   extractFilePaths,
@@ -244,7 +245,7 @@ describe("#141: a multi-keyword SC is only stale for the terms it is missing", (
 });
 
 describe("#2287: the keywords are looked for in the file the contains clause names, and no other", () => {
-  // SC-2772 reads "scripts/build-workflow-launch.ts contains [buildWorkflowLaunch]
+  // The criterion SC-2772 reads "the launch-builder script contains [buildWorkflowLaunch]
   // — … generated from `workflows/ship.js` …". The detector checked the keyword
   // in EVERY path the sentence mentions, found it missing from ship.js, and
   // refused the tick as stale while the conformity matcher had passed it.
@@ -263,7 +264,7 @@ describe("#2287: the keywords are looked for in the file the contains clause nam
   });
 
   test("each of several contains clauses is checked against its own file (review, #2291)", () => {
-    // SC-543's shape: `lib/a.ts contains [x] and workflows/b.js contains [y(z)]`.
+    // The shape of the retired ship criterion: `lib/a.ts contains [x] and workflows/b.js contains [y(z)]`.
     // Binding only the FIRST clause left the second file checked for nothing.
     writeFileSync(join(TEMP_DIR, "scripts", "first.ts"), "export const alpha = 1;\n");
     writeFileSync(join(TEMP_DIR, "workflows", "second.js"), "nothing here\n");
@@ -805,5 +806,47 @@ describe("#3032: a glob clause is matched against the tree: no match drifts, a m
     expect(r.drifted).toEqual(["SC-9587 lib/gone.ts"]);
     expect(r.driftLines).toEqual(["  SC-9587 in s.md: references lib/gone.ts but file does not exist"]);
     expect(r.stale).toEqual([]);
+  });
+});
+
+describe("#4293: a criterion that says paths do not exist is satisfied by their absence and drifts when one is there", () => {
+  const CRITERION =
+    "- [ ] SC-9590: `lib/gone.ts`, `lib/also-gone.ts` and `lib/third.ts` do not exist, and `lib/kept.ts` contains [foo].";
+  const driftOf = (files: Record<string, string>, criterion = CRITERION) => {
+    const root = mkdtempSync(join(tmpdir(), "rungate-crc-m20-"));
+    try {
+      for (const [path, content] of Object.entries(files)) {
+        mkdirSync(join(root, path, ".."), { recursive: true });
+        writeFileSync(join(root, path), content);
+      }
+      mkdirSync(join(root, "specs"), { recursive: true });
+      writeFileSync(join(root, "specs", "s.md"), ["---", "doc-type: spec", "---", "", "## Success Criteria", "", criterion, ""].join("\n"));
+      const result = detectDrift(join(root, "specs"), root);
+      const drift = result.drifted.get("s.md") ?? [];
+      return { drifted: drift.map(d => d.path), lines: drift.map(d => driftLine("s.md", d)), stale: result.stale.get("s.md") ?? [] };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test("every path in the list, joined by commas and `and`, is read as expected-absent", () => {
+    expect([...absentPaths(CRITERION)].sort()).toEqual(["lib/also-gone.ts", "lib/gone.ts", "lib/third.ts"]);
+  });
+
+  test("with all three absent and the kept file holding its keyword, nothing drifts", () => {
+    const r = driftOf({ "lib/kept.ts": "export const foo = 1;\n" });
+    expect(r.drifted).toEqual([]);
+    expect(r.stale).toEqual([]);
+  });
+
+  test("a listed path that is there drifts, saying so, and only that one", () => {
+    const r = driftOf({ "lib/kept.ts": "export const foo = 1;\n", "lib/also-gone.ts": "x\n" });
+    expect(r.drifted).toEqual(["lib/also-gone.ts"]);
+    expect(r.lines).toEqual(["  SC-9590 in s.md: says lib/also-gone.ts does not exist but the file is there"]);
+  });
+
+  test("a path the sentence does not say is absent is still required to exist", () => {
+    const r = driftOf({}, "- [ ] SC-9591: `lib/gone.ts` does not exist, and `lib/missing.ts` contains [foo].");
+    expect(r.drifted).toEqual(["lib/missing.ts"]);
   });
 });

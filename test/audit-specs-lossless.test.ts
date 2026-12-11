@@ -5,8 +5,8 @@
  * harness update. It rewrote `specs/HARNESS-GATES.md` on every run, and the
  * rewrite lost information:
  *
- *   - SC-1469: workflows/ship.js not contains [s.environments.prod.rebuild = 'PASS'] — a container that answers …
- *   + SC-1469: not contains [s.environments.prod.rebuild = 'PASS']
+ *   - the criterion: workflows/ship.js not contains [s.environments.prod.rebuild = 'PASS'] — a container that answers …
+ *   + the criterion: not contains [s.environments.prod.rebuild = 'PASS']
  *
  * The file the criterion is about and the entire rationale clause, deleted,
  * silently, under a summary line naming `ci.yml`.
@@ -47,7 +47,7 @@ import { matchPattern } from "../lib/conformity";
 const ROOT = join(import.meta.dir, "..");
 const FIXTURE = join(import.meta.dir, "fixtures", "audit-specs-lossless");
 
-/** SC-1469's text, verbatim from the tree at the time of #426. */
+/** The retired ship criterion's text, verbatim from the tree at the time of #426. */
 const SC_1469 =
   "workflows/ship.js not contains [s.environments.prod.rebuild = 'PASS'] — a container that answers a health check is recorded as SKIP with a reason rather than as a rebuild that happened";
 
@@ -102,7 +102,7 @@ beforeEach(() => { if (existsSync(FIXTURE)) rmSync(FIXTURE, { recursive: true })
 afterEach(() => { if (existsSync(FIXTURE)) rmSync(FIXTURE, { recursive: true }); });
 
 describe("SC-1587: --fix leaves a structured criterion byte-identical", () => {
-  test("SC-1469's exact line survives, so does a line that only mentions a file, and a bound line beside them is rewritten", () => {
+  test("the retired criterion's exact line survives, so does a line that only mentions a file, and a bound line beside them is rewritten", () => {
     const path = writeFixtureSpec(
       `- [ ] SC-1469: ${SC_1469}\n- [ ] SC-9002: ${STRUCTURED_UNMATCHED}\n- [ ] SC-9001: ${UNSTRUCTURED}\n- [ ] SC-9003: ${BOUND}`,
     );
@@ -242,7 +242,7 @@ describe("SC-1594: a rewrite is reported, naming the spec and the id", () => {
     );
     const result = auditSpecs(FIXTURE, { fix: true });
 
-    // SC-1469 is MATCHED now, so it never reaches the rewriter at all —
+    // That criterion is MATCHED now, so it never reaches the rewriter at all —
     // asserted rather than assumed, because "not rewritten" and "never
     // considered" are different states and only one of them means the
     // registry fix landed.

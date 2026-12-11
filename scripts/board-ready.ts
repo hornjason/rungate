@@ -52,6 +52,7 @@ import {
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import {
   heldByLabelLines,
+  heldByDaOwnedLines,
   heldReason,
   holdsReadySlot,
   readyCap,
@@ -62,6 +63,7 @@ import {
   scopedCandidates,
   selectReady,
   withoutHeldLabels,
+  withoutDaOwnedFiles,
   workNextReading,
   type ReadyFileClaims,
 } from "../lib/board-ready-rule";
@@ -1046,8 +1048,19 @@ async function main(): Promise<number> {
   // #3759: a consumer's hold labels keep an issue out of every later step,
   // the expedite lane included, and the skip is named with its label.
   const holdLabelsNow = readHoldLabels(root);
-  const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);
+  const { kept: afterLabels, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);
   for (const line of heldByLabelLines(heldByLabel)) console.log(line);
+  // #4165: a body whose Files section names a DA-owned file (#296) is not a
+  // lane worker's to take. Read from the body this run's pass already holds.
+  // A trusted marked comment can name one too (#3192), so read those first: the
+  // hold then decides before workNextReading and scopedCandidates see the card.
+  if (!(await readFilesOf(afterLabels.map(d => d.number)))) return EXIT_REFUSED;
+  const { kept: eligible, held: heldByDaOwned } = withoutDaOwnedFiles(
+    afterLabels,
+    n => fileIssueOf.get(n)?.body,
+    filesOf,
+  );
+  for (const line of heldByDaOwnedLines(heldByDaOwned)) console.log(line);
   // #3884: the Ready cards this run demotes for a hold label free their slots
   // before the promotions are chosen, so the next eligible card is promoted in
   // the SAME run. If a demotion is then skipped (no item id, no Backlog
@@ -1117,11 +1130,14 @@ async function main(): Promise<number> {
   // SC-2786: what each in-scope issue names, read from the same body pass —
   // or, where its body names none, from its marked comment (#3250).
   if (!(await readFilesOf(scoped.inScope.map(dec => dec.number)))) return EXIT_REFUSED;
+  // #4165: the DA-owned hold above already read body and marked comment, so
+  // `scoped.inScope` holds no such card; there is one decider.
+  const inScope = scoped.inScope;
   const claims: ReadyFileClaims = {
-    filesOf: new Map(scoped.inScope.map(dec => [dec.number, filesOf(dec.number)])),
+    filesOf: new Map(inScope.map(dec => [dec.number, filesOf(dec.number)])),
     held,
   };
-  const selection = selectReady(scoped.inScope, occ, engine.prefix, workNext.honoured, claims);
+  const selection = selectReady(inScope, occ, engine.prefix, workNext.honoured, claims);
   for (const s of selection.skipped) {
     console.log(
       `  #${s.number} eligible but passed over: it names ${s.file}, which ${s.holder} holds. ` +
@@ -1147,7 +1163,7 @@ async function main(): Promise<number> {
   // the queue is full is a different fact from one that was never eligible,
   // and a reader who cannot tell them apart goes looking for a bug in the
   // decider.
-  for (const dec of scoped.inScope) {
+  for (const dec of inScope) {
     if (!selection.promote.includes(dec) && !passedOver.has(dec.number)) {
       console.log(`  #${dec.number} eligible but held: ${heldReason(occ)}`);
     }

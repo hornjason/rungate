@@ -179,7 +179,7 @@ describe("RELEASING.md: the window start is read from git, so a release edits no
 
   test("step 8 says a release PR names its own closing keyword, because closing-references exempts only two kinds", () => {
     const step8 = GUIDE.slice(GUIDE.indexOf("# 8. Open the PR"), GUIDE.indexOf("# 9. Merge BY HAND")).replace(/\s*\n#\s*/g, " ");
-    expect(step8).toContain("A release PR must name the closing keyword itself");
+    expect(step8).toContain("must name the closing keyword itself");
     expect(step8).toContain("owesNoClosingReference");
     expect(readFileSync(join(ROOT, "lib/closing-reference-audit.ts"), "utf-8")).toContain("export function owesNoClosingReference");
   });

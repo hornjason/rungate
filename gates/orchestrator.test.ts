@@ -824,7 +824,7 @@ describe("initBatchPlan", () => {
 
 describe("recordBatchShipped", () => {
   test("moves issue to shipped array", () => {
-    const batchDir = join(TMP_DIR, "batch-ship");
+    const batchDir = join(TMP_DIR, "batch-run");
     initBatchPlan(batchDir, [100, 101, 102]);
     recordBatchShipped(batchDir, 100);
 
@@ -834,7 +834,7 @@ describe("recordBatchShipped", () => {
   });
 
   test("does not duplicate if called twice", () => {
-    const batchDir = join(TMP_DIR, "batch-ship-dup");
+    const batchDir = join(TMP_DIR, "batch-run-dup");
     initBatchPlan(batchDir, [100]);
     recordBatchShipped(batchDir, 100);
     recordBatchShipped(batchDir, 100);
@@ -844,7 +844,7 @@ describe("recordBatchShipped", () => {
   });
 
   test("clears inProgress when shipped issue matches", () => {
-    const batchDir = join(TMP_DIR, "batch-ship-ip");
+    const batchDir = join(TMP_DIR, "batch-run-ip");
     initBatchPlan(batchDir, [100, 101]);
 
     // Manually set inProgress

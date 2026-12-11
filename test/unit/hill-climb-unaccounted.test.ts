@@ -307,9 +307,10 @@ describe("#662: the two states are declared where the receipt has to survive", (
     expect(UNMEASURED_HILL_CLIMB_STATES).toContain("OUTCOMES_UNACCOUNTED");
   });
 
-  // The relay declaration is checked by test/persist-receipt-relay.test.ts,
-  // which walks a receipt the real persistCompliance produced against the
-  // literal in workflows/ship.js. A second list here would be a second
+  // The relay declaration was checked by test/persist-receipt-relay.test.ts
+  // (deleted in #4205 with the ship.js literal it walked a receipt against;
+  // the signature half lives on in test/unit/persist-compliance.test.ts).
+  // A second list here would be a second
   // decider for the same question, and a mutation of either would leave the
   // other holding the case up.
 });

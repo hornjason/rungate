@@ -7,17 +7,21 @@
  * - the Dependency Dashboard on, so every pending update is listed, majors
  *   waiting for approval included. Its footer spells NAMES_NONE (the
  *   declaration `criterion-label` reads, written once in lib/board-mirror.ts);
- * - patch and minor updates of every kind on a weekly schedule, and all
- *   non-major npm updates in one group that merges itself (decision 5);
+ * - patch and minor updates of every kind but the rungate pin on a weekly
+ *   schedule, and all non-major npm updates in one group that merges itself
+ *   (decision 5);
  * - the rungate pin outside that group, in a pull request of its own labelled
- *   `rungate-upgrade` and never auto-merged, so `rungate-upgrade.yml`
- *   (SC-2824) completes it before anyone can merge it;
+ *   `rungate-upgrade` and never auto-merged by Renovate, so `rungate-upgrade.yml`
+ *   (SC-2824) completes it before anyone can merge it. It has no weekly
+ *   schedule and no `minimumReleaseAge`: a candidate's soak is its age gate,
+ *   and `followTag: "next"` makes it follow the consumer's `upgrade.channel`
+ *   (SC-2857, ADR-050 Decision 4, amending ADR-031 Decision 2);
  * - one `bun` group: `.bun-version` (the `bun-version` manager's `bun`),
  *   `engines.bun`, the `oven/bun` image in both its spellings, and Bun's type
  *   packages, so they move in one pull request. Its patch and minor updates
  *   merge themselves; a major waits like any other;
  * - every major waits for approval on the Dashboard and carries `major-update`;
- * - `minimumReleaseAge` for npm, so a release withdrawn within days of
+ * - `minimumReleaseAge` for npm but the rungate pin, so a release withdrawn within days of
  *   publishing never reaches a branch;
  * - `osvVulnerabilityAlerts: true` and NO `vulnerabilityAlerts` key, on purpose
  *   (ADR-031 decision 2, as amended by #3521): Renovate copies
@@ -38,6 +42,7 @@
  * take a merge away (the rungate pin, every major).
  */
 import { NAMES_NONE } from "../board-mirror";
+import type { UpgradeChannel } from "../config-readers";
 import { PINNING, actionRepo } from "../workflow-actions";
 import { RUNGATE_UPGRADE_AUTHOR_EMAIL } from "./rungate-upgrade-workflow";
 
@@ -73,12 +78,18 @@ export function declaredActionRepos(): string[] {
 export type RenovateRule = Record<string, unknown>;
 export type RenovateConfig = Record<string, unknown>;
 
-/** The config as an object, so a test reads the policy rather than a rendering of it. */
-export function buildRenovateConfig(): RenovateConfig {
+/**
+ * The config as an object, so a test reads the policy rather than a rendering of it.
+ * `channel` is the consumer's `upgrade.channel` (ADR-050 Decision 2, read by
+ * `readUpgradeChannel`): `next` makes the rungate pin follow that dist-tag.
+ */
+export function buildRenovateConfig(channel: UpgradeChannel = "latest"): RenovateConfig {
   const everythingButBunAndRungate = ["*", `!${RUNGATE_PACKAGE}`, ...BUN_GROUP_PACKAGES.map(n => `!${n}`)];
+  const everythingButRungate = ["*", `!${RUNGATE_PACKAGE}`];
   const packageRules: RenovateRule[] = [
     {
-      description: "Patch and minor updates of every kind open once a week",
+      description: "Patch and minor updates of every kind but the rungate pin open once a week",
+      matchPackageNames: everythingButRungate,
       matchUpdateTypes: ["minor", "patch"],
       schedule: RENOVATE_WEEKLY_SCHEDULE,
     },
@@ -102,16 +113,18 @@ export function buildRenovateConfig(): RenovateConfig {
       automerge: true,
     },
     {
-      description: "A release is not taken until it has stood for three days",
+      description: "A release is not taken until it has stood for three days (the rungate pin's soak is its channel's age gate, ADR-050)",
       matchDatasources: ["npm"],
+      matchPackageNames: everythingButRungate,
       minimumReleaseAge: "3 days",
     },
     {
-      description: "The rungate pin moves in a pull request of its own, completed by rungate-upgrade.yml and never auto-merged",
+      description: `The rungate pin follows the ${channel} channel at any time, in a pull request of its own, completed by rungate-upgrade.yml and never auto-merged by Renovate`,
       matchPackageNames: [RUNGATE_PACKAGE],
       groupName: RUNGATE_PACKAGE,
       addLabels: [RUNGATE_UPGRADE_LABEL],
       automerge: false,
+      ...(channel === "next" ? { followTag: "next" } : {}),
     },
     {
       description: "A major update waits for approval on the Dependency Dashboard, and never merges itself",
@@ -147,6 +160,6 @@ export function buildRenovateConfig(): RenovateConfig {
 }
 
 /** The file's text: two-space JSON and a final newline. */
-export function renovateConfigJson(): string {
-  return `${JSON.stringify(buildRenovateConfig(), null, 2)}\n`;
+export function renovateConfigJson(channel: UpgradeChannel = "latest"): string {
+  return `${JSON.stringify(buildRenovateConfig(channel), null, 2)}\n`;
 }

@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4112-nuc-w130",
+      "paths": [
+        "docs/adr/ADR-051-retire-the-ship-pipeline.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 4112
+    }
+  ]
+}

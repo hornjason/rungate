@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: b30d032d94dc73cd
+generated-sha: b53694ef287c6013
 ---
 
 ## Command Routing
@@ -16,6 +16,7 @@ Generated from the CLI's command registry. Run one as
 | Command | What it does |
 |---------|--------------|
 | `scaffold` | Generate or refresh a project's agent files, rules and conformity suite. Without --fix, scaffold rehearses against a discarded copy and writes nothing to the tree; --fix writes. --board, --hold-labels, --bot and the repository-setting flags write to GitHub and the config only with --fix; an audit refuses them. |
+| `install-hooks` | Install only the generated git hooks (pre-commit, pre-push) into this checkout, keeping any hand-written hook |
 | `create-spec` | Create a spec file with the required frontmatter |
 | `create-success` | Seed SUCCESS.md — what this project is for, and the claims that prove it |
 | `prompt-audit` | Lint what this project's agents load; draft rungate's findings as upstream reports |
@@ -67,5 +68,7 @@ Generated from the CLI's command registry. Run one as
 | `ai-review-merge-drafts` | Merge an AI review round's drafts into one payload, duplicates removed |
 | `ai-review-answered` | Set the answered status from finding threads |
 | `ai-review-reply` | List the finding threads that owe a reply, or post one reply to one |
+| `ai-review-waiver` | Decide whether the override label may waive a blocked AI review |
 | `record-ai-review-unmeasured` | Record which kind of unmeasured each AI-review round was |
 | `read-review-execution` | Read what an AI review run did — tool calls, reviews posted; refuse on UNMEASURED |
+| `same-finding-pairs` | Write the same-finding questions the verifier group votes on, or list the pairs its ballots voted on |

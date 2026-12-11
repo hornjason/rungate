@@ -85,8 +85,10 @@ import { spawnSync } from "child_process";
 import {
   PLACEHOLDER_MARKER,
   NO_RESIDUE_CHECK,
+  successClaimNumbers,
   TEMPLATE_MISSING,
   UNREADABLE,
+  appendClaim,
   parseSuccessDoc,
   readSuccessDoc,
   readSuccessTemplate,
@@ -633,10 +635,16 @@ describe("#502 review: the marker check and the writers were both too narrow", (
     // this file unguarded", and `appendFileSync`, `Bun.write` and
     // `createWriteStream` all write a file while leaving a
     // `writeFileSync`-only count at exactly 1.
+    // Two writes: the seed above, and `--add-claim` (#4256), which rewrites a
+    // file that already exists, so `wx` cannot guard it. Its guard is a
+    // descriptor opened with `O_NOFOLLOW` and no `O_CREAT`, and it is pinned the
+    // same way: the open and the write in one statement each.
     expect(
       src.match(/\b(?:writeFileSync|appendFileSync|createWriteStream|Bun\.write)\s*\(/g) ?? [],
-      "a second, unguarded write was added",
-    ).toHaveLength(1);
+      "a third, unguarded write was added",
+    ).toHaveLength(2);
+    expect(src, "--add-claim no longer opens its target with O_NOFOLLOW before writing")
+      .toMatch(/openSync\(\s*target,\s*constants\.O_WRONLY\s*\|\s*constants\.O_TRUNC\s*\|\s*constants\.O_NOFOLLOW\s*\)[\s\S]*?writeFileSync\(\s*fd,\s*result\.text\s*\)/);
   });
 
   test("F2: the scaffold's owned-file writer refuses a symlink too", () => {
@@ -1648,5 +1656,160 @@ describe("#2869: standing rows are read only from the standing table's section",
     const stated = doc.claims.map(c => c.number);
     expect(stated.length).toBeGreaterThan(0);
     expect(stated.filter(n => !doc.standingRows.includes(n)), "a claim lost its standing row").toEqual([]);
+  });
+});
+
+describe("#4256: `create-success --add-claim` appends one claim to an existing SUCCESS.md", () => {
+  const BLOCK2 = [
+    "### Claim 2 — a second claim says how it fails and how it is measured",
+    "",
+    "**How it fails:** a stranger needs a message from the owner before the first run.",
+    "",
+    "**How to measure it:** `bun test test/second.test.ts`",
+  ].join("\n");
+  /** FILLED with the block and its `untested` row inserted, and nothing else changed. */
+  const WITH_BLOCK2 = FILLED.replace("## Standing", `${BLOCK2}\n\n## Standing`).replace(
+    "| 1 | untested | — |\n",
+    "| 1 | untested | — |\n| 2 | untested | — |\n",
+  );
+  const refused = (r: ReturnType<typeof appendClaim>): string[] => {
+    if (r.ok) throw new Error("expected a refusal, got text");
+    return r.violations;
+  };
+
+  test("the claim goes after the last one, its row after the last row, and no other byte moves", () => {
+    const r = appendClaim(FILLED, BLOCK2, NO_RESIDUE_CHECK);
+    if (!r.ok) throw new Error(r.violations.join("; "));
+    expect(WITH_BLOCK2, "the expectation did not change the file").not.toBe(FILLED);
+    expect(r.text).toBe(WITH_BLOCK2);
+    expect(successViolations(r.text, NO_RESIDUE_CHECK).violations).toEqual([]);
+  });
+
+  test("a claim whose number is not the next is refused, and both numbers are named", () => {
+    for (const wrong of [3, 1]) {
+      const v = refused(appendClaim(FILLED, BLOCK2.replace("Claim 2", `Claim ${wrong}`), NO_RESIDUE_CHECK));
+      expect(v.join("\n"), `claim ${wrong}`).toContain(`the block is claim ${wrong}`);
+      expect(v.join("\n")).toContain("highest claim is 1, so the next is 2");
+    }
+  });
+
+  test("a half-filled claim still holds its number: a second claim with it is refused", () => {
+    // `successClaimNumbers` skips claim 2 (statement too short), so only the
+    // parsed claims keep the next number at 3.
+    const halfFilled = WITH_BLOCK2.replace(/### Claim 2 — [^\n]*/, "### Claim 2 — TBD");
+    expect(successClaimNumbers(halfFilled), "the fixture's claim 2 must read as unfilled").toEqual([1]);
+    const v = refused(appendClaim(halfFilled, BLOCK2, NO_RESIDUE_CHECK));
+    expect(v.join("\n")).toContain("the block is claim 2");
+    expect(v.join("\n")).toContain("the next is 3");
+  });
+
+  test("a block holding the template's placeholder marker is refused", () => {
+    const v = refused(appendClaim(FILLED, `${BLOCK2}\n<!-- ${PLACEHOLDER_MARKER}: fill this in -->`, NO_RESIDUE_CHECK));
+    expect(v.join("\n")).toContain(PLACEHOLDER_MARKER);
+  });
+
+  test("a block that passes no rule the file passes is refused, naming each violation", () => {
+    const noFails = BLOCK2.replace(/\*\*How it fails:\*\*.*\n\n/, "");
+    const v = refused(appendClaim(FILLED, noFails, NO_RESIDUE_CHECK));
+    expect(v.join("\n")).toContain('claim 2 has no "**How it fails:**"');
+    // The row is added by the function, so a missing row is never the reason.
+    expect(v.join("\n")).not.toContain("no row in the standing table");
+  });
+
+  test("a file with no standing table cannot take a claim, and says so", () => {
+    const noTable = FILLED.slice(0, FILLED.indexOf("## Standing"));
+    const v = refused(appendClaim(noTable, BLOCK2, NO_RESIDUE_CHECK));
+    expect(v.join("\n")).toContain("claim 2 has no row in the standing table");
+  });
+
+  test("a violation the file already had does not stop an append that adds none", () => {
+    const flawed = FILLED.replace(/\*\*How it fails:\*\*.*\n.*\n\n/, "");
+    expect(successViolations(flawed, NO_RESIDUE_CHECK).violations.length, "the fixture is not flawed").toBeGreaterThan(0);
+    const r = appendClaim(flawed, BLOCK2, NO_RESIDUE_CHECK);
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+  });
+
+  test("a block that is two claims, or opens a section, is refused", () => {
+    expect(refused(appendClaim(FILLED, `${BLOCK2}\n\n${BLOCK2.replace("Claim 2", "Claim 3")}`, NO_RESIDUE_CHECK)).join("\n"))
+      .toContain("holds 2 claim(s)");
+    expect(refused(appendClaim(FILLED, `${BLOCK2}\n\n## Another section`, NO_RESIDUE_CHECK)).join("\n"))
+      .toContain("new section");
+  });
+
+  test("a numbered-list file takes a numbered claim at the end of its list", () => {
+    const list = [
+      "# What we are building", "", "## The thing", "", "A command-line tool that turns a spec into a runnable test.", "",
+      "## The claims", "", "1. **a spec with no testable criteria is rejected, not skipped**",
+      "   Check: a spec of prose criteria produces zero tests and exit code 0.", "",
+      "## Standing", "", "| Claim | Standing | Measured |", "|---|---|---|", "| 1 | untested | — |", "",
+    ].join("\n");
+    const block = "2. **a second claim is stated plainly enough to be falsified**\n   Check: the second thing is absent from the output.";
+    const r = appendClaim(list, block, NO_RESIDUE_CHECK);
+    if (!r.ok) throw new Error(r.violations.join("; "));
+    expect(r.text).toBe(
+      list.replace("## Standing", `${block}\n\n## Standing`).replace("| 1 | untested | — |\n", "| 1 | untested | — |\n| 2 | untested | — |\n"),
+    );
+  });
+
+  describe("the command", () => {
+    const addClaim = (root: string, block = BLOCK2, extra: string[] = []) => {
+      const blockFile = join(scratch, `block${seq++}.md`);
+      writeFileSync(blockFile, `${block}\n`);
+      return run(["--project-root", root, "--add-claim", blockFile, ...extra]);
+    };
+
+    test("it writes the claim into the file and exits 0", () => {
+      const root = project({ "SUCCESS.md": FILLED });
+      const r = addClaim(root);
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+      expect(readFileSync(join(root, "SUCCESS.md"), "utf-8")).toBe(WITH_BLOCK2);
+    });
+
+    test("a refusal exits 1 and leaves the file's bytes alone", () => {
+      const root = project({ "SUCCESS.md": FILLED });
+      const r = addClaim(root, BLOCK2.replace("Claim 2", "Claim 4"));
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("the next is 2");
+      expect(readFileSync(join(root, "SUCCESS.md"), "utf-8")).toBe(FILLED);
+    });
+
+    test("with no SUCCESS.md it refuses and seeds nothing", () => {
+      const root = project({});
+      const r = addClaim(root);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("found no");
+      expect(existsSync(join(root, "SUCCESS.md"))).toBe(false);
+    });
+
+    test("with --force it refuses, and the file is not replaced", () => {
+      const root = project({ "SUCCESS.md": FILLED });
+      const r = addClaim(root, BLOCK2, ["--force"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("cannot be combined with --force");
+      expect(readFileSync(join(root, "SUCCESS.md"), "utf-8")).toBe(FILLED);
+    });
+
+    test("a SUCCESS.md that is a symlink is not written through", () => {
+      const root = project({ "elsewhere.md": FILLED });
+      symlinkSync(join(root, "elsewhere.md"), join(root, "SUCCESS.md"));
+      const r = addClaim(root);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("symlink");
+      expect(readFileSync(join(root, "elsewhere.md"), "utf-8")).toBe(FILLED);
+    });
+
+    test("a flag with no file after it is named, not swallowed", () => {
+      const root = project({ "SUCCESS.md": FILLED });
+      const r = run(["--project-root", root, "--add-claim"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("--add-claim needs the path");
+    });
+
+    test("without the flag nothing changed: it still refuses an existing file", () => {
+      const root = project({ "SUCCESS.md": FILLED });
+      const r = run(["--project-root", root]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("already exists");
+    });
   });
 });

@@ -49,6 +49,7 @@ import {
   AI_REVIEW_MERGE_STEP_ID,
   AI_REVIEW_EVIDENCE_STEP_ID,
   AI_REVIEW_VERIFIER_STEP_IDS,
+  AI_REVIEW_SAME_FINDING_STEP_ID,
   AI_REVIEW_PREPARE_STEP_ID,
   AI_REVIEW_EXECUTION_LIST_BASENAME,
   AI_REVIEW_EVERY_RUN_LIST_BASENAME,
@@ -162,6 +163,8 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
       // check after the merge, which covers what their invocations did too.
       AI_REVIEW_EVIDENCE_STEP_ID,
       ...AI_REVIEW_VERIFIER_STEP_IDS,
+      // #4196: the harness step that gathers their same-finding votes.
+      AI_REVIEW_SAME_FINDING_STEP_ID,
       AI_REVIEW_DRIFT_STEP_ID,
     ];
     const start = ids.indexOf(AI_REVIEW_ACTION_STEP_IDS[0]);

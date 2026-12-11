@@ -7,7 +7,7 @@
  * Extracted per SCAFFOLD-DECOMPOSITION-SPEC to keep scaffold-project.ts
  * as orchestrator-only (under 200 lines).
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, statSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, statSync } from "fs";
 import { readdirSorted } from "../readdir-sorted";
 import { fileExtensions } from "../file-extensions";
 import { join, basename, dirname, relative, resolve, sep } from "path";
@@ -81,7 +81,7 @@ import { CLAUDE_CODE_ACTION } from "../claude-code-action";
 import { UPDATE_BOT_LOGIN } from "../github";
 import { GOOGLE_AUTH_ACTION } from "../google-auth-action";
 import { RUNGATE_CONFIG_RELATIVE_PATH, configuredSurfaceBudget, loadComplianceConfig, tryLoadRungateConfig } from "../config-loader";
-import { readBoardInputs } from "../config-readers";
+import { readBoardInputs, readUpgradeChannel } from "../config-readers";
 import { organizeProjectReport } from "../organize";
 import type { ProjectScan, ProjectType, SpecEntry, TestFile, RefFile, DocRoute, Category } from "../generators/types";
 import {
@@ -5212,7 +5212,17 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // #3115, SC-2823, ADR-031 decision 2: the Renovate config, regenerated so a
   // consumer's policy is restated by an upgrade and never drifts from rungate's.
   // Written to .github/, which the workflows directory above already made.
-  regenerateOwned(join(root, RENOVATE_CONFIG_PATH), renovateConfigJson(), RENOVATE_CONFIG_PATH, actions, "regenerate");
+  // SC-2857: the rungate pin follows the consumer's `upgrade.channel`. A typo in
+  // it throws from the one reader; it is refused here, never read as `latest`.
+  let renovateChannel: ReturnType<typeof readUpgradeChannel> | null = null;
+  try {
+    renovateChannel = readUpgradeChannel(root);
+  } catch (e) {
+    actions.push(`REFUSED: ${RENOVATE_CONFIG_PATH}: ${(e as Error).message}`);
+  }
+  if (renovateChannel) {
+    regenerateOwned(join(root, RENOVATE_CONFIG_PATH), renovateConfigJson(renovateChannel.channel), RENOVATE_CONFIG_PATH, actions, "regenerate");
+  }
 
   // #632 AC-14. One line, every scaffold, unconditional. `writeManagedFile`
   // above already reported that the FILE was written; this reports the thing
@@ -5998,9 +6008,39 @@ export const GENERATED_HOOKS: ReadonlyArray<GeneratedHook> = [
   },
 ];
 
+export const HOOKS_NOT_INSTALLED = "SKIP: hooks not installed";
+
+/**
+ * Where git really runs hooks from, or why that could not be read. `core.hooksPath`
+ * redirects git away from `.git/hooks`: a hook written there never runs, and
+ * CREATED would be a silent success (#4292, #4299).
+ */
+function liveHooksFolder(root: string): { dir: string } | { error: string } {
+  const r = Bun.spawnSync(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-path", "hooks"], { timeout: 5_000 });
+  if (r.exitCode !== 0) return { error: r.stderr.toString().trim() || `git exited ${r.exitCode}` };
+  return { dir: r.stdout.toString().trim() };
+}
+
+function sameFolder(a: string, b: string): boolean {
+  const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  return real(a) === real(b);
+}
+
 export function createGitHooks(root: string, actions: string[]): void {
   const hooksDir = join(root, ".git", "hooks");
   if (!existsSync(hooksDir)) return;
+
+  const live = liveHooksFolder(root);
+  // A folder that is not a git repository has no config to redirect its hooks: nothing to ask.
+  const notRepo = "error" in live && /not a git repository/i.test(live.error);
+  if ("error" in live && !notRepo) {
+    actions.push(`${HOOKS_NOT_INSTALLED}: git could not name its hooks folder for ${root} (${live.error}), so no hook was written`);
+    return;
+  }
+  if (!notRepo && "dir" in live && !sameFolder(live.dir, hooksDir)) {
+    actions.push(`${HOOKS_NOT_INSTALLED}: git runs hooks from ${live.dir} (core.hooksPath), not ${hooksDir}, so the hooks were not installed. Unset core.hooksPath or install them there by hand`);
+    return;
+  }
 
   const { chmodSync } = require("fs");
 

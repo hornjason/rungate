@@ -1,0 +1,20 @@
+{
+  "claims": [
+    {
+      "owner": "w/4210-rg-w461",
+      "paths": [
+        "test/workflow-security-integration.test.ts",
+        "test/worktree-repo-field-meaning.test.ts",
+        "test/worktree-repo-gate.test.ts",
+        "test/worktree-repo.test.ts",
+        "test/workflow-test-harness.test.ts",
+        "evals/ai-review-control/base-keeps.txt",
+        ".claude/line-citation-ratchet.json",
+        "specs/HARNESS-STANDARD.md",
+        "specs/GATE-CONTRACTS-SPEC.md",
+        "specs/PARALLEL-AGENT-COORDINATION-SPEC.md"
+      ],
+      "issue": 4210
+    }
+  ]
+}

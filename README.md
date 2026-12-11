@@ -19,7 +19,7 @@ issue → SCOPE → BUILD → VERIFY → CLOSE → SHIP_PASSED | SHIP_FAILED
 - **Spec → board, automatically.** A spec's phases become milestones, issues and `blocked by` edges on the GitHub project board. Nobody has to place the plan there by hand. See [From spec to merged PR](#from-spec-to-merged-pr).
 - **Project-specific agent rules.** `scaffold` gives a repo its agent files and a conformity suite. `extract-constraints` mines the repo's own docs and history for rules an agent couldn't work out from the code.
 - **AI review that blocks.** AI code-review findings are judged and posted as review threads on the PR diff, and a blocking finding fails the check.
-- **Workflows** for `ship`, `prove` (reproduce and attest a fix), `verify`, `batch-ship`, `ship-and-heal` and multi-agent `council` decisions.
+- **Workflows** for `prove` (reproduce and attest a fix), `verify` and multi-agent `council` decisions. The `ship` workflow and its launchers were retired by ADR-051 (2026-12-08); work ships from an issue by the pull-request steps in `.claude/rules/ship-workflow.md`.
 
 ## From spec to merged PR
 
@@ -129,7 +129,7 @@ A green test suite, a passing gate and a merged PR don't count as progress unles
 
 ## Where it stands
 
-- **Working:** the ship pipeline and gates, the spec tooling, AI-review adjudication, scaffolding, and release automation to npm. About 1,700 commits and 1,080 merged PRs (2026-11-13), shipped through the harness itself until 2026-10-19 and directly since, while RunGate is stabilised.
+- **Working:** the gates, the spec tooling, AI-review adjudication, scaffolding, and release automation to npm. About 1,700 commits and 1,080 merged PRs (2026-11-13), shipped through the harness itself until 2026-10-19 and directly since; the ship pipeline was retired on 2026-12-08 (ADR-051).
 - **Working in this repo:** the spec-to-board pipeline above. Accepted ADRs place their own plans, Ready refills itself from the active milestone, and every PR must close an issue that names a criterion.
 - **In progress:** the *engine*. The goal is for a spec to become a readable project board with no hand-run steps ([ADR-009](docs/adr/ADR-009-engine-goal-and-build-order.md)), and for the same process to reach other projects through `scaffold` ([ADR-014](docs/adr/ADR-014-the-process-reaches-consumers.md)).
 - **Next:** a full run on a consumer project with a different config layout (claim 5). Until that is done, consumer support is unproven.
@@ -163,7 +163,7 @@ Projects are configured in `.claude/rungate/config.json` (project slug, code and
 | `bin/`, `lib/` | CLI and core library |
 | `scripts/` | The commands the CLI and the workflows run, plus `work-status.ts` |
 | `gates/` | Gate runner, ship orchestrator and gate tests |
-| `workflows/` | `ship`, `prove`, `verify`, `council` and friends |
+| `workflows/` | `prove`, `verify`, `council` and friends |
 | `.github/workflows/` | CI, AI review, `closing-references`, and the board workflows |
 | `specs/` | Specs that govern the harness's own behaviour |
 | `docs/adr/` | Architecture decisions, and `TEMPLATE.md` for new ones |

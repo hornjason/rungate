@@ -50,6 +50,7 @@ import {
   planSection,
   readySection,
   gateRun,
+  workStatusCandidates,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -87,12 +88,11 @@ import {
   placementOf,
   readyCap,
   readyDepth,
-  rankableFromRestIssue,
   needsCriterionLine,
   workNextReading,
   type Throughput,
 } from "../lib/board-ready-rule";
-import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readReadyFloor } from "../lib/config-readers";
+import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
 import {
@@ -880,7 +880,17 @@ const pickable = open.filter((i: any) =>
 // SC-2741 (#2434): the same two ranking keys the writer reads, so this list
 // is the order `board-ready` would pull in. One mapping, tested against a
 // recorded REST issue in test/work-status.test.ts.
-const candidateRankables = pickable.map(rankableFromRestIssue);
+// #4165: minus what board-ready itself would not move — a hold label, or a
+// DA-owned file in the body's Files section — so this count and list match it.
+// A DA-owned file named only in a trusted marked comment counts (#3192), so the
+// comments are read first; the later attach reads only what is still unread.
+await attachFileComments([pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
+const heldCandidates = workStatusCandidates(
+  pickable,
+  readHoldLabels(ROOT),
+  (i: any) => issueFilesReading(i.body ?? "", i.fileComments).files,
+);
+const candidateRankables = heldCandidates.candidates;
 // The ENGINE milestone family, from this project's own config (#1943).
 // Without it `Convergence Phase 3` outranked `Pipeline Phase 6` and the
 // report printed the payload above the engine that ships it.
@@ -908,7 +918,8 @@ const throughput: Throughput | null = closedReadings?.throughput ?? null;
 // inside its bound. `null` throughput makes the cap `null`, which is
 // UNMEASURED rather than a bound of zero — and UNMEASURED promotes nothing,
 // which is the same direction OVER_BOUND fails in.
-// `COMPLETE`: `candidateRankables` is every pickable issue, which is the
+// `COMPLETE`: `candidateRankables` is every pickable issue not held out of
+// Ready by a hold label or a DA-owned file (#4165), which is the
 // whole of what this report orders — a denominator somebody chose, not a
 // slice handed to this invocation (#1971 round 2).
 const workNext = workNextReading(
@@ -934,7 +945,7 @@ const readyNow = readyLaneOrder(
 // comment, so an issue that names its files costs no request. Attached to the
 // issue objects, which are this script's own copies, so both readings below
 // see the same comments.
-await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
+await attachFileComments([readyNow], n => restAll(`repos/${REPO}/issues/${n}/comments`));
 view.ready = readyNow.map((i: any) => ({
   number: i.number as number,
   title: i.title as string,
@@ -996,6 +1007,7 @@ const active = activeMilestone(
 const scope = readyScopeLines(candidateRankables, active, enginePrefix, workNext.honoured, pickable.length);
 console.log(`\n  Focus: ${active.why}`);
 for (const line of scope.lines) console.log(line);
+for (const line of heldCandidates.daOwnedLines) console.log(line);
 
 // ## What places each candidate — #1853
 //

@@ -6,6 +6,7 @@
  * bun scripts/claim-files.ts --check lib/scaffold/ai-review-step.ts
  * bun scripts/claim-files.ts --claim lib/scaffold/ai-review-step.ts --owner rg/my-branch --issue 1405
  * bun scripts/claim-files.ts --release --owner rg/my-branch
+ * bun scripts/claim-files.ts --sync --owner rg/my-branch    # drop the claimed paths this branch deleted (#4309)
  * bun scripts/claim-files.ts --list
  * bun scripts/claim-files.ts --prune     # delete the claim files of branches that merged
  * ```
@@ -90,6 +91,7 @@ import {
   allClaims,
   claimFilePath,
   contention,
+  missingPaths,
   ownerState,
   readClaimFiles,
   type FileClaim,
@@ -104,6 +106,7 @@ const FLAGS = new Set([
   "check",
   "claim",
   "release",
+  "sync",
   "list",
   "prune",
   "owner",
@@ -123,6 +126,7 @@ export interface Args {
   check: string[];
   claim: string[];
   release: boolean;
+  sync: boolean;
   list: boolean;
   prune: boolean;
   owner?: string;
@@ -135,12 +139,13 @@ export interface Args {
 }
 
 export function parseArgs(argv: string[]): Args {
-  const out: Args = { check: [], claim: [], release: false, list: false, prune: false, project: ".", fetch: true };
+  const out: Args = { check: [], claim: [], release: false, sync: false, list: false, prune: false, project: ".", fetch: true };
   for (let i = 0; i < argv.length; i++) {
     const m = /^--([a-z][a-z-]*)$/.exec(argv[i]);
     if (!m || !FLAGS.has(m[1])) throw new Error(`unexpected argument "${String(argv[i]).slice(0, 80)}"`);
     const flag = m[1];
     if (flag === "release") { out.release = true; continue; }
+    if (flag === "sync") { out.sync = true; continue; }
     if (flag === "list") { out.list = true; continue; }
     if (flag === "prune") { out.prune = true; continue; }
     if (flag === "no-fetch") { out.fetch = false; continue; }
@@ -605,6 +610,30 @@ function writeStore(project: string, claim: FileClaim): void {
   writeFileSync(join(project, rel), bytes);
 }
 
+/**
+ * Drop from `owner`'s own claim every path `project` no longer has (#4309): a branch that deletes a
+ * file it claimed does not hand-edit its claim file. Only that owner's file is read or written; a
+ * claim left with no path is removed, as `--release` removes it. `dropped` is empty when nothing was missing.
+ */
+export function syncClaim(project: string, owner: string): { dropped: string[]; removed: boolean } {
+  const rel = claimFilePath(owner);
+  const file = join(project, rel);
+  if (!existsSync(file)) return { dropped: [], removed: false };
+  const back = readClaimFiles([{ path: rel, raw: readFileSync(file, "utf-8") }]);
+  if (back.status !== "read") throw new Error(`the claim of ${owner} cannot be read: ${back.reason ?? back.status}`);
+  const mine = back.claims.find(c => c.owner === owner);
+  if (!mine) return { dropped: [], removed: false };
+  const dropped = missingPaths(mine, project);
+  if (dropped.length === 0) return { dropped, removed: false };
+  const paths = mine.paths.filter(p => !dropped.includes(p));
+  if (paths.length === 0) {
+    rmSync(file);
+    return { dropped, removed: true };
+  }
+  writeStore(project, { ...mine, paths });
+  return { dropped, removed: false };
+}
+
 /** The claim files in this working tree. A missing directory is absent; any other read failure throws. */
 function readLocal(project: string) {
   let names: string[];
@@ -663,7 +692,10 @@ if (import.meta.main) {
     if (args.prune && (args.check.length > 0 || args.claim.length > 0 || args.release || args.list)) {
       throw new Error("--prune runs alone: it cannot be combined with --check, --claim, --release or --list");
     }
-    const fetched = args.fetch && !args.prune ? refreshRefs(args.project) : false;
+    if (args.sync && (args.check.length > 0 || args.claim.length > 0 || args.release || args.list || args.prune)) {
+      throw new Error("--sync runs alone: it cannot be combined with --check, --claim, --release, --list or --prune");
+    }
+    const fetched = args.fetch && !args.prune && !args.sync ? refreshRefs(args.project) : false;
     // A fetch that was asked for and failed leaves every remote-branch reading stale, and a stale
     // registry reading "free" is the fail-open this tool exists to prevent (ai-review round 4).
     // `--no-fetch` is the caller choosing a stale read, and says so in the output.
@@ -782,6 +814,13 @@ if (import.meta.main) {
       const had = existsSync(file);
       if (had) rmSync(file);
       console.log(`released ${had ? 1 : 0} claim(s) for ${args.owner}.`);
+    } else if (args.sync) {
+      if (!args.owner) throw new Error("--sync needs --owner <branch>");
+      if (!existsSync(join(args.project, claimFilePath(args.owner)))) throw new Error(`no claim file for ${args.owner} (${claimFilePath(args.owner)}): nothing to sync`);
+      const { dropped, removed } = syncClaim(args.project, args.owner);
+      console.log(`dropped ${dropped.length} path(s) from the claim of ${args.owner}${dropped.length > 0 ? `: ${dropped.join(" ")}` : ""}.`);
+      if (removed) console.log(`${args.owner} has no path left, so the claim file was removed.`);
+      if (dropped.length > 0) console.log(`Commit and PUSH ${claimFilePath(args.owner)} now.`);
     } else if (args.prune) {
       const pruned = prunePass(args.project, undefined, args.fetch);
       if (pruned === 0) console.log("pruned 0 claim file(s): no owner has a merged pull request (or the tracker could not be read in full, or the fetch failed or --no-fetch was given: a stale ref cannot show a branch was not pushed again)");
@@ -811,7 +850,7 @@ if (import.meta.main) {
         if (unmeasured.has(c.owner)) console.log(`        ${unmeasured.get(c.owner)}`);
       }
     } else {
-      throw new Error("one of --check, --claim, --release, --list or --prune is required");
+      throw new Error("one of --check, --claim, --release, --sync, --list or --prune is required");
     }
   } catch (e) {
     console.log(`claim-files: ${e instanceof Error ? e.message : String(e)}`);

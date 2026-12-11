@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4155-nuc-w144",
+      "paths": [
+        "docs/adr/ADR-050-engine-phase-12-a-consumer-runs-the-current-rungate.md"
+      ],
+      "issue": 4155
+    }
+  ]
+}

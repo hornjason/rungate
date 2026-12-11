@@ -95,6 +95,12 @@ describe("#2233: scaffold emits intake.yml as an owned workflow", () => {
     expect(uses.filter(u => u !== actionRef(u.split("@")[0]!).split(" #")[0])).toEqual([]);
   });
 
+  test("#4327: the emitted header names no person — a consumer's name check reads added lines", () => {
+    expect(yml, `scaffold wrote no ${INTAKE_WORKFLOW_FILE}`).not.toBe("");
+    const named = yml.split("\n").filter(l => /\bJason\b/i.test(l));
+    expect(named, "the generated intake.yml names the owner; write \"the owner\"").toEqual([]);
+  });
+
   test("this repository's copy is the generated one, untouched", () => {
     const row = workflowCensus(ROOT).files.find(f => f.name === INTAKE_WORKFLOW_FILE);
     expect(row?.status, row?.detail).toBe("generated-and-unchanged");

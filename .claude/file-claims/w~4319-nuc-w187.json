@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4319-nuc-w187",
+      "paths": [
+        "docs/guides/RELEASING.md",
+        "test/releasing-guide.test.ts"
+      ],
+      "issue": 4319
+    }
+  ]
+}

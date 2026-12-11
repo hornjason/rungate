@@ -188,7 +188,7 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
   });
 
   test("the guard can fail: a step that reads the pair with no `:?` is caught", () => {
-    const bad = GUIDE.replace(/\n {2}: "\$\{BRANCH:\?\}" "\$\{WT:\?\}"\n {2}cd "\$WT"\n {2}git diff/, '\n  cd "$WT"\n  git diff');
+    const bad = GUIDE.replace(/\n {2}: "\$\{BRANCH:\?\}" "\$\{WT:\?\}"\n {2}cd "\$WT"\n(?: {2}rm -f [^\n]*\n)? {2}git diff/, '\n  cd "$WT"\n  git diff');
     expect(bad).not.toBe(GUIDE);
     expect(unguardedSteps(bad).unguarded).toEqual(["4b"]);
   });
@@ -207,5 +207,164 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
     // The `rg/release-089` line in the history section does not match: it has no XYZ.
     const outsideBlock = prose.filter((l) => !sequenceBlock(GUIDE).includes(l));
     expect(outsideBlock).toEqual([]);
+  });
+});
+
+/**
+ * #4313: step 4b reads the run it dispatched, never an older run on the same head.
+ *
+ * A re-run of 4b on a clean tree makes no commit, so an earlier rehearsal run on
+ * the same head sha already matches "the run on this head sha". The poll took it
+ * before the fresh run existed (v0.8.62, #4191). So 4b records the newest run id
+ * before it dispatches, and the poll takes only a run on the head newer than that.
+ * Serves no criterion: it makes step 4b read the run it dispatched.
+ */
+export function rehearsalPollBounded(step: string): { ok: boolean; why: string } {
+  const lines = step.split("\n");
+  const dispatch = lines.findIndex((l) => /gh workflow run release-rehearsal\.yml/.test(l));
+  if (dispatch === -1) return { ok: false, why: "no dispatch line" };
+  const record = lines.findIndex(
+    (l) => /^\s*BEFORE=\$\(gh run list --workflow release-rehearsal\.yml/.test(l),
+  );
+  const recordBlock = record === -1 ? "" : lines.filter((_, i) => i >= record && i < record + 3).join("\n");
+  if (record === -1 || record > dispatch) return { ok: false, why: "BEFORE is not recorded before the dispatch" };
+  if (!/--json databaseId/.test(recordBlock) || !/\.databaseId \/\/ 0/.test(recordBlock)) {
+    return { ok: false, why: "BEFORE does not read the highest databaseId, defaulting to 0" };
+  }
+  const poll = lines.slice(dispatch).join("\n");
+  const jq = poll.match(/--jq "([^\n]*)"\)/)?.[1] ?? "";
+  if (!/\.headSha == \\"\$HEAD_SHA\\"/.test(jq)) return { ok: false, why: "poll does not select on HEAD_SHA" };
+  if (!/ and \.databaseId > \$BEFORE\)/.test(jq)) return { ok: false, why: "poll jq has no `.databaseId > $BEFORE` bound" };
+  if (!/UNMEASURED: no rehearsal run/.test(poll)) return { ok: false, why: "no UNMEASURED when no newer run appears" };
+  return { ok: true, why: "" };
+}
+
+describe("RELEASING.md step 4b: the poll is bounded by a run id recorded before the dispatch (#4313)", () => {
+  const step4b = stepText("4b");
+
+  test("step 4b records the newest run id before it dispatches, and the poll takes only a newer one", () => {
+    expect(rehearsalPollBounded(step4b)).toEqual({ ok: true, why: "" });
+  });
+
+  test("step 4b clears an earlier accepted-SHA marker before any exit that precedes the reader", () => {
+    const lines = step4b.split("\n");
+    const clear = lines.findIndex((l) => /^\s*rm -f "\$\(git rev-parse --git-path release-rehearsal-accepted\)"/.test(l));
+    expect(clear).toBeGreaterThan(-1);
+    for (const re of [/git commit -am/, /git push -u/, /UNMEASURED: the branch.s rehearsal differs/, /gh workflow run release-rehearsal\.yml/]) {
+      const at = lines.findIndex((l) => re.test(l));
+      expect(at).toBeGreaterThan(-1);
+      expect(clear).toBeLessThan(at);
+    }
+  });
+
+  test("the no-run UNMEASURED exit (no tag) is kept", () => {
+    expect(step4b).toContain('echo "UNMEASURED: no rehearsal run for $HEAD_SHA');
+  });
+
+  test("the guard can fail: dropping the before-dispatch bound from the poll's jq is caught", () => {
+    const mutant = step4b.replace(/ and \.databaseId > \$BEFORE/, "");
+    expect(mutant).not.toBe(step4b);
+    expect(rehearsalPollBounded(mutant).why).toBe("poll jq has no `.databaseId > $BEFORE` bound");
+  });
+
+  test("the guard can fail: an `or` in place of the `and` bound is caught", () => {
+    const mutant = step4b.replace(/ and \.databaseId > \$BEFORE/, " or .databaseId > $BEFORE");
+    expect(mutant).not.toBe(step4b);
+    expect(rehearsalPollBounded(mutant).ok).toBe(false);
+  });
+
+  test("the guard can fail: a BEFORE with no `// 0` default is caught", () => {
+    const mutant = step4b.replace("// 0'", "// empty'");
+    expect(mutant).not.toBe(step4b);
+    expect(rehearsalPollBounded(mutant).why).toContain("BEFORE does not read the highest databaseId");
+  });
+
+  test("the guard can fail: recording BEFORE after the dispatch is caught", () => {
+    const lines = step4b.split("\n");
+    const rec = lines.findIndex((l) => /^\s*BEFORE=/.test(l));
+    expect(rec).toBeGreaterThan(-1);
+    const moved = lines.splice(rec, 2); // the assignment and its continuation line
+    const dis = lines.findIndex((l) => /gh workflow run release-rehearsal\.yml/.test(l));
+    lines.splice(dis + 1, 0, ...moved);
+    expect(rehearsalPollBounded(lines.join("\n")).why).toBe("BEFORE is not recorded before the dispatch");
+  });
+});
+
+/**
+ * #4319: step 9 resolves the review threads the worker has answered and stops on
+ * one it has not, before `gh pr merge`. Returns the first reason it is not so,
+ * or "" when the step holds.
+ */
+export function threadsBeforeMerge(step: string): string {
+  const lines = step.split("\n");
+  const at = (re: RegExp) => lines.findIndex((l) => re.test(l));
+  const merge = at(/^\s*gh pr merge /);
+  const resolve = at(/resolveReviewThread/);
+  const stop = at(/UNANSWERED thread/);
+  if (merge === -1) return "no `gh pr merge`";
+  if (resolve === -1) return "no resolveReviewThread mutation";
+  if (stop === -1) return "no stop on an unanswered thread";
+  if (resolve > merge) return "threads are resolved after the merge";
+  if (stop > merge) return "the unanswered-thread stop comes after the merge";
+  if (!/exit 1/.test(lines[stop])) return "the unanswered-thread line does not exit";
+  // The resolve loop selects only threads the worker replied on (a comment after the first).
+  const loop = lines.slice(at(/^\s*for ID in/), resolve).join("\n");
+  if (!/comments\.nodes\[1:\]/.test(loop) || !/index\(\$me\)/.test(loop)) {
+    return "the resolve loop is not limited to threads the worker replied on";
+  }
+  if (/index\(\$me\)\)?\s*\|\s*not/.test(loop)) return "the resolve loop selects unanswered threads";
+  // The stop reads the complement: open threads with NO reply from the worker.
+  const left = lines.slice(at(/^\s*LEFT=/), stop).join("\n");
+  if (!/index\(\$me\)\) \| not/.test(left)) return "the stop does not read the threads the worker has not replied on";
+  return "";
+}
+
+describe("RELEASING.md step 9: answered threads are resolved and an unanswered one stops the merge (#4319)", () => {
+  const step9 = stepText("9");
+
+  test("step 9 resolves answered threads and stops on an unanswered one before gh pr merge", () => {
+    expect(threadsBeforeMerge(step9)).toBe("");
+  });
+
+  test("the merge, --match-head-commit and --after-merge are unchanged", () => {
+    expect(step9).toContain('gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"');
+    expect(step9).toContain("bun scripts/verify-merge-ref.ts --pr <N> --by-hand");
+    expect(step9).toContain("bun scripts/verify-merge-ref.ts --pr <N> --after-merge");
+  });
+
+  test("the guard can fail: moving the thread step after gh pr merge is caught", () => {
+    const lines = step9.split("\n");
+    const first = lines.findIndex((l) => /^\s*ME=\$\(gh api user/.test(l));
+    const last = lines.findIndex((l) => /UNANSWERED thread/.test(l));
+    const merge = lines.findIndex((l) => /^\s*gh pr merge /.test(l));
+    expect(first).toBeGreaterThan(-1);
+    expect(merge).toBeGreaterThan(last);
+    const block = lines.splice(first, last - first + 1);
+    const m2 = lines.findIndex((l) => /^\s*gh pr merge /.test(l));
+    lines.splice(m2 + 1, 0, ...block);
+    expect(threadsBeforeMerge(lines.join("\n"))).not.toBe("");
+  });
+
+  test("the guard can fail: resolving unanswered threads too is caught", () => {
+    const mutant = step9.replace(/select\(\[\.comments\.nodes\[1:\]\[\]\.author\.login\] \| index\(\$me\)\) \| /, "");
+    expect(mutant).not.toBe(step9);
+    expect(threadsBeforeMerge(mutant)).toBe("the resolve loop is not limited to threads the worker replied on");
+  });
+
+  test("the guard can fail: flipping the resolve loop to unanswered threads is caught", () => {
+    const mutant = step9.replace(/select\(\[\.comments\.nodes\[1:\]\[\]\.author\.login\] \| index\(\$me\)\)/, "select([.comments.nodes[1:][].author.login] | index($me) | not)");
+    expect(mutant).not.toBe(step9);
+    expect(threadsBeforeMerge(mutant)).toBe("the resolve loop selects unanswered threads");
+  });
+
+  test("the guard can fail: a stop that reads the same filter as the loop is caught", () => {
+    const mutant = step9.replace(/\| index\(\$me\)\) \| not\) \| \.id' "\$T"\)/, "| index($me)) | .id' \"$T\")");
+    expect(mutant).not.toBe(step9);
+    expect(threadsBeforeMerge(mutant)).toBe("the stop does not read the threads the worker has not replied on");
+  });
+
+  test("the guard can fail: dropping the stop is caught", () => {
+    const mutant = step9.replace(/UNANSWERED thread/, "note");
+    expect(threadsBeforeMerge(mutant)).toBe("no stop on an unanswered thread");
   });
 });

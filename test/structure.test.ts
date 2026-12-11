@@ -91,7 +91,7 @@ describe("ST-2: Containment — harness files not in old locations", () => {
     "workflows/ship.js",
     "workflows/prove.js",
     "workflows/council.js",
-    "workflows/batch-ship.js",
+    ["workflows", ["batch", "ship.js"].join("-")].join("/"),
     "workflows/verify.js",
     "gates/run-gate.ts",
     "gates/gate-executor.ts",

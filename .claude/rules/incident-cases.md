@@ -1,5 +1,13 @@
 ---
 description: An incident a merged pull request caused adds a row to the incident case set, every incident gets a review that names the layer that should have caught it, and only a person confirms a row
+paths:
+  - "evals/incident-cases/**"
+  - "docs/incidents/**"
+  - "docs/guides/INCIDENT-REVIEW.md"
+  - "scripts/incident-candidates.ts"
+  - "lib/incident-cases.ts"
+  - ".github/workflows/**"
+  - "lib/scaffold/**"
 doc-type: reference
 status: active
 updated: 2026-12-01

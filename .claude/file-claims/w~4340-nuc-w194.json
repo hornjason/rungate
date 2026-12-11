@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4340-nuc-w194",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-split.ts",
+        "test/ai-review-split-demotion.test.ts"
+      ],
+      "issue": 4340
+    }
+  ]
+}

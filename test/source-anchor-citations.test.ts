@@ -1,11 +1,11 @@
 /**
  * Covers SC-1815..SC-1821 (GATE-CONTRACTS-SPEC.md), #514.
  *
- * `specs/GATE-CONTRACTS-SPEC.md` cited seven source locations by LINE NUMBER.
+ * `specs/GATE-CONTRACTS-SPEC.md` cited seven source locations (five remain after #4219 retired the ship.js ones) by LINE NUMBER.
  * Three of them sat under `test/gate-env-expressibility.test.ts` SC-1719,
  * which checks them rather than believing them; keeping that green cost three
  * hand edits of five numbers across two PRs, because every insertion into
- * `workflows/ship.js` moves them.
+ * the cited source moves them.
  *
  * The other four had no guard. **Three of those four were already wrong**,
  * measured while fixing this:
@@ -24,7 +24,7 @@
  * matters: the only citations that stayed true are the ones something
  * executed.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -40,12 +40,30 @@ const ROOT = join(import.meta.dir, "..");
 const SPEC_PATH = "specs/GATE-CONTRACTS-SPEC.md";
 const SPEC = readFileSync(join(ROOT, SPEC_PATH), "utf-8");
 
+// The resolver cases below used to point at `workflows/ship.js`. That file is
+// being deleted (ADR-051, CRC-M20), so they resolve against a file this test
+// plants: one anchor that is unique, one that occurs twice, one that is short.
+const FIXTURE_ROOT = mkdtempSync(join(tmpdir(), "rungate-anchor-fixture-"));
+const FIXTURE_PATH = "fixture/workflow.js";
+mkdirSync(join(FIXTURE_ROOT, "fixture"), { recursive: true });
+writeFileSync(
+  join(FIXTURE_ROOT, FIXTURE_PATH),
+  [
+    "const containerConfig = projectConfig.container",
+    "const s = JSON.parse(first)",
+    "const s = JSON.parse(second)",
+    "const q = 1",
+    "",
+  ].join("\n"),
+);
+afterAll(() => rmSync(FIXTURE_ROOT, { recursive: true, force: true }));
+
 // ── the resolver ─────────────────────────────────────────────
 
 describe("#514: a citation resolves to exactly one site, or it refuses", () => {
   test("SC-1815: an anchor that names one line resolves and reports where", () => {
-    const r = resolveCitation(ROOT, {
-      path: "workflows/ship.js",
+    const r = resolveCitation(FIXTURE_ROOT, {
+      path: FIXTURE_PATH,
       anchor: "const containerConfig = projectConfig.container",
     });
     expect(r.ok, r.ok ? "" : r.reason).toBe(true);
@@ -57,8 +75,8 @@ describe("#514: a citation resolves to exactly one site, or it refuses", () => {
   });
 
   test("SC-1816: an anchor the file no longer contains is a refusal", () => {
-    const r = resolveCitation(ROOT, {
-      path: "workflows/ship.js",
+    const r = resolveCitation(FIXTURE_ROOT, {
+      path: FIXTURE_PATH,
       anchor: "const thisHasNeverBeenInShipJs = true",
     });
     expect(r.ok).toBe(false);
@@ -72,7 +90,7 @@ describe("#514: a citation resolves to exactly one site, or it refuses", () => {
     // line" is exactly what the line numbers did for three citations in this
     // very file. `import { readFileSync` appears in nearly every module;
     // here it is asked of a file that has it more than once.
-    const twice = resolveCitation(ROOT, { path: "workflows/ship.js", anchor: "const s = JSON.parse(" });
+    const twice = resolveCitation(FIXTURE_ROOT, { path: FIXTURE_PATH, anchor: "const s = JSON.parse(" });
     expect(twice.ok, "the fixture anchor is no longer ambiguous — pick another").toBe(false);
     if (twice.ok) return;
     expect(twice.reason).toContain("times");
@@ -84,14 +102,14 @@ describe("#514: a citation resolves to exactly one site, or it refuses", () => {
     // cheaper than refusing on the day it silently starts pointing at two
     // places — and a short anchor that stays unique is indistinguishable
     // from one that does not until it is too late.
-    const r = resolveCitation(ROOT, { path: "workflows/ship.js", anchor: "const q =" });
+    const r = resolveCitation(FIXTURE_ROOT, { path: FIXTURE_PATH, anchor: "const q =" });
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.reason).toContain("too short");
 
     // And an empty one, which would otherwise match at position 0 of
     // everything and report line 1 with total confidence.
-    const empty = resolveCitation(ROOT, { path: "workflows/ship.js", anchor: "" });
+    const empty = resolveCitation(FIXTURE_ROOT, { path: FIXTURE_PATH, anchor: "" });
     expect(empty.ok).toBe(false);
   });
 
@@ -194,13 +212,14 @@ describe("#514: every citation in GATE-CONTRACTS-SPEC still names a site", () =>
     // number below it. A regex that stopped matching turns this row green
     // over a document full of broken citations, which is the whole failure
     // mode — and a floor set below the real count means a citation can be
-    // deleted without anything saying so. Measured at 9: the seven
-    // converted in #514, one of which was a parenthetical naming three
-    // sites. Adding one is a one-line bump here.
-    expect(cites.length, "anchor citations have gone missing from the spec").toBeGreaterThanOrEqual(9);
+    // deleted without anything saying so. Measured at 5 (2026-12-10): the
+    // ones into `workflows/ship.js` went with that file (#4219, ADR-051),
+    // leaving four sites and the example in "The form". Adding one is a
+    // one-line bump here.
+    expect(cites.length, "anchor citations have gone missing from the spec").toBeGreaterThanOrEqual(5);
     expect(citationFailures(ROOT, SPEC)).toEqual([]);
 
-    // Every one of the seven points into a real file, and more than one file
+    // Every one of the five points into a real file, and more than one file
     // is cited — so a single working citation cannot carry the row.
     expect(new Set(cites.map(c => c.path)).size).toBeGreaterThanOrEqual(4);
   });

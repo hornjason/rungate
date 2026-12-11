@@ -135,6 +135,7 @@
     "lib/package-build.ts::join(outDir, `bin/${pkg}.ts`) | outDir: parameter, pkg: parameter",
     "lib/package-build.ts::join(outDir, file) | outDir: parameter, file: no-initialiser",
     "scripts/worktree-sweep.ts::file | file: parameter",
-    "scripts/junit-failures.ts::summaryFile | summaryFile: destructured"
+    "scripts/junit-failures.ts::summaryFile | summaryFile: destructured",
+    "scripts/same-finding-pairs.ts::out | rest: destructured (nested)"
   ]
 }

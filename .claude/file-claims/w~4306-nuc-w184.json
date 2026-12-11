@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4306-nuc-w184",
+      "paths": [
+        "scripts/sync-sc-status.ts",
+        "test/ticked-sc-cover.test.ts"
+      ],
+      "issue": 4306
+    }
+  ]
+}

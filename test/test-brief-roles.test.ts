@@ -138,16 +138,6 @@ describe("test-brief-roles", () => {
     expect(canContinue(5)).toBe(false);
   });
 
-  test("ship.js contains preflightScore gate that halts below 80% (SC-407)", () => {
-    const shipContent = readFileSync(join(ROOT, "workflows/ship.js"), "utf-8");
-    // Must contain a score gate (failScore or preflightScore)
-    expect(shipContent).toMatch(/failScore|preflightScore/);
-    // Must contain score threshold check at 80
-    expect(shipContent).toMatch(/score.*<.*80/);
-    // Must contain halt/stop logic for compliance failure
-    expect(shipContent).toMatch(/briefCompliance.*halt|HALT.*compliance|compliance.*FATAL/i);
-  });
-
   test("test-brief uses standardTask from config as default task from role config (SC-408)", () => {
     const scriptContent = readFileSync(join(ROOT, "scripts/test-brief.ts"), "utf-8");
     // The script should use standardTask as fallback when no task arg is provided

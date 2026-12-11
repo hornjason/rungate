@@ -30,8 +30,6 @@ import {
   extractSuccessCriteria,
   extractGoal,
   isPlaceholder,
-  HARNESS_BANNER_MARKERS,
-  HARNESS_PREAMBLE_MARKERS,
   GOAL_REFUSE_EXIT,
   MIN_GOAL_CHARS,
 } from "../lib/issue-extraction";
@@ -269,17 +267,6 @@ describe("SC-1457: the rescope banner is not the goal and a blockquote the autho
     const got = extractGoal(body, "t");
     expect(got.goal, "a long prose line was eaten as front matter").toContain("HARNESS-STANDARD");
     expect(got.skippedBanner).toBe(false);
-  });
-
-  test("the markers are the ones ship.js tells the agent to write", () => {
-    // "Fails loudly here rather than silently returning it as the goal": the
-    // banner is written by an agent instructed with this wording, so changing
-    // the instruction without changing the marker list turns this red instead
-    // of quietly handing the banner back.
-    const ship = readFileSync(join(REPO, "workflows", "ship.js"), "utf-8");
-    for (const marker of [...HARNESS_BANNER_MARKERS, ...HARNESS_PREAMBLE_MARKERS]) {
-      expect(ship, `ship.js no longer writes ${JSON.stringify(marker)}`).toContain(marker);
-    }
   });
 });
 

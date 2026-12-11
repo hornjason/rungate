@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4347-nuc-w197",
+      "paths": [
+        "scripts/ai-review-reply.ts",
+        "test/ai-review-reply.test.ts"
+      ],
+      "issue": 4347
+    }
+  ]
+}

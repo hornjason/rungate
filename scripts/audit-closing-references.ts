@@ -108,8 +108,12 @@ import {
   isUpdateBotBump,
   linkedIssuesInThisRepo,
   owesNoClosingReference,
+  releaseCandidateRefs,
+  type ReleaseRefIssue,
   type PullRequestAuthor,
   strayClosingMessage,
+  foldedInReferences,
+  foldedInRulingProblem,
   strayClosingReferences,
   refsLinkedConflicts,
   refsLinkedMessage,
@@ -175,6 +179,58 @@ function openIssueInTracker(repo: string, issue: number, fail: (message: string)
     return fail(`the tracker's answer for #${issue} in ${repo} carries no state string. UNMEASURED, not clean.`);
   }
   return node.state === "open" && node.pull_request === undefined;
+}
+
+/**
+ * The state and title of issue `issue` (#4303), or null when the number names no issue or names a
+ * pull request. A tracker that could not be read is UNMEASURED and refuses, as for every other input.
+ */
+function readIssueFromTracker(
+  repo: string,
+  issue: number,
+  fail: (message: string) => never,
+): { state: string; title: string } | null {
+  const r = spawnSync("gh", ["api", `repos/${repo}/issues/${issue}`], { encoding: "utf-8", timeout: 30_000 });
+  if (r.status !== 0) {
+    const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
+    if (r.status !== null && /\b(404|410)\b|Not Found|Gone/.test(said)) return null;
+    return fail(
+      `the tracker could not be asked what #${issue}, the issue a release candidate's body says it refers to, is in ` +
+        `${repo}, so whether this pull request owes a closing reference was never read ` +
+        `(${said || `exit ${r.status}`}). UNMEASURED, not clean.`,
+    );
+  }
+  let node: { state?: unknown; title?: unknown; pull_request?: unknown };
+  try {
+    node = JSON.parse(String(r.stdout));
+  } catch {
+    return fail(`the tracker's answer for #${issue} in ${repo} is not JSON. UNMEASURED, not clean.`);
+  }
+  if (typeof node.state !== "string" || typeof node.title !== "string") {
+    return fail(`the tracker's answer for #${issue} in ${repo} carries no state or title string. UNMEASURED, not clean.`);
+  }
+  return node.pull_request === undefined ? { state: node.state, title: node.title } : null;
+}
+
+/**
+ * The REST body of issue comment `id` (#4242), or null for a 404/410: a ruling
+ * that is not there is no ruling. Any other failure is UNMEASURED and refuses.
+ */
+function readRulingComment(repo: string, id: number, issue: number, fail: (message: string) => never): unknown {
+  const r = spawnSync("gh", ["api", `repos/${repo}/issues/comments/${id}`], { encoding: "utf-8", timeout: 30_000 });
+  const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
+  if (r.status !== 0) {
+    if (r.status !== null && /\b(404|410)\b|Not Found|Gone/.test(said)) return null;
+    return fail(
+      `the tracker could not be asked for comment ${id}, the ruling that folds #${issue} into this pull ` +
+        `request, so whether it is one was never read (${said || `exit ${r.status}`}). UNMEASURED, not clean.`,
+    );
+  }
+  try {
+    return JSON.parse(String(r.stdout));
+  } catch {
+    return fail(`the tracker's answer for comment ${id} in ${repo} is not JSON. UNMEASURED, not clean.`);
+  }
 }
 
 async function readPayload(): Promise<string> {
@@ -365,8 +421,21 @@ async function main(): Promise<void> {
     branchIssues = branchIssueCandidates(headRefName).filter(n => openIssueInTracker(repoNameWithOwner, n, refuse));
   }
   if (branchIssues.length > 0) {
-    const strays = strayClosingReferences(linkedIssues, branchIssues, pr.body, repoNameWithOwner);
-    if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssues, headRefName));
+    // #4242: a stray the body ties to a ruling that folded its work in is not
+    // refused, when the ruling is read and is one. Each stray is judged alone.
+    const folds = foldedInReferences(pr.body, repoNameWithOwner);
+    const whyNot: string[] = [];
+    const strays = strayClosingReferences(linkedIssues, branchIssues, pr.body, repoNameWithOwner).filter(s => {
+      const fold = folds.get(s.issue);
+      if (!fold) return true;
+      const comment = readRulingComment(repoNameWithOwner, fold.commentId, s.issue, refuse);
+      const problem = comment === null ? "the comment does not exist" : foldedInRulingProblem(comment, fold, branchIssues, prNumber);
+      if (problem !== null) whyNot.push(`  #${s.issue}: the fold-in ${fold.url} was not accepted: ${problem}.`);
+      return problem !== null;
+    });
+    if (strays.length > 0) {
+      refuse(`${strayClosingMessage(strays, prNumber, branchIssues, headRefName)}${whyNot.length > 0 ? `\n\n${whyNot.join("\n")}` : ""}`);
+    }
   }
 
   // SC-2820, ADR-030 decision 1: an ADR with a plan that still says
@@ -623,6 +692,15 @@ async function main(): Promise<void> {
         "Add `title` to the query (re-scaffold the workflow). UNMEASURED, not clean.",
     );
   }
+  // #4303: a release candidate's PR closes nothing and says `Refs #N`; the tracker is asked what #N is,
+  // and only when the PR closes no issue (otherwise the ordinary rule decides and nothing is read).
+  const releaseRefs: ReleaseRefIssue[] =
+    issues.size === 0 && !owesNoClosingReference(changedPaths, author)
+      ? releaseCandidateRefs(pr.title as string, pr.body, repoNameWithOwner).flatMap(n => {
+          const node = readIssueFromTracker(repoNameWithOwner, n, refuse);
+          return node === null ? [] : [{ issue: n, ...node }];
+        })
+      : [];
   const failure = closingRequirement(
     changedPaths,
     author,
@@ -633,6 +711,7 @@ async function main(): Promise<void> {
     repoNameWithOwner,
     rerun,
     pr.title as string,
+    releaseRefs,
   );
   if (failure !== null) {
     const message = closingRequirementMessage(failure, prNumber);

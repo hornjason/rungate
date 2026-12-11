@@ -421,16 +421,82 @@ export function mergeBaseReadingOf(
   return { read: "unread", why: `exit ${r.status} without the measured-short marker: a crash or an unmeasured board says nothing about main` };
 }
 
+/** The SHORT readings of a board-conformance stdout: reading name to the issues it names (sorted). A reading's offenders are its lines indented 15 columns or more; the count in its header is not part of it. */
+export function shortReadingsOf(stdout: string): Map<string, ShortReading> {
+  const out = new Map<string, ShortReading>();
+  let current: ShortReading | null = null;
+  for (const line of stdout.split("\n")) {
+    const header = /^(MET|SHORT|UNMEASURED)\s+(\S+)\s*(.*)$/.exec(line);
+    if (header) {
+      current = header[1] === "SHORT" ? { offenders: [], shortfall: shortfallOf(header[3]), reportOnly: false } : null;
+      if (current) out.set(header[2], current);
+    } else if (current && /^ {15,}\S/.test(line)) {
+      current.offenders.push(line.trim());
+    } else if (current && /^ {13}\S.*\[\S+\] — report only/.test(line)) {
+      current.reportOnly = true;
+    }
+  }
+  for (const r of out.values()) r.offenders.sort();
+  return out;
+}
+
+/** What one SHORT reading says: the issues it names, how short it is, and whether the item counts it. */
+export type ShortReading = { offenders: string[]; shortfall: string; reportOnly: boolean };
+
+/** How short a reading is, from its header text: "N of M" is M - N (a moved total with the same shortfall is the same short), anything else is its text whole. */
+function shortfallOf(why: string): string {
+  const m = /(\d+) of (\d+)/.exec(why);
+  return m ? `${Number(m[2]) - Number(m[1])} short` : why.trim();
+}
+
 /**
- * Whether two refusals are the same short: an exit code is not specific to one
- * cause (an unmeasured board, a crash, a file the diff added and a short board
- * all exit non-zero), so the head's and the merge base's whole stdout must read
- * identically, and neither may say UNMEASURED. A reading that names only a count
- * cannot tell one shortfall from another, so a command whose stdout is empty
- * (no `measured`) is never the same short.
+ * Why two refusals are not the same short, or null when they are. An exit code
+ * is not specific to one cause (an unmeasured board, a crash, a file the diff
+ * added and a short board all exit non-zero), so the two are compared on the
+ * SHORT readings alone: each reading's name and the issues it names. A reading
+ * that is UNMEASURED at both ends (a reading main cannot read either), a count that moved, or any other reading's row decides
+ * nothing; a head UNMEASURED reading the merge base does not name at all is this diff's own and voids the excuse; a SHORT reading the other end does not read SHORT (UNMEASURED or
+ * absent there) is a different short. A reading that names no issue cannot tell
+ * one shortfall from another, so a command whose stdout is empty or whose short
+ * reading names no issue is never the same short.
  */
+export function shortDifference(head: string | undefined, base: string | undefined): string | null {
+  if (head === undefined || head === "") return "the head recorded no stdout, so its reading cannot be compared";
+  if (base === undefined || base === "") return "the merge base recorded no stdout, so its reading cannot be compared";
+  // A reading main measured (MET or SHORT) that the head cannot read is this diff's own breakage, whatever else matches.
+  const unmeasured = (s: string) => new Set([...s.matchAll(/^UNMEASURED\s+(\S+)/gm)].map((m) => m[1]));
+  const measured = (s: string) => new Set([...s.matchAll(/^(?:MET|SHORT)\s+(\S+)/gm)].map((m) => m[1]));
+  const baseMeasured = measured(base);
+  for (const name of unmeasured(head)) if (baseMeasured.has(name)) return `${name} is UNMEASURED at the head and was measured at the merge base: this diff broke how it is read`;
+  // A head UNMEASURED reading the merge base does not name at all is this diff's own (it added a reading it cannot measure); one main also reads UNMEASURED is inherited and decides nothing.
+  const baseNamed = new Set([...base.matchAll(/^(?:MET|SHORT|UNMEASURED)\s+(\S+)/gm)].map((m) => m[1]));
+  for (const name of unmeasured(head)) if (!baseNamed.has(name)) return `${name} is UNMEASURED at the head and the merge base does not read it: this diff added a reading it cannot measure`;
+  const headNamed = new Set([...head.matchAll(/^(?:MET|SHORT|UNMEASURED)\s+(\S+)/gm)].map((m) => m[1]));
+  for (const name of baseMeasured) if (!headNamed.has(name)) return `${name} was measured at the merge base and the head's output does not name it: this diff dropped the reading`;
+  const h = shortReadingsOf(head);
+  const b = shortReadingsOf(base);
+  if (h.size === 0) return "the head's stdout carries no SHORT reading (it is unmeasured or not a board reading)";
+  if (b.size === 0) return "the merge base's stdout carries no SHORT reading";
+  for (const [end, m] of [["head", h], ["merge base", b]] as const) {
+    for (const [name, { offenders }] of m) if (offenders.length === 0) return `${name} names no issue at the ${end}, so a count alone cannot tell this shortfall from another`;
+  }
+  // `formatReading` prints ten offenders and then "… and N more": the same ten and the same N can hide a different tail, so a cut list proves nothing.
+  for (const [end, m] of [["head", h], ["merge base", b]] as const) {
+    for (const [name, { offenders }] of m) if (offenders.some((o) => /^… and \d+ more$/.test(o))) return `${name} lists only some of its issues at the ${end} ("… and N more"), so the same short cannot be shown`;
+  }
+  for (const [name, hOff] of h) {
+    const bOff = b.get(name);
+    if (bOff === undefined) return `${name} is SHORT at the head and not SHORT at the merge base (unmeasured or met there)`;
+    if (hOff.reportOnly !== bOff.reportOnly) return `${name} is counted at one end and report-only at the other (head ${hOff.reportOnly ? "report-only" : "counted"}, merge base ${bOff.reportOnly ? "report-only" : "counted"})`;
+    if (hOff.shortfall !== bOff.shortfall) return `${name} is ${hOff.shortfall} at the head and ${bOff.shortfall} at the merge base: the shortfall moved`;
+    if (hOff.offenders.join("\n") !== bOff.offenders.join("\n")) return `${name} names different issues: head ${hOff.offenders.join("; ")} | merge base ${bOff.offenders.join("; ")}`;
+  }
+  for (const name of b.keys()) if (!h.has(name)) return `${name} is SHORT at the merge base and not SHORT at the head (unmeasured or met there)`;
+  return null;
+}
+
 export function sameShort(head: string | undefined, base: string | undefined): boolean {
-  return head !== undefined && head !== "" && head === base && !/UNMEASURED/.test(head);
+  return shortDifference(head, base) === null;
 }
 
 /**
@@ -449,8 +515,9 @@ export function splitInherited<T extends { id: string; report: string; measured?
   const inherited: { item: T; line: string }[] = [];
   for (const item of still) {
     const m = readBase(item);
-    if (m.read === "short" && !sameShort(item.measured, m.measured)) {
-      own.push({ item, note: `(the merge base ${base.slice(0, 8)} read ${item.id} short for a different reason than this head, or did not measure the board, so this diff is not excused)` });
+    const differs = m.read === "short" ? shortDifference(item.measured, m.measured) : null;
+    if (differs !== null) {
+      own.push({ item, note: `(the merge base ${base.slice(0, 8)} read ${item.id} short, but not the same short as this head: ${differs}; so this diff is not excused)` });
     } else if (m.read === "short") {
       inherited.push({
         item,
