@@ -73,11 +73,15 @@ const flag = (n: string) => {
 const VALUE_FLAGS = new Set(["root", "base", "timeout", "census", "text-dependents", "regex-backtracking", "log"]);
 const BARE_FLAGS = new Set(["print", "real-home"]);
 const root = flag("root") ?? process.cwd();
-const givenTests: string[] = [];
+const givenAbs: string[] = [];
 for (let i = 0; i < argv.length; i++) {
   const w = argv[i];
   if (w.startsWith("--") && VALUE_FLAGS.has(w.slice(2))) {
-    i++; // its value (a missing one is the flag's own refusal, below)
+    if (i + 1 >= argv.length) {
+      console.error(`agent-test: REFUSED — "${w}" needs a value`);
+      process.exit(REFUSED);
+    }
+    i++; // its value
   } else if (w.startsWith("--") && BARE_FLAGS.has(w.slice(2))) {
     continue;
   } else if (w.startsWith("-")) {
@@ -86,11 +90,11 @@ for (let i = 0; i < argv.length; i++) {
   } else {
     const abs = resolve(root, w);
     const rel = relative(root, abs);
-    if (rel === ".." || rel.startsWith("../") || rel.startsWith("node_modules/") || isAbsolute(rel) || !/\.test\.tsx?$/.test(rel) || !existsSync(abs) || !statSync(abs).isFile()) {
+    if (rel === ".." || rel.startsWith("../") || rel.startsWith("node_modules/") || rel.includes("/node_modules/") || isAbsolute(rel) || !/\.test\.tsx?$/.test(rel) || !existsSync(abs) || !statSync(abs).isFile()) {
       console.error(`agent-test: REFUSED — "${w}" is not an existing test file (*.test.ts) under ${root}`);
       process.exit(REFUSED);
     }
-    if (!givenTests.includes(rel)) givenTests.push(rel);
+    if (!givenAbs.includes(abs)) givenAbs.push(abs);
   }
 }
 const base = flag("base");
@@ -196,6 +200,8 @@ if (!argv.includes("--print")) {
 }
 const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;
 const known = new Set([...testFiles, ...censusTests]);
+// bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
+const givenTests = givenAbs.map(a => relative(top, a));
 console.error(
   `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );

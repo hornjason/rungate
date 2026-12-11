@@ -559,6 +559,30 @@ describe("#4387: agent-test adds a positional test file and refuses a word it do
     expect(r.err).toContain("agent-test.test.ts");
   });
 
+  test("a flag with no value and a nested node_modules test file are refused", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "pkg/node_modules/m"), { recursive: true });
+    writeFileSync(join(dir, "pkg/node_modules/m/z.test.ts"), PASS("z"));
+    for (const args of [["--base"], ["--root"], ["pkg/node_modules/m/z.test.ts"]]) {
+      const r = run(dir, "HEAD", SCRIPT, args);
+      expect(r.code, `${args}: ${r.err}`).toBe(2);
+      expect(r.err, `${args}`).toContain("REFUSED");
+    }
+  });
+
+  test("with --root a subdirectory, a given path is handed to bun relative to the git top", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "sub/test"), { recursive: true });
+    writeFileSync(join(dir, "sub/test/y.test.ts"), PASS("sub"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "sub");
+    const p = Bun.spawnSync([process.execPath, SCRIPT, "--root", join(dir, "sub"), "--base", "HEAD", "--census", stubCensus(), "--print", "test/y.test.ts"], { stdout: "pipe", stderr: "pipe" });
+    const out = p.stdout.toString();
+    expect(p.exitCode, p.stderr.toString()).toBe(0);
+    expect(out.split(/\s+/), out).toContain("sub/test/y.test.ts");
+    expect(out.split(/\s+/), "not the root-relative spelling").not.toContain("test/y.test.ts");
+  });
+
   test("a flag's value is not read as a positional word", () => {
     const dir = fixture();
     writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
