@@ -454,10 +454,13 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
       // reason that is not "gone".
       rmSync(linked, { recursive: true, force: true });
       writeFileSync(join(broken, ".git"), "not a gitdir pointer\n");
-      // A registration git calls `prunable` whose directory EXISTS: deleting the
-      // admin `gitdir` file does it. It must not read gone, so the directory
-      // half of the condition is what this row observes.
-      rmSync(join(repo, ".git", "worktrees", "intact", "gitdir"));
+      // A registration git calls `prunable` whose directory EXISTS: point the
+      // admin `gitdir` file at a `.git` that is not there, inside a directory
+      // that is. It must not read gone, so the directory half of the
+      // condition is what this row observes.
+      rmSync(intact, { recursive: true, force: true });
+      mkdirSync(intact);
+      writeFileSync(join(repo, ".git", "worktrees", "intact", "gitdir"), join(intact, ".git") + "\n");
       expect(
         git(["worktree", "list", "--porcelain"], repo),
         "the fixture no longer makes git print `prunable` for an existing directory",
@@ -480,12 +483,12 @@ describe("#1944: the readers refuse rather than report an empty reading", () => 
         "a worktree that exists but will not report a status must stay NOT READ: only a " +
           "gone directory may be told apart, and reporting the other clean releases a claim " +
           "on work that may still exist",
-      ).toEqual(["rg/4243-broken"]);
+      ).toEqual(["rg/4243-broken", "rg/4244-intact"]);
 
       // Through the tally: gone is not unread, unread is not gone, neither is dirty.
       const { dirty, unread, gone } = issuesWithUncommittedWork(after!);
-      expect(unread.length).toBe(1);
-      expect(unread[0]).toContain("broken");
+      expect(unread.length).toBe(2);
+      expect(unread.some(p => p.endsWith("broken"))).toBe(true);
       expect(gone.length).toBe(1);
       expect(dirty.has(4242)).toBe(false);
 
