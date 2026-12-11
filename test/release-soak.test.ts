@@ -324,8 +324,16 @@ const TREE_VERSION_REMEDY =
 export function filesNamingVersion(version: string, files: Record<string, string>): string[] {
   const core = /^\d+\.\d+\.\d+/.exec(version)?.[0];
   if (!core) throw new Error(`not a version: ${version}`);
-  const re = new RegExp(`(?<![\\d.])${core.replace(/\./g, "\\.")}(?!\\d)`);
-  return Object.keys(files).filter((p) => re.test(files[p])).sort();
+  const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9";
+  // a character walk, not a RegExp built from the version: not preceded by a digit or dot, not followed by a digit
+  const names = (text: string): boolean => {
+    for (let at = text.indexOf(core); at >= 0; at = text.indexOf(core, at + 1)) {
+      const before = text[at - 1];
+      if (!isDigit(before) && before !== "." && !isDigit(text[at + core.length])) return true;
+    }
+    return false;
+  };
+  return Object.keys(files).filter((p) => names(files[p])).sort();
 }
 
 describe("no file under test/ names package.json's version (#4363)", () => {
