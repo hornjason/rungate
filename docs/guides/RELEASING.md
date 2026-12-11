@@ -362,10 +362,17 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    one reading. Only SPENT means X.Y.Z is used up: read the run's log, fix,
 #    and cut the next version (see "A failed release costs a version number").
 #    NO_RUN, NO_OUTCOME and NOT_SERVED spend nothing: look, then re-run it.
+#    NOT_PUBLISHED spends nothing either: the run failed on TLOG_CREATE_ENTRY_ERROR
+#    in Publish and the registry does not serve X.Y.Z. npm writes the
+#    transparency-log entry before it uploads, so Sigstore's refusal means no
+#    tarball arrived. Wait until status.sigstore.dev reads operational, then
+#    `gh run rerun <run id>` in full, never `--failed`; the tag is not moved
+#    (#4375). A TLOG failure for a served version, or a log that could not be
+#    read, is SPENT.
 #    PUBLISHED is the only reading that goes on to step 7. The script and its
 #    tests: scripts/release-wait.ts, test/release-wait.test.ts.
 #    The reading is posted on the step-0 issue whatever it is, a refusal too:
-#    only PUBLISHED prints on stdout, the other four print on stderr, so both
+#    only PUBLISHED prints on stdout, every other reading prints on stderr, so both
 #    are captured, and the exit code is kept for the step to end on (#3894).
 ( set -euo pipefail
   cd "${WT:?}"
@@ -373,7 +380,7 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
   OUT=$(bun scripts/release-wait.ts --version X.Y.Z 2>&1) || RC=$?
   echo "$OUT"
   gh issue comment <step-0 issue> -R hornjason/rungate \
-    --body "release-wait vX.Y.Z: $(echo "$OUT" | grep -m1 -E '^(PUBLISHED|SPENT|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)' || echo 'no reading printed')" \
+    --body "release-wait vX.Y.Z: $(echo "$OUT" | grep -m1 -E '^(PUBLISHED|SPENT|NOT_PUBLISHED|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)' || echo 'no reading printed')" \
     || echo "WARN: the reading is not posted on the issue: post it by hand"
   exit "$RC" )   # the reading's own exit code, never the comment's
 
@@ -491,6 +498,10 @@ halves true at the same time.
 Tags are not moved, deleted or re-pointed — a reference that can be re-aimed
 stops identifying a commit. So a release that fails is re-cut as the **next**
 version, not as a second attempt at the same one.
+
+One exception: `release-wait` reading `NOT_PUBLISHED` (step 6). Nothing reached
+the registry, so no version is spent and the run is re-run in full under the
+same version.
 
 `v0.8.11` exists and published nothing. `v0.8.12` is the release that carried
 the same change. That is the expected shape of a failure, not debris to tidy.

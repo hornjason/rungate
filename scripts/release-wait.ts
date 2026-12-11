@@ -11,17 +11,18 @@
  * test, so nothing stopped the next edit reintroducing any of them. This file
  * is that step with a test (`test/release-wait.test.ts`).
  *
- * ## The five readings, and which of them spend the version
+ * ## The six readings, and which of them spend the version
  *
- * | Reading      | Meaning                                              | Version |
- * |--------------|------------------------------------------------------|---------|
- * | `PUBLISHED`  | the run succeeded and the registry serves X.Y.Z      | shipped |
- * | `SPENT`      | the run's recorded conclusion is a failure           | spent   |
+ * | Reading         | Meaning                                              | Version |
+ * |-----------------|------------------------------------------------------|---------|
+ * | `PUBLISHED`     | the run succeeded and the registry serves X.Y.Z      | shipped |
+ * | `SPENT`         | the run's recorded conclusion is a failure           | spent   |
+ * | `NOT_PUBLISHED` | a failure whose Publish log has `TLOG_CREATE_ENTRY_ERROR` and the registry answers E404: npm writes the transparency-log entry before it uploads, so nothing arrived | not spent |
  * | `NO_RUN`     | no `release.yml` run registered for vX.Y.Z in time   | not spent |
  * | `NO_OUTCOME` | a run exists and its conclusion could not be read    | unknown |
  * | `NOT_SERVED` | the run succeeded and the registry does not serve it | unknown |
  *
- * A sixth state is not a reading of the release at all: `UNMEASURED`, when
+ * A seventh state is not a reading of the release at all: `UNMEASURED`, when
  * `gh` or `npm` cannot be started. Nothing was read and nothing is spent, and
  * it exits through `REFUSE_EXIT` like the rest rather than as a crash.
  *
@@ -46,7 +47,16 @@ import { join } from "path";
 /** The one exit code every refusal travels through. */
 export const REFUSE_EXIT = 1;
 
-export type Reading = "PUBLISHED" | "SPENT" | "NO_RUN" | "NO_OUTCOME" | "NOT_SERVED";
+export type Reading = "PUBLISHED" | "SPENT" | "NOT_PUBLISHED" | "NO_RUN" | "NO_OUTCOME" | "NOT_SERVED";
+
+/** What the failed run's Publish log holds: the TLOG error, something else, or nothing readable. */
+export type LogState = "tlog" | "other" | "unread";
+
+/** What the registry said of the version after a failed run: it serves it, answered E404, or could not be read. */
+export type RegistryState = "serves" | "absent" | "unread";
+
+/** The line npm prints when Sigstore's Rekor refuses the provenance entry (#4375). */
+export const TLOG_MARKER = "TLOG_CREATE_ENTRY_ERROR";
 
 /**
  * Conclusions GitHub records for a run that FINISHED without publishing.
@@ -64,6 +74,10 @@ export interface ReleaseInputs {
   conclusion?: string | null;
   /** Did the registry serve the version? Only consulted after a success. */
   served?: boolean;
+  /** After a failure: what the Publish log holds. Absent reads as unread. */
+  logState?: LogState;
+  /** After a failure with a TLOG log: whether the registry serves the version. */
+  registry?: RegistryState;
 }
 
 /** The pure half: what the readings taken add up to. */
@@ -76,9 +90,26 @@ export function releaseReading(input: ReleaseInputs): { reading: Reading; detail
   }
   const c = (input.conclusion ?? "").trim();
   if (FAILED_CONCLUSIONS.has(c)) {
+    // npm writes the transparency-log entry BEFORE it uploads, so a TLOG
+    // refusal for a version the registry does not serve means the registry
+    // never received the tarball: nothing is spent (#4375). Every other
+    // failure, and a TLOG one the registry contradicts or that could not be
+    // checked, stays SPENT.
+    if (input.logState === "tlog" && input.registry === "absent") {
+      return {
+        reading: "NOT_PUBLISHED",
+        detail:
+          `run ${input.runId} failed on ${TLOG_MARKER}: Sigstore's transparency log refused the provenance entry, which npm writes before it uploads, ` +
+          `and the registry does not serve the version. Nothing was uploaded and nothing is spent. ` +
+          `Once status.sigstore.dev reads operational, re-run the same run in full with \`gh run rerun ${input.runId}\` (never --failed). The tag is not moved.`,
+      };
+    }
+    const unread = input.logState === undefined || input.logState === "unread"
+      ? " The run's log was unread, so no cause is known."
+      : "";
     return {
       reading: "SPENT",
-      detail: `run ${input.runId} concluded '${c}'. The version is spent: read the run's log, fix, and cut the next version.`,
+      detail: `run ${input.runId} concluded '${c}'. The version is spent: read the run's log, fix, and cut the next version.${unread}`,
     };
   }
   if (c !== "success") {
@@ -106,14 +137,31 @@ export function releaseReading(input: ReleaseInputs): { reading: Reading; detail
  */
 class SpawnFailed extends Error {}
 
-function run(cmd: string[], timeoutMs: number): { out: string; ok: boolean } {
+function run(cmd: string[], timeoutMs: number): { out: string; err: string; ok: boolean } {
   let r: ReturnType<typeof Bun.spawnSync>;
   try {
     r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
   } catch (e) {
     throw new SpawnFailed(`could not run \`${cmd[0]}\` (${(e as Error).message})`);
   }
-  return { out: new TextDecoder().decode(r.stdout ?? new Uint8Array()).trim(), ok: r.exitCode === 0 };
+  return {
+    out: new TextDecoder().decode(r.stdout ?? new Uint8Array()).trim(),
+    err: new TextDecoder().decode(r.stderr ?? new Uint8Array()).trim(),
+    ok: r.exitCode === 0,
+  };
+}
+
+/**
+ * Does a failed run's log carry the transparency-log refusal, in the Publish
+ * step? `gh run view --log-failed` prints `job<TAB>step<TAB>timestamp text`;
+ * a line that does not have that shape, or sits in another step, does not
+ * count, so a format change reads SPENT, the safe direction (#4375).
+ */
+export function logCarriesTlogRefusal(log: string): boolean {
+  return log.split("\n").some(line => {
+    const cols = line.split("\t");
+    return cols.length >= 3 && /^Publish\b/.test(cols[1]) && cols.slice(2).join("\t").includes(TLOG_MARKER);
+  });
 }
 
 function arg(name: string, argv: string[]): string | undefined {
@@ -235,7 +283,28 @@ function measure(p: Plan): ReleaseInputs {
     }
   }
 
-  return { runId, conclusion, served };
+  // #4375: a failed run's Publish log may say the transparency log refused
+  // the entry, which npm writes before it uploads. Only then is the registry
+  // asked, once: E404 on stderr means it never received the tarball; any other
+  // answer (a serve, a timeout, a 5xx) leaves the reading SPENT.
+  let logState: LogState | undefined;
+  let registry: RegistryState | undefined;
+  if (runId && conclusion && FAILED_CONCLUSIONS.has(conclusion)) {
+    const log = run(["gh", "run", "view", runId, ...r, "--log-failed"], 120_000);
+    logState = !log.ok || !log.out ? "unread" : logCarriesTlogRefusal(log.out) ? "tlog" : "other";
+    if (logState === "tlog") {
+      try {
+        const npm = run(["npm", "view", `${pkg}@${version}`, "version"], 60_000);
+        registry = npm.ok && npm.out === version ? "serves" : !npm.ok && npm.err.includes("E404") ? "absent" : "unread";
+      } catch (e) {
+        // npm not starting is an unread registry, so the reading stays SPENT.
+        if (!(e instanceof SpawnFailed)) throw e;
+        registry = "unread";
+      }
+    }
+  }
+
+  return { runId, conclusion, served, logState, registry };
 }
 
 if (import.meta.main) process.exit(main(Bun.argv.slice(2)));
