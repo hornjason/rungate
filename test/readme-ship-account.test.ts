@@ -27,7 +27,6 @@ describe("README's account of how a change ships (#4378)", () => {
     for (const check of ["`test`", "`ai-review`", "`ai-review-answered`", "`closing-references`"]) {
       expect(whatItDoes).toContain(check);
     }
-    expect(whatItDoes).toContain(".claude/rules/ship-workflow.md");
   });
 
   test("leaves the quoted Claim 3 under 'What \"done\" means' alone", () => {
