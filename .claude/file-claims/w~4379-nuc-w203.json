@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4379-nuc-w203",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/stage-ladder.test.ts",
+        "test/agent-test.test.ts"
+      ],
+      "issue": 4379
+    }
+  ]
+}
