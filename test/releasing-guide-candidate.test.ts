@@ -184,9 +184,13 @@ describe("RELEASING.md: the window start is read from git, so a release edits no
     expect(readFileSync(join(ROOT, "lib/closing-reference-audit.ts"), "utf-8")).toContain("export function owesNoClosingReference");
   });
 
-  test("step 4b's watch polls at 60 s, not gh's 3 s default (13,935 REST requests in one day, 2026-12-05)", () => {
+  // #4428: the guide holds no polling shell. Step 4b waits through release-wait's
+  // `--wait-only`, which reads `gh run view` once a minute and waits past a 403
+  // (a `gh run watch` died on one with the run still going, and the reader that
+  // followed read a run in progress as no outcome).
+  test("step 4b waits through release-wait.ts --wait-only, and the guide never calls gh run watch", () => {
     const step4b = GUIDE.slice(GUIDE.indexOf("# 4b"), GUIDE.indexOf("# 5."));
-    expect(step4b).toContain('gh run watch "$RUN" --exit-status --interval 60');
-    expect(GUIDE).not.toMatch(/gh run watch "\$RUN" --exit-status(?! --interval 60)/);
+    expect(step4b).toContain('bun scripts/release-wait.ts --run "$RUN" --wait-only');
+    expect(GUIDE).not.toMatch(/gh run watch "\$RUN"/);
   });
 });

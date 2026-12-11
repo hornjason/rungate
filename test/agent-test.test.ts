@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "agent-test.ts");
 const dirs: string[] = [];
@@ -896,4 +897,113 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
     expect(m.stdout.toString(), "the mutant ran the stub").toContain("BACKTRACKS a.ts:3:");
     expect(m.exitCode, m.stderr.toString()).toBe(0);
   });
+});
+
+// #4417: the fifth reading. CI's test job runs `bun run typecheck` after the suite, so a run that
+// passed every test on a tree whose types fail is a green the next push turns red. The project's own
+// `typecheck` script runs from the git top; a failure exits 1 even when every test passed.
+describe("#4417: agent-test runs the project's typecheck script", () => {
+  const CLEAN_REGEX = "process.exit(0);\n";
+  const failing = 'console.log("STUB-TS2322 type error");\nprocess.exit(1);\n';
+  const passing = 'console.log("STUB-typecheck ok");\nprocess.exit(0);\n';
+  const env = { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" };
+
+  /** A fixture whose package.json is `pkg` (undefined: none; a function gets the stub's path); the stub sits outside it. */
+  function runWith(pkg: string | ((stub: string) => string) | undefined, stubSrc: string, extra: string[] = [], script = SCRIPT) {
+    const dir = fixture();
+    writeFileSync(join(dir, "ok.test.ts"), PASS("typecheck wiring"));
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-tc-"));
+    dirs.push(d);
+    const stub = join(d, "stub.ts");
+    writeFileSync(stub, stubSrc);
+    const rx = join(d, "regex-backtracking.ts");
+    writeFileSync(rx, CLEAN_REGEX);
+    if (pkg !== undefined) writeFileSync(join(dir, "package.json"), typeof pkg === "function" ? pkg(stub) : pkg);
+    const r = Bun.spawnSync(["bun", script, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--regex-backtracking", rx, ...extra], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env,
+    });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), all: r.stdout.toString() + r.stderr.toString() };
+  }
+  const withScript = (stub: string) => JSON.stringify({ scripts: { typecheck: `bun ${stub}` } });
+
+  test("a failing typecheck exits 1 with every test green, prints its output and names the failure", () => {
+    const r = runWith(withScript, failing);
+    expect(r.out).toContain("2 pass, 0 fail");
+    expect(r.all).toContain("STUB-TS2322 type error");
+    expect(r.out).toContain("agent-test: FAILED — `bun run typecheck` exited 1 (output above); CI's test job runs it after the suite");
+    expect(r.code, r.all).toBe(1);
+  });
+
+  test("a passing typecheck prints its output and exits 0", () => {
+    const r = runWith(withScript, passing);
+    expect(r.all).toContain("STUB-typecheck ok");
+    expect(r.out).not.toContain("FAILED");
+    expect(r.code, r.all).toBe(0);
+  });
+
+  test("no package.json: says the types were not checked, exit unchanged", () => {
+    const r = runWith(undefined, failing);
+    expect(r.all).toContain("agent-test: no typecheck script in package.json — types were not checked");
+    expect(r.all).not.toContain("STUB-TS2322");
+    expect(r.code, r.all).toBe(0);
+  });
+
+  test("a package.json without the script: says the types were not checked, exit unchanged", () => {
+    const r = runWith(JSON.stringify({ scripts: { build: "true" } }), failing);
+    expect(r.all).toContain("agent-test: no typecheck script in package.json — types were not checked");
+    expect(r.code, r.all).toBe(0);
+  });
+
+  test("a package.json that is not JSON is UNMEASURED by name and exits 2", () => {
+    const r = runWith("{ not json", failing);
+    expect(r.all).toContain("agent-test: UNMEASURED — package.json could not be read");
+    expect(r.out, "the closing lines repeat it").toContain("UNMEASURED — package.json could not be read");
+    expect(r.code, r.all).toBe(2);
+  });
+
+  test("--print runs no type check (the control)", () => {
+    const r = runWith(withScript, failing, ["--print"]);
+    expect(r.all).not.toContain("STUB-TS2322");
+    expect(r.all).not.toContain("typecheck");
+    expect(r.code, r.all).toBe(0);
+  });
+
+  test("a mutant that forces the typecheck exit to 0 goes green on the stub the real script fails (the break, observed)", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    const site = "const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 2 : 0;";
+    expect(src.split(site).length - 1, "the typecheck exit is one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(site, "const typecheckExit = 0;"));
+    const m = runWith(withScript, failing, [], f);
+    expect(m.all, "the mutant ran the stub").toContain("STUB-TS2322 type error");
+    expect(m.code, m.all).toBe(0);
+  });
+});
+
+// #4399: a run prints the `bun test` line it spawns, so a pull request body that fences
+// the run's output holds the project's test command, which is what `closing-references` reads.
+describe("#4399: a run prints the bun test command it spawns", () => {
+  const body = (lines: string[]) => `Fixes #1\n\n\`\`\`\n$ bun scripts/agent-test.ts\n${lines.join("\n")}\n\`\`\`\n`;
+  const testEvidence = (lines: string[]) =>
+    prePrEvidenceViolations({ body: body(lines), changedPaths: ["lib/x.ts"], author: null, testCommand: "bun test", filesTotal: 1 }).filter(v =>
+      v.includes("CRC-A1"),
+    );
+
+  test("the second stdout line is the command, and a body fencing the output reads clean", async () => {
+    const dir = fixture();
+    const log = join(dir, "run.log");
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    const p = spawnRun(dir, log);
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code, out.join("\n")).toBe(0);
+    expect(out[0]).toStartWith(`agent-test: log ${log}`);
+    expect(out[1]).toMatch(/^agent-test: runs bun test --timeout \d+ a\.test\.ts$/);
+    expect(testEvidence(out)).toEqual([]);
+    // control: the same block without that line draws the warning
+    expect(testEvidence(out.filter((_, i) => i !== 1))).toHaveLength(1);
+  }, 30_000);
 });

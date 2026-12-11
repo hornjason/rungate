@@ -49,6 +49,8 @@ interface Fixture {
   originalLine?: number;
   /** More raw keys on the same thread, as a thread shared by rewordings holds them (#4356). */
   extraKeys?: string[];
+  /** A plain comment thread: no finding marker in its first comment (#4411). */
+  plain?: boolean;
 }
 
 /** The one line `--list` ends with when it lists a thread (#4305). */
@@ -95,7 +97,7 @@ function graphql(threads: Fixture[]) {
                 isResolved: t.resolved === null ? undefined : (t.resolved ?? false),
                 comments: {
                   nodes: [
-                    { body: `**medium** — ${t.title}\n\n${key}${pop}${sev}`, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: "a".repeat(40) } },
+                    { body: t.plain ? t.title : `**medium** — ${t.title}\n\n${key}${pop}${sev}`, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: "a".repeat(40) } },
                     ...(t.replies ?? []).map(r => ({
                       body: r.body,
                       author: { __typename: r.bot ? "Bot" : "User", login: r.login ?? "x" },
@@ -353,6 +355,78 @@ describe("ai-review-reply --list (#3848)", () => {
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("UNMEASURED");
     expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  // #4411 (CRC-B8): a worker holding "finding N" can map it to a thread id.
+  describe("--all (#4411)", () => {
+    const resolvedThreads: Fixture[] = [
+      { title: "First", replies: [{ body: "Fixed: a" }], resolved: true },
+      { title: "A plain remark", plain: true, resolved: true },
+      { title: "Second", replies: [{ body: "Intentional: b" }], resolved: true },
+      { title: "Third", replies: [{ body: "Wrong: c" }], resolved: true },
+    ];
+
+    test("plain --list on all-resolved threads still prints only the all-clear", () => {
+      const r = run(["--list"], { threads: resolvedThreads });
+      expect(r.code).toBe(0);
+      expect(r.out.trim()).toBe("ai-review-reply: no thread owes a reply.");
+    });
+
+    test("--list --all numbers every finding thread 1-3 with its id and `resolved`, leaving the plain comment out", () => {
+      const r = run(["--list", "--all"], { threads: resolvedThreads });
+      expect(r.code).toBe(0);
+      expect(r.out.trim().split("\n")).toEqual([
+        "1 T0 lib/x.ts:10 resolved",
+        "2 T2 lib/x.ts:12 resolved",
+        "3 T3 lib/x.ts:13 resolved",
+      ]);
+      expect(r.posts).toBe(0);
+    });
+
+    test("--all names owes, resolve and resolved in posting order", () => {
+      const r = run(["--list", "--all"], {
+        threads: [
+          { title: "Done", replies: [{ body: "Fixed: a" }], resolved: true },
+          { title: "Replied but open", replies: [{ body: "Intentional: x" }] },
+          { title: "Unanswered" },
+        ],
+      });
+      expect(r.code).toBe(0);
+      expect(r.out.trim().split("\n")).toEqual([
+        "1 T0 lib/x.ts:10 resolved",
+        "2 T1 lib/x.ts:11 resolve",
+        "3 T2 lib/x.ts:12 owes",
+      ]);
+    });
+
+    test("--all with no finding thread says so rather than printing nothing", () => {
+      const r = run(["--list", "--all"], { threads: [{ title: "A plain remark", plain: true }] });
+      expect(r.code).toBe(0);
+      expect(r.out.trim()).toBe("ai-review-reply: no finding thread on this PR.");
+    });
+
+    test("a thread whose resolution was not read refuses --all as UNMEASURED, never `resolved`", () => {
+      const r = run(["--list", "--all"], { threads: [{ title: "Replied", replies: [{ body: "Intentional: x" }], resolved: null }] });
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).not.toMatch(/^1 T0 .* resolved$/m);
+    });
+
+    test("--all without --list is refused", () => {
+      const r = run(["--all"]);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("--all goes with --list");
+    });
+
+    test("--all on an unfinished head lists the threads, then still refuses", () => {
+      const r = run(["--list", "--all"], {
+        threads: [{ title: "Open one" }],
+        runs: [{ name: "AI Review", status: "in_progress", conclusion: null, id: 2 }],
+      });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("1 T0 lib/x.ts:10 owes");
+      expect(r.out).toContain("has not finished");
+    });
   });
 });
 

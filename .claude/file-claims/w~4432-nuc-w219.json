@@ -1,13 +1,12 @@
 {
   "claims": [
     {
-      "owner": "w/4309-nuc-w181",
+      "owner": "w/4432-nuc-w219",
       "paths": [
         "scripts/claim-files.ts",
-        "lib/file-claims.ts",
         "test/file-claims.test.ts"
       ],
-      "issue": 4309
+      "issue": 4432
     }
   ]
 }
