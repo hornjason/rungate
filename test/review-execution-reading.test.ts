@@ -1169,7 +1169,7 @@ describe("#3673: a read the runtime refused is counted as a refusal, not as a re
 /**
  * #3693 (the diff-scope reading of the criterion this issue serves): the review job lists Bash in `--disallowedTools`, yet 141 of
  * the 157 UNMEASURED scope runs in the ledgers of 2026-12-11 (0.8.61 to
- * 0.8.63-rc.0) name `Bash:UNKNOWN_TOOL` and `denied: null`. The runtime
+ * the pins of that week) name `Bash:UNKNOWN_TOOL` and `denied: null`. The runtime
  * answered a call to a tool it does not offer with an error `tool_result`
  * and listed no `permission_denials` entry, so the call read as made. A call
  * whose own result is an error ran nothing, whatever the list says.

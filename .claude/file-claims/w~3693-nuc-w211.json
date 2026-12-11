@@ -3,9 +3,7 @@
     {
       "owner": "w/3693-nuc-w211",
       "paths": [
-        "lib/scaffold/ai-review-step.ts",
-        "test/ai-review-unchanged-diff.test.ts",
-        ".github/workflows/ai-review.yml"
+        "test/ai-review-workflow-size.test.ts"
       ],
       "issue": 3693
     }
