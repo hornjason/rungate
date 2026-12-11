@@ -47,6 +47,7 @@ import { builtinModules } from "module";
 import { join, resolve, sep } from "path";
 import ts from "typescript";
 
+import { FILE_CLAIMS_DIR } from "../lib/file-claims";
 import { LINE_CITATION } from "../lib/line-citation";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 import { DA_OWNED_STATE } from "../lib/project-state-derivation";
@@ -284,13 +285,20 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     // the generator scans*, and the copy would drift the first time one is
     // added. Any new file can move a generated count, so the cheap correct
     // predicate is the event this row already fires on.
+    //
+    // One exemption, #4388: a worker claim file under `FILE_CLAIMS_DIR`.
+    // The generator scans the docs directories and no routed suite reads a
+    // claim, so a claim-only commit paid for three suites that cannot move.
+    // The directory comes from `lib/file-claims.ts` rather than a copied
+    // string, so moving it moves the exemption. A new file elsewhere under
+    // `.claude/` still fires.
     event: "added or renamed a file",
     tests: [
       "test/scaffold-conformity.test.ts",
       "test/package-closure.test.ts",
       "test/harness-fixed-point.test.ts",
     ],
-    fires: c => c.isNew,
+    fires: c => c.isNew && !inDir(c.path, FILE_CLAIMS_DIR),
   },
   {
     id: "doc",
