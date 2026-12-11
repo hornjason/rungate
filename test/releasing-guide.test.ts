@@ -374,7 +374,7 @@ describe("CLAUDE.md's DA-owned rule names the one release exception, and RELEASI
 
   /** What is wrong with the pair of documents, or "" when both name the exception. */
   function exceptionViolation(claude: string, guide: string): string {
-    const para = claude.split(/\n\s*\n/).find((p) => /DA-owned/.test(p)) ?? "";
+    const para = claude.split(/\n- /).find((p) => /DA-owned/.test(p)) ?? "";
     if (!/Distribution standing/.test(para)) return "CLAUDE.md's DA-owned paragraph does not name the Distribution standing line";
     if (!/RELEASING\.md/.test(para)) return "CLAUDE.md's exception does not name RELEASING.md step 3";
     if (!/nothing else in (that file|`?SUCCESS\.md`?)/.test(para.replace(/\s+/g, " "))) return "CLAUDE.md's exception is not limited to that one line";

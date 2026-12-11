@@ -4,7 +4,8 @@
       "owner": "w/4354-rg-w490",
       "paths": [
         "CLAUDE.md",
-        "docs/guides/RELEASING.md"
+        "docs/guides/RELEASING.md",
+        "test/releasing-guide.test.ts"
       ],
       "issue": 4354
     }
