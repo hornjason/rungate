@@ -1737,3 +1737,122 @@ describe("AS-14 (#1861): an exact duplicate says WHICH round raised it first", (
     expect(why).not.toContain("earlier round");
   });
 });
+
+// ── AS-16 (#4425): a file-level finding reworded each round ─────────────────
+//
+// Serves no criterion. PR #4403: round 1 posted a low on
+// `lib/closing-reference-audit.ts` at line 1, and round 2 posted the same point
+// twice more in other words. Line 1 is `/**`, which recurs in the file, so the
+// restated-anchor rule (AS-11) cannot fire. The fixtures are the three findings.
+describe("AS-16 (#4425): the same symbol, severity or lower, on a file with an open thread is not posted again", () => {
+  const FILE = "lib/closing-reference-audit.ts";
+  const FIRST =
+    "The #4303 doc comment for isReleaseCandidateRef now sits above the isReleaseBumpOnly doc block";
+  const SECOND =
+    "The #4303 doc block describing isReleaseCandidateRef now sits above the isReleaseBumpOnly doc block";
+  const THIRD =
+    "The #4303 doc comment for isReleaseCandidateRef now sits above isReleaseBumpOnly, leaving two JSDoc blocks";
+  const fileLevel = (summary: string, severity = "low"): Record<string, unknown> => ({
+    severity,
+    file: FILE,
+    line: 1,
+    summary,
+  });
+
+  function fileLevelRoot(): string {
+    const dir = mkdtempSync(join(SCRATCH, "as16-"));
+    mkdirSync(join(dir, dirname(FILE)), { recursive: true });
+    writeFileSync(join(dir, FILE), ["/**", " * one", " */", "export const a = 1;", "/**", " * two", " */", "export const b = 2;"].join("\n"));
+    return dir;
+  }
+  const held = (finding: Record<string, unknown>, resolved = false) => ({
+    finding,
+    resolved,
+    key: carryKey(finding, "/**"),
+  });
+
+  test("AS-16a: round 2 restates a held round-1 low in new words: neither copy is posted, and each note names the thread", () => {
+    const g = gate({ root: fileLevelRoot(), threads: threadsOf([held(fileLevel(FIRST))]) });
+    const verdict = g([fileLevel(SECOND), fileLevel(THIRD)]);
+    expect(verdict.unmeasured).toBeNull();
+    for (const [i, summary] of [SECOND, THIRD].entries()) {
+      const why = String(verdict.repeat[i]);
+      expect(why).toContain(summary);
+      expect(why).toContain("names the same symbol");
+      expect(why).toContain(`("${FIRST}")`);
+    }
+  });
+
+  test("AS-16b: inside one round, a second wording of the same point is not posted", () => {
+    const verdict = gate({ root: fileLevelRoot() })([fileLevel(FIRST), fileLevel(SECOND)]);
+    expect(verdict.repeat[0]).toBeNull();
+    expect(String(verdict.repeat[1])).toContain("names the same symbol");
+  });
+
+  test("AS-16c: a finding that names a different function is posted", () => {
+    const other = fileLevel("The doc comment for parseClosingKeyword is out of date");
+    const verdict = gate({ root: fileLevelRoot(), threads: threadsOf([held(fileLevel(FIRST))]) })([other]);
+    expect(verdict.repeat[0]).toBeNull();
+  });
+
+  test("AS-16d: the same symbol at a higher severity over a held low is posted", () => {
+    const verdict = gate({ root: fileLevelRoot(), threads: threadsOf([held(fileLevel(FIRST))]) })([
+      fileLevel(SECOND, "medium"),
+    ]);
+    expect(verdict.repeat[0]).toBeNull();
+  });
+
+  test("AS-16e: a RESOLVED thread does not hold the file", () => {
+    const verdict = gate({ root: fileLevelRoot(), threads: threadsOf([held(fileLevel(FIRST), true)]) })([
+      fileLevel(SECOND),
+    ]);
+    expect(verdict.repeat[0]).toBeNull();
+  });
+
+  test("AS-16f: with the thread list unreadable, all three are posted", () => {
+    for (const threads of [null, "not json", "{}"]) {
+      const verdict = gate({ root: fileLevelRoot(), threads })([fileLevel(FIRST), fileLevel(SECOND), fileLevel(THIRD)]);
+      expect(verdict.repeat.map(r => r === null)).toEqual([true, true, true]);
+    }
+  });
+
+  test("AS-16g: a finding with no symbol in it is posted, and so is one over a thread with none", () => {
+    const plain = fileLevel("this comment is out of date");
+    const verdict = gate({ root: fileLevelRoot(), threads: threadsOf([held(plain)]) })([fileLevel("this comment reads wrong")]);
+    expect(verdict.repeat[0]).toBeNull();
+  });
+
+  test("AS-16h: a finding at a line whose text is unique keeps the older rules, not this one", () => {
+    const root = fileLevelRoot();
+    const at4 = (summary: string): Record<string, unknown> => ({ severity: "low", file: FILE, line: 4, summary });
+    const prior = at4(FIRST);
+    const g = gate({ root, threads: threadsOf([{ finding: prior, key: carryKey(prior, "export const a = 1;") }]) });
+    // A different unique line, same symbol: this rule does not apply to it.
+    const elsewhere: Record<string, unknown> = { severity: "low", file: FILE, line: 8, summary: SECOND };
+    expect(g([elsewhere]).repeat[0]).toBeNull();
+  });
+
+  test("AS-16i: a line that cannot be read, or a counter that is not wired, posts (this rule is for a line read as recurring)", () => {
+    const threads = threadsOf([held(fileLevel(FIRST))]);
+    for (const opts of [{ withOccurrences: false }, { withLineText: false }]) {
+      const verdict = gate({ root: fileLevelRoot(), threads, ...opts })([fileLevel(SECOND)]);
+      expect(verdict.repeat[0]).toBeNull();
+    }
+    // and with the counter wired, the same finding is suppressed: the two differ only in what was read
+    expect(gate({ root: fileLevelRoot(), threads })([fileLevel(SECOND)]).repeat[0]).toBeTypeOf("string");
+  });
+
+  test("AS-16j: a finding naming only a prose word (GitHub, TypeScript, macOS) is never held by symbol", () => {
+    const prior = fileLevel("GitHub and TypeScript behave differently on macOS here");
+    const verdict = gate({ root: fileLevelRoot(), threads: threadsOf([held(prior)]) })([
+      fileLevel("GitHub renders this differently on macOS"),
+    ]);
+    expect(verdict.repeat[0]).toBeNull();
+  });
+
+  test("AS-16k: a finding with no line at all is file-level, and is held by symbol", () => {
+    const noLine = { severity: "low", file: FILE, summary: SECOND };
+    const verdict = gate({ root: fileLevelRoot(), threads: threadsOf([held(fileLevel(FIRST))]) })([noLine]);
+    expect(verdict.repeat[0]).toBeTypeOf("string");
+  });
+});
