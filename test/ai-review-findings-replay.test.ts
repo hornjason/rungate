@@ -98,8 +98,9 @@ afterAll(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
+let nextCommentId = 1000;
 function ledgerOnBot(body: string): unknown {
-  return { user: { type: "Bot", login: "github-actions[bot]" }, body };
+  return { id: nextCommentId++, user: { type: "Bot", login: "github-actions[bot]" }, body };
 }
 
 async function replay(extra: string[] = []): Promise<{ code: number | null; out: string; err: string }> {
@@ -152,6 +153,16 @@ describe("#4365: --replay reads the ledger and the live threads, and runs the sp
     expect(r.out, "the reader itself refused, not a crash before it").toContain("ai-review findings outcome: UNMEASURED");
     expect(r.err).toContain("no AI review ledger");
     expect(r.out).not.toContain("CLEAN");
+    expect(r.out).not.toContain(REPLAY_LINE);
+    expect(r.code).not.toBe(0);
+  });
+
+  test("two ledger comments: UNMEASURED naming both, never the first one's round (ai-review round 2)", async () => {
+    world = { comments: [ledgerOnBot(LEDGER), ledgerOnBot(LEDGER)], threads: [] };
+    const r = await replay();
+    expect(r.err).toContain("UNMEASURED");
+    expect(r.err).toContain("cannot be established");
+    expect(r.out).not.toContain("outcome: CLEAN");
     expect(r.out).not.toContain(REPLAY_LINE);
     expect(r.code).not.toBe(0);
   });

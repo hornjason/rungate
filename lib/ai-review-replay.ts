@@ -33,12 +33,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AI_REVIEW_LEDGER_COMMENT_MARKER } from "./ai-review-rounds";
+import { AI_REVIEW_LEDGER_ABSENT, AI_REVIEW_LEDGER_COMMENT_MARKER, AI_REVIEW_LEDGER_UNREADABLE, selectLedgerComment, type LedgerCandidate } from "./ai-review-rounds";
 import { ghAuthToken } from "./github";
 import { nextCursor } from "./graphql-cursor";
 
 const FENCE = "```json";
-const LEDGER_BOT_LOGIN = "github-actions[bot]";
 const MAX_PAGES = 20;
 const MAX_SPLIT_ISSUES = 10;
 const REPLAY_THREADS_VAR = "AI_REVIEW_THREADS_PATH";
@@ -173,25 +172,24 @@ export async function buildReplayInputs(env: ReplayEnv): Promise<ReplayInputs> {
     return { ok: false, reason: `the repository '${env.repo}' is not owner/name.` };
   }
   try {
-    let ledger: string | null = null;
-    for (let page = 1; page <= MAX_PAGES && ledger === null; page++) {
+    const candidates: LedgerCandidate[] = [];
+    let sawEnd = false;
+    for (let page = 1; page <= MAX_PAGES && !sawEnd; page++) {
       const res = await doFetch(`${env.api}/repos/${env.repo}/issues/${env.pr}/comments?per_page=100&page=${page}`, { headers });
       if (!res.ok) return { ok: false, reason: `the pull request's comments could not be read (HTTP ${res.status}).` };
       const list: unknown = await res.json();
       if (!Array.isArray(list)) return { ok: false, reason: "the pull request's comments were not a list." };
-      const found = list.find(
-        (c) =>
-          isObject(c) &&
-          isObject(c.user) &&
-          c.user.type === "Bot" &&
-          c.user.login === LEDGER_BOT_LOGIN &&
-          typeof c.body === "string" &&
-          c.body.includes(AI_REVIEW_LEDGER_COMMENT_MARKER),
-      );
-      if (isObject(found)) ledger = found.body as string;
-      else if (list.length < 100) break;
+      for (const c of list) {
+        if (isObject(c) && isObject(c.user)) candidates.push({ id: c.id, body: c.body, login: c.user.login, type: c.user.type });
+      }
+      if (list.length < 100) sawEnd = true;
     }
-    if (ledger === null) return { ok: false, reason: `pull request #${env.pr} has no AI review ledger comment.` };
+    if (!sawEnd) return { ok: false, reason: `the comment search ran out of pages (${MAX_PAGES}) before it reached the end of pull request #${env.pr}'s comments, so whether a ledger exists is not known.` };
+    // Every page is read before one is chosen: two ledger comments is a refusal, not "the first".
+    const selected = selectLedgerComment(candidates);
+    if (selected.status === AI_REVIEW_LEDGER_UNREADABLE) return { ok: false, reason: selected.reason + "." };
+    if (selected.status === AI_REVIEW_LEDGER_ABSENT) return { ok: false, reason: `pull request #${env.pr} has no AI review ledger comment.` };
+    const ledger: string = selected.comment.body;
     const block = ledgerBlock(ledger);
     if (block === null) return { ok: false, reason: "the ledger's JSON block could not be read." };
     const rounds = ledgerRounds(block);
