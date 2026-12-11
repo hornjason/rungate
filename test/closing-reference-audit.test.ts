@@ -477,6 +477,12 @@ describe("#4421: an id written only after another issue's number is not this iss
     expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
   });
 
+  test("a linked issue that is not the release issue is read whole: its `#<other> (<id>)` still makes it a carrier", () => {
+    const body = { title: "Wire the parser", body: "Follow-up to #80 (SC-12)." };
+    const got = releaseCarriers("chore(release): 0.7.4 — x", new Map([[77, body]]), criteria);
+    expect(got.map(c => [c.issue, c.ids, c.isReleaseIssue])).toEqual([[77, ["SC-12"], false]]);
+  });
+
   test("the form with the issue's own number still counts", () => {
     expect(carriersOf(4346, "- #4346 (SC-12) is this").map(c => c.ids)).toEqual([["SC-12"]]);
   });
