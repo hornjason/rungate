@@ -86,11 +86,11 @@ for (let i = 0; i < argv.length; i++) {
   } else {
     const abs = resolve(root, w);
     const rel = relative(root, abs);
-    if (rel.startsWith("..") || isAbsolute(rel) || !/\.test\.tsx?$/.test(rel) || !existsSync(abs) || !statSync(abs).isFile()) {
+    if (rel === ".." || rel.startsWith("../") || rel.startsWith("node_modules/") || isAbsolute(rel) || !/\.test\.tsx?$/.test(rel) || !existsSync(abs) || !statSync(abs).isFile()) {
       console.error(`agent-test: REFUSED — "${w}" is not an existing test file (*.test.ts) under ${root}`);
       process.exit(REFUSED);
     }
-    givenTests.push(rel);
+    if (!givenTests.includes(rel)) givenTests.push(rel);
   }
 }
 const base = flag("base");

@@ -536,6 +536,8 @@ describe("#4387: agent-test adds a positional test file and refuses a word it do
     const mutant = run(dir, "HEAD", f, ["test/x.test.ts"]);
     expect(real.out.split(/\s+/)).toContain("test/x.test.ts");
     expect(mutant.out.split(/\s+/), "the mutant lost the given path").not.toContain("test/x.test.ts");
+    expect(mutant.out, "it printed a real line (census tests) rather than crashing").toMatch(/^bun test \S/);
+    expect(mutant.code, mutant.err).toBe(0);
   });
 
   test("an unknown flag and a path that is no test file exit 2 and name the word, before any router runs", () => {
