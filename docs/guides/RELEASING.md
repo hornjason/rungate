@@ -499,6 +499,10 @@ Tags are not moved, deleted or re-pointed — a reference that can be re-aimed
 stops identifying a commit. So a release that fails is re-cut as the **next**
 version, not as a second attempt at the same one.
 
+One exception: `release-wait` reading `NOT_PUBLISHED` (step 6). Nothing reached
+the registry, so no version is spent and the run is re-run in full under the
+same version.
+
 `v0.8.11` exists and published nothing. `v0.8.12` is the release that carried
 the same change. That is the expected shape of a failure, not debris to tidy.
 A failed candidate spends its `-rc.N` the same way: the next is `-rc.N+1`.
