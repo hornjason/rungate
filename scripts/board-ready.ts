@@ -59,6 +59,7 @@ import {
   readyDepth,
   readyFloorUnsetLine,
   readyOccupancy,
+  rankableReading,
   activeMilestone,
   scopedCandidates,
   selectReady,
@@ -73,6 +74,7 @@ import {
   markerLines,
   type IssueComment,
 } from "../lib/issue-file-overlap";
+import { specCriteriaIn } from "../lib/board-mirror";
 import { honouredWithKeptExpedited, scopeNamingLines } from "../lib/work-status";
 import { measureClosedIssues } from "../lib/board-throughput";
 // #1935: the endpoint is resolved, not hard-coded, so this script can be RUN
@@ -1036,6 +1038,15 @@ async function main(): Promise<number> {
   // either, and `[]` is the honest reading for it: UNPLACED, sorted behind
   // everything the plan does place.
   const labelsOfNumber = new Map(dependents.map(d => [d.number, d.labels]));
+  // #4434: the same key work-status ranks by, so the order this writer pulls in is the order
+  // the report prints. The body is the one this run already read; the title is not read here.
+  const specSweepNow = specCriteriaIn(root);
+  const untickedNow: ReadonlySet<string> | null =
+    specSweepNow.reading === "MEASURED"
+      ? new Set(specSweepNow.specs.flatMap(s => s.unticked).filter(id => specSweepNow.ids.includes(id)))
+      : null;
+  const servesUntickedOf = (n: number): boolean | null =>
+    rankableReading({ number: n, title: "", body: fileIssueOf.get(n)?.body ?? "" }, untickedNow).servesUnticked ?? null;
   const movers = decisions
     .filter(dec => dec.move)
     .map(dec => ({
@@ -1044,6 +1055,7 @@ async function main(): Promise<number> {
       labels: labelsOfNumber.get(dec.number) ?? [],
       dueOn: dueOfNumber.get(dec.number) ?? null,
       unblocks: unblocksOfNumber.get(dec.number) ?? null,
+      servesUnticked: servesUntickedOf(dec.number),
     }));
   // #3759: a consumer's hold labels keep an issue out of every later step,
   // the expedite lane included, and the skip is named with its label.
@@ -1121,6 +1133,7 @@ async function main(): Promise<number> {
         labels: c.labels,
         dueOn: dueOfNumber.get(c.number) ?? null,
         unblocks: unblocksOfNumber.get(c.number) ?? null,
+        servesUnticked: servesUntickedOf(c.number),
       })),
   ];
   const namingHonoured = honouredWithKeptExpedited(workNext.honoured, readyIncumbents, readExpediteLabel(root));

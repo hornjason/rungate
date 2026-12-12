@@ -2520,4 +2520,9 @@ describe("#4434: work-status hands the specs' unticked ids to the ranking", () =
     expect(code).toMatch(/\.files,\n\s+unticked,\n\);/);
     expect(code).toMatch(/workNext\.honoured,\n\s+unticked,\n\);/);
   });
+
+  test("#4434: board-ready gives its movers and named incumbents servesUnticked, as work-status does", () => {
+    const code = readFileSync(join(import.meta.dir, "..", "scripts/board-ready.ts"), "utf8");
+    expect(code.match(/servesUnticked: servesUntickedOf\(/g)?.length).toBe(2);
+  });
 });
