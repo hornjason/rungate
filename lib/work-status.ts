@@ -1330,3 +1330,16 @@ export function mergedCriterionLines(
 /** The account whose merges the readout's `criteria-progress` row judges, and its window (#4426). */
 export const MERGED_AUTHOR = "rungate-bot";
 export const MERGED_WINDOW_HOURS = 24;
+
+/**
+ * The read deadline for one work-status request, each redirect hop its own request (#4459). A
+ * socket that outlived a laptop sleep can sit with nothing arriving; without a deadline the run
+ * never reaches UNMEASURED. The abort rejects with a TimeoutError, which the script's uncaught
+ * handler reads as `UNMEASURED: the run threw: …`.
+ */
+export const READ_TIMEOUT_MS = 60_000;
+
+/** `init` with a deadline signal added; a caller's own signal is kept. */
+export function withReadTimeout(init: RequestInit, ms: number = READ_TIMEOUT_MS): RequestInit {
+  return { ...init, signal: init.signal ?? AbortSignal.timeout(ms) };
+}
