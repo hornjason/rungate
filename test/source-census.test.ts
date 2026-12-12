@@ -148,6 +148,18 @@ describe("SC-2733: every census over lib/ and scripts/ reads one lister", () => 
     /\bjoin\(\s*["'][^"']+["']\s*,/, // join("scripts", path)
   ];
 
+  /**
+   * A caller is a test file with an `import … from "…/source-census"` that
+   * starts a line, at any depth and across lines. Naming the path is not
+   * calling the lister: PR #4471 planted a fixture string holding that
+   * import, and this census scanned the whole file as a caller and reported
+   * lines that had nothing to do with it. The character classes between the
+   * keywords exclude `;` and quotes (an import list holds neither), and the
+   * leading run is spaces and tabs only, so neither can backtrack across a
+   * long file.
+   */
+  const IMPORTS_LISTER = /^[ \t]*import\b[^;"']*\bfrom[ \t]+["'][^"']*\/source-census(?:\.ts)?["']/m;
+
   // The four that scanned flat, found by enumerating rather than assuming:
   // two were named in the finding, `test/live-issues.test.ts` was not, and
   // `test/selection-path-safety.test.ts` declares its narrowness in its own
@@ -192,7 +204,7 @@ describe("SC-2733: every census over lib/ and scripts/ reads one lister", () => 
   // else does.
   test("no caller of the shared lister re-prefixes a returned path", () => {
     const callers = sourceFiles(ROOT, ["test"], { ext: ".test.ts" }).filter(p =>
-      readFileSync(join(ROOT, p), "utf-8").includes("lib/source-census"),
+      IMPORTS_LISTER.test(readFileSync(join(ROOT, p), "utf-8")),
     );
     expect(callers.length, "nothing imports the lister, so this scan is vacuous").toBeGreaterThan(3);
     expect(
@@ -229,6 +241,20 @@ describe("SC-2733: every census over lib/ and scripts/ reads one lister", () => 
         "prefix applied to something the lister never returned. Bind the directory to a " +
         "name if that is what you meant.",
     ).toEqual([]);
+  });
+
+  // The caller rule, asserted directly (#4477): importing the lister makes a
+  // file a caller; a string that merely holds the import does not.
+  test("a caller imports the lister; a fixture string naming it does not", () => {
+    expect(IMPORTS_LISTER.test('import { sourceFiles } from "../../lib/source-census";\n')).toBe(true);
+    expect(
+      IMPORTS_LISTER.test('import {\n  ABSENT_DIRECTORY,\n  sourceFiles,\n} from "../lib/source-census";\n'),
+    ).toBe(true);
+    expect(
+      IMPORTS_LISTER.test(
+        '  put(root, "test/x.test.ts", \'import { sourceFiles } from "../lib/source-census"; sourceFiles();\');\n',
+      ),
+    ).toBe(false);
   });
 
   // Anti-vacuity: the list above is worthless if it names files that are
