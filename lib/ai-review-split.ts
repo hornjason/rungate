@@ -21,7 +21,13 @@
  * another at one file:line, is not matched and keeps blocking unless a
  * `SameFindingVerifier` answers `true` for ANOTHER key that thread holds (never
  * the finding's own, which is trivially the same finding): a split reply cannot
- * otherwise be shown to be about it (#4062 Decisions rulings, #4089). A `carries` id selects a thread only beside a
+ * otherwise be shown to be about it (#4062 Decisions rulings, #4089). That holds
+ * for a thread SHARED by several keys too (#4356, the case #4089 left to the
+ * production verifier), but only where every key on it has the finding's file
+ * and line text, and then only when EVERY pair of keys on it is confirmed (the
+ * finding against each other key, and those other keys against one another):
+ * one denied or unanswered pair, or no verifier, and every key on it keeps
+ * blocking. A `carries` id selects a thread only beside a
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
@@ -159,7 +165,8 @@ export interface SameFindingQuery {
 /**
  * #4196: the questions `sameFindingVerifierFromBallots` can only answer if a
  * ballot holds them. For each finding, every thread `splitDemotionFromThreads`
- * would put to its verifier: a single-key thread with an open pipeline-account
+ * would put to its verifier: a thread (single-key, or shared where every key
+ * sits at the finding's file and line text, #4356) with an open pipeline-account
  * `split to #N` reply, not the finding's own key, whose file and line text equal
  * the finding's (#4089), or whose id the finding's `carries` names (#3979). One
  * selection rule in one place is not possible (the gate selects inline), so a
@@ -184,13 +191,36 @@ export function sameFindingQueries(
     if (key === null) continue;
     const anchor = anchorOnlyKey(key);
     for (const thread of threads) {
-      const held = thread.keys[0];
-      if (thread.keys.length !== 1 || held === undefined || held === key || thread.named.length === 0) continue;
-      const byAnchor = anchor !== null && anchorOnlyKey(held) === anchor;
-      const byId = typeof f.carries === "string" && FINDING_ID.test(f.carries) && findingId(held) === f.carries;
-      if (!byAnchor && !byId) continue;
-      if (out.some(q => q.file === f.file && q.summary === f.summary && q.threadKey === held)) continue;
-      out.push({ file: f.file, summary: f.summary, threadKey: held, heldSummary: held.split("\u0000")[2] ?? "" });
+      if (thread.named.length === 0) continue;
+      // #4356: a shared thread is asked about key by key, and only where every key on it sits at the finding's file and line text.
+      const sameAnchor = anchor !== null && thread.keys.every(k => anchorOnlyKey(k) === anchor);
+      const single = thread.keys.length === 1;
+      for (const held of thread.keys) {
+        if (held === key) continue;
+        const byAnchor = sameAnchor;
+        const byId = single && typeof f.carries === "string" && FINDING_ID.test(f.carries) && findingId(held) === f.carries;
+        if (!byAnchor && !byId) continue;
+        if (out.some(q => q.file === f.file && q.summary === f.summary && q.threadKey === held)) continue;
+        out.push({ file: f.file, summary: f.summary, threadKey: held, heldSummary: held.split("\u0000")[2] ?? "" });
+      }
+      // The gate also asks, on a shared thread, every pair among the OTHER keys, in both
+      // directions (#4356 round 4); without those ballots a thread of three keys never clears.
+      if (sameAnchor && !single) {
+        const others = thread.keys.filter(k => k !== key);
+        for (const held of others) {
+          const summary = held.split("\u0000")[2] ?? "";
+          if (out.some(q => q.file === f.file && q.summary === summary && q.threadKey === key)) continue;
+          out.push({ file: f.file, summary, threadKey: key, heldSummary: key.split("\u0000")[2] ?? "" });
+        }
+        for (const a of others) {
+          for (const b of others) {
+            if (a === b) continue;
+            const summary = a.split("\u0000")[2] ?? "";
+            if (out.some(q => q.file === f.file && q.summary === summary && q.threadKey === b)) continue;
+            out.push({ file: f.file, summary, threadKey: b, heldSummary: b.split("\u0000")[2] ?? "" });
+          }
+        }
+      }
     }
   }
   return out;
@@ -332,43 +362,87 @@ export function splitDemotionFromThreads(
     if (key === null) return { demote: false, reason: "the finding has no key to find its thread by" };
     const threads = splitThreads(text, pipelineAccount);
     if (typeof threads === "string") return { demote: false, reason: threads };
-    // The full key, and only on a thread that holds this finding alone: a thread
-    // shared by two findings at one file:line cannot say which one the reply
-    // split, so both keep blocking. A `carries` id is added below only where a
-    // verifier confirms it (#3979).
+    // The full key, and only on a thread that holds this finding alone. A thread
+    // shared by several keys is put to the verifier below (#4356), never taken
+    // by key alone. A `carries` id is added below only where a verifier
+    // confirms it (#3979).
     const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true }> = threads
       .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));
     // #4089: an earlier round's thread at this finding's file and line text
     // (`anchorOnlyKey` equal) is selected only where the verifier answers
-    // exactly `true` for the one key it holds. A thread SHARED with other finding
-    // keys is never put to the verifier (the ruling below). A reply on such a thread cannot be shown to name
-    // this finding without that check (#4062 rulings); with no verifier, a
+    // exactly `true` for a key it holds. A thread SHARED with other finding
+    // keys is put to it too (#4356), key by key, when all its keys sit at this
+    // anchor. A reply on such a thread cannot be shown to name this finding
+    // without that check (#4062 rulings); with no verifier, a
     // verifier that throws, or any other answer, nothing is selected.
     const anchor = anchorOnlyKey(key);
+    // #4356: a thread SHARED by several keys is put to the verifier only where
+    // EVERY key on it sits at this finding's file and line text; one key
+    // elsewhere and the thread is never selected. `notSelected` collects why a
+    // shared thread kept this finding blocking, for the reason line (#4340).
+    const notSelected: string[] = [];
     if (verifier !== undefined) {
       const { carries: _claim, ...unclaimed } = finding as Record<string, unknown>;
       for (const thread of threads) {
         if (mine.some(m => m.thread === thread)) continue;
-        if (thread.keys.length !== 1) continue; // a shared thread is never selected by a verifier (#4089 ruling)
+        if (anchor === null || !thread.keys.every(k => anchorOnlyKey(k) === anchor)) continue;
         // Never the finding's OWN key: it is trivially the same finding, so a
         // verifier would vouch for the thread against a reply that may have
         // split a different finding in it (as the `carries` path below also
         // excludes `held === key`).
-        const heldKeys = thread.keys.filter(k => k !== key && anchor !== null && anchorOnlyKey(k) === anchor);
+        const heldKeys = thread.keys.filter(k => k !== key);
         if (heldKeys.length === 0) continue;
-        let confirmed = false;
+        // Every other key on the thread must be confirmed as this finding: a
+        // reply cannot say which key it split, so one confirmed rewording beside
+        // a different defect (A1, A2, B) would otherwise demote an unsplit key.
+        let confirmed = true;
         for (const held of heldKeys) {
           try {
-            if (verifier(unclaimed, held) === true) {
-              confirmed = true;
-              break;
+            if (verifier(unclaimed, held) !== true) confirmed = false;
+            // And the reverse ballot, as the held-pair loop asks it: the held
+            // key's finding put against THIS finding's key must also answer
+            // exactly `true`; a held key that does not reproduce leaves it
+            // unconfirmed (#4356 round 4).
+            if (confirmed && thread.keys.length > 1) {
+              const h = findingFromThreadKey(held, f.file as string, f.line as number);
+              if (!("finding" in h) || verifier(h.finding, key) !== true) confirmed = false;
             }
           } catch {
-            // a check that throws confirms nothing
+            confirmed = false; // a check that throws confirms nothing
+          }
+        }
+        // And every pair AMONG the other keys, for the same reason: with R1~R2 and
+        // R1~R3 confirmed but R2~R3 denied the thread is mixed, and the gate
+        // demotes nothing on it (#4356 round 3). A pair is confirmed when the
+        // verifier answers exactly `true` in BOTH directions; a key that does
+        // not reproduce, a throw or no ballot leaves it unconfirmed.
+        for (let i = 0; confirmed && i < heldKeys.length; i++) {
+          for (let j = i + 1; confirmed && j < heldKeys.length; j++) {
+            const a = findingFromThreadKey(heldKeys[i]!, f.file as string, f.line as number);
+            const b = findingFromThreadKey(heldKeys[j]!, f.file as string, f.line as number);
+            let pair = false;
+            try {
+              pair =
+                "finding" in a && "finding" in b &&
+                verifier(a.finding, heldKeys[j]!) === true &&
+                verifier(b.finding, heldKeys[i]!) === true;
+            } catch {
+              pair = false; // a check that throws confirms nothing
+            }
+            if (!pair) confirmed = false;
           }
         }
         if (confirmed) mine.push({ thread, byId: null, byCheck: true });
+        else if (thread.keys.length > 1 && thread.named.length > 0) {
+          notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the same-finding check did not confirm this finding is the one the thread's other ${heldKeys.length} key(s) hold (not confirmed)`);
+        }
+      }
+    } else if (anchor !== null) {
+      for (const thread of threads) {
+        if (thread.keys.length > 1 && thread.named.length > 0 && thread.keys.every(k => anchorOnlyKey(k) === anchor)) {
+          notSelected.push(`thread ${thread.id ?? "(unnamed)"} holds ${thread.keys.length} keys at one file and line text, and no same-finding verifier was passed, so none is demoted (no verifier)`);
+        }
       }
     }
     // #3979: a `carries` id selects a thread only beside a verifier, and only
@@ -398,7 +472,10 @@ export function splitDemotionFromThreads(
     // reason of a refused one.
     const splitReplied =
       threads.some(t => t.named.length > 0 && t.keys.includes(key)) || mine.some(m => m.thread.named.length > 0);
-    if (mine.length === 0) return { demote: false, reason: "no thread carries this finding's key alone", splitReplied };
+    if (mine.length === 0) {
+      const shared = notSelected.length === 0 ? "" : `; on a shared thread this key stays blocking: ${notSelected.join("; ")}`;
+      return { demote: false, reason: `no thread carries this finding's key alone${shared}`, splitReplied };
+    }
     for (const { thread, byId, byCheck } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];

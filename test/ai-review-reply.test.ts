@@ -47,6 +47,8 @@ interface Fixture {
   line?: number;
   /** Where the thread was first posted, when a push has moved `line`. */
   originalLine?: number;
+  /** More raw keys on the same thread, as a thread shared by rewordings holds them (#4356). */
+  extraKeys?: string[];
   /** A plain comment thread: no finding marker in its first comment (#4411). */
   plain?: boolean;
 }
@@ -82,7 +84,9 @@ function graphql(threads: Fixture[]) {
           reviewThreads: {
             pageInfo: { hasNextPage: false, endCursor: null },
             nodes: threads.map((t, i) => {
-              const key = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(t.key ?? t.title).toString("base64")} -->`;
+              const key = [t.key ?? t.title, ...(t.extraKeys ?? [])]
+                .map(k => `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(k).toString("base64")} -->`)
+                .join("\n");
               const pop = t.population === undefined ? "" : `\n<!-- ${AI_REVIEW_THREAD_POPULATION_MARKER} ${t.population} -->`;
               const sev = t.severity === undefined ? "" : `\n<!-- ${AI_REVIEW_THREAD_SEVERITY_MARKER} ${t.severity} -->`;
               return {
@@ -133,6 +137,8 @@ function run(
     viewer?: string;
     /** After the post, serve the thread with the body that was posted, as `viewer`, not a canned "Fixed: r" (#4305). */
     echoPost?: boolean;
+    /** Extra environment for the script (#4356: the ballot directory). */
+    env?: Record<string, string>;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-reply-"));
@@ -223,7 +229,7 @@ esac
     const r = spawnSync("bun", ["scripts/ai-review-reply.ts", "--repo", "o/r", "--pr", "7", ...argv], {
       cwd: ROOT,
       encoding: "utf8",
-      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+      env: { ...process.env, ...opts.env, PATH: `${dir}:${process.env.PATH}` },
     });
     const posts = existsSync(join(dir, "posts.log")) ? readFileSync(join(dir, "posts.log"), "utf8").trim().split("\n").length : 0;
     const body = existsSync(join(dir, "body.txt")) ? readFileSync(join(dir, "body.txt"), "utf8") : null;
@@ -635,6 +641,80 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(moved.out).toContain("does not reproduce");
   });
 
+  // #4356: a thread shared by rewordings of one finding (PR #4349's :860 and :294, PR #4353's SUCCESS.md:189) takes the reply.
+  describe("a thread shared by rewordings of one finding (#4356)", () => {
+    const keyFor = (summary: string, text = SPLIT_LINE_TEXT) => `scripts/install-hooks.ts\u0000t:${text}\u0000${summary}`;
+    const SUMMARIES = ["creategithooks predates the diff", "creategithooks was not added by this pr", "the hook installer is old code"];
+    const shared = (over: Partial<Fixture> = {}): Fixture => ({
+      ...thread(),
+      key: keyFor(SUMMARIES[0]!),
+      extraKeys: [keyFor(SUMMARIES[1]!), keyFor(SUMMARIES[2]!)],
+      ...over,
+    });
+
+    /** A ballot directory of three verifiers, each voting every wording against every other key; `denied` is voted not-the-same. */
+    function ballots(denied: string | null): string {
+      const d = mkdtempSync(join(tmpdir(), "ai-review-reply-ballots-"));
+      const pairs = SUMMARIES.flatMap(s =>
+        SUMMARIES.filter(o => o !== s).map(o => ({ file: "scripts/install-hooks.ts", summary: s, threadKey: keyFor(o), same: (s === denied) === (o === denied) })),
+      );
+      for (const n of [1, 2, 3]) writeFileSync(join(d, `verifier-${n}.json`), JSON.stringify({ pairs }));
+      return d;
+    }
+
+    test("is no longer refused: the reply is posted and each key's decision is printed (no verifier here: all block, exit non-zero)", () => {
+      const r = run(SPLIT, { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true });
+      expect(r.out).not.toContain("cannot tell which");
+      // The header's contract: exit 0 only when the gate demotes. No key is demoted here, so the exit is REPLY_REFUSED.
+      expect(r.code).toBe(1);
+      expect(r.posts).toBe(1);
+      expect(r.body).toContain("split to #4299");
+      for (const s of SUMMARIES) expect(r.out).toContain(`blocks: ${s}`);
+      expect(r.out).toContain("no same-finding verifier");
+    });
+
+    test("with the review run's ballots confirming every pair, every key is listed as demoted", () => {
+      const dir = ballots(null);
+      try {
+        const r = run(SPLIT, { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true, env: { AI_REVIEW_SAME_FINDING_BALLOT_DIR: dir } });
+        expect(r.code).toBe(0);
+        expect(r.out).toContain("demote: 3 of 3");
+        for (const s of SUMMARIES) expect(r.out).toContain(`demote: ${s}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("with one denied key beside two rewordings, none is demoted (a reply cannot say which key it split)", () => {
+      const dir = ballots(SUMMARIES[2]!);
+      try {
+        const r = run(SPLIT, { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true, env: { AI_REVIEW_SAME_FINDING_BALLOT_DIR: dir } });
+        expect(r.code).toBe(1);
+        expect(r.posts).toBe(1);
+        expect(r.out).toContain("demote: 0 of 3");
+        for (const s of SUMMARIES) expect(r.out).toContain(`blocks: ${s}`);
+        expect(r.out).toContain("not confirmed");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("keys at two line texts could never be demoted: refused unposted", () => {
+      const split = shared({ extraKeys: [keyFor(SUMMARIES[1]!, "return other();")] });
+      const r = run(SPLIT, { threads: [split], issues: { "4299": openByPipeline }, echoPost: true });
+      expect(r.code).toBe(1);
+      expect(r.posts).toBe(0);
+      expect(r.out).toContain("even if the verifier confirmed all");
+    });
+
+    test("a successor that quotes no line, with a reply that quotes none either, is still refused unposted", () => {
+      // The reply always quotes the thread's line, so the failing leg here is the issue itself.
+      const r = run(SPLIT, { threads: [shared()], issues: { "4299": { ...openByPipeline, state: "closed" } }, echoPost: true });
+      expect(r.code).toBe(1);
+      expect(r.posts).toBe(0);
+    });
+  });
+
   test("an issue outside the ten the CI carry step reads is refused unposted (#4305 round 3)", () => {
     const ten = Array.from({ length: 10 }, (_, i) => ({ body: `Intentional: split to #${100 + i} (x.ts:1): r`, login: PIPELINE }));
     const crowded = run(SPLIT, { threads: [thread(ten)], issues: { "4299": openByPipeline } });
@@ -644,6 +724,20 @@ describe("ai-review-reply --split (#4305)", () => {
     const nine = run(SPLIT, { threads: [thread(ten.slice(0, 9))], issues: { "4299": openByPipeline }, echoPost: true });
     expect(nine.code).toBe(0);
     expect(nine.posts).toBe(1);
+    // The gate and the carry step read the pipeline account's replies alone: ten `split to` mentions from another login do not crowd #4299 out.
+    const others = ten.map(r => ({ ...r, login: "someone-else" }));
+    const human = run(SPLIT, { threads: [thread(others)], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(human.code).toBe(0);
+    expect(human.posts).toBe(1);
+  });
+
+  test("the reply's own reason counts toward the ten: a `split to #1` inside it crowds #4299 out (#4356 round 3)", () => {
+    const nine = Array.from({ length: 9 }, (_, i) => ({ body: `Intentional: split to #${100 + i} (x.ts:1): r`, login: PIPELINE }));
+    const args = ["--thread", "T0", "--word", "Intentional", "--split", "4299", "--reason", "see split to #1 for context"];
+    const r = run(args, { threads: [thread(nine)], issues: { "4299": openByPipeline } });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("ten distinct");
   });
 
   test("an unknown thread id is refused", () => {
