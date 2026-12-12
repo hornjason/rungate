@@ -184,12 +184,30 @@ const ID_PART = /[A-Za-z0-9_$\u0080-￿]/;
 
 class Unbalanced extends Error {}
 
+/** True when a `/` straight after `prev` opens a regex literal rather than dividing: the one rule the top level and a template substitution share. */
+function regexAllowedAfter(prev: { t: string; kind: string } | undefined): boolean {
+  return prev === undefined || (prev.kind === "p" && ![")", "]", "}"].includes(prev.t)) || (prev.kind === "id" && REGEX_AFTER_WORD.has(prev.t));
+}
+
 /** Tokenise a script: strings, templates, comments and regex literals are skipped whole, so a brace inside one is never counted. */
 function tokenise(src: string): Tok[] {
   const toks: Tok[] = [];
   let i = 0;
   let line = 1;
   const n = src.length;
+
+  /** The index just past the regex literal opening at `at`, or -1 when the line holds no closing `/`. */
+  const regexEnd = (at: number): number => {
+    let j = at + 1;
+    let inClass = false;
+    while (j < n && src[j] !== "\n" && (inClass || src[j] !== "/")) {
+      if (src[j] === "\\") j++;
+      else if (src[j] === "[") inClass = true;
+      else if (src[j] === "]") inClass = false;
+      j++;
+    }
+    return j < n && src[j] === "/" ? j + 1 : -1;
+  };
 
   const skipQuoted = (quote: string): void => {
     i++;
@@ -211,15 +229,35 @@ function tokenise(src: string): Tok[] {
       if (c === "$" && src[i + 1] === "{") {
         i += 2;
         let depth = 1;
+        // The last significant token in the substitution, for the same regex-or-divide rule the top level uses.
+        let sub: { t: string; kind: string } | undefined;
         while (i < n && depth > 0) {
           const d = src[i];
-          if (d === "{") depth++;
-          else if (d === "}") depth--;
+          if (d === "{") { depth++; sub = { t: d, kind: "p" }; }
+          else if (d === "}") { depth--; sub = { t: d, kind: "p" }; }
           else if (d === "\n") line++;
-          else if (d === "'" || d === '"') { skipQuoted(d); continue; }
-          else if (d === "`") { skipTemplate(); continue; }
+          else if (d === " " || d === "\t" || d === "\r") { /* whitespace keeps the last token */ }
+          else if (d === "'" || d === '"') { skipQuoted(d); sub = { t: "str", kind: "lit" }; continue; }
+          else if (d === "`") { skipTemplate(); sub = { t: "tpl", kind: "lit" }; continue; }
           else if (d === "/" && src[i + 1] === "/") { while (i < n && src[i] !== "\n") i++; continue; }
           else if (d === "/" && src[i + 1] === "*") { const e = src.indexOf("*/", i + 2); if (e < 0) throw new Unbalanced("unterminated comment"); for (const ch of src.slice(i, e)) if (ch === "\n") line++; i = e + 2; continue; }
+          else if (d === "/" && regexAllowedAfter(sub)) {
+            const end = regexEnd(i);
+            if (end >= 0) { i = end; sub = { t: "re", kind: "lit" }; continue; }
+            sub = { t: d, kind: "p" };
+          } else if (/[0-9]/.test(d)) {
+            let j = i + 1;
+            while (j < n && /[0-9A-Za-z_.]/.test(src[j])) j++;
+            i = j;
+            sub = { t: "num", kind: "lit" };
+            continue;
+          } else if (ID_START.test(d)) {
+            let j = i + 1;
+            while (j < n && ID_PART.test(src[j])) j++;
+            sub = { t: src.slice(i, j), kind: "id" };
+            i = j;
+            continue;
+          } else sub = { t: d, kind: "p" };
           i++;
         }
         if (depth > 0) throw new Unbalanced("unterminated template substitution");
@@ -247,18 +285,9 @@ function tokenise(src: string): Tok[] {
     if (c === "'" || c === '"') { skipQuoted(c); toks.push({ t: "str", kind: "lit", line: startLine }); continue; }
     if (c === "`") { skipTemplate(); toks.push({ t: "tpl", kind: "lit", line: startLine }); continue; }
     if (c === "/") {
-      const prev = toks[toks.length - 1];
-      const regexOk = prev === undefined || (prev.kind === "p" && ![")", "]", "}"].includes(prev.t)) || (prev.kind === "id" && REGEX_AFTER_WORD.has(prev.t));
-      if (regexOk) {
-        let j = i + 1;
-        let inClass = false;
-        while (j < n && src[j] !== "\n" && (inClass || src[j] !== "/")) {
-          if (src[j] === "\\") j++;
-          else if (src[j] === "[") inClass = true;
-          else if (src[j] === "]") inClass = false;
-          j++;
-        }
-        if (j < n && src[j] === "/") { i = j + 1; toks.push({ t: "re", kind: "lit", line: startLine }); continue; }
+      if (regexAllowedAfter(toks[toks.length - 1])) {
+        const end = regexEnd(i);
+        if (end >= 0) { i = end; toks.push({ t: "re", kind: "lit", line: startLine }); continue; }
       }
     }
     if (/[0-9]/.test(c)) {
@@ -312,7 +341,7 @@ function closesGeneric(toks: Tok[], at: number): boolean {
 
 /** Tokens a return-type annotation may end in; a `:` straight before `{` is a label or a ternary, never one. */
 function endsAType(t: Tok): boolean {
-  return t.kind === "id" || t.kind === "lit" || t.t === ">" || t.t === "]";
+  return t.kind === "id" || t.kind === "lit" || t.t === ">" || t.t === "]" || t.t === "}";
 }
 
 /**
@@ -329,12 +358,15 @@ function paramClose(toks: Tok[], from: number): number {
   for (let k = from; k >= 0; k--) {
     const t = toks[k];
     if (t.kind !== "p") continue;
+    // A `}` here closes an object type in the return annotation: step over the whole `{ ... }`.
+    // A block's `}` is never taken for one: the walk only counts when a `)` followed by `:` lies behind it.
+    if (t.t === "}") { k = matchBack(toks, k); if (k < 0) return -1; continue; }
     if (t.t === ">") angle++;
     else if (t.t === "<") angle--;
     else if (t.t === "]") sq++;
     else if (t.t === "[") sq--;
     else if (angle === 0 && sq === 0 && t.t === ")") return toks[k + 1]?.t === ":" ? k : -1;
-    else if (angle === 0 && sq === 0 && [";", "{", "}", "=", "=>", ",", "(", "?"].includes(t.t)) return -1;
+    else if (angle === 0 && sq === 0 && [";", "{", "=", "=>", ",", "(", "?"].includes(t.t)) return -1;
   }
   return -1;
 }
