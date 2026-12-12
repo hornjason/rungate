@@ -301,6 +301,7 @@ ${opts.setupBunEnv}
 ${indent(buildRungateUpgradeScript(), "          ")}
       # The only step that holds GITHUB_TOKEN: it runs gh and nothing else, so the head's bunfig.toml cannot reach it.
       - name: Say which settings the upgrade owes
+        continue-on-error: true   # a failed comment must never skip the push that completes the bump
         if: steps.scaffold.outputs.owed == 'true'
         env:
           GH_TOKEN: \${{ github.token }}
