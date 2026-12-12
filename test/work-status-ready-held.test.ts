@@ -72,7 +72,7 @@ describe("#4457 Ready row", () => {
   test("everything held: not UNWRITTEN, against 0", () => {
     const r = ready(census({ pickable: 0, held: 4 }));
     expect(r.against).toBe(0);
-    expect(r.health).not.toBe("UNWRITTEN");
+    expect(r.health).toBe("OK");
   });
 
   test("no held issue: the label is as it was", () => {
