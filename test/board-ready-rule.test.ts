@@ -2563,11 +2563,14 @@ describe("#4440: the Ready draw takes issues naming an unticked criterion first 
     expect(got.promote.map(i => i.number).sort()).toEqual([1, 2]);
   });
 
-  test("an unread issue (null) and an honoured expedite card are never held", () => {
+  test("an unread issue (null) is never held, and an honoured serving card does not hold the others", () => {
     const unread = rankableReading({ number: 5, title: "t", body: "ZQ-1", milestone: { title: `${ENGINE} Phase 2` }, labels: [] }, null);
-    const got = draw([serving(2), unread, none(1)], 3, new Set([1]));
-    expect(got.promote.map(i => i.number).sort()).toEqual([1, 2, 5]);
-    expect(got.heldNoCriterion).toEqual([]);
+    const got = draw([serving(2), unread, none(1)], 3);
+    expect(got.promote.map(i => i.number).sort()).toEqual([2, 5]);
+    expect(got.unread).toBe(1);
+    const exp = draw([serving(2), none(1)], 3, new Set([2]));
+    expect(exp.promote.map(i => i.number).sort()).toEqual([1, 2]);
+    expect(exp.heldNoCriterion).toEqual([]);
   });
 
   test("a caller that read no specs changes nothing", () => {
@@ -2580,7 +2583,8 @@ describe("#4440: the Ready draw takes issues naming an unticked criterion first 
     const br = readFileSync(join(import.meta.dir, "..", "scripts/board-ready.ts"), "utf8");
     expect(br).toContain("drawServesLine(");
     expect(br).toContain("selection.heldNoCriterion");
-    expect(drawServesLine({ serving: 2, others: 1, heldNoCriterion: [7] })).toContain("2 name an unticked criterion");
-    expect(drawServesLine({ serving: 2, others: 1, heldNoCriterion: [7] })).toContain("#7");
+    expect(drawServesLine({ serving: 2, others: 1, unread: 0, heldNoCriterion: [7] })).toContain("2 name an unticked criterion");
+    expect(drawServesLine({ serving: 2, others: 1, unread: 0, heldNoCriterion: [7] })).toContain("#7");
+    expect(drawServesLine({ serving: 0, others: 0, unread: 3, heldNoCriterion: [] })).toContain("UNMEASURED");
   });
 });

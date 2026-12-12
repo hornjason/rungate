@@ -513,7 +513,7 @@ export function splitReadyChanges<
   return {
     readyWritable: [...demotions, ...chosen],
     heldByCap: promotions.filter(
-      c => !chosenNumbers.has(c.item.number) && !waiting.has(c.item.number) && !skippedFor.has(c.item.number) && !selection.heldNoCriterion.includes(c.item.number),
+      c => !chosenNumbers.has(c.item.number) && !waiting.has(c.item.number) && !skippedFor.has(c.item.number),
     ),
     outOfScope: promotions.filter(c => waiting.has(c.item.number)),
     selection,

@@ -1299,15 +1299,19 @@ export function fileCollision(
 }
 
 /**
- * #4440: the line a draw prints for how many of the issues it queued name an
- * unticked criterion, and which others it held back. Unread issues count with
- * "do not" (as the ranking reads them) and are never held.
+ * #4440: the line a draw prints for how many of the issues eligible for it name
+ * an unticked criterion, and which others it held back. UNMEASURED when none
+ * was read against the specs (never "0 name one"); unread issues are never held.
  */
 export function drawServesLine(d: {
   readonly serving: number;
   readonly others: number;
+  readonly unread: number;
   readonly heldNoCriterion: readonly number[];
 }): string {
+  if (d.serving + d.others === 0 && d.unread > 0) {
+    return "  Draw: UNMEASURED (the specs were not read, so no issue was split by criterion).";
+  }
   const held =
     d.heldNoCriterion.length === 0
       ? ""
@@ -1329,18 +1333,21 @@ export function selectReady<T extends Rankable>(
   readonly skipped: readonly ReadySkip[];
   /** #4440: eligible issues that name an unticked criterion. */
   readonly serving: number;
-  /** #4440: eligible issues that do not (none, only ticked ones, or unread). */
+  /** #4440: eligible issues that were read and name none (or only ticked ones). */
   readonly others: number;
+  /** #4440: eligible issues never read against the specs. */
+  readonly unread: number;
   /** #4440: issues held back because a serving issue in their milestone was promoted. */
   readonly heldNoCriterion: readonly number[];
 } {
   const serving = eligible.filter(i => i.servesUnticked === true).length;
-  const others = eligible.length - serving;
+  const others = eligible.filter(i => i.servesUnticked === false).length;
+  const unread = eligible.length - serving - others;
   if (occ.free === 0) {
     // One branch for every reason there is no room — UNMEASURED, FULL and
     // WEDGED each carry their own sentence on the reading itself, so this
     // does not restate them and cannot disagree with them.
-    return { promote: [], why: occ.why, skipped: [], serving, others, heldNoCriterion: [] };
+    return { promote: [], why: occ.why, skipped: [], serving, others, unread, heldNoCriterion: [] };
   }
   // A copy, not a sort in place: the caller's array is its own decision
   // record and reordering it changes what its log prints.
@@ -1357,13 +1364,13 @@ export function selectReady<T extends Rankable>(
   // been promoted or passed over. If any was promoted, the spare slot is not
   // given to work whose merge ticks no box. A serving issue passed over for a
   // file collision is not "left", so it never starves the lane. Unread (null)
-  // issues and honoured expedite cards are never held.
+  // issues are never held, and an honoured expedite card sorts into the first tier, before any serving issue is promoted, so it is never held either.
   const heldNoCriterion: number[] = [];
   const servingPromoted = new Set<string>();
   const milestoneKey = (i: Rankable): string => i.milestone ?? "";
   for (const issue of ranked) {
     if (promote.length >= occ.free) break;
-    if (issue.servesUnticked === false && !honoured.has(issue.number) && servingPromoted.has(milestoneKey(issue))) {
+    if (issue.servesUnticked === false && servingPromoted.has(milestoneKey(issue))) {
       heldNoCriterion.push(issue.number);
       continue;
     }
@@ -1389,6 +1396,7 @@ export function selectReady<T extends Rankable>(
     skipped,
     serving,
     others,
+    unread,
     heldNoCriterion,
     why:
       `${occ.why}; ${eligible.length} eligible, promoting ${promote.length} ` +
