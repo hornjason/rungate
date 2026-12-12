@@ -408,6 +408,7 @@ function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThre
         : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list --all`,
     );
   }
+  if (entry.state === "owes") return refuse(`thread ${args.thread} still owes a reply, so nothing is posted: drop --again`);
   if (entry.state === "resolved") return refuse(`thread ${args.thread} is resolved, so --again posts nothing: a reply on a resolved thread is read by no one`);
   const body = replyBody(args);
   if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
@@ -423,7 +424,10 @@ function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThre
   const now = reread.threads.find(t => t.id === args.thread);
   const after = now === undefined ? [] : people(now);
   if (after.length !== countBefore + 1 || after[after.length - 1] !== body) {
-    return refuse(`reply posted, but the re-read of thread ${args.thread} does not show it as one more person's reply with that body`);
+    return refuse(
+      `reply posted, but the re-read of thread ${args.thread} does not show it as one more person's reply with that body. ` +
+        "A reply from a bot account does not count: reply as a person.",
+    );
   }
   const owed = owedReplies(reread.threads, citedText);
   if (owed.status === "UNMEASURED") return refuse(`reply posted, but replies were not read: ${owed.reason}`);

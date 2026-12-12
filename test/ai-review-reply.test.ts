@@ -551,10 +551,11 @@ describe("ai-review-reply --again (#4455)", () => {
   });
 
   test("a thread that is not a finding thread, or is unknown, is refused unposted", () => {
-    for (const id of ["T3", "NOPE"]) {
+    for (const [id, why] of [["T3", "not a finding thread"], ["NOPE", "no thread NOPE"]] as const) {
       const r = run(["--thread", id, "--again", ...pointer], { threads: answered, echoPost: true });
       expect(r.code).not.toBe(0);
       expect(r.posts).toBe(0);
+      expect(r.out).toContain(why);
     }
   });
 
