@@ -210,7 +210,16 @@ export function dueRank(r: Rankable): number {
  * `blocking` is the OPEN count the rule ranks by; `total_blocking` counts
  * closed dependents too. An absent field is unread (`null`), never zero.
  */
-export function rankableFromRestIssue(i: any, unticked: ReadonlySet<string> | null = null): Rankable {
+export function rankableFromRestIssue(i: any): Rankable {
+  return rankableReading(i, null);
+}
+
+/**
+ * #4434: {@link rankableFromRestIssue} plus the ids whose box is not ticked, which
+ * sets `servesUnticked`. A separate function, not a second parameter: callers
+ * pass `rankableFromRestIssue` to `.map`, which would hand it the index.
+ */
+export function rankableReading(i: any, unticked: ReadonlySet<string> | null): Rankable {
   return {
     // #4434: `null` when the caller did not read the specs — never `false`.
     servesUnticked: unticked === null ? null : criteriaNamedBy(i, [...unticked]).length > 0,

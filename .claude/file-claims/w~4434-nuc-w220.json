@@ -6,7 +6,8 @@
         "lib/board-ready-rule.ts",
         "lib/work-status.ts",
         "scripts/work-status.ts",
-        "test/board-ready-rule.test.ts"
+        "test/board-ready-rule.test.ts",
+        "test/work-status.test.ts"
       ],
       "issue": 4434
     }

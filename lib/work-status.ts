@@ -17,7 +17,7 @@ import {
   STATUS_VIEW_LABEL,
   placementOf,
   readyOccupancy,
-  rankableFromRestIssue,
+  rankableReading,
   heldByDaOwnedLines,
   withoutDaOwnedFiles,
   withoutHeldLabels,
@@ -767,7 +767,7 @@ export function workStatusCandidates(
 ): { candidates: Rankable[]; daOwnedLines: string[] } {
   const byNumber = new Map<number, any>(pickable.map(i => [i.number as number, i]));
   const bodies = new Map<number, string>(pickable.map(i => [i.number as number, typeof i.body === "string" ? i.body : ""]));
-  const { kept } = withoutHeldLabels(pickable.map(i => rankableFromRestIssue(i, unticked)), holdLabels);
+  const { kept } = withoutHeldLabels(pickable.map(i => rankableReading(i, unticked)), holdLabels);
   const { kept: candidates, held } = withoutDaOwnedFiles(
     kept,
     n => bodies.get(n),
@@ -1179,7 +1179,7 @@ export function readyLaneOrder<T>(
   unticked: ReadonlySet<string> | null = null,
 ): T[] {
   const cmp = readyOrderFor(enginePrefix, honoured);
-  return [...issues].sort((a, b) => cmp(rankableFromRestIssue(a, unticked), rankableFromRestIssue(b, unticked)));
+  return [...issues].sort((a, b) => cmp(rankableReading(a, unticked), rankableReading(b, unticked)));
 }
 
 export function readyViewLines(view: StatusView): string[] {

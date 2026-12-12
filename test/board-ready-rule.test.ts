@@ -67,6 +67,7 @@ import {
   needsCriterionLine,
   needsCriterionRefusal,
   rankableFromRestIssue,
+  rankableReading,
   servesCriterionLine,
   withoutHeldLabels,
   heldByLabelLines,
@@ -2466,7 +2467,7 @@ describe("#4165: a card whose Files section names a DA-owned file is not promote
 describe("#4434: Ready ranks an issue that names an unticked criterion ahead of one that serves none", () => {
   const UNTICKED = new Set(["ZQ-1", "ZQ-2"]);
   const rest = (n: number, body: string, milestone = `${ENGINE} Phase 2`) =>
-    rankableFromRestIssue({ number: n, title: `issue ${n}`, body, milestone: { title: milestone }, labels: [] }, UNTICKED);
+    rankableReading({ number: n, title: `issue ${n}`, body, milestone: { title: milestone }, labels: [] }, UNTICKED);
   const order = (xs: Rankable[]) => [...xs].sort(readyOrderFor(ENGINE, NO_WORK_NEXT)).map(i => i.number);
 
   test("rankableFromRestIssue reads true for a named unticked id, false for none and for a ticked one", () => {
@@ -2477,7 +2478,7 @@ describe("#4434: Ready ranks an issue that names an unticked criterion ahead of 
 
   test("with no unticked set the field is unread (null), never false", () => {
     expect(rankableFromRestIssue({ number: 1, title: "t", body: "ZQ-1" }).servesUnticked).toBeNull();
-    expect(rankableFromRestIssue({ number: 1, title: "t", body: "ZQ-1" }, null).servesUnticked).toBeNull();
+    expect(rankableReading({ number: 1, title: "t", body: "ZQ-1" }, null).servesUnticked).toBeNull();
   });
 
   test("in one phase, the issue naming an unticked criterion goes first, though it is newer", () => {
