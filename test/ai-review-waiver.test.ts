@@ -21,6 +21,7 @@ import {
   decideWaiver,
   quotesExactLine,
   functionAt,
+  functionSpans,
   type WaiverInput,
   type WaiverRound,
 } from "../lib/ai-review-waiver";
@@ -352,6 +353,56 @@ describe("functionAt (the span scanner)", () => {
     expect(at(src, 8)).toMatchObject({ status: "unmeasured" });
   });
 
+  test("a return type holding an object type literal still gives the function its span (#4436)", () => {
+    const body = " {\n  return null;\n}\n";
+    const spans = [{ name: "f", start: 1, end: 3 }];
+    expect(functionSpans("function f(a: string): { x: number }" + body)).toEqual(spans);
+    expect(functionSpans("function f(a: string): X[] | { problem: string }" + body)).toEqual(spans);
+    expect(functionSpans("function f(a: string): { x: number }[]" + body)).toEqual(spans);
+    expect(functionSpans("function f(a: string): Promise<{ x: number }>" + body)).toEqual(spans);
+    expect(functionSpans("const f = (a: string): { x: number } =>" + body)).toEqual(spans);
+    expect(functionSpans("const f = (a: string): { x: number; y: { z: string } } | null =>" + body)).toEqual(spans);
+  });
+
+  test("a block's closing brace before a brace is not taken for a return type", () => {
+    const src = "if (x) {\n  y();\n}\n{\n  z();\n}\nfunction g() {\n  return 1;\n}\n";
+    expect(functionSpans(src)).toEqual([{ name: "g", start: 7, end: 9 }]);
+  });
+
+  test("a typed function followed by a body-shaped block gains no second span (#4436)", () => {
+    const f = "function f(): number {\n  return 1;\n}\n";
+    for (const next of ["interface I {\n  x: number;\n}\n", "class C {\n  y = 1;\n}\n", "enum E {\n  A,\n}\n"]) {
+      expect(functionSpans(f + next), next).toEqual([{ name: "f", start: 1, end: 3 }]);
+    }
+    const inner = "function f(): void {\n  g();\n  try {\n    h();\n  } catch (e) {}\n  do {\n    i();\n  } while (y);\n}\n";
+    expect(functionSpans(inner).filter((s) => s.name === "f")).toEqual([{ name: "f", start: 1, end: 9 }]);
+    expect(functionAt("lib/x.ts", f + "class C {\n  y = 1;\n}\n", 2)).toMatchObject({ status: "in", name: "f" });
+  });
+
+  test("a postfix ++ before a divide in a template substitution is a divide (#4436)", () => {
+    expect(functionSpans("function d(a) {\n  return `${a++ / 2}/${a}`;\n}\n")).toEqual([{ name: "d", start: 1, end: 3 }]);
+  });
+
+  test("a regex literal inside a template substitution is skipped whole, not read as a string (#4436)", () => {
+    const src = "function q(word) {\n  return `'${String(word).replace(/'/g, \"x\")}'`;\n}\nconst after = 1;";
+    expect(functionSpans(src)).toEqual([{ name: "q", start: 1, end: 3 }]);
+    expect(at(src, 4)).toMatchObject({ status: "outside" });
+    // a divide in a substitution is still a divide: the `'` after it opens a string, which closes
+    const divide = "function d(a, b) {\n  return `${a / b}${'/'}`;\n}\n";
+    expect(functionSpans(divide)).toEqual([{ name: "d", start: 1, end: 3 }]);
+  });
+
+  test("functionAt reads a line of such a function as in it (#4436)", () => {
+    const src = "export function collect(): { closes: string[]; problem?: string } {\n  const a = 1;\n  return { closes: [] };\n}\nconst top = /x/;";
+    expect(at(src, 1)).toMatchObject({ status: "in", name: "collect" });
+    expect(at(src, 2)).toMatchObject({ status: "in", name: "collect" });
+    expect(at(src, 5)).toMatchObject({ status: "outside" });
+  });
+
+  test("a source the scanner still cannot balance stays UNMEASURED (#4436)", () => {
+    expect(at("function f(): { x: number } {\n  const s = `${/'/g.test(a)`;\n  return 1;\n}\n", 3)).toMatchObject({ status: "unmeasured" });
+  });
+
   test("an unbalanced source, a non-script file and a line past the end are UNMEASURED", () => {
     expect(at("function a() {\n  x;\n", 2)).toMatchObject({ status: "unmeasured" });
     expect(at(SOURCE, 2, "docs/x.md")).toMatchObject({ status: "unmeasured" });
@@ -489,6 +540,47 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     const src = "const f = (x) => x\n(y)\nfoo()";
     expect(functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "unmeasured" });
     expect(m.functionAt("lib/x.ts", src, 2).status).not.toBe("unmeasured");
+  });
+
+  test("the object-type walk: a return type holding an object type is skipped whole (#4436)", async () => {
+    const m = await mutant("      k = open;\n      continue;", "      return -1;");
+    const src = "function f(a: string): { x: number } {\n  return { x: 1 };\n}\n";
+    expect(functionSpans(src)).toEqual([{ name: "f", start: 1, end: 3 }]);
+    expect(m.functionSpans(src)).toEqual([]);
+  });
+
+  test("the object-type walk stops at a body brace: without the preceding-token check a typed function gains a second span (#4436)", async () => {
+    const m = await mutant('if (open < 1 || ![":", "|", "&", "<", ","].includes(toks[open - 1].t)) return -1;', "if (open < 1) return -1;");
+    const src = "function f(): number {\n  return 1;\n}\ninterface I {\n  x: number;\n}\n";
+    expect(functionSpans(src)).toEqual([{ name: "f", start: 1, end: 3 }]);
+    expect(m.functionSpans(src).length).toBeGreaterThan(1);
+  });
+
+  test("the object-type walk refuses when a ? precedes it in the statement: no ternary shape is guessed (#4436)", async () => {
+    const m = await mutant("if (ternaryBefore(toks, open)) return -1;", "");
+    const srcs = [
+      "const v = c ? g(x) : { a: 1 }\ntry {\n  y();\n} catch {}\n",
+      "const v = c ? cfg.load(x) : { a: 1 }\ntry {\n  y();\n} catch {}\n",
+      "const u = c ? g<T>(x) : { a: 1 }\ntry {\n}\n",
+      "const v = ok ? a + g(x) : { k: 1 }\n{\n  inner()\n}\n",
+      "const r = ok ? new F(x) : { k: 1 }\ntry {\n}\n",
+      "const v = c ?\n  g(x) : { a: 1 }\ntry {\n}\n",
+    ];
+    for (const src of srcs) {
+      expect(functionSpans(src), src).toEqual([]);
+      expect(m.functionSpans(src).length, src).toBeGreaterThan(0);
+    }
+  });
+
+  test("a function with an object return type in a ternary arm reads as no span: the span given up (#4436)", () => {
+    expect(functionSpans("const h = c ? function f(): { x: number } {\n  return { x: 1 };\n} : 0\n")).toEqual([]);
+  });
+
+  test("the template regex skip: a regex in a substitution is not a string (#4436)", async () => {
+    const m = await mutant("else if (d === \"/\" && regexAllowedAfter(sub)) {", "else if (false) {");
+    const src = "function q(word) { return `'${String(word).replace(/'/g, \"x\")}'` }";
+    expect(functionSpans(src)).toEqual([{ name: "q", start: 1, end: 1 }]);
+    expect(() => m.functionSpans(src)).toThrow();
   });
 
   test("a class heritage call is not a function", async () => {
