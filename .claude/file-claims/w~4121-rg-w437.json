@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4121-rg-w437",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-words.test.ts",
+        "test/issue-close-guard-no-regression.test.ts"
+      ],
+      "issue": 4121
+    }
+  ]
+}
