@@ -644,3 +644,30 @@ describe("#4453: a spawn whose argument array enumerates the tree is a sweep", (
     }
   });
 });
+
+// #4468: a census that lists its files through `sourceFiles` from lib/source-census.ts has no readdir in its own
+// text, so none of the older entries read it and agent-test never routed it.
+describe("#4468: a test that lists its files through sourceFiles is a sweep", () => {
+  function project(): string {
+    const root = chainProject();
+    put(root, "test/lists.test.ts", 'import { sourceFiles } from "../lib/source-census";\nconst files = sourceFiles(ROOT, ["lib"]);\n');
+    put(root, "test/path-only.test.ts", 'import { join } from "path";\nconst p = join(ROOT, "lib", "a.ts");\n');
+    return root;
+  }
+
+  test("a fixture that calls sourceFiles is a sweep, and one that only builds a path is not", () => {
+    const root = project();
+    expect(sweepTests(root)).toContain("test/lists.test.ts");
+    expect(sweepTests(root)).not.toContain("test/path-only.test.ts");
+    const r = affectedTests(root, ["lib/deep.ts"]);
+    expect(r.sweeps).toContain("test/lists.test.ts");
+    expect(r.sweeps).not.toContain("test/path-only.test.ts");
+  });
+
+  test("the six censuses that list lib/ through sourceFiles are sweeps in this repository", () => {
+    const real = sweepTests(join(import.meta.dir, ".."));
+    for (const f of ["markdown-fence", "graphql-cursor", "milestone-title", "selection-path-safety", "code-map-scan-reading", "source-census"]) {
+      expect(real, f).toContain(`test/${f}.test.ts`);
+    }
+  });
+});
