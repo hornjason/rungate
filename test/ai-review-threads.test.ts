@@ -42,7 +42,7 @@ import type {
   CitedTextReader,
   CitedTextReading,
 } from "../lib/scaffold/ai-review-findings";
-import { readAiReviewFindings, reviewThreadRequests, threadBody } from "../lib/scaffold/ai-review-findings";
+import { owingLine, readAiReviewFindings, reviewThreadRequests, threadBody } from "../lib/scaffold/ai-review-findings";
 import { mergeDrafts } from "../lib/ai-review-drafts";
 import { REPLY_CONVENTION, replyDisposition } from "../lib/finding-reply-disposition";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
@@ -1254,6 +1254,31 @@ describe("CRC-C3: a review thread resolved with no stated reason is reported on 
     expect(again!).toContain(`<!-- ${UNREASONED_MARKER} T3 -->`);
     expect(again!).not.toContain(`<!-- ${UNREASONED_MARKER} T1 -->`);
     expect(unreasonedReport(list, [body!]), "the same threads were reported twice").toBeNull();
+  });
+
+  // #4448 (CRC-C3): the comment named a thread by a comment link, while the reply
+  // tool lists and takes node ids. Each thread's id must be visible, as printed
+  // by the formatter `ai-review-reply --list` uses, and a linked thread keeps its link.
+  test("the report names each thread by the id ai-review-reply lists, outside the markers (#4448)", () => {
+    const list = [
+      { id: "PRRT_kwDOUe1c0M7C_7DU", path: "lib/ai-review-split.ts", url: "https://x/pull/4359#discussion_r4891332676" },
+      { id: "PRRT_kwDOUe1c0M7C_7JL", path: "lib/ai-review-split.ts", url: "https://x/pull/4359#discussion_r4891333291" },
+      { id: "PRRT_kwDOUe1c0M7C_NOLINK", path: null, url: null },
+    ];
+    const body = unreasonedReport(list, []);
+    expect(body).not.toBeNull();
+    const visible = body!.split("\n").filter(l => !l.startsWith("<!--"));
+    for (const u of list) {
+      // The id `--list` prints is the first word of its line.
+      const listed = owingLine({ id: u.id, path: u.path, line: 1, body: "x" }, "reply").split(" ")[0];
+      expect(listed).toBe(u.id);
+      const lines = visible.filter(l => l.includes(listed));
+      expect(lines.length, `${u.id} is not named where a reader sees it`).toBe(1);
+      if (u.url !== null) expect(lines[0], `${u.id}'s line lost its link`).toContain(u.url);
+    }
+    expect(body!).toContain('rungate ai-review-reply --thread <thread> --word <Word> --reason "<why>"');
+    // The marker is unchanged, so a thread an earlier comment reported is not reported again.
+    for (const u of list) expect(body!).toContain(`<!-- ${UNREASONED_MARKER} ${u.id} -->`);
   });
 });
 
