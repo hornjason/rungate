@@ -759,11 +759,16 @@ export function readyCensus(
   pickable: readonly any[],
   candidates: readonly Rankable[],
   onBoard: (n: number) => boolean,
+  // The candidates Ready may draw from (`scopedCandidates`' inScope); a needs-criterion
+  // or status-view card is a candidate but out of scope: neither movable nor held.
+  drawn: readonly Rankable[] = candidates,
 ): { pickable: number; held: number } {
   const kept = new Set<number>(candidates.map(c => c.number));
+  const inScope = new Set<number>(drawn.map(c => c.number));
   const board = pickable.filter(i => onBoard(i.number));
-  const movable = board.filter(i => kept.has(i.number)).length;
-  return { pickable: movable, held: board.length - movable };
+  const movable = board.filter(i => inScope.has(i.number)).length;
+  const held = board.filter(i => !kept.has(i.number)).length;
+  return { pickable: movable, held };
 }
 
 /**
