@@ -60,6 +60,7 @@ import {
   readyOrderFor,
   readyTarget,
   selectReady,
+  drawServesLine,
   dueRank,
   fileCollision,
   type ReadyFileClaims,
@@ -2524,5 +2525,62 @@ describe("#4434: work-status hands the specs' unticked ids to the ranking", () =
   test("#4434: board-ready gives its movers and named incumbents servesUnticked, as work-status does", () => {
     const code = readFileSync(join(import.meta.dir, "..", "scripts/board-ready.ts"), "utf8");
     expect(code.match(/servesUnticked: servesUntickedOf\(/g)?.length).toBe(2);
+  });
+});
+
+describe("#4440: the Ready draw takes issues naming an unticked criterion first and holds the rest back", () => {
+  const UNTICKED = new Set(["ZQ-1", "ZQ-2"]);
+  const mk = (n: number, body: string, milestone: string | null = `${ENGINE} Phase 2`): Rankable =>
+    rankableReading({ number: n, title: `issue ${n}`, body, milestone: milestone === null ? null : { title: milestone }, labels: [] }, UNTICKED);
+  const serving = (n: number, m?: string | null) => mk(n, "Moves ZQ-1.", m);
+  const none = (n: number, m?: string | null) => mk(n, "Criterion: serves no criterion", m);
+  const draw = (xs: Rankable[], free: number, honoured: ReadonlySet<number> = NO_WORK_NEXT) =>
+    selectReady(xs, atDepth(0, free), ENGINE, honoured);
+
+  test("a slot left over after the serving issues is not given to one that serves none", () => {
+    const got = draw([none(1), serving(2), none(3), serving(4)], 4);
+    expect(got.promote.map(i => i.number)).toEqual([2, 4]);
+    expect(got.heldNoCriterion).toEqual([1, 3]);
+    expect(got.serving).toBe(2);
+    expect(got.others).toBe(2);
+  });
+
+  test("with no serving issue in the milestone the others are taken, as before", () => {
+    const got = draw([none(1), none(3)], 4);
+    expect(got.promote.map(i => i.number)).toEqual([1, 3]);
+    expect(got.heldNoCriterion).toEqual([]);
+  });
+
+  test("a serving issue held back by a file claim is not 'left': the others are still taken", () => {
+    const claims = { filesOf: new Map([[2, ["a.ts"]]]), held: new Map([["a.ts", "#99"]]) };
+    const got = selectReady([serving(2), none(1)], atDepth(0, 3), ENGINE, NO_WORK_NEXT, claims);
+    expect(got.promote.map(i => i.number)).toEqual([1]);
+    expect(got.heldNoCriterion).toEqual([]);
+  });
+
+  test("the hold is per milestone: another milestone's serving issue does not hold this one's others", () => {
+    const got = draw([serving(2, `${ENGINE} Phase 1`), none(1, `${ENGINE} Phase 2`)], 3);
+    expect(got.promote.map(i => i.number).sort()).toEqual([1, 2]);
+  });
+
+  test("an unread issue (null) and an honoured expedite card are never held", () => {
+    const unread = rankableReading({ number: 5, title: "t", body: "ZQ-1", milestone: { title: `${ENGINE} Phase 2` }, labels: [] }, null);
+    const got = draw([serving(2), unread, none(1)], 3, new Set([1]));
+    expect(got.promote.map(i => i.number).sort()).toEqual([1, 2, 5]);
+    expect(got.heldNoCriterion).toEqual([]);
+  });
+
+  test("a caller that read no specs changes nothing", () => {
+    const got = draw([item(1, 2), item(2, 2)], 2);
+    expect(got.promote.map(i => i.number)).toEqual([1, 2]);
+    expect(got.serving).toBe(0);
+  });
+
+  test("both writers print the split, and board-mirror drops the held ones from what it promotes", () => {
+    const br = readFileSync(join(import.meta.dir, "..", "scripts/board-ready.ts"), "utf8");
+    expect(br).toContain("drawServesLine(");
+    expect(br).toContain("selection.heldNoCriterion");
+    expect(drawServesLine({ serving: 2, others: 1, heldNoCriterion: [7] })).toContain("2 name an unticked criterion");
+    expect(drawServesLine({ serving: 2, others: 1, heldNoCriterion: [7] })).toContain("#7");
   });
 });
