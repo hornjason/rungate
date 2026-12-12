@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/3693-nuc-w211",
+      "paths": [
+        "test/ai-review-workflow-size.test.ts"
+      ],
+      "issue": 3693
+    }
+  ]
+}

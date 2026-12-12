@@ -392,6 +392,29 @@ function deniedCallIds(raw: string): Set<string> {
   return ids;
 }
 
+/** The `tool_use_id`s whose `tool_result` block carries `is_error: true`
+ * (#3693): the calls the runtime answered with an error. Only the boolean
+ * `true` counts; a string, a number or a missing flag names none. */
+function erroredResultIds(raw: string): Set<string> {
+  const ids = new Set<string>();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return ids;
+  }
+  if (!Array.isArray(parsed)) return ids;
+  for (const message of parsed) {
+    const content = (message as { message?: { content?: unknown } })?.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      const b = block as { type?: unknown; tool_use_id?: unknown; is_error?: unknown };
+      if (b?.type === "tool_result" && b.is_error === true && typeof b.tool_use_id === "string") ids.add(b.tool_use_id);
+    }
+  }
+  return ids;
+}
+
 /** The checkout-relative form of `target`, `"."` for the root itself,
  * `"above"` for a directory the checkout sits inside, or `null` when it lies
  * elsewhere outside the checkout. */
@@ -453,6 +476,7 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
   };
   let denied = 0;
   const refused = deniedCallIds(input.executionFileRaw);
+  const errored = erroredResultIds(input.executionFileRaw);
 
   const underAnInput = (abs: string) =>
     inputs.some(d => {
@@ -488,6 +512,14 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     if (name === "Read") target = args.file_path;
     else if (name === "Grep") target = args.path === undefined ? "." : args.path;
     else {
+      // A tool the reader cannot sort whose own result is an error ran
+      // nothing: the job withdraws Bash, and the runtime answers a call to a
+      // tool it does not offer with an error result and no `permission_denials`
+      // entry (#3693). Only this branch: an errored Read still aimed at its path.
+      if (id !== null && errored.has(id)) {
+        denied++;
+        continue;
+      }
       leftUnresolved(name, "UNKNOWN_TOOL");
       continue;
     }
