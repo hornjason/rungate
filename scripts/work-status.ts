@@ -1204,8 +1204,8 @@ const offBoardCount = open.filter((i: any) => !i.pull_request && !status.has(i.n
 
 const laneReadings = laneHealth({
   counts: laneCounts,
-  // #4457: the on-board issues board-ready would move; the held ones are named, not counted.
-  ...readyCensus(pickable, candidateRankables, (n: number) => status.has(n)),
+  // #4457: the on-board issues board-ready would move (in scope: needs-criterion and status-view cards are out); the held ones are named, not counted.
+  ...readyCensus(pickable, scope.drawn, (n: number) => status.has(n)),
   // **On the board, for the same reason Cancelled is.** An assigned issue
   // that was never added to the project cannot appear in the In progress
   // lane however well the writer works, so counting it reports a gap no

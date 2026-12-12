@@ -82,10 +82,10 @@ describe("#4457 Ready row", () => {
 });
 
 describe("#4457 the script", () => {
-  test("hands laneHealth readyCensus over candidateRankables; the old count is gone", () => {
+  test("hands laneHealth readyCensus over the in-scope candidates (scope.drawn); the old count is gone", () => {
     const src = readFileSync(join(ROOT, "scripts/work-status.ts"), "utf8");
     expect(src).toContain("readyCensus(");
-    expect(src).toContain("...readyCensus(pickable, candidateRankables,");
+    expect(src).toContain("...readyCensus(pickable, scope.drawn,");
     expect(src).not.toContain("pickable: pickable.filter((i: any) => status.has(i.number)).length");
   });
 });
