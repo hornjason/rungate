@@ -750,6 +750,28 @@ export function scopeNamingLines(
 }
 
 /**
+ * #4457: what Ready's lane-health row reads against. `pickable` is the on-board
+ * issues `board-ready` would move (the ones `candidates` keeps); `held` is the
+ * on-board ones it never moves (a hold label or a DA-owned file), named in the
+ * row and never counted. An off-board issue is in neither.
+ */
+export function readyCensus(
+  pickable: readonly any[],
+  candidates: readonly Rankable[],
+  onBoard: (n: number) => boolean,
+  // The candidates Ready may draw from (`scopedCandidates`' inScope); a needs-criterion
+  // or status-view card is a candidate but out of scope: neither movable nor held.
+  drawn: readonly Rankable[] = candidates,
+): { pickable: number; held: number } {
+  const kept = new Set<number>(candidates.map(c => c.number));
+  const inScope = new Set<number>(drawn.map(c => c.number));
+  const board = pickable.filter(i => onBoard(i.number));
+  const movable = board.filter(i => inScope.has(i.number)).length;
+  const held = board.filter(i => !kept.has(i.number)).length;
+  return { pickable: movable, held };
+}
+
+/**
  * The candidates `work-status` ranks, filtered the way `board-ready` filters
  * its own (#4165): a configured hold label (`withoutHeldLabels`, #3759) and a
  * DA-owned file in the body's Files section (`withoutDaOwnedFiles`) each keep
