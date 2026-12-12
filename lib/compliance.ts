@@ -278,25 +278,70 @@ function isRepoRailsFinding(x: unknown): x is RepoRailsFinding {
   );
 }
 
+/** The budget for one RepoRails check, in ms. */
+export const REPORAILS_TIMEOUT_MS = 60_000;
+
+/** How long the check's group gets between TERM and KILL on a timeout. */
+const REPORAILS_KILL_GRACE_MS = 5_000;
+
 /**
  * RepoRails ships only as an npx package here, so every invocation pays a cold
  * `npx` resolve (~8s). Running the surface one file at a time serially put the
  * whole scan at ~257s. These run concurrently instead.
+ *
+ * #4467: the check is `npx` → uv → `ails`, so signalling only the `npx` child
+ * left a hung `ails` running, re-parented to init, holding its worktree open.
+ * It is spawned as the leader of its own process group and the timeout
+ * signals the whole group: TERM, then KILL after a grace. Where a group
+ * cannot be signalled (Windows, or the signal throws) it falls back to
+ * killing the child alone, as before. A timed-out check is `null`
+ * (unmeasured), never a partial reading.
  */
-async function runRepoRailsOne(path: string): Promise<RepoRailsOutput | null> {
+export async function runRepoRailsOne(
+  path: string,
+  timeoutMs: number = REPORAILS_TIMEOUT_MS,
+): Promise<RepoRailsOutput | null> {
   try {
+    const grouped = process.platform !== "win32";
     const proc = Bun.spawn(["npx", "@reporails/cli", "check", path, "--format", "json"], {
       stdout: "pipe",
       stderr: "ignore",
       env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      detached: grouped,
     });
-    const timer = setTimeout(() => proc.kill(), 60_000);
+    const signal = (sig: "SIGTERM" | "SIGKILL"): void => {
+      try {
+        if (grouped) process.kill(-proc.pid, sig);
+        else proc.kill(sig);
+      } catch {
+        try {
+          proc.kill(sig);
+        } catch {
+          // already gone
+        }
+      }
+    };
+    // A parent that exits while the check runs must not leave it behind: in its
+    // own group it no longer shares the parent's terminal, so exit ends it here.
+    const onExit = (): void => signal("SIGKILL");
+    if (grouped) process.once("exit", onExit);
+    let timedOut = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      signal("SIGTERM");
+      killTimer = setTimeout(() => signal("SIGKILL"), REPORAILS_KILL_GRACE_MS);
+    }, timeoutMs);
     try {
       const stdout = (await new Response(proc.stdout).text()).trim();
       await proc.exited;
-      return repoRailsReading(stdout);
+      return timedOut ? null : repoRailsReading(stdout);
     } finally {
       clearTimeout(timer);
+      clearTimeout(killTimer);
+      process.removeListener("exit", onExit);
+      // Anything in the group that ignored TERM does not outlive the call.
+      if (timedOut) signal("SIGKILL");
     }
   } catch {
     return null;
@@ -435,7 +480,10 @@ export function probeComplianceTools(
       continue;
     }
     const [command, ...args] = COMPLIANCE_TOOL_PROBE_ARGV[tool];
-    probes[tool] = probeExternalTool(command, args, { timeoutMs: COMPLIANCE_TOOL_PROBE_TIMEOUT_MS[tool] });
+    probes[tool] = probeExternalTool(command, args, {
+      timeoutMs: COMPLIANCE_TOOL_PROBE_TIMEOUT_MS[tool],
+      killGroup: tool === "reporails",
+    });
   }
   return probes;
 }
