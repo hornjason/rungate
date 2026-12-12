@@ -941,7 +941,7 @@ await attachFileComments([pickable], n => restAll(`repos/${REPO}/issues/${n}/com
 // one that serves none. An unreadable spec sweep is `null`: the order is unchanged.
 const specSweep = specCriteriaIn(ROOT);
 const unticked: ReadonlySet<string> | null =
-  specSweep.reading === "MEASURED" ? new Set(specSweep.specs.flatMap(s => s.unticked)) : null;
+  specSweep.reading === "MEASURED" ? new Set(specSweep.specs.flatMap(s => s.unticked).filter(id => specSweep.ids.includes(id))) : null;
 const heldCandidates = workStatusCandidates(
   pickable,
   readHoldLabels(ROOT),
