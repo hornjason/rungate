@@ -158,7 +158,7 @@ describe("SC-2733: every census over lib/ and scripts/ reads one lister", () => 
    * leading run is spaces and tabs only, so neither can backtrack across a
    * long file.
    */
-  const IMPORTS_LISTER = /^[ \t]*import\b[^;"']*\bfrom[ \t]+["'][^"']*\/source-census(?:\.ts)?["']/m;
+  const IMPORTS_LISTER = /^[ \t]{0,16}import\b[^;"']{0,2000}\bfrom[ \t]{1,8}["'][^"']{0,200}\/source-census(?:\.ts)?["']/m;
 
   // The four that scanned flat, found by enumerating rather than assuming:
   // two were named in the finding, `test/live-issues.test.ts` was not, and
