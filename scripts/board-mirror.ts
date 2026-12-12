@@ -54,6 +54,7 @@ import {
   heldReason,
   readyCap,
   readyDepth,
+  rankableReading,
   readyOccupancy,
   scopedCandidates,
   selectReady,
@@ -401,7 +402,7 @@ export function mirrorNamingLines(
  */
 export function splitReadyChanges<
   T extends {
-    item: { number: number; milestone: string | null; labels: readonly string[]; status: string };
+    item: { number: number; milestone: string | null; labels: readonly string[]; status: string; title?: string; body?: string };
     to: string;
   },
 >(
@@ -432,6 +433,8 @@ export function splitReadyChanges<
    * optional parameter is how this writer came to fill without it (#3283).
    */
   claims: ReadyFileClaims | null,
+  /** #4440: the unticked criterion ids, so the hold board-ready applies holds here too; null reads none. */
+  unticked: ReadonlySet<string> | null = null,
 ): {
   readyWritable: T[];
   heldByCap: T[];
@@ -479,6 +482,7 @@ export function splitReadyChanges<
     number: c.item.number,
     milestone: c.item.milestone,
     labels: c.item.labels,
+    servesUnticked: unticked === null ? null : rankableReading({ number: c.item.number, title: c.item.title ?? "", body: c.item.body ?? "" }, unticked).servesUnticked ?? null,
   }));
   // The `work-this-next` promotion (#1962), bounded by `cap` — the SAME
   // depth `occ` was built from, not a second reading of it. This is the
@@ -1096,6 +1100,11 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
     for (const note of reading.notes) console.error(`board-mirror: note — ${note}`);
     fileClaims = reading.claims;
   }
+  const specSweepNow = specCriteriaIn(root);
+  const untickedNow: ReadonlySet<string> | null =
+    specSweepNow.reading === "MEASURED"
+      ? new Set(specSweepNow.specs.flatMap(s => s.unticked).filter(id => specSweepNow.ids.includes(id)))
+      : null;
   const { readyWritable, heldByCap, outOfScope, selection, occ, workNext } = splitReadyChanges(
     eligible,
     cap,
@@ -1104,6 +1113,7 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
     expediteLabel,
     active,
     fileClaims,
+    untickedNow,
   );
 
   if (values.json) {

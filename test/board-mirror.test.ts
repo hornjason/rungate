@@ -972,6 +972,19 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
     expect(selection.skipped.map(s => s.number)).toEqual([1]);
   });
 
+  test("#4440: board-mirror --ready holds a names-none card once a serving one of its milestone is taken", () => {
+    const card = (number: number, body: string) => ({
+      item: { number, milestone: "Zqengine Phase 0", labels: [] as string[], status: "Backlog", title: `t${number}`, body },
+      to: "Ready",
+    });
+    const cards = [card(1, "serves no criterion"), card(2, "Moves ZQ-1.")];
+    const held = splitReadyChanges(cards, 2, 0, "Zqengine", null, FOCUS0, null, new Set(["ZQ-1"]));
+    expect(held.readyWritable.map(x => x.item.number)).toEqual([2]);
+    expect(held.selection.heldNoCriterion).toEqual([1]);
+    const unread = splitReadyChanges(cards, 2, 0, "Zqengine", null, FOCUS0, null, null);
+    expect(unread.readyWritable.map(x => x.item.number)).toEqual([1, 2]);
+  });
+
   test("a full lane promotes nothing", () => {
     const { readyWritable, heldByCap } = splitReadyChanges([promote(1), promote(2)], 2, 2, "Zqengine", null, FOCUS0, null);
     expect(readyWritable).toEqual([]);

@@ -54,6 +54,7 @@ import {
   heldByLabelLines,
   heldByDaOwnedLines,
   heldReason,
+  drawServesLine,
   holdsReadySlot,
   readyCap,
   readyDepth,
@@ -1043,6 +1044,7 @@ async function main(): Promise<number> {
       ? new Set(specSweepNow.specs.flatMap(s => s.unticked).filter(id => specSweepNow.ids.includes(id)))
       : null;
   const servesUntickedOf = (n: number): boolean | null =>
+    !fileIssueOf.has(n) ? null :
     rankableReading({ number: n, title: fileIssueOf.get(n)?.title ?? "", body: fileIssueOf.get(n)?.body ?? "" }, untickedNow).servesUnticked ?? null;
   const movers = decisions
     .filter(dec => dec.move)
@@ -1155,6 +1157,13 @@ async function main(): Promise<number> {
     );
   }
   const passedOver = new Set(selection.skipped.map(s => s.number));
+  // #4440: how the draw split, and which issues serving none it left for a
+  // later fill because a serving one in their milestone took the slot.
+  console.log(drawServesLine(selection));
+  for (const n of selection.heldNoCriterion) {
+    console.log(`  #${n} eligible but held: it names no unticked criterion and a serving issue in its milestone was taken first`);
+  }
+  const heldNoCriterion = new Set(selection.heldNoCriterion);
   console.log(
     `  depth: ${cap ?? "UNMEASURED"}` +
       (throughput === null
@@ -1174,7 +1183,7 @@ async function main(): Promise<number> {
   // and a reader who cannot tell them apart goes looking for a bug in the
   // decider.
   for (const dec of inScope) {
-    if (!selection.promote.includes(dec) && !passedOver.has(dec.number)) {
+    if (!selection.promote.includes(dec) && !passedOver.has(dec.number) && !heldNoCriterion.has(dec.number)) {
       console.log(`  #${dec.number} eligible but held: ${heldReason(occ)}`);
     }
   }
