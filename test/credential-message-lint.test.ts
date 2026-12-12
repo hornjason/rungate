@@ -939,6 +939,26 @@ describe("the credential-message check refuses what the regex scanner missed, an
   }
 });
 
+describe("a file with many rewritten let commands is read in time that does not grow with the square of its size (#4485)", () => {
+  const rewritten = (n: number): string =>
+    Array.from({ length: n }, (_, i) => `let cmd${i} = "echo";\ncmd${i} += " hi";\nexecSync(cmd${i});`).join("\n");
+
+  test("2,000 rewritten let commands (6,001 lines) are read in under 2 s", () => {
+    const source = rewritten(2000);
+    const started = performance.now();
+    findCredentialLeaks(source);
+    expect(performance.now() - started).toBeLessThan(2000);
+  }, 30_000);
+
+  test("200 rewritten let commands then a credential rewrite is still a leak", () => {
+    const source = `${rewritten(200)}
+let last = "gh auth status";
+last += " --show-token";
+console.log(execSync(last).toString());`;
+    expect(findCredentialLeaks(source).length).toBeGreaterThan(0);
+  });
+});
+
 function testFiles(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir)) {
