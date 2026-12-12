@@ -61,7 +61,7 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
@@ -352,7 +352,8 @@ async function pump(stream: ReadableStream<Uint8Array>) {
  * #4177: a fixture HOME, so a test that reads `~/.claude/settings.json` reads the same
  * file on every machine. On a fleet laptop that file holds the user's hooks and permissions;
  * 3 of one run's 4 failures read it, not the diff. Holds an empty settings file and the real
- * `.gitconfig` (tests that commit in a temp repo need an identity). `--real-home` runs on
+ * `.gitconfig` (tests that commit in a temp repo need an identity), plus a symlink to the real
+ * `Library/Keychains` when there is one, so gh's macOS keychain login still works (#4476). `--real-home` runs on
  * the real one, to see whether a failure depends on it.
  */
 export function makeFixtureHome(real: string): string {
@@ -360,6 +361,13 @@ export function makeFixtureHome(real: string): string {
   mkdirSync(join(home, ".claude"));
   writeFileSync(join(home, ".claude", "settings.json"), "{}\n");
   if (existsSync(join(real, ".gitconfig"))) copyFileSync(join(real, ".gitconfig"), join(home, ".gitconfig"));
+  // #4476: on a Mac gh's token sits in the login keychain, which `security` finds under $HOME/Library/Keychains.
+  // Linked, never copied: no credential is written to disk, and rmSync takes the link out, not its target.
+  const keychains = join(real, "Library", "Keychains");
+  if (existsSync(keychains)) {
+    mkdirSync(join(home, "Library"));
+    symlinkSync(keychains, join(home, "Library", "Keychains"));
+  }
   return home;
 }
 
@@ -371,7 +379,8 @@ export function makeFixtureHome(real: string): string {
  * still holds no hooks or permissions, and no credential is written to disk. `undefined` when the
  * environment already names one (it is inherited) or the real HOME holds none. Tradeoff: the suites get
  * the real, writable folder, so a test that ran `gh auth` subcommands could change the real login; a copy
- * would put a credential on disk instead. A keychain-held token (macOS) may still depend on HOME.
+ * would put a credential on disk instead. A keychain-held token (macOS) depends on HOME, so
+ * `makeFixtureHome` links the real `Library/Keychains` into the fixture (#4476).
  */
 export function ghConfigDirFor(real: string, env: Record<string, string | undefined>): string | undefined {
   if (env.GH_CONFIG_DIR) return undefined;

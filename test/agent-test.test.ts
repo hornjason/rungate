@@ -17,7 +17,7 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
-import { readFileSync } from "fs";
+import { readFileSync, realpathSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { prePrEvidenceViolations } from "../lib/pre-pr-evidence";
@@ -746,6 +746,51 @@ describe("#4177: a local run gives the suites a fixture HOME, so the laptop's ow
     expect(line![1], "the suite was not pointed at the real gh config folder").toBe(join(realHome, ".config", "gh"));
     expect(line![2], "gh's hosts.yml was not readable from there").toBe("true");
     expect(line![3], "the credential was copied into the fixture HOME").toBe("false");
+  }, 60_000);
+
+  // #4476: on a Mac gh keeps its token in the login keychain, which `security` finds under
+  // $HOME/Library/Keychains. The fixture HOME had none, so gh read "The token in default is invalid"
+  // and the stage-ladder live cases hit the anonymous rate limit. The folder is linked, never copied.
+  const keychainRun = async (withKeychains: boolean) => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    if (withKeychains) {
+      mkdirSync(join(realHome, "Library", "Keychains"), { recursive: true });
+      writeFileSync(join(realHome, "Library", "Keychains", "marker"), "keychain-marker");
+    }
+    writeFileSync(
+      join(dir, "kc.test.ts"),
+      `import { expect, test } from "bun:test";\nimport { existsSync, lstatSync, readFileSync, realpathSync } from "fs";\nimport { join } from "path";\n` +
+        `test("keychain probe", () => {\n  const lib = join(process.env.HOME!, "Library");\n  const k = join(lib, "Keychains");\n` +
+        `  const link = existsSync(k) && lstatSync(k).isSymbolicLink();\n` +
+        `  console.log("KCPROBE lib=" + existsSync(lib) + " link=" + link + " real=" + (existsSync(k) ? realpathSync(k) : "none") + " marker=" + (existsSync(join(k, "marker")) ? readFileSync(join(k, "marker"), "utf8") : "absent"));\n` +
+        `  expect(true).toBe(true);\n});\n`,
+    );
+    const log = join(dir, "run.log");
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, HOME: realHome },
+    });
+    await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    const logText = readFileSync(log, "utf8");
+    return { realHome, logText, line: /KCPROBE lib=(\S+) link=(\S+) real=(\S+) marker=(\S+)/.exec(logText) };
+  };
+
+  test("#4476: a real HOME's Library/Keychains is linked into the fixture HOME, and removing the fixture leaves it", async () => {
+    const { realHome, logText, line } = await keychainRun(true);
+    expect(line, logText).not.toBeNull();
+    expect(line![2], "the keychain folder is not a symlink in the fixture HOME").toBe("true");
+    expect(line![3], "the link does not lead to the real keychain folder").toBe(realpathSync(join(realHome, "Library", "Keychains")));
+    expect(line![4], "the marker was not readable through the link").toBe("keychain-marker");
+    expect(readFileSync(join(realHome, "Library", "Keychains", "marker"), "utf8"), "removing the fixture removed the real keychain folder's content").toBe("keychain-marker");
+  }, 60_000);
+
+  test("#4476: a real HOME with no Library gives a fixture HOME with no Library", async () => {
+    const { logText, line } = await keychainRun(false);
+    expect(line, logText).not.toBeNull();
+    expect(line![1], "the fixture HOME gained a Library folder").toBe("false");
   }, 60_000);
 });
 
