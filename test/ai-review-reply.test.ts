@@ -509,11 +509,86 @@ describe("ai-review-reply --thread (#3848)", () => {
   });
 });
 
+// #4455: one more reply on a finding thread that is answered and still open, so the pointer a ruling asks for reaches it.
+describe("ai-review-reply --again (#4455)", () => {
+  const answered: Fixture[] = [
+    { title: "Answered open finding", replies: [{ body: "Fixed: moved the check" }] },
+    { title: "Owing finding" },
+    { title: "Answered resolved finding", replies: [{ body: "Fixed: x" }], resolved: true },
+    { title: "A plain comment", plain: true, replies: [{ body: "thanks" }] },
+  ];
+  const pointer = ["--word", "Intentional", "--reason", "the producers guard it on main"];
+
+  test("an answered, open thread takes one more reply, exactly <Word>: <reason>, and the re-read shows it", () => {
+    const r = run(["--thread", "T0", "--again", ...pointer], { threads: answered, echoPost: true });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.id).toBe("T0");
+    expect(r.body).toBe("Intentional: the producers guard it on main");
+  });
+
+  test("without --again the same thread is refused unposted, and the refusal names --again", () => {
+    const r = run(["--thread", "T0", ...pointer], { threads: answered, echoPost: true });
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("owes no reply");
+    expect(r.out).toContain("--again");
+  });
+
+  test("an owing thread with --again is refused unposted: drop --again", () => {
+    const r = run(["--thread", "T1", "--again", ...pointer], { threads: answered, echoPost: true });
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("drop --again");
+  });
+
+  test("a resolved thread with --again is refused unposted", () => {
+    const r = run(["--thread", "T2", "--again", ...pointer], { threads: answered, echoPost: true });
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("resolved");
+  });
+
+  test("a thread that is not a finding thread, or is unknown, is refused unposted", () => {
+    for (const id of ["T3", "NOPE"]) {
+      const r = run(["--thread", id, "--again", ...pointer], { threads: answered, echoPost: true });
+      expect(r.code).not.toBe(0);
+      expect(r.posts).toBe(0);
+    }
+  });
+
+  test("when the re-read does not show the reply, it exits non-zero", () => {
+    const r = run(["--thread", "T0", "--again", ...pointer], { threads: answered, afterUnchanged: true });
+    expect(r.posts).toBe(1);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("re-read");
+  });
+
+  test("a word outside the four is refused unposted, as on the plain call", () => {
+    const r = run(["--thread", "T0", "--again", "--word", "Done", "--reason", "r"], { threads: answered, echoPost: true });
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+  });
+
+  test("--again with --split, or with --list, is refused unposted", () => {
+    const withSplit = run(["--thread", "T0", "--again", "--word", "Intentional", "--split", "9", "--reason", "r"], { threads: answered });
+    expect(withSplit.code).not.toBe(0);
+    expect(withSplit.posts).toBe(0);
+    expect(withSplit.out).toContain("--again");
+    const withList = run(["--list", "--again"], { threads: answered });
+    expect(withList.code).not.toBe(0);
+    expect(withList.posts).toBe(0);
+    expect(withList.out).toContain("--again");
+  });
+});
+
 describe("ai-review-reply: registration", () => {
   test("the command is registered and its usage names the list form the status points at", () => {
     const c = (CLI_COMMANDS as Record<string, { script: string; usage: string }>)["ai-review-reply"];
     expect(c?.script).toBe("scripts/ai-review-reply.ts");
     expect(c?.usage).toContain("--list");
+    expect(c?.usage).toContain("--again");
   });
 });
 
