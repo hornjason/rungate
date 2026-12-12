@@ -37,6 +37,16 @@ import { LIVE_BOARD_ITEM_IDS } from "../lib/live-board-items";
 
 const ROOT = join(import.meta.dir, "..");
 
+// A nested `bun test` over a planted fixture keeps bun's 5,000 ms per case unless told otherwise. The
+// fixtures fetch `.invalid` hosts, and a lookup that waits out one resolver retry (glibc waits 5 s) is
+// killed at exactly that line, so the nested run exits 1 and a clean tree reads red (#4486). Every
+// fixture run goes through this helper so the case budget is one number; NESTED_RUN_MS is the budget
+// of an outer case that holds such a run, above a nested run that waits out a few retries.
+const NESTED_CASE_MS = 20_000;
+const NESTED_RUN_MS = 60_000;
+const nestedBunTest = (args: string[], options: Parameters<typeof spawnSync>[2] & { cwd?: string }) =>
+  spawnSync("bun", ["test", "--timeout", String(NESTED_CASE_MS), ...args], { ...options, encoding: "utf8" });
+
 const junit = (cases: Array<{ file: string; name: string; failed?: boolean; classname?: string }>) =>
   `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test">\n` +
   cases
@@ -497,10 +507,9 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
     writeFileSync(join(dir, "fixture.test.ts"), fixture);
     const attemptsPath = join(dir, "attempts.jsonl");
     const reportPath = join(dir, "report.xml");
-    const run = spawnSync(
-      "bun",
-      ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "--reporter=junit", `--reporter-outfile=${reportPath}`, "fixture.test.ts"],
-      { cwd: dir, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: attemptsPath } },
+    const run = nestedBunTest(
+      ["--preload", join(ROOT, "lib/no-network-preload.ts"), "--reporter=junit", `--reporter-outfile=${reportPath}`, "fixture.test.ts"],
+      { cwd: dir, env: { ...process.env, NO_NETWORK_ATTEMPTS: attemptsPath } },
     );
     const fixtureDeclared: LiveSourceCase[] = [
       { file: "fixture.test.ts", name: "declared reader", source: "github-api", where: "merge-base", why: "planted" },
@@ -567,7 +576,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       writeFileSync(join(d, "fixture.test.ts"), frameless(owner));
       writeFileSync(join(d, "helper.ts"), `export const go = () => Promise.resolve().then(() => fetch("http://top-level.invalid.github.com/x").catch(() => {}));\n`);
       const log = join(d, "attempts.jsonl");
-      spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "fixture.test.ts"], { cwd: d, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
+      nestedBunTest(["--preload", join(ROOT, "lib/no-network-preload.ts"), "fixture.test.ts"], { cwd: d, env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
       const parsed = parseAttempts(readFileSync(log, "utf8"));
       return parsed.ok ? parsed.attempts : [];
     };
@@ -581,7 +590,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       const file = [{ file: "fixture.test.ts", name: FILE_LOAD_NAME, source: "github-api" as const, where: "release" as const, why: "planted" }];
       expect(undeclaredAttempts(owned, [], file)).toEqual([]);
       expect(undeclaredAttempts(unowned, [], file)).toHaveLength(1);
-    });
+    }, NESTED_RUN_MS);
 
     test("an owner scoped to one file's probe is not inherited by a frameless read in the next file of the same process", () => {
       const d = mkdtempSync(join(tmpdir(), "rungate-no-network-leak-"));
@@ -603,14 +612,14 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       ].join("\n"));
       writeFileSync(join(d, "helper.ts"), `export const go = (u: string) => Promise.resolve().then(() => fetch(u).catch(() => {}));\n`);
       const log = join(d, "attempts.jsonl");
-      const run = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "a.test.ts", "b.test.ts"], { cwd: d, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
+      const run = nestedBunTest(["--preload", join(ROOT, "lib/no-network-preload.ts"), "a.test.ts", "b.test.ts"], { cwd: d, env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
       expect(run.status).toBe(0);
       const parsed = parseAttempts(readFileSync(log, "utf8"));
       expect(parsed.ok).toBe(true);
       const attempts = parsed.ok ? parsed.attempts : [];
       expect(attempts.map((a) => [a.host, a.file === "" ? "" : "owned"]).sort()).toEqual([["other.invalid", ""], ["owned.invalid", "owned"]]);
       expect(attempts.find((a) => a.host === "owned.invalid")?.file).toBe("a.test.ts");
-    });
+    }, NESTED_RUN_MS);
 
     // #4017: the owner is the probe's own doing, so EVERY caller's read is attributed, not only the generated conformity test's.
     const runProbeCallers = (body: string) => {
@@ -624,9 +633,8 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
         ``,
       ].join("\n"));
       const log = join(d, "attempts.jsonl");
-      spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "caller.test.ts"], {
+      nestedBunTest(["--preload", join(ROOT, "lib/no-network-preload.ts"), "caller.test.ts"], {
         cwd: d,
-        encoding: "utf8",
         env: { ...process.env, NO_NETWORK_ATTEMPTS: log, GITHUB_TOKEN: "x", GH_TOKEN: "x", GITHUB_API_URL: "" },
       });
       const parsed = parseAttempts(readFileSync(log, "utf8"));
@@ -644,7 +652,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
         expect(attempts.length, `${how}: the probe read nothing outside the tree, so this proves nothing`).toBeGreaterThan(0);
         expect(attempts.filter((a) => a.file !== "caller.test.ts").map((a) => [a.host, a.file, a.via]), `${how}: a read charged to no file`).toEqual([]);
       }
-    }, 60000);
+    }, NESTED_RUN_MS);
 
     test("the probe never overrides an owner a file named around it", () => {
       const attempts = runProbeCallers([
@@ -653,7 +661,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
         `await run("claimed.test.ts", () => githubProtectionProbe("o/r"));`,
       ].join("\n"));
       expect(new Set(attempts.map((a) => a.file))).toEqual(new Set(["caller.test.ts", "claimed.test.ts"]));
-    }, 60000);
+    }, NESTED_RUN_MS);
 
     test("withReadOwner runs the read unowned, and returns its value, where the preload published no owner function", async () => {
       // the no-network job runs this file under the preload, so take the function away for the call
@@ -698,7 +706,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       ].join("\n"));
       writeFileSync(join(d, "helper.ts"), `export const go = (u: string) => Promise.resolve().then(() => fetch(u).catch(() => {}));\n`);
       const log = join(d, "attempts.jsonl");
-      const r = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "overlap.test.ts"], { cwd: d, encoding: "utf8", env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
+      const r = nestedBunTest(["--preload", join(ROOT, "lib/no-network-preload.ts"), "overlap.test.ts"], { cwd: d, env: { ...process.env, NO_NETWORK_ATTEMPTS: log } });
       expect(r.status).toBe(0);
       const parsed = parseAttempts(readFileSync(log, "utf8"));
       expect(parsed.ok).toBe(true);
@@ -715,7 +723,7 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
         "(no test frame on the stack; called from helper.ts:1)",
         "b.test.ts (outside any case: a hook or the top level)",
       ]);
-    });
+    }, NESTED_RUN_MS);
 
     test("the generated conformity test runs the probe through the preload's owner function, and the declared list names that file", () => {
       const generated = generateConformityTest(ROOT);
@@ -732,9 +740,20 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
       writeFileSync(join(clean, "fixture.test.ts"), fixture);
       const env = { ...process.env };
       delete env.NO_NETWORK_ATTEMPTS;
-      const r = spawnSync("bun", ["test", "--preload", join(ROOT, "lib/no-network-preload.ts"), "fixture.test.ts"], { cwd: clean, encoding: "utf8", env });
+      const r = nestedBunTest(["--preload", join(ROOT, "lib/no-network-preload.ts"), "fixture.test.ts"], { cwd: clean, env });
       expect(r.status).toBe(0);
       expect(readdirSync(clean)).toEqual(["fixture.test.ts"]);
-    });
+    }, NESTED_RUN_MS);
+
+    test("the helper gives a fixture case room for a lookup that waits out a retry (#4486)", () => {
+      const d = mkdtempSync(join(tmpdir(), "rungate-no-network-slow-"));
+      writeFileSync(join(d, "slow.test.ts"), [
+        `import { test } from "bun:test";`,
+        `test("waits", async () => { await new Promise((r) => setTimeout(r, 6000)); });`,
+        ``,
+      ].join("\n"));
+      const r = nestedBunTest(["slow.test.ts"], { cwd: d });
+      expect(r.status).toBe(0);
+    }, NESTED_RUN_MS);
   });
 });
