@@ -1,17 +1,17 @@
 ---
 doc-type: adr
-status: proposed
+status: accepted
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # ADR-052 — A repeated finding past the round cap goes to a ruling
 
 ## Status
 
-**Proposed, 2026-12-11.** Jason decides; he merges it. Written by worker rg-w502 on #4400, from his answer of 2026-12-11 (D1, option A, https://github.com/hornjason/agent-workbench/issues/741#issuecomment-7628260372): "Past the 3-round cap, a finding that repeats on unchanged code goes to Ops or the Decisions agent instead of Jason (an ADR, his to merge)."
+**Accepted, 2026-12-12.** Jason accepted all six Decisions as written on PR #4402: "Accept all six (Recommended)" (https://github.com/hornjason/rungate/pull/4402#issuecomment-7639452091), with Decision 4's account question answered "no separate account now". He merges it. Proposed 2026-12-11. Written by worker rg-w502 on #4400, from his answer of 2026-12-11 (D1, option A, https://github.com/hornjason/agent-workbench/issues/741#issuecomment-7628260372): "Past the 3-round cap, a finding that repeats on unchanged code goes to Ops or the Decisions agent instead of Jason (an ADR, his to merge)."
 
-`status: proposed` is the hold: `closing-references` refuses an ADR that carries a plan and still says `proposed`, so this pull request cannot merge until Jason agrees on it and the author sets `accepted` (alignment-process step 2, `/dry-run` until then). Each Decision below carries a proposed default; he accepts, edits or drops it on the pull request. The account question (Decision 4) stays open for him.
+`status: proposed` was the hold: `closing-references` refuses an ADR that carries a plan and still says `proposed`. Jason has now decided the defaults below, so the author set `accepted`; he merges (alignment-process step 2).
 
 ## Context
 
@@ -50,13 +50,13 @@ Each is a proposed default. Jason accepts, edits or drops it on the pull request
 1. **What "unchanged" is measured against — proposed.** The finding's repeat key (file plus normalised cited-line text, the key waiver condition b and CRC-N8 already use) is the same in the raising round and the current round, and the diff between the two reviewed commits has no hunk inside the cited line's enclosing function (`functionAt` in `lib/ai-review-waiver.ts`). The raising commit is read from the ledger, or from the CRC-N8 thread when the ledger has evicted it. A commit that cannot be read, or a line in no function, refuses UNMEASURED. **Other candidates for Jason to choose from:** (a) the cited lines' blame, which reads "unchanged" as no commit touching those lines since the raising round; (b) the diff hunk alone, without the function span, the same reading in diff form. Both are looser than the function span: an edit two lines above the cited line that changes what it means leaves the cited line "unchanged" and lifts the hold.
 2. **Who rules, and what a ruling produces — proposed.** The shepherd posts `Decision needed:` as it does today, and the Decisions agent rules. An in-scope ruling keeps the finding blocking, and the shepherd re-scopes per rule 5. An out-of-scope ruling has Ops file a successor issue that quotes the finding's `file:line`, and waives that finding on this pull request only.
 3. **Which route carries the waiver — proposed.** The `ai-review-override` waiver, with a repeat condition that replaces condition b's refusal for findings that meet the trigger. **Alternative to record:** the split route (#3891) with its exact-quote condition relaxed to the unchanged-code reading. It is the smaller change to the gate's reading but it leaves the finding "still reported" under a reply nobody can tell from the shepherd's, and it blocks again when #N closes, so a ruling that carries a successor loses the waiver the moment the successor ships.
-4. **Who may apply it — proposed; the account question stays open.** The account overlap above means `RUNGATE_AI_REVIEW_WAIVER_ACTORS` alone cannot prove the Decisions agent ruled. The waiver comment must link a Decisions ruling comment on the pull request's issue, and the waiver script checks that link. Whether the Decisions agent should post as an account of its own, so an allow-list can mean something, is Jason's.
+4. **Who may apply it — accepted; no separate account now (Jason, 2026-12-12).** The account overlap above means `RUNGATE_AI_REVIEW_WAIVER_ACTORS` alone cannot prove the Decisions agent ruled. The waiver comment must link a Decisions ruling comment on the pull request's issue, and the waiver script checks that link. Jason answered the account question "no separate account now": the Decisions agent keeps posting as `rungate-bot`, and the link check stands in for an allow-list.
 5. **Limits — proposed.** The route shares the 2-in-24-hours cap, keeps `AI_REVIEW_WAIVABLE_KINDS` unchanged (Jason widens it), covers the ai-review check only, never auto-merges (CRC-F6), and leaves `test` required.
 6. **What stays Jason's — proposed.** Widening kinds, raising the daily cap, and any finding of `critical` severity.
 
 ## Not decided here
 
-- Whether the Decisions agent gets an account of its own (Decision 4), and a change to `RUNGATE_AI_REVIEW_WAIVER_ACTORS` if it does.
+- A separate account for the Decisions agent, and a change to `RUNGATE_AI_REVIEW_WAIVER_ACTORS` with it (Decision 4: not now).
 - The fleetglass side. The LOOP line and the shepherd's `Decision needed:` already exist there (Context); this ADR changes the gate in this repository only, and a consumer takes it with a release and a re-scaffold.
 - The `AI_REVIEW_WAIVABLE_KINDS` list and the daily cap. Both stay as they are.
 
