@@ -620,7 +620,11 @@ function assignmentIndex(sf: ts.SourceFile, checker: ts.TypeChecker): Map<ts.Sym
   const visit = (n: ts.Node): void => {
     if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
       const assigned = checker.getSymbolAtLocation(n.left);
-      if (assigned) index.set(assigned, [...(index.get(assigned) ?? []), n.right]);
+      if (assigned) {
+        const rights = index.get(assigned);
+        if (rights) rights.push(n.right);
+        else index.set(assigned, [n.right]);
+      }
     }
     ts.forEachChild(n, visit);
   };
