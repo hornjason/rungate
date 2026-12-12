@@ -344,3 +344,60 @@ describe("#2609: a RepoRails CLI that is still installing is not read as broken"
     }
   }, 30_000);
 });
+
+/**
+ * #4467: RepoRails' timeout ends the whole check it started, not only `npx`.
+ *
+ * On nuc01 the 60 s timeout signalled only `npx`; the `ails` python process
+ * further down (npx → uv → ails) outlived it, re-parented to init, held a
+ * finished worktree open for half an hour. The fake `npx` here starts a
+ * sleeping grandchild and never exits, the same shape. It goes on a
+ * SUBPROCESS's PATH, never this process's, as in the #2609 case above.
+ */
+describe("#4467: the RepoRails timeout leaves no process of the check behind", () => {
+  function processAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  test("a check that hangs is read as null and its grandchild is gone", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4467-hung-check-"));
+    let grandchild = 0;
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const pidFile = join(dir, "grandchild.pid");
+      writeFileSync(
+        join(bin, "npx"),
+        `#!/bin/sh\nsleep 300 &\necho $! > ${JSON.stringify(pidFile)}\nwait\n`,
+      );
+      chmodSync(join(bin, "npx"), 0o755);
+      const script = join(dir, "run.ts");
+      writeFileSync(
+        script,
+        `import { runRepoRailsOne } from ${JSON.stringify(join(import.meta.dir, "..", "lib", "compliance.ts"))};\n` +
+          `console.log(JSON.stringify(await runRepoRailsOne("x.md", 1000)));\n`,
+      );
+      const run = Bun.spawn([process.execPath, script], {
+        env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const out = (await new Response(run.stdout).text()).trim();
+      await run.exited;
+      grandchild = Number(readFileSync(pidFile, "utf-8").trim());
+      expect(grandchild, "the fake npx never recorded its grandchild").toBeGreaterThan(1);
+      expect(out.split("\n").pop()).toBe("null");
+      // Give the kernel a moment to reap; the group kill is synchronous, the exit is not.
+      for (let i = 0; i < 20 && processAlive(grandchild); i++) await Bun.sleep(50);
+      expect(processAlive(grandchild), `grandchild ${grandchild} outlived the timeout`).toBe(false);
+    } finally {
+      if (grandchild > 1 && processAlive(grandchild)) process.kill(grandchild, "SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+});
