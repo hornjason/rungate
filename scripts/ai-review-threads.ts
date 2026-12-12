@@ -376,7 +376,7 @@ if (unreasoned.status === "UNMEASURED") {
       `could not be read, so they are not reported this round`,
   );
 } else {
-  const report = unreasonedReport(unreasoned.unreasoned, comment.existing);
+  const report = unreasonedReport(unreasoned.unreasoned, comment.existing, { repo: `${parsed.owner}/${parsed.repo}`, pr: parsed.pr });
   if (report === null) {
     console.log(`${COMMAND}: ${unreasoned.unreasoned.length} thread(s) resolved with no stated reason, all reported already`);
   } else {
