@@ -15,6 +15,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { humanSteps, planProtection, type HumanStepProbes, type HumanStepReadings, type Run } from "../lib/scaffold/human-steps";
+import { closureText } from "./helpers/ai-review-scaffold-modules";
 import {
   NOTHING_OWED,
   SETUP_STEPS,
@@ -617,7 +618,7 @@ describe("SC-2842: the waiver-actors row reads RUNGATE_AI_REVIEW_WAIVER_ACTORS a
     const step = SETUP_STEPS.find(s => s.key === "waiver-actors")!;
     expect(step.who).toBe("person");
     expect(step.title).toContain(AI_REVIEW_WAIVER_ACTORS_VARIABLE);
-    const src = readFileSync(join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts"), "utf-8");
+    const src = closureText();
     expect(src).toContain(`vars.${AI_REVIEW_WAIVER_ACTORS_VARIABLE}`);
   });
 

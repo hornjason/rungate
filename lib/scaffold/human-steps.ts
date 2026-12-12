@@ -242,13 +242,33 @@ export function settingsAsked(root: string): SettingsAsked {
  */
 export function upgradeOwedLines(before: SettingsAsked, after: SettingsAsked, slug: string, branch: string): string[] {
   const lines: string[] = [];
+  // The names come from workflow files on the PR head, and an admin pastes these lines into a shell:
+  // a name outside this alphabet is never echoed, it is reported as UNMEASURED instead.
+  const plainCheck = /^[A-Za-z0-9._ /:@+()-]+$/;
+  const plainBranch = /^[A-Za-z0-9._/-]+$/;
+  const plainVariable = /^[A-Za-z0-9_]+$/;
+  const plainSlug = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+  const unplain = (what: string): string =>
+    `# UNMEASURED: ${what} is not a plain name, so no command is printed for it; read the workflow files in the upgrade pull request`;
+  if (!plainSlug.test(slug) || !plainBranch.test(branch)) {
+    const owed = after.checks.some(c => !before.checks.includes(c)) || after.variables.some(v => !before.variables.includes(v));
+    return owed ? [unplain("the repository or branch")] : [];
+  }
   for (const check of after.checks.filter(c => !before.checks.includes(c))) {
+    if (!plainCheck.test(check)) {
+      lines.push(unplain("a required check's name"));
+      continue;
+    }
     lines.push(
       `gh api -X POST repos/${slug}/branches/${branch}/protection/required_status_checks/contexts -f 'contexts[]=${check}'` +
         `   # require ${check} on ${branch}; a 404 means ${branch} requires no checks yet, so add the rule in Settings → Branches`,
     );
   }
   for (const name of after.variables.filter(v => !before.variables.includes(v))) {
+    if (!plainVariable.test(name)) {
+      lines.push(unplain("a variable's name"));
+      continue;
+    }
     lines.push(`gh variable set ${name} -R ${slug} --body <value>   # the upgraded workflows read vars.${name}`);
   }
   return lines;

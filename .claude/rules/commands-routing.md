@@ -1,4 +1,3 @@
-| `upgrade-owed` | What a rungate upgrade asks of the repository settings that the tree before it did not: required checks and variables |
 ---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
 paths:
@@ -6,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: b53694ef287c6013
+generated-sha: 283d8d3623c7ec74
 ---
 
 ## Command Routing
@@ -52,6 +51,7 @@ Generated from the CLI's command registry. Run one as
 | `specs-changed` | Whether specs/ changed between the last successful specs-placed run and main |
 | `board-intake-move` | Move a board item to a column, verified in the item and in the board's search index |
 | `unaccounted-work` | Undone work declared in prose that no open issue covers |
+| `upgrade-owed` | What a rungate upgrade asks of the repository settings that the tree before it did not: required checks and variables |
 | `intake` | Run each intake source and print its reading, MEASURED or UNMEASURED |
 | `feature-map` | Render a feature manifest as one self-contained page of overview and drill-down cards |
 | `revert-rate` | Reverts per merge over a window, beside the git command |

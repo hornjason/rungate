@@ -152,7 +152,7 @@ if [ -z "$(git status --porcelain)" ]; then
   exit 0
 fi
 if [ -f "$before" ]; then
-  (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} report "$root" --before "$before" --repo "$GITHUB_REPOSITORY" --branch "$DEFAULT_BRANCH" --out "$owed") || rm -f "$owed"
+  (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} report "$root" --before "$before" --repo "$GITHUB_REPOSITORY" --branch "$DEFAULT_BRANCH" --out "$owed") || { rm -f "$owed"; echo "::warning::UNMEASURED — ${PINNED_PACKAGE}@$new could not report the settings it asks for, so whether this upgrade owes a required check or a variable was not read."; }
 else
   echo "::warning::UNMEASURED — ${PINNED_PACKAGE}@$new could not take a snapshot of the settings it asks for, so whether this upgrade owes a required check or a variable was not read."
 fi

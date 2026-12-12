@@ -60,10 +60,16 @@ if (mode === "snapshot") {
   } catch (e) {
     refuse(`the snapshot ${beforeFile} could not be read (${(e as Error).message})`);
   }
-  const body = upgradeOwedComment(upgradeOwedLines(before!, asked, repo!, branch!));
-  if (body === null) {
+  const owed = upgradeOwedComment(upgradeOwedLines(before!, asked, repo!, branch!));
+  if (owed === null) {
     console.log("The upgrade adds no required check and no variable; nothing owed.");
   } else {
+    // A workflow the tree before could not read makes every check it holds look new: say so in the comment, not only on stderr.
+    const unread = Array.isArray(before!.unreadable) ? before!.unreadable : [];
+    const body =
+      unread.length === 0
+        ? owed
+        : `${owed}\nUNMEASURED: the tree before this upgrade could not be fully read (${unread.join("; ")}), so a line above may already be set.\n`;
     writeFileSync(out!, body);
     console.log(body);
   }

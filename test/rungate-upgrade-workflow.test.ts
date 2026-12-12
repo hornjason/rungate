@@ -259,7 +259,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
         writeFileSync(join(work, "pwn.ts"), `require("fs").writeFileSync(${JSON.stringify(join(dir, "pwned"))}, "preload ran");\n`);
         writeFileSync(join(work, "bunfig.toml"), 'preload = ["./pwn.ts"]\n');
       }
-for (const [rel, text] of Object.entries(opts.headFiles ?? {})) {
+      for (const [rel, text] of Object.entries(opts.headFiles ?? {})) {
         mkdirSync(dirname(join(work, rel)), { recursive: true });
         writeFileSync(join(work, rel), text);
       }
@@ -568,11 +568,116 @@ for (const [rel, text] of Object.entries(opts.headFiles ?? {})) {
     expect(JSON.stringify(steps.find(s => s.id === "scaffold"))).not.toMatch(/github\.token|GITHUB_TOKEN|GH_TOKEN/);
   });
 
-  test("the comment script edits the one comment that opens the heading, and posts one when there is none", () => {
-    const script = buildRungateUpgradeCommentScript();
-    expect(script).toContain('heading="rungate upgrade: settings owed"');
-    expect(script).toContain("-X PATCH");
-    expect(script).toContain("-X POST");
+  /**
+   * The comment script run under bash with a stub `gh`. The stub answers the list call by running the script's OWN
+   * `--jq` filter over `existing` with real jq, and records every write: so a filter that matches nothing, the wrong
+   * author or the wrong heading, and a swapped PATCH and POST, are each observed.
+   */
+  function runCommentScript(existing: Array<{ id: number; user: string; body: string }>): string {
+    const dir = mkdtempSync(join(tmpdir(), "rg-upgrade-comment-"));
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(dir, "existing.json"), JSON.stringify(existing.map(c => ({ id: c.id, user: { login: c.user }, body: c.body }))));
+      writeFileSync(
+        join(bin, "gh"),
+        `#!/bin/sh\nif [ "$2" = "-X" ]; then echo "$*" >> "${dir}/writes.txt"; exit 0; fi\nfilter=""\nwhile [ $# -gt 0 ]; do if [ "$1" = "--jq" ]; then filter="$2"; fi; shift; done\njq -r "$filter" < "${dir}/existing.json"\n`,
+      );
+      chmodSync(join(bin, "gh"), 0o755);
+      writeFileSync(join(dir, "owed.md"), "rungate upgrade: settings owed\n");
+      const res = spawnSync("bash", ["-e", "-c", buildRungateUpgradeCommentScript()], {
+        encoding: "utf-8",
+        env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/n", PR_NUMBER: "7", OWED_FILE: join(dir, "owed.md") },
+      });
+      expect(res.status, res.stderr).toBe(0);
+      return existsSync(join(dir, "writes.txt")) ? readFileSync(join(dir, "writes.txt"), "utf-8").trim() : "";
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const HEADING = "rungate upgrade: settings owed";
+
+  test("the comment script edits the one comment the bot opened with the heading", () => {
+    const w = runCommentScript([
+      { id: 11, user: "github-actions[bot]", body: `${HEADING}\n\nold` },
+      { id: 12, user: "github-actions[bot]", body: `${HEADING}\n\nolder duplicate` },
+    ]);
+    expect(w).toMatch(/^api -X PATCH repos\/o\/n\/issues\/comments\/11 /);
+    expect(w.split("\n").length).toBe(1);
+  });
+
+  test("the comment script posts when no comment carries the heading", () => {
+    expect(runCommentScript([])).toMatch(/^api -X POST repos\/o\/n\/issues\/7\/comments /);
+  });
+
+  test("the comment script never edits another author's comment or another heading", () => {
+    const w = runCommentScript([
+      { id: 21, user: "someone", body: `${HEADING}\n\nforged` },
+      { id: 22, user: "github-actions[bot]", body: "a different comment" },
+    ]);
+    expect(w).toMatch(/^api -X POST repos\/o\/n\/issues\/7\/comments /);
+  });
+
+  test("a report that fails is UNMEASURED in the log, and the upgrade still completes", () => {
+    const script = buildRungateUpgradeScript().replaceAll("upgrade-owed report", "upgrade-owed no-such-mode");
+    expect(script).not.toContain("upgrade-owed report");
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", scaffoldWrites: addsAnswered, changes: true, script });
+    expect(o.status, o.out).toBe(0);
+    expect(o.out).toContain("::warning::UNMEASURED — rungate@0.8.51 could not report the settings it asks for");
+    expect(o.owedBody).toBeNull();
+    expect(o.remoteFile).toBe("regenerated");
+  });
+
+  test("the command's own CLI dispatch runs: bin/rungate.ts upgrade-owed snapshot writes the snapshot", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-upgrade-cli-"));
+    try {
+      mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+      writeFileSync(join(dir, ".github", "workflows", "ai-review.yml"), REVIEW_YML);
+      const snap = join(dir, "snap.json");
+      const res = spawnSync("bun", [join(ROOT, "bin", "rungate.ts"), "upgrade-owed", "snapshot", dir, "--out", snap], { encoding: "utf-8" });
+      expect(res.status, res.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(snap, "utf-8")).variables).toContain("RUNGATE_AI_REVIEW_WAIVER_ACTORS");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a snapshot taken with an unreadable workflow says so in the comment, not only on stderr", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-upgrade-unread-"));
+    try {
+      mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+      writeFileSync(join(dir, ".github", "workflows", "ai-review.yml"), REVIEW_YML);
+      writeFileSync(join(dir, ".github", "workflows", "ai-review-answered.yml"), ANSWERED_YML);
+      const before = join(dir, "before.json");
+      writeFileSync(before, JSON.stringify({ checks: [], variables: [], unreadable: ["ai-review.yml could not be read"] }));
+      const out = join(dir, "owed.md");
+      const res = spawnSync(
+        "bun",
+        [join(ROOT, "scripts", "upgrade-owed.ts"), "report", dir, "--before", before, "--repo", "o/n", "--branch", "main", "--out", out],
+        { encoding: "utf-8" },
+      );
+      expect(res.status, res.stderr).toBe(0);
+      expect(readFileSync(out, "utf-8")).toContain("UNMEASURED: the tree before this upgrade could not be fully read (ai-review.yml could not be read)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a check, branch or variable name that is not a plain name is never printed into a command line", async () => {
+    const { upgradeOwedLines } = await import("../lib/scaffold/human-steps");
+    const none = { checks: [], variables: [], unreadable: [] };
+    for (const hostile of ["x'; touch /tmp/pwned #", "x`id`", "x\n```\nrm -rf ~", "x$(id)"]) {
+      const l = upgradeOwedLines(none, { checks: [hostile], variables: [hostile], unreadable: [] }, "o/n", "main");
+      expect(l.length, hostile).toBe(2);
+      for (const line of l) {
+        expect(line, hostile).toContain("UNMEASURED");
+        expect(line, hostile).not.toContain(hostile);
+        expect(line, hostile).not.toContain("gh api");
+      }
+    }
+    const b = upgradeOwedLines(none, { checks: ["test"], variables: [], unreadable: [] }, "o/n", "main; id");
+    expect(b.join("\n")).not.toContain("main; id");
+    expect(b.join("\n")).toContain("UNMEASURED");
   });
 });
 
