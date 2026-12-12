@@ -480,7 +480,10 @@ export function probeComplianceTools(
       continue;
     }
     const [command, ...args] = COMPLIANCE_TOOL_PROBE_ARGV[tool];
-    probes[tool] = probeExternalTool(command, args, { timeoutMs: COMPLIANCE_TOOL_PROBE_TIMEOUT_MS[tool] });
+    probes[tool] = probeExternalTool(command, args, {
+      timeoutMs: COMPLIANCE_TOOL_PROBE_TIMEOUT_MS[tool],
+      killGroup: tool === "reporails",
+    });
   }
   return probes;
 }

@@ -71,6 +71,13 @@ export interface ToolProbe {
 
 export interface ToolProbeOptions {
   timeoutMs?: number;
+  /**
+   * Run the probe as the leader of its own process group and KILL the whole
+   * group once it returns, so a timeout ends what the command started and not
+   * only the command (#4467: `npx` → uv → `ails`). Off by default: a detached
+   * probe no longer shares its caller's terminal.
+   */
+  killGroup?: boolean;
 }
 
 /**
@@ -114,10 +121,18 @@ export function probeExternalTool(command: string, args: string[] = [], opts?: T
       timeout: opts?.timeoutMs ?? TOOL_PROBE_TIMEOUT_MS,
       stdout: "pipe",
       stderr: "pipe",
+      ...(opts?.killGroup && process.platform !== "win32" ? { detached: true } : {}),
     });
     exitCode = typeof result.exitCode === "number" ? result.exitCode : null;
     stdout = result.stdout?.toString() ?? "";
     stderr = result.stderr?.toString() ?? "";
+    if (opts?.killGroup && process.platform !== "win32" && typeof result.pid === "number" && result.pid > 1) {
+      try {
+        process.kill(-result.pid, "SIGKILL");
+      } catch {
+        // the group is already gone
+      }
+    }
   } catch (e) {
     // No process was created at all. That is the one condition that means the
     // tool is not here, and it is why this branch is not merged with a

@@ -38,7 +38,7 @@ import {
   type FileScore,
 } from "../lib/compliance";
 import { structuralCut } from "../lib/source-slice";
-import { TOOL_PROBE_TIMEOUT_MS, toolProbe, type ToolProbe, type ToolProbeOutcome } from "../lib/tool-probe";
+import { TOOL_PROBE_TIMEOUT_MS, probeExternalTool, toolProbe, type ToolProbe, type ToolProbeOutcome } from "../lib/tool-probe";
 
 /**
  * The one case here that reaches a real spawn needs longer than the probe it
@@ -399,6 +399,44 @@ describe("#4467: the RepoRails timeout leaves no process of the check behind", (
     } finally {
       run?.kill();
       if (grandchild > 1 && processAlive(grandchild)) process.kill(grandchild, "SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+});
+
+describe("#4467: the RepoRails probe's timeout leaves no process of the probe behind", () => {
+  test("killGroup ends the grandchild of a probe that hangs; without it the grandchild lives", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4467-hung-probe-"));
+    const pids: number[] = [];
+    try {
+      const alive = (pid: number): boolean => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      for (const killGroup of [false, true]) {
+        const pidFile = join(dir, `gc-${killGroup}.pid`);
+        const sh = join(dir, `probe-${killGroup}.sh`);
+        writeFileSync(sh, `#!/bin/sh\nsleep 300 &\necho $! > ${JSON.stringify(pidFile)}\nwait\n`);
+        chmodSync(sh, 0o755);
+        probeExternalTool(sh, [], { timeoutMs: 500, killGroup });
+        const gc = Number(readFileSync(pidFile, "utf-8").trim());
+        pids.push(gc);
+        const deadline = Date.now() + 2_000;
+        while (Date.now() < deadline && alive(gc)) Bun.sleepSync(50);
+        expect(alive(gc), `killGroup=${killGroup}: grandchild ${gc}`).toBe(!killGroup);
+      }
+    } finally {
+      for (const p of pids) {
+        try {
+          process.kill(p, "SIGKILL");
+        } catch {
+          // gone
+        }
+      }
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
