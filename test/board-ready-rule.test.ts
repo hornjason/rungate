@@ -67,6 +67,7 @@ import {
   needsCriterionLine,
   needsCriterionRefusal,
   rankableFromRestIssue,
+  servesCriterionLine,
   withoutHeldLabels,
   heldByLabelLines,
   withoutDaOwnedFiles,
@@ -78,6 +79,7 @@ import {
   type WorkNextFacts,
   type Rankable,
 } from "../lib/board-ready-rule";
+import { readyLaneOrder, workStatusCandidates } from "../lib/work-status";
 import { NEEDS_CRITERION_LABEL } from "../lib/board-mirror";
 import { issueFilesReading } from "../lib/issue-file-overlap";
 // #1905's premise lives in another module, so it is imported and asserted
@@ -2458,5 +2460,63 @@ describe("#4165: a card whose Files section names a DA-owned file is not promote
     expect(script.indexOf("readFilesOf(afterLabels")).toBeGreaterThan(-1);
     expect(script.indexOf("readFilesOf(afterLabels")).toBeLessThan(script.indexOf("workNextReading("));
     expect(script).toContain("heldByDaOwnedLines(heldByDaOwned)");
+  });
+});
+
+describe("#4434: Ready ranks an issue that names an unticked criterion ahead of one that serves none", () => {
+  const UNTICKED = new Set(["ZQ-1", "ZQ-2"]);
+  const rest = (n: number, body: string, milestone = `${ENGINE} Phase 2`) =>
+    rankableFromRestIssue({ number: n, title: `issue ${n}`, body, milestone: { title: milestone }, labels: [] }, UNTICKED);
+  const order = (xs: Rankable[]) => [...xs].sort(readyOrderFor(ENGINE, NO_WORK_NEXT)).map(i => i.number);
+
+  test("rankableFromRestIssue reads true for a named unticked id, false for none and for a ticked one", () => {
+    expect(rest(1, "Moves ZQ-1.").servesUnticked).toBe(true);
+    expect(rest(2, "Criterion: serves no criterion").servesUnticked).toBe(false);
+    expect(rest(3, "Moves ZQ-9, which is ticked.").servesUnticked).toBe(false);
+  });
+
+  test("with no unticked set the field is unread (null), never false", () => {
+    expect(rankableFromRestIssue({ number: 1, title: "t", body: "ZQ-1" }).servesUnticked).toBeNull();
+    expect(rankableFromRestIssue({ number: 1, title: "t", body: "ZQ-1" }, null).servesUnticked).toBeNull();
+  });
+
+  test("in one phase, the issue naming an unticked criterion goes first, though it is newer", () => {
+    expect(order([rest(5, "serves no criterion"), rest(9, "Moves ZQ-2.")])).toEqual([9, 5]);
+  });
+
+  test("it never crosses a phase: an earlier phase that serves none still goes first", () => {
+    expect(order([rest(5, "serves no criterion", `${ENGINE} Phase 1`), rest(9, "Moves ZQ-2.", `${ENGINE} Phase 2`)])).toEqual([5, 9]);
+  });
+
+  test("two unread, or two of the same reading, fall through to unblocks and number", () => {
+    expect(order([item(8, 2), item(3, 2)])).toEqual([3, 8]);
+    expect(order([rest(8, "ZQ-1"), rest(3, "ZQ-2")])).toEqual([3, 8]);
+  });
+
+  test("servesCriterionLine counts the ready issues that serve one, and says UNMEASURED when none was read", () => {
+    expect(servesCriterionLine([rest(1, "ZQ-1"), rest(2, "serves no criterion"), rest(3, "ZQ-2")])).toContain("2 of 3");
+    expect(servesCriterionLine([item(1, 2), item(2, 2)])).toContain("UNMEASURED");
+    expect(servesCriterionLine([])).toContain("0 of 0");
+  });
+});
+
+describe("#4434: work-status hands the specs' unticked ids to the ranking", () => {
+  test("workStatusCandidates carries servesUnticked through, and readyLaneOrder orders by it", () => {
+    const issues = [
+      { number: 5, title: "a", body: "serves no criterion", milestone: { title: `${ENGINE} Phase 2` }, labels: [] },
+      { number: 9, title: "b", body: "Moves ZQ-2.", milestone: { title: `${ENGINE} Phase 2` }, labels: [] },
+    ];
+    const got = workStatusCandidates(issues, [], undefined, new Set(["ZQ-2"])).candidates;
+    expect(got.map(r => [r.number, r.servesUnticked])).toEqual([[5, false], [9, true]]);
+    expect(readyLaneOrder(issues, ENGINE, NO_WORK_NEXT, new Set(["ZQ-2"])).map(i => i.number)).toEqual([9, 5]);
+    expect(readyLaneOrder(issues, ENGINE, NO_WORK_NEXT).map(i => i.number)).toEqual([5, 9]);
+  });
+
+  test("the script reads the sweep, passes it to both orderers, and prints the count", () => {
+    const code = readFileSync(join(import.meta.dir, "..", "scripts/work-status.ts"), "utf-8");
+    expect(code).toContain("specCriteriaIn(ROOT)");
+    expect(code).toContain("servesCriterionLine(scope.drawn)");
+    expect(code).toMatch(/\.files,\n\s+unticked,\n\);/);
+    expect(code).toMatch(/workNext\.honoured,\n\s+unticked,\n\);/);
   });
 });

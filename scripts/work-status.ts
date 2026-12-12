@@ -94,9 +94,11 @@ import {
   readyCap,
   readyDepth,
   needsCriterionLine,
+  servesCriterionLine,
   workNextReading,
   type Throughput,
 } from "../lib/board-ready-rule";
+import { specCriteriaIn } from "../lib/board-mirror";
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
@@ -935,10 +937,16 @@ const pickable = open.filter((i: any) =>
 // A DA-owned file named only in a trusted marked comment counts (#3192), so the
 // comments are read first; the later attach reads only what is still unread.
 await attachFileComments([pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
+// #4434: the ids whose box is not ticked, so Ready ranks an issue naming one ahead of
+// one that serves none. An unreadable spec sweep is `null`: the order is unchanged.
+const specSweep = specCriteriaIn(ROOT);
+const unticked: ReadonlySet<string> | null =
+  specSweep.reading === "MEASURED" ? new Set(specSweep.specs.flatMap(s => s.unticked)) : null;
 const heldCandidates = workStatusCandidates(
   pickable,
   readHoldLabels(ROOT),
   (i: any) => issueFilesReading(i.body ?? "", i.fileComments).files,
+  unticked,
 );
 const candidateRankables = heldCandidates.candidates;
 // The ENGINE milestone family, from this project's own config (#1943).
@@ -987,6 +995,7 @@ const readyNow = readyLaneOrder(
   open.filter((i: any) => status.get(i.number) === "Ready"),
   enginePrefix,
   workNext.honoured,
+  unticked,
 );
 // #3192: an issue whose body names no files may name them in a marked comment
 // from a trusted author — the only way to name a criterion-successor issue's
@@ -1055,6 +1064,7 @@ const active = activeMilestone(
   enginePrefix,
 );
 const scope = readyScopeLines(candidateRankables, active, enginePrefix, workNext.honoured, pickable.length);
+console.log(servesCriterionLine(scope.drawn));
 console.log(`\n  Focus: ${active.why}`);
 for (const line of scope.lines) console.log(line);
 for (const line of heldCandidates.daOwnedLines) console.log(line);

@@ -762,10 +762,12 @@ export function workStatusCandidates(
   holdLabels: readonly string[],
   // The files an issue names, body or trusted marked comment (`issueFilesReading`).
   filesOf?: (issue: any) => readonly string[],
+  // #4434: the ids whose box is not ticked; `null` leaves the order as it was.
+  unticked: ReadonlySet<string> | null = null,
 ): { candidates: Rankable[]; daOwnedLines: string[] } {
   const byNumber = new Map<number, any>(pickable.map(i => [i.number as number, i]));
   const bodies = new Map<number, string>(pickable.map(i => [i.number as number, typeof i.body === "string" ? i.body : ""]));
-  const { kept } = withoutHeldLabels(pickable.map(rankableFromRestIssue), holdLabels);
+  const { kept } = withoutHeldLabels(pickable.map(i => rankableFromRestIssue(i, unticked)), holdLabels);
   const { kept: candidates, held } = withoutDaOwnedFiles(
     kept,
     n => bodies.get(n),
@@ -1174,9 +1176,10 @@ export function readyLaneOrder<T>(
   issues: readonly T[],
   enginePrefix: string | null,
   honoured: ReadonlySet<number>,
+  unticked: ReadonlySet<string> | null = null,
 ): T[] {
   const cmp = readyOrderFor(enginePrefix, honoured);
-  return [...issues].sort((a, b) => cmp(rankableFromRestIssue(a), rankableFromRestIssue(b)));
+  return [...issues].sort((a, b) => cmp(rankableFromRestIssue(a, unticked), rankableFromRestIssue(b, unticked)));
 }
 
 export function readyViewLines(view: StatusView): string[] {
