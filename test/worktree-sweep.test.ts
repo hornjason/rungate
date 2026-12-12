@@ -181,6 +181,20 @@ describe("#4462: a worktree is held only by a process that has it open by its ow
     expect(heldNow(WT, stub(new Error("spawn failed"))).held).toBe(true);
   });
 
+  test("a confirmation killed, timed out or truncated mid-listing reads held, whatever it printed", () => {
+    const partial = names(OTHER, "/dev/null");
+    for (const extra of [{ signal: "SIGTERM" }, { code: "ENOBUFS" }, { code: "ETIMEDOUT" }]) {
+      const out = heldNow(WT, stub(Object.assign(new Error("x"), extra, { stdout: partial })));
+      expect(out.held).toBe(true);
+      expect(out.why).toBe("held by bun[3399070]");
+    }
+  });
+
+  test("a name lsof printed as unreadable is not a name, so the pid stays held", () => {
+    const out = heldNow(WT, stub(names(OTHER, "/proc/3399070/cwd (readlink: Permission denied)")));
+    expect(out.held).toBe(true);
+  });
+
   test("a listing that names no pid still reads held", () => {
     const out = heldNow(WT, stub(names(OTHER), `n${WT}/x\n`));
     expect(out).toEqual({ held: true, why: "a process holds a file under it" });

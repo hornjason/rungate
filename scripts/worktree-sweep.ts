@@ -129,7 +129,9 @@ export interface Holder { pid: string; command: string }
  * listed pid is therefore confirmed by its own open names, cwd included: it
  * holds the worktree only if one of them is under the worktree's path. A
  * confirmation that cannot be read keeps the answer held, so the check never
- * errs toward removal.
+ * errs toward removal. Accepted window: a `+D` listing that lsof printed on a
+ * non-zero exit (routine on Linux) is taken as complete, so a holder lsof
+ * itself failed to list is missing from it, as it already was before this.
  */
 export function heldNow(path: string, run: LsofRunner = runLsof): { held: boolean; why?: string; holders?: Holder[] } {
   let listing: string;
@@ -169,10 +171,16 @@ function confirmedElsewhere(pid: string, roots: readonly string[], run: LsofRunn
   try {
     out = run(["-a", "-w", "-n", "-P", "-F", "n", "-p", pid]);
   } catch (e) {
-    out = String((e as { stdout?: string | Buffer }).stdout ?? "");
+    const err = e as { stdout?: string | Buffer; signal?: string | null; code?: string };
+    // A killed, timed-out or truncated read may have lost the very name that
+    // holds the worktree, so its partial output proves nothing: stay held.
+    if (err.signal || err.code === "ENOBUFS" || err.code === "ETIMEDOUT") return false;
+    out = String(err.stdout ?? "");
   }
   const names = out.split("\n").filter(l => l.startsWith("n")).map(l => l.slice(1));
   if (names.length === 0) return false; // unreadable, or the process is gone: stay held
+  // lsof's own placeholders for a name it could not read are not names.
+  if (names.some(n => /\((?:readlink|Permission denied)/.test(n))) return false;
   return !names.some(n => roots.some(r => n === r || n.startsWith(r.endsWith("/") ? r : `${r}/`)));
 }
 
