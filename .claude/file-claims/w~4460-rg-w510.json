@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4460-rg-w510",
+      "paths": [
+        "test/bash-write-guard.test.ts",
+        "test/unit/git-identity-isolation.test.ts"
+      ],
+      "issue": 4460
+    }
+  ]
+}
