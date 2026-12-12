@@ -456,6 +456,20 @@ export const RELEASE_TITLE = /^chore\(release\)[:(!]/i;
 export const RELEASE_ISSUE_TITLE = /^Release\s+v?\d+\.\d+\.\d+/i;
 
 /**
+ * #4421: `#<N> (<id>)` and `#<N> (<id>, <id>)` say what ANOTHER issue carries (a release issue's
+ * "what this release carries" list), not what this issue does. Drop the parenthesised ids of such a
+ * mention when `<N>` is not `issue`; an id the text names anywhere else is still read there, and the
+ * issue's own `#<issue> (<id>)` stays. Only the release-carrier check calls this, and only on the release issue (title `Release <semver>`): `criterionAnswer`
+ * and every other gate that asks the criterion question read the whole text.
+ */
+const OTHER_ISSUES_IDS = /#(\d+)\s*\(\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+(?:\s*,\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+)*\s*\)/g;
+
+function withoutOtherIssuesIds(issue: ClosedIssue, own: number): ClosedIssue {
+  const strip = (text: string) => text.replace(OTHER_ISSUES_IDS, (whole, n: string) => (Number(n) === own ? whole : `#${n}`));
+  return { ...issue, title: strip(issue.title), body: strip(issue.body) };
+}
+
+/**
  * #3888: a release closes the release issue filed for it (RELEASING.md step 0), never an
  * issue that carries a criterion. #3750 and #3768 were criterion-label carriers and also
  * a release's issue, so each release's merge closed a criterion's only open issue and
@@ -469,11 +483,12 @@ export function releaseCarriers(
   if (prTitle === null || !RELEASE_TITLE.test(prTitle.trim())) return [];
   return [...linkedIssues]
     .sort(([a], [b]) => a - b)
-    .map(([issue, body]) => ({
-      issue,
-      ids: criterionAnswer(body, criteria.ids).names.filter(id => criteria.unticked.includes(id)),
-      isReleaseIssue: RELEASE_ISSUE_TITLE.test(body.title.trim()),
-    }))
+    .map(([issue, body]) => {
+      const isReleaseIssue = RELEASE_ISSUE_TITLE.test(body.title.trim());
+      // #4421: the strip is for the release issue's "what this release carries" list only; any other linked issue is read whole.
+      const read = isReleaseIssue ? withoutOtherIssuesIds(body, issue) : body;
+      return { issue, ids: criterionAnswer(read, criteria.ids).names.filter(id => criteria.unticked.includes(id)), isReleaseIssue };
+    })
     .filter(c => c.ids.length > 0);
 }
 
