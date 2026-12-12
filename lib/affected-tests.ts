@@ -106,11 +106,53 @@ const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage"])
  * over-inclusion stays visible rather than becoming a number nobody can
  * explain.
  */
-const SWEEP_PATTERNS: Array<[string, RegExp]> = [
+export const SWEEP_PATTERNS: Array<[string, RegExp]> = [
   ["readdir", /\b(readdirSync|readdir|opendirSync|opendir)\s*\(/],
   ["glob", /\b(globSync|glob)\s*\(|\bGlob\b|\.scan\s*\(/],
   ["shell-enumeration", /\b(execSync|spawnSync|execFileSync)\s*\([^)]*?(grep\s+-r|git\s+grep|git\s+ls-files|\bfind\b|\bls\b)/],
+  // #4453: the same enumeration written as an argument array, which is how this tree lists its files:
+  // `spawnSync(["git", "ls-files", "-z"])`, `spawnSync(["git", "-C", dir, "grep", ...])`, the node form
+  // `spawnSync("git", ["grep", ...])`, or `["find", ...]` / `["ls", ...]`. The gap between `git` and the verb is
+  // bounded so a long unclosed array cannot make the scan quadratic.
+  [
+    "shell-enumeration-array",
+    /\b(?:execSync|spawnSync|execFileSync|execFile|spawn)\s*\(\s*(?:\[\s*["'`]git["'`]\s*,[^\]]{0,200}?["'`](?:ls-files|grep)["'`]|["'`]git["'`]\s*,\s*\[[^\]]{0,200}?["'`](?:ls-files|grep)["'`]|\[?\s*["'`](?:find|ls)["'`]\s*[,\]])/,
+  ],
+  // #4453: the same enumeration through a local git helper: `git(["ls-files", "-z"], top)`,
+  // `git(root, ["ls-files", "-z"])`, `git("grep", ...)`. The helper is named for git, and the verb is its first
+  // argument or the first after one leading argument, so the scan stays bounded.
+  [
+    "shell-enumeration-helper",
+    /\b\w{0,30}[gG]it\w{0,30}\s*\(\s*(?:[^()[\],]{1,80},\s*)?(?:\[\s*)?["'`](?:ls-files|grep)["'`]/,
+  ],
 ];
+
+/** #4453: does comment-stripped `code` enumerate a directory or the tracked tree, by any spelling in SWEEP_PATTERNS? */
+function matchesSweepPattern(code: string): boolean {
+  return SWEEP_PATTERNS.some(([, re]) => re.test(code));
+}
+
+/**
+ * #4453: the test files that walk the tree, read WITHOUT the import graph — so a caller routing for a diff
+ * whose changed files no import edge reaches (a state file, a spec) still gets every sweep. `affectedTests`
+ * reads this same set but returns nothing under UNMEASURED; this does not depend on the change set at all.
+ * Same rule as `affectedTests`: a test is a sweep when it matches a SWEEP_PATTERNS entry or joins a path
+ * from `import.meta.dir` whose segments are not all literals.
+ */
+export function sweepTests(root: string): string[] {
+  const out: string[] = [];
+  for (const f of sourceFiles(root)) {
+    if (!TEST_FILE.test(f)) continue;
+    let source: string;
+    try {
+      source = readFileSync(join(root, f), "utf-8");
+    } catch {
+      continue;
+    }
+    if (unresolvedModuleRelativeJoins(source).length > 0 || matchesSweepPattern(stripJsComments(source))) out.push(f);
+  }
+  return out.sort();
+}
 
 export interface AffectedTestsReading {
   /** `UNMEASURED` means run the full suite; `tests` is empty and means nothing. */
@@ -400,7 +442,7 @@ export function affectedTests(root: string, changed: string[]): AffectedTestsRea
     // runs too.
     const unresolved = unresolvedModuleRelativeJoins(source).length > 0;
     if (TEST_FILE.test(f)) {
-      if (unresolved || SWEEP_PATTERNS.some(([, re]) => re.test(code))) sweeps.push(f);
+      if (unresolved || matchesSweepPattern(code)) sweeps.push(f);
     } else if (unresolved) {
       opaque.push(f);
     }

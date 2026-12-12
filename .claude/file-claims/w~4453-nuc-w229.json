@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4453-nuc-w229",
+      "paths": [
+        "lib/affected-tests.ts",
+        "scripts/agent-test.ts",
+        "test/affected-tests.test.ts",
+        "test/agent-test.test.ts"
+      ],
+      "issue": 4453
+    }
+  ]
+}
