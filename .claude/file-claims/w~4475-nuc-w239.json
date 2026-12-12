@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4475-nuc-w239",
+      "paths": [
+        "lib/board-lane-health.ts",
+        "scripts/work-status.ts",
+        "test/board-lane-health.test.ts"
+      ],
+      "issue": 4475
+    }
+  ]
+}
