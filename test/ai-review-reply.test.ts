@@ -665,7 +665,7 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
     expect(r.out).toContain("T0 lib/x.ts:10 Open one reply");
     expect(r.out).toContain("T1 lib/x.ts:11 Open two resolve (answered)");
     expect(r.out).toContain("UNMEASURED");
-    expect(r.out).toContain("push");
+    expect(r.out.toLowerCase()).toContain("push");
     // #4483: the remedy says why a re-run is no remedy, so the word stays; the advice to re-run does not.
     expect(r.out.toLowerCase()).not.toContain("re-run the review");
     expect(r.out).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
