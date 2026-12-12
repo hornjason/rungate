@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4434-nuc-w220",
+      "paths": [
+        "lib/board-ready-rule.ts",
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/board-ready-rule.test.ts"
+      ],
+      "issue": 4434
+    }
+  ]
+}
