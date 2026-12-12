@@ -106,13 +106,18 @@ const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage"])
  * over-inclusion stays visible rather than becoming a number nobody can
  * explain.
  */
-const SWEEP_PATTERNS: Array<[string, RegExp]> = [
+export const SWEEP_PATTERNS: Array<[string, RegExp]> = [
   ["readdir", /\b(readdirSync|readdir|opendirSync|opendir)\s*\(/],
   ["glob", /\b(globSync|glob)\s*\(|\bGlob\b|\.scan\s*\(/],
   ["shell-enumeration", /\b(execSync|spawnSync|execFileSync)\s*\([^)]*?(grep\s+-r|git\s+grep|git\s+ls-files|\bfind\b|\bls\b)/],
-  // #4453: the same enumeration written as an argument array, which is how this tree lists its files
-  // (`Bun.spawnSync(["git", "ls-files", "-z"])`): `git` then `ls-files` or `grep` before the array closes, or `find`/`ls` first.
-  ["shell-enumeration-array", /\b(execSync|spawnSync|execFileSync|execFile|spawn)\s*\(\s*\[\s*(?:["'`]git["'`]\s*,[^\]]*?["'`](?:ls-files|grep)["'`]|["'`](?:find|ls)["'`]\s*[,\]])/],
+  // #4453: the same enumeration written as an argument array, which is how this tree lists its files:
+  // `spawnSync(["git", "ls-files", "-z"])`, `spawnSync(["git", "-C", dir, "grep", ...])`, the node form
+  // `spawnSync("git", ["grep", ...])`, or `["find", ...]` / `["ls", ...]`. The gap between `git` and the verb is
+  // bounded so a long unclosed array cannot make the scan quadratic.
+  [
+    "shell-enumeration-array",
+    /\b(?:execSync|spawnSync|execFileSync|execFile|spawn)\s*\(\s*(?:\[\s*["'`]git["'`]\s*,[^\]]{0,200}?["'`](?:ls-files|grep)["'`]|["'`]git["'`]\s*,\s*\[[^\]]{0,200}?["'`](?:ls-files|grep)["'`]|\[?\s*["'`](?:find|ls)["'`]\s*[,\]])/,
+  ],
 ];
 
 /** #4453: does comment-stripped `code` enumerate a directory or the tracked tree, by any spelling in SWEEP_PATTERNS? */

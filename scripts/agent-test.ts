@@ -12,7 +12,7 @@
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
  *
- * Three routers feed the line (#3996): the diff's own test files, the census
+ * Three routers feed the line (#3996; a fourth, #4453, is below): the diff's own test files, the census
  * (what the diff DID) and `scripts/text-dependents.ts` (tests that read the
  * changed text by an anchor literal, #1054), the last given the census's own
  * `--root` and `--base`. `--text-dependents <path>` names that script. One stderr
@@ -37,7 +37,7 @@
  * array spawn, a readdir, a glob): no edge reaches them, so whenever the diff changes any path they all join the
  * run, counted as `sweeps N` on the stderr line (a sweep another router chose is counted once).
  *
- * A fourth reading (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
+ * A reading of the added lines (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
  * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,
  * line and pattern. A finding makes the run exit 1 even when every test passes; `--regex-backtracking <path>`
  * names the script and `--print` does not run it. Its exit 2 prints UNMEASURED by name.

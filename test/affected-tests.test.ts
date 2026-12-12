@@ -25,7 +25,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSyn
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 
-import { affectedTests, sweepTests } from "../lib/affected-tests";
+import { affectedTests, sweepTests, SWEEP_PATTERNS } from "../lib/affected-tests";
 
 const made: string[] = [];
 const dir = (): string => {
@@ -593,6 +593,9 @@ describe("#4453: a spawn whose argument array enumerates the tree is a sweep", (
     ["test/by-grep.test.ts", 'const r = Bun.spawnSync(["git", "-C", ROOT, "grep", "-l", "x"]);\n'],
     ["test/by-find.test.ts", 'const r = Bun.spawnSync(["find", ".", "-name", "*.md"]);\n'],
     ["test/by-ls.test.ts", 'const r = Bun.spawnSync(["ls", "lib"]);\n'],
+    // the node form: `git` is its own argument. The command-string pattern has no `git grep` to find in it.
+    ["test/by-node-grep.test.ts", 'const r = spawnSync("git", ["grep", "-nF", "--", "v"], { cwd: ROOT });\n'],
+    ["test/by-node-ls-files.test.ts", 'const r = spawnSync("git", ["ls-files", "-z"], { cwd: ROOT });\n'],
   ];
 
   function project(): string {
@@ -606,6 +609,23 @@ describe("#4453: a spawn whose argument array enumerates the tree is a sweep", (
     const r = affectedTests(project(), ["lib/deep.ts"]);
     for (const [rel] of SPAWNS) expect(r.sweeps, rel).toContain(rel);
     expect(r.sweeps, "git rev-parse lists no files").not.toContain("test/rev-parse.test.ts");
+  });
+
+  test("the forms the command-string pattern cannot read are what the array entry adds (reverting it turns this red)", () => {
+    // `git -C <dir> grep` and the node `spawnSync("git", ["grep"])` hold no `git grep` or `grep -r` text and no `ls`/`find` word.
+    const root = project();
+    for (const rel of ["test/by-grep.test.ts", "test/by-node-grep.test.ts"]) {
+      expect(affectedTests(root, ["lib/deep.ts"]).sweeps, rel).toContain(rel);
+      expect(SWEEP_PATTERNS.filter(([name]) => name !== "shell-enumeration-array").some(([, re]) => re.test(readFileSync(join(root, rel), "utf-8"))), `${rel} is invisible to every earlier pattern`).toBe(false);
+    }
+  });
+
+  test("an unclosed array of twenty thousand `git` openers is read in bounded time", () => {
+    const code = 'spawnSync(["git",'.repeat(20_000);
+    const t0 = performance.now();
+    const mine = SWEEP_PATTERNS.find(([name]) => name === "shell-enumeration-array")![1]; // the older `[^)]*?` entry is quadratic here and is not this change's
+    expect(mine.test(code)).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(2000);
   });
 
   test("sweepTests reads the same set with no change list at all", () => {

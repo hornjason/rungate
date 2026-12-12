@@ -1060,6 +1060,13 @@ describe("#4453: agent-test routes the tests that walk the tracked tree", () => 
     expect(r.err).toMatch(/diff 1, .*sweeps 0(?!\d)/);
   });
 
+  test("a sweep that is also a positional test appears once on the line", () => {
+    const dir = stateOnlyDiff();
+    const r = run(dir, "HEAD", SCRIPT, ["test/ship-pipeline-retired.test.ts"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/).filter(w => w === "test/ship-pipeline-retired.test.ts")).toHaveLength(1);
+  });
+
   test("a mutant copy without the fourth router does not name the scan (reverting it turns the case red)", () => {
     const src = carried(readFileSync(SCRIPT, "utf8"));
     const site = "const sweepList = changedAny ? sweepTests(top) : [];";
