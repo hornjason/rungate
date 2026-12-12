@@ -2576,7 +2576,7 @@ describe("#4440: the Ready draw takes issues naming an unticked criterion first 
     expect(got.serving).toBe(0);
   });
 
-  test("both writers print the split, and board-mirror drops the held ones from what it promotes", () => {
+  test("board-ready prints the split and does not call a criterion-held issue depth-held", () => {
     const br = readFileSync(join(import.meta.dir, "..", "scripts/board-ready.ts"), "utf8");
     expect(br).toContain("drawServesLine(");
     expect(br).toContain("selection.heldNoCriterion");

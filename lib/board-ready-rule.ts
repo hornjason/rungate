@@ -1298,6 +1298,23 @@ export function fileCollision(
   return null;
 }
 
+/**
+ * #4440: the line a draw prints for how many of the issues it queued name an
+ * unticked criterion, and which others it held back. Unread issues count with
+ * "do not" (as the ranking reads them) and are never held.
+ */
+export function drawServesLine(d: {
+  readonly serving: number;
+  readonly others: number;
+  readonly heldNoCriterion: readonly number[];
+}): string {
+  const held =
+    d.heldNoCriterion.length === 0
+      ? ""
+      : `; held back because a serving issue in their milestone was taken: ${d.heldNoCriterion.map(n => `#${n}`).join(", ")}`;
+  return `  Draw: ${d.serving} name an unticked criterion, ${d.others} do not${held}.`;
+}
+
 export function selectReady<T extends Rankable>(
   eligible: readonly T[],
   occ: ReadyOccupancy,
@@ -1306,12 +1323,24 @@ export function selectReady<T extends Rankable>(
   // SC-2786. `null` is a caller that read no files, and fills exactly as
   // before; the writer always passes one.
   claims: ReadyFileClaims | null = null,
-): { readonly promote: readonly T[]; readonly why: string; readonly skipped: readonly ReadySkip[] } {
+): {
+  readonly promote: readonly T[];
+  readonly why: string;
+  readonly skipped: readonly ReadySkip[];
+  /** #4440: eligible issues that name an unticked criterion. */
+  readonly serving: number;
+  /** #4440: eligible issues that do not (none, only ticked ones, or unread). */
+  readonly others: number;
+  /** #4440: issues held back because a serving issue in their milestone was promoted. */
+  readonly heldNoCriterion: readonly number[];
+} {
+  const serving = eligible.filter(i => i.servesUnticked === true).length;
+  const others = eligible.length - serving;
   if (occ.free === 0) {
     // One branch for every reason there is no room — UNMEASURED, FULL and
     // WEDGED each carry their own sentence on the reading itself, so this
     // does not restate them and cannot disagree with them.
-    return { promote: [], why: occ.why, skipped: [] };
+    return { promote: [], why: occ.why, skipped: [], serving, others, heldNoCriterion: [] };
   }
   // A copy, not a sort in place: the caller's array is its own decision
   // record and reordering it changes what its log prints.
@@ -1322,8 +1351,22 @@ export function selectReady<T extends Rankable>(
   // issue passed over keeps its rank: it is skipped, never re-ordered, so the
   // next fill meets it first again once its file is free.
   const taken = new Map(claims?.held ?? []);
+  // #4440: inside one milestone `readyOrderFor` visits every issue that names
+  // an unticked criterion before one that was read and names none, so by the
+  // time a "names none" issue comes up, every serving one of its milestone has
+  // been promoted or passed over. If any was promoted, the spare slot is not
+  // given to work whose merge ticks no box. A serving issue passed over for a
+  // file collision is not "left", so it never starves the lane. Unread (null)
+  // issues and honoured expedite cards are never held.
+  const heldNoCriterion: number[] = [];
+  const servingPromoted = new Set<string>();
+  const milestoneKey = (i: Rankable): string => i.milestone ?? "";
   for (const issue of ranked) {
     if (promote.length >= occ.free) break;
+    if (issue.servesUnticked === false && !honoured.has(issue.number) && servingPromoted.has(milestoneKey(issue))) {
+      heldNoCriterion.push(issue.number);
+      continue;
+    }
     const files = claims?.filesOf.get(issue.number) ?? [];
     // #4165: a DA-owned file (#296), in the body or a trusted marked comment,
     // is never promoted — the same reading `board-ready` holds by.
@@ -1338,11 +1381,15 @@ export function selectReady<T extends Rankable>(
       continue;
     }
     promote.push(issue);
+    if (issue.servesUnticked === true && !honoured.has(issue.number)) servingPromoted.add(milestoneKey(issue));
     for (const f of files) if (!taken.has(f)) taken.set(f, `#${issue.number} (picked this fill)`);
   }
   return {
     promote,
     skipped,
+    serving,
+    others,
+    heldNoCriterion,
     why:
       `${occ.why}; ${eligible.length} eligible, promoting ${promote.length} ` +
       (enginePrefix === null
