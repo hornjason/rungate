@@ -190,7 +190,42 @@ const CLOSE_INVOCATION = new RegExp(`${GH_CLOSE.source}|${OP_CLOSE.source}`);
 // the only things allowed before the host.
 const ISSUE_URL = /https?:\/\/(?:[^/@\s]*@)?(?:www\.)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/issues\/(\d+)/;
 
+/**
+ * #4105: the one place the guard reads shell words rather than substrings.
+ *
+ * A PR title or body that merely talks about closing an issue made the
+ * substring test refuse `gh pr create` and `gh issue comment`, commands that
+ * close nothing. Only the quoted value of `--title`/`--body` (or `-t`/`-b`) of
+ * those two invocations is blanked, and only when it is one complete quoted
+ * string with no `$`, backtick or backslash in it. The scan of an invocation's
+ * arguments stops at the first unquoted separator or expansion, so everything
+ * after that point, and every other command, is read exactly as before.
+ */
+const PROSE_INVOCATION = /(?<=^|[;&|\n])(\s*)(gh\s+(?:pr\s+create|issue\s+comment)\b)((?:[^;&|\n"'`$\\()<>]|"[^"$`\\]*"|'[^']*')*)/g;
+const PROSE_FLAG_VALUE = /((?:^|\s)(?:--title|--body|-t|-b)(?:=|\s+))(?:"[^"$`\\]*"|'[^']*')/g;
+
+/** True when `prefix` ends outside any quote, read the way the shell opens and closes them. */
+function endsOutsideQuotes(prefix: string): boolean {
+  let q = "";
+  for (const c of prefix) {
+    if (c === "\\" || c === "`") return false; // an escape or substitution: not read here
+    if (q) { if (c === q) q = ""; } else if (c === "'" || c === '"') q = c;
+  }
+  return q === "";
+}
+
+export function blankProseArguments(command: string): string {
+  // Only an invocation at command position, outside any quote the shell opened
+  // before it: a `gh pr create` inside a quoted string, a `$(...)` or a process
+  // substitution is not one, and the span after it is code the shell runs.
+  return command.replace(PROSE_INVOCATION, (whole, lead: string, head: string, args: string, offset: number) =>
+    endsOutsideQuotes(command.slice(0, offset))
+      ? lead + head + args.replace(PROSE_FLAG_VALUE, '$1""')
+      : whole);
+}
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env): CloseTarget {
+  command = blankProseArguments(command);
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
   // — flag first, number last, which gh accepts — matched nothing, returned
