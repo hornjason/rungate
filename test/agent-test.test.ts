@@ -46,12 +46,16 @@ function fixture(withOrigin = true): string {
 
 const CENSUS = join(import.meta.dir, "..", "scripts", "census-routing.ts");
 
-// #4093: the one relative import (the shared local budget) is carried to the mutant as an absolute
-// path; any other relative import would kill the mutant on resolution, so it is refused here.
+// #4093: the relative imports (the shared local budget; #4453 the sweep reader) are carried to the mutant as
+// absolute paths; any other relative import would kill the mutant on resolution, so it is refused here.
 const BUDGET_IMPORT = 'from "../lib/local-test-budget"';
+const SWEEP_IMPORT = 'from "../lib/affected-tests"';
 function carried(src: string): string {
-  expect(src.split(BUDGET_IMPORT).length - 1, "the budget import is one site").toBe(1);
-  const out = src.replace(BUDGET_IMPORT, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", "local-test-budget"))}`);
+  let out = src;
+  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"]]) {
+    expect(out.split(imp).length - 1, `the ${mod} import is one site`).toBe(1);
+    out = out.replace(imp, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", mod))}`);
+  }
   expect(out, "a relative import would kill the mutant on resolution").not.toMatch(/from\s+["']\./);
   return out;
 }
@@ -168,7 +172,7 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   function mutantNoTextStep(): string {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...textTests, ...givenTests])];";
+    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];";
     expect(src.split(union).length - 1, "the union is one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
@@ -1006,4 +1010,71 @@ describe("#4399: a run prints the bun test command it spawns", () => {
     // control: the same block without that line draws the warning
     expect(testEvidence(out.filter((_, i) => i !== 1))).toHaveLength(1);
   }, 30_000);
+});
+
+// #4453 (Claim 6): a test that walks every tracked file has no import, census row or anchor literal for the
+// other routers to find it by, so a state-only diff that reddened one in CI read green here. The fourth
+// router adds every such test whenever the diff changes a path.
+describe("#4453: agent-test routes the tests that walk the tracked tree", () => {
+  const SCAN = 'import { test } from "bun:test";\ntest("scan", () => { Bun.spawnSync(["git", "ls-files", "-z"], { cwd: process.cwd() }); });\n';
+
+  /** A scratch repo whose committed tree holds the retired-name scan and a plain test, with only a state file changed. */
+  function stateOnlyDiff() {
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/ship-pipeline-retired.test.ts"), SCAN);
+    writeFileSync(join(dir, "test/plain.test.ts"), PASS("plain"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "tests");
+    writeFileSync(join(dir, "project-state.json"), "{}\n"); // the only change: no module, no test
+    return dir;
+  }
+
+  test("a state-only diff names the scratch copy of the retired-name scan, and counts it as a sweep", () => {
+    const dir = stateOnlyDiff();
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/ship-pipeline-retired.test.ts");
+    expect(r.out.split(/\s+/), "a test that walks nothing is not a sweep").not.toContain("test/plain.test.ts");
+    expect(r.err).toMatch(/text-dependents \d+ test\(s\), sweeps 1(?!\d)/);
+  });
+
+  test("with no changed path there is no sweep to add", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/ship-pipeline-retired.test.ts"), SCAN);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "scan");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD"); // the scan is on main: the diff is empty
+    const r = run(dir);
+    expect(r.code, "ran nothing: nothing changed and the scan is no reason to run it").toBe(2);
+    expect(r.err).toContain("ran nothing");
+  });
+
+  test("a sweep the diff already names appears once on the line, and counts under the diff, not sweeps", () => {
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/ship-pipeline-retired.test.ts"), `${SCAN}// edited\n`);
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/).filter(w => w === "test/ship-pipeline-retired.test.ts")).toHaveLength(1);
+    expect(r.err).toMatch(/diff 1, .*sweeps 0(?!\d)/);
+  });
+
+  test("a mutant copy without the fourth router does not name the scan (reverting it turns the case red)", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    const site = "const sweepList = changedAny ? sweepTests(top) : [];";
+    expect(src.split(site).length - 1, "the router is built at one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(site, "const sweepList: string[] = [];"));
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/other.test.ts"), PASS("other")); // untracked: the diff routes this one, so the mutant prints a real line
+    const real = run(dir);
+    const mutant = run(dir, "HEAD", f);
+    expect(real.out.split(/\s+/), real.err).toContain("test/ship-pipeline-retired.test.ts");
+    expect(mutant.code, mutant.err).toBe(0);
+    expect(mutant.out.split(/\s+/), "the mutant printed a real line, not a crash").toContain("test/other.test.ts");
+    expect(mutant.out.split(/\s+/), "the mutant lost the sweep").not.toContain("test/ship-pipeline-retired.test.ts");
+  });
 });

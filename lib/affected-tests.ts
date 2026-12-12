@@ -110,7 +110,37 @@ const SWEEP_PATTERNS: Array<[string, RegExp]> = [
   ["readdir", /\b(readdirSync|readdir|opendirSync|opendir)\s*\(/],
   ["glob", /\b(globSync|glob)\s*\(|\bGlob\b|\.scan\s*\(/],
   ["shell-enumeration", /\b(execSync|spawnSync|execFileSync)\s*\([^)]*?(grep\s+-r|git\s+grep|git\s+ls-files|\bfind\b|\bls\b)/],
+  // #4453: the same enumeration written as an argument array, which is how this tree lists its files
+  // (`Bun.spawnSync(["git", "ls-files", "-z"])`): `git` then `ls-files` or `grep` before the array closes, or `find`/`ls` first.
+  ["shell-enumeration-array", /\b(execSync|spawnSync|execFileSync|execFile|spawn)\s*\(\s*\[\s*(?:["'`]git["'`]\s*,[^\]]*?["'`](?:ls-files|grep)["'`]|["'`](?:find|ls)["'`]\s*[,\]])/],
 ];
+
+/** #4453: does comment-stripped `code` enumerate a directory or the tracked tree, by any spelling in SWEEP_PATTERNS? */
+function matchesSweepPattern(code: string): boolean {
+  return SWEEP_PATTERNS.some(([, re]) => re.test(code));
+}
+
+/**
+ * #4453: the test files that walk the tree, read WITHOUT the import graph — so a caller routing for a diff
+ * whose changed files no import edge reaches (a state file, a spec) still gets every sweep. `affectedTests`
+ * reads this same set but returns nothing under UNMEASURED; this does not depend on the change set at all.
+ * Same rule as `affectedTests`: a test is a sweep when it matches a SWEEP_PATTERNS entry or joins a path
+ * from `import.meta.dir` whose segments are not all literals.
+ */
+export function sweepTests(root: string): string[] {
+  const out: string[] = [];
+  for (const f of sourceFiles(root)) {
+    if (!TEST_FILE.test(f)) continue;
+    let source: string;
+    try {
+      source = readFileSync(join(root, f), "utf-8");
+    } catch {
+      continue;
+    }
+    if (unresolvedModuleRelativeJoins(source).length > 0 || matchesSweepPattern(stripJsComments(source))) out.push(f);
+  }
+  return out.sort();
+}
 
 export interface AffectedTestsReading {
   /** `UNMEASURED` means run the full suite; `tests` is empty and means nothing. */
@@ -400,7 +430,7 @@ export function affectedTests(root: string, changed: string[]): AffectedTestsRea
     // runs too.
     const unresolved = unresolvedModuleRelativeJoins(source).length > 0;
     if (TEST_FILE.test(f)) {
-      if (unresolved || SWEEP_PATTERNS.some(([, re]) => re.test(code))) sweeps.push(f);
+      if (unresolved || matchesSweepPattern(code)) sweeps.push(f);
     } else if (unresolved) {
       opaque.push(f);
     }

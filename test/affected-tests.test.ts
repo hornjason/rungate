@@ -25,7 +25,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSyn
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 
-import { affectedTests } from "../lib/affected-tests";
+import { affectedTests, sweepTests } from "../lib/affected-tests";
 
 const made: string[] = [];
 const dir = (): string => {
@@ -579,5 +579,45 @@ describe("#2576: the template form matches the directory whole (review of #2578)
   test("DT-7: the root interpolated in front of the directory is still a reader", () => {
     const r = affectedTests(project("`" + "$" + "{ROOT}/templates/briefs/" + "$" + "{name}.md`"), ["templates/briefs/alpha.md"]);
     expect(r.tests).toContain("test/reader.test.ts");
+  });
+});
+
+// #4453 (Claim 6): every test in this tree that lists the tracked files spawns with an argument array, a spelling
+// the command-string pattern never matched, so none was a sweep and agent-test could not route one.
+describe("#4453: a spawn whose argument array enumerates the tree is a sweep", () => {
+  const SPAWNS: Array<[string, string]> = [
+    ["test/ship-pipeline-retired.test.ts", 'const r = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: ROOT });\n'],
+    ["test/prose-self-distance.test.ts", 'const r = spawnSync(["git", "ls-files", "-z", "*.md"], { cwd: ROOT });\n'],
+    ["test/probe-forge-behaviour.test.ts", 'const r = spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: ROOT });\n'],
+    ["test/review-negative-control.test.ts", 'const r = spawnSync(["git", "ls-files"], { cwd: ROOT });\n'],
+    ["test/by-grep.test.ts", 'const r = Bun.spawnSync(["git", "-C", ROOT, "grep", "-l", "x"]);\n'],
+    ["test/by-find.test.ts", 'const r = Bun.spawnSync(["find", ".", "-name", "*.md"]);\n'],
+    ["test/by-ls.test.ts", 'const r = Bun.spawnSync(["ls", "lib"]);\n'],
+  ];
+
+  function project(): string {
+    const root = chainProject();
+    for (const [rel, body] of SPAWNS) put(root, rel, `import { spawnSync } from "bun";\n${body}`);
+    put(root, "test/rev-parse.test.ts", 'const r = Bun.spawnSync(["git", "rev-parse", "HEAD"]);\n');
+    return root;
+  }
+
+  test("each array-form enumeration is a sweep, and a spawn that enumerates nothing is not", () => {
+    const r = affectedTests(project(), ["lib/deep.ts"]);
+    for (const [rel] of SPAWNS) expect(r.sweeps, rel).toContain(rel);
+    expect(r.sweeps, "git rev-parse lists no files").not.toContain("test/rev-parse.test.ts");
+  });
+
+  test("sweepTests reads the same set with no change list at all", () => {
+    const root = project();
+    expect(sweepTests(root)).toEqual(SPAWNS.map(([rel]) => rel).sort());
+    expect(sweepTests(root)).toEqual(affectedTests(root, ["lib/deep.ts"]).sweeps);
+  });
+
+  test("the four tests the issue names are sweeps in this repository", () => {
+    const real = sweepTests(join(import.meta.dir, ".."));
+    for (const f of ["ship-pipeline-retired", "prose-self-distance", "probe-forge-behaviour", "review-negative-control"]) {
+      expect(real, f).toContain(`test/${f}.test.ts`);
+    }
   });
 });

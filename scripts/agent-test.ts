@@ -33,6 +33,10 @@
  * todo tests are not counted. A failure
  * ends on the failing test titles and the log path; bun's exit code passes through.
  *
+ * A fourth router (#4453) is the tests that walk the tree (`sweepTests` in lib/affected-tests.ts: a `git ls-files`
+ * array spawn, a readdir, a glob): no edge reaches them, so whenever the diff changes any path they all join the
+ * run, counted as `sweeps N` on the stderr line (a sweep another router chose is counted once).
+ *
  * A fourth reading (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
  * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,
  * line and pattern. A finding makes the run exit 1 even when every test passes; `--regex-backtracking <path>`
@@ -61,6 +65,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readF
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
+import { sweepTests } from "../lib/affected-tests";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 
 /** The single refusal code: one site, so a mutant of it is one edit. */
@@ -120,16 +125,19 @@ function git(args: string[], cwd = root): string {
 const nul = (out: string) => out.split("\0").filter(Boolean);
 
 let testFiles: string[];
+let changedAny = false; // #4453: the diff changes some tracked path, test file or not
 let top = root;
 try {
   // Diff paths are relative to the repository top, so read and check them there.
   top = git(["rev-parse", "--show-toplevel"]).trim();
   const ref = base ?? git(["merge-base", "HEAD", "origin/main"], top).trim();
-  testFiles = [
+  const changedPaths = [
     ...nul(git(["diff", "--name-only", "-z", `${ref}...HEAD`], top)),
     ...nul(git(["diff", "--name-only", "-z", "HEAD"], top)),
     ...nul(git(["ls-files", "-z", "--others", "--exclude-standard"], top)),
-  ]
+  ];
+  changedAny = changedPaths.length > 0;
+  testFiles = changedPaths
     .filter(p => /\.test\.tsx?$/.test(p) && !p.startsWith("node_modules/") && existsSync(join(top, p)));
 } catch (e) {
   console.error(`agent-test: could not read the diff — ${(e as Error).message.split("\n")[0]}`);
@@ -235,14 +243,19 @@ if (!argv.includes("--print")) {
   }
 }
 const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 2 : 0;
+// #4453: the fourth router, which reads no edge at all: a test that walks every tracked file (a `git ls-files`,
+// a readdir, a glob) can be reddened by a diff to any file, so it has no import, census row or anchor literal
+// to be routed by. Whenever the diff changes a path, every such test joins the run; one another router
+// already chose appears once.
+const sweepList = changedAny ? sweepTests(top) : [];
 const known = new Set([...testFiles, ...censusTests]);
 // bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
 const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)));
 console.error(
-  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)${givenTests.length ? `, given ${givenTests.length}` : ""}`,
+  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t)).length}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
 
-const tests = [...new Set([...testFiles, ...censusTests, ...textTests, ...givenTests])];
+const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];
 const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - would parse as a bun option
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {
