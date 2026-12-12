@@ -2091,6 +2091,17 @@ describe("#4474: a refused compound command says its other commands did not run"
     expect(named).toHaveLength(80);
   });
 
+  test("g: a wrapped filing is not itself counted as an unrun command (review round 1)", async () => {
+    const file = claimless("g");
+    const bare = await run(`bash -c ${shellQuoted(filing(file))}`);
+    expect(bare.refusal, "the premise: the wrapped filing is refused").not.toBeNull();
+    expect(bare.refusal ?? "", "the wrapper is the filing, not another command").not.toContain(NOTE);
+    const mixed = await run(`bash -c ${shellQuoted(`printf x; ${filing(file)}`)}`);
+    expect(mixed.refusal ?? "", "only the inner printf did not run").toContain(
+      "so its other 1 command(s) did not run either: printf x.",
+    );
+  });
+
   test("f: the count is of every non-filing, non-cd clause, and the first one is named", async () => {
     const file = claimless("f");
     const r = await run(`cd ${scratch} && echo one && echo two; ${filing(file)}`);

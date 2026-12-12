@@ -140,6 +140,7 @@ import {
   apiRestFields,
   clauses,
   filingDirectory,
+  commandArguments,
   createsIssue,
   flagValues,
   graphqlDocument,
@@ -6151,7 +6152,12 @@ const UNRUN_CLAUSE_CHARS = 80;
  * create` is the form `helm-file.ts` prints.
  */
 export function unrunClauseNote(cmd: string): string | null {
-  const unrun = clauses(cmd).filter(tokens => !createsIssue(tokens) && tokens[0] !== "cd");
+  // A wrapper (`bash -c '…'`, `eval …`) is listed by `clauses` beside the
+  // clauses inside it, so it is skipped: its inner clauses are the ones that
+  // did not run, and the wrapper itself may be the filing.
+  const unrun = clauses(cmd).filter(
+    tokens => !createsIssue(tokens) && tokens[0] !== "cd" && commandArguments(tokens).length === 0,
+  );
   if (unrun.length === 0) return null;
   return (
     `[FindingArbiter] The whole Bash command was refused, so its other ${unrun.length} command(s) ` +
