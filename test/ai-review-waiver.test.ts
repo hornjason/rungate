@@ -369,6 +369,20 @@ describe("functionAt (the span scanner)", () => {
     expect(functionSpans(src)).toEqual([{ name: "g", start: 7, end: 9 }]);
   });
 
+  test("a typed function followed by a body-shaped block gains no second span (#4436)", () => {
+    const f = "function f(): number {\n  return 1;\n}\n";
+    for (const next of ["interface I {\n  x: number;\n}\n", "class C {\n  y = 1;\n}\n", "enum E {\n  A,\n}\n"]) {
+      expect(functionSpans(f + next), next).toEqual([{ name: "f", start: 1, end: 3 }]);
+    }
+    const inner = "function f(): void {\n  g();\n  try {\n    h();\n  } catch (e) {}\n  do {\n    i();\n  } while (y);\n}\n";
+    expect(functionSpans(inner).filter((s) => s.name === "f")).toEqual([{ name: "f", start: 1, end: 9 }]);
+    expect(functionAt("lib/x.ts", f + "class C {\n  y = 1;\n}\n", 2)).toMatchObject({ status: "in", name: "f" });
+  });
+
+  test("a postfix ++ before a divide in a template substitution is a divide (#4436)", () => {
+    expect(functionSpans("function d(a) {\n  return `${a++ / 2}/${a}`;\n}\n")).toEqual([{ name: "d", start: 1, end: 3 }]);
+  });
+
   test("a regex literal inside a template substitution is skipped whole, not read as a string (#4436)", () => {
     const src = "function q(word) {\n  return `'${String(word).replace(/'/g, \"x\")}'`;\n}\nconst after = 1;";
     expect(functionSpans(src)).toEqual([{ name: "q", start: 1, end: 3 }]);
@@ -529,10 +543,17 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
   });
 
   test("the object-type walk: a return type holding an object type is skipped whole (#4436)", async () => {
-    const m = await mutant('if (t.t === "}") { k = matchBack(toks, k); if (k < 0) return -1; continue; }', 'if (t.t === "}") return -1;');
+    const m = await mutant("      k = open;\n      continue;", "      return -1;");
     const src = "function f(a: string): { x: number } {\n  return { x: 1 };\n}\n";
     expect(functionSpans(src)).toEqual([{ name: "f", start: 1, end: 3 }]);
     expect(m.functionSpans(src)).toEqual([]);
+  });
+
+  test("the object-type walk stops at a body brace: without the preceding-token check a typed function gains a second span (#4436)", async () => {
+    const m = await mutant('if (open < 1 || ![":", "|", "&", "<", ","].includes(toks[open - 1].t)) return -1;', "if (open < 1) return -1;");
+    const src = "function f(): number {\n  return 1;\n}\ninterface I {\n  x: number;\n}\n";
+    expect(functionSpans(src)).toEqual([{ name: "f", start: 1, end: 3 }]);
+    expect(m.functionSpans(src).length).toBeGreaterThan(1);
   });
 
   test("the template regex skip: a regex in a substitution is not a string (#4436)", async () => {

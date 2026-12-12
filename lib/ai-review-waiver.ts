@@ -257,6 +257,11 @@ function tokenise(src: string): Tok[] {
             sub = { t: src.slice(i, j), kind: "id" };
             i = j;
             continue;
+          } else if ((d === "+" || d === "-") && src[i + 1] === d) {
+            // a postfix `a++ / 2` ends an operand, so the `/` after it divides
+            sub = { t: d + d, kind: "lit" };
+            i += 2;
+            continue;
           } else sub = { t: d, kind: "p" };
           i++;
         }
@@ -359,8 +364,14 @@ function paramClose(toks: Tok[], from: number): number {
     const t = toks[k];
     if (t.kind !== "p") continue;
     // A `}` here closes an object type in the return annotation: step over the whole `{ ... }`.
-    // A block's `}` is never taken for one: the walk only counts when a `)` followed by `:` lies behind it.
-    if (t.t === "}") { k = matchBack(toks, k); if (k < 0) return -1; continue; }
+    // Only when its `{` sits where a type may start (after `:`, `|`, `&`, `<` or `,`): a body's `{`
+    // follows `)` or a type word, so the previous function's body is never walked into.
+    if (t.t === "}") {
+      const open = matchBack(toks, k);
+      if (open < 1 || ![":", "|", "&", "<", ","].includes(toks[open - 1].t)) return -1;
+      k = open;
+      continue;
+    }
     if (t.t === ">") angle++;
     else if (t.t === "<") angle--;
     else if (t.t === "]") sq++;
