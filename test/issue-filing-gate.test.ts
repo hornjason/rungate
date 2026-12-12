@@ -56,6 +56,8 @@ import {
   measuredCorpus,
   namedClaim,
   claimsIn,
+  acceptedAdrClaimNumbers,
+  committedAdrTexts,
   openFindings,
   openPrForBranch,
   priorRefusalFor,
@@ -2862,6 +2864,101 @@ describe("FG-79..FG-89: a filing names the claim it moves", () => {
     test("this repository's own SUCCESS.md still reads exactly Claim 1..SUCCESS_CLAIM_COUNT", () => {
       const own = claimsIn(readFileSync(join(resolve(import.meta.dir, ".."), "SUCCESS.md"), "utf-8"));
       expect(own).toEqual({ kind: "claims", numbers: Array.from({ length: SUCCESS_CLAIM_COUNT }, (_, i) => i + 1) });
+    });
+  });
+
+  // #4450: an accepted ADR's proposed claims are nameable until SUCCESS.md states them.
+  describe("#4450: an accepted ADR's claims count until SUCCESS.md states them", () => {
+    const five = [1, 2, 3, 4, 5].map(n => `### Claim ${n} — the dashboard refreshes every account within the hour, ${n}\n\n**How it fails:** a stale row\n`).join("\n");
+    const adr = (status: string | null, n = 6) =>
+      `${status === null ? "" : `---\ndoc-type: adr\nstatus: ${status}\n---\n`}\n# ADR — outside teams\n\n### Claim ${n} — a stranger finishes setup unaided\n\nbody\n`;
+    const named = (n: number) =>
+      filingAttempts(`gh issue create --title "pullRequestCache is never invalidated" --body ${shellQuoted(`\`pullRequestCache\` in lib/pr-cache.ts holds 72 entries for 36 hours. Claim ${n}. ${DECLARED}`)}`)[0];
+    const verdict = (n: number, adrs: string[]) =>
+      adjudicateFiling(named(n), async () => measuredCorpus([]), undefined, undefined, claimsIn(five, adrs));
+
+    test("an accepted ADR's Claim 6 admits a filing that names Claim 6", async () => {
+      const v = await verdict(6, [adr("accepted")]);
+      expect(v.refusal).not.toBe("NO_CLAIM");
+    });
+
+    test("the same ADR at status proposed, superseded or missing is NO_CLAIM", async () => {
+      for (const status of ["proposed", "superseded", null]) {
+        const v = await verdict(6, [adr(status)]);
+        expect(v.refusal, `status ${status}`).toBe("NO_CLAIM");
+      }
+    });
+
+    test("Claim 8, which no file states, is still NO_CLAIM, and the refusal names 1-6", async () => {
+      const v = await verdict(8, [adr("accepted")]);
+      expect(v.refusal).toBe("NO_CLAIM");
+      expect(v.reason).toContain("Claim <1-6>");
+    });
+
+    test("once SUCCESS.md states Claim 6 the ADR adds nothing for it", () => {
+      const six = `${five}\n### Claim 6 — a stranger finishes setup unaided\n\n**How it fails:** a stranger gives up\n`;
+      expect(claimsIn(six, [adr("accepted")])).toEqual({ kind: "claims", numbers: [1, 2, 3, 4, 5, 6] });
+      expect(acceptedAdrClaimNumbers([adr("accepted")])).toEqual([6]);
+    });
+
+    test("a heading inside a fenced code block is an example, not a claim", () => {
+      const fenced = "---\nstatus: accepted\n---\n\n```\n### Claim 9 — an example\n```\n";
+      expect(acceptedAdrClaimNumbers([fenced])).toEqual([]);
+    });
+
+    test("an indented fence, an unclosed fence and a dashless heading add no claim", () => {
+      const head = "---\nstatus: accepted\n---\n\n";
+      expect(acceptedAdrClaimNumbers([`${head}- item\n   \`\`\`\n   ### Claim 9 — an example\n   \`\`\`\n`])).toEqual([]);
+      expect(acceptedAdrClaimNumbers([`${head}\`\`\`\n### Claim 9 — never closed\n`])).toEqual([]);
+      expect(acceptedAdrClaimNumbers([`${head}### Claim 6\n- How it fails: a stranger gives up\n`])).toEqual([]);
+    });
+
+    test("absent and unreadable SUCCESS.md keep their reading whatever the ADRs say", () => {
+      expect(claimsIn(null, [adr("accepted")]).kind).toBe("absent");
+    });
+
+    test("filingGate reads the ADRs through readAdrTexts, and the default reads origin/main, not the working tree", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "fg-adr-claims-"));
+      try {
+        writeFileSync(join(dir, "SUCCESS.md"), five);
+        const cmd = `gh issue create --title "pullRequestCache is never invalidated" --body ${shellQuoted(`\`pullRequestCache\` in lib/pr-cache.ts holds 72 entries for 36 hours. Claim 6. ${DECLARED}`)}`;
+        const opts = { projectRoot: dir, readExisting: async () => measuredCorpus([]) };
+        const injected = await filingGate(cmd, { ...opts, readAdrTexts: () => [adr("accepted")] });
+        expect(injected.rows[0].refusal).not.toBe("NO_CLAIM");
+        // Default reader: `dir` is no git checkout, so the anchor is unread and
+        // the claim set is SUCCESS.md's alone, however accepted a working-tree ADR is.
+        mkdirSync(join(dir, "docs", "adr"), { recursive: true });
+        writeFileSync(join(dir, "docs", "adr", "ADR-002.md"), adr("accepted"));
+        const dflt = await filingGate(cmd, opts);
+        expect(dflt.rows[0].refusal).toBe("NO_CLAIM");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("committedAdrTexts reads docs/adr at the anchored commit, not the working tree", () => {
+      const dir = mkdtempSync(join(tmpdir(), "fg-adr-git-"));
+      const git = (...a: string[]) => {
+        const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { env: { ...process.env } });
+        expect(r.exitCode, a.join(" ")).toBe(0);
+        return new TextDecoder().decode(r.stdout).trim();
+      };
+      try {
+        git("init", "-q");
+        mkdirSync(join(dir, "docs", "adr"), { recursive: true });
+        writeFileSync(join(dir, "docs", "adr", "ADR-002.md"), adr("accepted"));
+        writeFileSync(join(dir, "docs", "adr", "notes.txt"), "not an adr");
+        git("add", ".");
+        git("commit", "-q", "-m", "adr");
+        const sha = git("rev-parse", "HEAD");
+        // An uncommitted edit that would add Claim 7 is not read.
+        writeFileSync(join(dir, "docs", "adr", "ADR-003.md"), adr("accepted", 7));
+        const texts = committedAdrTexts(dir, { sha });
+        expect(acceptedAdrClaimNumbers(texts)).toEqual([6]);
+        expect(committedAdrTexts(dir, { unread: "no remote" })).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
   });
 
