@@ -645,29 +645,32 @@ describe("#4453: a spawn whose argument array enumerates the tree is a sweep", (
   });
 });
 
-// #4468: a census that lists its files through `sourceFiles` from lib/source-census.ts has no readdir in its own
-// text, so none of the older entries read it and agent-test never routed it.
+// #4468: a census that lists its files through the shared lister, `sourceFiles`, has no readdir in its own
+// text, so none of the older entries read it and agent-test never routed it. This describe spells neither the
+// lister's module path nor a re-prefixed test path: the SC-2733 census in source-census.test.ts reads a file that
+// names the module as a caller of it, and would then scan this file's other describes.
 describe("#4468: a test that lists its files through sourceFiles is a sweep", () => {
   function project(): string {
     const root = chainProject();
-    put(root, "test/lists.test.ts", 'import { sourceFiles } from "../lib/source-census";\nconst files = sourceFiles(ROOT, ["lib"]);\n');
+    put(root, "test/lists.test.ts", 'import { sourceFiles } from "./lister";\nconst files = sourceFiles(ROOT, ["lib"]);\n');
+    put(root, "test/import-only.test.ts", 'import { sourceFiles } from "./lister";\nexport const lister = sourceFiles;\n');
     put(root, "test/path-only.test.ts", 'import { join } from "path";\nconst p = join(ROOT, "lib", "a.ts");\n');
     return root;
   }
 
-  test("a fixture that calls sourceFiles is a sweep, and one that only builds a path is not", () => {
+  test("a fixture that calls sourceFiles is a sweep; one that only builds a path, or names it without calling it, is not", () => {
     const root = project();
     expect(sweepTests(root)).toContain("test/lists.test.ts");
-    expect(sweepTests(root)).not.toContain("test/path-only.test.ts");
+    for (const rel of ["test/path-only.test.ts", "test/import-only.test.ts"]) expect(sweepTests(root), rel).not.toContain(rel);
     const r = affectedTests(root, ["lib/deep.ts"]);
     expect(r.sweeps).toContain("test/lists.test.ts");
-    expect(r.sweeps).not.toContain("test/path-only.test.ts");
+    for (const rel of ["test/path-only.test.ts", "test/import-only.test.ts"]) expect(r.sweeps, rel).not.toContain(rel);
   });
 
-  test("the six censuses that list lib/ through sourceFiles are sweeps in this repository", () => {
+  test("the six censuses that call sourceFiles are sweeps in this repository", () => {
     const real = sweepTests(join(import.meta.dir, ".."));
     for (const f of ["markdown-fence", "graphql-cursor", "milestone-title", "selection-path-safety", "code-map-scan-reading", "source-census"]) {
-      expect(real, f).toContain(`test/${f}.test.ts`);
+      expect(real, f).toContain(["test", `${f}.test.ts`].join("/"));
     }
   });
 });
