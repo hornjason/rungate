@@ -2027,6 +2027,77 @@ describe("FG-90..FG-96: a blocked command filed nothing (#1344)", () => {
   });
 });
 
+describe("#4474: a refused compound command says its other commands did not run", () => {
+  /**
+   * The same injected readers as the FG-90 block above (an empty corpus, no
+   * cap), so the only thing that varies between cases is the command's
+   * shape. The body files are written under `scratch`, never /tmp.
+   */
+  const readers = { projectRoot: "", readExisting: async () => measuredCorpus([]), ...noCap };
+  const NOTE = "did not run either";
+
+  const bodyFile = (name: string, body: string): string => {
+    const at = join(scratch, `fg4474-${name}.md`);
+    writeFileSync(at, body, "utf-8");
+    return at;
+  };
+  const claimless = (name: string) =>
+    bodyFile(name, "`pullRequestCache` in lib/pr-cache.ts holds 72 entries for 36 hours.");
+  const filing = (file: string) =>
+    `gh issue create --title "pullRequestCache is never invalidated" --body-file ${file}`;
+  const run = (cmd: string) => filingGate(cmd, { ...readers, projectRoot: scratch });
+
+  test("a: a refused filing chained after an edit names the clause that did not run", async () => {
+    const file = claimless("a");
+    const edit = `printf 'x' >> ${file}`;
+    const r = await run(`${edit}; ${filing(file)}`);
+    expect(r.rows[0].refusal, "the premise: the filing itself is refused").toBe("NO_CLAIM");
+    const note = (r.refusal ?? "").split("\n\n").find(p => p.includes(NOTE));
+    expect(note, "the refusal holds the new note").toBeDefined();
+    expect(note).toBe(
+      "[FindingArbiter] The whole Bash command was refused, so its other 1 command(s) did not run " +
+        "either: printf x. If one of them edits the body file, run it on its own first, " +
+        "then re-run the filing.",
+    );
+  });
+
+  test("b: the same filing alone prints no note", async () => {
+    const r = await run(filing(claimless("b")));
+    expect(r.refusal, "the premise: still refused").not.toBeNull();
+    expect(r.refusal ?? "").not.toContain(NOTE);
+  });
+
+  test("c: a cd clause is not counted", async () => {
+    const r = await run(`cd ${scratch} && ${filing(claimless("c"))}`);
+    expect(r.refusal, "the premise: still refused").not.toBeNull();
+    expect(r.refusal ?? "").not.toContain(NOTE);
+  });
+
+  test("d: the same compound command with a body that clears is admitted without a note", async () => {
+    const file = bodyFile("d", NOVEL_BODY);
+    const r = await run(`printf 'x' >> ${file}; ${filing(file)}`);
+    expect(r.refusal, "a command the gate admits prints what it printed before").toBeNull();
+    expect(r.note ?? "").not.toContain(NOTE);
+  });
+
+  test("e: a clause over 80 characters is cut to 80", async () => {
+    const file = claimless("e");
+    const long = `printf '${"y".repeat(120)}' >> ${file}`;
+    const r = await run(`${long}; ${filing(file)}`);
+    const note = (r.refusal ?? "").split("\n\n").find(p => p.includes(NOTE)) ?? "";
+    const named = note.split("did not run either: ")[1]?.split(". If one of them")[0] ?? "";
+    // The parser drops the redirection, so the clause is `printf yyy…`.
+    expect(named).toBe(`printf ${"y".repeat(120)}`.slice(0, 80));
+    expect(named).toHaveLength(80);
+  });
+
+  test("f: the count is of every non-filing, non-cd clause, and the first one is named", async () => {
+    const file = claimless("f");
+    const r = await run(`cd ${scratch} && echo one && echo two; ${filing(file)}`);
+    expect(r.refusal ?? "").toContain("so its other 2 command(s) did not run either: echo one.");
+  });
+});
+
 describe("#1261 removing the wiring is the defect, and these rows see it", () => {
   /**
    * Predicted BEFORE running, as a membership and not a direction: the mutant
