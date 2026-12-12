@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4458-nuc-w231",
+      "paths": [
+        "lib/scaffold/pre-push-hook.ts",
+        "test/pre-push-hook.test.ts"
+      ],
+      "issue": 4458
+    }
+  ]
+}
