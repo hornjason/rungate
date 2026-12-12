@@ -13,6 +13,11 @@ export const meta = {
 
 // ── Structured output schemas ────────────────────────────────
 
+// ──── PROVE-SCHEMAS-START ────
+// #4344: every success criterion arrives as { id, text }. The id is the one the
+// criterion states for itself ("SC-12", "AC-2.1"), or "" when it states none:
+// computeVerdict reads "" as an unreadable criterion (INCONCLUSIVE), and no
+// later step pulls an id out of the text.
 const ISSUE_SCHEMA = {
   type: 'object',
   properties: {
@@ -20,10 +25,33 @@ const ISSUE_SCHEMA = {
     issueTitle: { type: 'string' },
     issueBody: { type: 'string' },
     labels: { type: 'array', items: { type: 'string' } },
-    successCriteria: { type: 'array', items: { type: 'string' } },
+    successCriteria: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string' }, text: { type: 'string' } },
+        required: ['id', 'text'],
+      },
+    },
     hasUIACs: { type: 'boolean' },
   },
   required: ['issueGoal', 'issueTitle', 'issueBody'],
+}
+
+const CRITERIA_ENTRIES_SCHEMA = {
+  type: 'object',
+  properties: {
+    ran: { type: 'boolean' },
+    entries: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string' }, text: { type: 'string' } },
+        required: ['id', 'text'],
+      },
+    },
+  },
+  required: ['ran', 'entries'],
 }
 
 const DEPLOY_CHECK_SCHEMA = {
@@ -37,7 +65,6 @@ const DEPLOY_CHECK_SCHEMA = {
   required: ['deployed', 'commitSHA'],
 }
 
-// ──── PROVE-SCHEMAS-START ────
 // Extracted and executed by test/prove-workflow-evidence.test.ts (#2254). Every
 // criteria row carries its evidence, because ProveEvidenceSchema requires it,
 // and the reproducer reports the after-state it observed and where. The
@@ -64,7 +91,16 @@ const REPRODUCER_SCHEMA = {
     },
     reproduced: { type: 'boolean' },
     gaps: { type: 'array', items: { type: 'string' } },
-    quinnNeeded: { type: 'array', items: { type: 'string' } },
+    // One entry per criterion owed to Quinn; `id` is the criterion's own id and
+    // nothing else (#4344: the verdict reads no id out of `reason`).
+    quinnNeeded: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string' }, reason: { type: 'string' } },
+        required: ['id'],
+      },
+    },
     afterEvidence: {
       type: 'object',
       properties: {
@@ -255,12 +291,33 @@ Extract from the issue-get result:
 2. issueTitle — the title
 3. issueBody — full body text
 4. labels — label names
-5. successCriteria — each SC/AC (from goal-record.json if chain mode, else from issue body)
+5. successCriteria — each SC/AC (from goal-record.json if chain mode, else from issue body), as { id, text }:
+   id is the id the criterion states for itself, copied exactly ("SC-12", "AC-2.1"); text is the criterion.
+   One entry per criterion, even when one line carries several. If a criterion states no single id, set id to ""
+   and put the line in text: never invent, split or shorten an id.
 6. hasUIACs — true if any AC mentions UI, screenshot, visual, page, component, render
 `, { label: 'read-issue', phase: 'Goal', schema: ISSUE_SCHEMA })
 
 if (!issueData) return { status: 'GOAL_FAILED', message: `Could not read issue #${ISSUE}` }
 log(`Goal: "${issueData.issueTitle}" — UI ACs: ${issueData.hasUIACs ? 'yes' : 'no'}`)
+
+// The issue's own criteria with their ids, read by code (#4344): the agent above
+// still writes an {id, text} list from a prompt, and an id it drops or merges
+// would never be owed a PASS row. precompute-goal reads each checklist line's id
+// through lib/issue-extraction.ts (id null when a line states none or several);
+// computeVerdict owes every one of them, whatever the agent listed. When the
+// script refuses or cannot run, the agent's list stands alone, as before.
+const criteriaEntriesResult = await agent(`
+Run exactly this command and report what it prints:
+
+bun ${HARNESS_ROOT}/scripts/precompute-goal.ts --issue ${ISSUE} --repo ${ISSUE_REPO} --project-root ${shellQuote(PROJECT_ROOT)}
+
+It prints one JSON object. Copy goalData.successCriteriaEntries into "entries" exactly as printed
+(each { id, text }; an id of null becomes ""), and set "ran" to true. If the command exits non-zero
+or prints no goalData.successCriteriaEntries array, set "ran" to false and "entries" to [].
+Never write an entry yourself.
+`, { label: 'criteria-entries', phase: 'Goal', schema: CRITERIA_ENTRIES_SCHEMA })
+issueData.successCriteria = mergeCriteria(issueData.successCriteria, criteriaEntriesResult)
 
 // ── Resolve the project config, once, into this run's work directory ──
 // #1035: every prompt below used to name the project's config file by path.
@@ -429,7 +486,7 @@ Title: ${issueData.issueTitle}
 Body (first 2000 chars): ${(issueData.issueBody || '').slice(0, 2000)}
 
 ## Success Criteria
-${(issueData.successCriteria || []).map((sc, i) => `${i + 1}. ${sc}`).join('\n') || 'Derive from issue body'}
+${(issueData.successCriteria || []).map(sc => `${sc.id || '(no id)'}: ${sc.text}`).join('\n') || 'Derive from issue body'}
 
 ## Before State
 ${beforeContext || 'UNMEASURED: the before-context step reported nothing. Nothing captured a before-state for this run (#1540).'}
@@ -452,10 +509,17 @@ Project root: ${PROJECT_ROOT || 'not set'}
    real one in your output.
 5. Capture real evidence for each criterion.
 
-Output your verdict, criteriaResults, reproduced, gaps, and quinnNeeded (list of AC IDs needing Quinn).
+Report each criterion's row under the id printed before it in the criteria list
+(scId is that id, character for character). Output your verdict, criteriaResults,
+reproduced, gaps, and quinnNeeded: one entry per criterion needing Quinn, its
+\`id\` the criterion's own id and nothing else (put any explanation in \`reason\`).
 `, { label: 'b3-reproducer', phase: 'Validate', schema: REPRODUCER_SCHEMA })
 
 let allCriteriaResults = reproducerResult?.criteriaResults || []
+// The criteria the reproducer sent to Quinn, by the \`id\` field of each entry:
+// they must each carry a PASS row at every verdict, including the recompute
+// after self-heal re-validation (#4344).
+const quinnOwedIds = owedIdsOf(reproducerResult?.quinnNeeded)
 // #2254: the after-state the latest validation observed. Paired with the
 // criteria it came with, so a self-heal re-validation replaces both together.
 // #2262: and with who observed it, which decides whether a screenshot counts.
@@ -521,10 +585,10 @@ ${proveHealthCurl}
     }
   }
 
-  const quinnACs = (reproducerResult?.quinnNeeded || []).join(', ') ||
+  const quinnACs = (reproducerResult?.quinnNeeded || []).map(q => q?.reason ? `${q.id}: ${q.reason}` : String(q?.id || '')).join('\n') ||
     (issueData.successCriteria || []).filter(sc =>
-      /ui|screenshot|visual|page|component|render|display|show/i.test(sc)
-    ).join('\n')
+      /ui|screenshot|visual|page|component|render|display|show/i.test(sc.text)
+    ).map(sc => `${sc.id || '(no id)'}: ${sc.text}`).join('\n')
 
   // Extract reproduction context from issue body for Quinn (#506)
   const issueBodyText = issueData.issueBody || ''
@@ -604,7 +668,7 @@ Report verdict, criteriaResults and afterEvidence.
   // Merge Quinn results into allCriteriaResults (replace SKIPs from B3)
   // A reply with no criteriaResults leaves the reproducer's SKIPs in place;
   // computeVerdict reads those as unmeasured (#4308).
-  allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, reproducerResult?.quinnNeeded || [])
+  allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, quinnOwedIds)
   // No container, so no UI criterion was measured, whether or not the reproducer
   // emitted a SKIP row or listed one in quinnNeeded: record that as a SKIP row
   // of its own, which computeVerdict reads as unmeasured and self-heal keeps (#4298)
@@ -738,10 +802,9 @@ function selfHealCommitScript(dir, subject) {
 // run INCONCLUSIVE. A FAIL still wins, so self-heal still runs. Extracted and
 // executed by test/prove-workflow-evidence.test.ts.
 //
-// quinnNeeded is free text from the reproducer ("AC-2" or "AC-2: renders X"),
-// so each entry is read as its leading token, the id.
+// owed: the ids the reproducer owed to Quinn (owedIdsOf), plain strings.
 function mergeQuinnCriteria(rows, quinnRows, owed = []) {
-  const owedIds = new Set(quinnIds(owed))
+  const owedIds = new Set(owed)
   if (!Array.isArray(quinnRows)) return rows
   // Duplicate ids in Quinn's reply: a FAIL is never dropped behind a later PASS.
   const quinnMap = new Map()
@@ -778,27 +841,56 @@ function mergeRevalidated(prev, fresh) {
   return out
 }
 
-// quinnNeeded is free text: "AC-2", "AC-2: prose", or a list "AC-2, AC-3".
-// Read every id before a colon, split on whitespace, comma, semicolon, "and".
-function quinnIds(entries) {
-  const ids = []
-  for (const e of (entries || [])) {
-    const head = String(e).split(":")[0]
-    for (const tok of head.split(/[\s,;]+/)) {
-      const t = tok.replace(/\.$/, "")
-      if (/^[A-Za-z]+-\d/.test(t)) ids.push(t)
-    }
-    if (!ids.length || !/^[A-Za-z]+-\d/.test(head.trim().split(/[\s,;]+/)[0])) { const f = head.trim().split(/[\s,;]+/)[0]; if (f && !ids.includes(f) && !/^[A-Za-z]+-\d/.test(f)) ids.push(f) }
-  }
-  return ids
+// The ids the reproducer owed to Quinn: the `id` field of each quinnNeeded
+// entry (#4344), never anything read out of an entry's text. An entry with no
+// usable id yields "", which computeVerdict reports as unreadable.
+function owedIdsOf(quinnNeeded) {
+  return (Array.isArray(quinnNeeded) ? quinnNeeded : [])
+    .map(e => (e && typeof e.id === 'string') ? e.id.trim() : '')
 }
 
-function computeVerdict(criteriaResults, requiredIds) {
+// The criteria computeVerdict owes: the code-read entries (precompute-goal) are
+// authoritative, so each is kept, an id-less one as "" (unreadable); the agent's
+// own entries add only ids the code did not read (a goal-record.json criterion).
+// An agent entry with no id is dropped when code read entries, because the code
+// has already listed that line. Without a code reading, the agent's list stands.
+function mergeCriteria(agentCriteria, detResult) {
+  const agentList = Array.isArray(agentCriteria) ? agentCriteria : []
+  const det = (detResult && detResult.ran === true && Array.isArray(detResult.entries)) ? detResult.entries : null
+  if (!det || det.length === 0) return agentList
+  const out = det.map(e => ({ id: typeof e?.id === 'string' ? e.id.trim() : '', text: String(e?.text ?? '') }))
+  const seen = new Set(out.map(e => e.id).filter(Boolean))
+  for (const c of agentList) {
+    const id = typeof c?.id === 'string' ? c.id.trim() : ''
+    if (id && !seen.has(id)) { out.push(c); seen.add(id) }
+  }
+  return out
+}
+
+// requiredIds: ids owed a PASS row (see owedIdsOf). criteria: the issue's
+// successCriteria as { id, text }; each id is owed a PASS row too, one without
+// an id is reported in `unreadable`, and an empty or absent list is INCONCLUSIVE
+// (the issue named nothing to prove). Ids are compared whole, as given. A FAIL still
+// wins; everything else unmeasured is INCONCLUSIVE, never PROVEN.
+function computeVerdict(criteriaResults, requiredIds = [], criteria) {
   const fc = criteriaResults.filter(cr => cr.verdict === 'FAIL').length
   const psc = criteriaResults.filter(cr => cr.verdict === 'PASS' || cr.verdict === 'SKIP').length
-  const required = quinnIds(requiredIds)
+  const required = []
+  const unreadable = []
+  for (const id of requiredIds) {
+    if (typeof id === 'string' && id.trim()) required.push(id.trim())
+    else unreadable.push('(a quinnNeeded entry with no id)')
+  }
+  for (const c of (criteria || [])) {
+    const id = typeof c?.id === 'string' ? c.id.trim() : ''
+    if (id) required.push(id)
+    else unreadable.push(String(c?.text ?? JSON.stringify(c)))
+  }
+  const missing = [...new Set(required)].filter(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
+  // No criteria argument at all is the same as none named: never PROVEN.
+  const nothingToProve = !Array.isArray(criteria) || criteria.length === 0
   const unmeasured = criteriaResults.some(cr => cr.verdict === 'SKIP') ||
-    required.some(id => !criteriaResults.some(cr => cr.scId === id && cr.verdict === 'PASS'))
+    missing.length > 0 || unreadable.length > 0 || nothingToProve
   let v
   if (criteriaResults.length === 0) {
     v = 'INCONCLUSIVE'
@@ -809,16 +901,14 @@ function computeVerdict(criteriaResults, requiredIds) {
   } else {
     v = 'PROVEN'
   }
-  return { verdict: v, failCount: fc, passSkipCount: psc }
+  return { verdict: v, failCount: fc, passSkipCount: psc, missing, unreadable }
 }
 // ──── PROVE-VERDICT-END ────
 
-// The criteria the reproducer sent to Quinn: they must each carry a PASS row
-// at every verdict, including the recompute after self-heal re-validation.
-const quinnOwedIds = reproducerResult?.quinnNeeded || []
-
-let { verdict, failCount, passSkipCount } = computeVerdict(allCriteriaResults, quinnOwedIds)
+let { verdict, failCount, passSkipCount, missing, unreadable } = computeVerdict(allCriteriaResults, quinnOwedIds, issueData.successCriteria || [])
 log(`Verdict: ${verdict} — ${passSkipCount} PASS/SKIP, ${failCount} FAIL, ${allCriteriaResults.length} total`)
+if (missing.length) log(`Criteria with no PASS row: ${missing.join(', ')}`)
+if (unreadable.length) log(`Criteria with no readable id: ${unreadable.join(' | ')}`)
 
 // ── Self-heal loop: on UNPROVEN, spawn Marcus to fix, re-prove ──
 let selfHealIteration = 0
@@ -868,7 +958,7 @@ Title: ${issueData.issueTitle}
 Body (first 2000 chars): ${(issueData.issueBody || '').slice(0, 2000)}
 
 ## Success Criteria
-${(issueData.successCriteria || []).map((sc, i) => `${i + 1}. ${sc}`).join('\n') || 'Derive from issue body'}
+${(issueData.successCriteria || []).map(sc => `${sc.id || '(no id)'}: ${sc.text}`).join('\n') || 'Derive from issue body'}
 
 ## Previously Failed Criteria
 ${failSummary}
@@ -893,8 +983,10 @@ Output your verdict, criteriaResults, reproduced, gaps, afterEvidence.
     latestAfter = { evidence: revalidateResult.afterEvidence, observer: 'reproducer' }
   }
 
-  const recomputed = computeVerdict(allCriteriaResults, quinnOwedIds)
+  const recomputed = computeVerdict(allCriteriaResults, quinnOwedIds, issueData.successCriteria || [])
   verdict = recomputed.verdict
+  missing = recomputed.missing
+  unreadable = recomputed.unreadable
   failCount = recomputed.failCount
   passSkipCount = recomputed.passSkipCount
 
@@ -1125,11 +1217,15 @@ If it exits non-zero, report the failure — do NOT fall back to gh.
   `, { label: 'unproven-comment', phase: 'Output' })
   log('UNPROVEN — issue remains open')
 } else {
+  // #4344: say which criterion was unmeasured, never only "could not reproduce".
+  const inconclusiveBody = 'Prove verdict: INCONCLUSIVE — could not reproduce. Manual investigation needed.' +
+    (missing.length ? ` No PASS row for: ${missing.join(', ')}.` : '') +
+    (unreadable.length ? ` No readable id for: ${unreadable.join(' | ').replace(/\s+/g, ' ').slice(0, 300)}.` : '')
   await agent(`
 Post an inconclusive comment:
 
 bun --cwd ${shellQuote(HARNESS_ROOT)} scripts/github-op.ts comment --repo ${ISSUE_REPO} --issue ${ISSUE} \\
-  --body "Prove verdict: INCONCLUSIVE — could not reproduce. Manual investigation needed."
+  --body ${shellQuote(inconclusiveBody)}
 
 If it exits non-zero, report the failure — do NOT fall back to gh.
   `, { label: 'inconclusive-comment', phase: 'Output' })

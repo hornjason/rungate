@@ -69,7 +69,9 @@ if (criteriaReading.refusal) {
 }
 const successCriteria = criteriaReading.criteria;
 
-const goalData = { issueTitle: title, issueGoal, successCriteria, labels };
+// successCriteriaEntries carries each criterion's id as a field (#4344), so a
+// consumer never reads one out of the text.
+const goalData = { issueTitle: title, issueGoal, successCriteria, successCriteriaEntries: criteriaReading.entries, labels };
 
 // ── 2. Pre-flight SSH checks ──
 
