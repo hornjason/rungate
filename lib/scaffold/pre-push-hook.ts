@@ -95,6 +95,32 @@ conformity=0
 unmeasured=0
 repocheck=0
 why=""
+HOOK_START=$(date +%s)
+
+# Run one step in the temp checkout (#4458). A step used to be a command
+# substitution, so nothing reached the terminal until it ended and its output
+# lived only in a variable. Now the start line is printed first, naming the
+# step, the pushed sha and the log; the step writes to that log as it runs; and
+# the output is read back from the log into step_out for the verdicts below.
+# The log is kept after the hook exits. If mktemp fails the step runs as it did
+# before, and the start line says the output is not kept.
+run_step() {
+  step_name=$1
+  step_dir=$2
+  shift 2
+  step_short=$(printf '%s' "$lsha" | cut -c1-12)
+  step_log=$(mktemp "\${TMPDIR:-/tmp}/rungate-pre-push-$step_name-XXXXXX" 2>/dev/null) || step_log=""
+  if [ -n "$step_log" ]; then
+    echo "pre-push: running $step_name on $step_short (full output: $step_log)" >&2
+    ( cd "$step_dir" && "$@" ) </dev/null >"$step_log" 2>&1
+    step_rc=$?
+    step_out=$(cat "$step_log")
+  else
+    echo "pre-push: running $step_name on $step_short (full output: not kept, mktemp failed)" >&2
+    step_out=$( cd "$step_dir" && "$@" 2>&1 </dev/null )
+    step_rc=$?
+  fi
+}
 
 # Link the main checkout's modules into the temp checkout, or say why not.
 #
@@ -171,8 +197,9 @@ while read -r _lref lsha _rref _rsha; do
   fi
 
   if [ "$unmeasured" -eq 0 ]; then
-    out=$( cd "$tmp" && bun test ${PRE_PUSH_SUITE} 2>&1 )
-    rc=$?
+    run_step conformity "$tmp" bun test ${PRE_PUSH_SUITE}
+    out=$step_out
+    rc=$step_rc
 
     # A suite that FAILED and a suite that never RAN both exit non-zero: a
     # missing file, an unresolvable import, and a red assertion are one exit
@@ -227,8 +254,9 @@ while read -r _lref lsha _rref _rsha; do
   # without the file is untouched. A non-zero exit refuses, and the script's
   # own output is what the pusher reads.
   if [ "$unmeasured" -eq 0 ] && [ "$conformity" -eq 0 ] && [ -f "$tmp/scripts/pre-push.ts" ]; then
-    own=$( cd "$tmp" && bun scripts/pre-push.ts 2>&1 </dev/null )
-    ownrc=$?
+    run_step scripts-pre-push "$tmp" bun scripts/pre-push.ts
+    own=$step_out
+    ownrc=$step_rc
     if [ "$ownrc" -ne 0 ]; then
       repocheck=1
       echo "$own" >&2
@@ -269,6 +297,9 @@ if [ "$repocheck" -ne 0 ]; then
   echo "       git push origin HEAD:refs/heads/wip/<branch>" >&2
   exit $REFUSE
 fi
+# The last line the hook prints on a pass (#4458): it marks where the hook's lines
+# end and git's begin. A refusal exits above and never prints it.
+echo "pre-push: checks passed in $(( $(date +%s) - HOOK_START ))s; git sends the push now, and its own result is the next line it prints" >&2
 exit 0
 `;
 }
