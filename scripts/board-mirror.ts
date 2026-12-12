@@ -39,6 +39,7 @@ import { isAbsolute, join } from "path";
 import { parseArgs } from "util";
 import { createGitHubClient, listIssueCommentRows, type GitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
+import { readOpenPrFiles } from "../lib/open-pr-files";
 import { attachFileComments, daOwnedAmong, daOwnedFilesNamed, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
 import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel, readReadyFloor } from "../lib/config-readers";
 import {
@@ -559,18 +560,10 @@ export async function readReadyFileClaims(
       if (!prs) return { unmeasured: "the open pull request read returned no pullRequests connection" };
       if (!Array.isArray(prs.nodes)) return { unmeasured: "the open pull request read returned no nodes list" };
       for (const pr of prs.nodes) {
-        if (!Array.isArray(pr?.files?.nodes) || typeof pr?.files?.pageInfo?.hasNextPage !== "boolean") {
-          return {
-            unmeasured: `PR #${pr?.number} came back with no readable files connection, so its files cannot be held`,
-          };
-        }
-        if (pr.files.pageInfo.hasNextPage) {
-          return {
-            unmeasured: `PR #${pr.number} changes more than 100 files and only the first 100 can be read, so the files past them could be seated onto`,
-          };
-        }
-        for (const f of pr?.files?.nodes ?? []) {
-          if (typeof f?.path === "string" && !held.has(f.path)) held.set(f.path, `PR #${pr.number}`);
+        const prFiles = await readOpenPrFiles(read.graphql, repo, pr);
+        if ("unmeasured" in prFiles) return { unmeasured: prFiles.unmeasured };
+        for (const path of prFiles.paths) {
+          if (!held.has(path)) held.set(path, `PR #${pr.number}`);
         }
       }
       const step = nextCursor(prs.pageInfo);
