@@ -563,6 +563,13 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     expect(m.functionSpans(src).length).toBeGreaterThan(0);
   });
 
+  test("the ternary guard walks a member callee: `c ? cfg.load(x) : { ... }` is no function header (#4436)", async () => {
+    const m = await mutant('if (t.t === "?") return true;', "");
+    const src = "const v = c ? cfg.load(x) : { a: 1 }\ntry {\n  y();\n} catch {}\nconst w = c ? a?.b[0](x) : { a: 1 }\ntry {\n}\n";
+    expect(functionSpans(src)).toEqual([]);
+    expect(m.functionSpans(src).length).toBeGreaterThan(0);
+  });
+
   test("the template regex skip: a regex in a substitution is not a string (#4436)", async () => {
     const m = await mutant("else if (d === \"/\" && regexAllowedAfter(sub)) {", "else if (false) {");
     const src = "function q(word) { return `'${String(word).replace(/'/g, \"x\")}'` }";

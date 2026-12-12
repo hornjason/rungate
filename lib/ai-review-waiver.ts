@@ -353,7 +353,16 @@ function endsAType(t: Tok): boolean {
 function isTernaryCall(toks: Tok[], close: number): boolean {
   const open = matchBack(toks, close);
   if (open < 2 || toks[open - 1].kind !== "id" || ["function", "async"].includes(toks[open - 1].t)) return false;
-  return toks[open - 2].t === "?";
+  // Walk the callee back (`a.b(x)`, `a?.b[0](x)`, `a()(x)`): a `?` before it makes the call a ternary arm.
+  for (let m = open - 1; m >= 0; m--) {
+    const t = toks[m];
+    if (t.kind !== "p") continue;
+    if (CLOSERS.has(t.t)) { m = matchBack(toks, m); if (m < 0) return false; continue; }
+    if (t.t === "?") return true;
+    if (t.t === "." || t.t === "?." || t.t === "!") continue;
+    return false;
+  }
+  return false;
 }
 
 /**
