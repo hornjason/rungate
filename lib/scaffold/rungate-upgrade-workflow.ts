@@ -42,7 +42,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import type { Reading } from "./human-steps";
+import { UPGRADE_OWED_HEADING, type Reading } from "./human-steps";
 import type { StepState } from "./setup-steps";
 
 /** The file this module generates, under `.github/workflows/`. */
@@ -57,6 +57,9 @@ export const RUNGATE_UPGRADE_TOKEN_SECRET = "RUNGATE_UPGRADE_TOKEN";
 /** The commit author; the Renovate config's `gitIgnoredAuthors` lists the e-mail. */
 export const RUNGATE_UPGRADE_AUTHOR_NAME = "rungate-upgrade";
 export const RUNGATE_UPGRADE_AUTHOR_EMAIL = "rungate-upgrade@users.noreply.github.com";
+
+/** The CLI command the workflow runs before and after its re-scaffold to say which settings the new version asks for (#4443). */
+export const UPGRADE_OWED_COMMAND = "upgrade-owed";
 
 /** Every section a dependency declaration can sit in. */
 const DEP_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const;
@@ -92,9 +95,12 @@ export function pinsRungate(root: string): boolean {
  * does with them on every pull request, and CI holds no such token.
  *
  * Inputs, all by `env`: `BASE_SHA`, `HAS_TOKEN` (the string `true` when the
- * repository stores the secret; the value is never here), `GITHUB_OUTPUT`.
+ * repository stores the secret; the value is never here), `DEFAULT_BRANCH`,
+ * `GITHUB_REPOSITORY`, `GITHUB_OUTPUT` and `GITHUB_STEP_SUMMARY`.
  * The working tree is the pull request's head. It writes `push=true` to
- * `GITHUB_OUTPUT` only when there is a commit to push.
+ * `GITHUB_OUTPUT` only when there is a commit to push, and `owed=true` with
+ * `owed_file` only when the new version adds a required check or a variable
+ * the repository may not have (#4443).
  *
  * Every outcome but a broken tool exits 0: an unchanged pin is a notice, a
  * missing token is UNMEASURED. A failing `scaffold` fails the step, which is
@@ -135,10 +141,25 @@ if ! [[ "$new" =~ $exact ]]; then
   exit 0
 fi
 echo "Re-scaffolding at ${PINNED_PACKAGE}@$new (was \${old:-unpinned})."
+# What the tree asks of the repository's settings, before and after (#4443). A version with no upgrade-owed command is UNMEASURED, never a failed upgrade.
+before="$clean/settings-before.json"
+owed="$clean/settings-owed.md"
+rm -f "$before" "$owed"
+(cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} snapshot "$root" --out "$before") || rm -f "$before"
 (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" scaffold "$root" --fix)
 if [ -z "$(git status --porcelain)" ]; then
   echo "The re-scaffold at $new changed nothing; the bump is already complete."
   exit 0
+fi
+if [ -f "$before" ]; then
+  (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} report "$root" --before "$before" --repo "$GITHUB_REPOSITORY" --branch "$DEFAULT_BRANCH" --out "$owed") || rm -f "$owed"
+else
+  echo "::warning::UNMEASURED — ${PINNED_PACKAGE}@$new could not take a snapshot of the settings it asks for, so whether this upgrade owes a required check or a variable was not read."
+fi
+if [ -f "$owed" ]; then
+  if [ -n "\${GITHUB_STEP_SUMMARY:-}" ]; then cat "$owed" >> "$GITHUB_STEP_SUMMARY"; fi
+  echo "owed=true" >> "$GITHUB_OUTPUT"
+  echo "owed_file=$owed" >> "$GITHUB_OUTPUT"
 fi
 git add -A
 git -c user.name="${RUNGATE_UPGRADE_AUTHOR_NAME}" -c user.email="${RUNGATE_UPGRADE_AUTHOR_EMAIL}" commit -q \\
@@ -177,6 +198,29 @@ if ! git push --no-verify -q "$url" HEAD:"refs/heads/$HEAD_REF" 2>push.err; then
 fi
 rm -f push.err
 echo "Pushed the re-scaffold to $HEAD_REF."
+`;
+}
+
+/**
+ * The comment step's `run:` body (#4443): post the settings an upgrade owes as
+ * ONE pull-request comment, opening `rungate upgrade: settings owed`. A later run
+ * on the same pull request edits that comment instead of adding another.
+ *
+ * Inputs by `env`: `GH_TOKEN` (the job's `GITHUB_TOKEN`, `pull-requests: write`),
+ * `GITHUB_REPOSITORY`, `PR_NUMBER`, `OWED_FILE`. It runs no Bun and no script from
+ * the head; `OWED_FILE` is a path under the runner's temp folder.
+ */
+export function buildRungateUpgradeCommentScript(): string {
+  return `heading=${JSON.stringify(UPGRADE_OWED_HEADING)}
+api="repos/$GITHUB_REPOSITORY"
+id=$(gh api "$api/issues/$PR_NUMBER/comments" --paginate --jq ".[] | select(.user.login == \\"github-actions[bot]\\" and (.body | startswith(\\"$heading\\"))) | .id" | head -n 1 || true)
+if [ -n "$id" ]; then
+  gh api -X PATCH "$api/issues/comments/$id" -F body=@"$OWED_FILE" > /dev/null
+  echo "Updated the '$heading' comment."
+else
+  gh api -X POST "$api/issues/$PR_NUMBER/comments" -F body=@"$OWED_FILE" > /dev/null
+  echo "Posted the '$heading' comment."
+fi
 `;
 }
 
@@ -221,7 +265,8 @@ concurrency:
   group: rungate-upgrade-\${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-# Read-only: the push is made with the stored token, not this one.
+# Read-only: the push is made with the stored token, not this one. The one write
+# the job has is the settings-owed comment, in its own step (#4443).
 permissions:
   contents: read
 
@@ -229,6 +274,9 @@ jobs:
   ${RUNGATE_UPGRADE_JOB}:
     # A fork's run has no secret and no business pushing.
     if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: write
     runs-on: ${opts.runsOn}
     steps:
       # The head, with the history the base sha needs, and no credential left in
@@ -248,8 +296,18 @@ ${opts.setupBunEnv}
         env:
           HAS_TOKEN: \${{ secrets.${RUNGATE_UPGRADE_TOKEN_SECRET} != '' }}
           BASE_SHA: \${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: \${{ github.event.repository.default_branch }}
         run: |
 ${indent(buildRungateUpgradeScript(), "          ")}
+      # The only step that holds GITHUB_TOKEN: it runs gh and nothing else, so the head's bunfig.toml cannot reach it.
+      - name: Say which settings the upgrade owes
+        if: steps.scaffold.outputs.owed == 'true'
+        env:
+          GH_TOKEN: \${{ github.token }}
+          PR_NUMBER: \${{ github.event.pull_request.number }}
+          OWED_FILE: \${{ steps.scaffold.outputs.owed_file }}
+        run: |
+${indent(buildRungateUpgradeCommentScript(), "          ")}
       # The only step that holds the token, and it runs git and nothing else.
       - name: Push the re-scaffold to the branch
         if: steps.scaffold.outputs.push == 'true'

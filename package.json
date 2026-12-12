@@ -52,6 +52,7 @@
     "scripts/junit-failures.ts",
     "scripts/specs-changed.ts",
     "scripts/unaccounted-work.ts",
+    "scripts/upgrade-owed.ts",
     "scripts/install-hooks.ts",
     "scripts/intake.ts",
     "scripts/revert-rate.ts",

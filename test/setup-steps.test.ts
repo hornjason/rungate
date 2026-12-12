@@ -77,6 +77,8 @@ const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   labels: read(["work-this-next", "helm-hold", "needs-criterion", "engine"]),
   bot: { login: "rungate-bot", repo: read("write"), board: unmeasured("a read-only table cannot") },
   upgrade: { workflow: read(false), secrets: read([]), slug: "o/n" },
+  waiverActors: read(null),
+  waiverSlug: "o/n",
   ...over,
 });
 const step = (key: string): SetupStep => SETUP_STEPS.find(s => s.key === key)!;
@@ -572,5 +574,73 @@ describe("SC-2858: the upgrade token row — OWED while rungate-upgrade.yml woul
   test("readSetup: an unreadable list reads UNMEASURED for the row", async () => {
     const c = await readSetup(withUpgradeWorkflow(true), probes(async () => unmeasured("HTTP 403") as never));
     expect(stateOf("upgrade-token", c).kind).toBe("UNMEASURED");
+  });
+});
+
+// SC-2842 (#4443): the waiver-actors row — RUNGATE_AI_REVIEW_WAIVER_ACTORS is read, and never OWED.
+describe("SC-2842: the waiver-actors row reads RUNGATE_AI_REVIEW_WAIVER_ACTORS and is never OWED", () => {
+  const WIDEN = "gh variable set RUNGATE_AI_REVIEW_WAIVER_ACTORS -R o/n --body <login,login>";
+
+  test("unset: MET, says only the owner can apply ai-review-override, and prints the exact widening command", () => {
+    const s = stateOf("waiver-actors", ctx({ waiverActors: read(null) }));
+    expect(s.kind).toBe("MET");
+    const detail = (s as { detail: string }).detail;
+    expect(detail).toContain("only the repository owner can apply ai-review-override");
+    expect(detail).toContain(WIDEN);
+  });
+
+  test("set: MET, with the value", () => {
+    const s = stateOf("waiver-actors", ctx({ waiverActors: read("alice,bob") }));
+    expect(s.kind).toBe("MET");
+    expect((s as { detail: string }).detail).toContain("alice,bob");
+  });
+
+  test("an empty value is the same as unset", () => {
+    expect(stateOf("waiver-actors", ctx({ waiverActors: read("  ") })).kind).toBe("MET");
+    expect((stateOf("waiver-actors", ctx({ waiverActors: read("") })) as { detail: string }).detail).toContain(WIDEN);
+  });
+
+  test("unreadable, or never read: UNMEASURED, so the closing line is not 'nothing owed'", () => {
+    expect(stateOf("waiver-actors", ctx({ waiverActors: unmeasured("HTTP 403") })).kind).toBe("UNMEASURED");
+    expect(stateOf("waiver-actors", ctx({ waiverActors: undefined })).kind).toBe("UNMEASURED");
+    expect(setupReport(evaluateSteps(ctx({ waiverActors: unmeasured("HTTP 403") }))).at(-1)).not.toContain(NOTHING_OWED);
+  });
+
+  test("with the variable unset the row prints MET with the command and the closing line is unchanged", () => {
+    const lines = setupReport(evaluateSteps(ctx({ waiverActors: read(null) })));
+    expect(lines.join("\n")).toContain(WIDEN);
+    expect(lines.at(-1)).toBe(setupReport(evaluateSteps(ctx({ waiverActors: read("alice") }))).at(-1));
+  });
+
+  test("the row names the variable the generated ai-review workflow reads", async () => {
+    const { AI_REVIEW_WAIVER_ACTORS_VARIABLE } = await import("../lib/scaffold/human-steps");
+    const step = SETUP_STEPS.find(s => s.key === "waiver-actors")!;
+    expect(step.who).toBe("person");
+    expect(step.title).toContain(AI_REVIEW_WAIVER_ACTORS_VARIABLE);
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts"), "utf-8");
+    expect(src).toContain(`vars.${AI_REVIEW_WAIVER_ACTORS_VARIABLE}`);
+  });
+
+  test("readSetup asks for the variable by name once, for the origin's repository", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-waiver-"));
+    const asked: string[] = [];
+    const human: HumanStepProbes = {
+      slug: () => read("o/n"),
+      boardId: () => read(null),
+      secret: async () => read(false),
+      variable: async () => read(null),
+      protection: async () => ({ branch: "main", contexts: [], unreadable: undefined } as never),
+    };
+    const run: Run = cmd => (cmd === "gh" ? { status: 0, stdout: "" } : { status: 0, stdout: '{"loggedIn":true}' });
+    const variable = async (slug: string, name: string) => (asked.push(`${slug}#${name}`), read("carol"));
+    const c = await readSetup(root, { human, run, secretNames: async () => read([]), trust: () => unmeasured("none"), variable });
+    rmSync(root, { recursive: true, force: true });
+    expect(asked).toEqual(["o/n#RUNGATE_AI_REVIEW_WAIVER_ACTORS"]);
+    expect(stateOf("waiver-actors", c)).toEqual({ kind: "MET", detail: "RUNGATE_AI_REVIEW_WAIVER_ACTORS is carol" });
+    // no probe for it: the row is UNMEASURED, not silently MET
+    const root2 = mkdtempSync(join(tmpdir(), "rg-waiver-"));
+    const none = await readSetup(root2, { human, run, secretNames: async () => read([]), trust: () => unmeasured("none") });
+    rmSync(root2, { recursive: true, force: true });
+    expect(stateOf("waiver-actors", none).kind).toBe("UNMEASURED");
   });
 });

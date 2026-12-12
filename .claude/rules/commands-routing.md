@@ -1,3 +1,4 @@
+| `upgrade-owed` | What a rungate upgrade asks of the repository settings that the tree before it did not: required checks and variables |
 ---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
 paths:

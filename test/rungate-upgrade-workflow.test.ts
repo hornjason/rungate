@@ -19,7 +19,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createCiWorkflows } from "../lib/scaffold/steps";
 import { actionRef } from "../lib/workflow-actions";
 import { workflowCensus } from "../lib/scaffold/workflow-census";
@@ -30,6 +30,7 @@ import {
   RUNGATE_UPGRADE_TOKEN_SECRET,
   RUNGATE_UPGRADE_WORKFLOW_FILE,
   buildRungateUpgradePushScript,
+  buildRungateUpgradeCommentScript,
   buildRungateUpgradeScript,
   pinsRungate,
 } from "../lib/scaffold/rungate-upgrade-workflow";
@@ -202,6 +203,14 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     remoteFile: string | null;
     /** whether the head's preload ran */
     pwned: boolean;
+    /** the arguments of every `upgrade-owed` call the step made */
+    owedCalls: string;
+    /** what the step appended to the job summary */
+    summary: string;
+    /** what the step wrote to GITHUB_OUTPUT */
+    githubOutput: string;
+    /** the comment body the step left for the comment step, or null */
+    owedBody: string | null;
   }
 
   function run(opts: {
@@ -222,6 +231,12 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     rawHeadPackage?: string;
     /** the checkout holds a pre-push hook that refuses, as the scaffold's would with no node_modules */
     refusingPrePushHook?: boolean;
+    /** files the re-scaffold writes into the checkout (path from the root -> text) */
+    scaffoldWrites?: Record<string, string>;
+    /** the step's script, replaced (a mutant, or a version with no such command) */
+    script?: string;
+    /** files the pull request's head already carries before the re-scaffold */
+    headFiles?: Record<string, string>;
   }): Outcome {
     const dir = mkdtempSync(join(tmpdir(), "rg-upgrade-step-"));
     try {
@@ -243,6 +258,10 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       if (opts.hostileBunfig) {
         writeFileSync(join(work, "pwn.ts"), `require("fs").writeFileSync(${JSON.stringify(join(dir, "pwned"))}, "preload ran");\n`);
         writeFileSync(join(work, "bunfig.toml"), 'preload = ["./pwn.ts"]\n');
+      }
+for (const [rel, text] of Object.entries(opts.headFiles ?? {})) {
+        mkdirSync(dirname(join(work, rel)), { recursive: true });
+        writeFileSync(join(work, rel), text);
       }
       writeFileSync(join(work, "other-change.txt"), "a branch can change package.json without changing the pin");
       git(work, "add", "-A");
@@ -278,13 +297,15 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       const calls = join(dir, "calls.txt");
       writeFileSync(
         join(bin, "bunx"),
-        // `$3` is the path scaffold is pointed at: the stub, like the real one, writes there.
-        `#!/bin/sh\necho "$@" >> "${calls}"\necho "cwd=$(pwd)" >> "${calls}.cwd"\n${opts.changes ? `echo regenerated > "$3/ci.yml"\n` : ""}exit ${opts.stubExit ?? 0}\n`,
+        // `$3` is the path scaffold is pointed at: the stub, like the real one, writes there. An `upgrade-owed` call runs the REAL script, so the snapshot and the report are observed, not stubbed.
+        `#!/bin/sh\nif [ "\$2" = "upgrade-owed" ]; then echo "\$@" >> "${calls}.owed"; shift 2; exec bun "${join(ROOT, "scripts", "upgrade-owed.ts")}" "\$@"; fi\nif [ "\$2" != "scaffold" ]; then echo "unknown command \$2" >&2; exit 64; fi\necho "$@" >> "${calls}"\necho "cwd=$(pwd)" >> "${calls}.cwd"\n${opts.changes ? `echo regenerated > "$3/ci.yml"\n` : ""}${Object.entries(opts.scaffoldWrites ?? {}).map(([rel, text]) => `mkdir -p "$(dirname "$3/${rel}")" && printf '%s' '${text.replace(/'/g, `'\\''`)}' > "$3/${rel}"\n`).join("")}exit ${opts.stubExit ?? 0}\n`,
       );
       chmodSync(join(bin, "bunx"), 0o755);
 
       const out = join(dir, "github-output.txt");
       writeFileSync(out, "");
+      const summaryFile = join(dir, "summary.md");
+      writeFileSync(summaryFile, "");
       const base = {
         PATH: `${bin}:${process.env.PATH}`,
         HOME: dir,
@@ -293,10 +314,12 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
         RUNNER_TEMP: join(dir, "runner-temp"),
         GITHUB_OUTPUT: out,
         GITHUB_REPOSITORY: "fixture/fixture",
+        GITHUB_STEP_SUMMARY: summaryFile,
+        DEFAULT_BRANCH: "main",
       };
       mkdirSync(base.RUNNER_TEMP);
       // Step 1 holds no token: only whether one exists, as Actions would say it.
-      const first = spawnSync("bash", ["-e", "-c", buildRungateUpgradeScript()], {
+      const first = spawnSync("bash", ["-e", "-c", opts.script ?? buildRungateUpgradeScript()], {
         cwd: work,
         encoding: "utf-8",
         env: { ...base, BASE_SHA: tipSha, HAS_TOKEN: opts.token ? "true" : "false" },
@@ -333,6 +356,10 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
         remoteCommits: Number(git(work, "rev-list", "--count", `${baseSha}..${tip}`)),
         remoteFile,
         pwned: existsSync(join(dir, "pwned")),
+        owedCalls: existsSync(`${calls}.owed`) ? readFileSync(`${calls}.owed`, "utf-8") : "",
+        summary: readFileSync(summaryFile, "utf-8"),
+        githubOutput: readFileSync(out, "utf-8"),
+        owedBody: existsSync(join(base.RUNNER_TEMP, "rungate-upgrade-clean", "settings-owed.md")) ? readFileSync(join(base.RUNNER_TEMP, "rungate-upgrade-clean", "settings-owed.md"), "utf-8") : null,
       };
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -467,6 +494,85 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
   test("the token never appears in the run's output", () => {
     const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "s3cr3t-tok-value", changes: true });
     expect(o.out).not.toContain("s3cr3t-tok-value");
+  });
+
+  // #4443, SC-2842: an upgrade says which settings the new version asks for.
+  const REVIEW_YML = "name: AI Review\njobs:\n  ai-review:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ vars.RUNGATE_AI_REVIEW_WAIVER_ACTORS }}\n";
+  const ANSWERED_YML = "name: AI Review answered\njobs:\n  answered:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n";
+  const addsAnswered = {
+    ".github/workflows/ai-review.yml": REVIEW_YML,
+    ".github/workflows/ai-review-answered.yml": ANSWERED_YML,
+  };
+
+  test("a new tree that adds ai-review-answered prints the contexts POST naming it, in the summary and in the comment body", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", scaffoldWrites: addsAnswered, changes: true });
+    expect(o.status, o.out).toBe(0);
+    const post = "gh api -X POST repos/fixture/fixture/branches/main/protection/required_status_checks/contexts -f 'contexts[]=ai-review-answered'";
+    expect(o.owedBody).not.toBeNull();
+    expect(o.owedBody!.startsWith("rungate upgrade: settings owed")).toBe(true);
+    expect(o.owedBody).toContain(post);
+    expect(o.summary).toContain(post);
+    expect(o.githubOutput).toContain("owed=true");
+    expect(o.githubOutput).toContain("owed_file=");
+  });
+
+  test("a workflow newly reading vars.RUNGATE_AI_REVIEW_WAIVER_ACTORS prints its gh variable set line with a placeholder value", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", scaffoldWrites: addsAnswered, changes: true });
+    const line = "gh variable set RUNGATE_AI_REVIEW_WAIVER_ACTORS -R fixture/fixture --body <value>";
+    expect(o.owedBody).toContain(line);
+    expect(o.summary).toContain(line);
+  });
+
+  test("an upgrade that adds neither a check nor a variable posts no comment", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true });
+    expect(o.status, o.out).toBe(0);
+    expect(o.owedBody).toBeNull();
+    expect(o.summary).toBe("");
+    expect(o.githubOutput).not.toContain("owed=");
+    expect(o.out).toContain("nothing owed");
+  });
+
+  test("a check and a variable the head already had are not owed again", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", headFiles: addsAnswered, scaffoldWrites: addsAnswered, changes: true });
+    expect(o.status, o.out).toBe(0);
+    expect(o.owedBody).toBeNull();
+  });
+
+  test("the snapshot is taken before the re-scaffold and the report after it, each by the new version, each from the clean folder", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", scaffoldWrites: addsAnswered, changes: true });
+    const calls = o.owedCalls.trim().split("\n");
+    expect(calls.length).toBe(2);
+    expect(calls[0]).toMatch(/^rungate@0\.8\.51 upgrade-owed snapshot \/.*\/work --out \/.*settings-before\.json$/);
+    expect(calls[1]).toMatch(/^rungate@0\.8\.51 upgrade-owed report \/.*\/work --before \/.*settings-before\.json --repo fixture\/fixture --branch main --out /);
+  });
+
+  test("a version with no upgrade-owed command is UNMEASURED and the upgrade still completes", () => {
+    const script = buildRungateUpgradeScript().replaceAll("upgrade-owed snapshot", "no-such-command snapshot");
+    expect(script).not.toContain("upgrade-owed snapshot");
+    // the stub treats anything but `scaffold` as the real script, so a missing command is its refusal
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", scaffoldWrites: addsAnswered, changes: true, script });
+    expect(o.status, o.out).toBe(0);
+    expect(o.out).toContain("::warning::UNMEASURED");
+    expect(o.owedBody).toBeNull();
+    expect(o.remoteFile).toBe("regenerated");
+  });
+
+  test("the comment step holds GITHUB_TOKEN and runs no Bun; the step that runs Bun never holds it", () => {
+    const doc = Bun.YAML.parse(generated({ devDependencies: { rungate: "0.8.51" } })) as any;
+    const steps = doc.jobs[RUNGATE_UPGRADE_JOB].steps as any[];
+    const comment = steps.find(s => s.name === "Say which settings the upgrade owes");
+    expect(comment.if).toBe("steps.scaffold.outputs.owed == 'true'");
+    expect(comment.env.GH_TOKEN).toBe("${{ github.token }}");
+    expect(comment.run).not.toMatch(/\bbunx?\b/);
+    expect(doc.jobs[RUNGATE_UPGRADE_JOB].permissions).toEqual({ contents: "read", "pull-requests": "write" });
+    expect(JSON.stringify(steps.find(s => s.id === "scaffold"))).not.toMatch(/github\.token|GITHUB_TOKEN|GH_TOKEN/);
+  });
+
+  test("the comment script edits the one comment that opens the heading, and posts one when there is none", () => {
+    const script = buildRungateUpgradeCommentScript();
+    expect(script).toContain('heading="rungate upgrade: settings owed"');
+    expect(script).toContain("-X PATCH");
+    expect(script).toContain("-X POST");
   });
 });
 
