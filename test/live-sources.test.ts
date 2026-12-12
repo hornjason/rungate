@@ -753,6 +753,8 @@ describe("#3977: an attempt to reach outside the tree is named, whatever the cas
         ``,
       ].join("\n"));
       const r = nestedBunTest(["slow.test.ts"], { cwd: d });
+      // the fixture's one case ran and passed: exit 0 alone would also read a run that found nothing
+      expect(`${r.stdout}${r.stderr}`).toMatch(/\b1 pass\b/);
       expect(r.status).toBe(0);
     }, NESTED_RUN_MS);
   });
