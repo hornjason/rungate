@@ -1175,14 +1175,17 @@ export function unreasonedReport(list: readonly UnreasonedResolution[], existing
   if (fresh.length === 0) return null;
   const lines = fresh.map(u => {
     const where = u.path === null ? "a thread on the pull request" : `\`${u.path}\``;
-    return u.url === null ? `- ${where}` : `- ${where} — ${u.url}`;
+    // The node id is the one `ai-review-reply --list` prints and `--thread` takes.
+    const named = `${where} — thread \`${u.id}\``;
+    return u.url === null ? `- ${named}` : `- ${named} — ${u.url}`;
   });
   return [
     `**${fresh.length === 1 ? "A review thread was" : `${fresh.length} review threads were`} resolved with no stated reason** (CRC-C3).`,
     "",
     "The AI review opened these and they were resolved with no reply. A resolved thread with no reason reads " +
       "the same as one nobody read. Reply in each thread with the reason, in one or two sentences naming the " +
-      "evidence. The procedure is `reference/clearing-a-false-positive.md`.",
+      "evidence: `rungate ai-review-reply --thread <thread> --word <Word> --reason \"<why>\"`, with the thread id " +
+      "listed below. The procedure is `reference/clearing-a-false-positive.md`.",
     "",
     ...lines,
     "",
