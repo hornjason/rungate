@@ -518,7 +518,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
 
   test("a workflow newly reading vars.RUNGATE_AI_REVIEW_WAIVER_ACTORS prints its gh variable set line with a placeholder value", () => {
     const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", scaffoldWrites: addsAnswered, changes: true });
-    const line = "gh variable set RUNGATE_AI_REVIEW_WAIVER_ACTORS -R fixture/fixture --body <value>";
+    const line = "gh variable set RUNGATE_AI_REVIEW_WAIVER_ACTORS -R fixture/fixture --body '<value>'";
     expect(o.owedBody).toContain(line);
     expect(o.summary).toContain(line);
   });

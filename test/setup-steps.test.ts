@@ -580,7 +580,7 @@ describe("SC-2858: the upgrade token row — OWED while rungate-upgrade.yml woul
 
 // SC-2842 (#4443): the waiver-actors row — RUNGATE_AI_REVIEW_WAIVER_ACTORS is read, and never OWED.
 describe("SC-2842: the waiver-actors row reads RUNGATE_AI_REVIEW_WAIVER_ACTORS and is never OWED", () => {
-  const WIDEN = "gh variable set RUNGATE_AI_REVIEW_WAIVER_ACTORS -R o/n --body <login,login>";
+  const WIDEN = "gh variable set RUNGATE_AI_REVIEW_WAIVER_ACTORS -R o/n --body '<login,login>'";
 
   test("unset: MET, says only the owner can apply ai-review-override, and prints the exact widening command", () => {
     const s = stateOf("waiver-actors", ctx({ waiverActors: read(null) }));

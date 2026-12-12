@@ -188,7 +188,7 @@ export const AI_REVIEW_WAIVER_ACTORS_VARIABLE = "RUNGATE_AI_REVIEW_WAIVER_ACTORS
 
 /** The command that widens the waiver list; one text for the setup row and the upgrade comment (#4443). */
 export function waiverActorsCommand(slug: string | null): string {
-  return `gh variable set ${AI_REVIEW_WAIVER_ACTORS_VARIABLE}${slug === null ? "" : ` -R ${slug}`} --body <login,login>`;
+  return `gh variable set ${AI_REVIEW_WAIVER_ACTORS_VARIABLE}${slug === null ? "" : ` -R ${slug}`} --body '<login,login>'`;
 }
 
 // ── What an upgrade owes (#4443) ───────────────────────────────
@@ -269,7 +269,7 @@ export function upgradeOwedLines(before: SettingsAsked, after: SettingsAsked, sl
       lines.push(unplain("a variable's name"));
       continue;
     }
-    lines.push(`gh variable set ${name} -R ${slug} --body <value>   # the upgraded workflows read vars.${name}`);
+    lines.push(`gh variable set ${name} -R ${slug} --body '<value>'   # the upgraded workflows read vars.${name}`);
   }
   return lines;
 }
