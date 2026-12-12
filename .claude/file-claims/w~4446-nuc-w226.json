@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4446-nuc-w226",
+      "paths": [
+        "test/adoption-issues.test.ts"
+      ],
+      "issue": 4446
+    }
+  ]
+}
