@@ -869,14 +869,18 @@ process.exit(started && logKept ? 0 : 7);
     };
     // No start line.
     const noStart = run("nostart", mutate(`echo "pre-push: running $step_name on $step_short (full output: $step_log)"`, `: "pre-push: running $step_name on $step_short (full output: $step_log)"`));
+    expect(noStart.code).toBe(0); // the hook ran to the end; only the line is gone
     expect(startLine("conformity", noStart.repo.sha).test(noStart.err)).toBe(false);
     // No closing line.
     const noClose = run("noclose", mutate(`echo "pre-push: checks passed in`, `: "pre-push: checks passed in`));
+    expect(noClose.code).toBe(0);
+    expect(noClose.err).toContain("conformity suite passed");
     expect(noClose.err).not.toContain(CLOSING);
     // Output to a variable again: the log stays empty.
     const toVar = run("tovar", mutate(`>"$step_log" 2>&1`, `>/dev/null 2>&1`));
     const m = startLine("conformity", toVar.repo.sha).exec(toVar.err);
-    expect(m === null || readFileSync(m[1], "utf-8").length === 0).toBe(true);
+    expect(m).not.toBeNull(); // the start line is still there; the log it names is empty
+    expect(readFileSync(m![1], "utf-8")).toBe("");
     // Start line printed after the step: the planted script no longer finds it.
     const START = `    echo "pre-push: running $step_name on $step_short (full output: $step_log)" >&2\n`;
     const RUN = `    ( cd "$step_dir" && "$@" ) </dev/null >"$step_log" 2>&1\n`;
