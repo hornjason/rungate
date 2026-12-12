@@ -2906,6 +2906,13 @@ describe("FG-79..FG-89: a filing names the claim it moves", () => {
       expect(acceptedAdrClaimNumbers([fenced])).toEqual([]);
     });
 
+    test("an indented fence, an unclosed fence and a dashless heading add no claim", () => {
+      const head = "---\nstatus: accepted\n---\n\n";
+      expect(acceptedAdrClaimNumbers([`${head}- item\n   \`\`\`\n   ### Claim 9 — an example\n   \`\`\`\n`])).toEqual([]);
+      expect(acceptedAdrClaimNumbers([`${head}\`\`\`\n### Claim 9 — never closed\n`])).toEqual([]);
+      expect(acceptedAdrClaimNumbers([`${head}### Claim 6\n- How it fails: a stranger gives up\n`])).toEqual([]);
+    });
+
     test("absent and unreadable SUCCESS.md keep their reading whatever the ADRs say", () => {
       expect(claimsIn(null, [adr("accepted")]).kind).toBe("absent");
     });

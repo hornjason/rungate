@@ -148,6 +148,7 @@ import {
   unreadableFiling,
 } from "./issue-create-override";
 import { headingFor, ISSUE_SECTIONS, missingSections, requiredSections } from "./issue-shape";
+import { readFences } from "./markdown-fence";
 import { readSuccessDoc, successClaimNumbers, UNREADABLE as SUCCESS_UNREADABLE } from "./success-doc";
 import { asIssueFiles, attachFileComments, declaredFiles, type IssueComment as FileComment, markerLines, needsCommentRead, overlapNote } from "./issue-file-overlap";
 import { gitSource, plannedFiling, type PlanSource } from "./filing-plan";
@@ -360,8 +361,13 @@ export function acceptedAdrClaimNumbers(adrTexts: readonly string[]): number[] {
   for (const text of adrTexts) {
     const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
     if (front === null || !/^status:\s*["']?accepted["']?\s*$/m.test(front[1]!)) continue;
-    const body = text.slice(front[0].length).replace(/^(```|~~~)[\s\S]*?^\1/gm, "");
-    for (const m of body.matchAll(/^###\s+Claim\s+(\d+)\s*[—–-]/gm)) found.add(Number(m[1]));
+    const lines = text.slice(front[0].length).split("\n");
+    const { roles } = readFences(lines);
+    lines.forEach((line, i) => {
+      if (roles[i] !== "prose") return;
+      const m = /^###[ \t]+Claim[ \t]+(\d+)[ \t]*[—–-]/.exec(line);
+      if (m !== null) found.add(Number(m[1]));
+    });
   }
   return [...found].sort((a, b) => a - b);
 }
