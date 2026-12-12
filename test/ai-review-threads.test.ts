@@ -1265,7 +1265,7 @@ describe("CRC-C3: a review thread resolved with no stated reason is reported on 
       { id: "PRRT_kwDOUe1c0M7C_7JL", path: "lib/ai-review-split.ts", url: "https://x/pull/4359#discussion_r4891333291" },
       { id: "PRRT_kwDOUe1c0M7C_NOLINK", path: null, url: null },
     ];
-    const body = unreasonedReport(list, []);
+    const body = unreasonedReport(list, [], { repo: "o/r", pr: 4359 });
     expect(body).not.toBeNull();
     const visible = body!.split("\n").filter(l => !l.startsWith("<!--"));
     for (const u of list) {
@@ -1276,7 +1276,7 @@ describe("CRC-C3: a review thread resolved with no stated reason is reported on 
       expect(lines.length, `${u.id} is not named where a reader sees it`).toBe(1);
       if (u.url !== null) expect(lines[0], `${u.id}'s line lost its link`).toContain(u.url);
     }
-    expect(body!).toContain('rungate ai-review-reply --thread <thread> --word <Word> --reason "<why>"');
+    expect(body!).toContain('rungate ai-review-reply --repo o/r --pr 4359 --thread <thread> --word <Word> --reason "<why>"');
     // The marker is unchanged, so a thread an earlier comment reported is not reported again.
     for (const u of list) expect(body!).toContain(`<!-- ${UNREASONED_MARKER} ${u.id} -->`);
   });

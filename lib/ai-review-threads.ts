@@ -1169,7 +1169,9 @@ export function unreasonedResolutions(
  * named, or `null` when there is nothing new. Each thread carries its own
  * marker, so a later round reports only threads resolved since.
  */
-export function unreasonedReport(list: readonly UnreasonedResolution[], existing: readonly string[]): string | null {
+export function unreasonedReport(list: readonly UnreasonedResolution[], existing: readonly string[],
+  target: { repo: string; pr: number | string } = { repo: "<owner/name>", pr: "<N>" },
+): string | null {
   const reported = (id: string) => existing.some(b => b.includes(`<!-- ${UNREASONED_MARKER} ${id} -->`));
   const fresh = list.filter(u => !reported(u.id));
   if (fresh.length === 0) return null;
@@ -1184,7 +1186,7 @@ export function unreasonedReport(list: readonly UnreasonedResolution[], existing
     "",
     "The AI review opened these and they were resolved with no reply. A resolved thread with no reason reads " +
       "the same as one nobody read. Reply in each thread with the reason, in one or two sentences naming the " +
-      "evidence: `rungate ai-review-reply --thread <thread> --word <Word> --reason \"<why>\"`, with the thread id " +
+      `evidence: \`rungate ai-review-reply --repo ${target.repo} --pr ${target.pr} --thread <thread> --word <Word> --reason "<why>"\`, with the thread id ` +
       "listed below. The procedure is `reference/clearing-a-false-positive.md`.",
     "",
     ...lines,
