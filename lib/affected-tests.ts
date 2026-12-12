@@ -118,6 +118,13 @@ export const SWEEP_PATTERNS: Array<[string, RegExp]> = [
     "shell-enumeration-array",
     /\b(?:execSync|spawnSync|execFileSync|execFile|spawn)\s*\(\s*(?:\[\s*["'`]git["'`]\s*,[^\]]{0,200}?["'`](?:ls-files|grep)["'`]|["'`]git["'`]\s*,\s*\[[^\]]{0,200}?["'`](?:ls-files|grep)["'`]|\[?\s*["'`](?:find|ls)["'`]\s*[,\]])/,
   ],
+  // #4453: the same enumeration through a local git helper: `git(["ls-files", "-z"], top)`,
+  // `git(root, ["ls-files", "-z"])`, `git("grep", ...)`. The helper is named for git, and the verb is its first
+  // argument or the first after one leading argument, so the scan stays bounded.
+  [
+    "shell-enumeration-helper",
+    /\b\w{0,30}[gG]it\w{0,30}\s*\(\s*(?:[^()[\],]{1,80},\s*)?(?:\[\s*)?["'`](?:ls-files|grep)["'`]/,
+  ],
 ];
 
 /** #4453: does comment-stripped `code` enumerate a directory or the tracked tree, by any spelling in SWEEP_PATTERNS? */

@@ -596,6 +596,9 @@ describe("#4453: a spawn whose argument array enumerates the tree is a sweep", (
     // the node form: `git` is its own argument. The command-string pattern has no `git grep` to find in it.
     ["test/by-node-grep.test.ts", 'const r = spawnSync("git", ["grep", "-nF", "--", "v"], { cwd: ROOT });\n'],
     ["test/by-node-ls-files.test.ts", 'const r = spawnSync("git", ["ls-files", "-z"], { cwd: ROOT });\n'],
+    // a local helper that spawns git: the verb is the helper's argument, not a spawn's array
+    ["test/by-helper-root.test.ts", 'const listed = git(root, ["ls-files", "-z"]);\n'],
+    ["test/by-helper-array.test.ts", 'const listed = gitOut(["grep", "-l", "x"], top);\n'],
   ];
 
   function project(): string {

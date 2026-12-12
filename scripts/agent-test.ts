@@ -252,7 +252,7 @@ const known = new Set([...testFiles, ...censusTests]);
 // bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
 const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)));
 console.error(
-  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t)).length}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
+  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
 
 const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];
