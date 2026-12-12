@@ -1,12 +1,12 @@
 {
   "claims": [
     {
-      "owner": "w/4476-nuc-w240",
+      "owner": "w/4482-nuc-w241",
       "paths": [
         "scripts/agent-test.ts",
         "test/agent-test.test.ts"
       ],
-      "issue": 4476
+      "issue": 4482
     }
   ]
 }
