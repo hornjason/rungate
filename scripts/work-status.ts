@@ -73,6 +73,7 @@ import {
   boardStatusReading,
   emptyBoardLine,
   handPlacedInReview,
+  assignedInReviewCount,
   handPlacedInReviewLine,
   laneHealth,
   laneHealthLines,
@@ -1216,6 +1217,8 @@ const laneReadings = laneHealth({
   openAssigned: open.filter(
     (i: any) => !i.pull_request && (i.assignees ?? []).length > 0 && status.has(i.number),
   ).length,
+  // #4475, SC-2730: of those, the ones that left In progress by its own exit (a ready pull request declares it closes them).
+  assignedInReview: assignedInReviewCount(open, status, declaredClosing),
   cancelledClosed,
   throughput,
   readyFloor: readReadyFloor(ROOT),
