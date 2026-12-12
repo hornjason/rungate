@@ -42,7 +42,7 @@
  * before the gate can go.
  */
 
-import { NAMES_NONE, NEEDS_CRITERION_LABEL, nearMissDeclaration, nearMissLine, openFrontier, phaseOf } from "./board-mirror";
+import { NAMES_NONE, NEEDS_CRITERION_LABEL, criteriaNamedBy, nearMissDeclaration, nearMissLine, openFrontier, phaseOf } from "./board-mirror";
 import { inMilestoneFamily } from "./live-issues";
 import { daOwnedAmong, daOwnedFilesNamed } from "./issue-file-overlap";
 
@@ -178,6 +178,15 @@ export interface Rankable {
    * build Rankables without one, so their refusal carries no near-miss line.
    */
   readonly nearMiss?: string | null;
+  /**
+   * #4434: whether the issue's title or body names a criterion whose box is
+   * not ticked — so its merge can move a tick. `true` ranks ahead of any other
+   * reading inside one milestone and phase. `false` is "read, and names none"
+   * (it serves no criterion, or only ticked ones). Absent or `null` is unread
+   * and ranks with `false`: no caller that has not read the specs changes its
+   * order. Set only by `rankableFromRestIssue` given the unticked ids.
+   */
+  readonly servesUnticked?: boolean | null;
 }
 
 /**
@@ -202,7 +211,18 @@ export function dueRank(r: Rankable): number {
  * closed dependents too. An absent field is unread (`null`), never zero.
  */
 export function rankableFromRestIssue(i: any): Rankable {
+  return rankableReading(i, null);
+}
+
+/**
+ * #4434: {@link rankableFromRestIssue} plus the ids whose box is not ticked, which
+ * sets `servesUnticked`. A separate function, not a second parameter: callers
+ * pass `rankableFromRestIssue` to `.map`, which would hand it the index.
+ */
+export function rankableReading(i: any, unticked: ReadonlySet<string> | null): Rankable {
   return {
+    // #4434: `null` when the caller did not read the specs — never `false`.
+    servesUnticked: unticked === null ? null : [...unticked].some(id => criteriaNamedBy(i, [id]).length > 0),
     number: i.number,
     milestone: i.milestone?.title ?? null,
     labels: (i.labels ?? [])
@@ -343,6 +363,23 @@ export function needsCriterionLine(
   return (
     `  ${carrying.length} open issue(s) carry ${NEEDS_CRITERION_LABEL}, oldest #${oldest.number} ` +
     `(${oldest.createdAt.slice(0, 10)}). None of them can be expedited until it names a criterion.`
+  );
+}
+
+/**
+ * #4434: how many of the issues Ready would draw name an unticked criterion,
+ * the line `scripts/work-status.ts` prints beside the order. `UNMEASURED` when
+ * no issue was read against the specs (`servesUnticked` null everywhere), never
+ * "0 of N", which would say none serves one.
+ */
+export function servesCriterionLine(drawn: readonly Rankable[]): string {
+  if (drawn.length > 0 && drawn.every(r => r.servesUnticked == null)) {
+    return "  Ready issues that name an unticked criterion: UNMEASURED (the specs were not read).";
+  }
+  const serving = drawn.filter(r => r.servesUnticked === true).length;
+  return (
+    `  ${serving} of ${drawn.length} issue(s) eligible for Ready name an unticked criterion; ` +
+    "those rank ahead of the rest inside a phase, and the others' merges tick no box."
   );
 }
 
@@ -777,6 +814,12 @@ export function readyOrderFor(
     // issue honorary engine — a category beating a declared plan.
     if (pa.family !== pb.family) return pa.family - pb.family;
     if (pa.rank !== pb.rank) return pa.rank - pb.rank;
+    // #4434: inside one phase, an issue that names an unticked criterion goes
+    // before one that serves none, so a slot goes to work whose merge can tick
+    // a box. Unread ranks with "names none"; it never crosses a phase.
+    const sa = a.servesUnticked === true ? 0 : 1;
+    const sb = b.servesUnticked === true ? 0 : 1;
+    if (sa !== sb) return sa - sb;
     // SC-2741: then how many open issues each unblocks, more first. Unread
     // ranks after every count that was read, never as zero.
     const ua = typeof a.unblocks === "number" ? a.unblocks : -1;

@@ -59,6 +59,7 @@ import {
   readyDepth,
   readyFloorUnsetLine,
   readyOccupancy,
+  rankableReading,
   activeMilestone,
   scopedCandidates,
   selectReady,
@@ -73,6 +74,7 @@ import {
   markerLines,
   type IssueComment,
 } from "../lib/issue-file-overlap";
+import { specCriteriaIn } from "../lib/board-mirror";
 import { honouredWithKeptExpedited, scopeNamingLines } from "../lib/work-status";
 import { measureClosedIssues } from "../lib/board-throughput";
 // #1935: the endpoint is resolved, not hard-coded, so this script can be RUN
@@ -690,7 +692,7 @@ async function main(): Promise<number> {
   const LABELS_QUERY = `query($o:String!,$n:String!,$c:String){repository(owner:$o,name:$n){
        issues(first:100,after:$c,states:[OPEN]){
          pageInfo{hasNextPage endCursor}
-         nodes{number milestone{title} body assignees{totalCount} comments{totalCount} labels(first:20){pageInfo{hasNextPage endCursor} nodes{name}}}}}}`;
+         nodes{number title milestone{title} body assignees{totalCount} comments{totalCount} labels(first:20){pageInfo{hasNextPage endCursor} nodes{name}}}}}}`;
   const labelsOf = new Map<number, string[]>();
   // SC-2786 (#2431): every open issue's body and claim, from the SAME pass,
   // so the files an issue names and whether somebody holds it are one
@@ -700,7 +702,7 @@ async function main(): Promise<number> {
   // request; an unreadable count is `null`, which that reads as "maybe".
   const fileIssueOf = new Map<
     number,
-    { number: number; body: string; comments: number | null; fileComments?: readonly IssueComment[] }
+    { number: number; title: string; body: string; comments: number | null; fileComments?: readonly IssueComment[] }
   >();
   const claimedNumbers: number[] = [];
   // **Every open issue's milestone, from the SAME complete pass** (SC-2741).
@@ -736,6 +738,7 @@ async function main(): Promise<number> {
       openMilestones.push({ milestone: n2?.milestone?.title ?? null });
       fileIssueOf.set(n2.number, {
         number: n2.number,
+        title: typeof n2?.title === "string" ? n2.title : "",
         body: typeof n2?.body === "string" ? n2.body : "",
         comments: typeof n2?.comments?.totalCount === "number" ? (n2.comments.totalCount as number) : null,
       });
@@ -1036,6 +1039,15 @@ async function main(): Promise<number> {
   // either, and `[]` is the honest reading for it: UNPLACED, sorted behind
   // everything the plan does place.
   const labelsOfNumber = new Map(dependents.map(d => [d.number, d.labels]));
+  // #4434: the same key work-status ranks by, so the order this writer pulls in is the order
+  // the report prints. Title and body are the ones this run already read.
+  const specSweepNow = specCriteriaIn(root);
+  const untickedNow: ReadonlySet<string> | null =
+    specSweepNow.reading === "MEASURED"
+      ? new Set(specSweepNow.specs.flatMap(s => s.unticked).filter(id => specSweepNow.ids.includes(id)))
+      : null;
+  const servesUntickedOf = (n: number): boolean | null =>
+    rankableReading({ number: n, title: fileIssueOf.get(n)?.title ?? "", body: fileIssueOf.get(n)?.body ?? "" }, untickedNow).servesUnticked ?? null;
   const movers = decisions
     .filter(dec => dec.move)
     .map(dec => ({
@@ -1044,6 +1056,7 @@ async function main(): Promise<number> {
       labels: labelsOfNumber.get(dec.number) ?? [],
       dueOn: dueOfNumber.get(dec.number) ?? null,
       unblocks: unblocksOfNumber.get(dec.number) ?? null,
+      servesUnticked: servesUntickedOf(dec.number),
     }));
   // #3759: a consumer's hold labels keep an issue out of every later step,
   // the expedite lane included, and the skip is named with its label.
@@ -1121,6 +1134,7 @@ async function main(): Promise<number> {
         labels: c.labels,
         dueOn: dueOfNumber.get(c.number) ?? null,
         unblocks: unblocksOfNumber.get(c.number) ?? null,
+        servesUnticked: servesUntickedOf(c.number),
       })),
   ];
   const namingHonoured = honouredWithKeptExpedited(workNext.honoured, readyIncumbents, readExpediteLabel(root));
