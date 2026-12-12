@@ -605,14 +605,28 @@ function isConstBinding(decl: ts.VariableDeclaration): boolean {
 /** The right-hand sides assigned to a non-const binding after its declaration (`=`, `+=`, `??=`), so its command reads as every value it can hold. */
 function laterAssignments(decl: ts.VariableDeclaration, checker: ts.TypeChecker): ts.Expression[] {
   if (isConstBinding(decl) || !ts.isIdentifier(decl.name)) return [];
-  const name = decl.name.text;
-  const found: ts.Expression[] = [];
+  const symbol = checker.getSymbolAtLocation(decl.name);
+  if (!symbol) return [];
+  return assignmentIndex(decl.getSourceFile(), checker).get(symbol) ?? [];
+}
+
+/** Per source file, every assignment's right-hand side keyed by the symbol assigned, built by one walk (#4485): a lookup per `let` walked the file again, so a file's cost grew with its square. */
+const ASSIGNMENT_INDEX = new WeakMap<ts.SourceFile, Map<ts.Symbol, ts.Expression[]>>();
+
+function assignmentIndex(sf: ts.SourceFile, checker: ts.TypeChecker): Map<ts.Symbol, ts.Expression[]> {
+  const cached = ASSIGNMENT_INDEX.get(sf);
+  if (cached) return cached;
+  const index = new Map<ts.Symbol, ts.Expression[]>();
   const visit = (n: ts.Node): void => {
-    if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && n.left.text === name && checker.getSymbolAtLocation(n.left) === checker.getSymbolAtLocation(decl.name) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) found.push(n.right);
+    if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      const assigned = checker.getSymbolAtLocation(n.left);
+      if (assigned) index.set(assigned, [...(index.get(assigned) ?? []), n.right]);
+    }
     ts.forEachChild(n, visit);
   };
-  visit(decl.getSourceFile());
-  return found;
+  visit(sf);
+  ASSIGNMENT_INDEX.set(sf, index);
+  return index;
 }
 
 // ---------------------------------------------------------------------------
