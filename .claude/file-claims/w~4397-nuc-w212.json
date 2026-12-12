@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4397-nuc-w212",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-step.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/ai-review-jury.ts"
+      ],
+      "issue": 4397
+    }
+  ]
+}

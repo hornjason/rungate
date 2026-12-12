@@ -1,4 +1,4 @@
-# generated-sha: e83ca0f24b6130c9
+# generated-sha: ece99e1123e2bece
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -4872,6 +4872,7 @@ jobs:
           AI_REVIEW_LEDGER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AI_REVIEW_DIFF_DIGEST: ${{ steps.ai-review-unchanged.outputs.digest }}
           AI_REVIEW_BUILT_ON: ${{ steps.ai-review-restore-untrusted.outputs.built_on }}
+          AI_REVIEW_BALLOT_DIR: ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}
           AI_REVIEW_UNCHANGED: ${{ steps.ai-review-unchanged.outputs.unchanged }}
           AI_REVIEW_UNCHANGED_OF: ${{ steps.ai-review-unchanged.outputs.of_round }}
         run: |
@@ -5113,6 +5114,110 @@ jobs:
                 break
               fi
             done
+          fi
+
+          if [ "${findings}" != "null" ]; then
+            votes_problem=""
+            votes_files=""
+            ballot_root="${AI_REVIEW_BALLOT_DIR:-}"
+            if ! votes_files=$(mktemp); then
+              votes_files=""
+              votes_problem="the verifier ballot could not be read: the persist step had no scratch file to read the ballots into"
+            elif [ -z "${ballot_root}" ]; then
+              votes_problem="the verifier ballot could not be read: no ballot directory was bound to this step"
+            elif [ ! -d "${ballot_root}" ]; then
+              votes_problem="the verifier ballot could not be read: the verifier directory ${ballot_root} could not be listed"
+            else
+              LC_COLLATE=C
+              for vdir in "${ballot_root}"/*/; do
+                vfile="${vdir}ai-review-ballot.json"
+                [ -f "${vfile}" ] || continue
+                vname="${vdir%/}"
+                vname="${vname##*/}"
+                if ! jq -nc --arg e "${vname}" --rawfile r "${vfile}" '{entry: $e, raw: $r}' >> "${votes_files}" 2>/dev/null; then
+                  votes_problem="the verifier ballot could not be read: the ballot of verifier ${vname} could not be read"
+                  break
+                fi
+              done
+            fi
+            if [ -n "${votes_files}" ] && voted=$(printf '%s\n' "${findings}" | jq -c --slurpfile files "${votes_files}" --arg problem "${votes_problem}" '
+          def norm: (if . == null then "" else tostring end) | gsub("\\s+"; " ") | gsub("^ +| +$"; "") | ascii_downcase;
+          def fkey: [(.file | norm), (.summary | norm)] | tojson;
+          def blocks: type == "object" and ((.severity | type) == "string") and (.severity as $sev | ["critical","high"] | index([$sev]) != null);
+          def named: type == "string" and (gsub("^\\s+|\\s+$"; "") != "");
+          def bad_vote:
+            if type != "object" then true
+            else (.verifier | type) != "string" or .verifier == "" or (.real | type) != "boolean" or (.reason | type) != "string"
+              or (has("category") and ((.category | type) != "string" or ((.category as $c | ["correctness","security","performance","style","diagnostics","cleanup","unclassified"] | index([$c])) == null)))
+              or (has("severity") and ((.severity | type) != "string" or ((.severity as $s | ["Important","Nit","Pre-existing"] | index([$s])) == null)))
+            end;
+          def refuse(why): {err: ("the verifier ballot could not be read" + ": " + why)};
+          def parse_ballot:
+            . as $f
+            | ($f.raw | try {d: fromjson} catch {bad: true}) as $p
+            | if $p.bad then refuse("it is not JSON")
+              elif ($p.d | type) != "object" then refuse("the payload is not an object")
+              elif ($p.d | has("ballots") | not) then refuse("it carries no " + "ballots" + " key")
+              elif ($p.d["ballots"] | type) != "array" then refuse("ballots" + " is not a list of per-finding ballots")
+              else
+                reduce ($p.d["ballots"] | to_entries[]) as $e ({map: {}};
+                  if .err then .
+                  else $e.value as $b
+                    | if ($b | type) != "object" then refuse("ballot " + ($e.key | tostring) + " is not an object")
+                      elif (($b.file | named) and ($b.summary | named)) | not then refuse("ballot " + ($e.key | tostring) + " names no finding")
+                      elif ($b.votes | type) != "array" then refuse("ballot " + ($e.key | tostring) + " carries no votes list")
+                      else ($b | fkey) as $k
+                        | if .map | has($k) then refuse("ballot " + ($e.key | tostring) + " is a second ballot for one finding")
+                          else .map[$k] = $b.votes end
+                      end
+                  end)
+              end;
+          . as $all
+          | ($files | map(select(type == "object"))) as $fs
+          | (if $problem != "" then {err: $problem}
+             else
+               (reduce $fs[] as $f ({merged: {}, n: 0};
+                 if .err then .
+                 else ($f | parse_ballot) as $r
+                   | if $r.err then .err = ($r.err + " (verifier " + ($f.entry | tojson) + ")")
+                     elif ([$r.map[] | length != 1] | any) then .err = ("the verifier ballot could not be read" + ": verifier " + ($f.entry | tojson) + " filed other than one vote for one finding in a single ballot file")
+                     else .n += 1 | .merged = (reduce ($r.map | to_entries[]) as $e (.merged; .[$e.key] = ((.[$e.key] // []) + $e.value)))
+                     end
+                 end))
+               | if .err then {err: .err}
+                 elif .n == 0 then refuse("no verifier wrote a ballot, so no group met")
+                 else {merged: .merged} end
+             end) as $bal
+          | ([$all[] | select(blocks) | fkey] | reduce .[] as $k ({}; .[$k] += 1)) as $seen
+          | map(
+              if blocks | not then .
+              else
+                fkey as $k
+                | def unread(why): . + {votes: null, votesUnread: why};
+                  if $seen[$k] > 1 then unread(($seen[$k] | tostring) + " of the blocking findings share one identity, so a ballot filed under it names no one of them")
+                  elif $bal.err then unread($bal.err)
+                  elif ($bal.merged | has($k) | not) then unread("no verifier group was convened for this finding")
+                  else
+                    $bal.merged[$k] as $cast
+                    | if ([$cast[] | bad_vote] | any) then unread("the verifier ballot could not be read" + ": a vote on this finding is malformed")
+                      else
+                        ([ (if ($cast | length) != 3 then "the ballot'\''s size does not match the declared group size: an absent vote is neither agreement nor dissent, and an extra one is not a larger group" + ": " + ($cast | length | tostring) + " of 3" else empty end),
+                           (if ([$cast[].verifier] | unique | length) != ($cast | length) then "one verifier voted more than once, so the votes are not independent" else empty end) ]) as $why
+                        | if ($why | length) > 0 then unread($why | join("; "))
+                          else ([$cast[] | select(.real)] | length) as $agree
+                            | . + {votes: [$cast[] | {verifier, real}], disagreed: ($agree > 0 and $agree < ($cast | length))}
+                          end
+                      end
+                  end
+              end)' 2>/dev/null); then
+              findings="${voted}"
+            else
+              ledger_note "the verifiers' votes could not be merged onto this round's findings, so each blocking finding records 'votes: null' with the reason."
+              if voted=$(printf '%s\n' "${findings}" | jq -c 'map(if type == "object" and ((.severity | type) == "string") and (.severity as $sev | ["critical","high"] | index([$sev]) != null) then . + {votes: null, votesUnread: "the verifier ballot could not be read: the persist step could not merge the votes"} else . end)' 2>/dev/null); then
+                findings="${voted}"
+              fi
+            fi
+            if [ -n "${votes_files}" ]; then rm -f "${votes_files}"; fi
           fi
 
           if ! entry=$(printf '%s\n' "${findings}" | jq -nc \
