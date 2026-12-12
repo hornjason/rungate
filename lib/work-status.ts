@@ -1179,7 +1179,11 @@ export function readyLaneOrder<T>(
   unticked: ReadonlySet<string> | null = null,
 ): T[] {
   const cmp = readyOrderFor(enginePrefix, honoured);
-  return [...issues].sort((a, b) => cmp(rankableReading(a, unticked), rankableReading(b, unticked)));
+  // Read each issue once: the reading scans every unticked id, so it is not repeated per comparison.
+  return issues
+    .map(issue => ({ issue, r: rankableReading(issue, unticked) }))
+    .sort((a, b) => cmp(a.r, b.r))
+    .map(x => x.issue);
 }
 
 export function readyViewLines(view: StatusView): string[] {

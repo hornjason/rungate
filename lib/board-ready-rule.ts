@@ -222,7 +222,7 @@ export function rankableFromRestIssue(i: any): Rankable {
 export function rankableReading(i: any, unticked: ReadonlySet<string> | null): Rankable {
   return {
     // #4434: `null` when the caller did not read the specs — never `false`.
-    servesUnticked: unticked === null ? null : criteriaNamedBy(i, [...unticked]).length > 0,
+    servesUnticked: unticked === null ? null : [...unticked].some(id => criteriaNamedBy(i, [id]).length > 0),
     number: i.number,
     milestone: i.milestone?.title ?? null,
     labels: (i.labels ?? [])
@@ -378,7 +378,7 @@ export function servesCriterionLine(drawn: readonly Rankable[]): string {
   }
   const serving = drawn.filter(r => r.servesUnticked === true).length;
   return (
-    `  ${serving} of ${drawn.length} ready issue(s) name an unticked criterion; ` +
+    `  ${serving} of ${drawn.length} issue(s) eligible for Ready name an unticked criterion; ` +
     "those rank ahead of the rest inside a phase, and the others' merges tick no box."
   );
 }
