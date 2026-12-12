@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4443-nuc-w224",
+      "paths": [
+        "lib/scaffold/rungate-upgrade-workflow.ts",
+        "lib/scaffold/human-steps.ts",
+        "lib/scaffold/setup-steps.ts",
+        "test/rungate-upgrade-workflow.test.ts",
+        "test/setup-steps.test.ts"
+      ],
+      "issue": 4443
+    }
+  ]
+}

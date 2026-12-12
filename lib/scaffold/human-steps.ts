@@ -24,7 +24,7 @@
  * …", which a board row that is always present would have contradicted.
  */
 import { spawnSync } from "child_process";
-import { readFileSync, statSync } from "fs";
+import { readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 
 import { readBoardProjectId } from "../config-readers";
@@ -181,6 +181,112 @@ export function requireClosingRefLine(r: HumanStepReadings, slug: string): strin
     return `OWED: gh variable set ${REQUIRE_CLOSING_REF_VARIABLE} -R ${slug} --body true   # closing-references refuses instead of warning`;
   }
   return null;
+}
+
+/** The variable the scaffolded ai-review workflow reads for who may apply `ai-review-override` (empty: the repository owner alone). */
+export const AI_REVIEW_WAIVER_ACTORS_VARIABLE = "RUNGATE_AI_REVIEW_WAIVER_ACTORS";
+
+/** The command that widens the waiver list; one text for the setup row and the upgrade comment (#4443). */
+export function waiverActorsCommand(slug: string | null): string {
+  return `gh variable set ${AI_REVIEW_WAIVER_ACTORS_VARIABLE}${slug === null ? "" : ` -R ${slug}`} --body '<login,login>'`;
+}
+
+// ── What an upgrade owes (#4443) ───────────────────────────────
+
+/** The heading of the one pull-request comment an upgrade that owes settings posts. */
+export const UPGRADE_OWED_HEADING = "rungate upgrade: settings owed";
+
+/** What a tree asks of the repository's settings: the contexts its workflows owe and the variables they read. */
+export interface SettingsAsked {
+  checks: string[];
+  variables: string[];
+  /** Readings not taken; never "nothing asked". */
+  unreadable: string[];
+}
+
+/** Every `vars.NAME` the tree's workflows read, sorted. A folder that cannot be listed is unreadable, never empty. */
+export function variablesReadIn(root: string): { variables: string[]; unreadable: string[] } {
+  const dir = join(root, ".github", "workflows");
+  let files: string[];
+  try {
+    files = readdirSync(dir).filter(f => /\.ya?ml$/.test(f));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === "ENOENT" || (e as NodeJS.ErrnoException)?.code === "ENOTDIR") return { variables: [], unreadable: [] };
+    return { variables: [], unreadable: [`.github/workflows could not be listed (${(e as Error).message})`] };
+  }
+  const found = new Set<string>();
+  const unreadable: string[] = [];
+  for (const f of files) {
+    try {
+      for (const m of readFileSync(join(dir, f), "utf-8").matchAll(/\bvars\.([A-Za-z_][A-Za-z0-9_]*)/g)) found.add(m[1]!);
+    } catch (e) {
+      unreadable.push(`.github/workflows/${f} could not be read (${(e as Error).message})`);
+    }
+  }
+  return { variables: [...found].sort(), unreadable };
+}
+
+/** What `root` asks of the repository's settings: {@link processChecksIn} and {@link variablesReadIn}, taken together. */
+export function settingsAsked(root: string): SettingsAsked {
+  const c = processChecksIn(root);
+  const v = variablesReadIn(root);
+  return { checks: c.checks, variables: v.variables, unreadable: [...c.unreadable, ...v.unreadable] };
+}
+
+/**
+ * The lines an upgrade owes: for each check the tree after asks and the tree
+ * before did not, the exact command that requires it on `branch`, and for each
+ * variable newly read, the `gh variable set` line with a placeholder value.
+ * The two TREES are compared, not branch protection, because the workflow's
+ * token cannot read protection (#4443). Empty when the upgrade adds neither.
+ */
+export function upgradeOwedLines(before: SettingsAsked, after: SettingsAsked, slug: string, branch: string): string[] {
+  const lines: string[] = [];
+  // The names come from workflow files on the PR head, and an admin pastes these lines into a shell:
+  // a name outside this alphabet is never echoed, it is reported as UNMEASURED instead.
+  const plainCheck = /^[A-Za-z0-9._ /:@+()-]+$/;
+  const plainBranch = /^[A-Za-z0-9._/-]+$/;
+  const plainVariable = /^[A-Za-z0-9_]+$/;
+  const plainSlug = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+  const unplain = (what: string): string =>
+    `# UNMEASURED: ${what} is not a plain name, so no command is printed for it; read the workflow files in the upgrade pull request`;
+  if (!plainSlug.test(slug) || !plainBranch.test(branch)) {
+    const owed = after.checks.some(c => !before.checks.includes(c)) || after.variables.some(v => !before.variables.includes(v));
+    return owed ? [unplain("the repository or branch")] : [];
+  }
+  for (const check of after.checks.filter(c => !before.checks.includes(c))) {
+    if (!plainCheck.test(check)) {
+      lines.push(unplain("a required check's name"));
+      continue;
+    }
+    lines.push(
+      `gh api -X POST repos/${slug}/branches/${branch}/protection/required_status_checks/contexts -f 'contexts[]=${check}'` +
+        `   # require ${check} on ${branch}; a 404 means ${branch} requires no checks yet, so add the rule in Settings → Branches`,
+    );
+  }
+  for (const name of after.variables.filter(v => !before.variables.includes(v))) {
+    if (!plainVariable.test(name)) {
+      lines.push(unplain("a variable's name"));
+      continue;
+    }
+    lines.push(`gh variable set ${name} -R ${slug} --body '<value>'   # the upgraded workflows read vars.${name}`);
+  }
+  return lines;
+}
+
+/** The comment body for `lines`, or `null` when nothing is owed: an upgrade that adds neither check nor variable posts no comment. */
+export function upgradeOwedComment(lines: string[]): string | null {
+  if (lines.length === 0) return null;
+  return [
+    UPGRADE_OWED_HEADING,
+    "",
+    "This upgrade adds settings the repository does not have yet. Run each line as a repository admin:",
+    "",
+    "```sh",
+    ...lines,
+    "```",
+    "",
+  ].join("\n");
 }
 
 // ── The protection plan ────────────────────────────────────────
@@ -481,20 +587,20 @@ export const LIVE_PROBES: HumanStepProbes = {
       return status(e) === 404 ? { kind: "READ", value: false } : { kind: "UNMEASURED", why: why(e) };
     }
   },
-  variable: async slug => {
-    try {
-      const { owner, repo } = parseOwnerRepo(slug);
-      const r = await timed(
-        createGitHubClient().rest.actions.getRepoVariable({ owner, repo, name: REQUIRE_CLOSING_REF_VARIABLE }),
-        `GET the ${REQUIRE_CLOSING_REF_VARIABLE} variable`,
-      );
-      return { kind: "READ", value: String(r.data?.value ?? "") };
-    } catch (e) {
-      return status(e) === 404 ? { kind: "READ", value: null } : { kind: "UNMEASURED", why: why(e) };
-    }
-  },
+  variable: slug => readRepoVariable(slug, REQUIRE_CLOSING_REF_VARIABLE),
   protection: githubProtectionProbe,
 };
+
+/** One repository variable's value; `null` when the repository has none of that name (404), UNMEASURED for any other answer. */
+export async function readRepoVariable(slug: string, name: string): Promise<Reading<string | null>> {
+  try {
+    const { owner, repo } = parseOwnerRepo(slug);
+    const r = await timed(createGitHubClient().rest.actions.getRepoVariable({ owner, repo, name }), `GET the ${name} variable`);
+    return { kind: "READ", value: String(r.data?.value ?? "") };
+  } catch (e) {
+    return status(e) === 404 ? { kind: "READ", value: null } : { kind: "UNMEASURED", why: why(e) };
+  }
+}
 
 /** Read everything {@link humanSteps} needs for `root`. */
 export async function readHumanSteps(root: string, probes: HumanStepProbes = LIVE_PROBES): Promise<HumanStepReadings> {

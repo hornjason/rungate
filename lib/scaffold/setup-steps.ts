@@ -29,12 +29,15 @@ import { join } from "path";
 import { readPipelineAccount } from "../config-readers";
 import { setupLabelsFor } from "../board-init";
 import {
+  AI_REVIEW_WAIVER_ACTORS_VARIABLE,
   BOARD_INIT_COMMAND,
   LIVE_PROBES,
   PROJECT_TOKEN_SECRET,
   RENOVATE_APP_URL,
   humanSteps,
   readHumanSteps,
+  readRepoVariable,
+  waiverActorsCommand,
   renovateAppStep,
   planProtection,
   protectionLines,
@@ -114,6 +117,10 @@ export interface SetupContext {
   aiReview?: AiReviewSetupReading;
   /** Whether `rungate-upgrade.yml` is in the tree and the secret list it pushes by (the upgrade-token row, SC-2858). Absent: no reading was taken. */
   upgrade?: UpgradeTokenReading;
+  /** The repository variable `RUNGATE_AI_REVIEW_WAIVER_ACTORS`: `null` when unset (the waiver-actors row, #4443). Absent: no reading was taken. */
+  waiverActors?: Reading<string | null>;
+  /** The repository the variable was read for. */
+  waiverSlug?: string | null;
 }
 
 export interface SetupStep {
@@ -518,7 +525,25 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     n: null, key: "upgrade-token", who: "person", flag: "printed command, then checked by name in the secret list", title: `upgrade token ${RUNGATE_UPGRADE_TOKEN_SECRET} is stored when rungate-upgrade.yml is in the tree`,
     read: c => upgradeTokenState(c.upgrade),
   },
+  {
+    n: null, key: "waiver-actors", who: "person", flag: "printed command, then read from the repository variable", title: `ai-review-override applicants: ${AI_REVIEW_WAIVER_ACTORS_VARIABLE}`,
+    read: c => waiverActorsState(c.waiverActors, c.waiverSlug ?? null),
+  },
 ];
+
+/**
+ * The waiver-actors row's state (#4443). Never OWED: the repository owner alone
+ * is a valid choice, so an unset variable is MET and says who can waive and the
+ * command that widens it. A variable that could not be read is UNMEASURED.
+ */
+export function waiverActorsState(r: Reading<string | null> | undefined, slug: string | null): StepState {
+  if (r === undefined) return { kind: "UNMEASURED", why: `${AI_REVIEW_WAIVER_ACTORS_VARIABLE} is not read: no reading was taken` };
+  if (r.kind === "UNMEASURED") return { kind: "UNMEASURED", why: `${AI_REVIEW_WAIVER_ACTORS_VARIABLE} could not be read (${r.why})` };
+  if (r.value === null || r.value.trim() === "") {
+    return { kind: "MET", detail: `only the repository owner can apply ai-review-override; to widen it: ${waiverActorsCommand(slug)}` };
+  }
+  return { kind: "MET", detail: `${AI_REVIEW_WAIVER_ACTORS_VARIABLE} is ${r.value}` };
+}
 
 // ── Reading and reporting ──────────────────────────────────────
 
@@ -530,6 +555,8 @@ export interface SetupProbes {
   trust: (root: string) => Reading<TrustReading>;
   /** Try the token a person supplied (SC-2847). Absent: the reach is not tried. */
   tokenReach?: (slug: string, boardId: string | null) => Promise<TokenReach>;
+  /** One repository variable by name (the waiver-actors row, #4443). Absent: the row is UNMEASURED. */
+  variable?: (slug: string, name: string) => Promise<Reading<string | null>>;
 }
 
 const LIVE_RUN: Run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: "utf-8", timeout: 15_000 });
@@ -540,6 +567,7 @@ export const LIVE_SETUP_PROBES: SetupProbes = {
   secretNames: async slug => readSecretNames(slug, LIVE_RUN),
   trust: root => readTrust(root, homedir(), process.env),
   tokenReach: (slug, boardId) => tryToken(process.env[TOKEN_ENV], slug, boardId),
+  variable: readRepoVariable,
 };
 
 const SECRET_LIST_LIMIT = 100;
@@ -813,6 +841,13 @@ export async function readSetup(
     human,
     aiReview: readAiReviewSetup(root, reviewSlug, reviewSecrets),
     upgrade: { workflow: upgradeWorkflow, secrets: upgradeSecrets, slug: reviewSlug },
+    waiverActors:
+      reviewSlug === null
+        ? { kind: "UNMEASURED", why: "no GitHub repository to read a variable of" }
+        : probes.variable === undefined
+          ? undefined
+          : await probes.variable(reviewSlug, AI_REVIEW_WAIVER_ACTORS_VARIABLE),
+    waiverSlug: reviewSlug,
     acknowledgements: readAcknowledgements(root),
     logins: { gh: readGhLogins(probes.run), bot: readBotLogin(root), claude: readClaudeLogin(probes.run) },
     publishing,
