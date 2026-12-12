@@ -565,7 +565,7 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
 
   test("the ternary guard walks a member callee: `c ? cfg.load(x) : { ... }` is no function header (#4436)", async () => {
     const m = await mutant('if (t.t === "?") return true;', "");
-    const src = "const v = c ? cfg.load(x) : { a: 1 }\ntry {\n  y();\n} catch {}\nconst w = c ? a?.b[0](x) : { a: 1 }\ntry {\n}\n";
+    const src = "const v = c ? cfg.load(x) : { a: 1 }\ntry {\n  y();\n} catch {}\nconst u = c ? g<T>(x) : { a: 1 }\ntry {\n}\nconst w = c ? a?.b[0](x) : { a: 1 }\ntry {\n}\n";
     expect(functionSpans(src)).toEqual([]);
     expect(m.functionSpans(src).length).toBeGreaterThan(0);
   });

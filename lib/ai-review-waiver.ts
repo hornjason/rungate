@@ -351,12 +351,25 @@ function endsAType(t: Tok): boolean {
 
 /** True when the `)` at `close` ends a call that is the middle arm of a ternary (`c ? g(x) : { ... }`), not a function header. */
 function isTernaryCall(toks: Tok[], close: number): boolean {
-  const open = matchBack(toks, close);
-  if (open < 2 || toks[open - 1].kind !== "id" || ["function", "async"].includes(toks[open - 1].t)) return false;
+  let open = matchBack(toks, close);
+  if (open < 2) return false;
+  // A generic call `g<T>(x)`: step back over the type arguments to the callee.
+  if (toks[open - 1].t === ">") {
+    let depth = 0;
+    let k = open - 1;
+    for (; k >= 0; k--) {
+      if (toks[k].t === ">") depth++;
+      else if (toks[k].t === "<" && --depth === 0) break;
+      else if ([";", "{", "}", "(", ")"].includes(toks[k].t)) return false;
+    }
+    if (k < 2) return false;
+    open = k;
+  }
+  if (toks[open - 1].kind !== "id" || ["function", "async"].includes(toks[open - 1].t)) return false;
   // Walk the callee back (`a.b(x)`, `a?.b[0](x)`, `a()(x)`): a `?` before it makes the call a ternary arm.
   for (let m = open - 1; m >= 0; m--) {
     const t = toks[m];
-    if (t.kind !== "p") continue;
+    if (t.kind !== "p") { if (m < open - 1 && toks[m + 1].kind !== "p") return false; continue; }
     if (CLOSERS.has(t.t)) { m = matchBack(toks, m); if (m < 0) return false; continue; }
     if (t.t === "?") return true;
     if (t.t === "." || t.t === "?." || t.t === "!") continue;
