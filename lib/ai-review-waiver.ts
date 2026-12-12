@@ -349,31 +349,14 @@ function endsAType(t: Tok): boolean {
   return t.kind === "id" || t.kind === "lit" || t.t === ">" || t.t === "]" || t.t === "}";
 }
 
-/** True when the `)` at `close` ends a call that is the middle arm of a ternary (`c ? g(x) : { ... }`), not a function header. */
-function isTernaryCall(toks: Tok[], close: number): boolean {
-  let open = matchBack(toks, close);
-  if (open < 2) return false;
-  // A generic call `g<T>(x)`: step back over the type arguments to the callee.
-  if (toks[open - 1].t === ">") {
-    let depth = 0;
-    let k = open - 1;
-    for (; k >= 0; k--) {
-      if (toks[k].t === ">") depth++;
-      else if (toks[k].t === "<" && --depth === 0) break;
-      else if ([";", "{", "}", "(", ")"].includes(toks[k].t)) return false;
-    }
-    if (k < 2) return false;
-    open = k;
-  }
-  if (toks[open - 1].kind !== "id" || ["function", "async"].includes(toks[open - 1].t)) return false;
-  // Walk the callee back (`a.b(x)`, `a?.b[0](x)`, `a()(x)`): a `?` before it makes the call a ternary arm.
-  for (let m = open - 1; m >= 0; m--) {
-    const t = toks[m];
-    if (t.kind !== "p") { if (m < open - 1 && toks[m + 1].kind !== "p") return false; continue; }
-    if (CLOSERS.has(t.t)) { m = matchBack(toks, m); if (m < 0) return false; continue; }
+/** True when a `?` at the same depth precedes `at` in its statement; a statement starts at a depth-0 `;`, `{` or `}`, never at a newline. */
+function ternaryBefore(toks: Tok[], at: number): boolean {
+  for (let k = at - 1; k >= 0; k--) {
+    const t = toks[k];
+    if (t.kind !== "p") continue;
+    if (t.t === ";" || t.t === "}" || t.t === "{" || t.t === "(" || t.t === "[") return false;
+    if (t.t === ")" || t.t === "]") { k = matchBack(toks, k); if (k < 0) return true; continue; }
     if (t.t === "?") return true;
-    if (t.t === "." || t.t === "?." || t.t === "!") continue;
-    return false;
   }
   return false;
 }
@@ -389,7 +372,6 @@ function paramClose(toks: Tok[], from: number): number {
   if (!endsAType(toks[from])) return -1;
   let angle = 0;
   let sq = 0;
-  let stepped = false;
   for (let k = from; k >= 0; k--) {
     const t = toks[k];
     if (t.kind !== "p") continue;
@@ -399,15 +381,16 @@ function paramClose(toks: Tok[], from: number): number {
     if (t.t === "}") {
       const open = matchBack(toks, k);
       if (open < 1 || ![":", "|", "&", "<", ","].includes(toks[open - 1].t)) return -1;
+      // A `?` earlier in the statement makes this `{ ... }` maybe a ternary arm: refuse rather than guess.
+      if (ternaryBefore(toks, open)) return -1;
       k = open;
-      stepped = true;
       continue;
     }
     if (t.t === ">") angle++;
     else if (t.t === "<") angle--;
     else if (t.t === "]") sq++;
     else if (t.t === "[") sq--;
-    else if (angle === 0 && sq === 0 && t.t === ")") return toks[k + 1]?.t === ":" && !(stepped && isTernaryCall(toks, k)) ? k : -1;
+    else if (angle === 0 && sq === 0 && t.t === ")") return toks[k + 1]?.t === ":" ? k : -1;
     else if (angle === 0 && sq === 0 && [";", "{", "=", "=>", ",", "(", "?"].includes(t.t)) return -1;
   }
   return -1;

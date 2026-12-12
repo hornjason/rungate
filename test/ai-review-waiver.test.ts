@@ -543,7 +543,7 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
   });
 
   test("the object-type walk: a return type holding an object type is skipped whole (#4436)", async () => {
-    const m = await mutant("      k = open;\n      stepped = true;\n      continue;", "      return -1;");
+    const m = await mutant("      k = open;\n      continue;", "      return -1;");
     const src = "function f(a: string): { x: number } {\n  return { x: 1 };\n}\n";
     expect(functionSpans(src)).toEqual([{ name: "f", start: 1, end: 3 }]);
     expect(m.functionSpans(src)).toEqual([]);
@@ -556,18 +556,24 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     expect(m.functionSpans(src).length).toBeGreaterThan(1);
   });
 
-  test("the object-type walk: a ternary's call before an object literal is not a function header (#4436)", async () => {
-    const m = await mutant("!(stepped && isTernaryCall(toks, k))", "true");
-    const src = "const v = c ? g(x) : { a: 1 }\ntry {\n  y();\n} catch {}\n";
-    expect(functionSpans(src)).toEqual([]);
-    expect(m.functionSpans(src).length).toBeGreaterThan(0);
+  test("the object-type walk refuses when a ? precedes it in the statement: no ternary shape is guessed (#4436)", async () => {
+    const m = await mutant("if (ternaryBefore(toks, open)) return -1;", "");
+    const srcs = [
+      "const v = c ? g(x) : { a: 1 }\ntry {\n  y();\n} catch {}\n",
+      "const v = c ? cfg.load(x) : { a: 1 }\ntry {\n  y();\n} catch {}\n",
+      "const u = c ? g<T>(x) : { a: 1 }\ntry {\n}\n",
+      "const v = ok ? a + g(x) : { k: 1 }\n{\n  inner()\n}\n",
+      "const r = ok ? new F(x) : { k: 1 }\ntry {\n}\n",
+      "const v = c ?\n  g(x) : { a: 1 }\ntry {\n}\n",
+    ];
+    for (const src of srcs) {
+      expect(functionSpans(src), src).toEqual([]);
+      expect(m.functionSpans(src).length, src).toBeGreaterThan(0);
+    }
   });
 
-  test("the ternary guard walks a member callee: `c ? cfg.load(x) : { ... }` is no function header (#4436)", async () => {
-    const m = await mutant('if (t.t === "?") return true;', "");
-    const src = "const v = c ? cfg.load(x) : { a: 1 }\ntry {\n  y();\n} catch {}\nconst u = c ? g<T>(x) : { a: 1 }\ntry {\n}\nconst w = c ? a?.b[0](x) : { a: 1 }\ntry {\n}\n";
-    expect(functionSpans(src)).toEqual([]);
-    expect(m.functionSpans(src).length).toBeGreaterThan(0);
+  test("a function with an object return type in a ternary arm reads as no span: the span given up (#4436)", () => {
+    expect(functionSpans("const h = c ? function f(): { x: number } {\n  return { x: 1 };\n} : 0\n")).toEqual([]);
   });
 
   test("the template regex skip: a regex in a substitution is not a string (#4436)", async () => {
