@@ -55,6 +55,7 @@ import {
   mergedCriterionLines,
   MERGED_AUTHOR,
   MERGED_WINDOW_HOURS,
+  withReadTimeout,
   type MergedPullRequest,
 } from "../lib/work-status";
 import {
@@ -343,7 +344,7 @@ async function send(url: string, init: RequestInit = {}): Promise<Response> {
   // name agree today and that change would break the agreement. The loop was
   // legible enough to be wrong about, which is this comment's reason to exist.
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const r = await fetch(target, { ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" });
+    const r = await fetch(target, withReadTimeout({ ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" }));
     if (countsAsCoreCall(target, r.status)) coreCalls++;
     // A 304 answers a conditional request and is not a redirect (#3447).
     if (r.status === 304 || r.status < 300 || r.status > 399) return r;

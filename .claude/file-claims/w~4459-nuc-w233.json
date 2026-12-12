@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4459-nuc-w233",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-read-timeout.test.ts"
+      ],
+      "issue": 4459
+    }
+  ]
+}
