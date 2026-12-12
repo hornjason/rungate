@@ -261,12 +261,13 @@ export function startFakeGitHub(plan: FakePlan): FakeGitHub {
 
       // SC-2786: the open pull requests' changed files.
       // Files are served 100 to a page, the cursor being the offset of the next one.
+      const PAGE = 100;
       const filesPage = (pr: FakePullRequest, offset: number) => ({
         pageInfo: {
           hasNextPage: offset + 100 < pr.files.length,
           endCursor: offset + 100 < pr.files.length ? String(offset + 100) : null,
         },
-        nodes: pr.files.slice(offset, offset + 100).map(path => ({ path })),
+        nodes: pr.files.slice(offset).slice(0, PAGE).map(path => ({ path })),
       });
       // One pull request's further page of files (`readOpenPrFiles`).
       if (q.includes("pullRequest(number")) {

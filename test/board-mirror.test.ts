@@ -1645,12 +1645,13 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
   }) => ({
     graphql: async (q: string, v: Record<string, any> = {}) => {
       // Files are served 100 to a page; the cursor is the offset of the next page.
+      const PAGE = 100;
       const page = (p: { files: string[] }, offset: number) => ({
         pageInfo: {
           hasNextPage: offset + 100 < p.files.length,
           endCursor: offset + 100 < p.files.length ? String(offset + 100) : null,
         },
-        nodes: p.files.slice(offset, offset + 100).map(path => ({ path })),
+        nodes: p.files.slice(offset).slice(0, PAGE).map(path => ({ path })),
       });
       if (q.includes("pullRequest(number")) {
         const p = (opts.prs ?? []).find(x => x.number === v.p);
