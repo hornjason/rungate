@@ -19,7 +19,7 @@
 
 import { describe, test, expect } from "bun:test";
 import { execFileSync } from "child_process";
-import { readFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync } from "fs";
 import { join } from "path";
 import { Glob } from "bun";
 
@@ -91,6 +91,65 @@ export function detect(line: string, wrapperBindsDir = false): boolean {
     return !/\bcwd\s*:/.test(line) && !namesDirInArgv && !wrapperBindsDir;
   }
   return false;
+}
+
+/**
+ * #4460: the value a line writes to `user.name` / `user.email`, in any of the
+ * forms above: `config user.email X`, `"user.email", "X"` and `-c user.email=X`.
+ * A value built at run time (`$X`, `${…}`) names nothing a scan can read.
+ */
+const IDENTITY_VALUE =
+  /user\.(?:name|email)["'`]?(?:\s*[=,]\s*|\s+)(?:"([^"]*)"|'([^']*)'|`([^`]*)`|([^\s"'`,)\]}]+))/g;
+
+/** What #84 wrote, kept even if no tracked file writes it today. */
+const HISTORICAL_FIXTURE_IDENTITIES = ["Test", "test@test.com"];
+
+/**
+ * Every identity value a tracked file writes, read with the same corpus and
+ * the same skips `scan()` uses, so a new fixture identity is covered with no
+ * list to edit. The lane identity fleetglass #724 writes is no fixture and is
+ * named by no such file.
+ */
+export function fixtureIdentities(): Set<string> {
+  const found = new Set<string>(HISTORICAL_FIXTURE_IDENTITIES);
+  for (const rel of new Glob("{test,scripts,evals,lib,gates,hooks,workflows}/**/*.{ts,js,sh}").scanSync({ cwd: ROOT })) {
+    if (rel.includes("worktrees/") || rel.includes("node_modules/") || rel === SELF) continue;
+    for (const line of readFileSync(join(ROOT, rel), "utf-8").split("\n")) {
+      if (/^\s*(\/\/|\*|#)/.test(line)) continue;
+      for (const m of line.matchAll(IDENTITY_VALUE)) {
+        const value = m[1] ?? m[2] ?? m[3] ?? m[4] ?? "";
+        if (value !== "" && !value.includes("$")) found.add(value);
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * #4460: the local identity is wrong only when it is a value a tracked file
+ * writes — a fixture that leaked into the clone's config (#84). A deliberate
+ * lane identity (fleetglass #724) is no leak. Returns one reason per defect.
+ */
+export function leakedLocalIdentity(
+  local: { name: string; email: string },
+  fixtures: Set<string>,
+): string[] {
+  const out: string[] = [];
+  if (local.name !== "" && fixtures.has(local.name)) out.push(`user.name = ${local.name}`);
+  if (local.email !== "" && fixtures.has(local.email)) out.push(`user.email = ${local.email}`);
+  return out;
+}
+
+/** The repo's own `--local` identity; an unset key (git exits 1) reads "". */
+export function readLocalIdentity(cwd: string): { name: string; email: string } {
+  const read = (key: string): string => {
+    try {
+      return execFileSync("git", ["config", "--local", "--get", key], { cwd, encoding: "utf-8" }).trim();
+    } catch {
+      return "";
+    }
+  };
+  return { name: read("user.name"), email: read("user.email") };
 }
 
 function scan(): Offender[] {
@@ -168,18 +227,12 @@ function scan(): Offender[] {
 }
 
 describe("#84: git identity isolation", () => {
-  test("this repo has no local user identity override", () => {
+  test("this repo's local user identity, if any, is not a fixture identity", () => {
     // --local only. A global identity is correct and expected; it is the
     // repo-scoped override that silently replaces the author of every commit.
-    const read = (key: string): string => {
-      try {
-        return execFileSync("git", ["config", "--local", "--get", key], { cwd: ROOT, encoding: "utf-8" }).trim();
-      } catch {
-        return ""; // exit 1 means unset, which is the passing case
-      }
-    };
-    expect(read("user.name")).toBe("");
-    expect(read("user.email")).toBe("");
+    // #4460: a lane's clone carries a deliberate identity (fleetglass #724),
+    // so only a value a tracked file writes counts as the #84 leak.
+    expect(leakedLocalIdentity(readLocalIdentity(ROOT), fixtureIdentities())).toEqual([]);
   });
 
   test("no code writes git identity without naming a target directory", () => {
@@ -275,5 +328,48 @@ describe("the -C allowance rejects directories that are just cwd", () => {
   test("still accepts a real target directory", () => {
     expect(detect('sh("git", ["-C", project, "config", "user.email", v], project);')).toBe(false);
     expect(detect('spawnSync("git", ["-C", tempDir, "config", "user.name", n]);')).toBe(false);
+  });
+});
+
+describe("#4460: the local-identity check tells a leaked fixture from a lane identity", () => {
+  // Each case runs the real reader in a scratch clone under a fixed root, so
+  // the verdict is read from git, not from a value the test hands over.
+  const verdict = (cfg: Record<string, string>): string[] => {
+    const dir = mkdtempSync("/tmp/gi-4460-");
+    try {
+      execFileSync("git", ["init", "-q", dir]);
+      for (const [k, v] of Object.entries(cfg)) execFileSync("git", ["-C", dir, "config", "--local", k, v]);
+      return leakedLocalIdentity(readLocalIdentity(dir), fixtureIdentities());
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("no local identity is green", () => {
+    expect(verdict({})).toEqual([]);
+  });
+
+  test("the lane identity fleetglass #724 writes is green", () => {
+    expect(verdict({ "user.name": "rungate-bot", "user.email": "1+rungate-bot@users.noreply.github.com" })).toEqual([]);
+  });
+
+  test("a tracked fixture email is red", () => {
+    expect(verdict({ "user.email": "t@t" })).toEqual(["user.email = t@t"]);
+  });
+
+  test("#84's own test@test.com is red", () => {
+    expect(verdict({ "user.name": "Test", "user.email": "test@test.com" })).toEqual([
+      "user.name = Test",
+      "user.email = test@test.com",
+    ]);
+  });
+
+  test("the scan reads each form a tracked file writes", () => {
+    const ids = fixtureIdentities();
+    for (const v of ["t@t", "t@example.com", "t@example.invalid"]) expect(ids.has(v)).toBe(true);
+  });
+
+  test("a value built at run time is not a fixture identity", () => {
+    expect([...fixtureIdentities()].some((v) => v.includes("$"))).toBe(false);
   });
 });
