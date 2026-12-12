@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4468-nuc-w236",
+      "paths": [
+        "lib/affected-tests.ts",
+        "test/affected-tests.test.ts"
+      ],
+      "issue": 4468
+    }
+  ]
+}

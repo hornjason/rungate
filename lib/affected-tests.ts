@@ -125,6 +125,9 @@ export const SWEEP_PATTERNS: Array<[string, RegExp]> = [
     "shell-enumeration-helper",
     /\b\w{0,30}[gG]it\w{0,30}\s*\(\s*(?:[^()[\],]{1,80},\s*)?(?:\[\s*)?["'`](?:ls-files|grep)["'`]/,
   ],
+  // #4468: a census that lists its files through `sourceFiles` from lib/source-census.ts, the one lister a census
+  // is asked to use. Its own text holds no readdir, glob or git spawn, so no entry above reads it.
+  ["source-census", /\bsourceFiles\s*\(/],
 ];
 
 /** #4453: does comment-stripped `code` enumerate a directory or the tracked tree, by any spelling in SWEEP_PATTERNS? */
