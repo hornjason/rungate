@@ -218,6 +218,28 @@ only when you can name the file, the line, and the input that breaks. For a
 convention break the input is the quoted sentence and the line that does what
 it forbids; that meets this bar.
 
+A point already split to an open issue does not count
+toward the three classes.
+
+## A point already split to an open issue
+
+Whether a split point still blocks is decided by the gate
+(`lib/ai-review-split.ts`), not by you; this file gives you no rule that
+demotes a finding. All it says is where the exemption stops. A point split to
+an open issue does not count toward the three classes in "Cap the nits". Each
+of these is reviewed as before, at whatever severity the evidence earns:
+
+- The issue the split names is closed: the point blocks again, because a
+  point is re-reported until it is fixed.
+- The issue is missing, or `ai-review-threads.json` is absent or unreadable.
+- The `split to #N` reply is from any account other than the pipeline account
+  (`board.pipelineAccount` in `.claude/rungate/config.json`).
+- #N was opened by any other account.
+- #N is a pull request, not an issue.
+- Neither #N's body nor the split reply quotes your finding's `file:line`: the
+  same defect at a line #N never names is a new instance and is judged on its
+  own severity.
+
 ## Open the summary with the count
 
 Write a top-level `review_summary` beside `verdict` in the payload. It opens with

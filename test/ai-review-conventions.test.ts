@@ -1007,6 +1007,61 @@ describe("#1653 / CRC-A7: REVIEW.md states the four things the criterion asks of
   });
 });
 
+/**
+ * #4404 / CRC-N4: `REVIEW.md` tells the reviewer that a point already split
+ * to an open issue is reported at `info` and does not block again, and where
+ * that rule stops. Each clause is its own case, so dropping one sentence
+ * reddens one line.
+ */
+describe("#4404 / CRC-N4: REVIEW.md has a rule for a point already split to an open issue", () => {
+  const review = readFileSync(join(import.meta.dir, "..", AI_REVIEW_CONVENTIONS_FILE), "utf8");
+  const HEADING = "A point already split to an open issue";
+
+  /** One `## ` section's body, wrapped lines joined, or a failure naming the missing heading. */
+  function section(heading: string): string {
+    const lines = review.split("\n");
+    const at = lines.findIndex(l => l === `## ${heading}`);
+    expect(at, `REVIEW.md has no "## ${heading}" section`).toBeGreaterThan(-1);
+    const end = lines.findIndex((l, i) => i > at && l.startsWith("## "));
+    return lines.slice(at + 1, end === -1 ? undefined : end).join(" ").replace(/\s+/g, " ");
+  }
+
+  test("N4-1: the gate decides; REVIEW.md gives no rule that demotes a finding", () => {
+    const s = section(HEADING);
+    expect(s).toContain("`lib/ai-review-split.ts`");
+    expect(s).toMatch(/decided by the gate/i);
+    expect(s).not.toMatch(/report it at `info`/);
+    expect(s).not.toContain("`Pre-existing, split to #N:`");
+  });
+
+  test("N4-4: a closed #N, a missing #N and an unreadable file are reviewed as before", () => {
+    const s = section(HEADING);
+    expect(s).toMatch(/issue the split names is closed/i);
+    expect(s).toMatch(/issue is missing/i);
+    expect(s).toMatch(/absent or unreadable/i);
+    expect(s).toMatch(/any account other than the pipeline account/i);
+    expect(s).toContain("`board.pipelineAccount`");
+    expect(s).toMatch(/Neither #N.s body nor the split reply quotes your finding.s `file:line`/);
+    expect(s).toMatch(/new instance and is judged on its own severity/i);
+    expect(s).toMatch(/reviewed as before/i);
+  });
+
+  test("N4-4b: an open #N opened by another account, or a pull request as #N, does not loosen a block", () => {
+    const s = section(HEADING);
+    expect(s).toMatch(/#N was opened by any other account/i);
+    expect(s).toMatch(/#N is a pull request, not an issue/i);
+  });
+
+  test("N4-5: a closed #N blocks again (CRC-N4: re-reported until fixed)", () => {
+    expect(section(HEADING)).toMatch(/is closed[^.]*blocks again/i);
+  });
+
+  test("N4-6: Cap the nits leaves a split point out of its three classes", () => {
+    const s = section("Cap the nits");
+    expect(s).toMatch(/split to an open issue[^.]*does not count toward/i);
+  });
+});
+
 describe("#1653: the summary is read back against the findings it counts", () => {
   test("A7-6: a summary opening with the listed count reads OPENS_WITH_COUNT, zero included", () => {
     expect(summaryReading({ text: "2 findings: both in the parser.", listed: 2 })).toEqual({
