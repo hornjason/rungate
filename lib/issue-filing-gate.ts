@@ -97,6 +97,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
+import { spawnSync } from "child_process";
 import { commandNamesHook } from "./hook-trees";
 import { dirname, join, resolve } from "path";
 
@@ -147,12 +148,14 @@ import {
   unreadableFiling,
 } from "./issue-create-override";
 import { headingFor, ISSUE_SECTIONS, missingSections, requiredSections } from "./issue-shape";
+import { readFences } from "./markdown-fence";
 import { readSuccessDoc, successClaimNumbers, UNREADABLE as SUCCESS_UNREADABLE } from "./success-doc";
 import { asIssueFiles, attachFileComments, declaredFiles, type IssueComment as FileComment, markerLines, needsCommentRead, overlapNote } from "./issue-file-overlap";
 import { gitSource, plannedFiling, type PlanSource } from "./filing-plan";
 import { resolveShipPolicy, type ShipPolicy } from "./ship-mode";
 import {
   CommittedConfigUnreadable,
+  COMMITTED_READ_TIMEOUT_MS,
   committedConfig,
   gitCommittedFiles,
   readCommittedConfig,
@@ -347,12 +350,83 @@ function claimNumbers(claims: ClaimReading): number[] {
   return [];
 }
 
-/** A SUCCESS.md's text, or `null` for none, as a claim reading — #2317. */
-export function claimsIn(text: string | null): ClaimReading {
+/**
+ * The claim numbers an ACCEPTED ADR proposes under `### Claim <N> —` headings
+ * (#4450). An ADR whose front matter `status:` is anything but `accepted`
+ * (`proposed`, `superseded`, absent) adds nothing, and a heading inside a
+ * fenced code block is an example, not a claim.
+ */
+export function acceptedAdrClaimNumbers(adrTexts: readonly string[]): number[] {
+  const found = new Set<number>();
+  for (const text of adrTexts) {
+    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    if (front === null || !/^status:\s*["']?accepted["']?\s*$/m.test(front[1]!)) continue;
+    const lines = text.slice(front[0].length).split("\n");
+    const { roles } = readFences(lines);
+    lines.forEach((line, i) => {
+      if (roles[i] !== "prose") return;
+      const m = /^###[ \t]+Claim[ \t]+(\d+)[ \t]*[—–-]/.exec(line);
+      if (m !== null) found.add(Number(m[1]));
+    });
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * A SUCCESS.md's text, or `null` for none, as a claim reading — #2317.
+ *
+ * `adrTexts` are the ADRs on the committed tree (#4450). The claims an
+ * accepted one proposes that SUCCESS.md does not yet state also count, because
+ * the filing that writes them into SUCCESS.md (`create-success`) could
+ * otherwise never be filed: it moves no claim SUCCESS.md holds. Once
+ * SUCCESS.md states Claim N the ADR adds nothing for N. An absent or
+ * unreadable SUCCESS.md keeps its reading.
+ */
+export function claimsIn(text: string | null, adrTexts: readonly string[] = []): ClaimReading {
   if (text === null) return { kind: "absent" };
   if (text === SUCCESS_UNREADABLE) return { kind: "unreadable" };
-  const numbers = successClaimNumbers(text);
+  const own = successClaimNumbers(text);
+  const proposed = acceptedAdrClaimNumbers(adrTexts).filter(n => !own.includes(n));
+  const numbers = [...own, ...proposed].sort((a, b) => a - b);
   return numbers.length === 0 ? { kind: "unwritten" } : { kind: "claims", numbers };
+}
+
+/**
+ * Every `docs/adr/*.md` on the commit the remote's `main` names, as text
+ * (#4450). Read at the same anchor as the committed config, never the working
+ * tree: an agent could otherwise write itself an accepted ADR. An anchor that
+ * could not be read yields none, so the claim set stays SUCCESS.md's alone.
+ */
+export function committedAdrTexts(root: string, anchor: RemoteMain): string[] {
+  if ("unread" in anchor) return [];
+  const listed = spawnSync("git", ["-C", root, "ls-tree", "-r", "--name-only", anchor.sha, "--", "docs/adr"], {
+    encoding: "utf-8",
+    timeout: COMMITTED_READ_TIMEOUT_MS,
+  });
+  if (listed.error !== undefined || listed.status !== 0) return [];
+  const paths = String(listed.stdout ?? "").split("\n").filter(p => /^docs\/adr\/[^/]+\.md$/.test(p));
+  if (paths.length === 0) return [];
+  const r = spawnSync("git", ["-C", root, "cat-file", "--batch"], {
+    input: paths.map(p => `${anchor.sha}:${p}`).join("\n") + "\n",
+    timeout: COMMITTED_READ_TIMEOUT_MS,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.error !== undefined || r.status !== 0 || !Buffer.isBuffer(r.stdout)) return [];
+  const out = r.stdout;
+  const texts: string[] = [];
+  let at = 0;
+  for (let i = 0; i < paths.length; i++) {
+    const eol = out.indexOf(0x0a, at);
+    if (eol === -1) break;
+    const header = out.subarray(at, eol).toString("utf-8");
+    at = eol + 1;
+    if (header.endsWith(" missing") || header.endsWith(" ambiguous")) continue;
+    const size = Number(header.split(" ")[2]);
+    if (!Number.isInteger(size) || size < 0) break;
+    texts.push(out.subarray(at, at + size).toString("utf-8"));
+    at += size + 1;
+  }
+  return texts;
 }
 
 /** How a refusal spells the claims a reading accepts: `1-3` when contiguous, else a list. */
@@ -4956,6 +5030,11 @@ export async function filingGate(
      */
     readConfigAt?: CommittedFiles;
     /**
+     * The ADR texts the claim set adds accepted ADRs' proposed claims from
+     * (#4450). Injectable; the default reads `docs/adr` at the remote's `main`.
+     */
+    readAdrTexts?: () => string[];
+    /**
      * The repository's trailing-day opened and closed issue counts, for the
      * net-growth ceiling (#2086). Injectable for the reason `readExisting`
      * is — the live one, `readNetGrowth`, talks to GitHub. Only called when
@@ -5054,7 +5133,7 @@ export async function filingGate(
   const overrideLabel = filingOverrideLabelFor(() => readFilingOverrideLabel(root));
   // #2317: the claims THIS repository states, read once per command. A
   // consumer names its own claims, not this package's seven.
-  const claims = claimsIn(readSuccessDoc(root));
+  const claims = claimsIn(readSuccessDoc(root), options.readAdrTexts?.() ?? committedAdrTexts(root, anchor()));
   // #3053: the criterion ids THIS checkout's specs state, swept once per
   // command — the same sweep the board's `criteria-named` reads. The origin
   // is read only when a clause names a `--repo`, and at most once.
