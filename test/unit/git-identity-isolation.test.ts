@@ -96,10 +96,13 @@ export function detect(line: string, wrapperBindsDir = false): boolean {
 /**
  * #4460: the value a line writes to `user.name` / `user.email`, in any of the
  * forms above: `config user.email X`, `"user.email", "X"` and `-c user.email=X`.
- * A value built at run time (`$X`, `${…}`) names nothing a scan can read.
+ * A value built at run time (`$X`, `${…}`, or a bare identifier after a comma
+ * or colon) names nothing a scan can read, so it is dropped. Group 1 is the
+ * separator, groups 2-4 a quoted value, group 5 an unquoted one.
  */
 const IDENTITY_VALUE =
-  /user\.(?:name|email)["'`]?(?:\s*[=,]\s*|\s+)(?:"([^"]*)"|'([^']*)'|`([^`]*)`|([^\s"'`,)\]}]+))/g;
+  /user\.(?:name|email)["'`]?(\s*[=,:]\s*|\s+)(?:"([^"]*)"|'([^']*)'|`([^`]*)`|([^\s"'`,)\]}]+))/g;
+const CONFIG_SHELL_LINE = /\bconfig\s+(?:--\S+\s+)*user\.(?:name|email)\s/;
 
 /** What #84 wrote, kept even if no tracked file writes it today. */
 const HISTORICAL_FIXTURE_IDENTITIES = ["Test", "test@test.com"];
@@ -117,7 +120,12 @@ export function fixtureIdentities(): Set<string> {
     for (const line of readFileSync(join(ROOT, rel), "utf-8").split("\n")) {
       if (/^\s*(\/\/|\*|#)/.test(line)) continue;
       for (const m of line.matchAll(IDENTITY_VALUE)) {
-        const value = m[1] ?? m[2] ?? m[3] ?? m[4] ?? "";
+        const quoted = m[2] ?? m[3] ?? m[4];
+        // An unquoted value is a literal only after `=` (`-c user.name=t`) or
+        // in the shell form `config user.name t`; after `,` or `:` it is a
+        // variable name, and elsewhere it is prose.
+        const bareLiteral = m[1].includes("=") || (/^\s+$/.test(m[1]) && CONFIG_SHELL_LINE.test(line));
+        const value = quoted ?? (bareLiteral ? m[5] : undefined) ?? "";
         if (value !== "" && !value.includes("$")) found.add(value);
       }
     }
@@ -144,7 +152,8 @@ export function leakedLocalIdentity(
 export function readLocalIdentity(cwd: string): { name: string; email: string } {
   const read = (key: string): string => {
     try {
-      return execFileSync("git", ["config", "--local", "--get", key], { cwd, encoding: "utf-8" }).trim();
+      const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+      return execFileSync("git", ["config", "--local", "--get", key], { cwd, env, encoding: "utf-8" }).trim();
     } catch {
       return "";
     }
@@ -337,8 +346,11 @@ describe("#4460: the local-identity check tells a leaked fixture from a lane ide
   const verdict = (cfg: Record<string, string>): string[] => {
     const dir = mkdtempSync("/tmp/gi-4460-");
     try {
-      execFileSync("git", ["init", "-q", dir]);
-      for (const [k, v] of Object.entries(cfg)) execFileSync("git", ["-C", dir, "config", "--local", k, v]);
+      // No GIT_DIR / GIT_WORK_TREE: a git hook exports them, and `-C` does not
+      // override them, so the writes below would land in the real clone (#84).
+      const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+      execFileSync("git", ["init", "-q", dir], { env });
+      for (const [k, v] of Object.entries(cfg)) execFileSync("git", ["-C", dir, "config", "--local", k, v], { env });
       return leakedLocalIdentity(readLocalIdentity(dir), fixtureIdentities());
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -370,6 +382,10 @@ describe("#4460: the local-identity check tells a leaked fixture from a lane ide
   });
 
   test("a value built at run time is not a fixture identity", () => {
+    // `"user.email", email]` and `"user.name", n]` name a variable, and
+    // `user.email is` is prose: none of them is a value a file writes.
     expect([...fixtureIdentities()].some((v) => v.includes("$"))).toBe(false);
+    expect(fixtureIdentities().has("email")).toBe(false);
+    expect(fixtureIdentities().has("is")).toBe(false);
   });
 });

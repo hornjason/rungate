@@ -34,6 +34,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "fs";
+import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import {
   decideBashWrite,
@@ -835,7 +836,10 @@ describe("#1175: isScratchPath, asserted directly", () => {
     const inside = mkdtempSync(join(SCRATCH_ROOT, "bw-platform-"));
     try {
       process.env.TMPDIR = inside;
-      expect(isScratchPath(join(inside, "p", STATE))).toBe(true);
+      // The platform's own answer, read after TMPDIR is set: it must name a
+      // scratch root. (os.tmpdir() reads TMPDIR at call time.)
+      expect(tmpdir()).toBe(inside);
+      expect(isScratchPath(join(tmpdir(), "p", STATE))).toBe(true);
     } finally {
       if (before === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = before;
