@@ -321,6 +321,10 @@ export async function runRepoRailsOne(
         }
       }
     };
+    // A parent that exits while the check runs must not leave it behind: in its
+    // own group it no longer shares the parent's terminal, so exit ends it here.
+    const onExit = (): void => signal("SIGKILL");
+    if (grouped) process.once("exit", onExit);
     let timedOut = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
@@ -335,6 +339,7 @@ export async function runRepoRailsOne(
     } finally {
       clearTimeout(timer);
       clearTimeout(killTimer);
+      process.removeListener("exit", onExit);
       // Anything in the group that ignored TERM does not outlive the call.
       if (timedOut) signal("SIGKILL");
     }

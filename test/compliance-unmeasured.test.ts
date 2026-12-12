@@ -367,6 +367,7 @@ describe("#4467: the RepoRails timeout leaves no process of the check behind", (
   test("a check that hangs is read as null and its grandchild is gone", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rg-4467-hung-check-"));
     let grandchild = 0;
+    let run: ReturnType<typeof Bun.spawn> | undefined;
     try {
       const bin = join(dir, "bin");
       mkdirSync(bin);
@@ -382,12 +383,12 @@ describe("#4467: the RepoRails timeout leaves no process of the check behind", (
         `import { runRepoRailsOne } from ${JSON.stringify(join(import.meta.dir, "..", "lib", "compliance.ts"))};\n` +
           `console.log(JSON.stringify(await runRepoRailsOne("x.md", 1000)));\n`,
       );
-      const run = Bun.spawn([process.execPath, script], {
+      run = Bun.spawn([process.execPath, script], {
         env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` },
         stdout: "pipe",
         stderr: "pipe",
       });
-      const out = (await new Response(run.stdout).text()).trim();
+      const out = (await new Response(run.stdout as ReadableStream).text()).trim();
       await run.exited;
       grandchild = Number(readFileSync(pidFile, "utf-8").trim());
       expect(grandchild, "the fake npx never recorded its grandchild").toBeGreaterThan(1);
@@ -396,6 +397,7 @@ describe("#4467: the RepoRails timeout leaves no process of the check behind", (
       for (let i = 0; i < 20 && processAlive(grandchild); i++) await Bun.sleep(50);
       expect(processAlive(grandchild), `grandchild ${grandchild} outlived the timeout`).toBe(false);
     } finally {
+      run?.kill();
       if (grandchild > 1 && processAlive(grandchild)) process.kill(grandchild, "SIGKILL");
       rmSync(dir, { recursive: true, force: true });
     }
