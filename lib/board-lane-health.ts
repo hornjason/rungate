@@ -199,6 +199,12 @@ export interface LaneCensus {
    */
   readonly pickable: number;
   /**
+   * #4457: on-board issues that are unblocked and unclaimed but held out of
+   * Ready (a hold label or a DA-owned file), which `board-ready` never moves.
+   * Named in the Ready row, never counted in `pickable`.
+   */
+  readonly held?: number;
+  /**
    * Open issues with at least one assignee **that are on this board**.
    *
    * Scoped for the same reason `cancelledClosed` is: the numerator counts
@@ -349,6 +355,13 @@ export interface LaneReading {
   readonly why: string;
 }
 
+/** #4457: the held ones are named after the count, never in it. */
+function heldNote(c: LaneCensus): string {
+  return c.held !== undefined && c.held > 0
+    ? ` (${c.held} more held out: a hold label or a DA-owned file, which board-ready never moves)`
+    : "";
+}
+
 /**
  * The denominator for each lane that has one, and why it is that one.
  *
@@ -391,7 +404,7 @@ function target(lane: string, c: LaneCensus): { against: number | null; label: s
       label:
         cap === null
           ? "throughput, which Ready's depth is derived from,"
-          : `allowed in the queue — ${c.pickable} unblocked and unclaimed on this board, capped at a ` +
+          : `allowed in the queue — ${c.pickable} unblocked and unclaimed on this board${heldNote(c)}, capped at a ` +
             (raisedByFloor
               ? `depth of ${cap}, the board.readyFloor setting (throughput alone gives ${byThroughput})`
               : `depth of ${cap} derived from ${READY_TOLERANCE_DAYS} day(s) of live throughput`),
