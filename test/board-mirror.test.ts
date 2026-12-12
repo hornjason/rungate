@@ -1792,6 +1792,22 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     expect(cut).toEqual({ unmeasured: expect.stringContaining("PR #300") });
   });
 
+  test("#4439: a later page that says more exist and gives no cursor is UNMEASURED, not the end", async () => {
+    const { readOpenPrFiles } = await import("../lib/open-pr-files");
+    const first = {
+      number: 300,
+      files: { pageInfo: { hasNextPage: true, endCursor: "100" }, nodes: [{ path: "lib/a.ts" }] },
+    };
+    const r = await readOpenPrFiles(
+      async () => ({
+        repository: { pullRequest: { files: { pageInfo: { hasNextPage: true, endCursor: null }, nodes: [{ path: "lib/b.ts" }] } } },
+      }),
+      REPO,
+      first,
+    );
+    expect(r).toEqual({ unmeasured: expect.stringContaining("PR #300: its files could not be paged") });
+  });
+
   test("a candidate absent from the --repo read is UNMEASURED", async () => {
     const absent = await readReadyFileClaims(
       fakeRead({ issues: [{ number: 101, body: body("lib/a.ts") }] }),

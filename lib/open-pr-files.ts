@@ -49,7 +49,7 @@ export async function readOpenPrFiles(
   let step = nextCursor(files.pageInfo);
   for (let n = 0; ; n++) {
     if (step.kind === "unreadable") {
-      return { unmeasured: `${label}: its files read could not tell whether more pages exist: ${step.why}` };
+      return { unmeasured: `${label}: its files could not be paged: ${step.why}` };
     }
     if (step.kind === "done") return { paths };
     if (n >= MAX_FURTHER_PAGES) {
