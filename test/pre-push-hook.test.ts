@@ -19,7 +19,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "fs";
+import { closeSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
@@ -765,5 +765,128 @@ describe("#4381: a repo's own scripts/pre-push.ts runs after a green conformity 
     const r = runHook(withScript("own-mut", RED_SCRIPT), mutate(STEP_ANCHOR, "true"));
     expect(r.code).toBe(0);
     expect(r.out).not.toContain("1,501 lines");
+  });
+});
+
+describe("#4458: the hook names each step and its log as the step starts, and its last line says git's result follows", () => {
+  const NOISE_SUITE = `import { expect, test } from "bun:test";
+for (let i = 0; i < 50; i++) console.log("suite-noise-line-" + i);
+test("conformity", () => { expect(1).toBe(1); });
+`;
+  const CLOSING = "git sends the push now";
+  const startLine = (step: string, sha: string) =>
+    new RegExp(`pre-push: running ${step} on ${sha.slice(0, 12)} \\(full output: (\\S+)\\)`);
+
+  /** Run the hook with stderr in a file, so a planted step can read it mid-run. */
+  function runCaptured(repo: { root: string; sha: string }, script: string, scratch: string) {
+    const path = join(repo.root, `hook-cap-${Math.abs(hash(script))}.sh`);
+    writeFileSync(path, script, { mode: 0o755 });
+    const errPath = join(scratch, "hook.stderr");
+    const fd = openSync(errPath, "w");
+    const r = spawnSync("sh", [path], {
+      cwd: repo.root,
+      encoding: "utf-8",
+      input: `refs/heads/main ${repo.sha} refs/heads/main 0000000000000000000000000000000000000000\n`,
+      timeout: 120_000,
+      stdio: ["pipe", "pipe", fd],
+      env: { ...process.env, TMPDIR: scratch, HOOK_ERR: errPath, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    });
+    closeSync(fd);
+    return { code: r.status ?? -1, err: readFileSync(errPath, "utf-8"), scratch };
+  }
+  const scratchDir = (name: string) => {
+    const d = mkdtempSync(join(tmpdir(), `prepush-4458-${name}-`));
+    roots.push(d);
+    return d;
+  };
+  const logsIn = (dir: string, step: string) =>
+    readdirSync(dir).filter((f) => f.startsWith(`rungate-pre-push-${step}-`)).map((f) => join(dir, f));
+
+  const CHECKS_START = `
+import { readFileSync, readdirSync } from "fs";
+const err = readFileSync(process.env.HOOK_ERR!, "utf-8");
+const dir = process.env.TMPDIR!;
+const started = /pre-push: running scripts-pre-push on [0-9a-f]{12} \\(full output: (\\S+)\\)/.exec(err);
+const logKept = readdirSync(dir).some((f) => f.startsWith("rungate-pre-push-scripts-pre-push-"));
+process.exit(started && logKept ? 0 : 7);
+`;
+
+  test("a green push prints a start line per step before its verdict, keeps the log, and ends on the closing line", () => {
+    const repo = plant("4458-green", {
+      suite: NOISE_SUITE,
+      tracked: { "scripts/pre-push.ts": `console.log("own-step-output");\n` },
+    });
+    const scratch = scratchDir("green");
+    const r = runCaptured(repo, prePushHookScript(), scratch);
+    expect(r.code).toBe(0);
+    const conf = startLine("conformity", repo.sha).exec(r.err);
+    const own = startLine("scripts-pre-push", repo.sha).exec(r.err);
+    expect(conf).not.toBeNull();
+    expect(own).not.toBeNull();
+    // Each start line precedes its own verdict, and conformity precedes the script step.
+    expect(r.err.indexOf(conf![0])).toBeLessThan(r.err.indexOf("conformity suite passed"));
+    expect(r.err.indexOf("conformity suite passed")).toBeLessThan(r.err.indexOf(own![0]));
+    expect(r.err.indexOf(own![0])).toBeLessThan(r.err.indexOf("scripts/pre-push.ts passed"));
+    // The terminal holds none of the suite's output; the log holds all of it, after the hook has exited.
+    expect(r.err).not.toContain("suite-noise-line-");
+    const confLog = readFileSync(conf![1], "utf-8");
+    expect(confLog.split("\n").filter((l) => l.includes("suite-noise-line-")).length).toBe(50);
+    expect(readFileSync(own![1], "utf-8")).toContain("own-step-output");
+    expect(conf![1].startsWith(scratch)).toBe(true);
+    expect(logsIn(scratch, "conformity").length).toBe(1);
+    // The last line is the closing line.
+    const lines = r.err.trimEnd().split("\n");
+    expect(lines[lines.length - 1]).toMatch(/^pre-push: checks passed in \d+s; git sends the push now, and its own result is the next line it prints$/);
+  });
+
+  test("the start line is out before the step runs", () => {
+    const repo = plant("4458-order", { suite: PASSING_SUITE, tracked: { "scripts/pre-push.ts": CHECKS_START } });
+    const r = runCaptured(repo, prePushHookScript(), scratchDir("order"));
+    // The planted script exits 7 unless the hook's own start line and log were already there when it ran.
+    expect(r.err).not.toContain("exited 7");
+    expect(r.code).toBe(0);
+  });
+
+  test("a red conformity run names its log and never prints the closing line", () => {
+    const repo = plant("4458-red", { suite: FAILING_SUITE });
+    const scratch = scratchDir("red");
+    const r = runCaptured(repo, prePushHookScript(), scratch);
+    expect(r.code).toBe(REFUSES);
+    const conf = startLine("conformity", repo.sha).exec(r.err);
+    expect(conf).not.toBeNull();
+    expect(readFileSync(conf![1], "utf-8")).toContain("(fail)");
+    expect(r.err).toContain("Conformity tests failed");
+    expect(r.err).not.toContain(CLOSING);
+  });
+
+  test("MUTATION: no start line, no closing line, output back in a variable, start line after the step", () => {
+    const run = (name: string, script: string, planted?: string) => {
+      const repo = plant(`4458-mut-${name}`, {
+        suite: NOISE_SUITE,
+        tracked: planted ? { "scripts/pre-push.ts": planted } : {},
+      });
+      return { repo, ...runCaptured(repo, script, scratchDir(`mut-${name}`)) };
+    };
+    // No start line.
+    const noStart = run("nostart", mutate(`echo "pre-push: running $step_name on $step_short (full output: $step_log)"`, `: "pre-push: running $step_name on $step_short (full output: $step_log)"`));
+    expect(noStart.code).toBe(0); // the hook ran to the end; only the line is gone
+    expect(startLine("conformity", noStart.repo.sha).test(noStart.err)).toBe(false);
+    // No closing line.
+    const noClose = run("noclose", mutate(`echo "pre-push: checks passed in`, `: "pre-push: checks passed in`));
+    expect(noClose.code).toBe(0);
+    expect(noClose.err).toContain("conformity suite passed");
+    expect(noClose.err).not.toContain(CLOSING);
+    // Output to a variable again: the log stays empty.
+    const toVar = run("tovar", mutate(`>"$step_log" 2>&1`, `>/dev/null 2>&1`));
+    const m = startLine("conformity", toVar.repo.sha).exec(toVar.err);
+    expect(m).not.toBeNull(); // the start line is still there; the log it names is empty
+    expect(readFileSync(m![1], "utf-8")).toBe("");
+    // Start line printed after the step: the planted script no longer finds it.
+    const START = `    echo "pre-push: running $step_name on $step_short (full output: $step_log)" >&2\n`;
+    const RUN = `    ( cd "$step_dir" && "$@" ) </dev/null >"$step_log" 2>&1\n`;
+    const RC = `    step_rc=$?\n`; // kept right after the step, so the mutant moves only the echo
+    const late = run("late", mutate(START + RUN + RC, RUN + RC + START), CHECKS_START);
+    expect(late.code).toBe(REFUSES);
+    expect(late.err).toContain("scripts/pre-push.ts exited 7");
   });
 });
