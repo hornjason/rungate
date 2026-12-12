@@ -81,6 +81,7 @@ import { measureClosedIssues } from "../lib/board-throughput";
 // by a test rather than only read. Loopback only — it carries a PAT.
 import { API_BASE_ENV, resolveApiBase } from "../lib/github-api-base";
 import { nextCursor } from "../lib/graphql-cursor";
+import { readOpenPrFiles } from "../lib/open-pr-files";
 import { resolve } from "path";
 
 /**
@@ -774,9 +775,10 @@ async function main(): Promise<number> {
   // A file an open pull request changes is taken: an issue naming it would
   // be started onto a file that is about to move under it. One query of its
   // own, paged; 50 × 100 is 5,000 nodes (BR-46). A pull request changing
-  // more than one page of files is WARNED about by number rather than
-  // refused: its first hundred are held, and a lane starved by one large
-  // pull request is the worse failure.
+  // more than one page of files has the rest read by cursor
+  // (`readOpenPrFiles`), so every path it changes is held; a page that
+  // cannot be read is UNMEASURED, by pull request number, and nothing is
+  // written (#4439).
   const OPEN_PRS_QUERY = `query($o:String!,$n:String!,$c:String){repository(owner:$o,name:$n){
        pullRequests(first:50,after:$c,states:[OPEN]){
          pageInfo{hasNextPage endCursor}
@@ -802,22 +804,16 @@ async function main(): Promise<number> {
       return EXIT_REFUSED;
     }
     for (const pr of prs.nodes) {
-      if (!Array.isArray(pr?.files?.nodes) || typeof pr?.files?.pageInfo?.hasNextPage !== "boolean") {
+      const read = await readOpenPrFiles((q, v) => gql(token, apiBase, q, v), { owner, name }, pr);
+      if ("unmeasured" in read) {
         console.log(
-          `::warning::UNMEASURED — PR #${pr?.number} came back with no readable files connection, so its ` +
-            "files cannot be held and an issue could be started onto one of them. Nothing written.",
+          `::warning::UNMEASURED — ${read.unmeasured}. An issue could be started onto one of its files. ` +
+            "Nothing written.",
         );
         return EXIT_REFUSED;
       }
-      if (pr.files.pageInfo.hasNextPage) {
-        console.log(
-          `::warning::UNMEASURED — PR #${pr.number} changes more than 100 files and only the first 100 can ` +
-            "be read, so the files past them could be seated onto. Nothing written.",
-        );
-        return EXIT_REFUSED;
-      }
-      for (const f of pr.files.nodes) {
-        if (typeof f?.path === "string" && !held.has(f.path)) held.set(f.path, `PR #${pr.number}`);
+      for (const path of read.paths) {
+        if (!held.has(path)) held.set(path, `PR #${pr.number}`);
       }
     }
     const step = nextCursor(prs.pageInfo);
