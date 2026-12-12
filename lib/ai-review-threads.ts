@@ -1187,7 +1187,7 @@ export function unreasonedReport(list: readonly UnreasonedResolution[], existing
     "The AI review opened these and they were resolved with no reply. A resolved thread with no reason reads " +
       "the same as one nobody read. Reply in each thread with the reason, in one or two sentences naming the " +
       `evidence: \`rungate ai-review-reply --repo ${target.repo} --pr ${target.pr} --thread <thread> --word <Word> --reason "<why>"\`, with the thread id ` +
-      "listed below. The procedure is `reference/clearing-a-false-positive.md`.",
+      "listed below (a thread whose finding declared a population also takes `--population <N>,<M> --search \"<text>\"`). The procedure is `reference/clearing-a-false-positive.md`.",
     "",
     ...lines,
     "",

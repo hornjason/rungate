@@ -1277,6 +1277,7 @@ describe("CRC-C3: a review thread resolved with no stated reason is reported on 
       if (u.url !== null) expect(lines[0], `${u.id}'s line lost its link`).toContain(u.url);
     }
     expect(body!).toContain('rungate ai-review-reply --repo o/r --pr 4359 --thread <thread> --word <Word> --reason "<why>"');
+    expect(body!).toContain("--population <N>,<M> --search");
     // The marker is unchanged, so a thread an earlier comment reported is not reported again.
     for (const u of list) expect(body!).toContain(`<!-- ${UNREASONED_MARKER} ${u.id} -->`);
   });
