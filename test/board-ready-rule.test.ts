@@ -2573,6 +2573,12 @@ describe("#4440: the Ready draw takes issues naming an unticked criterion first 
     expect(exp.heldNoCriterion).toEqual([]);
   });
 
+  test("milestone-less issues never hold or are held: there is no milestone to share", () => {
+    const got = draw([serving(2, null), none(1, null)], 3);
+    expect(got.promote.map(i => i.number).sort()).toEqual([1, 2]);
+    expect(got.heldNoCriterion).toEqual([]);
+  });
+
   test("a caller that read no specs changes nothing", () => {
     const got = draw([item(1, 2), item(2, 2)], 2);
     expect(got.promote.map(i => i.number)).toEqual([1, 2]);

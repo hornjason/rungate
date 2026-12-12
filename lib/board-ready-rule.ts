@@ -184,7 +184,7 @@ export interface Rankable {
    * reading inside one milestone and phase. `false` is "read, and names none"
    * (it serves no criterion, or only ticked ones). Absent or `null` is unread
    * and ranks with `false`: no caller that has not read the specs changes its
-   * order. Set only by `rankableFromRestIssue` given the unticked ids.
+   * order. Set only by `rankableReading` given the unticked ids.
    */
   readonly servesUnticked?: boolean | null;
 }
@@ -1367,10 +1367,9 @@ export function selectReady<T extends Rankable>(
   // issues are never held, and an honoured expedite card sorts into the first tier, before any serving issue is promoted, so it is never held either.
   const heldNoCriterion: number[] = [];
   const servingPromoted = new Set<string>();
-  const milestoneKey = (i: Rankable): string => i.milestone ?? "";
   for (const issue of ranked) {
     if (promote.length >= occ.free) break;
-    if (issue.servesUnticked === false && servingPromoted.has(milestoneKey(issue))) {
+    if (issue.servesUnticked === false && issue.milestone !== null && servingPromoted.has(issue.milestone)) {
       heldNoCriterion.push(issue.number);
       continue;
     }
@@ -1388,7 +1387,7 @@ export function selectReady<T extends Rankable>(
       continue;
     }
     promote.push(issue);
-    if (issue.servesUnticked === true && !honoured.has(issue.number)) servingPromoted.add(milestoneKey(issue));
+    if (issue.servesUnticked === true && issue.milestone !== null && !honoured.has(issue.number)) servingPromoted.add(issue.milestone);
     for (const f of files) if (!taken.has(f)) taken.set(f, `#${issue.number} (picked this fill)`);
   }
   return {

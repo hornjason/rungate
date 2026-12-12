@@ -1044,6 +1044,7 @@ async function main(): Promise<number> {
       ? new Set(specSweepNow.specs.flatMap(s => s.unticked).filter(id => specSweepNow.ids.includes(id)))
       : null;
   const servesUntickedOf = (n: number): boolean | null =>
+    !fileIssueOf.has(n) ? null :
     rankableReading({ number: n, title: fileIssueOf.get(n)?.title ?? "", body: fileIssueOf.get(n)?.body ?? "" }, untickedNow).servesUnticked ?? null;
   const movers = decisions
     .filter(dec => dec.move)
