@@ -2932,7 +2932,7 @@ describe("FG-79..FG-89: a filing names the claim it moves", () => {
     test("committedAdrTexts reads docs/adr at the anchored commit, not the working tree", () => {
       const dir = mkdtempSync(join(tmpdir(), "fg-adr-git-"));
       const git = (...a: string[]) => {
-        const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
+        const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { env: { ...process.env } });
         expect(r.exitCode, a.join(" ")).toBe(0);
         return new TextDecoder().decode(r.stdout).trim();
       };
