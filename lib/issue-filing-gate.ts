@@ -140,6 +140,7 @@ import {
   apiRestFields,
   clauses,
   filingDirectory,
+  commandArguments,
   createsIssue,
   flagValues,
   graphqlDocument,
@@ -5944,6 +5945,10 @@ export async function filingGate(
   const blocking = refusals.length > 0;
   const clean = rows.filter(r => r.emitted);
   if (blocking && clean.length > 0) refusals.push(cleanClauseNote(clean, rows.length));
+  if (blocking) {
+    const unrun = unrunClauseNote(cmd);
+    if (unrun !== null) refusals.push(unrun);
+  }
   const recorded = blocking ? markBlockedCommand(rows) : rows;
 
   // Whatever the verdict, say what the comparison set lost on the way in.
@@ -6131,6 +6136,34 @@ export function cleanClauseNote(clean: readonly FilingLedgerRow[], total: number
     "",
     ...clean.map(r => `  - ${r.title}`),
   ].join("\n");
+}
+
+/** How much of the first unrun clause the note quotes (#4474). */
+const UNRUN_CLAUSE_CHARS = 80;
+
+/**
+ * The command's other clauses, named inside the refusal that blocks it (#4474).
+ *
+ * A hook refuses the whole Bash command, so an edit chained before the filing
+ * (`perl -pi … <file>; gh issue create --body-file <file>`) never ran either,
+ * and the refusal never said so. A shepherd re-read the same unedited body
+ * file four times. `null` when every clause is a filing or a `cd`: a skipped
+ * `cd <dir>` changes nothing the filing reads, and `cd <dir> && gh issue
+ * create` is the form `helm-file.ts` prints.
+ */
+export function unrunClauseNote(cmd: string): string | null {
+  // A wrapper (`bash -c '…'`, `eval …`) is listed by `clauses` beside the
+  // clauses inside it, so it is skipped: its inner clauses are the ones that
+  // did not run, and the wrapper itself may be the filing.
+  const unrun = clauses(cmd).filter(
+    tokens => !createsIssue(tokens) && tokens[0] !== "cd" && commandArguments(tokens).length === 0,
+  );
+  if (unrun.length === 0) return null;
+  return (
+    `[FindingArbiter] The whole Bash command was refused, so its other ${unrun.length} command(s) ` +
+    `did not run either: ${unrun[0].join(" ").slice(0, UNRUN_CLAUSE_CHARS)}. ` +
+    "If one of them edits the body file, run it on its own first, then re-run the filing."
+  );
 }
 
 /**
