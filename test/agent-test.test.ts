@@ -887,7 +887,7 @@ describe("#4337: --base keeps the branch's own census rows", () => {
   });
 });
 
-// #4360: the fourth reading. A finding from scripts/regex-backtracking.ts makes the run exit 1 even
+// #4360: the fourth reading. A finding from scripts/regex-backtracking.ts ends the run with exit 1 before the suites (#4482), or after them with --keep-going, even
 // when every test passed; an exit it does not know is UNMEASURED by name, not a pass.
 describe("#4360: agent-test runs the regex-backtracking reading", () => {
   /** `extra` are more agent-test words (`--keep-going`); the fixture's one test file writes `marker` when it runs (#4482). */
@@ -902,11 +902,15 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
     dirs.push(d);
     const f = join(d, "regex-backtracking.ts");
     writeFileSync(f, stub);
+    // The project's typecheck script prints TC-RAN, so a run that reached the typecheck says so (#4482: the stop comes before it).
+    const tc = join(d, "tc.ts");
+    writeFileSync(tc, 'console.log("STUB-TC-RAN");\n');
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { typecheck: `bun ${tc}` } }));
     const r = Bun.spawnSync(
       ["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--regex-backtracking", f, ...extra],
       { stdout: "pipe", stderr: "pipe", env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" } },
     );
-    return Object.assign(r, { suiteRan: existsSync(marker) });
+    return Object.assign(r, { suiteRan: existsSync(marker), typecheckRan: r.stdout.toString().includes("STUB-TC-RAN") });
   }
   const finding = 'console.log("BACKTRACKS a.ts:3: /(a+)+$/ — nested");\nprocess.exit(1);\n';
 
@@ -917,8 +921,9 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
     expect(out).toContain("BACKTRACKS a.ts:3:");
     expect(out).toContain("agent-test: FAILED — a regular expression on an added line can backtrack super-linearly");
     expect(out, "no suite ran").not.toMatch(/\d+ pass, \d+ fail/);
-    expect(r.stderr.toString(), "no bun test command line").not.toContain("bun test ");
+    expect(out, "no bun test command line").not.toContain("agent-test: runs bun test");
     expect(r.suiteRan, "the planted test wrote its marker").toBe(false);
+    expect(r.typecheckRan, "the stop comes before the typecheck").toBe(false);
     expect(r.exitCode, r.stderr.toString()).toBe(1);
   });
 
@@ -928,6 +933,7 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
     expect(r.stdout.toString()).toContain("BACKTRACKS a.ts:3:");
     expect(r.stdout.toString()).toContain("3 pass, 0 fail");
     expect(r.suiteRan, "the planted test wrote its marker").toBe(true);
+    expect(r.typecheckRan, "the run went on to the typecheck").toBe(true);
     expect(r.stdout.toString()).toContain("agent-test: FAILED — a regular expression");
     expect(r.exitCode, r.stderr.toString()).toBe(1);
   });
@@ -986,6 +992,8 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
 
   test("a mutant that stops on exit 2 as well fails the UNMEASURED case (the break, observed) (#4482)", () => {
     const m = mutantRun("const stopOnRegex = regexFound && !argv.includes(\"--keep-going\");", "const stopOnRegex = (regexFound || regexUnmeasured !== undefined) && !argv.includes(\"--keep-going\");", [], "process.exit(2);\n");
+    expect(m.stderr, "the mutant loaded and read the exit 2").toContain("UNMEASURED — regex-backtracking exited 2");
+    expect(m.stderr, "the mutant did not crash").not.toMatch(/SyntaxError|ReferenceError|TypeError/);
     expect(m.ran, "stopping on exit 2 skips the suites the real script runs").toBe(false);
   });
 });

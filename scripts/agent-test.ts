@@ -3,7 +3,7 @@
  * files its diff changes, plus the `bun test` lines `scripts/census-routing.ts`
  * and `scripts/text-dependents.ts` print. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home] [<test file>...]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home] [--keep-going] [<test file>...]
  *
  * A positional test file (#4387) joins the run beside what the routers chose, under the same fixture HOME
  * and budget; the stderr router line names it (`given N`). An unknown flag, or a path that is not an
@@ -201,7 +201,7 @@ const textTests = textUnmeasured ? [] : testLine(textRun.stdout.toString());
 if (textUnmeasured) console.error(`agent-test: UNMEASURED — ${textUnmeasured}`);
 // #4360: the fourth reading, of the diff's added lines rather than of which tests to run: a regular
 // expression that can backtrack super-linearly is what CodeQL's js/polynomial-redos reports after the
-// push. Exit 1 is a finding (printed, and the run exits non-zero even when every test passed); exit 2
+// push. Exit 1 is a finding (printed; #4482: the run ends there, exit 1, before the suites unless `--keep-going`); exit 2
 // is UNMEASURED by name. `--regex-backtracking <path>` names the script; `--print` does not run it.
 let regexFound = false;
 let regexUnmeasured: string | undefined;
