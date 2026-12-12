@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4400-rg-w502",
+      "paths": [
+        "docs/adr/ADR-052-a-repeated-finding-past-the-round-cap-goes-to-a-ruling.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 4400
+    }
+  ]
+}
