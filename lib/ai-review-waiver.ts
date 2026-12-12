@@ -349,6 +349,13 @@ function endsAType(t: Tok): boolean {
   return t.kind === "id" || t.kind === "lit" || t.t === ">" || t.t === "]" || t.t === "}";
 }
 
+/** True when the `)` at `close` ends a call that is the middle arm of a ternary (`c ? g(x) : { ... }`), not a function header. */
+function isTernaryCall(toks: Tok[], close: number): boolean {
+  const open = matchBack(toks, close);
+  if (open < 2 || toks[open - 1].kind !== "id" || ["function", "async"].includes(toks[open - 1].t)) return false;
+  return toks[open - 2].t === "?";
+}
+
 /**
  * The index of the `)` closing a function's parameter list that the token at
  * `from` ends, allowing a `: ReturnType` between them; -1 when `from` is not
@@ -360,6 +367,7 @@ function paramClose(toks: Tok[], from: number): number {
   if (!endsAType(toks[from])) return -1;
   let angle = 0;
   let sq = 0;
+  let stepped = false;
   for (let k = from; k >= 0; k--) {
     const t = toks[k];
     if (t.kind !== "p") continue;
@@ -370,13 +378,14 @@ function paramClose(toks: Tok[], from: number): number {
       const open = matchBack(toks, k);
       if (open < 1 || ![":", "|", "&", "<", ","].includes(toks[open - 1].t)) return -1;
       k = open;
+      stepped = true;
       continue;
     }
     if (t.t === ">") angle++;
     else if (t.t === "<") angle--;
     else if (t.t === "]") sq++;
     else if (t.t === "[") sq--;
-    else if (angle === 0 && sq === 0 && t.t === ")") return toks[k + 1]?.t === ":" ? k : -1;
+    else if (angle === 0 && sq === 0 && t.t === ")") return toks[k + 1]?.t === ":" && !(stepped && isTernaryCall(toks, k)) ? k : -1;
     else if (angle === 0 && sq === 0 && [";", "{", "=", "=>", ",", "(", "?"].includes(t.t)) return -1;
   }
   return -1;

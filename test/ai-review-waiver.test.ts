@@ -543,7 +543,7 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
   });
 
   test("the object-type walk: a return type holding an object type is skipped whole (#4436)", async () => {
-    const m = await mutant("      k = open;\n      continue;", "      return -1;");
+    const m = await mutant("      k = open;\n      stepped = true;\n      continue;", "      return -1;");
     const src = "function f(a: string): { x: number } {\n  return { x: 1 };\n}\n";
     expect(functionSpans(src)).toEqual([{ name: "f", start: 1, end: 3 }]);
     expect(m.functionSpans(src)).toEqual([]);
@@ -554,6 +554,13 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     const src = "function f(): number {\n  return 1;\n}\ninterface I {\n  x: number;\n}\n";
     expect(functionSpans(src)).toEqual([{ name: "f", start: 1, end: 3 }]);
     expect(m.functionSpans(src).length).toBeGreaterThan(1);
+  });
+
+  test("the object-type walk: a ternary's call before an object literal is not a function header (#4436)", async () => {
+    const m = await mutant("!(stepped && isTernaryCall(toks, k))", "true");
+    const src = "const v = c ? g(x) : { a: 1 }\ntry {\n  y();\n} catch {}\n";
+    expect(functionSpans(src)).toEqual([]);
+    expect(m.functionSpans(src).length).toBeGreaterThan(0);
   });
 
   test("the template regex skip: a regex in a substitution is not a string (#4436)", async () => {
