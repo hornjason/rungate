@@ -145,7 +145,9 @@ function cleanMergeChain(dir: string, top: string, bottom: string, readRemote = 
     if (remoteMain !== undefined) return remoteMain;
     remoteMain = null;
     const ls = git(["-C", dir, "ls-remote", "origin", "HEAD"]);
-    const oid = ls.status === 0 ? ls.out.split("\n")[0]?.split(/\s+/)[0] : "";
+    // the line whose ref is exactly HEAD: `ls-remote HEAD` also matches any ref ending in /HEAD
+    const line = ls.status === 0 ? ls.out.split("\n").find(l => l.split(/\s+/)[1] === "HEAD") : undefined;
+    const oid = line?.split(/\s+/)[0];
     if (!oid || !/^[0-9a-f]{40,64}$/.test(oid)) return remoteMain;
     if (!objectHeld(dir, oid) && !fetchObject(dir, oid)) return remoteMain;
     remoteMain = oid;
@@ -220,6 +222,7 @@ function objectHeld(dir: string, oid: string): boolean {
  * True only when the commit is in the store afterwards.
  */
 function fetchObject(dir: string, oid: string): boolean {
+  if (!/^[0-9a-f]{40,64}$/.test(oid)) return false; // never an option, never a ref name
   const fetched = git(["-C", dir, "fetch", "-q", "--no-write-fetch-head", "origin", oid]);
   return fetched.status === 0 && objectHeld(dir, oid);
 }
