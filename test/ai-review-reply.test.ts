@@ -335,6 +335,9 @@ describe("ai-review-reply --list (#3848)", () => {
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("UNMEASURED");
     expect(r.out).not.toContain("no thread owes a reply");
+    // #4483: the status description already carries the remedy; the reply adds none of its own.
+    expect(r.out.split("unchanged-diff commit").length - 1).toBe(1);
+    expect(r.out).not.toContain("not replayed");
   });
 
   test("a head sha that cannot be read refuses as UNMEASURED", () => {
@@ -662,8 +665,10 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
     expect(r.out).toContain("T0 lib/x.ts:10 Open one reply");
     expect(r.out).toContain("T1 lib/x.ts:11 Open two resolve (answered)");
     expect(r.out).toContain("UNMEASURED");
-    expect(r.out).toContain("push");
-    expect(r.out.toLowerCase()).not.toContain("re-run");
+    expect(r.out.toLowerCase()).toContain("push");
+    // #4483: the remedy says why a re-run is no remedy, so the word stays; the advice to re-run does not.
+    expect(r.out.toLowerCase()).not.toContain("re-run the review");
+    expect(r.out).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
     expect(r.out).not.toContain("no thread owes a reply");
   });
 
