@@ -52,6 +52,7 @@ import {
   AI_REVIEW_LEDGER_BOT_LOGIN,
   AI_REVIEW_LEDGER_MARKER,
   AI_REVIEW_LEDGER_MAX_BODY,
+  AI_REVIEW_LEDGER_UNCHANGED_HEADROOM,
   AI_REVIEW_LEDGER_MAX_PAGES,
   AI_REVIEW_LEDGER_MAX_ROUNDS,
   AI_REVIEW_LEDGER_TEXT_FIELD,
@@ -4157,7 +4158,7 @@ describe("AC-L17 (#1511): a body that would not fit evicts rounds, loudly", () =
     // over its own limit — a write that fails with nothing but a curl status
     // to say why.
     const real = buildPersistScript();
-    const GUARD = `-le ${AI_REVIEW_LEDGER_MAX_BODY} `;
+    const GUARD = `-le ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} `;
     expect(
       real.split(GUARD).length - 1,
       "the body-size comparison moved — this row mutates a string that is no longer there",

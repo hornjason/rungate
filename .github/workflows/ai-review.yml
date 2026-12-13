@@ -1,4 +1,4 @@
-# generated-sha: c62d840bafa7440e
+# generated-sha: cfe34fe85ce46852
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -749,7 +749,7 @@ jobs:
                   else $a | .[$i].unchanged = ((((.[$i].unchanged | if type == "array" then . else [] end) + [$run])) | unique) end;
               if type == "array" then bump else .rounds |= bump end' > "${doc}" 2>/dev/null \
             || ! printf '%s' "${selected}" | jq -r --arg c "${fenced}" --rawfile n "${doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "${next}" 2>/dev/null \
-            || [ "$(wc -c < "${next}")" -ge 65000 ]; then
+            || [ "$(wc -c < "${next}")" -gt 65536 ]; then
             rm -f "${doc}" "${next}"; finish "this push could not be written onto round ${last_round}'s ledger entry, so this round runs in full."
           fi
           if ! jq -n --rawfile b "${next}" '{body: $b}' | curl -sS -f -X PATCH -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" --data-binary @- "${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/comments/${cid}" >/dev/null 2>&1; then
@@ -5423,10 +5423,13 @@ jobs:
               exit 0
               ;;
           esac
-          if [ "${body_bytes}" -le 65536 ]; then
+          if [ "${body_bytes}" -le 63488 ]; then
             break
           fi
-          if [ "${remedies_dropped}" = no ]; then
+          if [ "${keep}" -le 1 ] && [ "${body_bytes}" -le 65536 ]; then
+            break
+          fi
+          if [ "${remedies_dropped}" = no ] && [ "${body_bytes}" -gt 63488 ]; then
             remedies_dropped=none
             if any=$(printf '%s\n%s\n' "${prior}" "${entry}" | jq -c 'input as $e | [(.[]?, $e) | objects | .findings[]? | objects | select(.remedy != null)] | length > 0') \
               && [ "${any}" = true ] \
