@@ -157,6 +157,60 @@ export function sweepTests(root: string): string[] {
   return out.sort();
 }
 
+/** #4537: the SWEEP_PATTERNS entries that list the TRACKED tree (a git spawn in any spelling, or `sourceFiles`). */
+export const TREE_LISTING_PATTERNS: Array<[string, RegExp]> = SWEEP_PATTERNS.filter(([name]) =>
+  ["shell-enumeration", "shell-enumeration-array", "shell-enumeration-helper", "source-census"].includes(name),
+);
+
+// The whole expression is the root: `join(import.meta.dir, "..")`, `resolve(...)`, `dirname(import.meta.dir)`, `process.cwd()`.
+const ROOT_EXPRESSION =
+  /(?:(?:join|resolve)\s*\(\s*import\.meta\.dir\s*,\s*["'`]\.\.["'`]\s*\)|dirname\s*\(\s*import\.meta\.dir\s*\)|process\.cwd\s*\(\s*\))/;
+const ROOT_EXPRESSION_START = new RegExp(`^${ROOT_EXPRESSION.source}\\s*(?:[,)]|as\\s+string\\b)`);
+const ROOT_EXPRESSION_WHOLE = new RegExp(`^${ROOT_EXPRESSION.source}\\s*(?:as\\s+string\\s*)?$`);
+const SHOW_TOPLEVEL = /rev-parse[^;]{0,120}--show-toplevel/;
+
+/**
+ * #4537: does comment-stripped `code` list the checkout root itself — a `readdir`/`opendir` whose argument is a
+ * root expression written in place (`join(import.meta.dir, "..")`, `resolve(import.meta.dir, "..")`,
+ * `dirname(import.meta.dir)`, `process.cwd()`) or a name this same file binds to one on a single line, or to a
+ * `rev-parse --show-toplevel` output? A sub-folder of the root (`join(process.cwd(), "specs")`) is not the root,
+ * and a root reached through a helper's parameter or an import reads as not the root.
+ */
+export function listsCheckoutRoot(code: string): boolean {
+  const roots = new Set<string>();
+  for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=[ \t]*([^;]{0,300})/g)) {
+    const firstLine = m[2].split("\n", 1)[0].trim();
+    if (ROOT_EXPRESSION_WHOLE.test(firstLine) || SHOW_TOPLEVEL.test(m[2])) roots.add(m[1]);
+  }
+  // No capture group spans the argument: take the text after the call's `(` and read its start.
+  for (const m of code.matchAll(/\b(?:readdirSync|readdir|opendirSync|opendir)\s*\(/g)) {
+    const rest = code.slice(m.index + m[0].length, m.index + m[0].length + 250).trimStart();
+    const name = /^([A-Za-z_$][\w$]*)\s*[,)]/.exec(rest);
+    if ((name && roots.has(name[1])) || ROOT_EXPRESSION_START.test(rest)) return true;
+  }
+  return false;
+}
+
+/**
+ * #4537: `sweepTests` split in two, exactly. `routed` lists the tracked tree or the checkout root; `leftToCi` lists
+ * only a temp folder, a fixture, one sub-folder, a glob, or joins a module-relative path, which a local run
+ * leaves to CI.
+ */
+export function treeListingTests(root: string): { routed: string[]; leftToCi: string[] } {
+  const routed: string[] = [];
+  const leftToCi: string[] = [];
+  for (const f of sweepTests(root)) {
+    let code = "";
+    try {
+      code = stripJsComments(readFileSync(join(root, f), "utf-8"));
+    } catch {
+      // sweepTests read it a moment ago; an unreadable file is left to CI, counted
+    }
+    (TREE_LISTING_PATTERNS.some(([, re]) => re.test(code)) || listsCheckoutRoot(code) ? routed : leftToCi).push(f);
+  }
+  return { routed, leftToCi };
+}
+
 export interface AffectedTestsReading {
   /** `UNMEASURED` means run the full suite; `tests` is empty and means nothing. */
   reading: "MEASURED" | "UNMEASURED";
