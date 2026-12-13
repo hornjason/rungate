@@ -2505,6 +2505,20 @@ function cutDescription(text: string): string {
 }
 
 /**
+ * A description whose last words are a remedy (#4499): `lead + variable + remedy`
+ * when that fits the cap, otherwise only `variable` is shortened, ending in "…",
+ * so the remedy stays whole. Only a lead and remedy with no room left fall back
+ * to the cut from the end.
+ */
+export function describeWithRemedy(lead: string, variable: string, remedy: string): string {
+  const whole = `${lead}${variable}${remedy}`;
+  if (whole.length <= AI_REVIEW_ANSWERED_DESCRIPTION_MAX) return whole;
+  const room = AI_REVIEW_ANSWERED_DESCRIPTION_MAX - lead.length - remedy.length - 1;
+  if (room < 0) return cutDescription(whole);
+  return `${lead}${variable.slice(0, room)}…${remedy}`;
+}
+
+/**
  * ADR-045 row 1 (#3574): the commit status that holds the LAST round's finding
  * threads to an answer.
  *
@@ -2534,7 +2548,7 @@ function cutDescription(text: string): string {
 export function answeredStatus(input: AnsweredInput): AnsweredDecision {
   const err = (what: string): AnsweredDecision => ({ write: true, state: "error", description: cutDescription(what) });
   if (input.threads === null) {
-    return err(`Review threads not read: ${input.threadsReason ?? "unknown reason"}. Re-run to clear.`);
+    return { write: true, state: "error", description: describeWithRemedy("Review threads not read: ", input.threadsReason ?? "unknown reason", ". Re-run to clear.") };
   }
 
   // #3848: one decision, `owedReplies`, for the status, the job log and
@@ -2576,13 +2590,17 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
     if (completedConclusions.length === 0) return err("No AI Review run finished on this head. Push, or re-run the review.");
     // #4022: a ledger that was not read is not a ledger with no round. Say which.
     if (completedConclusions.includes("success") && input.head.ledgerUnread) {
-      return err(`AI Review ledger not read: ${input.head.ledgerUnread}. Re-run to clear.`);
+      return { write: true, state: "error", description: describeWithRemedy("AI Review ledger not read: ", input.head.ledgerUnread, ". Re-run to clear.") };
     }
     // #4483: a re-run replays the same merge commit, so the remedy is a fresh round
     // from an unchanged-diff push (what the job's error and pr-watch already say).
     const remedy = "Push an unchanged-diff commit; a re-run replays the same merge commit.";
     if (completedConclusions.includes("success")) return err(`AI Review ended success but no review ran (no measured round). ${remedy}`);
-    return err(`No review covered this head: AI Review ${[...new Set(completedConclusions)].join(", ")}. ${remedy}`);
+    return {
+      write: true,
+      state: "error",
+      description: describeWithRemedy("No review covered this head: AI Review ", [...new Set(completedConclusions)].join(", "), `. ${remedy}`),
+    };
   }
 
   // CRC-B18: say which commit answered a thread nobody replied to.
