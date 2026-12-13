@@ -1009,6 +1009,51 @@ describe("#4236: a head the merged PR head moved past only through clean merges 
     expect(existsSync(join(root, ".git", "FETCH_HEAD"))).toBe(false);
   });
 
+  test("a clean merge of a main commit newer than the worktree's last fetch reads MERGED, with no ref or FETCH_HEAD written", () => {
+    const { src, root } = fixture(false);
+    git(src, "checkout", "-q", "main");
+    writeFileSync(join(src, "b.ts"), "export const b = 5;\n");
+    commit(src, "main moves after the clone");
+    git(src, "checkout", "-q", "feature");
+    updateBranch(src);
+    const merged = tip(src);
+    expect(git(src, "show", "--cc", "--format=", merged)).toBe("");
+    const mainBefore = git(root, "rev-parse", "refs/remotes/origin/main");
+    const newMain = git(src, "rev-parse", "main");
+    expect(() => git(root, "cat-file", "-e", `${newMain}^{commit}`)).toThrow();
+    git(src, "checkout", "-q", "main"); // the remote's HEAD is main, as on GitHub
+    expect(stateOf(root, merged)).toBe("MERGED");
+    expect(git(root, "rev-parse", "refs/remotes/origin/main")).toBe(mainBefore);
+    expect(existsSync(join(root, ".git", "FETCH_HEAD"))).toBe(false);
+  });
+
+  test("a merged-in side that never reached main stays MERGED_BUT_MOVED", () => {
+    const { src, root } = fixture(false);
+    git(src, "checkout", "-q", "-b", "side", "main");
+    writeFileSync(join(src, "c.ts"), "export const c = 1;\n");
+    git(src, "add", "-A");
+    commit(src, "a branch that never landed");
+    git(src, "checkout", "-q", "feature");
+    git(src, ...ID, "merge", "-q", "--no-edit", "side");
+    expect(git(src, "show", "--cc", "--format=", tip(src))).toBe("");
+    const merged = tip(src);
+    git(src, "checkout", "-q", "main"); // the remote's HEAD is main, which never took `side`
+    expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
+  });
+
+  test("a main newer than the worktree's fetch that cannot be read stays MERGED_BUT_MOVED", () => {
+    const { src, root } = fixture(false);
+    git(src, "checkout", "-q", "main");
+    writeFileSync(join(src, "b.ts"), "export const b = 5;\n");
+    commit(src, "main moves after the clone");
+    git(src, "checkout", "-q", "feature");
+    updateBranch(src);
+    const merged = tip(src);
+    git(root, "remote", "set-url", "origin", join(src, "no-such-remote"));
+    git(root, "fetch", "-q", join(src, ".git"), merged);
+    expect(stateOf(root, merged)).toBe("MERGED_BUT_MOVED");
+  });
+
   test("two clean merges on the remote read MERGED", () => {
     const { src, root } = fixture(false);
     updateBranch(src);
