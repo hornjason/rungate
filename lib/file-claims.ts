@@ -102,6 +102,11 @@ export interface FileClaim {
   issue?: number;
   /** Anything the next agent needs that the issue does not say. */
   note?: string;
+  /**
+   * One line per merged owner's claim file the `--claim` that wrote this entry deleted (#4493), so the
+   * diff that holds the deletions also holds the reason. Written by the tool; no reader acts on it.
+   */
+  pruned?: string[];
 }
 
 export type FileClaimStatus = "read" | "absent" | "unreadable";
@@ -152,6 +157,12 @@ function claimFault(raw: unknown, index: number): string | null {
     return `${at} (${who}) has a non-integer issue`;
   }
   if (c.note !== undefined && typeof c.note !== "string") return `${at} (${who}) has a non-string note`;
+  if (c.pruned !== undefined) {
+    if (!Array.isArray(c.pruned)) return `${at} (${who}) has a pruned that is not a list`;
+    for (const [i, line] of (c.pruned as unknown[]).entries()) {
+      if (typeof line !== "string" || line.trim() === "") return `${at} (${who}) pruned[${i}] is not a non-empty string`;
+    }
+  }
   return null;
 }
 
