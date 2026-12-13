@@ -3,5 +3,5 @@
   "issue": 4528,
   "date": "2026-12-13",
   "unmeasured": true,
-  "reason": "is ticked by test/ai-review-waiver.test.ts, which runs the waiver decision and the CLI against a local REST server and reads the committed workflow for the annotation and the token; no run of the generated workflow on GitHub waives a real repeated finding through a ruling, so that end to end is not measured."
+  "reason": "is ticked by test/ai-review-waiver.test.ts, which runs the waiver decision and the CLI against a local REST server and reads the committed workflow for the annotation and the token; no run of the generated workflow on GitHub waives a real repeated finding through a ruling, so that end to end is not measured; and the committed workflow pins rungate 0.8.64-rc.1, which predates the script that reads the ruling (#4552), so the route is live here only after a release moves the pin."
 }

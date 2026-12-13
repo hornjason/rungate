@@ -1053,7 +1053,7 @@ describe("CRC-N9: the generated workflow and the ruling route", () => {
     expect(call).toBeDefined();
     expect(call).toContain("GITHUB_TOKEN=");
     expect(call).not.toMatch(/--ruling/);
-    expect(committed).toMatch(/permissions:[\s\S]*?\n {2}issues: read\n/);
+    expect(committed).toMatch(/^permissions:\n(?: {2}.*\n)*? {2}issues: read\n/m);
   });
 
 });
