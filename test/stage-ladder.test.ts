@@ -570,7 +570,7 @@ type GoalRun =
  * as a refusal. A refusal is a reading not taken, as a missing credential is.
  */
 const TRACKER_REFUSAL =
-  /^board-snapshot: UNMEASURED — could not read \S+'s (?:milestones|issues): .*(?:gh auth login|API rate limit exceeded|secondary rate limit|Bad credentials|\(HTTP (?:401|403|429|5\d\d)\)|error connecting to api\.github\.com)/m;
+  /^board-snapshot: UNMEASURED — could not read \S+'s (?:milestones|issues): .*(?:gh auth login|API rate limit exceeded|secondary rate limit|Bad credentials|\(?HTTP (?:401|403|429|5\d\d)\b\)?|error connecting to api\.github\.com)[^\n]*/m;
 
 /** Run the goal's command within `budgetMs` and say which of six things came back. */
 function runGoal(cmd: string, budgetMs: number = GOAL_VERDICT_BUDGET_MS): GoalRun {
@@ -1246,7 +1246,8 @@ describe("the live plan", () => {
     test("#4520: a tracker refusal on the producer's could-not-read line is TRACKER_REFUSED; a broken read is still NO_VERDICT", () => {
       const prefix = "board-snapshot: UNMEASURED — could not read hornjason/rungate's";
       const refused = (said: string) => runGoal(`echo "${said}" >&2; exit 1`, 5_000);
-      const four03 = `${prefix} issues: gh: API rate limit exceeded for 192.0.2.1. (HTTP 403)`;
+      // The producer's real ending (scripts/board-snapshot.ts), so "names its line" catches a cut-off line.
+      const four03 = `${prefix} issues: gh: API rate limit exceeded for 192.0.2.1. (HTTP 403). That is not a repository with no engine issues.`;
       const g = refused(four03);
       expect(g.kind, "the four worker runs' 403 read as a missing verdict").toBe("TRACKER_REFUSED");
       expect(g.kind === "TRACKER_REFUSED" ? g.line : "", "the refusal names its line").toBe(four03);
@@ -1254,9 +1255,18 @@ describe("the live plan", () => {
         `${prefix} issues: To get started with GitHub CLI, please run:  gh auth login`,
         `${prefix} milestones: gh: API rate limit exceeded for user ID 7. (HTTP 403)`,
         `${prefix} issues: gh: Bad gateway (HTTP 502)`,
+        `${prefix} issues: gh: HTTP 502`,
+        `${prefix} milestones: Bad credentials - https://docs.github.com/rest`,
       ]) {
         expect(refused(said).kind, said).toBe("TRACKER_REFUSED");
       }
+      // The pattern's `m` flag: the producer's line need not be the first line of output.
+      expect(runGoal(`echo "a stdout line first"; echo "${four03}" >&2; exit 1`, 5_000).kind, "not the first line").toBe("TRACKER_REFUSED");
+      // rungate's own no-credential text also names `gh auth login`; it is NO_CREDENTIAL, which is read first.
+      expect(
+        refused(`${prefix} milestones: GITHUB_TOKEN environment variable is not set, or run gh auth login`).kind,
+        "the missing-credential message stays NO_CREDENTIAL",
+      ).toBe("NO_CREDENTIAL");
       // A reading the code could not take is not a refusal.
       expect(refused(`${prefix} issues: GraphQL: Field 'nope' doesn't exist on type 'Issue'`).kind, "a query the code broke").toBe("NO_VERDICT");
       expect(refused("gh: API rate limit exceeded for 192.0.2.1. (HTTP 403)").kind, "a 403 outside the producer's line").toBe("NO_VERDICT");
