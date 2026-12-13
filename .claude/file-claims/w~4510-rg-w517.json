@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4510-rg-w517",
+      "paths": [
+        "hooks/TestSuiteGuard.hook.ts",
+        "test/unit/test-suite-guard.test.ts"
+      ],
+      "issue": 4510,
+      "pruned": [
+        ".claude/file-claims/w~4501-rg-w516.json (#4501): its pull request merged",
+        ".claude/file-claims/w~4504-nuc-w249.json (#4504): its pull request merged"
+      ]
+    }
+  ]
+}
