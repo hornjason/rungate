@@ -509,8 +509,9 @@ export function splitDemotionFromThreads(
     // reason of a refused one.
     const splitReplied =
       threads.some(t => t.anyNamed && t.keys.includes(key)) || mine.some(m => m.thread.named.length > 0);
+    // #4437: one text for both refusals, so a single-key thread that misses never hides a shared thread that kept the key blocking.
+    const shared = notSelected.length === 0 ? "" : `; on a shared thread this key stays blocking: ${notSelected.join("; ")}`;
     if (mine.length === 0) {
-      const shared = notSelected.length === 0 ? "" : `; on a shared thread this key stays blocking: ${notSelected.join("; ")}`;
       return { demote: false, reason: `no thread carries this finding's key alone${shared}`, splitReplied };
     }
     for (const { thread, byId, byCheck, byDigest } of mine) {
@@ -533,7 +534,7 @@ export function splitDemotionFromThreads(
     }
     return {
       demote: false,
-      reason: "no pipeline-account `split to #N` reply names an open issue that quotes this file:line",
+      reason: `no pipeline-account \`split to #N\` reply names an open issue that quotes this file:line${shared}`,
       splitReplied,
     };
   };

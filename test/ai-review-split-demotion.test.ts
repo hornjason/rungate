@@ -189,6 +189,66 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     );
   });
 
+  describe("#4437: the own-thread refusal also names the shared threads that kept the key blocking", () => {
+    const OWN_MISS = "no pipeline-account `split to #N` reply names an open issue that quotes this file:line";
+    const other = finding({ summary: "a second defect on the same line" });
+    const LT = "const page = list.slice(0, 100);";
+    const ownKey = carryKey(finding(), LT) as string;
+    const otherKey = carryKey(other, LT) as string;
+    const quoting = { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` };
+    const missing = { state: "open", author: ACCOUNT, body: "no line here" };
+    const T1 = {
+      id: "T1",
+      isResolved: false,
+      body: threadBody(finding(), ownKey),
+      replies: [{ body: "split to #3876", bot: false, login: ACCOUNT }],
+      issues: { "3876": missing },
+    };
+    const T2 = {
+      id: "T2",
+      isResolved: false,
+      body: threadBody(finding(), ownKey) + "\n" + threadBody(other, otherKey),
+      replies: [{ body: "split to #3877", bot: false, login: ACCOUNT }],
+      issues: { "3877": quoting },
+    };
+    const run = (threads: unknown[], verifier?: (f: unknown, k: string) => boolean) =>
+      readAiReviewFindings(
+        payload(),
+        undefined,
+        null,
+        null,
+        undefined,
+        null,
+        splitDemotionFromThreads(JSON.stringify(threads), ACCOUNT, () => LT, verifier),
+      );
+
+    test("T1 misses and T2 was not confirmed: the reason names T2 and 'did not confirm', and it still blocks", () => {
+      const r = run([T1, T2], () => false);
+      expect(r.outcome).toBe("BLOCKED");
+      const text = r.detail.join("\n");
+      expect(text).toContain(`${OWN_MISS}; on a shared thread this key stays blocking: thread T2: the same-finding check did not confirm`);
+      expect(text).not.toContain("thread T1:");
+    });
+
+    test("with no verifier the reason names the shared thread too, and it still blocks", () => {
+      const r = run([T1, T2]);
+      expect(r.outcome).toBe("BLOCKED");
+      { const t = r.detail.join("\n"); expect(t).toContain(`${OWN_MISS}; on a shared thread this key stays blocking: `); expect(t).toContain("thread T2 holds 2 key(s)"); }
+    });
+
+    test("T1 alone prints today's reason byte for byte, with nothing appended", () => {
+      const r = run([T1], () => false);
+      expect(r.outcome).toBe("BLOCKED");
+      const line = r.detail.find(l => l.includes(OWN_MISS)) as string;
+      expect(line.endsWith(OWN_MISS)).toBe(true);
+      expect(line).not.toContain("shared thread");
+    });
+
+    test("a confirmed T2 still demotes: only the reason text changed, never the verdict", () => {
+      expect(run([T1, T2], () => true).outcome).toBe("CLEAN");
+    });
+  });
+
   test("#4340: a blocking finding no split reply names prints no 'was not split' line", () => {
     const noReply = JSON.parse(threadsText());
     noReply[0].replies = [{ body: "a plain remark", bot: false, login: ACCOUNT }];
