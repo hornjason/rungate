@@ -298,6 +298,12 @@ describe("AR-2: extraction refuses the shapes that are not readings", () => {
     expect(qty(body)).toEqual(["qty:12:dead", "qty:2521:rows", "qty:60:files"]);
   });
 
+  test("a body that opens with the proof heading has no readings", () => {
+    // Offset 0 is a position, not an absence: a falsy check on it would read
+    // the whole body and keep the totals.
+    expect(quantityKeys({ id: "x", title: "t", body: PROOF })).toEqual([]);
+  });
+
   test("a path cited only under How we will know is still a location key", () => {
     expect(symptomKeys(cardA)).toContain(`file:${BATTERY}`);
   });
