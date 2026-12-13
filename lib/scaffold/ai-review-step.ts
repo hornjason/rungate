@@ -4772,7 +4772,7 @@ if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "
         else $a | .[$i].@UNCHANGEDFIELD@ = ((((.[$i].@UNCHANGEDFIELD@ | if type == "array" then . else [] end) + [$run])) | unique) end;
     if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
   || ! printf '%s' "@{selected}" | jq -r --arg c "@{fenced}" --rawfile n "@{doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "@{next}" 2>/dev/null \
-  || [ "$(wc -c < "@{next}")" -ge 65000 ]; then
+  || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ]; then
   rm -f "@{doc}" "@{next}"; finish "this push could not be written onto round @{last_round}'s ledger entry, so this round runs in full."
 fi
 if ! jq -n --rawfile b "@{next}" '{body: $b}' | curl -sS -f -X PATCH -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" --data-binary @- "@{api}/repos/@{@REPO@}/issues/comments/@{cid}" >/dev/null 2>&1; then
@@ -4802,6 +4802,7 @@ finish "@{replay_note}"
     .replaceAll("@MARKER@", AI_REVIEW_LEDGER_MARKER)
     .replaceAll("@LOGIN@", AI_REVIEW_LEDGER_BOT_LOGIN)
     .replaceAll("@MAXPAGES@", String(AI_REVIEW_LEDGER_MAX_PAGES))
+    .replaceAll("@MAXBODY@", String(AI_REVIEW_LEDGER_MAX_BODY))
     .replaceAll("@EARLIERWAITS@", String(AI_REVIEW_EARLIER_ROUND_WAITS))
     .replaceAll("@EARLIERSECONDS@", String(AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS))
     .replaceAll("@BLOCK@", AI_REVIEW_BLOCK_VERDICT)
@@ -5268,6 +5269,19 @@ export const AI_REVIEW_LEDGER_MAX_ROUNDS = 12;
  * and never toward a rejected write.
  */
 export const AI_REVIEW_LEDGER_MAX_BODY = 65536;
+
+/**
+ * Bytes the writer leaves free for the decide step's records (#4422, CRC-N2).
+ * The decide step (an unchanged-diff push, #3585) writes one run id, about 14
+ * bytes, onto the round it repeats; it can only do that onto a comment that
+ * still has room. The writer evicts until the body is at or under
+ * `AI_REVIEW_LEDGER_MAX_BODY` minus this, so a ledger it has just packed is
+ * not one the decide step must refuse. 2,048 bytes is about 140 records.
+ *
+ * One round left is the exception: nothing older can be evicted to make room,
+ * so that round may use the whole `AI_REVIEW_LEDGER_MAX_BODY`, as before.
+ */
+export const AI_REVIEW_LEDGER_UNCHANGED_HEADROOM = 2048;
 
 /**
  * The identity rule this step records its finding anchors under.
@@ -7346,18 +7360,11 @@ carry_note() {
   echo "::warning title=${AI_REVIEW_CARRY_TITLE}::\$(escape_annotation "\$1")"
 }
 
-# #4494. \`anchor_left_pr <repo-relative-path>\` succeeds only when the file has
-# LEFT the pull request: it is absent from this commit's checkout AND the
-# changed-file list is readable and does not name it. PR #4489's round 2 carried
-# a round-1 finding on a claim file the branch had since merged away; the
-# reviewer could not check it and posted three threads saying so.
-#
-# EVERY OTHER CASE FAILS, and failing means the finding CARRIES, as the rule's
-# asymmetry requires: a missing, empty or unreadable list; a path that is
-# unsafe by spelling; a path that exists, or whose own parent is a symlink; a
-# path the list names (a deletion this pull request still makes is listed, and
-# the finding about it is live); a list holding a quoted path, whose spelling
-# this comparison cannot match.
+# #4494. \`anchor_left_pr <path>\` succeeds only when the file has LEFT the pull
+# request: absent from this checkout AND not named by a readable changed-file
+# list. EVERY OTHER CASE FAILS, and the finding CARRIES: a missing, empty or
+# unreadable list; an unsafe spelling; a path that exists or sits under a
+# symlink; a path the list names (a deletion still made); a quoted list line.
 anchor_left_pr() {
   alp=\$1
   case "\${alp}" in ""|-*|/*|./*|*//*|*/./*|*..*) return 1 ;; esac
@@ -7788,10 +7795,7 @@ printf '%s' "\${flat}" | jq -c '.[]' | while IFS= read -r row; do
   rf=\$(printf '%s' "\${row}" | jq -r '.${AI_REVIEW_FINDING_FIELDS.file} // ""') || true
   rl=\$(printf '%s' "\${row}" | jq -r 'if (.${AI_REVIEW_FINDING_FIELDS.line}|type) == "number" then (.${AI_REVIEW_FINDING_FIELDS.line}|floor|tostring) else "" end') || true
   ra=\$(printf '%s' "\${row}" | jq -r '.anchor // "${AI_REVIEW_ANCHOR_NONE}"') || true
-  # #4494: a file absent from this checkout and not in the changed-file list
-  # has left the pull request. Marked \`left\` here and dropped by the select
-  # below, for every anchor kind: the question is about the FILE, and the
-  # reviewer cannot be asked to check a file that is not in the change.
+  # #4494: a file that left the pull request is marked left, dropped below.
   if anchor_left_pr "\${rf}"; then
     printf '%s\\n' '{"left":true}'
     continue
@@ -7918,15 +7922,11 @@ if ! carried=\$(jq -sc --argjson base "\${flat}" --argjson resolved "\${resolved
   rm -f "\${texts}"
   carry_unmeasured "the cited lines could not be compared against this commit, so no finding could be shown to be resolved or unresolved."
 fi
-# #4494: the findings the select dropped because their file left the pull
-# request, for the one line the carry file keeps of them. A read that fails
-# leaves the line off; it never changes what was carried.
-if ! dropped_files=\$(jq -rs --argjson base "\${flat}" '
-    [ range(0; (\$base | length)) as \$i | select(.[\$i].left == true) | (\$base[\$i].${AI_REVIEW_FINDING_FIELDS.file} // "(no file)" | tostring | gsub("[\\r\\n]"; " ")) ]
+# #4494: the dropped findings, for the carry file's one line; a failed read leaves it off.
+dropped_files=\$(jq -rs --argjson base "\${flat}" '
+    [ range(0; (\$base | length)) as \$i | select(.[\$i].left == true) | (\$base[\$i].${AI_REVIEW_FINDING_FIELDS.file} | tostring | gsub("[\\r\\n]"; " ")) ]
     | if length == 0 then empty else "\\(length) \\(unique | join(", "))" end
-  ' "\${texts}" 2>/dev/null); then
-  dropped_files=
-fi
+  ' "\${texts}" 2>/dev/null) || dropped_files=
 rm -f "\${texts}"
 
 if ! carried_count=\$(printf '%s' "\${carried}" | jq 'length'); then
@@ -8030,10 +8030,7 @@ carry_state '${AI_REVIEW_CARRY_READ}'
     printf '%s' "\${carried}" | jq -r '${AI_REVIEW_CARRY_LINE_JQ}'
   fi
   # #4494. Never a finding to check: its file is not in this pull request.
-  if [ -n "\${dropped_files}" ]; then
-    printf '\\n'
-    printf 'Dropped %s finding(s) whose file left this pull request, not yours to check: %s\\n' "\${dropped_files%% *}" "\${dropped_files#* }"
-  fi
+  [ -z "\${dropped_files}" ] || printf '\\nDropped %s finding(s) on files that left the PR: %s\\n' "\${dropped_files%% *}" "\${dropped_files#* }"
 } >> "\${${AI_REVIEW_CARRY_PATH_VAR}}"
 
 echo "ai-review carry-forward: \${carried_count} finding(s) from earlier rounds are unanswered at this commit"
@@ -14122,10 +14119,7 @@ anchor_text() {
 #        not an answer that the finding is fixed.
 #
 # A path that does not resolve returns 1 and CARRIES, same as \`anchor_text\`
-# — unless the pull request has left it too: \`anchor_left_pr\` (#4494) runs
-# BEFORE this reader and drops a file that is absent from the checkout and not
-# named by the changed-file list, so an absent path carries only when the
-# pull request still names it, or when no list can say.
+# — unless \`anchor_left_pr\` (#4494) dropped it first.
 #
 # An EMPTY recorded text never reaches here — a substring of nothing matches
 # everywhere, so it would land in \`>1\` and the finding would become
@@ -15077,7 +15071,12 @@ case "\${body_bytes}" in
     exit 0
     ;;
 esac
-if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
+if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} ]; then
+  break
+fi
+# #4422: the last round left may use the whole limit, because nothing older can
+# be evicted to make room. Above the limit it is the floor below.
+if [ "\${keep}" -le 1 ] && [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
   break
 fi
 # #1528: remedies go before history. A dropped remedy leaves a marker its
@@ -15085,7 +15084,7 @@ fi
 # evicted round leaves only a count, so on the first overflow every round's remedies
 # are removed WHOLE, each such entry marked, at the SAME window, before any
 # round is evicted. With none to remove, eviction and the floor run as before.
-if [ "\${remedies_dropped}" = no ]; then
+if [ "\${remedies_dropped}" = no ] && [ "\${body_bytes}" -gt ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} ]; then
   remedies_dropped=none
   if any=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -c 'input as \$e | [(.[]?, \$e) | objects | .${AI_REVIEW_FINDINGS_KEY}[]? | objects | select(.${AI_REVIEW_FINDING_FIELDS.remedy} != null)] | length > 0') \\
     && [ "\${any}" = true ] \\
