@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { LIVE_BOARD_ITEM_IDS, RELEASE_REHEARSAL_WORKFLOW, decideLiveBoard, isLiveBoardItem, liveBoardRunMode } from "../lib/live-board-items";
+import { AGENT_TEST_RUN_ENV, LIVE_BOARD_ITEM_IDS, RELEASE_REHEARSAL_WORKFLOW, decideLiveBoard, isLiveBoardItem, liveBoardRunMode, mergeBaseReadApplies } from "../lib/live-board-items";
 import { readsLiveBoard } from "../lib/stage-ladder";
 
 interface PlanItem {
@@ -144,6 +144,28 @@ describe("SC-2841: the run's event decides whether the suite executes the live i
   test("a run outside CI, or on an event this does not name, executes them as today: a gate that cannot tell does not skip", () => {
     expect(liveBoardRunMode({}).mode).toBe("run");
     expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "" }).mode).toBe("run");
+  });
+
+  test("#4497: the agent-test marker with no CI event leaves the decision to the diff, and says why", () => {
+    const r = liveBoardRunMode({ [AGENT_TEST_RUN_ENV]: "1" });
+    expect(r.mode).toBe("diff");
+    expect(r.run).toBe(true);
+    expect(r.why).toContain("agent-test");
+    expect(r.why).toContain("ADR-042 Decision 4");
+    expect(liveBoardRunMode({ [AGENT_TEST_RUN_ENV]: "1", GITHUB_EVENT_NAME: "" }).mode).toBe("diff");
+    // The marker is "1" and nothing else.
+    for (const v of ["", "0", "true", "yes", "11"]) expect(liveBoardRunMode({ [AGENT_TEST_RUN_ENV]: v }).mode, `value ${JSON.stringify(v)}`).toBe("run");
+  });
+
+  test("#4497: a CI event decides before the marker, and the marker never turns on the merge-base read", () => {
+    const m = { [AGENT_TEST_RUN_ENV]: "1" };
+    expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "push" }).mode).toBe("skip");
+    expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "merge_group" }).mode).toBe("skip");
+    expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "workflow_dispatch" }).mode).toBe("run");
+    expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW }).mode).toBe("skip");
+    expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "pull_request" }).mode).toBe("diff");
+    expect(mergeBaseReadApplies(m), "an agent-test run read a merge base").toBe(false);
+    expect(mergeBaseReadApplies({ ...m, GITHUB_EVENT_NAME: "pull_request" })).toBe(true);
   });
 
   test("decideLiveBoard: the event skips without reading a diff, a pull_request takes the diff's decision, anything else runs", () => {

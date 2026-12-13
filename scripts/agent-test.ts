@@ -50,6 +50,9 @@
  * parsed is UNMEASURED by name (exit 2); no package.json, or none with a `typecheck` script, prints one line saying
  * the types were not checked and changes no exit code. `--print` does not run it.
  *
+ * The suite it spawns is marked with `RUNGATE_AGENT_TEST_RUN=1` (#4497), so the stage-ladder live plan decides its
+ * live-board items by the diff the pull request will carry, committed or not, as CI's pull_request run does.
+ *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
  *   - the merge base is unreadable under `--base` (#4337), and
  *   - the census cannot read the diff (its own exit code is passed through
@@ -68,6 +71,7 @@ import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
 import { sweepTests } from "../lib/affected-tests";
+import { AGENT_TEST_RUN_ENV } from "../lib/live-board-items";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 
 /** The single refusal code: one site, so a mutant of it is one edit. */
@@ -410,6 +414,8 @@ async function runSuites(): Promise<{ exitCode: number }> {
     else if (!env.GH_CONFIG_DIR) console.error("agent-test: UNMEASURED — no gh config folder under the real HOME, so the stage-ladder live plan cases will fail with `gh auth login`: that is this machine's missing login, not your diff (#4379)");
     env.HOME = fixtureHome;
   }
+  // #4497: marks the suite as an agent-test run, so the stage-ladder live plan decides its live-board items by the diff.
+  env[AGENT_TEST_RUN_ENV] = "1";
   const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
   try {
     await Promise.all([pump(child.stdout), pump(child.stderr)]);

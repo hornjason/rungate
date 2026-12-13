@@ -50,9 +50,10 @@ const CENSUS = join(import.meta.dir, "..", "scripts", "census-routing.ts");
 // absolute paths; any other relative import would kill the mutant on resolution, so it is refused here.
 const BUDGET_IMPORT = 'from "../lib/local-test-budget"';
 const SWEEP_IMPORT = 'from "../lib/affected-tests"';
+const LIVE_IMPORT = 'from "../lib/live-board-items"';
 function carried(src: string): string {
   let out = src;
-  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"]]) {
+  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"], [LIVE_IMPORT, "live-board-items"]]) {
     expect(out.split(imp).length - 1, `the ${mod} import is one site`).toBe(1);
     out = out.replace(imp, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", mod))}`);
   }
@@ -699,6 +700,25 @@ describe("#4177: a local run gives the suites a fixture HOME, so the laptop's ow
     const { logText, realHome, out } = await runIt(["--real-home"]);
     expect(logText).toContain(`PROBE home=${realHome} settings={"hooks":{"MACHINE":"owned"}}`);
     expect(out.join("\n")).toContain("HOME is the real one");
+  }, 60_000);
+
+  test("#4497: the suite it spawns is marked as an agent-test run, which the live-board decision reads as the diff", async () => {
+    const dir = fixture();
+    const live = join(import.meta.dir, "..", "lib", "live-board-items");
+    writeFileSync(
+      join(dir, "marker.test.ts"),
+      `import { test } from "bun:test";\nimport { liveBoardRunMode } from ${JSON.stringify(live)};\n` +
+        `test("marker probe", () => {\n  const env = { ...process.env };\n  delete env.GITHUB_EVENT_NAME;\n  delete env.GITHUB_WORKFLOW;\n` +
+        `  console.log("PROBE marker=" + process.env.RUNGATE_AGENT_TEST_RUN + " mode=" + liveBoardRunMode(env).mode);\n});\n`,
+    );
+    const log = join(dir, "run.log");
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, RUNGATE_AGENT_TEST_RUN: "parent-value" },
+    });
+    await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(readFileSync(log, "utf8")).toContain("PROBE marker=1 mode=diff");
   }, 60_000);
 
   // #4379: the board reads run `gh` with GH_TOKEN deleted (lib/live-issues.ts), so they read the login in
