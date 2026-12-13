@@ -644,6 +644,12 @@ describe("#4562 — splitTopLevel joins backslash-newline continuations", () => 
     expect(splitTopLevel("echo 'a\\\nb' | cat").segments).toEqual(["echo 'a\\\nb' ", " cat"]);
   });
 
+  test("a backslash at the end of a `#` comment does not continue the line (#4536 round 1)", () => {
+    const { segments } = splitTopLevel("ls # note \\\ncd /tmp && make");
+    expect(segments.map((s) => s.trim())).toContain("cd /tmp");
+    expect(topLevelCdRefusal("ls # note \\\ncd /tmp && make")).not.toBeNull();
+  });
+
   test("an escaped backslash before a newline is not a continuation", () => {
     // `\\` is a literal backslash; the newline after it is a separator.
     expect(splitTopLevel("echo \\\\\nls").separators).toEqual(["\n"]);

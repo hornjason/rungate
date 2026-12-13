@@ -253,6 +253,7 @@ export function splitTopLevel(command: string): TopLevelSplit {
   let pending: HeredocOpener[] = [];
   // Set when a body never met its terminator, or an opener's line never ended.
   const heredoc = { open: false };
+  let inComment = false;
 
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
@@ -314,10 +315,16 @@ export function splitTopLevel(command: string): TopLevelSplit {
       continue;
     }
 
+    if (ch === '\n') inComment = false; // a comment ends at the raw newline
+    if (ch === '\\' && command[i + 1] === '\n' && !quote && inComment) {
+      current += ch; // inside a `#` comment a backslash does not continue the line
+      continue;
+    }
     if (ch === '\\' && command[i + 1] === '\n' && quote !== "'") {
       i++; // a backslash-newline continuation is removed by the shell, in double quotes too
       continue;
     }
+    if (ch === '#' && !quote && !inComment && (current === '' || /\s$/.test(current))) inComment = true;
 
     if (quote) {
       current += ch;
