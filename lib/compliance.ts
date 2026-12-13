@@ -314,7 +314,7 @@ export const REPORAILS_SWEEP_SH =
   `tree=; if [ -n "$RG_SWEEP_ROOT" ] && ps -o command= -p "$RG_SWEEP_ROOT" 2>/dev/null | grep -q npx; then ` +
   `tree=$(ps ax -o pid=,ppid= 2>/dev/null | awk -v root="$RG_SWEEP_ROOT" -v me="$$" ` +
   `'{ parent[$1] = $2 } END { for (p in parent) { q = p; n = 0; ` +
-  `while (q > 1 && n < 1000) { if (q == root) { if (p != me) print p; break } q = parent[q]; n++ } } }'); fi; ` +
+  `while (q > 1 && n < 1000) { if (q == root) { if (p != me) print p; break } q = (q in parent) ? parent[q] : 0; n++ } } }'); fi; ` +
   `pids="$tagged $tree"; ` +
   `[ -n "$(echo $pids)" ] && kill -s "$RG_SWEEP_SIG" $pids 2>/dev/null; true`;
 
@@ -381,8 +381,7 @@ function installCallerGuards(): void {
  * environment instead (`REPORAILS_TAG_ENV`), and, because macOS's `ps` prints no
  * environment, the tree under the `npx` pid is walked too (#4501; `npx` leads its
  * own group so a signal to the caller's group leaves that tree whole). The sweep
- * runs: on the
- * timeout (TERM, then KILL after a grace); when the caller exits or is ended
+ * runs: on the timeout (TERM, then KILL after a grace); when the caller exits or is ended
  * by SIGTERM, SIGINT or SIGHUP; and, for SIGKILL, which no handler sees, by a
  * watcher shell that outlives the caller and sweeps when its pid is gone. A
  * timed-out check is `null` (unmeasured), never a partial reading. Windows has
