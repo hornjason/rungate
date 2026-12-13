@@ -156,6 +156,7 @@ export const BOARD_PIPELINE_FILES: readonly string[] = [
   "lib/finding-jury.ts",
   "lib/frontmatter.ts",
   "lib/git-isolation.ts",
+  "lib/graphql-cursor.ts",
   "lib/github.ts",
   "lib/harness-identity.ts",
   "lib/install-integrity.ts",
