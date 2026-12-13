@@ -657,7 +657,7 @@ export function citedRuling(body: string): CitedRuling | null {
 export function rulingCall(body: string): "out-of-scope" | "in-scope" | null {
   const calls = new Set<string>();
   for (const raw of body.split("\n")) {
-    const m = /^\s*(?:[-*]\s+)?ruling\s*:\s*(out of scope|in scope)\s*\.?\s*$/i.exec(raw);
+    const m = /^(?:[-*]\s+)?ruling\s*:\s*(out of scope|in scope)\.?$/i.exec(raw.trim());
     if (m) calls.add(m[1].toLowerCase());
   }
   if (calls.size !== 1) return null;
