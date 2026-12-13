@@ -31,7 +31,6 @@ async function run(
   const out = await new Response(proc.stdout).text();
   await proc.exited;
   const ms = performance.now() - start;
-  if (stdin === 'open') proc.stdin?.end();
   return { out: out.trim(), ms };
 }
 
