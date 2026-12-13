@@ -4179,6 +4179,10 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // double-quoted scalar with the right escaping.
   const branchList = branches.map((b: string) => `      - ${JSON.stringify(String(b))}`).join("\n");
   const runsOn = JSON.stringify(String(runner));
+  // #4547: the three board workflows write a card in seconds, so on a
+  // self-hosted `ci.runner` they queued behind every CI job. `ci.boardRunner`
+  // places them apart; unset, they keep `ci.runner` and emit byte-identically.
+  const boardRunsOn = JSON.stringify(String(harness?.ci?.boardRunner || runner));
 
   // DRIFT-3 (#302) refuses a conformity exemption added in the same change as
   // the violation it exempts, by comparing the allowlist against the default
@@ -5015,7 +5019,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // already emits. It names no board: the published CLI reads board.id from
   // the checked-out config (#2165), so no generated workflow carries an id.
   const boardReadyYml = buildBoardReadyWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5027,7 +5031,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // means. It names no board: the published CLI reads board.id from the
   // checked-out config, which `rungate board-flow` does since 0.8.38 (#2507).
   const boardFlowYml = buildBoardFlowWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5084,7 +5088,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // names no board: the published CLI prints board.id from the default
   // branch's config (#2173), and the add uses that node id.
   const boardIntakeYml = buildBoardIntakeWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5891,6 +5895,35 @@ if printf '%s\\n' "$staged_diff" \\
   | grep -qvE '${TIER3_ALLOWED_VALUE_ERE}'; then
   echo "ERROR: Potential credential in a shell default in staged changes"
   exit 1
+fi
+
+# The repository's own commit checks (#4513). A repo that keeps checks in a
+# TRACKED scripts/pre-commit.ts gets them run here, after the secret scan and
+# before the state update, the way pre-push runs scripts/pre-push.ts (#4381):
+# a check that refuses a commit should refuse it, not the push after it.
+#
+# Tracked, not merely present: an untracked file on disk is not something the
+# repository agreed to, and a clone without it must not be refused by one.
+# It runs in the working checkout, which is the commit's own: a commit has no
+# other checkout to run in, and the script reads the index itself. Git runs
+# hooks from the toplevel, so the path is the repository root's.
+#
+# No bun with the file tracked REFUSES. A pass because the runner was missing
+# is a check that never ran, reported as one that did.
+#
+# Every message is on STDERR, as the updater's are.
+if git ls-files --error-unmatch scripts/pre-commit.ts >/dev/null 2>&1; then
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "pre-commit: scripts/pre-commit.ts is tracked but bun is not on PATH — refusing to commit unchecked" >&2
+    exit 1
+  fi
+  own_out=$(bun scripts/pre-commit.ts 2>&1)
+  own_rc=$?
+  if [ "$own_rc" -ne 0 ]; then
+    printf '%s\\n' "$own_out" >&2
+    echo "pre-commit: the repository's own scripts/pre-commit.ts exited $own_rc" >&2
+    exit 1
+  fi
 fi
 
 # Update PROJECT-STATE if it exists — but NEVER from a linked worktree (#450).

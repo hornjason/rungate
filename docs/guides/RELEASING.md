@@ -239,10 +239,15 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    it, because a cd inside one step's subshell does not carry to the next.
 #    package.json  "version": "X.Y.Z"
 #    SUCCESS.md    - **Distribution standing (<today>)** — tree `X.Y.Z`, published `rungate@<PUBLISHED>`.
+#                  (CLAUDE.md allows this one line in a worktree; SUCCESS.md is
+#                  otherwise DA-owned, so touch nothing else in it.)
 #    A final also holds to the soak's rule: no other change. Every file naming
 #    the candidate's version gets the final's, so `git grep -l 'X.Y.Z-rc.N'`
 #    must list nothing before you commit, and `git checkout --` below must not
-#    undo one of them.
+#    undo one of them. If the grep lists a file that is not a pin (a test
+#    fixture, say), stop: a final cannot change it. Fix it on `main`, ship the fix
+#    in the next candidate, and cut the final from that one. `test/release-soak.test.ts`
+#    ("no file under test/ names package.json's version") catches it in a candidate.
 #    The pin in .github/workflows/closing-references.yml moves with the others,
 #    and the run-proof recorder reads it from git: its window start is the
 #    commit time of the first-parent commit that set that pin to its current
@@ -301,8 +306,10 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
     sleep 10
   done
   [ -n "$RUN" ] || { echo "UNMEASURED: no rehearsal run for $HEAD_SHA: no tag"; exit 1; }
-  gh run watch "$RUN" --exit-status --interval 60 >/dev/null || true   # red is expected: the reader judges it
-#    (--interval 60: a bare `gh run watch` polls every 3 s, 1,094 REST requests in one 17.5-minute rehearsal)
+  bun scripts/release-wait.ts --run "$RUN" --wait-only >/dev/null || true   # a red run exits 0 and the reader judges it; an unfinished one exits 1 and the reader refuses it
+#    (release-wait reads `gh run view` once a minute for up to 45 minutes and waits past a failed read, a
+#    rate-limit 403 included; a `gh run watch` polls every 3 s by default, 1,094 REST requests in one
+#    17.5-minute rehearsal, and died on a 403 with the run still going, #4428)
   bun scripts/release-rehearsal-read.ts --run "$RUN" --sha "$HEAD_SHA" )   # exits non-zero unless it ACCEPTED
 #    Record the run URL it prints on the release issue: it is the step 4b reading.
 #    scripts/release-rehearsal-read.ts owns the acceptance (#3542; its tests:
@@ -329,13 +336,17 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts, one at a
 #    time with your own HOME (#3153). Any red there is this Mac's, not the tree's.
 
-# 5. Tag the SHA step 4b accepted, not whatever HEAD is now, and push the tag.
+# 5. Tag the SHA step 4b accepted (HEAD must be it, or no tag), and push the tag.
 #    The reader wrote that SHA last, only on ACCEPTED, and removed any earlier
 #    one first, so a missing or malformed marker means 4b did not accept: run 4b.
 ( set -euo pipefail
   cd "${WT:?}"
   SHA=$(cat "$(git rev-parse --git-path release-rehearsal-accepted)")
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
+  [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "UNMEASURED: HEAD is not the SHA step 4b accepted: run 4b again, no tag"; exit 1; }
+  git diff --quiet HEAD || { echo "UNMEASURED: the worktree has uncommitted edits the guard would read: run 4b again, no tag"; exit 1; }
+  git fetch -q origin main --tags
+  bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z   # the guard release.yml runs after the push, read before it: a refusal exits here, no tag, no version spent
   git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
   git push origin vX.Y.Z
   rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # consumed: the next release must run 4b
@@ -350,6 +361,15 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
   gh issue comment <step-0 issue> -R hornjason/rungate \
     --body "Tagged vX.Y.Z at $SHA; release run ${URL:-not yet visible: step 6 looks again}" \
     || echo "WARN: the tag is pushed but the comment was not posted: post it by hand, and do not re-run step 5" )
+#    The preflight is `release.yml`'s own Preflight step, run here first (#4555):
+#    4b's rehearsal takes long enough for main to move, and a candidate whose base
+#    is behind main's workflows is refused only after its tag is pushed, which
+#    spends the version (v0.8.64-rc.0 was). No tag was made on a refusal, so nothing
+#    is spent. Read the guard's line: "behind origin/main's workflows" means bring
+#    the candidate's branch up to date with `git merge origin/main`, then run step
+#    4b again, because the accepted SHA changes. Any other line (the version is on
+#    the registry, the tag and package.json disagree, a final is not its soaked
+#    candidate's tree) is not cured by a merge: a final must never merge main.
 #    release.yml runs the full suite and a typecheck, then publishes. The comment
 #    is the release issue's only word between 4b's run URL and the PR, so a watch
 #    reading the issue sees the release going and not an hour of silence (#3894).
@@ -359,10 +379,17 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    one reading. Only SPENT means X.Y.Z is used up: read the run's log, fix,
 #    and cut the next version (see "A failed release costs a version number").
 #    NO_RUN, NO_OUTCOME and NOT_SERVED spend nothing: look, then re-run it.
+#    NOT_PUBLISHED spends nothing either: the run failed on TLOG_CREATE_ENTRY_ERROR
+#    in Publish and the registry does not serve X.Y.Z. npm writes the
+#    transparency-log entry before it uploads, so Sigstore's refusal means no
+#    tarball arrived. Wait until status.sigstore.dev reads operational, then
+#    `gh run rerun <run id>` in full, never `--failed`; the tag is not moved
+#    (#4375). A TLOG failure for a served version, or a log that could not be
+#    read, is SPENT.
 #    PUBLISHED is the only reading that goes on to step 7. The script and its
 #    tests: scripts/release-wait.ts, test/release-wait.test.ts.
 #    The reading is posted on the step-0 issue whatever it is, a refusal too:
-#    only PUBLISHED prints on stdout, the other four print on stderr, so both
+#    only PUBLISHED prints on stdout, every other reading prints on stderr, so both
 #    are captured, and the exit code is kept for the step to end on (#3894).
 ( set -euo pipefail
   cd "${WT:?}"
@@ -370,7 +397,7 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
   OUT=$(bun scripts/release-wait.ts --version X.Y.Z 2>&1) || RC=$?
   echo "$OUT"
   gh issue comment <step-0 issue> -R hornjason/rungate \
-    --body "release-wait vX.Y.Z: $(echo "$OUT" | grep -m1 -E '^(PUBLISHED|SPENT|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)' || echo 'no reading printed')" \
+    --body "release-wait vX.Y.Z: $(echo "$OUT" | grep -m1 -E '^(PUBLISHED|SPENT|NOT_PUBLISHED|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)' || echo 'no reading printed')" \
     || echo "WARN: the reading is not posted on the issue: post it by hand"
   exit "$RC" )   # the reading's own exit code, never the comment's
 
@@ -426,7 +453,13 @@ MODE=--merge   # candidate; set MODE=--squash for a final
 
 Steps 5 and 9 run in that order: the package publishes before the PR merges.
 Step 8's label is required (see below). Step 9 is a hand merge because the
-label waives the AI review, so auto-merge would land a diff nobody has read.
+label waives the AI review when it was never read, so auto-merge would land a
+diff nobody has read. The label waives an UNREAD review (no payload, or
+the action did not complete), and a read finding only through the repository
+owner's narrow three-round route, once every remaining finding has its own
+successor issue (`lib/ai-review-waiver.ts`); never a read finding on its own.
+Otherwise a finding read on a release PR is fixed or split, as on PR #4353,
+where run 48673965181 refused the merge with the label on.
 
 ## A command a generated workflow calls ships BEFORE the workflow that calls it
 
@@ -488,6 +521,10 @@ halves true at the same time.
 Tags are not moved, deleted or re-pointed — a reference that can be re-aimed
 stops identifying a commit. So a release that fails is re-cut as the **next**
 version, not as a second attempt at the same one.
+
+One exception: `release-wait` reading `NOT_PUBLISHED` (step 6). Nothing reached
+the registry, so no version is spent and the run is re-run in full under the
+same version.
 
 `v0.8.11` exists and published nothing. `v0.8.12` is the release that carried
 the same change. That is the expected shape of a failure, not debris to tidy.

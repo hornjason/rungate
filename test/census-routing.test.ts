@@ -489,6 +489,43 @@ describe("#1306: adding a spec is a third event, with its own blast radius", () 
   });
 });
 
+describe("#4388: a worker claim file does not fire the new-file row", () => {
+  const NEW_FILE_SUITES = [
+    "test/scaffold-conformity.test.ts",
+    "test/package-closure.test.ts",
+    "test/harness-fixed-point.test.ts",
+  ];
+  const claim = () =>
+    change({ path: ".claude/file-claims/w~1-x.json", isNew: true, added: ["{}"] });
+  const unrelated = () =>
+    change({ path: "lib/unrelated.ts", isNew: true, added: ["export const a = 1;"] });
+
+  test("a new claim file routes none of the three new-file suites", () => {
+    const { tests } = censusTestsFor([claim()]);
+    for (const t of NEW_FILE_SUITES) {
+      expect(tests, `a claim file routed to ${t}, which never reads it`).not.toContain(t);
+    }
+  });
+
+  test("a new file elsewhere under .claude/ still routes all three", () => {
+    const { tests } = censusTestsFor([
+      change({ path: ".claude/rules/x.md", isNew: true, added: ["# x"] }),
+    ]);
+    for (const t of NEW_FILE_SUITES) expect(tests).toContain(t);
+  });
+
+  test("a new lib/ file still routes all three", () => {
+    const { tests } = censusTestsFor([unrelated()]);
+    for (const t of NEW_FILE_SUITES) expect(tests).toContain(t);
+  });
+
+  test("a claim file beside a code file routes what the code file alone routes", () => {
+    const both = censusTestsFor([claim(), unrelated()]).tests;
+    const alone = censusTestsFor([unrelated()]).tests;
+    expect([...both].sort()).toEqual([...alone].sort());
+  });
+});
+
 describe("#990: the diff parser does not invent a tick", () => {
   test("a `--- a/path` header is not read as a removed line", () => {
     // `--- a/specs/X.md` starts with `-`. Counted as a removal, every diff
@@ -2287,6 +2324,40 @@ describe("#2150: an edit that adds a criterion id or a write site routes the cen
     ]) {
       const { tests } = censusTestsFor([c]);
       for (const t of NAMESPACE) expect(tests, `${t} routed for ${c.path}`).not.toContain(t);
+    }
+  });
+
+  // #4418: sync-sc-status reads an id in a test's comment or describe/test/it
+  // title as a claim, and ticked-sc-cover refuses a tick nobody banked. The
+  // fixtures below use ids in the Z range, never a live criterion.
+  const TICK_COVER = "test/ticked-sc-cover.test.ts";
+
+  test("a test title naming two ids routes the tick-cover suite beside both namespace suites", () => {
+    const { tests } = censusTestsFor([
+      change({ path: "test/x.test.ts", added: ['  test("SC-Z1 and SC-Z2 hold together", () => {'] }),
+    ]);
+    expect(tests, `${TICK_COVER} was not routed`).toContain(TICK_COVER);
+    for (const t of NAMESPACE) expect(tests, `${t} was not routed`).toContain(t);
+  });
+
+  test("an id in a test comment, and an id in a describe title, each route the tick-cover suite", () => {
+    for (const c of [
+      change({ path: "test/x.test.ts", added: ["  // covers SC-Z3"] }),
+      change({ path: "test/y.test.tsx", added: ['describe("SC-Z4: a group", () => {'] }),
+    ]) {
+      expect(censusTestsFor([c]).tests, `${c.path}: ${c.added[0]} did not route`).toContain(TICK_COVER);
+    }
+  });
+
+  test("control: no id, a removed id, a doc, lib/, or a non-test helper does not route the tick-cover suite", () => {
+    for (const c of [
+      change({ path: "test/x.test.ts", added: ['  test("a fixture", () => {'] }),
+      change({ path: "test/x.test.ts", removed: ['  test("SC-Z5: gone", () => {'] }),
+      change({ path: "docs/x.md", added: ["SC-Z6 is cited here"] }),
+      change({ path: "lib/x.ts", added: ['const s = "SC-Z7";'] }),
+      change({ path: "test/helpers/ids.ts", added: ['export const ID = "SC-Z8";'] }),
+    ]) {
+      expect(censusTestsFor([c]).tests, `${c.path} routed ${TICK_COVER}`).not.toContain(TICK_COVER);
     }
   });
 

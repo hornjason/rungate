@@ -39,6 +39,7 @@ import {
   AI_REVIEW_THREAD_POPULATION_MARKER,
   AI_REVIEW_THREAD_SEVERITY_MARKER,
   answeredStatus,
+  describeWithRemedy,
   type AnsweredHeadFacts,
   type AnsweredThread,
   findingsUnanswered,
@@ -174,6 +175,50 @@ describe("ai-review-answered: the decision", () => {
     const e = answeredStatus({ trigger: "review", threads: null, threadsReason: long, head: COVERED, headSha: HEAD });
     expect(e.write && e.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
   });
+
+  // #4499: a long reason or conclusion list is shortened, never the remedy.
+  const describe_ = (d: ReturnType<typeof answeredStatus>) => (d.write ? d.description : "");
+  test("a long unread reason is shortened and the remedy stays whole", () => {
+    const reasons = [
+      `page 2: pageInfo.hasNextPage is undefined, not a boolean, so "no more pages" cannot be read from it`,
+      "x".repeat(400),
+    ];
+    for (const threadsReason of reasons) {
+      const text = describe_(answeredStatus({ trigger: "review", threads: null, threadsReason, head: COVERED, headSha: HEAD }));
+      expect(text.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+      expect(text.endsWith("…. Re-run to clear.")).toBe(true);
+    }
+    const ledger = describe_(
+      answeredStatus({ trigger: "review", threads: [], head: { completedConclusions: ["success"], roundMeasured: false, ledgerUnread: "y".repeat(300) }, headSha: HEAD }),
+    );
+    expect(ledger.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);    expect(ledger.endsWith("…. Re-run to clear.")).toBe(true);
+  });
+
+  test("three run conclusions keep the whole unchanged-diff remedy", () => {
+    const text = describe_(
+      answeredStatus({
+        trigger: "review",
+        threads: [],
+        head: { completedConclusions: ["cancelled", "failure", "startup_failure"], roundMeasured: false },
+        headSha: HEAD,
+      }),
+    );
+    expect(text.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+    expect(text.endsWith("Push an unchanged-diff commit; a re-run replays the same merge commit.")).toBe(true);
+  });
+
+  test("a description that fits is written as before; no room falls back to the cut", () => {
+    expect(describeWithRemedy("Lead: ", "short", ". Fix.")).toBe("Lead: short. Fix.");
+    const fixed = describeWithRemedy("a".repeat(100), "v", "b".repeat(100));
+    expect(fixed.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+    expect(fixed.endsWith("…")).toBe(true);
+    const timedOut = describe_(
+      answeredStatus({ trigger: "review", threads: [], head: { completedConclusions: ["failure", "cancelled", "timed_out"], roundMeasured: false }, headSha: HEAD }),
+    );
+    expect(timedOut).toBe(
+      "No review covered this head: AI Review failure, cancelled, timed_out. Push an unchanged-diff commit; a re-run replays the same merge commit.",
+    );
+  });
 });
 
 // #3584: the status reads the same `populationOwed`, so it inherits "an advisory
@@ -219,6 +264,8 @@ describe("ai-review-answered: whether the review covered the head", () => {
     const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: ["success"], roundMeasured: false }, headSha: HEAD });
     expect(d.write && d.state).toBe("error");
     expect(d.write && d.description).toContain("no review ran");
+    expect(d.write && d.description).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
+    expect(d.write && d.description).not.toContain("Re-run the review");
   });
 
   test("a failed run that posted nothing on this head is error naming the conclusion", () => {
@@ -226,6 +273,9 @@ describe("ai-review-answered: whether the review covered the head", () => {
     const d = answeredStatus({ trigger: "review", threads: older, head: { completedConclusions: ["failure"], roundMeasured: false }, headSha: HEAD });
     expect(d.write && d.state).toBe("error");
     expect(d.write && d.description).toContain("failure");
+    expect(d.write && d.description).toStartWith("No review covered this head");
+    expect(d.write && d.description).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
+    expect(d.write && d.description).not.toContain("Re-run the review");
   });
 
   test("a failed run is never success, even with an answered thread posted on this head", () => {
@@ -340,7 +390,10 @@ function runScript(opts: {
   comments: unknown;
   trigger: "reply" | "review";
   graphqlFails?: boolean;
-  runsFail?: boolean;
+  /** The run listing fails every time; a string is what gh prints on stderr (default `boom`, "" prints none). */
+  runsFail?: boolean | string;
+  /** #4490: only the first run listing fails (`HTTP 502` on stderr); the next one succeeds. */
+  runsFailOnce?: boolean;
   /** #4022: the comments read fails outright (a token or network error). */
   commentsFail?: boolean;
   /**
@@ -353,7 +406,7 @@ function runScript(opts: {
   noPr?: boolean;
   /** CRC-B18: what the contents and commit calls serve. Absent, they are unexpected calls. */
   head?: { files: Record<string, string>; prCommits: string[]; commits: Record<string, unknown> };
-}): { code: number | null; status: Record<string, string> | null; out: string } {
+}): { code: number | null; status: Record<string, string> | null; out: string; runsCalls: number } {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-answered-"));
   try {
     let headCases = "";
@@ -377,7 +430,13 @@ function runScript(opts: {
 D="${dir}"
 case "$*" in${headCases}
   *graphql*) ${opts.graphqlFails ? 'echo "boom" >&2; exit 1' : 'cat "$D/threads.json"'} ;;
-  *actions/workflows/ai-review.yml/runs*) ${opts.runsFail ? 'echo boom >&2; exit 1' : 'cat "$D/runs.json"'} ;;
+  *actions/workflows/ai-review.yml/runs*) echo runs >> "$D/runs.calls"; ${
+    opts.runsFail !== undefined && opts.runsFail !== false
+      ? `${opts.runsFail === true ? "echo boom >&2" : opts.runsFail === "" ? ":" : `echo "${opts.runsFail}" >&2`}; exit 1`
+      : opts.runsFailOnce
+        ? 'if [ "$(wc -l < "$D/runs.calls")" -le 1 ]; then echo "HTTP 502" >&2; exit 1; fi; cat "$D/runs.json"'
+        : 'cat "$D/runs.json"'
+  } ;;
   *issues/*/comments*) ${
     opts.commentsFail
       ? 'echo "HTTP 502" >&2; exit 1'
@@ -409,7 +468,13 @@ esac
     } catch {
       status = null;
     }
-    return { code: r.status, status, out: `${r.stdout}${r.stderr}` };
+    let runsCalls = 0;
+    try {
+      runsCalls = readFileSync(join(dir, "runs.calls"), "utf8").trim().split("\n").length;
+    } catch {
+      runsCalls = 0;
+    }
+    return { code: r.status, status, out: `${r.stdout}${r.stderr}`, runsCalls };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -539,6 +604,51 @@ describe("ai-review-answered: the script sets the status", () => {
     });
     expect(r.status).toMatchObject({ state: "error" });
     expect(r.status!.description).toContain("not read");
+    expect(r.runsCalls).toBe(2);
+  });
+
+  const unreadOpts = () => ({
+    threads: graphqlThreads([finding("Answered", { replies: [person("ok")] })]),
+    runs: ranOk,
+    comments: [[LEDGER(HEAD)]],
+    trigger: "reply" as const,
+  });
+
+  test("a run listing that fails once is tried again and reads success (#4490)", () => {
+    const r = runScript({ ...unreadOpts(), runsFailOnce: true });
+    expect(r.status).toMatchObject({ state: "success" });
+    expect(r.runsCalls).toBe(2);
+  });
+
+  test("a run listing that succeeds the first time makes exactly one call (#4490)", () => {
+    const r = runScript(unreadOpts());
+    expect(r.status).toMatchObject({ state: "success" });
+    expect(r.runsCalls).toBe(1);
+  });
+
+  test("an unread run list names gh's cause and the run to re-run (#4490)", () => {
+    const r = runScript({ ...unreadOpts(), runsFail: "HTTP 502\nsecond line" });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("HTTP 502");
+    expect(r.status!.description).not.toContain("second line");
+    expect(r.status!.description).toContain("this ai-review-answered run");
+    expect(r.status!.description.length).toBeLessThanOrEqual(140);
+  });
+
+  test("a long cause is cut to fit the 140-character status, and the remedy survives (#4490)", () => {
+    const short = runScript({ ...unreadOpts(), runsFail: "API rate limit exceeded" });
+    expect(short.status!.description).toContain("API rate limit exceeded");
+    const long = runScript({ ...unreadOpts(), runsFail: "x".repeat(300) });
+    expect(long.status!.description.length).toBeLessThanOrEqual(140);
+    expect(long.status!.description).toContain("…");
+    expect(long.status!.description).toContain("AI Review itself needs no re-run).");
+  }, 20000);
+
+  test("an unread run list with no stderr says gh's exit code (#4490)", () => {
+    const r = runScript({ ...unreadOpts(), runsFail: "" });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("gh exited 1");
+    expect(r.status!.description).toContain("this ai-review-answered run");
   });
 
   test("a null reply node is an unread reply, so the thread is error and never answered", () => {

@@ -1,6 +1,6 @@
 {
   "name": "rungate",
-  "version": "0.8.63-rc.0",
+  "version": "0.8.64-rc.1",
   "type": "module",
   "description": "Ship harness — conformity tests, scaffold, and agent briefs for AI-first development",
   "repository": {
@@ -52,6 +52,7 @@
     "scripts/junit-failures.ts",
     "scripts/specs-changed.ts",
     "scripts/unaccounted-work.ts",
+    "scripts/upgrade-owed.ts",
     "scripts/install-hooks.ts",
     "scripts/intake.ts",
     "scripts/revert-rate.ts",

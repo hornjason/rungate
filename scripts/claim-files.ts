@@ -38,9 +38,11 @@
  *
  * Liveness is resolved rather than trusted from the registry: an owner is
  * live while its branch has an open pull request, or while the branch is on
- * the remote with no pull request yet, or while its tip is a commit no merged
+ * the remote with no pull request yet (unless the issue its claim names is
+ * closed: #4504), or while its tip is a commit no merged
  * or closed pull request carries (pushed again). A claim whose pull requests all
- * merged or closed, with the branch at the last of their heads, is reported DEAD
+ * merged or closed, with the branch at the last of their heads, or whose branch
+ * never opened one and whose issue is closed, is reported DEAD
  * and holds nothing, so an entry nobody pruned costs
  * a line of output rather than a file nobody may ever work on again.
  *
@@ -59,6 +61,7 @@
  * | `refreshRefs` fetch           | `fetched: false`, an input | 2 (critical) |
  * | `rev-parse origin/<owner>`    | UNMEASURED unless fetched | 2 (critical) |
  * | `pullsForBranch` via gh       | null -> UNMEASURED  | —           |
+ * | `issueState` via gh           | null -> stays LIVE  | #4504       |
  * | `headsIn` open/merged listing | null -> nothing dropped | #3596   |
  * | `readFromRemote` ref resolve  | UNMEASURED          | 5 (high)    |
  * | `readFromRemote` dir listing  | absent only on a resolved ref | 5 (high) |
@@ -279,16 +282,38 @@ function pullsForBranch(slug: string, branch: string): PullState[] | null {
 }
 
 /**
+ * Whether every issue in `issues` is closed: `true` only then. `false` when one is open, `null` when
+ * any could not be read or `issues` is empty. An unread issue is not a closed one, so `null` keeps
+ * the owner LIVE, as it was before this lookup existed (#4504). One `gh api` call per issue.
+ */
+function issueState(slug: string, issues: readonly number[]): boolean | null {
+  if (issues.length === 0) return null;
+  let anyOpen = false;
+  for (const n of issues) {
+    const r = spawnSync("gh", ["api", `repos/${slug}/issues/${n}`, "--jq", ".state"], { encoding: "utf-8" });
+    if (r.status !== 0) return null;
+    const state = r.stdout.trim().toLowerCase();
+    if (state === "open") anyOpen = true;
+    else if (state !== "closed") return null;
+  }
+  return !anyOpen;
+}
+
+/**
  * Heads of the pull requests in `state`, or `null` when the tracker was not read in full. A listing
  * that fills its `limit` may have more behind it, so it is `null` too: the caller only ever drops on
  * a complete reading.
  */
 function headsIn(slug: string, state: "open" | "merged"): Map<string, Set<string>> | null {
-  const limit = 2000;
+  // The tracker passed 2000 merged pull requests on 2026-12-07, and a cap it can reach turns every
+  // later pass into "read nothing" (#4392). This one is out of practical reach; a listing that still
+  // fills it is unread, as before. `maxBuffer` is sized for the JSON, since the default ~1 MB fails
+  // the spawn (ENOBUFS, status null) long before 100,000 rows.
+  const limit = 100_000;
   const r = spawnSync(
     "gh",
     ["pr", "list", "--repo", slug, "--state", state, "--limit", String(limit), "--json", "headRefName,headRefOid"],
-    { encoding: "utf-8" },
+    { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024 },
   );
   if (r.status !== 0) return null;
   try {
@@ -314,20 +339,22 @@ function headsIn(slug: string, state: "open" | "merged"): Map<string, Set<string
  * repository, a failed or truncated listing, leaves every owner in the file. CLOSED-unmerged does
  * not count, because that branch may still be revived.
  */
-function mergedOwners(project: string, owners: readonly string[], fetched: boolean): Set<string> {
+function mergedOwners(project: string, owners: readonly string[], fetched: boolean): MergedOwners {
+  const unread = (why: string): MergedOwners => ({ owners: new Set(), unread: why });
   // Pruning deletes a lock, and a stale or missing local ref cannot tell a merged branch from one
   // pushed again: without a successful fetch nothing is dropped (ai-review round 5).
-  if (!fetched) return new Set();
+  if (!fetched) return unread("the remote refs were not fetched");
   const origin = git(project, "remote", "get-url", "origin");
   const slug = origin.ok ? repoSlug(origin.out) : null;
-  if (slug === null) return new Set();
+  if (slug === null) return unread("origin does not name a GitHub repository");
   const open = headsIn(slug, "open");
-  const merged = open === null ? null : headsIn(slug, "merged");
-  if (open === null || merged === null) return new Set();
+  if (open === null) return unread("the open pull request listing could not be read in full");
+  const merged = headsIn(slug, "merged");
+  if (merged === null) return unread("the merged pull request listing could not be read in full");
   // A branch whose ref is still here with a tip no merged pull request carries was pushed again
   // after it merged: somebody is writing, so its claim stays. A ref that does not resolve here
   // is a deleted branch and prunes as before.
-  return new Set(
+  const landed = new Set(
     owners.filter(o => {
       const tips = merged.get(o);
       if (tips === undefined) return false;
@@ -341,10 +368,14 @@ function mergedOwners(project: string, owners: readonly string[], fetched: boole
       return ownerState(pulls, t.tip !== null, true, t.tip).state === "landed";
     }),
   );
+  return { owners: landed, unread: null };
 }
 
+/** The owners whose claim protects nothing, and, when the tracker or refs were not read, why not. */
+type MergedOwners = { owners: Set<string>; unread: string | null };
+
 /**
- * Which of `owners` are still being worked on.
+ * Which of the owners named by `claims` are still being worked on.
  *
  * Asked per declared owner rather than by listing every branch or every open
  * pull request, because the registry has a handful of entries and the remote
@@ -354,7 +385,7 @@ function mergedOwners(project: string, owners: readonly string[], fetched: boole
  *
  * {@link ownerState} holds the decision and the evidence for it, including
  * the two git-only rules that were tried first and the measurement that
- * killed the second. Nothing here decides anything; it gathers three inputs
+ * killed the second. Nothing here decides anything; it gathers four inputs
  * per owner and hands them over.
  *
  * ## `fetched` is load-bearing, and the first version of this was a fail-open
@@ -374,11 +405,12 @@ function mergedOwners(project: string, owners: readonly string[], fetched: boole
  */
 function ownerLiveness(
   project: string,
-  owners: readonly string[],
+  claims: readonly FileClaim[],
   fetched: boolean,
 ): { live: Set<string>; unmeasured: Map<string, string> } {
   const live = new Set<string>();
   const unmeasured = new Map<string, string>();
+  const owners = [...new Set(claims.map(c => c.owner))];
   if (owners.length === 0) return { live, unmeasured };
 
   const origin = git(project, "remote", "get-url", "origin");
@@ -396,7 +428,18 @@ function ownerLiveness(
       unmeasured.set(owner, `git could not read origin/${owner}, so its tip is unknown`);
       continue;
     }
-    const { state, why } = ownerState(pullsForBranch(slug, owner), t.tip !== null, fetched, t.tip);
+    const pulls = pullsForBranch(slug, owner);
+    // Only a branch on the remote that never opened a pull request asks the tracker about its
+    // issues (#4504), and only when every claim of the owner names one: a claim with no issue
+    // cannot be shown over, so the owner stays LIVE.
+    let issueClosed: boolean | null = null;
+    if (pulls !== null && pulls.length === 0 && t.tip !== null) {
+      const mine = claims.filter(c => c.owner === owner);
+      if (mine.every(c => c.issue !== undefined)) {
+        issueClosed = issueState(slug, [...new Set(mine.map(c => c.issue as number))]);
+      }
+    }
+    const { state, why } = ownerState(pulls, t.tip !== null, fetched, t.tip, issueClosed);
     if (state === "live") live.add(owner);
     else if (state === "unmeasured") unmeasured.set(owner, why);
   }
@@ -611,6 +654,39 @@ function writeStore(project: string, claim: FileClaim): void {
 }
 
 /**
+ * The claim `--claim` writes for `owner` (#4432): the paths the owner's claim file already holds, then
+ * this call's paths not already there. `issue` and `note` take this call's value when given and keep the
+ * old one when not. No file is a first claim; a file the reader cannot read throws, and nothing is written.
+ * `kept` is the old paths, `added` how many of this call's paths were new.
+ */
+function mergeClaim(
+  project: string,
+  owner: string,
+  paths: string[],
+  issue: number | undefined,
+  note: string | undefined,
+): { entry: FileClaim; kept: string[]; added: number } {
+  const rel = claimFilePath(owner);
+  const file = join(project, rel);
+  let old: FileClaim | undefined;
+  if (existsSync(file)) {
+    const back = readClaimFiles([{ path: rel, raw: readFileSync(file, "utf-8") }]);
+    if (back.status !== "read") throw new Error(`the claim of ${owner} cannot be read: ${back.reason ?? back.status}. Nothing was written.`);
+    old = back.claims.find(c => c.owner === owner);
+  }
+  const kept = old ? [...old.paths] : [];
+  const fresh = paths.filter((p, i) => !kept.includes(p) && paths.indexOf(p) === i);
+  const entry: FileClaim = { owner, paths: [...kept, ...fresh] };
+  const keepIssue = issue ?? old?.issue;
+  const keepNote = note ?? old?.note;
+  if (keepIssue !== undefined) entry.issue = keepIssue;
+  if (keepNote !== undefined) entry.note = keepNote;
+  // The reasons an earlier `--claim` pruned (#4493) stay in the file the same diff adds.
+  if (old?.pruned !== undefined && old.pruned.length > 0) entry.pruned = [...old.pruned];
+  return { entry, kept, added: fresh.length };
+}
+
+/**
  * Drop from `owner`'s own claim every path `project` no longer has (#4309): a branch that deletes a
  * file it claimed does not hand-edit its claim file. Only that owner's file is read or written; a
  * claim left with no path is removed, as `--release` removes it. `dropped` is empty when nothing was missing.
@@ -664,17 +740,29 @@ export function pruneClaims(project: string, landed: ReadonlySet<string>, keep?:
   return gone;
 }
 
-/** Prune the landed owners' claim files from this tree, say which, and return how many. */
-function prunePass(project: string, keep?: string, doFetch = true): number {
+/** Prune the landed owners' claim files from this tree, say which, and return how many and what went unread. */
+function prunePass(
+  project: string,
+  keep?: string,
+  doFetch = true,
+): { pruned: number; unread: string | null; lines: string[] } {
   const reading = readLocal(project);
   if (reading.status === "unreadable") {
     throw new Error(`the claim files cannot be pruned: ${reading.reason ?? reading.path}. Every reader refuses them too.`);
   }
-  if (reading.status !== "read") return 0;
+  if (reading.status !== "read") return { pruned: 0, unread: null, lines: [] };
   const fetched = doFetch ? refreshRefs(project) : false;
-  const gone = pruneClaims(project, mergedOwners(project, reading.claims.map(c => c.owner), fetched), keep);
+  const { owners, unread } = mergedOwners(project, reading.claims.map(c => c.owner), fetched);
+  const gone = pruneClaims(project, owners, keep);
   for (const o of gone) console.log(`pruned ${claimFilePath(o)}: ${o}'s pull request merged.`);
-  return gone.length;
+  // One line per deleted file, with the issue its claim named (#4493): `--claim` writes them into the owner's claim.
+  const lines = gone.map(o => {
+    const issue = reading.claims.find(c => c.owner === o)?.issue;
+    return `${claimFilePath(o)}${issue !== undefined ? ` (#${issue})` : ""}: its pull request merged`;
+  });
+  // Silence here read as "nothing merged" for 4 days after the cap was reached (#4392).
+  if (unread !== null) console.log(`UNMEASURED: no claim file was pruned, because ${unread}.`);
+  return { pruned: gone.length, unread, lines };
 }
 
 if (import.meta.main) {
@@ -748,7 +836,7 @@ if (import.meta.main) {
         console.log("Not reporting these paths free: an unreadable registry is not an empty one.");
         process.exit(REFUSE_EXIT);
       }
-      const { live, unmeasured } = ownerLiveness(args.project, reading.claims.map(c => c.owner), fetched);
+      const { live, unmeasured } = ownerLiveness(args.project, reading.claims, fetched);
       // An owner whose liveness could not be established must not fall through
       // to "dead". Only the claims on the paths being asked about matter — an
       // unreadable branch elsewhere in the registry is not this caller's
@@ -800,13 +888,21 @@ if (import.meta.main) {
             `under that branch's name, so no other session would see it. Use --owner ${here.out}.`,
         );
       }
-      const entry: FileClaim = { owner: args.owner, paths: args.claim };
-      if (args.issue !== undefined) entry.issue = args.issue;
-      if (args.note !== undefined) entry.note = args.note;
-      // The owner's own file is the whole write: a second claim by the same owner replaces the first.
+      // The owner's own file is the whole write, and it keeps the paths it already holds (#4432): a
+      // second claim by the same owner adds to the first, so it never uncovers a file the branch still writes.
+      const { entry, kept, added } = mergeClaim(args.project, args.owner, args.claim, args.issue, args.note);
       writeStore(args.project, entry);
-      console.log(`claimed ${args.claim.length} path(s) for ${args.owner}.`);
-      const pruned = prunePass(args.project, args.owner, args.fetch);
+      console.log(
+        kept.length === 0
+          ? `claimed ${args.claim.length} path(s) for ${args.owner}.`
+          : `claimed ${added} new path(s) for ${args.owner} (${entry.paths.length} in the claim; kept ${kept.join(", ")}).`,
+      );
+      const { pruned, lines } = prunePass(args.project, args.owner, args.fetch);
+      if (lines.length > 0) {
+        // The reason for the deletions rides in the owner's own claim, in the same diff (#4493).
+        writeStore(args.project, { ...entry, pruned: [...(entry.pruned ?? []), ...lines] });
+        console.log(`For the pull request body: claim-files pruned ${lines.length} merged claim record(s) — ${lines.join("; ")}.`);
+      }
       console.log(`Commit and PUSH ${claimFilePath(args.owner)}${pruned > 0 ? " (and the deletions above)" : ""} now — an unpushed claim is invisible, which is the whole defect.`);
     } else if (args.release) {
       if (!args.owner) throw new Error("--release needs --owner <branch>");
@@ -822,8 +918,15 @@ if (import.meta.main) {
       if (removed) console.log(`${args.owner} has no path left, so the claim file was removed.`);
       if (dropped.length > 0) console.log(`Commit and PUSH ${claimFilePath(args.owner)} now.`);
     } else if (args.prune) {
-      const pruned = prunePass(args.project, undefined, args.fetch);
-      if (pruned === 0) console.log("pruned 0 claim file(s): no owner has a merged pull request (or the tracker could not be read in full, or the fetch failed or --no-fetch was given: a stale ref cannot show a branch was not pushed again)");
+      const { pruned, unread } = prunePass(args.project, undefined, args.fetch);
+      // A pass that read everything says nothing was due; one that did not has said what it could not read, and claims no more.
+      if (pruned === 0) {
+        console.log(
+          unread === null
+            ? "pruned 0 claim file(s): no owner with a claim file has a merged pull request that left its branch deleted or at the merged head"
+            : "pruned 0 claim file(s).",
+        );
+      }
     } else if (args.list) {
       const base = baseRef();
       const reading = readRegistry(args.project, base);
@@ -831,7 +934,7 @@ if (import.meta.main) {
         console.log(`UNMEASURED: ${reading.reason}`);
         process.exit(REFUSE_EXIT);
       }
-      const { live, unmeasured } = ownerLiveness(args.project, reading.claims.map(c => c.owner), fetched);
+      const { live, unmeasured } = ownerLiveness(args.project, reading.claims, fetched);
       // ABSENT and READ-EMPTY print differently on purpose. "Nobody has
       // declared anything" and "there is no registry on this ref yet" lead to
       // different next actions, and one line for both is how a reader stops

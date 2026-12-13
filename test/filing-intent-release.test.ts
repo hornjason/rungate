@@ -176,6 +176,64 @@ describe("#3809 releaseCommandIntents", () => {
     }
   });
 
+  // #4384: gh resolves labels before it creates the issue, so its missing-label
+  // error proves nothing was sent; and the kit's `(cd D && gh issue create …)` form is one create.
+  const MISSING_LABEL = "Exit code 1\ncould not add label: 'engine' not found";
+  const CD_CMD = "(cd /tmp/x && gh issue create --title t --body-file f)";
+
+  test("#4384 gh's missing-label error releases a plain create", () => {
+    const ledger = reserved("toolu_m");
+    expect(releaseCommandIntents({ command: CMD, toolUseId: "toolu_m", failed: true, output: MISSING_LABEL }, io(ledger))).toEqual({
+      outcome: "RELEASED",
+      released: 1,
+    });
+    expect(budget(ledger)).toBe(0);
+  });
+
+  test("#4384 the same error from `(cd <dir> && gh issue create …)` releases too", () => {
+    const ledger = reserved("toolu_n");
+    expect(releaseCommandIntents({ command: CD_CMD, toolUseId: "toolu_n", failed: true, output: MISSING_LABEL }, io(ledger))).toEqual({
+      outcome: "RELEASED",
+      released: 1,
+    });
+    expect(budget(ledger)).toBe(0);
+  });
+
+  test("#4384 a quoted directory in the subshell releases too", () => {
+    for (const command of [`(cd "/a b" && gh issue create --title t)`, `(cd '/a b' && gh issue create --title t)`]) {
+      const ledger = reserved("toolu_q");
+      expect(releaseCommandIntents({ command, toolUseId: "toolu_q", failed: true, output: MISSING_LABEL }, io(ledger)).outcome, command).toBe("RELEASED");
+    }
+  });
+
+  test("#4384 any other chaining around the subshell still fails closed", () => {
+    for (const command of [
+      `${CD_CMD} ; echo`,
+      `${CD_CMD} && echo`,
+      "(cd /tmp/x && gh issue create --title t) | tee o",
+      "(cd /tmp/x && gh issue create --title t && gh issue comment 1 --body x)",
+      "(cd /tmp/x && rm -rf y && gh issue create --title t)",
+      "(cd /tmp/x; gh issue create --title t)",
+      "(cd $(pwd) && gh issue create --title t)",
+      "(cd /tmp/x && gh issue create --title t) > o",
+      "(gh issue create --title t && cd /tmp/x)",
+    ]) {
+      const ledger = reserved("toolu_o");
+      expect(releaseCommandIntents({ command, toolUseId: "toolu_o", failed: true, output: MISSING_LABEL }, io(ledger)).outcome, command).toBe(
+        "KEPT_UNREADABLE",
+      );
+      expect(budget(ledger)).toBe(1);
+    }
+  });
+
+  test("#4384 the subshell form with an unrecognised failure keeps its intent", () => {
+    const ledger = reserved("toolu_p");
+    expect(
+      releaseCommandIntents({ command: CD_CMD, toolUseId: "toolu_p", failed: true, output: "Exit code 1\nHTTP 502: Bad Gateway" }, io(ledger)).outcome,
+    ).toBe("KEPT_UNREADABLE");
+    expect(budget(ledger)).toBe(1);
+  });
+
   test("an unreadable ledger, or a release that cannot land, is UNMEASURED and the intent stands", () => {
     const ledger = reserved("toolu_e");
     expect(

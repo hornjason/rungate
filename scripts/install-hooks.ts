@@ -29,22 +29,36 @@ function refuse(message: string): never {
   process.exit(REFUSE_EXIT);
 }
 
-/** `--project-root <dir>` or `--project-root=<dir>`; absent means the cwd. */
+/**
+ * `--project-root <dir>` or `--project-root=<dir>`; absent means the cwd.
+ * Those are the only arguments read (#4367): anything else, a positional path,
+ * an unknown flag, or a second `--project-root` naming another folder, is
+ * refused by name, because `bin/rungate.ts` appends `--project-root <cwd>`
+ * after a bad argument and a drop would write the hooks into the wrong checkout.
+ */
 function projectRoot(args: string[]): string {
+  let found: string | undefined;
+  const take = (value: string) => {
+    const dir = resolve(value);
+    if (found !== undefined && found !== dir) refuse(`--project-root names two folders (${found} and ${dir}); give one`);
+    found = dir;
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--project-root") {
       const value = args[i + 1];
       if (!value || value.startsWith("--")) refuse("--project-root needs a directory");
-      return resolve(value);
-    }
-    if (a.startsWith("--project-root=")) {
+      take(value);
+      i++;
+    } else if (a.startsWith("--project-root=")) {
       const value = a.slice("--project-root=".length);
       if (!value) refuse("--project-root needs a directory");
-      return resolve(value);
+      take(value);
+    } else {
+      refuse(`unknown argument ${JSON.stringify(a)}; it reads only [--project-root <dir>]`);
     }
   }
-  return process.cwd();
+  return found ?? process.cwd();
 }
 
 /** The checkout whose `.git` folder holds the hooks this one runs. */

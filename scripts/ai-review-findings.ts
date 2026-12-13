@@ -92,7 +92,8 @@
  * `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`.
  */
 import { aiReviewJuryGate, recordIdentifierDemotions, verifierDemotionGate } from "../lib/ai-review-jury";
-import { productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
+import { prepareReplay } from "../lib/ai-review-replay";
+import { AI_REVIEW_CHECKOUT_ROOT_UNMEASURED, productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { main, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings";
 import {
   AI_REVIEW_BALLOT_DIR_ENV,
@@ -101,6 +102,11 @@ import {
   AI_REVIEW_SPLIT_REPLAY_VAR,
   AI_REVIEW_THREADS_PATH_VAR,
 } from "../lib/scaffold/ai-review-step";
+
+// #4365: `--replay --repo <owner/name> --pr <n> [--round <k>]` builds the split-gate replay's two
+// files from the PR, the way the workflow does, and points the environment at them. It runs before
+// anything below reads `AI_REVIEW_THREADS_PATH`, and rewrites `process.argv` to the payload's path. Without `--replay` it touches nothing.
+await prepareReplay(process.argv.slice(2));
 
 const ballotDir = process.env[AI_REVIEW_BALLOT_DIR_ENV];
 const jury =
@@ -120,7 +126,10 @@ const verifierDemotion = ballotDir === undefined || ballotDir === "" ? null : ve
 // checkout on purpose, so the working directory is not the checkout; it is
 // the fallback only for a step generated before the variable was set. Resolved
 // in `lib/`, as the poster resolves it (#2669).
+// #4368: no variable is no checkout (null), never the working directory: every
+// reader behind `productionSuppression` is blind then, and this says so.
 const root = suppressionCheckoutRoot();
+if (root === null) console.log(`::warning title=AI review checkout::ai-review-findings: ${AI_REVIEW_CHECKOUT_ROOT_UNMEASURED}`);
 // #1883: `linesOf` reads the same checkout, so a finding's population is counted by its search.
 // CRC-N7 (#1818): `populationOwed` reads the same thread list, and so does
 // CRC-B8's `findingsUnanswered` (#2832), and `recurrence` (#3276).

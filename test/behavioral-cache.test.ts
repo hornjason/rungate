@@ -273,7 +273,10 @@ describe("behavioral-cache: lookup table structure", () => {
     // retirement's behavioural claims, each proved by the rows the ADR's plan
     // names. Decided by default; reply on #4112 to reverse (drop the tag instead).
 
-    expect(untestable).toBeLessThanOrEqual(52);
+    // 52 → 53 with ADR-052 (#4400): CRC-N9 is the repeated-finding waiver's
+    // behavioural claim, proved by the row the ADR's plan names. Decided by
+    // default; reply on #4400 to reverse (drop the tag instead).
+    expect(untestable).toBeLessThanOrEqual(53);
   });
 });
 

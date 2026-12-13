@@ -87,6 +87,70 @@ describe("AC-3: runs-on is double quoted", () => {
   }
 });
 
+/**
+ * #4547 — `ci.boardRunner` puts the three board workflows on their own runner,
+ * so a board write never queues behind CI on a self-hosted `ci.runner`.
+ */
+describe("#4547: ci.boardRunner places only the board workflows", () => {
+  const BOARD_FILES = ["board-ready.yml", "board-flow.yml", "board-intake.yml"];
+  const BOARD_RUNNER = "board-hosted";
+  const CI_RUNNER = "mini-linux";
+  const dirs: string[] = [];
+
+  function emit(ci: Record<string, unknown>): string {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-board-runner-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+    writeFileSync(
+      join(dir, ".claude", "rungate", "config.json"),
+      JSON.stringify({ project: "board-runner-fixture", ci: { bunVersion: BUN_VERSION, ...ci } }, null, 2) + "\n"
+    );
+    createCiWorkflows(dir, []);
+    return dir;
+  }
+  const read = (dir: string, name: string) => readFileSync(join(dir, ".github", "workflows", name), "utf-8");
+
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  for (const file of BOARD_FILES) {
+    test(`${file} takes ci.boardRunner, and ci.yml and gates.yml keep ci.runner`, () => {
+      const dir = emit({ runner: CI_RUNNER, boardRunner: BOARD_RUNNER });
+      expect(read(dir, file)).toContain(`runs-on: "${BOARD_RUNNER}"`);
+      expect(read(dir, file)).not.toContain(`runs-on: "${CI_RUNNER}"`);
+      for (const other of ["ci.yml", "gates.yml"]) {
+        expect(read(dir, other)).toContain(`runs-on: "${CI_RUNNER}"`);
+        expect(read(dir, other)).not.toContain(BOARD_RUNNER);
+      }
+    });
+
+    test(`${file} carries ci.runner when ci.boardRunner is unset`, () => {
+      const dir = emit({ runner: CI_RUNNER });
+      expect(read(dir, file)).toContain(`runs-on: "${CI_RUNNER}"`);
+    });
+  }
+
+  // Setting the key changes the `runs-on` line and nothing else: swap the board
+  // runner back for the CI runner in the keyed emission and it equals the
+  // unkeyed one, so the key reaches no other byte of the three files.
+  test("ci.boardRunner changes only the runs-on line of each board workflow", () => {
+    const keyed = emit({ runner: CI_RUNNER, boardRunner: BOARD_RUNNER });
+    const unkeyed = emit({ runner: CI_RUNNER });
+    for (const file of BOARD_FILES) {
+      const k = read(keyed, file);
+      expect(k).not.toBe(read(unkeyed, file));
+      expect(k.replace(`runs-on: "${BOARD_RUNNER}"`, `runs-on: "${CI_RUNNER}"`).replace(/^# generated-sha: .*\n/, ""))
+        .toBe(read(unkeyed, file).replace(/^# generated-sha: .*\n/, ""));
+    }
+  });
+
+  test("with neither key set the board workflows run on ubuntu-latest", () => {
+    const dir = emit({});
+    for (const file of BOARD_FILES) expect(read(dir, file)).toContain(`runs-on: "ubuntu-latest"`);
+  });
+});
+
 describe("AC-5: customization path points at the config directory", () => {
   for (const file of ["ci.yml", "gates.yml"]) {
     test(`${file} does not name .claude/rungate.json`, () => {
