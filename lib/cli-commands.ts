@@ -671,7 +671,8 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     usage:
       "rungate ai-review-reply --repo <owner/name> --pr <n> (--list | --thread <id> " +
       "--word <Fixed|Wrong|Intentional|Unimportant> --reason <text> [--population <N>,<M> --search <text>]), or " +
-      "--thread <id> --word Intentional --split <N> --reason <text> for a finding a Decisions ruling split into open issue #N",
+      "--thread <id> --word Intentional --split <N> [--key <position|digest>] --reason <text> for a finding a Decisions ruling split into open issue #N " +
+      "(--key names which finding of a shared thread it split)",
   },
   // #4187: run by the generated `ai-review` job in a consumer's repository,
   // through `bunx rungate@<pin>`, when the override label is on a pull request
