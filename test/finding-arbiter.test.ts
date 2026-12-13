@@ -46,7 +46,6 @@ import {
   type Finding,
 } from "../lib/finding-arbiter";
 import type { CandidateRecord } from "../lib/finding-arbiter";
-import { ISSUE_SECTIONS } from "../lib/issue-shape";
 import { INCOMPLETE_GROUP, juryReading, SEVERITY_RANK, type VerifierVote } from "../lib/finding-jury";
 import {
   compareReviewOutcomes,
@@ -2525,7 +2524,7 @@ describe("AR-36..AR-39: a reading is evidence about a finding, not its identity"
 
 });
 
-describe("AR-20: the proof section names how a fix is checked, not what the symptom is (#4532)", () => {
+describe("AR-40: the proof section names how a fix is checked, not what the symptom is (#4532)", () => {
   // Two cards on different defects. Each names one file of its own above the
   // proof heading; both close with the same test paths and the same battery
   // symbol, because every card on this repo cites the suites that prove it.
@@ -2563,7 +2562,39 @@ describe("AR-20: the proof section names how a fix is checked, not what the symp
     expect(keys).toEqual(["file:lib/issue-shape.ts", "file:lib/ledger-store.ts"]);
   });
 
-  test("the proof section is the last of ISSUE_SECTIONS, which is what makes cutting at its heading safe", () => {
-    expect(ISSUE_SECTIONS[ISSUE_SECTIONS.length - 1]!.id).toBe("proof");
+  test("a section AFTER the proof section keeps its keys: only the proof section is cut, not the rest of the body", () => {
+    const body = [
+      "`lib/ledger-store.ts` keeps a row.",
+      "",
+      PROOF,
+      "",
+      "## Why it is expedited",
+      "",
+      "`lib/after-proof.ts` and `afterProofSymbol` are the same defect.",
+      "",
+      "### A subsection",
+      "",
+      "`lib/after-sub.ts`",
+    ].join("\n");
+    const keys = symptomKeys({ id: "x", title: "t", body });
+    expect(keys).toContain("file:lib/after-proof.ts");
+    expect(keys).toContain("file:lib/after-sub.ts");
+    expect(keys).toContain("sym:afterProofSymbol");
+    expect(keys).not.toContain("file:lib/issue-shape.ts");
+  });
+
+  test("a `## ` line inside a code fence does not end the proof section", () => {
+    const body = [
+      "`lib/ledger-store.ts` keeps a row.",
+      "",
+      "## How we will know",
+      "",
+      "```",
+      "## Not a heading",
+      "```",
+      "`lib/only-in-proof.ts` stays out.",
+    ].join("\n");
+    const keys = symptomKeys({ id: "x", title: "t", body });
+    expect(keys).toEqual(["file:lib/ledger-store.ts"]);
   });
 });

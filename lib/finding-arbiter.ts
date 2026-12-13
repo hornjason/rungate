@@ -92,6 +92,7 @@ import { resolve, sep } from "path";
 
 import { contentHash } from "./content-hash";
 import { headingFor, headingOccurrencesOf, ISSUE_SECTIONS } from "./issue-shape";
+import { readFences } from "./markdown-fence";
 import {
   promoteCandidates,
   type PromotableCandidate,
@@ -343,22 +344,46 @@ function quantitiesIn(body: string): string[] {
 }
 
 /**
- * The part of a body that states the symptom: everything before the
- * `## How we will know` heading (#4532).
+ * The body without its `## How we will know` section (#4532): from that
+ * heading to the next heading of the same or a higher level, or to the end.
  *
  * That section says how the fix is checked, so it cites the suites and the
  * files every card on this repo cites, and two cards with different symptoms
- * shared enough of them to reach `containmentOf` 0.875 and read DUPLICATE.
- * A body with no such heading is read whole.
+ * shared enough of them to reach `containmentOf` 0.875 and read DUPLICATE
+ * (the pair in `AR-40`, measured with no cut). A body with no such heading is
+ * read whole.
  *
- * The cut is positional, so it is only right while the proof section is the
- * LAST of `ISSUE_SECTIONS`: a section after it would be dropped with it.
- * `AR-20` pins that order.
+ * Only the section goes, not the rest of the body: filed bodies carry
+ * sections after the proof one (a `## Why it is expedited`, a retro's
+ * notes), and their paths and symbols are still the symptom's. Fence-aware,
+ * as `headingOccurrencesOf` is, so a `## ` line inside a code block does not
+ * end the section.
  */
-function beforeProof(body: string): string {
+function withoutProof(body: string): string {
   const proof = ISSUE_SECTIONS.find(s => s.id === "proof");
   const at = proof ? headingOccurrencesOf(body, headingFor(proof))[0] : undefined;
-  return at === undefined ? body : body.slice(0, at);
+  if (at === undefined) return body;
+  const lines = body.split("\n");
+  const { roles } = readFences(lines);
+  let offset = 0;
+  let from = -1;
+  let level = 0;
+  let end = body.length;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (from < 0 && offset === at) {
+      from = i;
+      level = /^#+/.exec(line)![0].length;
+    } else if (from >= 0 && roles[i] === "prose") {
+      const h = /^(#{1,6})\s/.exec(line);
+      if (h && h[1]!.length <= level) {
+        end = offset;
+        break;
+      }
+    }
+    offset += line.length + 1;
+  }
+  return body.slice(0, at) + body.slice(end);
 }
 
 /**
@@ -409,7 +434,7 @@ function beforeProof(body: string): string {
  */
 export function symptomKeys(finding: Finding): string[] {
   const keys = new Set<string>();
-  const symptom = beforeProof(finding.body);
+  const symptom = withoutProof(finding.body);
   for (const span of [...codeSpans(symptom), finding.title]) {
     for (const id of identifiersIn(span)) keys.add(`sym:${id}`);
   }
@@ -439,7 +464,9 @@ export function quantityKeys(finding: Finding): string[] {
  * Location keys only since #1536, so **re-measuring does not change the
  * hash**. Hashes written to `~/.rungate/finding-ledger.jsonl` before that
  * date were taken over a different key set and will not match one taken now;
- * the field was never a row identity and `FilingLedgerRow.key` says so.
+ * the field was never a row identity and `FilingLedgerRow.key` says so. The
+ * same holds for rows written before #4532, which took the proof section's
+ * paths and symbols into the key set.
  */
 export function symptomHash(finding: Finding): string {
   return contentHash(symptomKeys(finding).join("\n"));
