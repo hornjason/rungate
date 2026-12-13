@@ -224,7 +224,7 @@ function refuse(message: string): number {
 /** #4542: a thread read that failed on an uncovered head names why the threads were not read, then the uncovered line. */
 function refuseThreads(uncovered: string | null, threadReason: string): number {
   if (uncovered === null) return refuse(threadReason);
-  console.error(`ai-review-reply: ${threadReason}`);
+  console.error(`ai-review-reply: ${threadReason.startsWith("UNMEASURED: ") ? threadReason : `UNMEASURED: ${threadReason}`}`);
   return refuse(uncovered);
 }
 
@@ -260,7 +260,7 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
       covered.write && covered.state !== "success" ? `NOT COVERED: ${covered.description}` : null;
   }
   const read = readThreads(args.repo, args.pr);
-  if (!("threads" in read)) return refuseThreads(uncovered, `UNMEASURED: review threads not read: ${read.reason}`);
+  if (!("threads" in read)) return refuseThreads(uncovered, `review threads not read: ${read.reason}`);
   // #4411: --all names every finding thread by index and id, so a brief's "finding N" maps to a thread.
   if (args.all) {
     const every = findingThreadStates(read.threads, citedTextReader(args.repo, args.pr, sha));

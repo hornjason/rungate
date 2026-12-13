@@ -998,6 +998,14 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
     expect(r.out).not.toContain("no thread owes a reply");
   });
 
+  // #4542 item 3: on a covered head the thread-read refusal is the one line it always was, no new UNMEASURED word.
+  test("a thread read that fails on a covered head keeps its single line", () => {
+    const r = run(["--list"], { threads: [{ title: "Open one" }], threadsFail: true });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("ai-review-reply: review threads not read: ");
+    expect(r.out).not.toContain("NOT COVERED");
+  });
+
   test("with no open thread it still never prints the all-clear", () => {
     const r = run(["--list"], { threads: [], runs: FAILED });
     expect(r.code).not.toBe(0);
