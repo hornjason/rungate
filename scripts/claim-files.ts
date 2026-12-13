@@ -38,9 +38,11 @@
  *
  * Liveness is resolved rather than trusted from the registry: an owner is
  * live while its branch has an open pull request, or while the branch is on
- * the remote with no pull request yet, or while its tip is a commit no merged
+ * the remote with no pull request yet (unless the issue its claim names is
+ * closed: #4504), or while its tip is a commit no merged
  * or closed pull request carries (pushed again). A claim whose pull requests all
- * merged or closed, with the branch at the last of their heads, is reported DEAD
+ * merged or closed, with the branch at the last of their heads, or whose branch
+ * never opened one and whose issue is closed, is reported DEAD
  * and holds nothing, so an entry nobody pruned costs
  * a line of output rather than a file nobody may ever work on again.
  *
@@ -59,6 +61,7 @@
  * | `refreshRefs` fetch           | `fetched: false`, an input | 2 (critical) |
  * | `rev-parse origin/<owner>`    | UNMEASURED unless fetched | 2 (critical) |
  * | `pullsForBranch` via gh       | null -> UNMEASURED  | —           |
+ * | `issueState` via gh           | null -> stays LIVE  | #4504       |
  * | `headsIn` open/merged listing | null -> nothing dropped | #3596   |
  * | `readFromRemote` ref resolve  | UNMEASURED          | 5 (high)    |
  * | `readFromRemote` dir listing  | absent only on a resolved ref | 5 (high) |
@@ -279,6 +282,24 @@ function pullsForBranch(slug: string, branch: string): PullState[] | null {
 }
 
 /**
+ * Whether every issue in `issues` is closed: `true` only then. `false` when one is open, `null` when
+ * any could not be read or `issues` is empty. An unread issue is not a closed one, so `null` keeps
+ * the owner LIVE, as it was before this lookup existed (#4504). One `gh api` call per issue.
+ */
+function issueState(slug: string, issues: readonly number[]): boolean | null {
+  if (issues.length === 0) return null;
+  let anyOpen = false;
+  for (const n of issues) {
+    const r = spawnSync("gh", ["api", `repos/${slug}/issues/${n}`, "--jq", ".state"], { encoding: "utf-8" });
+    if (r.status !== 0) return null;
+    const state = r.stdout.trim().toLowerCase();
+    if (state === "open") anyOpen = true;
+    else if (state !== "closed") return null;
+  }
+  return !anyOpen;
+}
+
+/**
  * Heads of the pull requests in `state`, or `null` when the tracker was not read in full. A listing
  * that fills its `limit` may have more behind it, so it is `null` too: the caller only ever drops on
  * a complete reading.
@@ -354,7 +375,7 @@ function mergedOwners(project: string, owners: readonly string[], fetched: boole
 type MergedOwners = { owners: Set<string>; unread: string | null };
 
 /**
- * Which of `owners` are still being worked on.
+ * Which of the owners named by `claims` are still being worked on.
  *
  * Asked per declared owner rather than by listing every branch or every open
  * pull request, because the registry has a handful of entries and the remote
@@ -364,7 +385,7 @@ type MergedOwners = { owners: Set<string>; unread: string | null };
  *
  * {@link ownerState} holds the decision and the evidence for it, including
  * the two git-only rules that were tried first and the measurement that
- * killed the second. Nothing here decides anything; it gathers three inputs
+ * killed the second. Nothing here decides anything; it gathers four inputs
  * per owner and hands them over.
  *
  * ## `fetched` is load-bearing, and the first version of this was a fail-open
@@ -384,11 +405,12 @@ type MergedOwners = { owners: Set<string>; unread: string | null };
  */
 function ownerLiveness(
   project: string,
-  owners: readonly string[],
+  claims: readonly FileClaim[],
   fetched: boolean,
 ): { live: Set<string>; unmeasured: Map<string, string> } {
   const live = new Set<string>();
   const unmeasured = new Map<string, string>();
+  const owners = [...new Set(claims.map(c => c.owner))];
   if (owners.length === 0) return { live, unmeasured };
 
   const origin = git(project, "remote", "get-url", "origin");
@@ -406,7 +428,18 @@ function ownerLiveness(
       unmeasured.set(owner, `git could not read origin/${owner}, so its tip is unknown`);
       continue;
     }
-    const { state, why } = ownerState(pullsForBranch(slug, owner), t.tip !== null, fetched, t.tip);
+    const pulls = pullsForBranch(slug, owner);
+    // Only a branch on the remote that never opened a pull request asks the tracker about its
+    // issues (#4504), and only when every claim of the owner names one: a claim with no issue
+    // cannot be shown over, so the owner stays LIVE.
+    let issueClosed: boolean | null = null;
+    if (pulls !== null && pulls.length === 0 && t.tip !== null) {
+      const mine = claims.filter(c => c.owner === owner);
+      if (mine.every(c => c.issue !== undefined)) {
+        issueClosed = issueState(slug, [...new Set(mine.map(c => c.issue as number))]);
+      }
+    }
+    const { state, why } = ownerState(pulls, t.tip !== null, fetched, t.tip, issueClosed);
     if (state === "live") live.add(owner);
     else if (state === "unmeasured") unmeasured.set(owner, why);
   }
@@ -803,7 +836,7 @@ if (import.meta.main) {
         console.log("Not reporting these paths free: an unreadable registry is not an empty one.");
         process.exit(REFUSE_EXIT);
       }
-      const { live, unmeasured } = ownerLiveness(args.project, reading.claims.map(c => c.owner), fetched);
+      const { live, unmeasured } = ownerLiveness(args.project, reading.claims, fetched);
       // An owner whose liveness could not be established must not fall through
       // to "dead". Only the claims on the paths being asked about matter — an
       // unreadable branch elsewhere in the registry is not this caller's
@@ -901,7 +934,7 @@ if (import.meta.main) {
         console.log(`UNMEASURED: ${reading.reason}`);
         process.exit(REFUSE_EXIT);
       }
-      const { live, unmeasured } = ownerLiveness(args.project, reading.claims.map(c => c.owner), fetched);
+      const { live, unmeasured } = ownerLiveness(args.project, reading.claims, fetched);
       // ABSENT and READ-EMPTY print differently on purpose. "Nobody has
       // declared anything" and "there is no registry on this ref yet" lead to
       // different next actions, and one line for both is how a reader stops
