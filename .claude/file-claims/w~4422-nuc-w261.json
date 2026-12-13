@@ -1,0 +1,20 @@
+{
+  "claims": [
+    {
+      "owner": "w/4422-nuc-w261",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-headroom.test.ts",
+        "test/ai-review-ledger-step.test.ts"
+      ],
+      "issue": 4422,
+      "pruned": [
+        ".claude/file-claims/w~3693-nuc-w211.json (#3693): its pull request merged",
+        ".claude/file-claims/w~4397-nuc-w212.json (#4397): its pull request merged",
+        ".claude/file-claims/w~4437-nuc-w258.json (#4437): its pull request merged",
+        ".claude/file-claims/w~4455-rg-w511.json (#4455): its pull request merged"
+      ]
+    }
+  ]
+}
