@@ -503,7 +503,7 @@ describe("AC-C4 (#1601): a finding is anchored by its TEXT, not by a line number
     const unsafe = (file: string) => [
       botComment(5, windowBody([round(5, [recorded(file, 1, "odd path", ANCHOR)])])),
     ];
-    for (const file of ["/etc/hosts-4494-absent", "../4494-absent.ts", "-4494-absent.ts"]) {
+    for (const file of ["/etc/hosts-4494-absent", "../4494-absent.ts", "-4494-absent.ts", "lib/4494-absent.ts:12", "lib/4494-absent/"]) {
       const r = runCarry({ list: unsafe(file), files: { "lib/other.ts": "x\n" }, changedFiles: ["lib/other.ts"] });
       expect(r.carried, `${file} left the pull request by spelling alone`).toHaveLength(1);
     }

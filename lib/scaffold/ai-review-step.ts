@@ -7367,7 +7367,7 @@ carry_note() {
 # symlink; a path the list names (a deletion still made); a quoted list line.
 anchor_left_pr() {
   alp=\$1
-  case "\${alp}" in ""|-*|/*|./*|*//*|*/./*|*..*) return 1 ;; esac
+  case "\${alp}" in ""|-*|/*|./*|*//*|*/./*|*..*|*:*|*/) return 1 ;; esac
   a_f="\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-}"
   if [ ! -s "\${a_f}" ] || [ ! -r "\${a_f}" ]; then return 1; fi
   # Walk the components: a symlinked parent makes the path's absence a fact
