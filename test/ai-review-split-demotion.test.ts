@@ -17,6 +17,7 @@ import {
 } from "../lib/ai-review-split";
 import { VERIFIER_GROUP_SIZE } from "../lib/finding-jury";
 import { carryKey } from "../lib/ai-review-rounds";
+import { replyBody } from "../scripts/ai-review-reply";
 import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_FINDINGS_KEY,
@@ -1035,5 +1036,60 @@ describe("#4521: a split reply that names a finding's digest demotes that key on
     // the jq the carry step runs, run here: it reads the number and ignores what follows
     const jq = Bun.spawnSync(["jq", "-r", 'scan("(?i)split to #([0-9]+)")[0]'], { stdin: new TextEncoder().encode(JSON.stringify(named(0).body)) });
     expect(new TextDecoder().decode(jq.stdout).trim()).toBe("1125");
+  });
+});
+
+describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 round 12), one condition at a time", () => {
+  // The shape: the thread was posted at LINE under the old wording and split to #3876, whose body quotes LINE;
+  // a later head moved the same line text to MOVED and the reviewer re-raised it in new words.
+  const MOVED = LINE + 175;
+  const TEXT = "const carrier = isCarrier(issue.body);";
+  const held = finding({ summary: "the old wording of the carrier point" });
+  const raised = finding({ summary: "the new wording of the carrier point", line: MOVED });
+  // The reply as `ai-review-reply --split` writes it: the current line and the posted one (#4305).
+  const splitReply = replyBody(
+    { mode: "reply", repo: "o/r", pr: 1, thread: "T1", word: "Intentional", reason: "ruled out of this PR", population: null, split: 3876 },
+    `${FILE}:${MOVED}, ${FILE}:${LINE}`,
+  );
+  const open = { state: "open", author: ACCOUNT, body: `The carrier point, ${FILE}:${LINE}.` };
+
+  function gate(o: { reply?: string; issue?: typeof open; verifier?: ((f: unknown, k: string) => boolean) | undefined }) {
+    const text = JSON.stringify([
+      {
+        id: "T1",
+        isResolved: true,
+        body: threadBody(held, carryKey(held, TEXT)),
+        replies: [{ body: o.reply ?? "Intentional: split to #3876", bot: false, login: ACCOUNT }],
+        issues: { "3876": o.issue ?? open },
+      },
+    ]);
+    return splitDemotionFromThreads(text, ACCOUNT, () => TEXT, o.verifier)(raised);
+  }
+
+  test("1: no ballot (the review run gathered none): the reworded point keeps blocking, and the reason says why", () => {
+    const d = gate({ verifier: undefined });
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("(no verifier)");
+  });
+
+  test("2: confirmed same finding, but the reply quotes no line and the issue quotes the old one: refused on file:line", () => {
+    const d = gate({ verifier: () => true });
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("quotes this file:line");
+  });
+
+  test("3: confirmed, and the reply quotes the current line and the posted one, as `ai-review-reply --split` writes it (#4305): demotes", () => {
+    const d = gate({ verifier: () => true, reply: splitReply });
+    expect(d.demote).toBe(true);
+    expect(d.reason).toContain("the reply quotes");
+  });
+
+  test("4: the same, with #3876 closed or the verifier answering anything but true: blocks again", () => {
+    const reply = splitReply;
+    expect(gate({ verifier: () => true, reply, issue: { ...open, state: "closed" } }).demote).toBe(false);
+    const denied = gate({ verifier: () => false, reply });
+    expect(denied.demote).toBe(false);
+    expect(denied.reason).toContain("(not confirmed)");
+    expect(gate({ verifier: (() => "yes") as never, reply }).demote).toBe(false);
   });
 });
