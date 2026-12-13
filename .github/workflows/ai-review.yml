@@ -1,4 +1,4 @@
-# generated-sha: 7e34cdc7da2558ab
+# generated-sha: 4ef3c6b4bf29c8f7
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1280,23 +1280,21 @@ jobs:
           anchor_left_pr() {
             alp=$1
             case "${alp}" in ""|-*|/*|*..*) return 1 ;; esac
-            alp_list="${AI_REVIEW_CHANGED_FILES_PATH:-}"
-            if [ -z "${alp_list}" ] || [ ! -s "${alp_list}" ]; then return 1; fi
-            alp_prefix=.
-            alp_rest=${alp}
-            while [ -n "${alp_rest}" ]; do
-              alp_part=${alp_rest%%/*}
-              case "${alp_rest}" in */*) alp_rest=${alp_rest#*/} ;; *) alp_rest= ;; esac
-              alp_prefix="${alp_prefix}/${alp_part}"
-              if [ -L "${alp_prefix}" ]; then return 1; fi
+            alp_f="${AI_REVIEW_CHANGED_FILES_PATH:-}"
+            if [ -z "${alp_f}" ] || [ ! -s "${alp_f}" ]; then return 1; fi
+            alp_p=.
+            alp_r=${alp}
+            while [ -n "${alp_r}" ]; do
+              alp_n=${alp_r%%/*}
+              case "${alp_r}" in */*) alp_r=${alp_r#*/} ;; *) alp_r= ;; esac
+              alp_p="${alp_p}/${alp_n}"
+              if [ -L "${alp_p}" ]; then return 1; fi
             done
             if [ -e "./${alp}" ]; then return 1; fi
-            alp_cr=$(printf '\r')
-            while IFS= read -r alp_line || [ -n "${alp_line}" ]; do
-              alp_line=${alp_line%"${alp_cr}"}
-              case "${alp_line}" in '"'*) return 1 ;; esac
-              if [ "${alp_line}" = "${alp}" ]; then return 1; fi
-            done < "${alp_list}"
+            while IFS= read -r alp_l || [ -n "${alp_l}" ]; do
+              case "${alp_l}" in *[[:cntrl:]]*|'"'*) return 1 ;; esac
+              if [ "${alp_l}" = "${alp}" ]; then return 1; fi
+            done < "${alp_f}"
             return 0
           }
 
@@ -1661,8 +1659,8 @@ jobs:
             carry_unmeasured "the cited lines could not be compared against this commit, so no finding could be shown to be resolved or unresolved."
           fi
           if ! dropped_files=$(jq -rs --argjson base "${flat}" '
-              [ range(0; ($base | length)) as $i | select((.[$i] // {}).left == true) | ($base[$i].file // "(no file)" | tostring | gsub("[\r\n]"; " ")) ]
-              | if length == 0 then empty else "\(length)\t\(unique | join(", "))" end
+              [ range(0; ($base | length)) as $i | select(.[$i].left == true) | ($base[$i].file // "(no file)" | tostring | gsub("[\r\n]"; " ")) ]
+              | if length == 0 then empty else "\(length) \(unique | join(", "))" end
             ' "${texts}" 2>/dev/null); then
             dropped_files=
           fi
@@ -1725,9 +1723,8 @@ jobs:
               printf '%s' "${carried}" | jq -r '.[] | "  - [round \(.round // "unknown" | tostring | gsub("[\r\n]"; " "))] \(.file // "(no file)" | tostring | gsub("[\r\n]"; " ")):\(.line // "?" | tostring | gsub("[\r\n]"; " ")) [\(.severity // "unknown" | tostring | gsub("[\r\n]"; " "))] — \(.summary // "(no summary)" | tostring | gsub("[\r\n]"; " "))\(if ((.carry_id // "") | tostring | test("^[0-9a-f]{12}$")) then " [finding id " + .carry_id + "]" else "" end)"'
             fi
             if [ -n "${dropped_files}" ]; then
-              dropped_tab=$(printf '\t')
               printf '\n'
-              printf 'Dropped %s finding(s) whose file left the pull request (absent from this checkout and not among its changed files), so they are not listed and are not yours to check: %s\n' "${dropped_files%%"${dropped_tab}"*}" "${dropped_files#*"${dropped_tab}"}"
+              printf 'Dropped %s finding(s) whose file left this pull request, not yours to check: %s\n' "${dropped_files%% *}" "${dropped_files#* }"
             fi
           } >> "${AI_REVIEW_CARRY_PATH}"
 

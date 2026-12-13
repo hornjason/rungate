@@ -7361,28 +7361,26 @@ carry_note() {
 anchor_left_pr() {
   alp=\$1
   case "\${alp}" in ""|-*|/*|*..*) return 1 ;; esac
-  alp_list="\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-}"
-  if [ -z "\${alp_list}" ] || [ ! -s "\${alp_list}" ]; then return 1; fi
+  alp_f="\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-}"
+  if [ -z "\${alp_f}" ] || [ ! -s "\${alp_f}" ]; then return 1; fi
   # Walk the components: a symlinked parent makes the path's absence a fact
   # about somewhere else, not about this checkout.
-  alp_prefix=.
-  alp_rest=\${alp}
-  while [ -n "\${alp_rest}" ]; do
-    alp_part=\${alp_rest%%/*}
-    case "\${alp_rest}" in */*) alp_rest=\${alp_rest#*/} ;; *) alp_rest= ;; esac
-    alp_prefix="\${alp_prefix}/\${alp_part}"
-    if [ -L "\${alp_prefix}" ]; then return 1; fi
+  alp_p=.
+  alp_r=\${alp}
+  while [ -n "\${alp_r}" ]; do
+    alp_n=\${alp_r%%/*}
+    case "\${alp_r}" in */*) alp_r=\${alp_r#*/} ;; *) alp_r= ;; esac
+    alp_p="\${alp_p}/\${alp_n}"
+    if [ -L "\${alp_p}" ]; then return 1; fi
   done
   if [ -e "./\${alp}" ]; then return 1; fi
   # A loop and not \`tr | grep -q\`: under \`pipefail\` a \`grep -q\` that matches
   # early can leave the pipeline failed by SIGPIPE, which would read a LISTED
   # path as unlisted and drop its finding.
-  alp_cr=\$(printf '\\r')
-  while IFS= read -r alp_line || [ -n "\${alp_line}" ]; do
-    alp_line=\${alp_line%"\${alp_cr}"}
-    case "\${alp_line}" in '"'*) return 1 ;; esac
-    if [ "\${alp_line}" = "\${alp}" ]; then return 1; fi
-  done < "\${alp_list}"
+  while IFS= read -r alp_l || [ -n "\${alp_l}" ]; do
+    case "\${alp_l}" in *[[:cntrl:]]*|'"'*) return 1 ;; esac
+    if [ "\${alp_l}" = "\${alp}" ]; then return 1; fi
+  done < "\${alp_f}"
   return 0
 }
 
@@ -7924,8 +7922,8 @@ fi
 # request, for the one line the carry file keeps of them. A read that fails
 # leaves the line off; it never changes what was carried.
 if ! dropped_files=\$(jq -rs --argjson base "\${flat}" '
-    [ range(0; (\$base | length)) as \$i | select((.[\$i] // {}).left == true) | (\$base[\$i].${AI_REVIEW_FINDING_FIELDS.file} // "(no file)" | tostring | gsub("[\\r\\n]"; " ")) ]
-    | if length == 0 then empty else "\\(length)\\t\\(unique | join(", "))" end
+    [ range(0; (\$base | length)) as \$i | select(.[\$i].left == true) | (\$base[\$i].${AI_REVIEW_FINDING_FIELDS.file} // "(no file)" | tostring | gsub("[\\r\\n]"; " ")) ]
+    | if length == 0 then empty else "\\(length) \\(unique | join(", "))" end
   ' "\${texts}" 2>/dev/null); then
   dropped_files=
 fi
@@ -8033,9 +8031,8 @@ carry_state '${AI_REVIEW_CARRY_READ}'
   fi
   # #4494. Never a finding to check: its file is not in this pull request.
   if [ -n "\${dropped_files}" ]; then
-    dropped_tab=\$(printf '\\t')
     printf '\\n'
-    printf 'Dropped %s finding(s) whose file left the pull request (absent from this checkout and not among its changed files), so they are not listed and are not yours to check: %s\\n' "\${dropped_files%%"\${dropped_tab}"*}" "\${dropped_files#*"\${dropped_tab}"}"
+    printf 'Dropped %s finding(s) whose file left this pull request, not yours to check: %s\\n' "\${dropped_files%% *}" "\${dropped_files#* }"
   fi
 } >> "\${${AI_REVIEW_CARRY_PATH_VAR}}"
 
