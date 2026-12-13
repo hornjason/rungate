@@ -436,12 +436,12 @@ export function splitDemotionFromThreads(
         if (confirmed) mine.push({ thread, byId: null, byCheck: true });
         else if (thread.named.length > 0) {
           // #4416: a single-key thread is named too; fleetglass #783 round 12 was refused on one and the reason said nothing of it.
-          notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the same-finding check did not confirm this finding is the one the thread's other ${heldKeys.length} key(s) hold (not confirmed)`);
+          notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the same-finding check did not confirm this finding is ${thread.keys.length === 1 ? "the one finding the thread holds" : `the one the thread's other ${heldKeys.length} key(s) hold`} (not confirmed)`);
         }
       }
     } else if (anchor !== null) {
       for (const thread of threads) {
-        if (thread.named.length > 0 && !mine.some(m => m.thread === thread) && thread.keys.every(k => anchorOnlyKey(k) === anchor)) {
+        if (thread.named.length > 0 && thread.keys.every(k => anchorOnlyKey(k) === anchor)) {
           notSelected.push(`thread ${thread.id ?? "(unnamed)"} holds ${thread.keys.length} key(s) at this file and line text, and no same-finding verifier was passed, so none is demoted (no verifier)`);
         }
       }

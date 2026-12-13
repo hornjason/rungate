@@ -17,6 +17,7 @@ import {
 } from "../lib/ai-review-split";
 import { VERIFIER_GROUP_SIZE } from "../lib/finding-jury";
 import { carryKey } from "../lib/ai-review-rounds";
+import { replyBody } from "../scripts/ai-review-reply";
 import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_FINDINGS_KEY,
@@ -958,6 +959,11 @@ describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 r
   const TEXT = "const carrier = isCarrier(issue.body);";
   const held = finding({ summary: "the old wording of the carrier point" });
   const raised = finding({ summary: "the new wording of the carrier point", line: MOVED });
+  // The reply as `ai-review-reply --split` writes it: the current line and the posted one (#4305).
+  const splitReply = replyBody(
+    { mode: "reply", repo: "o/r", pr: 1, thread: "T1", word: "Intentional", reason: "ruled out of this PR", population: null, split: 3876 },
+    `${FILE}:${MOVED}, ${FILE}:${LINE}`,
+  );
   const open = { state: "open", author: ACCOUNT, body: `The carrier point, ${FILE}:${LINE}.` };
 
   function gate(o: { reply?: string; issue?: typeof open; verifier?: ((f: unknown, k: string) => boolean) | undefined }) {
@@ -986,13 +992,13 @@ describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 r
   });
 
   test("3: confirmed, and the reply quotes the current line and the posted one, as `ai-review-reply --split` writes it (#4305): demotes", () => {
-    const d = gate({ verifier: () => true, reply: `Intentional: split to #3876: ${FILE}:${MOVED}, ${FILE}:${LINE}` });
+    const d = gate({ verifier: () => true, reply: splitReply });
     expect(d.demote).toBe(true);
     expect(d.reason).toContain("the reply quotes");
   });
 
   test("4: the same, with #3876 closed or the verifier answering anything but true: blocks again", () => {
-    const reply = `Intentional: split to #3876: ${FILE}:${MOVED}, ${FILE}:${LINE}`;
+    const reply = splitReply;
     expect(gate({ verifier: () => true, reply, issue: { ...open, state: "closed" } }).demote).toBe(false);
     const denied = gate({ verifier: () => false, reply });
     expect(denied.demote).toBe(false);
