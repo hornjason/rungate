@@ -393,7 +393,7 @@ export async function runRepoRailsOne(
       try {
         watcher = Bun.spawn(
           ["sh", "-c", `while kill -0 "$1" 2>/dev/null; do sleep ${REPORAILS_WATCH_INTERVAL_S}; done; ${REPORAILS_SWEEP_SH}`, "sh", String(process.pid)],
-          { env: { ...sweepEnv(tag, "KILL"), [REPORAILS_TAG_ENV]: tag }, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+          { env: { ...sweepEnv(tag, "KILL"), [REPORAILS_TAG_ENV]: tag }, stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true },
         );
         watcher.unref();
       } catch {

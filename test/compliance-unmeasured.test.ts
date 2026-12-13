@@ -496,6 +496,12 @@ describe("#4487: a caller ended by a signal leaves no process of the RepoRails c
     expect(r.survived, `grandchild ${r.grandchild} outlived a group SIGTERM`).toBe(false);
   }, 30_000);
 
+  test("(c2) SIGKILL to the caller's whole process group: the grandchild is gone within 2 s", async () => {
+    // Nothing in the group survives to react, so only a watcher outside it can sweep.
+    const r = await outlives((c) => process.kill(-c.pid, "SIGKILL"), 30_000);
+    expect(r.survived, `grandchild ${r.grandchild} outlived a group SIGKILL`).toBe(false);
+  }, 30_000);
+
   test("(d) control: the timeout still reads null with the setsid grandchild gone", async () => {
     // The caller is left alone; the 1 s timer ends the check and the caller exits.
     const r = await outlives(() => {}, 1_000, "null");
