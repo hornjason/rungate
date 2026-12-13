@@ -347,11 +347,12 @@ describe("ai-review-reply --list (#3848)", () => {
     ["a run that ended failure", { runs: [{ name: "AI Review", status: "completed", conclusion: "failure", id: 4 }] }],
     ["a run that was cancelled", { runs: [{ name: "AI Review", status: "completed", conclusion: "cancelled", id: 4 }] }],
     ["a success run with no measured round", { noRound: true }],
-  ])("a head covered by no review (%s) is refused as UNMEASURED, not listed clear", (_why, opts) => {
+  ])("a head covered by no review (%s) is refused as NOT COVERED, not listed clear", (_why, opts) => {
     const r = run(["--list"], { threads: [], ...opts });
     expect(r.code).not.toBe(0);
-    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).toContain("ai-review-reply: NOT COVERED: ");
     expect(r.out).not.toContain("no thread owes a reply");
+    expect(r.out).not.toContain("UNMEASURED");
     // #4483: the status description already carries the remedy; the reply adds none of its own.
     expect(r.out.split("unchanged-diff commit").length - 1).toBe(1);
     expect(r.out).not.toContain("not replayed");
@@ -978,11 +979,22 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("T0 lib/x.ts:10 Open one reply");
     expect(r.out).toContain("T1 lib/x.ts:11 Open two resolve (answered)");
-    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).toContain("ai-review-reply: NOT COVERED: ");
     expect(r.out.toLowerCase()).toContain("push");
     // #4483: the remedy says why a re-run is no remedy, so the word stays; the advice to re-run does not.
     expect(r.out.toLowerCase()).not.toContain("re-run the review");
     expect(r.out).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  // #4542: a failed thread read on a not-covered head names why the threads were not read, then the head line.
+  test("a thread read that fails on a not-covered head names both, the thread read first", () => {
+    const r = run(["--list"], { threads: [{ title: "Open one" }], runs: FAILED, threadsFail: true });
+    expect(r.code).toBe(1);
+    const thread = r.out.indexOf("UNMEASURED: review threads not read");
+    const head = r.out.indexOf("ai-review-reply: NOT COVERED: ");
+    expect(thread).toBeGreaterThanOrEqual(0);
+    expect(head).toBeGreaterThan(thread);
     expect(r.out).not.toContain("no thread owes a reply");
   });
 

@@ -221,6 +221,13 @@ function refuse(message: string): number {
   return REPLY_REFUSED;
 }
 
+/** #4542: a thread read that failed on an uncovered head names why the threads were not read, then the uncovered line. */
+function refuseThreads(uncovered: string | null, threadReason: string): number {
+  if (uncovered === null) return refuse(threadReason);
+  console.error(`ai-review-reply: ${threadReason}`);
+  return refuse(uncovered);
+}
+
 /**
  * `--list` (#4289, CRC-B8). The all-clear prints only for a head whose review
  * finished AND covered it, and whose finding threads are all answered and
@@ -250,14 +257,14 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
     // #4305: a head no review covered is where a finding gets split, and the split needs the thread ids, so
     // the open threads are listed before the refusal. The all-clear is never printed on this path.
     uncovered =
-      covered.write && covered.state !== "success" ? `UNMEASURED: ${covered.description}` : null;
+      covered.write && covered.state !== "success" ? `NOT COVERED: ${covered.description}` : null;
   }
   const read = readThreads(args.repo, args.pr);
-  if (!("threads" in read)) return refuse(uncovered ?? `review threads not read: ${read.reason}`);
+  if (!("threads" in read)) return refuseThreads(uncovered, `UNMEASURED: review threads not read: ${read.reason}`);
   // #4411: --all names every finding thread by index and id, so a brief's "finding N" maps to a thread.
   if (args.all) {
     const every = findingThreadStates(read.threads, citedTextReader(args.repo, args.pr, sha));
-    if (every.status === "UNMEASURED") return refuse(uncovered ?? `UNMEASURED: threads not read: ${every.reason}`);
+    if (every.status === "UNMEASURED") return refuseThreads(uncovered, `UNMEASURED: threads not read: ${every.reason}`);
     if (every.entries.length === 0 && uncovered === null) console.log("ai-review-reply: no finding thread on this PR.");
     for (const e of every.entries) {
       const t = e.thread;
@@ -267,7 +274,7 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
     return uncovered === null ? 0 : refuse(uncovered);
   }
   const open = openFindingLines(read.threads, citedTextReader(args.repo, args.pr, sha));
-  if (open.status === "UNMEASURED") return refuse(uncovered ?? `UNMEASURED: threads not read: ${open.reason}`);
+  if (open.status === "UNMEASURED") return refuseThreads(uncovered, `UNMEASURED: threads not read: ${open.reason}`);
   if (open.lines.length === 0 && uncovered === null) console.log("ai-review-reply: no thread owes a reply.");
   for (const line of open.lines) console.log(line);
   if (open.lines.length > 0) console.log(SPLIT_HINT);
