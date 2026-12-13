@@ -9,7 +9,13 @@
  *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>" \
  *     [--population <N>,<M> --search "<text>"]
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
- *     --word Intentional --split <N> --reason "<text>"
+ *     --word Intentional --split <N> [--key <position|digest>] --reason "<text>"
+ *
+ * `--key` (#4521) is for a thread that holds several distinct findings at one
+ * line: it is the finding's 1-based position in the comment or the 12 hex digits
+ * of its key (`findingId`), and the reply writes `split to #N (finding <digest>)`.
+ * The gate then demotes that key alone, with no verifier, and the thread's other
+ * keys keep blocking. A key that matches nothing on the thread posts nothing.
  *
  * `--split <N>` (#4305, CRC-N4) is for a finding a Decisions ruling split into
  * its own open issue #N. It posts the reply the split gate reads
@@ -43,6 +49,7 @@ import {
   SAME_FINDING_BALLOT_DIR_VAR,
   type SameFindingVerifier,
   findingFromThreadKey,
+  findingId,
   sameFindingVerifierFromBallots,
   splitDemotionFromThreads,
 } from "../lib/ai-review-split";
@@ -83,6 +90,8 @@ type Args =
       population: { sites: number; defective: number; search: string } | null;
       /** #4305: the open successor issue the finding was split into. */
       split: number | null;
+      /** #4521: the finding a split on a shared thread names: its 1-based position, or the 12-hex digest of its key. */
+      key: string | null;
     }
   | { error: string };
 
@@ -97,6 +106,7 @@ export function parseArgs(argv: string[]): Args {
   let population: string | null = null;
   let search: string | null = null;
   let split: string | null = null;
+  let key: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--list") {
@@ -117,6 +127,7 @@ export function parseArgs(argv: string[]): Args {
     else if (a === "--population") population = v;
     else if (a === "--search") search = v;
     else if (a === "--split") split = v;
+    else if (a === "--key") key = v;
     else return { error: `unknown argument ${a}` };
   }
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: "--repo owner/name is required" };
@@ -125,7 +136,7 @@ export function parseArgs(argv: string[]): Args {
 
   if (all && !list) return { error: "--all goes with --list: it lists every finding thread, resolved ones too" };
   if (list) {
-    if (thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null) {
+    if (thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null || key !== null) {
       return { error: "--list takes no other argument: one thing per call" };
     }
     return { mode: "list", repo, pr: n, all };
@@ -155,13 +166,26 @@ export function parseArgs(argv: string[]): Args {
     if (canonical !== "Intentional") return { error: "--split goes with --word Intentional: a split leaves the finding for now, and that is what Intentional says" };
     if (parsed !== null) return { error: "--split and --population do not go together" };
   }
-  return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed, split: splitIssue };
+  if (key !== null) {
+    if (split === null) return { error: "--key goes with --split: it names which finding on a shared thread the split is for" };
+    // A 12-hex digest, or a 1-based position. A twelve-digit position cannot be one: no thread holds that many findings.
+    if (!FINDING_DIGEST_ARG.test(key) && !/^[1-9]\d{0,5}$/.test(key)) {
+      return { error: `--key is a finding's 1-based position or the 12 hex digits of its digest, got ${JSON.stringify(key)}` };
+    }
+  }
+  return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed, split: splitIssue, key };
 }
 
+const FINDING_DIGEST_ARG = /^[0-9a-f]{12}$/i;
+
 /** The reply's body: `<Word>: <reason>`, then the population line when given. */
-export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string): string {
+export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string, digest?: string): string {
   // The gate reads `split to #N` and, from the reply or the issue, the thread's `file:line` (#4226): write both.
-  if (a.split !== null && quoted !== undefined) return `${a.word}: split to #${a.split} (${quoted}): ${a.reason}`;
+  // #4521: on a shared thread the digest of the one finding split comes straight after the number.
+  if (a.split !== null && quoted !== undefined) {
+    const named = digest === undefined ? "" : ` (finding ${digest})`;
+    return `${a.word}: split to #${a.split}${named} (${quoted}): ${a.reason}`;
+  }
   const head = `${a.word}: ${a.reason}`;
   return a.population === null
     ? head
@@ -325,6 +349,22 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
     if ("reason" in asKey) return refuse(asKey.reason);
     targets.push(asKey);
   }
+  // #4521: `--key` names the one finding the reply splits, and the reply writes its digest. The gate then demotes
+  // that key alone, with no verifier, so the thread is judged as the one key it names; the others keep blocking.
+  let digest: string | undefined;
+  if (args.key !== null) {
+    const at = FINDING_DIGEST_ARG.test(args.key)
+      ? keys.findIndex(k => findingId(k) === args.key!.toLowerCase())
+      : Number(args.key) - 1;
+    const chosen = keys[at];
+    if (chosen === undefined) {
+      return refuse(
+        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${keys.length} (${keys.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}): nothing is posted`,
+      );
+    }
+    digest = findingId(chosen);
+    targets.splice(0, targets.length, targets[at]!);
+  }
   const shared = targets.length > 1;
   const { finding } = targets[0]!;
 
@@ -334,7 +374,7 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
     .filter((n, i, all): n is number => n !== null && all.indexOf(n) === i)
     .map(n => `${finding.file}:${n}`)
     .join(", ");
-  const body = replyBody(args, quoted === "" ? `${finding.file}:${finding.line}` : quoted);
+  const body = replyBody(args, quoted === "" ? `${finding.file}:${finding.line}` : quoted, digest);
   if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
 
   const gateOver = (threads: SplitReadThread[], target = targets[0]!, verifier?: SameFindingVerifier) => {
@@ -397,6 +437,9 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
   const after = gateOver(reread.threads);
   if (!after.demote) return refuse(`reply posted, but the split gate does not demote on the re-read: ${after.reason}`);
   console.log(`ai-review-reply: split reply posted on ${args.thread}; split gate demote: true: ${after.reason}`);
+  if (digest !== undefined && keys.length > 1) {
+    console.log(`  finding ${digest} is demoted; the thread's other ${keys.length - 1} finding(s) keep blocking until a reply names them too`);
+  }
   return 0;
 }
 

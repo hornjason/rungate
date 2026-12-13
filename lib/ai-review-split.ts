@@ -59,13 +59,29 @@ import {
 /** `split to #N`, as the carry step's jq reads it. */
 const SPLIT_TO = /split to #(\d+)/gi;
 
+/**
+ * #4521: the digest a split reply writes to name the one finding it splits, `(finding <12 hex>)` straight
+ * after `split to #N`. The 12 hex are `findingId` of the key, so the reply is checked against the key itself.
+ */
+const FINDING_DIGEST = /^\s*\(finding ([0-9a-f]{12})\)/i;
+
+/** The issues a set of replies names, and the text each owns (#4226). */
+interface SplitScope {
+  named: string[];
+  replyTexts: Record<string, string[]>;
+}
+
 interface SplitThread {
   id: string | null;
   keys: string[];
-  /** Issue numbers named by a pipeline-account reply. */
+  /** Issue numbers named by a pipeline-account reply that names no digest. */
   named: string[];
   /** #4226: the pipeline-account reply texts that name each issue, so a reply's own `file:line` can be read. */
   replyTexts: Record<string, string[]>;
+  /** #4521: replies that name a digest, by lowercase digest: each is about the one key whose `findingId` it is. */
+  digested: Record<string, SplitScope>;
+  /** Whether any pipeline-account reply names an issue, digest or not. */
+  anyNamed: boolean;
   issues: Record<string, { state?: unknown; body?: unknown; author?: unknown; pullRequest?: unknown }>;
 }
 
@@ -314,6 +330,8 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
     if (keys.length === 0) continue;
     const named: string[] = [];
     const replyTexts: Record<string, string[]> = {};
+    const digested: Record<string, SplitScope> = {};
+    let anyNamed = false;
     if (Array.isArray(node.replies)) {
       for (const r of node.replies) {
         if (r === null || typeof r !== "object") continue;
@@ -325,8 +343,16 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
         const marks = [...reply.body.matchAll(SPLIT_TO)];
         marks.forEach((m, i) => {
           const n = String(m[1]);
-          if (!named.includes(n)) named.push(n);
-          (replyTexts[n] ??= []).push((reply.body as string).slice(m.index ?? 0, marks[i + 1]?.index ?? undefined));
+          anyNamed = true;
+          const text = (reply.body as string).slice(m.index ?? 0, marks[i + 1]?.index ?? undefined);
+          const rest = text.slice(m[0].length);
+          const digest = FINDING_DIGEST.exec(rest)?.[1]?.toLowerCase();
+          // #4521: a reply naming a digest is about that one key and is read apart from the plain ones; a
+          // digest no key on the thread has is never read as a plain reply, so it demotes nothing.
+          const scope: SplitScope =
+            digest === undefined ? { named, replyTexts } : (digested[digest] ??= { named: [], replyTexts: {} });
+          if (!scope.named.includes(n)) scope.named.push(n);
+          (scope.replyTexts[n] ??= []).push(text);
         });
       }
     }
@@ -334,7 +360,7 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
       node.issues !== null && typeof node.issues === "object" && !Array.isArray(node.issues)
         ? (node.issues as SplitThread["issues"])
         : {};
-    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, named, replyTexts, issues });
+    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, named, replyTexts, digested, anyNamed, issues });
   }
   return threads;
 }
@@ -366,9 +392,19 @@ export function splitDemotionFromThreads(
     // shared by several keys is put to the verifier below (#4356), never taken
     // by key alone. A `carries` id is added below only where a verifier
     // confirms it (#3979).
-    const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true }> = threads
+    const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true; byDigest?: string }> = threads
       .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));
+    // #4521: a reply that writes `(finding <digest>)` names the one key whose `findingId` that is. It selects a
+    // thread for THIS key only when this key is on it and the digest is its own: no verifier is needed, since the
+    // reply says which finding it split, and the thread's other keys are untouched by it. The view carries only
+    // that digest's replies, so a plain reply beside it neither lends nor borrows a split.
+    const ownDigest = findingId(key);
+    for (const thread of threads) {
+      const scope = thread.digested[ownDigest];
+      if (scope === undefined || !thread.keys.includes(key)) continue;
+      mine.push({ thread: { ...thread, named: scope.named, replyTexts: scope.replyTexts }, byId: null, byDigest: ownDigest });
+    }
     // #4089: an earlier round's thread at this finding's file and line text
     // (`anchorOnlyKey` equal) is selected only where the verifier answers
     // exactly `true` for a key it holds. A thread SHARED with other finding
@@ -471,12 +507,12 @@ export function splitDemotionFromThreads(
     // on a thread selected above is a split ATTEMPT; the caller prints the
     // reason of a refused one.
     const splitReplied =
-      threads.some(t => t.named.length > 0 && t.keys.includes(key)) || mine.some(m => m.thread.named.length > 0);
+      threads.some(t => t.anyNamed && t.keys.includes(key)) || mine.some(m => m.thread.named.length > 0);
     if (mine.length === 0) {
       const shared = notSelected.length === 0 ? "" : `; on a shared thread this key stays blocking: ${notSelected.join("; ")}`;
       return { demote: false, reason: `no thread carries this finding's key alone${shared}`, splitReplied };
     }
-    for (const { thread, byId, byCheck } of mine) {
+    for (const { thread, byId, byCheck, byDigest } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
         if (issue === undefined) continue;
@@ -490,7 +526,7 @@ export function splitDemotionFromThreads(
         const quoter = bodyQuotes ? "its body quotes" : "the reply quotes";
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byDigest !== undefined ? `; the reply names this finding by its digest ${byDigest} (#4521)` : byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
         };
       }
     }

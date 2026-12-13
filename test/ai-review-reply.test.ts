@@ -20,7 +20,8 @@ import { join } from "node:path";
 
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { readPipelineAccount } from "../lib/config-readers";
-import { splitDemotionFromThreads } from "../lib/ai-review-split";
+import { findingId, splitDemotionFromThreads, splitTargets } from "../lib/ai-review-split";
+import { parseArgs } from "../scripts/ai-review-reply";
 import { replyDisposition } from "../lib/finding-reply-disposition";
 import {
   AI_REVIEW_THREAD_POPULATION_MARKER,
@@ -715,6 +716,73 @@ describe("ai-review-reply --split (#4305)", () => {
       const r = run(SPLIT, { threads: [shared()], issues: { "4299": { ...openByPipeline, state: "closed" } }, echoPost: true });
       expect(r.code).toBe(1);
       expect(r.posts).toBe(0);
+    });
+  });
+
+  // #4521: a thread holding several DISTINCT findings at one line (fleetglass PR #1108's worker-brief.md:12) is split key by key.
+  describe("--key names the one finding a shared thread's split is for (#4521)", () => {
+    const keyFor = (summary: string) => `scripts/install-hooks.ts\u0000t:${SPLIT_LINE_TEXT}\u0000${summary}`;
+    const SUMMARIES = ["fix at the consumer not the producer", "an approach assessment", "fix at the brief not the producer", "handoff without a push target"];
+    const four = (): Fixture => ({ ...thread(), key: keyFor(SUMMARIES[0]!), extraKeys: SUMMARIES.slice(1).map(keyFor) });
+    const go = (key: string[], over: { threads?: Fixture[] } = {}) =>
+      run([...SPLIT, ...key], { threads: over.threads ?? [four()], issues: { "4299": openByPipeline }, echoPost: true });
+
+    test("--key <position> posts a reply carrying the digest, the gate demotes that key, and the other three are said to keep blocking", () => {
+      const r = go(["--key", "1"]);
+      expect(r.out).not.toContain("holds 4 findings");
+      expect(r.code).toBe(0);
+      expect(r.posts).toBe(1);
+      const digest = findingId(keyFor(SUMMARIES[0]!));
+      expect(r.body).toContain(`split to #4299 (finding ${digest})`);
+      expect(r.body).toContain("scripts/install-hooks.ts:70");
+      expect(r.out).toContain("the thread's other 3 finding(s) keep blocking");
+      expect(r.out).toContain(`the reply names this finding by its digest ${digest}`);
+    });
+
+    test("--key <digest> picks the same finding as its position; the third key's digest names the third", () => {
+      const digest = findingId(keyFor(SUMMARIES[2]!));
+      const r = go(["--key", digest.toUpperCase()]);
+      expect(r.code).toBe(0);
+      expect(r.body).toContain(`split to #4299 (finding ${digest})`);
+      expect(go(["--key", "3"]).body).toContain(`(finding ${digest})`);
+    });
+
+    test("a digest that matches no key on the thread posts nothing", () => {
+      const r = go(["--key", "0123456789ab"]);
+      expect(r.code).toBe(1);
+      expect(r.posts).toBe(0);
+      expect(r.out).toContain("matches no finding on thread T0");
+    });
+
+    test("a position past the last finding, or zero, posts nothing", () => {
+      for (const k of ["5", "0"]) {
+        const r = go(["--key", k]);
+        expect(r.code).toBe(1);
+        expect(r.posts).toBe(0);
+      }
+    });
+
+    test("without --key the thread is handled as at #4356: posted, and with no verifier none is demoted, exit non-zero", () => {
+      const r = go([]);
+      expect(r.code).toBe(1);
+      expect(r.posts).toBe(1);
+      expect(r.body).not.toContain("(finding ");
+      expect(r.out).toContain("no same-finding verifier");
+    });
+
+    test("--key is refused without --split, or when it is not a position or 12 hex digits", () => {
+      const base = ["--thread", "T0", "--word", "Intentional", "--reason", "x", "--repo", "o/r", "--pr", "7"];
+      expect(parseArgs([...base, "--key", "1"])).toEqual({ error: expect.stringContaining("--key goes with --split") });
+      for (const bad of ["abc", "1.5", "-1", "0123456789abc", "01"]) {
+        expect(parseArgs([...base, "--split", "9", "--key", bad])).toEqual({ error: expect.stringContaining("--key is a finding's") });
+      }
+      expect(parseArgs([...base, "--split", "9", "--key", "2"])).toMatchObject({ mode: "reply", key: "2" });
+    });
+
+    test("the reply it posts is one the carry step's scan reads as #4299, and replyDisposition counts", () => {
+      const r = go(["--key", "2"]);
+      expect(splitTargets(r.body ?? "")).toEqual(["4299"]);
+      expect(replyDisposition(r.body ?? "")).not.toBe("UNDECLARED");
     });
   });
 
