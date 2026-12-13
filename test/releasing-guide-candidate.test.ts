@@ -118,20 +118,26 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
   });
 
   test("step 5 runs the release-guard preflight on the accepted SHA after a fetch and before the tag, so a stale base spends no version", () => {
-    const step5 = GUIDE.slice(GUIDE.indexOf("# 5. Tag the SHA"), GUIDE.indexOf("# 6. Wait for the run"));
-    const fetch = step5.search(/git fetch -q origin main --tags|git fetch -q origin --tags/);
-    const guard = step5.indexOf("bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z");
-    const tag = step5.indexOf("git tag -a vX.Y.Z");
-    expect(fetch).toBeGreaterThan(-1);
+    const step5Full = GUIDE.slice(GUIDE.indexOf("# 5. Tag the SHA"), GUIDE.indexOf("# 6. Wait for the run"));
+    // the block's own lines: comment-only lines are dropped so a commented-out call cannot hold a position
+    const block = step5Full.slice(step5Full.indexOf("( set -euo pipefail"));
+    const code = block.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    const open = code.indexOf("( set -euo pipefail");
+    const head = code.search(/\[ "\$\(git rev-parse HEAD\)" = "\$SHA" \] \|\|/);
+    const fetch = code.search(/^\s*git fetch -q origin main --tags\s*$/m);
+    const guard = code.search(/^\s*bun scripts\/release-guard\.ts --phase preflight --tag vX\.Y\.Z\s*(#.*)?$/m);
+    const tag = code.indexOf("git tag -a vX.Y.Z");
+    // errexit opens the block, then HEAD is the accepted SHA (the guard reads HEAD), then fetch, guard, tag
+    expect(open).toBe(0);
+    expect(head).toBeGreaterThan(open);
+    expect(fetch).toBeGreaterThan(head);
     expect(guard).toBeGreaterThan(fetch);
     expect(tag).toBeGreaterThan(guard);
-    // the guard reads HEAD, so HEAD must be the accepted SHA
-    expect(step5).toMatch(/rev-parse HEAD\)" = "\$SHA"/);
-    // a refusal ends the block before the tag: errexit stays on, and the guard is no `|| true`
-    expect(step5).toContain("set -euo pipefail");
-    expect(step5.slice(guard, tag)).not.toMatch(/\|\|\s*(true|:)/);
-    // the guide says what a refusal means
-    expect(step5).toMatch(/refus[\s\S]*step 4b again/);
+    // the guard is a bare command: errexit decides, so no `||`, `&&` or `if` rides on its line
+    const guardLine = code.slice(guard, code.indexOf("\n", guard + 1)).replace(/\s#.*$/, "");
+    expect(guardLine.trim()).toBe("bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z");    // the explanation paragraph says which refusal a merge cures, and that a final never merges main
+    expect(step5Full).toMatch(/behind origin\/main's workflows" means[\s\S]*step\s+#\s+4b again/);
+    expect(step5Full).toContain("a final must never merge main");
   });
 
   test("the candidate's PR merges with a merge commit, because the guard needs its tag on main", () => {
