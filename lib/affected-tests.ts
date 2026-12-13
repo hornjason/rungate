@@ -157,6 +157,52 @@ export function sweepTests(root: string): string[] {
   return out.sort();
 }
 
+/** #4537: the SWEEP_PATTERNS entries that list the TRACKED tree (a git spawn in any spelling, or `sourceFiles`). */
+export const TREE_LISTING_PATTERNS: Array<[string, RegExp]> = SWEEP_PATTERNS.filter(([name]) =>
+  ["shell-enumeration", "shell-enumeration-array", "shell-enumeration-helper", "source-census"].includes(name),
+);
+
+const ROOT_INITIALISER =
+  /(?:join|resolve)\s*\(\s*import\.meta\.dir\s*,\s*["'`]\.\.["'`]\s*\)|\bdirname\s*\(\s*import\.meta\.dir\s*\)|\bprocess\.cwd\s*\(\s*\)|rev-parse[^;]{0,120}--show-toplevel/;
+
+/**
+ * #4537: does comment-stripped `code` list the checkout root itself — a `readdir`/`opendir` whose argument is a
+ * name this same file binds to a root initialiser (`join(import.meta.dir, "..")`, `resolve(import.meta.dir, "..")`,
+ * `dirname(import.meta.dir)`, `process.cwd()`, a `rev-parse --show-toplevel` output) or is one written in place?
+ * A root reached through a helper's parameter or an import reads as not the root.
+ */
+export function listsCheckoutRoot(code: string): boolean {
+  const roots = new Set<string>();
+  for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]{0,300})/g)) {
+    if (ROOT_INITIALISER.test(m[2])) roots.add(m[1]);
+  }
+  for (const m of code.matchAll(/\b(?:readdirSync|readdir|opendirSync|opendir)\s*\(\s*([^,)]{1,200}?)\s*[,)]/g)) {
+    const arg = m[1];
+    if (roots.has(arg) || (ROOT_INITIALISER.test(arg) && !/rev-parse/.test(arg))) return true;
+  }
+  return false;
+}
+
+/**
+ * #4537: `sweepTests` split in two, exactly. `routed` lists the tracked tree or the checkout root; `leftToCi` lists
+ * only a temp folder, a fixture, one sub-folder, a glob, or joins a module-relative path, which a local run
+ * leaves to CI.
+ */
+export function treeListingTests(root: string): { routed: string[]; leftToCi: string[] } {
+  const routed: string[] = [];
+  const leftToCi: string[] = [];
+  for (const f of sweepTests(root)) {
+    let code = "";
+    try {
+      code = stripJsComments(readFileSync(join(root, f), "utf-8"));
+    } catch {
+      // sweepTests read it a moment ago; an unreadable file is left to CI, counted
+    }
+    (TREE_LISTING_PATTERNS.some(([, re]) => re.test(code)) || listsCheckoutRoot(code) ? routed : leftToCi).push(f);
+  }
+  return { routed, leftToCi };
+}
+
 export interface AffectedTestsReading {
   /** `UNMEASURED` means run the full suite; `tests` is empty and means nothing. */
   reading: "MEASURED" | "UNMEASURED";

@@ -36,9 +36,11 @@
  * todo tests are not counted. A failure
  * ends on the failing test titles and the log path; bun's exit code passes through.
  *
- * A fourth router (#4453) is the tests that walk the tree (`sweepTests` in lib/affected-tests.ts: a `git ls-files`
- * array spawn, a readdir, a glob): no edge reaches them, so whenever the diff changes any path they all join the
- * run, counted as `sweeps N` on the stderr line (a sweep another router chose is counted once).
+ * A fourth router (#4453) is the tests that walk the tracked tree (`treeListingTests(...).routed` in
+ * lib/affected-tests.ts: a `git ls-files` or `git grep` spawn, a `sourceFiles` census, a readdir of the checkout
+ * root): no edge reaches them, so whenever the diff changes any path they all join the run, counted as `sweeps N`
+ * on the stderr line (a sweep another router chose is counted once). One that lists only a temp folder, a fixture
+ * or one sub-folder (#4537) is left to CI, and the line counts those too.
  *
  * A reading of the added lines (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
  * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,
@@ -73,7 +75,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readF
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
-import { sweepTests } from "../lib/affected-tests";
+import { treeListingTests } from "../lib/affected-tests";
 import { AGENT_TEST_RUN_ENV } from "../lib/live-board-items";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 
@@ -265,12 +267,15 @@ const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 
 // a readdir, a glob) can be reddened by a diff to any file, so it has no import, census row or anchor literal
 // to be routed by. Whenever the diff changes a path, every such test joins the run; one another router
 // already chose appears once.
-const sweepList = changedAny ? sweepTests(top) : [];
+// #4537: only those that list the tracked tree or the checkout root join; one that lists a temp folder, a fixture
+// or one sub-folder is left to CI, and counted on the stderr line.
+const sweepSplit = changedAny ? treeListingTests(top) : { routed: [], leftToCi: [] };
+const sweepList = sweepSplit.routed;
 const known = new Set([...testFiles, ...censusTests]);
 // bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
 const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)));
 console.error(
-  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
+  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${sweepSplit.leftToCi.length ? ` (${sweepSplit.leftToCi.length} that list only a temp folder, a fixture or one sub-folder left to CI)` : ""}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
 
 const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];

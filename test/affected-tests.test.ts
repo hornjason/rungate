@@ -25,7 +25,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSyn
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 
-import { affectedTests, sweepTests, SWEEP_PATTERNS } from "../lib/affected-tests";
+import { affectedTests, sweepTests, SWEEP_PATTERNS, treeListingTests, listsCheckoutRoot } from "../lib/affected-tests";
 
 const made: string[] = [];
 const dir = (): string => {
@@ -672,5 +672,56 @@ describe("#4468: a test that lists its files through sourceFiles is a sweep", ()
     for (const f of ["markdown-fence", "graphql-cursor", "milestone-title", "selection-path-safety", "code-map-scan-reading", "source-census"]) {
       expect(real, f).toContain(["test", `${f}.test.ts`].join("/"));
     }
+  });
+});
+
+// #4537: a local run routes only the sweeps that list the tracked tree or the checkout root; one that lists a
+// temp folder, a fixture or one sub-folder is left to CI. The two lists split `sweepTests` exactly.
+describe("#4537: treeListingTests splits the sweeps into routed and left to CI", () => {
+  function project(): string {
+    const root = chainProject();
+    put(root, "test/git-array.test.ts", 'const r = Bun.spawnSync(["git", "ls-files", "-z"]);\n');
+    put(root, "test/census.test.ts", 'import { sourceFiles } from "./lister";\nconst files = sourceFiles(ROOT, ["lib"]);\n');
+    put(root, "test/root-dir.test.ts", 'import { readdirSync } from "fs";\nconst ROOT = join(import.meta.dir, "..");\nconst top = readdirSync(ROOT);\n');
+    put(root, "test/cwd-dir.test.ts", 'const here = process.cwd();\nconst top = await readdir(here, { recursive: true });\n');
+    put(root, "test/temp-dir.test.ts", 'const d = mkdtempSync(join(tmpdir(), "x-"));\nconst names = readdirSync(d);\n');
+    put(root, "test/sub-dir.test.ts", 'const ROOT = join(import.meta.dir, "..");\nconst names = readdirSync(join(ROOT, "specs"));\n');
+    put(root, "test/glob.test.ts", 'const g = new Bun.Glob("**/*.ts");\n');
+    put(root, "test/module-join.test.ts", 'const p = join(import.meta.dir, "..", name);\n');
+    return root;
+  }
+
+  test("a git array spawn, a sourceFiles call and a readdir of a root-bound name are routed; the rest are left to CI", () => {
+    const { routed, leftToCi } = treeListingTests(project());
+    for (const f of ["git-array", "census", "root-dir", "cwd-dir"]) expect(routed, f).toContain(`test/${f}.test.ts`);
+    for (const f of ["temp-dir", "sub-dir", "glob", "module-join"]) {
+      expect(leftToCi, f).toContain(`test/${f}.test.ts`);
+      expect(routed, f).not.toContain(`test/${f}.test.ts`);
+    }
+  });
+
+  test("routed plus leftToCi equals sweepTests exactly, with no file in both", () => {
+    const root = project();
+    const { routed, leftToCi } = treeListingTests(root);
+    expect([...routed, ...leftToCi].sort()).toEqual(sweepTests(root));
+    expect(routed.filter(f => leftToCi.includes(f))).toEqual([]);
+    expect(routed.length).toBeGreaterThan(0);
+    expect(leftToCi.length).toBeGreaterThan(0);
+  });
+
+  test("a readdir of a name this file does not bind to a root (a parameter) reads as not the root", () => {
+    expect(listsCheckoutRoot("function lst(dir) { return readdirSync(dir); }")).toBe(false);
+    expect(listsCheckoutRoot('const top = process.cwd();\nreaddirSync(top);')).toBe(true);
+    expect(listsCheckoutRoot('const top = dirname(import.meta.dir);\nopendirSync(top);')).toBe(true);
+    expect(listsCheckoutRoot('const top = resolve(import.meta.dir, "..");\nreaddir(top, cb);')).toBe(true);
+    expect(listsCheckoutRoot('const top = spawnSync(["git", "rev-parse", "--show-toplevel"]).stdout.toString().trim();\nreaddirSync(top);')).toBe(true);
+  });
+
+  test("in this repository the #4453 and #4468 tests are routed, and more are left to CI than are routed", () => {
+    const { routed, leftToCi } = treeListingTests(join(import.meta.dir, ".."));
+    for (const f of ["ship-pipeline-retired", "prose-self-distance", "probe-forge-behaviour", "review-negative-control", "source-census"]) {
+      expect(routed, f).toContain(`test/${f}.test.ts`);
+    }
+    expect(leftToCi.length).toBeGreaterThan(routed.length);
   });
 });
