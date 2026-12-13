@@ -39,6 +39,7 @@ import {
   AI_REVIEW_THREAD_POPULATION_MARKER,
   AI_REVIEW_THREAD_SEVERITY_MARKER,
   answeredStatus,
+  describeWithRemedy,
   type AnsweredHeadFacts,
   type AnsweredThread,
   findingsUnanswered,
@@ -173,6 +174,50 @@ describe("ai-review-answered: the decision", () => {
     expect(d.write && d.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
     const e = answeredStatus({ trigger: "review", threads: null, threadsReason: long, head: COVERED, headSha: HEAD });
     expect(e.write && e.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+  });
+
+  // #4499: a long reason or conclusion list is shortened, never the remedy.
+  const describe_ = (d: ReturnType<typeof answeredStatus>) => (d.write ? d.description : "");
+  test("a long unread reason is shortened and the remedy stays whole", () => {
+    const reasons = [
+      `page 2: pageInfo.hasNextPage is undefined, not a boolean, so "no more pages" cannot be read from it`,
+      "x".repeat(400),
+    ];
+    for (const threadsReason of reasons) {
+      const text = describe_(answeredStatus({ trigger: "review", threads: null, threadsReason, head: COVERED, headSha: HEAD }));
+      expect(text.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+      expect(text.endsWith("…. Re-run to clear.")).toBe(true);
+    }
+    const ledger = describe_(
+      answeredStatus({ trigger: "review", threads: [], head: { completedConclusions: ["success"], roundMeasured: false, ledgerUnread: "y".repeat(300) }, headSha: HEAD }),
+    );
+    expect(ledger.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);    expect(ledger.endsWith("…. Re-run to clear.")).toBe(true);
+  });
+
+  test("three run conclusions keep the whole unchanged-diff remedy", () => {
+    const text = describe_(
+      answeredStatus({
+        trigger: "review",
+        threads: [],
+        head: { completedConclusions: ["cancelled", "failure", "startup_failure"], roundMeasured: false },
+        headSha: HEAD,
+      }),
+    );
+    expect(text.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+    expect(text.endsWith("Push an unchanged-diff commit; a re-run replays the same merge commit.")).toBe(true);
+  });
+
+  test("a description that fits is written as before; no room falls back to the cut", () => {
+    expect(describeWithRemedy("Lead: ", "short", ". Fix.")).toBe("Lead: short. Fix.");
+    const fixed = describeWithRemedy("a".repeat(100), "v", "b".repeat(100));
+    expect(fixed.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+    expect(fixed.endsWith("…")).toBe(true);
+    const timedOut = describe_(
+      answeredStatus({ trigger: "review", threads: [], head: { completedConclusions: ["failure", "cancelled", "timed_out"], roundMeasured: false }, headSha: HEAD }),
+    );
+    expect(timedOut).toBe(
+      "No review covered this head: AI Review failure, cancelled, timed_out. Push an unchanged-diff commit; a re-run replays the same merge commit.",
+    );
   });
 });
 
