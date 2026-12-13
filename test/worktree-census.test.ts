@@ -1021,7 +1021,11 @@ describe("#4236: a head the merged PR head moved past only through clean merges 
     const mainBefore = git(root, "rev-parse", "refs/remotes/origin/main");
     const newMain = git(src, "rev-parse", "main");
     expect(() => git(root, "cat-file", "-e", `${newMain}^{commit}`)).toThrow();
-    git(src, "checkout", "-q", "main"); // the remote's HEAD is main, as on GitHub
+    // main moves once more after the merge, so the remote's tip is a commit the clone does not hold either
+    git(src, "checkout", "-q", "main");
+    writeFileSync(join(src, "c.ts"), "export const c = 1;\n");
+    git(src, "add", "-A");
+    commit(src, "main moves after the update-branch");
     expect(stateOf(root, merged)).toBe("MERGED");
     expect(git(root, "rev-parse", "refs/remotes/origin/main")).toBe(mainBefore);
     expect(existsSync(join(root, ".git", "FETCH_HEAD"))).toBe(false);

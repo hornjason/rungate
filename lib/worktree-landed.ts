@@ -154,7 +154,8 @@ function cleanMergeChain(dir: string, top: string, bottom: string, readRemote = 
   // Is `side` on a commit the remote main reached? Objects only, no ref written.
   const onRemoteMain = (side: string): boolean => {
     if (!readRemote) return false;
-    if (!objectHeld(dir, side) && !fetchObject(dir, side)) return false;
+    // `side` is a parent of a commit already fetched, so it is held; a miss is unreadable.
+    if (!objectHeld(dir, side)) return false;
     const tip = remoteMainOid();
     if (!tip) return false;
     return git(["-C", dir, "merge-base", "--is-ancestor", side, tip]).status === 0;
