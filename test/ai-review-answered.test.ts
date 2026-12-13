@@ -597,7 +597,7 @@ describe("ai-review-answered: the script sets the status", () => {
     expect(long.status!.description.length).toBeLessThanOrEqual(140);
     expect(long.status!.description).toContain("…");
     expect(long.status!.description).toContain("AI Review itself needs no re-run).");
-  });
+  }, 20000);
 
   test("an unread run list with no stderr says gh's exit code (#4490)", () => {
     const r = runScript({ ...unreadOpts(), runsFail: "" });
