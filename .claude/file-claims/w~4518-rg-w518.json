@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4518-rg-w518",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 4518,
+      "pruned": [
+        ".claude/file-claims/w~4510-rg-w517.json (#4510): its pull request merged",
+        ".claude/file-claims/w~4511-nuc-w251.json (#4511): its pull request merged",
+        ".claude/file-claims/w~4513-nuc-w252.json (#4513): its pull request merged"
+      ]
+    }
+  ]
+}

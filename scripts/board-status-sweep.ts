@@ -59,6 +59,7 @@
  */
 import { parseArgs } from "util";
 import { resolveGitHubToken } from "../lib/github";
+import { nextCursor } from "../lib/graphql-cursor";
 import { readBoardProjectId } from "../lib/config-readers";
 import { laneFor } from "../lib/board-flow";
 import { workVerdict } from "../lib/board-lane-health";
@@ -1331,11 +1332,15 @@ async function readBoard(token: string, project: string): Promise<BoardItem[]> {
       if (item !== null) items.push(item);
     }
 
-    if (!page.pageInfo.hasNextPage) break;
-    // Through the invariant, not beside it — `requireConnection` has already
-    // proved this cursor is a usable string, and only this line can see
-    // whether it is a DIFFERENT one from last time. BS-44.
-    endCursor = requireCursorAdvanced(endCursor, page.pageInfo.endCursor);
+    const next = nextCursor(page.pageInfo);
+    if (next.kind === "done") break;
+    if (next.kind === "unreadable") {
+      throw new Error(`UNMEASURED — the project board could not be paged: ${next.why}`);
+    }
+    // Through the invariant, not beside it — `nextCursor` has proved this
+    // cursor is a usable string, and only this line can see whether it is a
+    // DIFFERENT one from last time. BS-44.
+    endCursor = requireCursorAdvanced(endCursor, next.cursor);
   }
 
   return items;
@@ -1503,8 +1508,12 @@ export async function resolveLinkedPullRequests(
         }
         nodes.push(node);
       }
-      if (!page.pageInfo.hasNextPage) break;
-      endCursor = requireCursorAdvanced(endCursor, page.pageInfo.endCursor);
+      const next = nextCursor(page.pageInfo);
+      if (next.kind === "done") break;
+      if (next.kind === "unreadable") {
+        throw new Error(`UNMEASURED — the open pull requests could not be paged: ${next.why}`);
+      }
+      endCursor = requireCursorAdvanced(endCursor, next.cursor);
     }
   } catch (e) {
     // Named, not swallowed. A silent catch here is the fail-open shape in
@@ -1748,8 +1757,12 @@ export async function readOpenIssues(token: string, repo: string): Promise<OpenI
         milestone: typeof n.milestone?.title === "string" ? n.milestone.title : null,
       });
     }
-    if (!issues.pageInfo.hasNextPage) break;
-    endCursor = requireCursorAdvanced(endCursor, issues.pageInfo.endCursor);
+    const next = nextCursor(issues.pageInfo);
+    if (next.kind === "done") break;
+    if (next.kind === "unreadable") {
+      throw new Error(`UNMEASURED — the open issues could not be paged: ${next.why}`);
+    }
+    endCursor = requireCursorAdvanced(endCursor, next.cursor);
   }
   return out;
 }

@@ -972,6 +972,19 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
     expect(selection.skipped.map(s => s.number)).toEqual([1]);
   });
 
+  test("#4440: board-mirror --ready holds a names-none card once a serving one of its milestone is taken", () => {
+    const card = (number: number, body: string) => ({
+      item: { number, milestone: "Zqengine Phase 0", labels: [] as string[], status: "Backlog", title: `t${number}`, body },
+      to: "Ready",
+    });
+    const cards = [card(1, "serves no criterion"), card(2, "Moves ZQ-1.")];
+    const held = splitReadyChanges(cards, 2, 0, "Zqengine", null, FOCUS0, null, new Set(["ZQ-1"]));
+    expect(held.readyWritable.map(x => x.item.number)).toEqual([2]);
+    expect(held.selection.heldNoCriterion).toEqual([1]);
+    const unread = splitReadyChanges(cards, 2, 0, "Zqengine", null, FOCUS0, null, null);
+    expect(unread.readyWritable.map(x => x.item.number)).toEqual([1, 2]);
+  });
+
   test("a full lane promotes nothing", () => {
     const { readyWritable, heldByCap } = splitReadyChanges([promote(1), promote(2)], 2, 2, "Zqengine", null, FOCUS0, null);
     expect(readyWritable).toEqual([]);
@@ -1638,21 +1651,32 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
   const REPO = { owner: "o", name: "n" };
   type FakeIssue = { number: number; body: string; assignees?: number | null; comments?: number };
   const fakeRead = (opts: {
-    prs?: { number: number; files: string[]; truncated?: boolean }[];
+    prs?: { number: number; files: string[]; unreadableLaterPage?: boolean }[];
     issues: FakeIssue[];
     comments?: Record<number, object[]>;
     failIssues?: boolean;
   }) => ({
-    graphql: async (q: string) => {
+    graphql: async (q: string, v: Record<string, any> = {}) => {
+      // Files are served 100 to a page; the cursor is the offset of the next page.
+      const PAGE = 100;
+      const page = (p: { files: string[] }, offset: number) => ({
+        pageInfo: {
+          hasNextPage: offset + 100 < p.files.length,
+          endCursor: offset + 100 < p.files.length ? String(offset + 100) : null,
+        },
+        nodes: p.files.slice(offset).slice(0, PAGE).map(path => ({ path })),
+      });
+      if (q.includes("pullRequest(number")) {
+        const p = (opts.prs ?? []).find(x => x.number === v.p);
+        if (p?.unreadableLaterPage) throw new Error("HTTP 502");
+        return { repository: { pullRequest: p ? { files: page(p, Number(v.c)) } : null } };
+      }
       if (q.includes("pullRequests(")) {
         return {
           repository: {
             pullRequests: {
               pageInfo: { hasNextPage: false, endCursor: null },
-              nodes: (opts.prs ?? []).map(p => ({
-                number: p.number,
-                files: { pageInfo: { hasNextPage: p.truncated === true }, nodes: p.files.map(path => ({ path })) },
-              })),
+              nodes: (opts.prs ?? []).map(p => ({ number: p.number, files: page(p, 0) })),
             },
           },
         };
@@ -1758,13 +1782,47 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     expect("unmeasured" in noPrs).toBe(true);
   });
 
-  test("a pull request cut at 100 files, or a candidate absent from the --repo read, is UNMEASURED", async () => {
-    const cut = await readReadyFileClaims(
-      fakeRead({ prs: [{ number: 300, files: ["lib/z.ts"], truncated: true }], issues: [{ number: 101, body: body("lib/a.ts") }] }),
+  test("#4439: a 192-file pull request is read by cursor and holds its 192nd file", async () => {
+    const files = [...Array.from({ length: 191 }, (_, i) => `lib/f${i}.ts`), "lib/z.ts"];
+    const r = await readReadyFileClaims(
+      fakeRead({ prs: [{ number: 300, files }], issues: [{ number: 101, body: body("lib/z.ts") }] }),
       REPO,
       { candidates: [101], readyIncumbents: [] },
     );
-    expect(cut).toEqual({ unmeasured: expect.stringContaining("PR #300 changes more than 100 files") });
+    if ("unmeasured" in r) throw new Error(`unexpected refusal: ${r.unmeasured}`);
+    expect(r.claims.held.get("lib/z.ts")).toBe("PR #300");
+  });
+
+  test("#4439: a pull request whose later page cannot be read is UNMEASURED", async () => {
+    const files = [...Array.from({ length: 191 }, (_, i) => `lib/f${i}.ts`), "lib/z.ts"];
+    const cut = await readReadyFileClaims(
+      fakeRead({
+        prs: [{ number: 300, files, unreadableLaterPage: true }],
+        issues: [{ number: 101, body: body("lib/a.ts") }],
+      }),
+      REPO,
+      { candidates: [101], readyIncumbents: [] },
+    );
+    expect(cut).toEqual({ unmeasured: expect.stringContaining("PR #300") });
+  });
+
+  test("#4439: a later page that says more exist and gives no cursor is UNMEASURED, not the end", async () => {
+    const { readOpenPrFiles } = await import("../lib/open-pr-files");
+    const first = {
+      number: 300,
+      files: { pageInfo: { hasNextPage: true, endCursor: "100" }, nodes: [{ path: "lib/a.ts" }] },
+    };
+    const r = await readOpenPrFiles(
+      async () => ({
+        repository: { pullRequest: { files: { pageInfo: { hasNextPage: true, endCursor: null }, nodes: [{ path: "lib/b.ts" }] } } },
+      }),
+      REPO,
+      first,
+    );
+    expect(r).toEqual({ unmeasured: expect.stringContaining("PR #300: its files could not be paged") });
+  });
+
+  test("a candidate absent from the --repo read is UNMEASURED", async () => {
     const absent = await readReadyFileClaims(
       fakeRead({ issues: [{ number: 101, body: body("lib/a.ts") }] }),
       REPO,

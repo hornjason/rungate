@@ -1169,20 +1169,25 @@ export function unreasonedResolutions(
  * named, or `null` when there is nothing new. Each thread carries its own
  * marker, so a later round reports only threads resolved since.
  */
-export function unreasonedReport(list: readonly UnreasonedResolution[], existing: readonly string[]): string | null {
+export function unreasonedReport(list: readonly UnreasonedResolution[], existing: readonly string[],
+  target: { repo: string; pr: number | string } = { repo: "<owner/name>", pr: "<N>" },
+): string | null {
   const reported = (id: string) => existing.some(b => b.includes(`<!-- ${UNREASONED_MARKER} ${id} -->`));
   const fresh = list.filter(u => !reported(u.id));
   if (fresh.length === 0) return null;
   const lines = fresh.map(u => {
     const where = u.path === null ? "a thread on the pull request" : `\`${u.path}\``;
-    return u.url === null ? `- ${where}` : `- ${where} — ${u.url}`;
+    // The node id is the one `ai-review-reply --list` prints and `--thread` takes.
+    const named = `${where} — thread \`${u.id}\``;
+    return u.url === null ? `- ${named}` : `- ${named} — ${u.url}`;
   });
   return [
     `**${fresh.length === 1 ? "A review thread was" : `${fresh.length} review threads were`} resolved with no stated reason** (CRC-C3).`,
     "",
     "The AI review opened these and they were resolved with no reply. A resolved thread with no reason reads " +
       "the same as one nobody read. Reply in each thread with the reason, in one or two sentences naming the " +
-      "evidence. The procedure is `reference/clearing-a-false-positive.md`.",
+      `evidence: \`rungate ai-review-reply --repo ${target.repo} --pr ${target.pr} --thread <thread> --word <Word> --reason "<why>"\`, with the thread id ` +
+      "listed below (a thread whose finding declared a population also takes `--population <N>,<M> --search \"<text>\"`). The procedure is `reference/clearing-a-false-positive.md`.",
     "",
     ...lines,
     "",

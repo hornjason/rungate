@@ -25,7 +25,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSyn
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 
-import { affectedTests } from "../lib/affected-tests";
+import { affectedTests, sweepTests, SWEEP_PATTERNS } from "../lib/affected-tests";
 
 const made: string[] = [];
 const dir = (): string => {
@@ -579,5 +579,98 @@ describe("#2576: the template form matches the directory whole (review of #2578)
   test("DT-7: the root interpolated in front of the directory is still a reader", () => {
     const r = affectedTests(project("`" + "$" + "{ROOT}/templates/briefs/" + "$" + "{name}.md`"), ["templates/briefs/alpha.md"]);
     expect(r.tests).toContain("test/reader.test.ts");
+  });
+});
+
+// #4453 (Claim 6): every test in this tree that lists the tracked files spawns with an argument array, a spelling
+// the command-string pattern never matched, so none was a sweep and agent-test could not route one.
+describe("#4453: a spawn whose argument array enumerates the tree is a sweep", () => {
+  const SPAWNS: Array<[string, string]> = [
+    ["test/ship-pipeline-retired.test.ts", 'const r = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: ROOT });\n'],
+    ["test/prose-self-distance.test.ts", 'const r = spawnSync(["git", "ls-files", "-z", "*.md"], { cwd: ROOT });\n'],
+    ["test/probe-forge-behaviour.test.ts", 'const r = spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: ROOT });\n'],
+    ["test/review-negative-control.test.ts", 'const r = spawnSync(["git", "ls-files"], { cwd: ROOT });\n'],
+    ["test/by-grep.test.ts", 'const r = Bun.spawnSync(["git", "-C", ROOT, "grep", "-l", "x"]);\n'],
+    ["test/by-find.test.ts", 'const r = Bun.spawnSync(["find", ".", "-name", "*.md"]);\n'],
+    ["test/by-ls.test.ts", 'const r = Bun.spawnSync(["ls", "lib"]);\n'],
+    // the node form: `git` is its own argument. The command-string pattern has no `git grep` to find in it.
+    ["test/by-node-grep.test.ts", 'const r = spawnSync("git", ["grep", "-nF", "--", "v"], { cwd: ROOT });\n'],
+    ["test/by-node-ls-files.test.ts", 'const r = spawnSync("git", ["ls-files", "-z"], { cwd: ROOT });\n'],
+    // a local helper that spawns git: the verb is the helper's argument, not a spawn's array
+    ["test/by-helper-root.test.ts", 'const listed = git(root, ["ls-files", "-z"]);\n'],
+    ["test/by-helper-array.test.ts", 'const listed = gitOut(["grep", "-l", "x"], top);\n'],
+  ];
+
+  function project(): string {
+    const root = chainProject();
+    for (const [rel, body] of SPAWNS) put(root, rel, `import { spawnSync } from "bun";\n${body}`);
+    put(root, "test/rev-parse.test.ts", 'const r = Bun.spawnSync(["git", "rev-parse", "HEAD"]);\n');
+    return root;
+  }
+
+  test("each array-form enumeration is a sweep, and a spawn that enumerates nothing is not", () => {
+    const r = affectedTests(project(), ["lib/deep.ts"]);
+    for (const [rel] of SPAWNS) expect(r.sweeps, rel).toContain(rel);
+    expect(r.sweeps, "git rev-parse lists no files").not.toContain("test/rev-parse.test.ts");
+  });
+
+  test("the forms the command-string pattern cannot read are what the array entry adds (reverting it turns this red)", () => {
+    // `git -C <dir> grep` and the node `spawnSync("git", ["grep"])` hold no `git grep` or `grep -r` text and no `ls`/`find` word.
+    const root = project();
+    for (const rel of ["test/by-grep.test.ts", "test/by-node-grep.test.ts"]) {
+      expect(affectedTests(root, ["lib/deep.ts"]).sweeps, rel).toContain(rel);
+      expect(SWEEP_PATTERNS.filter(([name]) => name !== "shell-enumeration-array").some(([, re]) => re.test(readFileSync(join(root, rel), "utf-8"))), `${rel} is invisible to every earlier pattern`).toBe(false);
+    }
+  });
+
+  test("an unclosed array of twenty thousand `git` openers is read in bounded time", () => {
+    const code = 'spawnSync(["git",'.repeat(20_000);
+    const t0 = performance.now();
+    const mine = SWEEP_PATTERNS.find(([name]) => name === "shell-enumeration-array")![1]; // the older `[^)]*?` entry is quadratic here and is not this change's
+    expect(mine.test(code)).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+
+  test("sweepTests reads the same set with no change list at all", () => {
+    const root = project();
+    expect(sweepTests(root)).toEqual(SPAWNS.map(([rel]) => rel).sort());
+    expect(sweepTests(root)).toEqual(affectedTests(root, ["lib/deep.ts"]).sweeps);
+  });
+
+  test("the four tests the issue names are sweeps in this repository", () => {
+    const real = sweepTests(join(import.meta.dir, ".."));
+    for (const f of ["ship-pipeline-retired", "prose-self-distance", "probe-forge-behaviour", "review-negative-control"]) {
+      expect(real, f).toContain(`test/${f}.test.ts`);
+    }
+  });
+});
+
+// #4468: a census that lists its files through the shared lister, `sourceFiles`, has no readdir in its own
+// text, so none of the older entries read it and agent-test never routed it. This describe spells neither the
+// lister's module path nor a re-prefixed test path: the SC-2733 census in source-census.test.ts reads a file that
+// names the module as a caller of it, and would then scan this file's other describes.
+describe("#4468: a test that lists its files through sourceFiles is a sweep", () => {
+  function project(): string {
+    const root = chainProject();
+    put(root, "test/lists.test.ts", 'import { sourceFiles } from "./lister";\nconst files = sourceFiles(ROOT, ["lib"]);\n');
+    put(root, "test/import-only.test.ts", 'import { sourceFiles } from "./lister";\nexport const lister = sourceFiles;\n');
+    put(root, "test/path-only.test.ts", 'import { join } from "path";\nconst p = join(ROOT, "lib", "a.ts");\n');
+    return root;
+  }
+
+  test("a fixture that calls sourceFiles is a sweep; one that only builds a path, or names it without calling it, is not", () => {
+    const root = project();
+    expect(sweepTests(root)).toContain("test/lists.test.ts");
+    for (const rel of ["test/path-only.test.ts", "test/import-only.test.ts"]) expect(sweepTests(root), rel).not.toContain(rel);
+    const r = affectedTests(root, ["lib/deep.ts"]);
+    expect(r.sweeps).toContain("test/lists.test.ts");
+    for (const rel of ["test/path-only.test.ts", "test/import-only.test.ts"]) expect(r.sweeps, rel).not.toContain(rel);
+  });
+
+  test("the six censuses that call sourceFiles are sweeps in this repository", () => {
+    const real = sweepTests(join(import.meta.dir, ".."));
+    for (const f of ["markdown-fence", "graphql-cursor", "milestone-title", "selection-path-safety", "code-map-scan-reading", "source-census"]) {
+      expect(real, f).toContain(["test", `${f}.test.ts`].join("/"));
+    }
   });
 });

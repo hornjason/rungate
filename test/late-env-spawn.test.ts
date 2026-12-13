@@ -16,7 +16,7 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -55,17 +55,28 @@ try {
 } catch { console.log("SPREAD:"); }
 `;
 
-function runProbe(runtime: string) {
+/**
+ * A case that starts a runtime must outlive it (#4469). bun kills a case at
+ * its default 5 s, so a spawn allowed longer than that is never the thing
+ * that ends it: a Node start of 7.8 s on a loaded runner turned main red
+ * while the spawn still had 52 s left. The case budget sits above the spawn's,
+ * so a slow start finishes and a hung one is reported by the case's own words.
+ */
+const PROBE_SPAWN_MS = 20_000;
+const PROBE_CASE_MS = PROBE_SPAWN_MS + 10_000;
+
+function runProbe(runtime: string, env: NodeJS.ProcessEnv = process.env) {
   const d = mkdtempSync(join(tmpdir(), "rungate-1096-probe-"));
   scratch.push(d);
   const p = join(d, "probe.ts");
   writeFileSync(p, PROBE);
-  const r = spawnSync(runtime, [p], { encoding: "utf-8", timeout: 60_000 });
+  const r = spawnSync(runtime, [p], { encoding: "utf-8", timeout: PROBE_SPAWN_MS, env });
   return {
     status: r.status,
     saw: /^SAW:(.*)$/m.exec(r.stdout ?? "")?.[1] ?? null,
     spread: /^SPREAD:(.*)$/m.exec(r.stdout ?? "")?.[1] ?? null,
     stderr: (r.stderr ?? "").trim(),
+    error: r.error ? r.error.message : "",
   };
 }
 
@@ -80,18 +91,32 @@ describe("the premise, executed (#1096)", () => {
     // The same write DOES reach a child given an explicit env, which is why
     // `{ ...process.env }` is the whole fix and not a ceremony.
     expect(r.spread).toBe("set-in-process");
-  });
+  }, PROBE_CASE_MS);
 
   test("Node does, which is what makes this a runtime divergence and not a bad probe", () => {
     const r = runProbe("node");
     expect(
       r.status,
-      `the Node control could not be taken (${r.stderr || "node not on PATH"}). ` +
+      `the Node control could not be taken (${r.stderr || r.error || "node not on PATH"}). ` +
         "Without it the Bun row is indistinguishable from printenv being unreliable " +
         "or the variable name being wrong, so this is UNMEASURED and not a pass.",
     ).toBe(0);
     expect(r.saw).toBe("set-in-process");
-  });
+  }, PROBE_CASE_MS);
+
+  test("a Node start slower than bun's default case budget still gives the control (#4469)", () => {
+    const real = spawnSync("sh", ["-c", "command -v node"], { encoding: "utf-8" }).stdout.trim();
+    const d = mkdtempSync(join(tmpdir(), "rungate-4469-slownode-"));
+    scratch.push(d);
+    writeFileSync(join(d, "node"), `#!/bin/sh\nsleep 6\nexec ${JSON.stringify(real)} "$@"\n`);
+    chmodSync(join(d, "node"), 0o755);
+    const r = runProbe("node", { ...process.env, PATH: `${d}:${process.env.PATH ?? ""}` });
+    expect(
+      r.status,
+      `the slow Node control could not be taken (${r.stderr || r.error || "no output"})`,
+    ).toBe(0);
+    expect(r.saw).toBe("set-in-process");
+  }, PROBE_CASE_MS);
 });
 
 describe("the scan over this repository (#1096)", () => {
@@ -355,12 +380,12 @@ const expl = spawnSync("git", ["status", "--porcelain"], { cwd: ${JSON.stringify
 console.log("BARE:" + bare.stdout.trim());
 console.log("EXPL:" + expl.stdout.trim());
 `);
-    const r = spawnSync("bun", [probe], { encoding: "utf-8", timeout: 60_000 });
+    const r = spawnSync("bun", [probe], { encoding: "utf-8", timeout: PROBE_SPAWN_MS });
     expect(r.status, `the probe did not run: ${(r.stderr ?? "").trim()}`).toBe(0);
     expect(
       /^BARE:(.*)$/m.exec(r.stdout)?.[1],
       "the bare spawn honoured the late config, so this pattern was never inert and the fix changed nothing",
     ).toBe("?? planted.txt");
     expect(/^EXPL:(.*)$/m.exec(r.stdout)?.[1]).toBe("");
-  });
+  }, PROBE_CASE_MS);
 });
