@@ -56,7 +56,7 @@ interface Fixture {
 
 /** The one line `--list` ends with when it lists a thread (#4305). */
 const SPLIT_HINT =
-  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> --reason "<why>"';
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
 const HEAD = "c".repeat(40);
 const REMOVER = "b".repeat(40);
@@ -76,6 +76,11 @@ const THREADS: Fixture[] = [
     resolved: true,
   },
 ];
+
+/** The numeric id (`databaseId`) of thread `i`'s comment `j` (0 is the opener): `1000 + 10i + j`. */
+function commentId(i: number, j: number): number {
+  return 1000 + 10 * i + j;
+}
 
 function graphql(threads: Fixture[]) {
   return {
@@ -98,8 +103,9 @@ function graphql(threads: Fixture[]) {
                 isResolved: t.resolved === null ? undefined : (t.resolved ?? false),
                 comments: {
                   nodes: [
-                    { body: t.plain ? t.title : `**medium** — ${t.title}\n\n${key}${pop}${sev}`, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: "a".repeat(40) } },
-                    ...(t.replies ?? []).map(r => ({
+                    { databaseId: commentId(i, 0), body: t.plain ? t.title : `**medium** — ${t.title}\n\n${key}${pop}${sev}`, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: "a".repeat(40) } },
+                    ...(t.replies ?? []).map((r, j) => ({
+                      databaseId: commentId(i, j + 1),
                       body: r.body,
                       author: { __typename: r.bot ? "Bot" : "User", login: r.login ?? "x" },
                       originalCommit: { oid: "a".repeat(40) },
@@ -132,6 +138,8 @@ function run(
     headFails?: boolean;
     /** The ledger holds no measured round for the head. */
     noRound?: boolean;
+    /** The call that lists the PR comments (the ledger) fails. */
+    commentsFail?: boolean;
     /** `repos/o/r/issues/<n>` as the API serves it, by number. A number not listed is a 404. */
     issues?: Record<string, object>;
     /** The login the token posts as (`gh api user`). Default: the pipeline account. */
@@ -146,7 +154,9 @@ function run(
   try {
     const before = opts.threads ?? THREADS;
     const after = before.map((t, i) => {
-      const target = argv[argv.indexOf("--thread") + 1];
+      const given = argv[argv.indexOf("--thread") + 1] ?? "";
+      // A numeric --thread is a comment id (#4449): the thread it sits on is the one that gains the reply.
+      const target = /^\d+$/.test(given) ? `T${Math.floor((Number(given) - 1000) / 10)}` : given;
       return `T${i}` === target && !opts.afterUnchanged
         ? {
             ...t,
@@ -210,14 +220,16 @@ case "$*" in
     echo '{"data":{}}' ;;
   *graphql*)
     ${opts.threadsFail ? 'echo "HTTP 502" >&2; exit 1' : ":"}
-    if [ -f "$D/posts.log" ]; then ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}"` : 'cat "$D/after.json"'}; else cat "$D/before.json"; fi ;;
+    # #4449: GitHub serves a field only when the query names it, so databaseId is stripped unless the query asked.
+    case "$*" in *databaseId*) strip=cat ;; *) strip="sed s/.databaseId.:[0-9]*,//g" ;; esac
+    if [ -f "$D/posts.log" ]; then { ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}"` : 'cat "$D/after.json"'}; } | $strip; else $strip < "$D/before.json"; fi ;;
   *user\\ --jq*) echo ${opts.viewer ?? PIPELINE} ;;
   *actions/workflows*)
     ${opts.runsFail ? 'echo "HTTP 502" >&2; exit 1' : 'cat "$D/runs.json"'} ;;
   *pulls/7/commits*) cat "$D/commits.json" ;;
   *repos/o/r/commits/*) cat "$D/remover.json" ;;
   *repos/o/r/contents/*) echo 'const newLine = 2;' ;;
-  *issues/7/comments*) cat "$D/comments.json" ;;
+  *issues/7/comments*) ${opts.commentsFail ? "echo denied >&2; exit 1 ;;" : "cat \"$D/comments.json\" ;;"}
   *pulls/7\\ --jq\\ .head.sha) ${opts.headFails ? 'echo "HTTP 404" >&2; exit 1' : `echo ${HEAD}`} ;;
   *repos/o/r/issues/[0-9]*)
     all="$*"; n="\${all##*issues/}"; n="\${n%% *}"
@@ -337,11 +349,12 @@ describe("ai-review-reply --list (#3848)", () => {
     ["a run that ended failure", { runs: [{ name: "AI Review", status: "completed", conclusion: "failure", id: 4 }] }],
     ["a run that was cancelled", { runs: [{ name: "AI Review", status: "completed", conclusion: "cancelled", id: 4 }] }],
     ["a success run with no measured round", { noRound: true }],
-  ])("a head covered by no review (%s) is refused as UNMEASURED, not listed clear", (_why, opts) => {
+  ])("a head covered by no review (%s) is refused as NOT COVERED, not listed clear", (_why, opts) => {
     const r = run(["--list"], { threads: [], ...opts });
     expect(r.code).not.toBe(0);
-    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).toContain("ai-review-reply: NOT COVERED: ");
     expect(r.out).not.toContain("no thread owes a reply");
+    expect(r.out).not.toContain("UNMEASURED");
     // #4483: the status description already carries the remedy; the reply adds none of its own.
     expect(r.out.split("unchanged-diff commit").length - 1).toBe(1);
     expect(r.out).not.toContain("not replayed");
@@ -499,6 +512,36 @@ describe("ai-review-reply --thread (#3848)", () => {
     expect(r.posts).toBe(0);
   });
 
+  // #4449: `--thread` also takes the numeric id of a review comment (`#discussion_r<id>`).
+  test("a numeric id of the opener posts the same body as the node id, on the same thread", () => {
+    const byNode = run(["--thread", "T0", "--word", "Intentional", "--reason", "the cap is meant"]);
+    const byNumber = run(["--thread", String(commentId(0, 0)), "--word", "Intentional", "--reason", "the cap is meant"]);
+    expect(byNumber.out).not.toContain("unexpected gh call");
+    expect(byNumber.code).toBe(byNode.code);
+    expect(byNumber.code).toBe(0);
+    expect(byNumber.posts).toBe(1);
+    expect(byNumber.id).toBe("T0");
+    expect(byNumber.body).toBe(byNode.body);
+  });
+
+  test("a numeric id of a reply finds the thread that holds it, and the owing check still applies to that thread", () => {
+    // T2 holds a reply (id 1021) and still owes a population reply: the plain reply is refused as it is by node id.
+    const r = run(["--thread", String(commentId(2, 1)), "--word", "Fixed", "--reason", "r"]);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("thread T2 ");
+    // T3 holds a reply (id 1031) and owes nothing.
+    const owes = run(["--thread", String(commentId(3, 1)), ...fixed]);
+    expect(owes.posts).toBe(0);
+    expect(owes.out).toContain("thread T3 owes no reply");
+  });
+
+  test("a numeric id no comment holds is refused with the id it was given, and nothing is posted", () => {
+    const r = run(["--thread", "999999", ...fixed]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("no thread 999999 on");
+  });
+
   test("when the re-read still lists the thread, it exits non-zero", () => {
     const r = run(["--thread", "T0", ...fixed], { afterUnchanged: true });
     expect(r.posts).toBe(1);
@@ -531,6 +574,15 @@ describe("ai-review-reply --again (#4455)", () => {
 
   test("an answered, open thread takes one more reply, exactly <Word>: <reason>, and the re-read shows it", () => {
     const r = run(["--thread", "T0", "--again", ...pointer], { threads: answered, echoPost: true });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.id).toBe("T0");
+    expect(r.body).toBe("Intentional: the producers guard it on main");
+  });
+
+  test("--again takes the numeric id of a comment on the thread (#4449) and posts on that thread", () => {
+    const r = run(["--thread", String(commentId(0, 1)), "--again", ...pointer], { threads: answered, echoPost: true });
     expect(r.out).not.toContain("unexpected gh call");
     expect(r.code).toBe(0);
     expect(r.posts).toBe(1);
@@ -892,6 +944,33 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(r.code).toBe(1);
     expect(r.posts).toBe(0);
   });
+
+  // #4449: the numeric id of a review comment, the id a PR page link and a Decisions ruling show.
+  test("--thread <numeric id of the opener> posts the split reply the gate demotes, as the node id does", () => {
+    const byNode = run(SPLIT, { threads: [thread()], issues: { "4299": openByPipeline }, echoPost: true });
+    const byNumber = run(["--thread", String(commentId(0, 0)), ...SPLIT.slice(2)], { threads: [thread()], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(byNumber.out).not.toContain("unexpected gh call");
+    expect(byNumber.code).toBe(0);
+    expect(byNumber.posts).toBe(1);
+    expect(byNumber.id).toBe("T0");
+    expect(byNumber.body).toBe(byNode.body);
+    expect(gateReads([{ body: byNumber.body ?? "", login: PIPELINE }]).demote).toBe(true);
+  });
+
+  test("--thread <numeric id of a reply> finds the thread that holds it", () => {
+    const answered = thread([{ body: "Unimportant: filed as #4299", login: PIPELINE }]);
+    const r = run(["--thread", String(commentId(0, 1)), ...SPLIT.slice(2)], { threads: [answered], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.id).toBe("T0");
+  });
+
+  test("a numeric id no comment holds is refused, names the id, and posts nothing", () => {
+    const r = run(["--thread", "999999", ...SPLIT.slice(2)], { threads: [thread()], issues: { "4299": openByPipeline } });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("no thread 999999 on");
+  });
 });
 
 // #4305: --list on a head whose review ended failure is where a finding is split, so it must list.
@@ -902,12 +981,31 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("T0 lib/x.ts:10 Open one reply");
     expect(r.out).toContain("T1 lib/x.ts:11 Open two resolve (answered)");
-    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).toContain("ai-review-reply: NOT COVERED: ");
     expect(r.out.toLowerCase()).toContain("push");
     // #4483: the remedy says why a re-run is no remedy, so the word stays; the advice to re-run does not.
     expect(r.out.toLowerCase()).not.toContain("re-run the review");
     expect(r.out).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
     expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  // #4542: a failed thread read on a not-covered head names why the threads were not read, then the head line.
+  test("a thread read that fails on a not-covered head names both, the thread read first", () => {
+    const r = run(["--list"], { threads: [{ title: "Open one" }], runs: FAILED, threadsFail: true });
+    expect(r.code).toBe(1);
+    const thread = r.out.indexOf("UNMEASURED: review threads not read");
+    const head = r.out.indexOf("ai-review-reply: NOT COVERED: ");
+    expect(thread).toBeGreaterThanOrEqual(0);
+    expect(head).toBeGreaterThan(thread);
+    expect(r.out).not.toContain("no thread owes a reply");
+  });
+
+  // #4542 item 3: on a covered head the thread-read refusal is the one line it always was, no new UNMEASURED word.
+  test("a thread read that fails on a covered head keeps its single line", () => {
+    const r = run(["--list"], { threads: [{ title: "Open one" }], threadsFail: true });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("ai-review-reply: review threads not read: ");
+    expect(r.out).not.toContain("NOT COVERED");
   });
 
   test("with no open thread it still never prints the all-clear", () => {
@@ -920,6 +1018,13 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
     const r = run(["--list"], { threads: [], noRound: true });
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("no review ran");
+  });
+
+  test("a head whose ledger comments cannot be listed is UNMEASURED, not NOT COVERED", () => {
+    const r = run(["--list"], { threads: [], commentsFail: true });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("UNMEASURED: AI Review ledger not read");
+    expect(r.out).not.toContain("NOT COVERED");
   });
 
   test("--help names --split", () => {

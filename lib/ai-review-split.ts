@@ -477,6 +477,8 @@ export function splitDemotionFromThreads(
       }
     } else if (anchor !== null) {
       for (const thread of threads) {
+        // #4437: a thread already selected (own key, or named by digest; the digest entry is a copy sharing `keys`) kept nothing blocking, so it earns no note.
+        if (mine.some(m => m.thread.keys === thread.keys)) continue;
         if (thread.named.length > 0 && thread.keys.every(k => anchorOnlyKey(k) === anchor)) {
           notSelected.push(`thread ${thread.id ?? "(unnamed)"} holds ${thread.keys.length} key(s) at this file and line text, and no same-finding verifier was passed, so none is demoted (no verifier)`);
         }
@@ -509,8 +511,9 @@ export function splitDemotionFromThreads(
     // reason of a refused one.
     const splitReplied =
       threads.some(t => t.anyNamed && t.keys.includes(key)) || mine.some(m => m.thread.named.length > 0);
+    // #4437: one text for both refusals, so a single-key thread that misses never hides a shared thread that kept the key blocking.
+    const shared = notSelected.length === 0 ? "" : `; on a shared thread this key stays blocking: ${notSelected.join("; ")}`;
     if (mine.length === 0) {
-      const shared = notSelected.length === 0 ? "" : `; on a shared thread this key stays blocking: ${notSelected.join("; ")}`;
       return { demote: false, reason: `no thread carries this finding's key alone${shared}`, splitReplied };
     }
     for (const { thread, byId, byCheck, byDigest } of mine) {
@@ -533,7 +536,7 @@ export function splitDemotionFromThreads(
     }
     return {
       demote: false,
-      reason: "no pipeline-account `split to #N` reply names an open issue that quotes this file:line",
+      reason: `no pipeline-account \`split to #N\` reply names an open issue that quotes this file:line${shared}`,
       splitReplied,
     };
   };
