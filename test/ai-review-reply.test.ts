@@ -218,7 +218,9 @@ case "$*" in
     echo '{"data":{}}' ;;
   *graphql*)
     ${opts.threadsFail ? 'echo "HTTP 502" >&2; exit 1' : ":"}
-    if [ -f "$D/posts.log" ]; then ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}"` : 'cat "$D/after.json"'}; else cat "$D/before.json"; fi ;;
+    # #4449: GitHub serves a field only when the query names it, so databaseId is stripped unless the query asked.
+    case "$*" in *databaseId*) strip=cat ;; *) strip="sed s/.databaseId.:[0-9]*,//g" ;; esac
+    if [ -f "$D/posts.log" ]; then { ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}"` : 'cat "$D/after.json"'}; } | $strip; else $strip < "$D/before.json"; fi ;;
   *user\\ --jq*) echo ${opts.viewer ?? PIPELINE} ;;
   *actions/workflows*)
     ${opts.runsFail ? 'echo "HTTP 502" >&2; exit 1' : 'cat "$D/runs.json"'} ;;
@@ -569,6 +571,15 @@ describe("ai-review-reply --again (#4455)", () => {
 
   test("an answered, open thread takes one more reply, exactly <Word>: <reason>, and the re-read shows it", () => {
     const r = run(["--thread", "T0", "--again", ...pointer], { threads: answered, echoPost: true });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.id).toBe("T0");
+    expect(r.body).toBe("Intentional: the producers guard it on main");
+  });
+
+  test("--again takes the numeric id of a comment on the thread (#4449) and posts on that thread", () => {
+    const r = run(["--thread", String(commentId(0, 1)), "--again", ...pointer], { threads: answered, echoPost: true });
     expect(r.out).not.toContain("unexpected gh call");
     expect(r.code).toBe(0);
     expect(r.posts).toBe(1);
