@@ -285,13 +285,25 @@ const etagFile = join(
 const etagCache = loadEtagCache(etagFile);
 const listReads = { fetched: 0, notModified: 0 };
 const blockerReads = { fetched: 0, notModified: 0 };
+// #4518: a save that failed once printed nothing, and every later run read in full.
+function saveCache(): void {
+  // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
+  if (listReads.fetched + blockerReads.fetched === 0) return;
+  const reason = saveEtagCache(etagFile, etagCache);
+  if (reason !== null) {
+    try {
+      writeSync(2, `ETag cache not written, so the next run reads in full: ${reason}\n`);
+    } catch {
+      // A closed pipe must not turn the Ready gate's exit code into a crash.
+    }
+  }
+}
 // The cache is written and the spend printed on every exit after the credential
 // check (which spent nothing), including the `process.exit` calls of the Ready
 // gate, so the last line of a run that made calls is the count
 // (stderr under --json, whose stdout is one object). Synchronous: the process is leaving.
 process.on("exit", () => {
-  // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
-  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
+  saveCache();
   try {
     writeSync(JSON_MODE ? 2 : 1, coreCallsLine(coreCalls) + "\n");
   } catch {
@@ -557,9 +569,15 @@ for (const line of ladderLines(ladderRead)) console.log(line);
 // `/issues` returns pull requests too, which is why `pull_request` is
 // filtered rather than assumed absent: a PR counted as an issue inflates
 // every lane it lands in.
-const allIssues = (await restAll(`repos/${REPO}/issues?state=all`)).filter(
-  (i: any) => !i.pull_request,
-);
+//
+// #4518: the list is read OLDEST first and sorted back. GitHub pages it by
+// cursor (`after=<last row of the previous page>`), so newest first a new
+// issue moves every page boundary and every page URL, and none can answer 304
+// or be found again in the cache. Oldest first, a new issue changes the last
+// page only.
+const allIssues = (await restAll(`repos/${REPO}/issues?state=all&sort=created&direction=asc`))
+  .filter((i: any) => !i.pull_request)
+  .sort((a: any, b: any) => b.number - a.number);
 const blockersByIssue = new Map<number, { state: string; number: number }[]>();
 // #3447: the per-issue blocker read has its own hourly bucket, and one
 // unconditional read per issue per run from two lanes spent it. Each page is
@@ -588,7 +606,7 @@ try {
   // message names the bucket, the endpoint and the reset time and starts with
   // UNMEASURED. An exit written here would be a new guard before the section
   // (#1983) for no gain.
-  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
+  saveCache();
 }
 console.log(
   `Blocker reads: ${blockerReads.notModified} unchanged (304, uncounted), ${blockerReads.fetched} fetched`,
