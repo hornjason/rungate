@@ -399,7 +399,7 @@ describe("SC-1525: the CLI asks the allocator the whole question", () => {
     expect(out, "the CLI allocated from the spec registry alone").not.toContain(`SC-${specOnly}:`);
     expect(out, "the CLI did not step over the planted fixture").toContain(`SC-${probeId + 1}:`);
     // The CLI wrote the copy, and only the copy.
-    expect(readFileSync(spec, "utf-8"), "the CLI did not write the copy's spec").toContain("PROBE-ONLY.md");
+    expect(readFileSync(spec, "utf-8"), "the CLI did not write the copy's spec").toContain(`SC-${probeId + 1}: PROBE-ONLY.md`);
     expect(existsSync(join(ROOT, "test", probeName)), "the probe was written into the checkout").toBe(false);
     expect(readFileSync(checkoutSpec, "utf-8"), "the CLI wrote the checkout's spec").toBe(checkoutSpecBefore);
     expect(readFileSync(checkoutBankFile, "utf-8"), "the CLI moved the checkout's deferral bank").toBe(checkoutBankBefore);
