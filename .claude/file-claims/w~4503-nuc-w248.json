@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4503-nuc-w248",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts"
+      ],
+      "issue": 4503,
+      "pruned": [
+        ".claude/file-claims/w~4497-nuc-w246.json (#4497): its pull request merged",
+        ".claude/file-claims/w~4498-nuc-w247.json (#4498): its pull request merged"
+      ]
+    }
+  ]
+}
