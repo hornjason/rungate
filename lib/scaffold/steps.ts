@@ -4179,6 +4179,10 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // double-quoted scalar with the right escaping.
   const branchList = branches.map((b: string) => `      - ${JSON.stringify(String(b))}`).join("\n");
   const runsOn = JSON.stringify(String(runner));
+  // #4547: the three board workflows write a card in seconds, so on a
+  // self-hosted `ci.runner` they queued behind every CI job. `ci.boardRunner`
+  // places them apart; unset, they keep `ci.runner` and emit byte-identically.
+  const boardRunsOn = JSON.stringify(String(harness?.ci?.boardRunner || runner));
 
   // DRIFT-3 (#302) refuses a conformity exemption added in the same change as
   // the violation it exempts, by comparing the allowlist against the default
@@ -5015,7 +5019,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // already emits. It names no board: the published CLI reads board.id from
   // the checked-out config (#2165), so no generated workflow carries an id.
   const boardReadyYml = buildBoardReadyWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5027,7 +5031,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // means. It names no board: the published CLI reads board.id from the
   // checked-out config, which `rungate board-flow` does since 0.8.38 (#2507).
   const boardFlowYml = buildBoardFlowWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5084,7 +5088,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // names no board: the published CLI prints board.id from the default
   // branch's config (#2173), and the add uses that node id.
   const boardIntakeYml = buildBoardIntakeWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,

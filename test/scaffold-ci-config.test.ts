@@ -87,6 +87,62 @@ describe("AC-3: runs-on is double quoted", () => {
   }
 });
 
+/**
+ * #4547 — `ci.boardRunner` puts the three board workflows on their own runner,
+ * so a board write never queues behind CI on a self-hosted `ci.runner`.
+ */
+describe("#4547: ci.boardRunner places only the board workflows", () => {
+  const BOARD_FILES = ["board-ready.yml", "board-flow.yml", "board-intake.yml"];
+  const BOARD_RUNNER = "board-hosted";
+  const CI_RUNNER = "mini-linux";
+  const dirs: string[] = [];
+
+  function emit(ci: Record<string, unknown>): string {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-board-runner-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+    writeFileSync(
+      join(dir, ".claude", "rungate", "config.json"),
+      JSON.stringify({ project: "board-runner-fixture", ci: { bunVersion: BUN_VERSION, ...ci } }, null, 2) + "\n"
+    );
+    createCiWorkflows(dir, []);
+    return dir;
+  }
+  const read = (dir: string, name: string) => readFileSync(join(dir, ".github", "workflows", name), "utf-8");
+
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  for (const file of BOARD_FILES) {
+    test(`${file} takes ci.boardRunner, and ci.yml and gates.yml keep ci.runner`, () => {
+      const dir = emit({ runner: CI_RUNNER, boardRunner: BOARD_RUNNER });
+      expect(read(dir, file)).toContain(`runs-on: "${BOARD_RUNNER}"`);
+      expect(read(dir, file)).not.toContain(`runs-on: "${CI_RUNNER}"`);
+      for (const other of ["ci.yml", "gates.yml"]) {
+        expect(read(dir, other)).toContain(`runs-on: "${CI_RUNNER}"`);
+        expect(read(dir, other)).not.toContain(BOARD_RUNNER);
+      }
+    });
+
+    test(`${file} carries ci.runner when ci.boardRunner is unset`, () => {
+      const dir = emit({ runner: CI_RUNNER });
+      expect(read(dir, file)).toContain(`runs-on: "${CI_RUNNER}"`);
+    });
+  }
+
+  test("with no ci.boardRunner the board workflows are byte-identical to the default-runner emission", () => {
+    const withKey = emit({ runner: CI_RUNNER, boardRunner: CI_RUNNER });
+    const without = emit({ runner: CI_RUNNER });
+    for (const file of BOARD_FILES) expect(read(withKey, file)).toBe(read(without, file));
+  });
+
+  test("with neither key set the board workflows run on ubuntu-latest", () => {
+    const dir = emit({});
+    for (const file of BOARD_FILES) expect(read(dir, file)).toContain(`runs-on: "ubuntu-latest"`);
+  });
+});
+
 describe("AC-5: customization path points at the config directory", () => {
   for (const file of ["ci.yml", "gates.yml"]) {
     test(`${file} does not name .claude/rungate.json`, () => {
