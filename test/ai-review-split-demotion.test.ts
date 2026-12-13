@@ -952,6 +952,93 @@ describe("#4226: the reply's quote is bound to the pipeline account and to the i
   });
 });
 
+describe("#4521: a split reply that names a finding's digest demotes that key on a shared thread", () => {
+  const LINE_TEXT = "const brief = readBrief();";
+  const lineText = () => LINE_TEXT;
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const SUMMARIES = [
+    "fix at the consumer not the producer",
+    "the approach is to patch the brief, not the producer",
+    "fix at the brief not the producer",
+    "a handoff names no push target",
+  ];
+  const four = SUMMARIES.map(summary => finding({ summary, [F.defectClass]: `class-${summary.length}` }));
+  const keyOf = (f: Record<string, unknown>) => carryKey(f, LINE_TEXT) as string;
+  const issues = { "1125": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } };
+
+  const thread = (replies: Array<{ body: string; login?: string }>, over: Record<string, unknown> = {}): string =>
+    JSON.stringify([
+      {
+        id: "T1",
+        isResolved: false,
+        body: four.map(f => threadBody(f, keyOf(f))).join("\n\n---\n\n"),
+        replies: replies.map(r => ({ bot: false, login: ACCOUNT, ...r })),
+        issues,
+        ...over,
+      },
+    ]);
+  const named = (i: number, extra = "") => ({ body: `Intentional: split to #1125 (finding ${findingId(keyOf(four[i]!))}) (${FILE}:${LINE}): ruled${extra}` });
+  const outcome = (text: string, raised: Record<string, unknown>, verifier?: (f: unknown, k: string) => boolean) =>
+    readAiReviewFindings(payload(raised), undefined, null, null, undefined, null, splitDemotionFromThreads(text, ACCOUNT, lineText, verifier)).outcome;
+
+  test("the key whose digest the reply names is demoted, and the other three keep blocking", () => {
+    const text = thread([named(0)]);
+    expect(outcome(text, four[0]!)).toBe("CLEAN");
+    for (const f of four.slice(1)) expect(outcome(text, f)).toBe("BLOCKED");
+  });
+
+  test("a verifier that denies every pair changes nothing: the digest is what selects", () => {
+    const text = thread([named(0)]);
+    expect(outcome(text, four[0]!, () => false)).toBe("CLEAN");
+    for (const f of four.slice(1)) expect(outcome(text, f, () => false)).toBe("BLOCKED");
+  });
+
+  test("a reply for each of two keys demotes exactly those two", () => {
+    const text = thread([named(1), named(3)]);
+    expect(four.map(f => outcome(text, f))).toEqual(["BLOCKED", "CLEAN", "BLOCKED", "CLEAN"]);
+  });
+
+  test("a digest that matches no key on the thread demotes nothing, and is not read as a plain reply", () => {
+    const stray = { body: `Intentional: split to #1125 (finding ${"0".repeat(12)}) (${FILE}:${LINE}): ruled` };
+    const text = thread([stray]);
+    for (const f of four) expect(outcome(text, f, () => true)).toBe("BLOCKED");
+  });
+
+  test("a reply with no digest behaves as before: with no verifier every key blocks, with a confirming one all clear", () => {
+    const plain = { body: `Intentional: split to #1125 (${FILE}:${LINE}): ruled` };
+    const text = thread([plain]);
+    for (const f of four) expect(outcome(text, f)).toBe("BLOCKED");
+    for (const f of four) expect(outcome(text, f, () => true)).toBe("CLEAN");
+  });
+
+  test("the digest is read only after `split to #N`, from the pipeline account, for an open issue that quotes the line", () => {
+    const d = findingId(keyOf(four[0]!));
+    expect(outcome(thread([{ ...named(0), login: "someone-else" }]), four[0]!)).toBe("BLOCKED");
+    expect(outcome(thread([named(0)], { issues: { "1125": { ...issues["1125"], state: "closed" } } }), four[0]!)).toBe("BLOCKED");
+    // neither the issue's body nor the reply quotes the line (the reply here names the digest and no `file:line`)
+    const noQuote = { body: `Intentional: split to #1125 (finding ${d}): ruled` };
+    expect(outcome(thread([noQuote], { issues: { "1125": { ...issues["1125"], body: "no line" } } }), four[0]!)).toBe("BLOCKED");
+    expect(outcome(thread([noQuote]), four[0]!)).toBe("CLEAN");
+    // a digest written elsewhere in the reply, not straight after the number, is no digest
+    expect(outcome(thread([{ body: `Intentional: split to #1125 (${FILE}:${LINE}) (finding ${d}): ruled` }]), four[0]!)).toBe("BLOCKED");
+  });
+
+  test("the digest is upper-case tolerant, and its reason says it was named", () => {
+    const d = findingId(keyOf(four[2]!)).toUpperCase();
+    const text = thread([{ body: `Intentional: split to #1125 (finding ${d}) (${FILE}:${LINE}): ruled` }]);
+    const r = readAiReviewFindings(payload(four[2]!), undefined, null, null, undefined, null, splitDemotionFromThreads(text, ACCOUNT, lineText));
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.detail.join("\n")).toContain("names this finding by its digest");
+  });
+
+  test("the carry step's scan still reads #N from a reply that carries a digest", () => {
+    expect(splitTargets(named(0).body)).toEqual(["1125"]);
+    // the jq the carry step runs, run here: it reads the number and ignores what follows
+    const jq = Bun.spawnSync(["jq", "-r", 'scan("(?i)split to #([0-9]+)")[0]'], { stdin: new TextEncoder().encode(JSON.stringify(named(0).body)) });
+    expect(new TextDecoder().decode(jq.stdout).trim()).toBe("1125");
+  });
+});
+
 describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 round 12), one condition at a time", () => {
   // The shape: the thread was posted at LINE under the old wording and split to #3876, whose body quotes LINE;
   // a later head moved the same line text to MOVED and the reviewer re-raised it in new words.
@@ -961,7 +1048,7 @@ describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 r
   const raised = finding({ summary: "the new wording of the carrier point", line: MOVED });
   // The reply as `ai-review-reply --split` writes it: the current line and the posted one (#4305).
   const splitReply = replyBody(
-    { mode: "reply", repo: "o/r", pr: 1, thread: "T1", word: "Intentional", reason: "ruled out of this PR", population: null, split: 3876 },
+    { mode: "reply", repo: "o/r", pr: 1, thread: "T1", word: "Intentional", reason: "ruled out of this PR", population: null, split: 3876, key: null },
     `${FILE}:${MOVED}, ${FILE}:${LINE}`,
   );
   const open = { state: "open", author: ACCOUNT, body: `The carrier point, ${FILE}:${LINE}.` };
