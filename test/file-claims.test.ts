@@ -1577,7 +1577,7 @@ if (a[0] === "pr") {
   test("#4504 e2e (b) an open issue, or an issue read that fails, keeps the owner LIVE", () => {
     const { root, run } = setup({ issue: 7 });
     try {
-      for (const env of [{ GH_STUB_ISSUE: "open" }, {}]) {
+      for (const env of [{ GH_STUB_ISSUE: "open" }, {}] as Record<string, string>[]) {
         const r = run(env, "--check", "lib/a.ts");
         expect(r.stdout).toContain("lib/a.ts <- w/7-a (#7)");
         expect(r.status).not.toBe(0);
