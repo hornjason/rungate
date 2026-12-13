@@ -80,11 +80,38 @@ import {
   AI_REVIEW_LEDGER_SCOPE_PATHS_MAX,
   AI_REVIEW_LEDGER_SCOPE_PATH_CHARS,
   AI_REVIEW_SCOPE_READER_FAILED,
+  AI_REVIEW_BALLOT_BASENAME,
+  AI_REVIEW_BALLOT_DIR_ENV,
+  AI_REVIEW_BALLOT_DIR_OUTPUT,
+  AI_REVIEW_EVIDENCE_STEP_ID,
+  AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX,
+  AI_REVIEW_VOTES_CATEGORIES,
+  AI_REVIEW_VOTES_GROUP_SIZE,
+  AI_REVIEW_VOTES_INCOMPLETE_GROUP,
+  AI_REVIEW_VOTES_NO_GROUP_CONVENED,
+  AI_REVIEW_VOTES_REPEATED_VERIFIER,
+  AI_REVIEW_VOTES_SEVERITIES,
+  ledgerVotesJq,
 } from "../lib/scaffold/ai-review-step";
 // The reader, imported here on purpose. The recorder's whole job is to hand
 // `carryForward` something it can tell apart, and asserting the shape without
 // running it through the consumer is how `text: ""` passed review twice.
 import { carryForward } from "../lib/ai-review-rounds";
+// #4397: the jury's own readers, which the votes the persist step writes are bound to.
+import {
+  BALLOT_UNREADABLE_PREFIX,
+  NO_GROUP_CONVENED,
+  juryGate,
+  readBallotDirectory,
+  type JuryGateVerdict,
+} from "../lib/ai-review-jury";
+import {
+  INCOMPLETE_GROUP,
+  JURY_VOTE_SEVERITIES,
+  REPEATED_VERIFIER,
+  VERIFIER_GROUP_SIZE,
+  parseVotes,
+} from "../lib/finding-jury";
 import { readAiReviewFindings } from "../lib/scaffold/ai-review-findings";
 // The reader, imported by the TEST only. Neither production file imports the
 // other — the step stays import-free because mutation batteries copy it into
@@ -318,6 +345,14 @@ interface Rig {
   scope?: { carry?: string; changedFiles?: string; cited?: string; bunx?: "cli" | "census" | "silent" | "no-unresolved-field" };
   /** The script under test — defaulted, so a mutant runs the identical rig. */
   script?: string;
+  /**
+   * #4397, CRC-B4: the verifiers' ballots. `unset` binds no directory, `missing`
+   * binds one that does not exist, and a record plants each key as a path under
+   * the ballot directory (`verifier-1/ai-review-ballot.json`) with that text. The
+   * rig reads the same directory with the jury's own readers before it is removed,
+   * and returns what they said as `jury`.
+   */
+  ballots?: "unset" | "missing" | Record<string, string>;
 }
 
 function runPersist(rig: Rig = {}) {
@@ -524,6 +559,28 @@ function runPersist(rig: Rig = {}) {
     ].join("\n");
     writeFileSync(join(bin, "bunx"), `${bunx}\n`, { mode: 0o755 });
 
+    // #4397. The ballot directory, and the jury's reading of it, taken here
+    // because the directory leaves with the case.
+    const ballotRoot = join(dir, "ballots");
+    const ballotEnv: Record<string, string> = {};
+    let jury: { source: ReturnType<typeof readBallotDirectory>; verdicts: JuryGateVerdict[] } | null = null;
+    if (rig.ballots === "missing") ballotEnv[AI_REVIEW_BALLOT_DIR_ENV] = ballotRoot;
+    else if (rig.ballots !== undefined && rig.ballots !== "unset") {
+      mkdirSync(ballotRoot);
+      for (const [rel, text] of Object.entries(rig.ballots)) {
+        mkdirSync(dirname(join(ballotRoot, rel)), { recursive: true });
+        writeFileSync(join(ballotRoot, rel), text);
+      }
+      ballotEnv[AI_REVIEW_BALLOT_DIR_ENV] = ballotRoot;
+    }
+    if (rig.ballots !== undefined && typeof rig.payload === "object") {
+      const blocking = ((rig.payload as { findings?: Array<{ severity?: string }> }).findings ?? []).filter(
+        f => f.severity === "critical" || f.severity === "high",
+      );
+      const source = readBallotDirectory(ballotRoot);
+      jury = { source, verdicts: juryGate(blocking, source.ballots).verdicts };
+    }
+
     const script = join(dir, "persist.sh");
     writeFileSync(script, rig.script ?? buildPersistScript());
 
@@ -553,6 +610,7 @@ function runPersist(rig: Rig = {}) {
         [AI_REVIEW_LEDGER_TOKEN_VAR]: "t",
         ...listEnv,
         ...scopeEnv,
+        ...ballotEnv,
         ...rig.env,
       },
       encoding: "utf8",
@@ -580,7 +638,7 @@ function runPersist(rig: Rig = {}) {
       }
     }
     const method = argv.includes("PATCH") ? "PATCH" : argv.includes("POST") ? "POST" : null;
-    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", argv, rounds, doc, method, sentRaw, bunxCalls };
+    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", argv, rounds, doc, method, sentRaw, bunxCalls, jury };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -619,6 +677,260 @@ describe("CRC-N3: the ledger keeps a finding's class size, and says when there w
     expect("populationSearch" in recorded).toBe(true);
     expect(recorded.population).toBeNull();
     expect(recorded.populationSearch).toBeNull();
+  });
+});
+
+/**
+ * CRC-B4 (#4397): the round entry carries the verifiers' votes.
+ *
+ * The three verifier steps vote on every critical and high finding, and until
+ * this card nothing kept the votes: the adjudicator's rows went to a temp file
+ * on the runner. These cases plant a ballot directory, run the persist step,
+ * and read the ledger entry. The binding case reads the same directory with
+ * the jury's own readers and asserts the two agree.
+ */
+describe("CRC-B4: the ledger keeps each verifier's vote on a blocking finding, or the reason it has none", () => {
+  const HIGH = { severity: "high", file: "lib/a.ts", line: 4, summary: "the high one" };
+  const CRIT = { severity: "critical", file: "lib/b.ts", line: 9, summary: "the critical one" };
+  const MEDIUM = { severity: "medium", file: "lib/c.ts", line: 2, summary: "the medium one" };
+  const PAYLOAD = { findings: [HIGH, CRIT, MEDIUM] };
+
+  type Cast = { verifier: string; real: boolean };
+  const ballotFile = (entries: Array<{ f: { file: string; summary: string }; votes: Cast[] }>): string =>
+    JSON.stringify({
+      ballots: entries.map(e => ({
+        file: e.f.file,
+        summary: e.f.summary,
+        votes: e.votes.map(v => ({ ...v, reason: "because" })),
+      })),
+    });
+  /** Verifier `k` (1-based) casts `real[k-1]` on each of the findings in `on`. */
+  const group = (on: Array<{ file: string; summary: string }>, real: Record<number, boolean[]>): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const [k, reals] of Object.entries(real)) {
+      out[`verifier-${k}/${AI_REVIEW_BALLOT_BASENAME}`] = ballotFile(
+        on.map((f, i) => ({ f, votes: [{ verifier: `verifier-${k}`, real: reals[i] }] })),
+      );
+    }
+    return out;
+  };
+  const GOOD = group([HIGH, CRIT], { 1: [true, true], 2: [true, true], 3: [false, true] });
+  const path = (k: number) => `verifier-${k}/${AI_REVIEW_BALLOT_BASENAME}`;
+  const without = (b: Record<string, string>, rel: string) => {
+    const { [rel]: _gone, ...rest } = b;
+    return rest;
+  };
+
+  type Recorded = Record<string, unknown>;
+  const recorded = (r: ReturnType<typeof runPersist>, summary: string): Recorded => {
+    expect(r.status, r.stderr).toBe(0);
+    const found = (r.rounds?.at(-1)?.findings ?? []).find((f: { summary?: string }) => f.summary === summary);
+    expect(found, `no finding named ${summary} in the round`).toBeDefined();
+    return found as unknown as Recorded;
+  };
+
+  /** Each case that leaves a blocking finding without votes: name, ballots, and the constant its reason must carry. */
+  const UNREAD: Array<[string, Rig["ballots"], string, string[]?]> = [
+    ["the ballot variable unset", "unset", AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX],
+    ["the directory missing", "missing", AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX],
+    ["verifier-2 missing", without(GOOD, path(2)), AI_REVIEW_VOTES_INCOMPLETE_GROUP],
+    ["a file that is not JSON", { ...GOOD, [path(2)]: "not json {" }, AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX],
+    [
+      "two votes for one finding in one file",
+      {
+        ...GOOD,
+        [path(2)]: ballotFile([
+          {
+            f: HIGH,
+            votes: [
+              { verifier: "verifier-2", real: true },
+              { verifier: "verifier-2", real: false },
+            ],
+          },
+        ]),
+      },
+      AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX,
+    ],
+    [
+      "no entry for the finding",
+      group([CRIT], { 1: [true], 2: [true], 3: [true] }),
+      AI_REVIEW_VOTES_NO_GROUP_CONVENED,
+      [HIGH.summary],
+    ],
+    [
+      "one verifier id on all three files",
+      {
+        [path(1)]: ballotFile([{ f: HIGH, votes: [{ verifier: "same", real: true }] }, { f: CRIT, votes: [{ verifier: "same", real: true }] }]),
+        [path(2)]: ballotFile([{ f: HIGH, votes: [{ verifier: "same", real: true }] }, { f: CRIT, votes: [{ verifier: "same", real: true }] }]),
+        [path(3)]: ballotFile([{ f: HIGH, votes: [{ verifier: "same", real: true }] }, { f: CRIT, votes: [{ verifier: "same", real: true }] }]),
+      },
+      AI_REVIEW_VOTES_REPEATED_VERIFIER,
+    ],
+    [
+      "a malformed vote (real is a string)",
+      {
+        ...GOOD,
+        [path(1)]: JSON.stringify({
+          ballots: [
+            { file: HIGH.file, summary: HIGH.summary, votes: [{ verifier: "verifier-1", real: "yes", reason: "r" }] },
+            { file: CRIT.file, summary: CRIT.summary, votes: [{ verifier: "verifier-1", real: true, reason: "r" }] },
+          ],
+        }),
+      },
+      AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX,
+      [HIGH.summary],
+    ],
+  ];
+
+  test("three verifiers' votes reach the ledger, with disagreed true only where they differ", () => {
+    const r = runPersist({ payload: PAYLOAD, ballots: GOOD });
+    const high = recorded(r, HIGH.summary);
+    const crit = recorded(r, CRIT.summary);
+    expect(high.votes).toEqual([
+      { verifier: "verifier-1", real: true },
+      { verifier: "verifier-2", real: true },
+      { verifier: "verifier-3", real: false },
+    ]);
+    expect(high.disagreed).toBe(true);
+    expect(crit.votes).toEqual([
+      { verifier: "verifier-1", real: true },
+      { verifier: "verifier-2", real: true },
+      { verifier: "verifier-3", real: true },
+    ]);
+    expect(crit.disagreed).toBe(false);
+    expect("votesUnread" in high, "a finding the group voted on says nothing about unread votes").toBe(false);
+  });
+
+  test("a medium finding carries no votes, no disagreed and no votesUnread key", () => {
+    for (const ballots of [GOOD, "unset"] as const) {
+      const r = runPersist({ payload: PAYLOAD, ballots });
+      const medium = recorded(r, MEDIUM.summary);
+      expect(Object.keys(medium).filter(k => ["votes", "disagreed", "votesUnread"].includes(k))).toEqual([]);
+    }
+  });
+
+  for (const [name, ballots, constant, only] of UNREAD) {
+    test(`${name}: the blocking finding is votes null with a votesUnread naming the cause`, () => {
+      const r = runPersist({ payload: PAYLOAD, ballots });
+      for (const f of [HIGH, CRIT]) {
+        const rec = recorded(r, f.summary);
+        if (only && !only.includes(f.summary)) {
+          expect(rec.votes, `${f.summary} was voted on and must keep its votes`).not.toBeNull();
+          continue;
+        }
+        expect(rec.votes, `${f.summary}: an unread ballot must be null, never [] or absent`).toBeNull();
+        expect(String(rec.votesUnread)).toContain(constant);
+        expect("disagreed" in rec).toBe(false);
+      }
+    });
+  }
+
+  test("two blocking findings sharing one identity are both votes null", () => {
+    const twin = { ...HIGH, line: 77 };
+    const r = runPersist({ payload: { findings: [HIGH, twin] }, ballots: group([HIGH], { 1: [true], 2: [true], 3: [true] }) });
+    expect(r.status, r.stderr).toBe(0);
+    const found = r.rounds?.at(-1)?.findings ?? [];
+    expect(found).toHaveLength(2);
+    for (const f of found as unknown as Recorded[]) {
+      expect(f.votes).toBeNull();
+      expect(String(f.votesUnread)).toContain("share one identity");
+    }
+  });
+
+  /** Every fixture above, read by the jury's own readers: the ledger must say what they say. */
+  const FIXTURES: Array<[string, Rig["ballots"]]> = [["measured", GOOD], ...UNREAD.map(([n, b]) => [n, b] as [string, Rig["ballots"]])];
+  // (a fixture's `only` list narrows the case above, not the binding: the jury is asked about both findings.)
+  for (const [name, ballots] of FIXTURES) {
+    test(`binding (${name}): the ledger's votes and disagreed equal the jury's reading of the same directory`, () => {
+      const r = runPersist({ payload: PAYLOAD, ballots });
+      expect(r.jury, "the rig did not read the directory with the jury's readers").not.toBeNull();
+      const blocking = [HIGH, CRIT];
+      blocking.forEach((f, i) => {
+        const verdict = r.jury!.verdicts[i];
+        const rec = recorded(r, f.summary);
+        const reading = verdict.reading;
+        if (reading !== null && reading.reading === "MEASURED") {
+          expect(rec.votes).toEqual(reading.ballot.map(v => ({ verifier: v.verifier, real: v.real })));
+          expect(rec.disagreed).toBe(reading.disagreed);
+          expect("votesUnread" in rec).toBe(false);
+        } else {
+          expect(rec.votes, `the jury refused ${f.summary} but the ledger recorded votes`).toBeNull();
+          const text = String(rec.votesUnread);
+          if (r.jury!.source.unmeasured !== null) expect(text).toContain(BALLOT_UNREADABLE_PREFIX);
+          else if (reading === null) expect(text).toMatch(new RegExp(`${NO_GROUP_CONVENED}|${BALLOT_UNREADABLE_PREFIX}|share one identity`));
+          else {
+            for (const why of reading.unmeasuredReasons) {
+              const constant = why.startsWith(INCOMPLETE_GROUP) ? INCOMPLETE_GROUP : REPEATED_VERIFIER;
+              expect(text).toContain(constant);
+            }
+          }
+        }
+      });
+    });
+  }
+
+  test("the step's copies of the jury's sentences and group size are the jury's own", () => {
+    expect(AI_REVIEW_VOTES_NO_GROUP_CONVENED).toBe(NO_GROUP_CONVENED);
+    expect(AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX).toBe(BALLOT_UNREADABLE_PREFIX);
+    expect(AI_REVIEW_VOTES_INCOMPLETE_GROUP).toBe(INCOMPLETE_GROUP);
+    expect(AI_REVIEW_VOTES_REPEATED_VERIFIER).toBe(REPEATED_VERIFIER);
+    expect(AI_REVIEW_VOTES_GROUP_SIZE).toBe(VERIFIER_GROUP_SIZE);
+    expect([...AI_REVIEW_VOTES_SEVERITIES]).toEqual([...JURY_VOTE_SEVERITIES]);
+  });
+
+  test("every category the step accepts parses in the jury, and one it does not accept is refused by both", () => {
+    for (const category of AI_REVIEW_VOTES_CATEGORIES) {
+      expect(() => parseVotes([{ verifier: "v", real: true, reason: "r", category }]), category).not.toThrow();
+    }
+    expect(() => parseVotes([{ verifier: "v", real: true, reason: "r", category: "not-a-category" }])).toThrow();
+  });
+
+  test("the generated and the committed persist step are handed the evidence step's ballot directory", () => {
+    const binding = `${AI_REVIEW_BALLOT_DIR_ENV}: \${{ steps.${AI_REVIEW_EVIDENCE_STEP_ID}.outputs.${AI_REVIEW_BALLOT_DIR_OUTPUT} }}`;
+    const job = buildReviewRunStep(
+      { config: null, reason: "fixture" } as unknown as Parameters<typeof buildReviewRunStep>[0],
+      {
+        checkout: "actions/checkout@x",
+        auth: "google-github-actions/auth@x",
+        review: "anthropics/claude-code-action@x",
+        setupBun: "oven-sh/setup-bun@x",
+        setupBunWith: "",
+        setupBunEnv: "",
+        uploadArtifact: "actions/upload-artifact@x",
+      },
+      "0.0.0-fixture",
+    );
+    for (const [what, text] of [["generated", job], ["committed", readFileSync(WORKFLOW, "utf8")]] as const) {
+      const start = text.indexOf(`id: ${AI_REVIEW_PERSIST_STEP_ID}`);
+      expect(start, `${what}: the persist step is not there`).toBeGreaterThan(-1);
+      const block = text.slice(start, text.indexOf("run: |", start));
+      expect(block, `${what}: the persist step has no ballot directory`).toContain(binding);
+    }
+  });
+
+  describe("mutants: the checks above go red when the merge is broken", () => {
+    const real = buildPersistScript();
+    test("replacing the vote merge with `.` leaves every blocking finding bare, and the measured case sees it", () => {
+      const mutant = real.replace(ledgerVotesJq(), ".");
+      expect(mutant).not.toBe(real);
+      const r = runPersist({ payload: PAYLOAD, ballots: GOOD, script: mutant });
+      expect(r.status, r.stderr).toBe(0);
+      const high = (r.rounds?.at(-1)?.findings ?? []).find((f: { summary?: string }) => f.summary === HIGH.summary) as unknown as Recorded;
+      expect("votes" in high, "the mutant still wrote votes").toBe(false);
+    });
+    test("writing [] for an unread ballot differs from the jury's refusal, and the binding case sees it", () => {
+      const program = ledgerVotesJq();
+      const broken = program.replace(/votes: null|votes":\s*null/g, "votes: []");
+      const swapped = program.split("null, votesUnread").join("[], votesUnread");
+      const mutantProgram = broken !== program ? broken : swapped;
+      expect(mutantProgram).not.toBe(program);
+      const mutant = real.replace(program, mutantProgram);
+      expect(mutant).not.toBe(real);
+      const r = runPersist({ payload: PAYLOAD, ballots: without(GOOD, path(2)), script: mutant });
+      const high = recorded(r, HIGH.summary);
+      expect(high.votes, "the mutant wrote null, so the mutation did not reach the unread path").toEqual([]);
+      expect(r.jury!.verdicts[0].reading?.reading ?? "none").not.toBe("MEASURED");
+    });
   });
 });
 
@@ -944,6 +1256,10 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
         defectClass: null,
         citedIdentifiers: null,
         existenceClaim: null,
+        // CRC-B4 (#4397): a blocking finding with no ballot directory bound
+        // records that the group was not read, never a bare finding.
+        votes: null,
+        votesUnread: `${AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX}: no ballot directory was bound to this step`,
       },
     ]);
     expect(r.rounds![0].round).toBe(2);
