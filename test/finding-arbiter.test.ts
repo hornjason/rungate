@@ -250,6 +250,58 @@ describe("AR-2: extraction refuses the shapes that are not readings", () => {
     expect(qty("the ratio moved from 1,024 to 2,048")).toEqual(["qty:1024:to"]);
   });
 
+  // #4524. A card's `## How we will know` section quotes the whole-suite and
+  // whole-battery totals of the day it was drafted. Two cards drafted on one
+  // day share them without sharing a symptom (fleetglass #1150 was refused as
+  // a duplicate of #1144 on `qty:2521:rows`, `qty:60:files` and the battery path).
+  const BATTERY = "plugins/fleetglass/src/coordinator/mutation-battery.sh";
+  const PROOF = [
+    "## How we will know",
+    "",
+    "- `bun test test/coordinator/`: 2126 pass, 1 skip, 0 fail across 60 files",
+    `- \`bash ${BATTERY} --dead-only\`: 2521 rows checked, 0 dead`,
+  ].join("\n");
+  const cardA: Finding = {
+    id: "a",
+    title: "claim A",
+    body: `The first reading: 31 stale claims in \`lib/alpha.ts\`.\n\n${PROOF}`,
+  };
+  const cardB: Finding = {
+    id: "b",
+    title: "claim B",
+    body: `A second reading: 47 orphan rows in \`lib/beta.ts\`.\n\n${PROOF}`,
+  };
+
+  test("a quantity under How we will know is not a reading of the symptom", () => {
+    expect(quantityKeys(cardA)).toEqual(["qty:31:stale"]);
+    expect(duplicateOverlap(cardA, cardB).duplicate).toBe(false);
+  });
+
+  test("the same two readings above the proof heading still read DUPLICATE", () => {
+    // The positive control: moving the numbers above the heading restores the
+    // refusal, so the cut is not a blanket suppression of quantities.
+    const moved = (id: string, own: string): Finding => ({
+      id,
+      title: id,
+      // Under an earlier heading of its own, so a cut at the FIRST `## `
+      // heading (the cheap wrong fix) drops the readings and goes red here.
+      body: `## What happens today\n\n${own}\n\nAcross 60 files, 2521 rows checked.\n\n${PROOF}`,
+    });
+    const a = moved("a", "The first reading: 31 stale claims in `lib/alpha.ts`.");
+    const b = moved("b", "A second reading: 47 orphan rows in `lib/beta.ts`.");
+    expect(sharedKeys(a, b)).toEqual(expect.arrayContaining(["qty:2521:rows", "qty:60:files"]));
+    expect(duplicateOverlap(a, b).duplicate).toBe(true);
+  });
+
+  test("a body with no proof heading keeps every quantity it has", () => {
+    const body = "2521 rows checked across 60 files\n\n## Other\n\n12 dead rows";
+    expect(qty(body)).toEqual(["qty:12:dead", "qty:2521:rows", "qty:60:files"]);
+  });
+
+  test("a path cited only under How we will know is still a location key", () => {
+    expect(symptomKeys(cardA)).toContain(`file:${BATTERY}`);
+  });
+
   /**
    * ## #1385: every row above hands the guard the SAME SHAPE of input
    *

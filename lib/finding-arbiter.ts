@@ -91,6 +91,7 @@ import { spawnSync } from "child_process";
 import { resolve, sep } from "path";
 
 import { contentHash } from "./content-hash";
+import { headingFor, headingOccurrencesOf, ISSUE_SECTIONS } from "./issue-shape";
 import {
   promoteCandidates,
   type PromotableCandidate,
@@ -407,9 +408,20 @@ export function symptomKeys(finding: Finding): string[] {
  * The body only, never the title. A title states a headline number the body
  * also states, and counting it twice would let two findings agree on one
  * reading reported in two places.
+ *
+ * **Only the body before the `## How we will know` heading** (#4524). That
+ * section reports how the fix is checked: whole-suite and whole-battery
+ * totals of the day the card was drafted, the same for unrelated cards on
+ * one repo, so two of them shared `qty:2521:rows` and `qty:60:files` and read
+ * DUPLICATE with no symptom in common. The symptom's readings live above it.
+ * A body with no such heading is read whole. `symptomKeys` still reads the
+ * whole body: a path cited only under the heading is still a location.
  */
 export function quantityKeys(finding: Finding): string[] {
-  return [...new Set(quantitiesIn(finding.body).map(q => `qty:${q}`))].sort();
+  const proof = ISSUE_SECTIONS.find(s => s.id === "proof");
+  const at = proof ? headingOccurrencesOf(finding.body, headingFor(proof))[0] : undefined;
+  const readings = at === undefined ? finding.body : finding.body.slice(0, at);
+  return [...new Set(quantitiesIn(readings).map(q => `qty:${q}`))].sort();
 }
 
 /**
