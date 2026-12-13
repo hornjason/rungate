@@ -218,7 +218,8 @@ and the reason above are the answer.
 3. **Write the regression test first, and prove it can fail** before writing
    the fix. See \`.claude/rules/checks-must-be-able-to-fail.md\`.
 4. **Run targeted tests**, not the whole suite — name the files your change
-   touches. Paste the command and its verbatim output into the PR body; "tests
+   touches. Paste the command and its verbatim output into the PR body in one fenced
+   block, the command on its first line: \`closing-references\` looks for that block, and "tests
    pass" in prose is not evidence.
 5. **Before the PR opens, commit, then have a fresh-context subagent review
    \`git diff origin/main...\`**, given only the diff and the issue. Write that
@@ -234,7 +235,10 @@ and the reason above are the answer.
    after you push the branch and it fetches it. Put
    its findings in the PR body under the heading \`## Pre-PR review\` (what
    \`closing-references\` reads), or a line under that heading saying it
-   found none; if you fix any, re-run step 4. Then open the
+   found none; if you fix any, re-run step 4. Look for the regular expression
+   that backtracks super-linearly (\`bun scripts/agent-test.ts\` reports it, #4360): nested or
+   adjacent quantifiers over overlapping classes (\`\\s*,\\s*\`, \`(a|a)*\`, \`\\s+$\`) on input the
+   code does not control; the fix is a character walk. Then open the
    PR and enable auto-merge. Review continues there, where it is durable and
    where CI already runs.
 6. **Let the PR close the issue. Do not run \`gh issue close\` yourself.** Put

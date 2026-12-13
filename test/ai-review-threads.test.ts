@@ -36,8 +36,13 @@ import {
 import { anchorOnlyKey, carryKey, heldThreadFor, REPEAT_REPLY_MARKER, type HeldThread } from "../lib/ai-review-rounds";
 import { anchorIsUnique } from "../lib/ai-review-suppression";
 import { heldThreadsFromJson, threadKeysFrom } from "../lib/ai-review-threads";
-import type { AiReviewFindingsReading, AiReviewThreadRequest } from "../lib/scaffold/ai-review-findings";
-import { readAiReviewFindings, reviewThreadRequests, threadBody } from "../lib/scaffold/ai-review-findings";
+import type {
+  AiReviewFindingsReading,
+  AiReviewThreadRequest,
+  CitedTextReader,
+  CitedTextReading,
+} from "../lib/scaffold/ai-review-findings";
+import { owingLine, readAiReviewFindings, reviewThreadRequests, threadBody } from "../lib/scaffold/ai-review-findings";
 import { mergeDrafts } from "../lib/ai-review-drafts";
 import { REPLY_CONVENTION, replyDisposition } from "../lib/finding-reply-disposition";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
@@ -1169,6 +1174,61 @@ describe("CRC-C3: a review thread resolved with no stated reason is reported on 
     expect(r.status === "MEASURED" && r.unreasoned.map(u => u.id)).toEqual(["T2"]);
   });
 
+  // #4408: CRC-B18 (ADR-048) answers a finding by the commit that removed its
+  // cited line, and `ai-review-reply` then refuses to post ("owes no reply").
+  // CRC-C3 asking for a reason on the same thread is a demand nothing can meet.
+  describe("a finding whose cited line is gone at the head is answered by the commit that removed it", () => {
+    const readerOf =
+      (by: Record<string, CitedTextReading | null>): CitedTextReader =>
+      key =>
+        by[key] ?? null;
+    const gone: CitedTextReading = { kind: "gone", commit: "abc1234def" };
+    const ids = (r: ReturnType<typeof unreasonedResolutions>) => (r.status === "MEASURED" ? r.unreasoned.map(u => u.id) : r.status);
+
+    test("the thread with its line gone is not named; the same thread with its line standing, unreadable or unanchored still is", () => {
+      const threads = [
+        thread("GONE", true, [opened("k-gone")]),
+        thread("STANDS", true, [opened("k-stands")]),
+        thread("UNREAD", true, [opened("k-unread")]),
+        thread("NOANCHOR", true, [opened("k-none")]),
+      ];
+      const reader = readerOf({
+        "k-gone": gone,
+        "k-stands": { kind: "stands" },
+        "k-unread": { kind: "unreadable", why: "the head could not be read" },
+      });
+      expect(ids(unreasonedResolutions(threads, "unread", reader))).toEqual(["STANDS", "UNREAD", "NOANCHOR"]);
+      // Today's reading, and the one with no reader: all four are named.
+      expect(ids(unreasonedResolutions(threads, "unread"))).toEqual(["GONE", "STANDS", "UNREAD", "NOANCHOR"]);
+    });
+
+    test("it reads the thread's path and opening commit, as the reply tool's reader is given them", () => {
+      const seen: unknown[] = [];
+      const reader: CitedTextReader = (key, t) => {
+        seen.push([key, t.path, t.commitOid]);
+        return gone;
+      };
+      const t = thread("T1", true, [{ ...opened("k1"), originalCommit: { oid: "c0ffee" } }], "lib/a.ts");
+      expect(ids(unreasonedResolutions([t], "unread", reader))).toEqual([]);
+      expect(seen).toEqual([["k1", "lib/a.ts", "c0ffee"]]);
+    });
+
+    test("a person's reply still answers, so the reader is not asked", () => {
+      let asked = 0;
+      const reader: CitedTextReader = () => (asked++, { kind: "stands" });
+      const t = thread("T1", true, [opened("k1"), { author: { login: "jason" }, body: "Not reachable." }]);
+      expect(ids(unreasonedResolutions([t], "unread", reader))).toEqual([]);
+      expect(asked).toBe(0);
+    });
+
+    test("a bot's own reply does not stand in for the removing commit or for a reason", () => {
+      const botReply = { author: { __typename: "Bot", login: bot }, body: "carried forward" };
+      const reader = readerOf({ "k-gone": gone });
+      const t = [thread("GONE", true, [opened("k-gone"), botReply]), thread("OTHER", true, [opened("k-x"), botReply])];
+      expect(ids(unreasonedResolutions(t, "unread", reader))).toEqual(["OTHER"]);
+    });
+  });
+
   test("threads that could not be read are UNMEASURED, not 'none resolved without a reason'", () => {
     expect(unreasonedResolutions(null, "the threads query failed")).toEqual({
       status: "UNMEASURED",
@@ -1194,6 +1254,32 @@ describe("CRC-C3: a review thread resolved with no stated reason is reported on 
     expect(again!).toContain(`<!-- ${UNREASONED_MARKER} T3 -->`);
     expect(again!).not.toContain(`<!-- ${UNREASONED_MARKER} T1 -->`);
     expect(unreasonedReport(list, [body!]), "the same threads were reported twice").toBeNull();
+  });
+
+  // #4448 (CRC-C3): the comment named a thread by a comment link, while the reply
+  // tool lists and takes node ids. Each thread's id must be visible, as printed
+  // by the formatter `ai-review-reply --list` uses, and a linked thread keeps its link.
+  test("the report names each thread by the id ai-review-reply lists, outside the markers (#4448)", () => {
+    const list = [
+      { id: "PRRT_kwDOUe1c0M7C_7DU", path: "lib/ai-review-split.ts", url: "https://x/pull/4359#discussion_r4891332676" },
+      { id: "PRRT_kwDOUe1c0M7C_7JL", path: "lib/ai-review-split.ts", url: "https://x/pull/4359#discussion_r4891333291" },
+      { id: "PRRT_kwDOUe1c0M7C_NOLINK", path: null, url: null },
+    ];
+    const body = unreasonedReport(list, [], { repo: "o/r", pr: 4359 });
+    expect(body).not.toBeNull();
+    const visible = body!.split("\n").filter(l => !l.startsWith("<!--"));
+    for (const u of list) {
+      // The id `--list` prints is the first word of its line.
+      const listed = owingLine({ id: u.id, path: u.path, line: 1, body: "x" }, "reply").split(" ")[0];
+      expect(listed).toBe(u.id);
+      const lines = visible.filter(l => l.includes(listed));
+      expect(lines.length, `${u.id} is not named where a reader sees it`).toBe(1);
+      if (u.url !== null) expect(lines[0], `${u.id}'s line lost its link`).toContain(u.url);
+    }
+    expect(body!).toContain('rungate ai-review-reply --repo o/r --pr 4359 --thread <thread> --word <Word> --reason "<why>"');
+    expect(body!).toContain("--population <N>,<M> --search");
+    // The marker is unchanged, so a thread an earlier comment reported is not reported again.
+    for (const u of list) expect(body!).toContain(`<!-- ${UNREASONED_MARKER} ${u.id} -->`);
   });
 });
 

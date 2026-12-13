@@ -461,7 +461,7 @@ describe("#3583: step 7 pushes for a blocking finding and only replies to an adv
       const s = step7(command);
       expect(s, "the signal that tells them apart").toMatch(/blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`/);
       expect(s, "a red check with no Important thread is replies, not a finding").toMatch(/no `Important` thread is carried replies/);
-      expect(s, "the blocking case").toMatch(/A blocking finding: push the fix, arm again, then reply and resolve/);
+      expect(s, "the blocking case").toMatch(/A blocking finding: disarm, push the fix, arm again, then reply and resolve/);
       expect(s, "an advisory thread is resolved too, or it holds the merge").toMatch(/advisory finding: reply, then resolve the thread/);
       expect(s, "the advisory case is named").toMatch(/advisory finding/i);
       expect(s, "the advisory case says reply").toMatch(/advisory finding[^.]*reply/i);
@@ -477,7 +477,7 @@ describe("#3583: step 7 pushes for a blocking finding and only replies to an adv
   test("step 8's held-by-review remedy pushes only for a blocking thread (#3583 review)", () => {
     const installed = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8");
     const s8 = structuralCut(installed, "8. **Wait for it:**", { endAnchor: "\n9. " }).replace(/\s+/g, " ");
-    expect(s8).toMatch(/open and blocking, push the fix/);
+    expect(s8).toMatch(/open and blocking, disarm with `gh pr merge <PR> --disable-auto`, push the fix/);
     expect(s8).toMatch(/advisory, reply and resolve it without a push/);
     expect(s8).not.toMatch(/if one is open, push the fix/);
   });
@@ -486,6 +486,44 @@ describe("#3583: step 7 pushes for a blocking finding and only replies to an adv
     const installed = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8");
     expect(step7(installed)).toMatch(/advisory finding[^.]*reply/i);
   });
+});
+
+// #4546, serves no criterion: GitHub keeps auto-merge armed across a push and `--match-head-commit` is
+// read only when the merge is armed, so an arming pinned to the old head can merge a new head that
+// verify-merge-ref never checked. Every push point in steps 7 and 8 disarms first.
+describe("#4546: every push to a pull request with an armed merge disarms it first", () => {
+  const DISARM = "gh pr merge <PR> --disable-auto";
+  const cut = (command: string, anchor: string, end: string) =>
+    structuralCut(command, anchor, { endAnchor: end }).replace(/\s+/g, " ");
+  const step7 = (c: string) => cut(c, "7. **Merge pinned:**", "\n8. ");
+  const step8 = (c: string) => cut(c, "8. **Wait for it:**", "\n9. ");
+  const rendered = (): string => {
+    const { root, command } = scaffoldConsumer({});
+    rmSync(root, { recursive: true, force: true });
+    return command;
+  };
+  const installed = () => readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8");
+
+  for (const [name, get] of [["rendered consumer copy", rendered], ["this repository's installed copy", installed]] as const) {
+    describe(name, () => {
+      test("step 7 names the disarm, why, and the re-pin from the top of the step", () => {
+        const s = step7(get());
+        expect(s).toContain(DISARM);
+        expect(s, "the disarm is tied to a push").toMatch(/Before any push to a pull request whose merge is armed, disarm it: `gh pr merge <PR> --disable-auto`/);
+        expect(s, "the old arming is the hazard").toMatch(/`--match-head-commit` is read only when the merge is armed/);
+        expect(s, "after the push the pin is redone on the new head").toMatch(/pin again from the top of this step: `[^`]*verify-merge-ref --pr <PR>` on the new head, then arm with that head/);
+      });
+      test("the blocking-finding push point disarms first", () => {
+        expect(step7(get())).toMatch(/A blocking finding: disarm, push the fix, arm again, then reply and resolve/);
+      });
+      test("step 8's red push point disarms first", () => {
+        expect(step8(get())).toMatch(/\(a required check failed: fix it, disarm with `gh pr merge <PR> --disable-auto`, push, and pin again from step 7/);
+      });
+      test("step 8's held-by-review push point disarms first", () => {
+        expect(step8(get())).toMatch(/open and blocking, disarm with `gh pr merge <PR> --disable-auto`, push the fix, arm again from step 7/);
+      });
+    });
+  }
 });
 
 // #4179: the merge step said `--squash` for every pull request. A consumer's release PR whose tag

@@ -9,7 +9,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdtempSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
@@ -170,8 +170,18 @@ describe("SC-2829: the command is registered", () => {
     const dir = mkdtempSync(join(tmpdir(), "adoption-issues-"));
     const file = join(dir, "c.json");
     writeFileSync(file, JSON.stringify([{ title: "x", releaseNote: "", files: [] }]));
-    const r = spawnSync("bun", ["scripts/adoption-issues.ts", "--repo", "o/r", "--candidates", file], { cwd: ROOT, encoding: "utf8", env: { ...process.env, PATH: process.env.PATH } });
+    // A stub `gh` first on the child's PATH exits 1 at once, so the script never
+    // waits on GitHub (#4446). It logs its arguments: a spawn that reached the
+    // real `gh` leaves no log and fails the case.
+    const log = join(dir, "gh.log");
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${log}"\nexit 1\n`);
+    chmodSync(join(bin, "gh"), 0o755);
+    const r = spawnSync("bun", ["scripts/adoption-issues.ts", "--repo", "o/r", "--candidates", file], { cwd: ROOT, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
     expect(r.stderr).toMatch(/rejected candidate 1/);
+    expect(r.status).toBe(1);
+    expect(existsSync(log) ? readFileSync(log, "utf8") : "").toContain("api graphql");
   });
   test("a missing --candidates is a refusal, not a no-op", () => {
     const r = spawnSync("bun", ["scripts/adoption-issues.ts", "--repo", "o/r"], { cwd: ROOT, encoding: "utf8" });
