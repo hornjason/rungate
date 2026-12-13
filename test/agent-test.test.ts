@@ -641,7 +641,7 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
     const suiteLines = out.filter(l => /^agent-test: suite /.test(l));
     expect(suiteLines.find(l => /b\.test\.ts/.test(l)), "failing suite").toMatch(/FAIL .*1 pass, 1 fail/);
     expect(suiteLines.find(l => /c\.test\.ts/.test(l)), "passing suite is not blamed").toMatch(/ok .*2 pass, 0 fail/);
-    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
+    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail (bun test)");
     expect(out.filter(l => /^agent-test: failed /.test(l)), "the title is listed once").toEqual(["agent-test: failed test/b.test.ts > boom title"]);
     expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
   }, 30_000);
@@ -654,8 +654,26 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
 
   test("without a recap the same output counts as before (a short run prints none)", async () => {
     const [out] = await replay([...FAILING_THEN_PASSING, " 3 pass", " 1 fail", ""].join("\n"), 1);
-    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
+    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail (bun test)");
     expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
+  }, 30_000);
+
+  // #4503: a body fencing `bun scripts/agent-test.ts` and the closing line, nothing else, is the CRC-A1 artefact.
+  test("#4503: the command plus the closing line, fenced, reads as the test run; the old closing line draws the warning", async () => {
+    const [out] = await replay([...FAILING_THEN_PASSING, " 3 pass", " 1 fail", ""].join("\n"), 1);
+    const closing = out.find(l => /^agent-test: \d+ suites/.test(l)) ?? "";
+    const evidence = (line: string) =>
+      prePrEvidenceViolations({
+        body: `Fixes #1\n\n\`\`\`\nbun scripts/agent-test.ts\n${line}\n\`\`\`\n`,
+        changedPaths: ["lib/x.ts"],
+        author: null,
+        testCommand: "bun test",
+        filesTotal: 1,
+      }).filter(v => v.includes("CRC-A1"));
+    expect(closing).toEndWith(" (bun test)");
+    expect(evidence(closing)).toEqual([]);
+    // control: the closing line as it read before names no runner, and the same block draws the warning
+    expect(evidence(closing.replace(/ \(bun test\)$/, ""))).toHaveLength(1);
   }, 30_000);
 });
 
@@ -1122,8 +1140,10 @@ describe("#4399: a run prints the bun test command it spawns", () => {
     expect(out[0]).toStartWith(`agent-test: log ${log}`);
     expect(out[1]).toMatch(/^agent-test: runs bun test --timeout \d+ a\.test\.ts$/);
     expect(testEvidence(out)).toEqual([]);
-    // control: the same block without that line draws the warning
-    expect(testEvidence(out.filter((_, i) => i !== 1))).toHaveLength(1);
+    // control: the same block without any line naming `bun test` (the runs line and, since #4503, the closing line) draws the warning
+    expect(testEvidence(out.filter(l => !l.includes("bun test")))).toHaveLength(1);
+    // and the command plus the closing line alone reads clean (#4503)
+    expect(testEvidence(out.filter(l => /^agent-test: \d+ suites/.test(l)))).toEqual([]);
   }, 30_000);
 });
 

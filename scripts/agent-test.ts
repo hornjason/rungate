@@ -25,6 +25,9 @@
  * `bun test` and keeps it. The first line names the budget, the second (#4399) is the
  * `bun test --timeout <ms> <files>` line it spawns, and a test that failed by
  * timing out is reported as a timeout. `--print` is unchanged: the bare `bun test` line.
+ * The closing line (#4503) ends ` (bun test)`, naming the runner whose results it sums: a pull request body
+ * fences `bun scripts/agent-test.ts` plus that line, and `closing-references` (CRC-A1) looks in that block for
+ * the project's test command, which the old closing line never held. The `agent-test: N suites` prefix is unchanged.
  *
  * A run (#3663) prints the log path first, then the `bun test` line it spawns, then one `agent-test: suite …` line as
  * each test file finishes, so silence of a minute or two means a hang. The whole
@@ -427,7 +430,7 @@ async function runSuites(): Promise<{ exitCode: number }> {
 }
 
 const run = await runSuites();
-console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
+console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail (bun test)`);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
 if (regexUnmeasured) console.log(`agent-test: UNMEASURED — ${regexUnmeasured}`);
 if (regexFound) console.log(REGEX_FAILED);
