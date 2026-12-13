@@ -398,6 +398,28 @@ describe("#4518: the ETag cache stays small and a failed save is visible", () =>
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+    // The script's own helper, run: a reason is printed on stderr, a null one prints nothing,
+    // and a run that fetched nothing neither saves nor prints.
+    const fn = /function saveCache\(\): void \{[\s\S]*?\n\}\n/.exec(SCRIPT)?.[0] ?? "";
+    expect(fn, "saveCache must be found in the script").not.toBe("");
+    const run = (saved: string | null, fetched: number) => {
+      const written: [number, string][] = [];
+      let saves = 0;
+      new Function(
+        "listReads", "blockerReads", "saveEtagCache", "etagFile", "etagCache", "writeSync",
+        `${new Bun.Transpiler({ loader: "ts" }).transformSync(fn)}\nsaveCache();`,
+      )(
+        { fetched, notModified: 0 }, { fetched: 0, notModified: 0 },
+        () => { saves++; return saved; }, "f", new Map(), (fd: number, s: string) => written.push([fd, s]),
+      );
+      return { written, saves };
+    };
+    expect(run("Out of memory", 3)).toEqual({
+      written: [[2, "ETag cache not written, so the next run reads in full: Out of memory\n"]],
+      saves: 1,
+    });
+    expect(run(null, 3)).toEqual({ written: [], saves: 1 });
+    expect(run("Out of memory", 0)).toEqual({ written: [], saves: 0 });
     // One helper prints it; the exit handler and the blocker-read `finally` both call it.
     expect(SCRIPT.match(/saveEtagCache\(/g)?.length, "saveEtagCache is called from one place").toBe(1);
     expect(SCRIPT.match(/(?<!function )\bsaveCache\(\)/g)?.length, "the exit handler and the finally both go through saveCache()").toBe(2);
