@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4498-nuc-w247",
+      "paths": [
+        "lib/live-issues.ts",
+        "scripts/board-mirror.ts",
+        "scripts/board-status-sweep.ts",
+        "test/graphql-cursor.test.ts"
+      ],
+      "issue": 4498,
+      "pruned": [
+        ".claude/file-claims/w~4490-rg-w514.json (#4490): its pull request merged",
+        ".claude/file-claims/w~4493-nuc-w245.json (#4493): its pull request merged"
+      ]
+    }
+  ]
+}
