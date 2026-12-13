@@ -46,6 +46,7 @@ import {
   type Finding,
 } from "../lib/finding-arbiter";
 import type { CandidateRecord } from "../lib/finding-arbiter";
+import { ISSUE_SECTIONS } from "../lib/issue-shape";
 import { INCOMPLETE_GROUP, juryReading, SEVERITY_RANK, type VerifierVote } from "../lib/finding-jury";
 import {
   compareReviewOutcomes,
@@ -2522,4 +2523,47 @@ describe("AR-36..AR-39: a reading is evidence about a finding, not its identity"
     expect(duplicateOverlap(a, b).duplicate).toBe(true);
   });
 
+});
+
+describe("AR-20: the proof section names how a fix is checked, not what the symptom is (#4532)", () => {
+  // Two cards on different defects. Each names one file of its own above the
+  // proof heading; both close with the same test paths and the same battery
+  // symbol, because every card on this repo cites the suites that prove it.
+  const PROOF = [
+    "## How we will know",
+    "",
+    "- `bun test test/finding-arbiter.test.ts test/issue-shape.test.ts test/closing-reference-audit.test.ts` red before, green after.",
+    "- `lib/issue-shape.ts` and `lib/finding-promotion.ts` and `lib/closing-reference-audit.ts` stay as they are; `mutationBattery` runs.",
+  ].join("\n");
+  const cardA: Finding = {
+    id: "a",
+    title: "a stale ledger row survives a restart",
+    body: ["## What happens today", "", "`lib/ledger-store.ts` keeps a row after a restart.", "", PROOF].join("\n"),
+  };
+  const cardB: Finding = {
+    id: "b",
+    title: "a hook prints twice",
+    body: ["## What happens today", "", "`hooks/print-guard.ts` prints its notice twice.", "", PROOF].join("\n"),
+  };
+
+  test("two cards with different symptoms and one proof section are not duplicates", () => {
+    expect(containmentOf(cardA, cardB)).toBeLessThan(DUPLICATE_CONTAINMENT_RATIO);
+    expect(duplicateOverlap(cardA, cardB).duplicate).toBe(false);
+  });
+
+  test("a path cited only under the proof heading is not an identity key", () => {
+    const keys = symptomKeys(cardA);
+    expect(keys).toContain("file:lib/ledger-store.ts");
+    expect(keys).not.toContain("file:lib/issue-shape.ts");
+    expect(keys).not.toContain("sym:mutationBattery");
+  });
+
+  test("a body with no proof heading is read whole", () => {
+    const keys = symptomKeys({ id: "x", title: "t", body: "`lib/ledger-store.ts` and `lib/issue-shape.ts`" });
+    expect(keys).toEqual(["file:lib/issue-shape.ts", "file:lib/ledger-store.ts"]);
+  });
+
+  test("the proof section is the last of ISSUE_SECTIONS, which is what makes cutting at its heading safe", () => {
+    expect(ISSUE_SECTIONS[ISSUE_SECTIONS.length - 1]!.id).toBe("proof");
+  });
 });

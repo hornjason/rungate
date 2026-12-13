@@ -91,6 +91,7 @@ import { spawnSync } from "child_process";
 import { resolve, sep } from "path";
 
 import { contentHash } from "./content-hash";
+import { headingFor, headingOccurrencesOf, ISSUE_SECTIONS } from "./issue-shape";
 import {
   promoteCandidates,
   type PromotableCandidate,
@@ -342,6 +343,25 @@ function quantitiesIn(body: string): string[] {
 }
 
 /**
+ * The part of a body that states the symptom: everything before the
+ * `## How we will know` heading (#4532).
+ *
+ * That section says how the fix is checked, so it cites the suites and the
+ * files every card on this repo cites, and two cards with different symptoms
+ * shared enough of them to reach `containmentOf` 0.875 and read DUPLICATE.
+ * A body with no such heading is read whole.
+ *
+ * The cut is positional, so it is only right while the proof section is the
+ * LAST of `ISSUE_SECTIONS`: a section after it would be dropped with it.
+ * `AR-20` pins that order.
+ */
+function beforeProof(body: string): string {
+  const proof = ISSUE_SECTIONS.find(s => s.id === "proof");
+  const at = proof ? headingOccurrencesOf(body, headingFor(proof))[0] : undefined;
+  return at === undefined ? body : body.slice(0, at);
+}
+
+/**
  * The keys a finding is deduplicated on.
  *
  * ## What the key set is FOR, and why quantities are no longer in it (#1536)
@@ -389,10 +409,11 @@ function quantitiesIn(body: string): string[] {
  */
 export function symptomKeys(finding: Finding): string[] {
   const keys = new Set<string>();
-  for (const span of [...codeSpans(finding.body), finding.title]) {
+  const symptom = beforeProof(finding.body);
+  for (const span of [...codeSpans(symptom), finding.title]) {
     for (const id of identifiersIn(span)) keys.add(`sym:${id}`);
   }
-  for (const p of [...pathsIn(finding.body), ...pathsIn(finding.title)]) keys.add(`file:${p}`);
+  for (const p of [...pathsIn(symptom), ...pathsIn(finding.title)]) keys.add(`file:${p}`);
   return [...keys].sort();
 }
 
