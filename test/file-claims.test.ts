@@ -1527,7 +1527,7 @@ describe("#4504: a branch that never opened a pull request, whose issue is close
 const a = process.argv.slice(2);
 if (a[0] === "pr") {
   process.stdout.write(process.env.GH_STUB_PRS ?? "[]");
-} else if (a[0] === "api" && /^repos\\/acme\\/repo\\/issues\\/\\d+$/.test(a[1])) {
+} else if (a[0] === "api" && /^repos\\/acme\\/repo\\/issues\\/\\w+$/.test(a[1])) {
   if (!process.env.GH_STUB_ISSUE) process.exit(1);
   process.stdout.write(process.env.GH_STUB_ISSUE + "\\n");
 } else process.exit(1);
@@ -1577,7 +1577,7 @@ if (a[0] === "pr") {
   test("#4504 e2e (b) an open issue, or an issue read that fails, keeps the owner LIVE", () => {
     const { root, run } = setup({ issue: 7 });
     try {
-      for (const env of [{ GH_STUB_ISSUE: "open" }, {}] as Record<string, string>[]) {
+      for (const env of [{ GH_STUB_ISSUE: "open" }, {}, { GH_STUB_ISSUE: "null" }, { GH_STUB_ISSUE: " " }] as Record<string, string>[]) {
         const r = run(env, "--check", "lib/a.ts");
         expect(r.stdout).toContain("lib/a.ts <- w/7-a (#7)");
         expect(r.status).not.toBe(0);

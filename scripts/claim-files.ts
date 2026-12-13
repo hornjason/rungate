@@ -38,9 +38,11 @@
  *
  * Liveness is resolved rather than trusted from the registry: an owner is
  * live while its branch has an open pull request, or while the branch is on
- * the remote with no pull request yet, or while its tip is a commit no merged
+ * the remote with no pull request yet (unless the issue its claim names is
+ * closed: #4504), or while its tip is a commit no merged
  * or closed pull request carries (pushed again). A claim whose pull requests all
- * merged or closed, with the branch at the last of their heads, is reported DEAD
+ * merged or closed, with the branch at the last of their heads, or whose branch
+ * never opened one and whose issue is closed, is reported DEAD
  * and holds nothing, so an entry nobody pruned costs
  * a line of output rather than a file nobody may ever work on again.
  *
@@ -373,7 +375,7 @@ function mergedOwners(project: string, owners: readonly string[], fetched: boole
 type MergedOwners = { owners: Set<string>; unread: string | null };
 
 /**
- * Which of `owners` are still being worked on.
+ * Which of the owners named by `claims` are still being worked on.
  *
  * Asked per declared owner rather than by listing every branch or every open
  * pull request, because the registry has a handful of entries and the remote
@@ -383,7 +385,7 @@ type MergedOwners = { owners: Set<string>; unread: string | null };
  *
  * {@link ownerState} holds the decision and the evidence for it, including
  * the two git-only rules that were tried first and the measurement that
- * killed the second. Nothing here decides anything; it gathers three inputs
+ * killed the second. Nothing here decides anything; it gathers four inputs
  * per owner and hands them over.
  *
  * ## `fetched` is load-bearing, and the first version of this was a fail-open
