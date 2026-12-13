@@ -32,6 +32,7 @@ import {
   complianceReading,
   overallQualityOf,
   probeComplianceTools,
+  REPORAILS_SWEEP_SH,
   runTemplateCompliance,
   type ComplianceReport,
   type ComplianceTool,
@@ -506,6 +507,97 @@ describe("#4487: a caller ended by a signal leaves no process of the RepoRails c
     // The caller is left alone; the 1 s timer ends the check and the caller exits.
     const r = await outlives(() => {}, 1_000, "null");
     expect(r.survived, `grandchild ${r.grandchild} outlived the timeout`).toBe(false);
+  }, 30_000);
+});
+
+/**
+ * #4501: macOS's `ps` prints no environment, so the tag reading finds nothing
+ * there. The sweep also walks the process tree under the `npx` pid it is given.
+ * These cases run the sweep script directly with a needle that matches nothing,
+ * so only the tree walk can be what ends a process.
+ */
+describe("#4501: the RepoRails sweep walks the process tree under npx", () => {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Runs the sweep script as `RG_SWEEP_ROOT=root`, with a needle no process carries. */
+  function sweep(root: number): void {
+    const r = Bun.spawnSync(["sh", "-c", REPORAILS_SWEEP_SH], {
+      env: {
+        ...process.env,
+        RG_SWEEP_NEEDLE: `RUNGATE_NEVER_SET_${crypto.randomUUID()}=1`,
+        RG_SWEEP_SIG: "KILL",
+        RG_SWEEP_ROOT: String(root),
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    expect(r.exitCode).toBe(0);
+  }
+
+  async function waitForPid(file: string): Promise<number> {
+    for (let i = 0; i < 100; i++) {
+      try {
+        const n = Number(readFileSync(file, "utf-8").trim());
+        if (n > 1) return n;
+      } catch {
+        // not written yet
+      }
+      await Bun.sleep(50);
+    }
+    throw new Error(`${file} was never written`);
+  }
+
+  test("(a) a root running npx is swept with its setsid grandchild, with no tag to find", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4501-tree-"));
+    let root: ReturnType<typeof Bun.spawn> | undefined;
+    let grandchild = 0;
+    try {
+      const pidFile = join(dir, "grandchild.pid");
+      const detach =
+        "if command -v setsid >/dev/null 2>&1; then setsid sleep 300 &\n" +
+        "else perl -e 'use POSIX; setsid; exec @ARGV' sleep 300 &\nfi\n";
+      writeFileSync(join(dir, "npx"), `#!/bin/sh\n${detach}echo $! > ${JSON.stringify(pidFile)}\nwait\n`);
+      chmodSync(join(dir, "npx"), 0o755);
+      root = Bun.spawn([join(dir, "npx")], { stdout: "ignore", stderr: "ignore" });
+      grandchild = await waitForPid(pidFile);
+      expect(alive(grandchild), "the grandchild was not running before the sweep").toBe(true);
+      sweep(root.pid);
+      for (let i = 0; i < 40 && alive(grandchild); i++) await Bun.sleep(50);
+      expect(alive(grandchild), `grandchild ${grandchild} outlived the tree sweep`).toBe(false);
+    } finally {
+      if (grandchild > 1 && alive(grandchild)) process.kill(grandchild, "SIGKILL");
+      root?.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("(b) a root that is not running npx is not walked: it and its child stay alive", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4501-reused-"));
+    let root: ReturnType<typeof Bun.spawn> | undefined;
+    let child = 0;
+    try {
+      const pidFile = join(dir, "child.pid");
+      root = Bun.spawn(["sh", "-c", `sleep 300 & echo $! > ${pidFile}; wait`], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      child = await waitForPid(pidFile);
+      sweep(root.pid);
+      await Bun.sleep(300);
+      expect(alive(child), `child ${child} of a pid that does not run npx was killed`).toBe(true);
+      expect(alive(root.pid), "a pid that does not run npx was killed").toBe(true);
+    } finally {
+      if (child > 1 && alive(child)) process.kill(child, "SIGKILL");
+      root?.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 30_000);
 });
 

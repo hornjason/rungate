@@ -299,7 +299,7 @@ const REPORAILS_TAG_ENV = "RUNGATE_REPORAILS_CHECK";
  * tree. The list is read first and the kills come after, so the pipeline's own
  * `ps` and `awk` are already gone when it is signalled.
  */
-const REPORAILS_SWEEP_SH =
+export const REPORAILS_SWEEP_SH =
   `pids=$(ps eww ax -o pid=,command= 2>/dev/null | ` +
   `awk -v me="$$" 'index($0, ENVIRON["RG_SWEEP_NEEDLE"]) && $1 != me { print $1 }'); ` +
   `[ -n "$pids" ] && kill -s "$RG_SWEEP_SIG" $pids 2>/dev/null; true`;
