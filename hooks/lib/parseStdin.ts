@@ -22,16 +22,20 @@ export interface HookInput {
  * Returns parsed object or null on failure/timeout/empty.
  */
 export async function parseHookInput<T = HookInput>(timeoutMs = 2000): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const raw = await Promise.race([
       Bun.stdin.text(),
-      new Promise<string>((_, reject) =>
-        setTimeout(() => reject(new Error('stdin timeout')), timeoutMs),
-      ),
+      new Promise<string>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('stdin timeout')), timeoutMs);
+      }),
     ]);
     if (!raw?.trim()) return null;
     return JSON.parse(raw) as T;
   } catch {
     return null;
+  } finally {
+    // A timer left running keeps a hook that returns normally alive until it fires (#4511).
+    clearTimeout(timer);
   }
 }

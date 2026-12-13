@@ -19,6 +19,7 @@ import {
   inertClosingMessage,
   inertClosingReferences,
   isDependencyManifest,
+  isReleaseBumpOnly,
   isUpdateBotBump,
   owesNoClosingReference,
   refsLinkedConflicts,
@@ -377,6 +378,23 @@ describe("#4303: a release candidate's PR may close nothing when it refers to it
     expect(withPaths(["lib/x.ts"])?.kind).toBe("NO_ISSUE");
     expect(withPaths(["package.json", "SUCCESS.md", ".github/workflows/closing-references.yml"])).toBeNull();
     expect(withPaths([])?.kind).toBe("NO_ISSUE");
+  });
+
+  // #4398: a worker branch always adds its claim file, so a worker-cut candidate carries one.
+  test("#4398: claim files under .claude/file-claims/ do not stop a candidate reading as bump-only", () => {
+    const claim = ".claude/file-claims/w~4346-x.json";
+    expect(isReleaseBumpOnly(["package.json", "SUCCESS.md", ".github/workflows/ai-review.yml", claim])).toBe(true);
+    const issue = [open(4191, `Release ${CUT}: ships x`)];
+    const paths = ["package.json", "SUCCESS.md", ".github/workflows/ai-review.yml", claim];
+    expect(closingRequirement(paths, null, new Map(), { ids: [], unticked: [] }, "Refs #4191", 0, "o/r", "rerun-it", `chore(release): ${CUT}-rc.3`, issue)).toBeNull();
+  });
+
+  test("#4398: any other extra path, or a diff of claim files alone, is not bump-only", () => {
+    expect(isReleaseBumpOnly(["package.json", "lib/x.ts", ".claude/file-claims/w~1-x.json"])).toBe(false);
+    expect(isReleaseBumpOnly([".claude/file-claims/w~1-x.json"])).toBe(false);
+    expect(isReleaseBumpOnly(["package.json", ".claude/other.json"])).toBe(false);
+    expect(isReleaseBumpOnly(["package.json", ".claude/file-claims/sub/x.json"])).toBe(false);
+    expect(isReleaseBumpOnly(["package.json", ".claude/file-claims/x.md"])).toBe(false);
   });
 
   test("a Refs list is read whole: the second issue counts for the candidate exemption and for the #4180 conflict guard", () => {

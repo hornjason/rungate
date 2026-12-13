@@ -340,10 +340,14 @@ export interface ReleaseRefIssue {
  * The candidate exemption is decided from this diff as well as the title, so a change to source, tests
  * or docs titled as a candidate still owes its closing reference (the title is author-written). The
  * test is by path: it cannot tell a pin move from a logic edit inside package.json or a workflow, and
- * says so rather than claim it can.
+ * says so rather than claim it can. A worker branch also carries its claim file (#4398), one
+ * `.claude/file-claims/*.json` directly under that directory: it rides along but is not a release
+ * file, so a diff of claim files alone is not a release.
  */
 export function isReleaseBumpOnly(paths: readonly string[]): boolean {
-  return paths.length > 0 && paths.every(p => p === "package.json" || p === "SUCCESS.md" || p.startsWith(".github/workflows/"));
+  const isClaimFile = (p: string) => /^\.claude\/file-claims\/[^/]+\.json$/.test(p);
+  const isReleaseFile = (p: string) => p === "package.json" || p === "SUCCESS.md" || p.startsWith(".github/workflows/");
+  return paths.some(isReleaseFile) && paths.every(p => isReleaseFile(p) || isClaimFile(p));
 }
 
 export function isReleaseCandidateRef(prTitle: string | null, refs: readonly ReleaseRefIssue[]): boolean {

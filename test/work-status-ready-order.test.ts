@@ -62,7 +62,7 @@ describe("#3204: the Ready lane prints in readyOrder", () => {
   test("scripts/work-status.ts sorts the lane before printing it", () => {
     const src = readFileSync(join(ROOT, "scripts/work-status.ts"), "utf8");
     expect(src).toMatch(
-      /readyLaneOrder\(\s*open\.filter\([\s\S]*?"Ready"\),\s*enginePrefix,\s*workNext\.honoured,?\s*\)/,
+      /readyLaneOrder\(\s*open\.filter\([\s\S]*?"Ready"\),\s*enginePrefix,\s*workNext\.honoured,(?:\s*unticked,)?\s*\)/,
     );
   });
 });

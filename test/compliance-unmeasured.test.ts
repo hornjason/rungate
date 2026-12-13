@@ -32,13 +32,14 @@ import {
   complianceReading,
   overallQualityOf,
   probeComplianceTools,
+  REPORAILS_SWEEP_SH,
   runTemplateCompliance,
   type ComplianceReport,
   type ComplianceTool,
   type FileScore,
 } from "../lib/compliance";
 import { structuralCut } from "../lib/source-slice";
-import { TOOL_PROBE_TIMEOUT_MS, toolProbe, type ToolProbe, type ToolProbeOutcome } from "../lib/tool-probe";
+import { TOOL_PROBE_TIMEOUT_MS, probeExternalTool, toolProbe, type ToolProbe, type ToolProbeOutcome } from "../lib/tool-probe";
 
 /**
  * The one case here that reaches a real spawn needs longer than the probe it
@@ -340,6 +341,299 @@ describe("#2609: a RepoRails CLI that is still installing is not read as broken"
       expect(probe.outcome, probe.reason).toBe("available");
       expect(probe.answer).toBe("CLI:     9.9.1");
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+});
+
+/**
+ * #4467: RepoRails' timeout ends the whole check it started, not only `npx`.
+ *
+ * On nuc01 the 60 s timeout signalled only `npx`; the `ails` python process
+ * further down (npx → uv → ails) outlived it, re-parented to init, held a
+ * finished worktree open for half an hour. The fake `npx` here starts a
+ * sleeping grandchild and never exits, the same shape. It goes on a
+ * SUBPROCESS's PATH, never this process's, as in the #2609 case above.
+ */
+describe("#4467: the RepoRails timeout leaves no process of the check behind", () => {
+  function processAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  test("a check that hangs is read as null and its grandchild is gone", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4467-hung-check-"));
+    let grandchild = 0;
+    let run: ReturnType<typeof Bun.spawn> | undefined;
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const pidFile = join(dir, "grandchild.pid");
+      writeFileSync(
+        join(bin, "npx"),
+        `#!/bin/sh\nsleep 300 &\necho $! > ${JSON.stringify(pidFile)}\nwait\n`,
+      );
+      chmodSync(join(bin, "npx"), 0o755);
+      const script = join(dir, "run.ts");
+      writeFileSync(
+        script,
+        `import { runRepoRailsOne } from ${JSON.stringify(join(import.meta.dir, "..", "lib", "compliance.ts"))};\n` +
+          `console.log(JSON.stringify(await runRepoRailsOne("x.md", 1000)));\n`,
+      );
+      run = Bun.spawn([process.execPath, script], {
+        env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const out = (await new Response(run.stdout as ReadableStream).text()).trim();
+      await run.exited;
+      grandchild = Number(readFileSync(pidFile, "utf-8").trim());
+      expect(grandchild, "the fake npx never recorded its grandchild").toBeGreaterThan(1);
+      expect(out.split("\n").pop()).toBe("null");
+      // Give the kernel a moment to reap; the group kill is synchronous, the exit is not.
+      for (let i = 0; i < 20 && processAlive(grandchild); i++) await Bun.sleep(50);
+      expect(processAlive(grandchild), `grandchild ${grandchild} outlived the timeout`).toBe(false);
+    } finally {
+      run?.kill();
+      if (grandchild > 1 && processAlive(grandchild)) process.kill(grandchild, "SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+});
+
+/**
+ * #4487: a caller that ends BEFORE the timer fires leaves no process of the
+ * check behind. The fake `npx` starts its grandchild in a NEW SESSION
+ * (`setsid`, as the orphan seen on nuc01 had), so neither a kill of npx's
+ * process group nor a kill of the caller's group reaches it: only a sweep of
+ * everything that carries the check's tag does.
+ */
+describe("#4487: a caller ended by a signal leaves no process of the RepoRails check behind", () => {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Runs a caller around `runRepoRailsOne`, ends it as `end` says, returns whether the grandchild outlived 2 s. */
+  async function outlives(
+    end: (caller: ReturnType<typeof Bun.spawn>) => void,
+    timeoutMs: number,
+    expectOut?: string,
+  ): Promise<{ grandchild: number; out: string; survived: boolean }> {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4487-caller-"));
+    let grandchild = 0;
+    let caller: ReturnType<typeof Bun.spawn> | undefined;
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const pidFile = join(dir, "grandchild.pid");
+      const detach =
+        "if command -v setsid >/dev/null 2>&1; then setsid sleep 300 &\n" +
+        "else perl -e 'use POSIX; setsid; exec @ARGV' sleep 300 &\nfi\n";
+      writeFileSync(
+        join(bin, "npx"),
+        `#!/bin/sh\n${detach}echo $! > ${JSON.stringify(pidFile)}\nwait\n`,
+      );
+      chmodSync(join(bin, "npx"), 0o755);
+      const script = join(dir, "run.ts");
+      writeFileSync(
+        script,
+        `import { runRepoRailsOne } from ${JSON.stringify(join(import.meta.dir, "..", "lib", "compliance.ts"))};\n` +
+          `console.log(JSON.stringify(await runRepoRailsOne("x.md", ${timeoutMs})));\n`,
+      );
+      caller = Bun.spawn([process.execPath, script], {
+        env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` },
+        stdout: "pipe",
+        stderr: "ignore",
+        detached: true, // leads its own group, so case (c) can aim at the group
+      });
+      const outP = new Response(caller.stdout as ReadableStream).text();
+      for (let i = 0; i < 100; i++) {
+        try {
+          grandchild = Number(readFileSync(pidFile, "utf-8").trim());
+        } catch {
+          // not written yet
+        }
+        if (grandchild > 1) break;
+        await Bun.sleep(50);
+      }
+      expect(grandchild, "the fake npx never recorded its grandchild").toBeGreaterThan(1);
+      expect(alive(grandchild), "the grandchild was not running when the caller was ended").toBe(true);
+      end(caller);
+      await caller.exited;
+      const out = (await outP).trim();
+      for (let i = 0; i < 40 && alive(grandchild); i++) await Bun.sleep(50);
+      const survived = alive(grandchild);
+      if (expectOut !== undefined) expect(out.split("\n").pop()).toBe(expectOut);
+      return { grandchild, out, survived };
+    } finally {
+      if (grandchild > 1 && alive(grandchild)) process.kill(grandchild, "SIGKILL");
+      try {
+        if (caller) process.kill(-caller.pid, "SIGKILL");
+      } catch {
+        // gone
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP", "SIGKILL"] as const) {
+    test(`(a/b) the caller is sent ${sig}: the grandchild is gone within 2 s`, async () => {
+      const r = await outlives((c) => c.kill(sig), 30_000);
+      expect(r.survived, `grandchild ${r.grandchild} outlived a caller ended by ${sig}`).toBe(false);
+    }, 30_000);
+  }
+
+  test("(c) SIGTERM to the caller's process group: the grandchild is gone within 2 s", async () => {
+    const r = await outlives((c) => process.kill(-c.pid, "SIGTERM"), 30_000);
+    expect(r.survived, `grandchild ${r.grandchild} outlived a group SIGTERM`).toBe(false);
+  }, 30_000);
+
+  test("(c2) SIGKILL to the caller's whole process group: the grandchild is gone within 2 s", async () => {
+    // Nothing in the group survives to react, so only a watcher outside it can sweep.
+    const r = await outlives((c) => process.kill(-c.pid, "SIGKILL"), 30_000);
+    expect(r.survived, `grandchild ${r.grandchild} outlived a group SIGKILL`).toBe(false);
+  }, 30_000);
+
+  test("(d) control: the timeout still reads null with the setsid grandchild gone", async () => {
+    // The caller is left alone; the 1 s timer ends the check and the caller exits.
+    const r = await outlives(() => {}, 1_000, "null");
+    expect(r.survived, `grandchild ${r.grandchild} outlived the timeout`).toBe(false);
+  }, 30_000);
+});
+
+/**
+ * #4501: macOS's `ps` prints no environment, so the tag reading finds nothing
+ * there. The sweep also walks the process tree under the `npx` pid it is given.
+ * These cases run the sweep script directly with a needle that matches nothing,
+ * so only the tree walk can be what ends a process.
+ */
+describe("#4501: the RepoRails sweep walks the process tree under npx", () => {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Runs the sweep script as `RG_SWEEP_ROOT=root`, with a needle no process carries. */
+  function sweep(root: number): void {
+    const r = Bun.spawnSync(["sh", "-c", REPORAILS_SWEEP_SH], {
+      env: {
+        ...process.env,
+        RG_SWEEP_NEEDLE: `RUNGATE_NEVER_SET_${crypto.randomUUID()}=1`,
+        RG_SWEEP_SIG: "KILL",
+        RG_SWEEP_ROOT: String(root),
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    expect(r.exitCode).toBe(0);
+  }
+
+  async function waitForPid(file: string): Promise<number> {
+    for (let i = 0; i < 100; i++) {
+      try {
+        const n = Number(readFileSync(file, "utf-8").trim());
+        if (n > 1) return n;
+      } catch {
+        // not written yet
+      }
+      await Bun.sleep(50);
+    }
+    throw new Error(`${file} was never written`);
+  }
+
+  test("(a) a root running npx is swept with its setsid grandchild, with no tag to find", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4501-tree-"));
+    let root: ReturnType<typeof Bun.spawn> | undefined;
+    let grandchild = 0;
+    try {
+      const pidFile = join(dir, "grandchild.pid");
+      const detach =
+        "if command -v setsid >/dev/null 2>&1; then setsid sleep 300 &\n" +
+        "else perl -e 'use POSIX; setsid; exec @ARGV' sleep 300 &\nfi\n";
+      writeFileSync(join(dir, "npx"), `#!/bin/sh\n${detach}echo $! > ${JSON.stringify(pidFile)}\nwait\n`);
+      chmodSync(join(dir, "npx"), 0o755);
+      root = Bun.spawn([join(dir, "npx")], { stdout: "ignore", stderr: "ignore" });
+      grandchild = await waitForPid(pidFile);
+      expect(alive(grandchild), "the grandchild was not running before the sweep").toBe(true);
+      sweep(root.pid);
+      for (let i = 0; i < 40 && alive(grandchild); i++) await Bun.sleep(50);
+      expect(alive(grandchild), `grandchild ${grandchild} outlived the tree sweep`).toBe(false);
+    } finally {
+      if (grandchild > 1 && alive(grandchild)) process.kill(grandchild, "SIGKILL");
+      root?.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("(b) a root that is not running npx is not walked: it and its child stay alive", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4501-reused-"));
+    let root: ReturnType<typeof Bun.spawn> | undefined;
+    let child = 0;
+    try {
+      const pidFile = join(dir, "child.pid");
+      root = Bun.spawn(["sh", "-c", `sleep 300 & echo $! > ${pidFile}; wait`], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      child = await waitForPid(pidFile);
+      sweep(root.pid);
+      await Bun.sleep(300);
+      expect(alive(child), `child ${child} of a pid that does not run npx was killed`).toBe(true);
+      expect(alive(root.pid), "a pid that does not run npx was killed").toBe(true);
+    } finally {
+      if (child > 1 && alive(child)) process.kill(child, "SIGKILL");
+      root?.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+});
+
+describe("#4467: the RepoRails probe's timeout leaves no process of the probe behind", () => {
+  test("killGroup ends the grandchild of a probe that hangs; without it the grandchild lives", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-4467-hung-probe-"));
+    const pids: number[] = [];
+    try {
+      const alive = (pid: number): boolean => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      for (const killGroup of [false, true]) {
+        const pidFile = join(dir, `gc-${killGroup}.pid`);
+        const sh = join(dir, `probe-${killGroup}.sh`);
+        writeFileSync(sh, `#!/bin/sh\nsleep 300 &\necho $! > ${JSON.stringify(pidFile)}\nwait\n`);
+        chmodSync(sh, 0o755);
+        probeExternalTool(sh, [], { timeoutMs: 500, killGroup });
+        const gc = Number(readFileSync(pidFile, "utf-8").trim());
+        pids.push(gc);
+        const deadline = Date.now() + 2_000;
+        while (Date.now() < deadline && alive(gc)) Bun.sleepSync(50);
+        expect(alive(gc), `killGroup=${killGroup}: grandchild ${gc}`).toBe(!killGroup);
+      }
+    } finally {
+      for (const p of pids) {
+        try {
+          process.kill(p, "SIGKILL");
+        } catch {
+          // gone
+        }
+      }
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);

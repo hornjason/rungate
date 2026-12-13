@@ -4526,6 +4526,9 @@ export const AI_REVIEW_UNCHANGED_CONCLUSION_VAR = "AI_REVIEW_UNCHANGED_CONCLUSIO
 export const AI_REVIEW_DIFF_DIGEST_VAR = "AI_REVIEW_DIFF_DIGEST";
 export const AI_REVIEW_UNCHANGED_SKIPPED_VAR = "AI_REVIEW_UNCHANGED_SKIPPED";
 export const AI_REVIEW_EVENT_ACTION_VAR = "AI_REVIEW_EVENT_ACTION";
+/** #3693: how long the decide step waits for an earlier run on the same pull request: 60 waits of 20 s, 20 minutes. */
+export const AI_REVIEW_EARLIER_ROUND_WAITS = 60;
+export const AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS = 20;
 /** The ledger entry's own fields: the digest the round reviewed, and how many later pushes repeated it. */
 export const AI_REVIEW_LEDGER_DIGEST_FIELD = "digest";
 export const AI_REVIEW_LEDGER_UNCHANGED_FIELD = "unchanged";
@@ -4593,6 +4596,37 @@ case "@{digest}" in ""|*[!0-9a-f]*) digest=""; finish "the diff against the base
 
 if [ -z "@{@TOKEN@:-}" ] || [ -z "@{@REPO@:-}" ] || ! command -v jq >/dev/null 2>&1; then finish "the ledger could not be read here, so this round runs in full."; fi
 api="@{@API@:-https://api.github.com}"
+
+# #3693 (CRC-N2): a push that lands while an earlier round is still running
+# finds no ledger entry for it, because that round writes its entry near its
+# end: ten of the ten merge-of-base pushes the digest should have skipped
+# (2026-12-11) started before the round they repeated had written its entry,
+# read an empty ledger, and ran in full. So this step waits for the earlier
+# runs of this workflow on this pull request, and reads the ledger after them.
+# Only runs that started before this one are waited for, so two runs never wait
+# on each other. Anything it cannot read, or a run that outlasts the wait, leaves
+# the round as it was: it only ever delays the read, it never blocks a round.
+wait_for_earlier_rounds() {
+  local wf st list ids found tries=0
+  wf="@{GITHUB_WORKFLOW_REF:-}"; wf="@{wf#*/.github/workflows/}"; wf="@{wf%%@*}"
+  case "@{wf}" in ""|*[!0-9A-Za-z._-]*) return 0 ;; esac
+  case "@{GITHUB_RUN_NUMBER:-}" in ""|*[!0-9]*) return 0 ;; esac
+  while :; do
+    found=""
+    for st in in_progress queued; do
+      if ! list=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/actions/workflows/@{wf}/runs?event=pull_request&status=@{st}&per_page=100"); then return 0; fi
+      if ! ids=$(printf '%s' "@{list}" | jq -r --argjson pr "@{@PR@}" --argjson n "@{GITHUB_RUN_NUMBER}" --arg self "@{GITHUB_RUN_ID:-}" '[.workflow_runs[] | select((.id | tostring) != $self and .run_number < $n and any(.pull_requests[]?; .number == $pr)) | .id | tostring] | join(" ")' 2>/dev/null); then return 0; fi
+      found="@{found}@{ids}"
+    done
+    if [ -z "@{found// /}" ]; then return 0; fi
+    if [ "@{tries}" -ge @EARLIERWAITS@ ]; then
+      echo "::notice title=AI review diff digest::an earlier run on this pull request (@{found}) was still running after the wait, so its ledger entry may be missing and this round runs as the ledger reads."
+      return 0
+    fi
+    tries=$((tries + 1)); sleep @EARLIERSECONDS@
+  done
+}
+wait_for_earlier_rounds
 
 selected=""; page=1; complete=no
 while [ "@{page}" -le @MAXPAGES@ ]; do
@@ -4738,7 +4772,7 @@ if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "
         else $a | .[$i].@UNCHANGEDFIELD@ = ((((.[$i].@UNCHANGEDFIELD@ | if type == "array" then . else [] end) + [$run])) | unique) end;
     if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
   || ! printf '%s' "@{selected}" | jq -r --arg c "@{fenced}" --rawfile n "@{doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "@{next}" 2>/dev/null \
-  || [ "$(wc -c < "@{next}")" -ge 65000 ]; then
+  || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ]; then
   rm -f "@{doc}" "@{next}"; finish "this push could not be written onto round @{last_round}'s ledger entry, so this round runs in full."
 fi
 if ! jq -n --rawfile b "@{next}" '{body: $b}' | curl -sS -f -X PATCH -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" --data-binary @- "@{api}/repos/@{@REPO@}/issues/comments/@{cid}" >/dev/null 2>&1; then
@@ -4768,6 +4802,9 @@ finish "@{replay_note}"
     .replaceAll("@MARKER@", AI_REVIEW_LEDGER_MARKER)
     .replaceAll("@LOGIN@", AI_REVIEW_LEDGER_BOT_LOGIN)
     .replaceAll("@MAXPAGES@", String(AI_REVIEW_LEDGER_MAX_PAGES))
+    .replaceAll("@MAXBODY@", String(AI_REVIEW_LEDGER_MAX_BODY))
+    .replaceAll("@EARLIERWAITS@", String(AI_REVIEW_EARLIER_ROUND_WAITS))
+    .replaceAll("@EARLIERSECONDS@", String(AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS))
     .replaceAll("@BLOCK@", AI_REVIEW_BLOCK_VERDICT)
     .replaceAll("@UNCHANGEDFIELD@", AI_REVIEW_LEDGER_UNCHANGED_FIELD)
     .replaceAll("@DIGESTFIELD@", AI_REVIEW_LEDGER_DIGEST_FIELD)
@@ -5232,6 +5269,19 @@ export const AI_REVIEW_LEDGER_MAX_ROUNDS = 12;
  * and never toward a rejected write.
  */
 export const AI_REVIEW_LEDGER_MAX_BODY = 65536;
+
+/**
+ * Bytes the writer leaves free for the decide step's records (#4422, CRC-N2).
+ * The decide step (an unchanged-diff push, #3585) writes one run id, about 14
+ * bytes, onto the round it repeats; it can only do that onto a comment that
+ * still has room. The writer evicts until the body is at or under
+ * `AI_REVIEW_LEDGER_MAX_BODY` minus this, so a ledger it has just packed is
+ * not one the decide step must refuse. 2,048 bytes is about 140 records.
+ *
+ * One round left is the exception: nothing older can be evicted to make room,
+ * so that round may use the whole `AI_REVIEW_LEDGER_MAX_BODY`, as before.
+ */
+export const AI_REVIEW_LEDGER_UNCHANGED_HEADROOM = 2048;
 
 /**
  * The identity rule this step records its finding anchors under.
@@ -14051,6 +14101,149 @@ anchor_matches() {
   printf '%s' "\${anchor_n}"
 }`;
 
+/**
+ * CRC-B4 (#4397): the round entry carries the verifiers' votes.
+ *
+ * Three ledger fields on a `critical` or `high` finding and on no other: `votes`
+ * (one `{verifier, real}` per ballot file, in directory order, or `null`),
+ * `disagreed` (the votes differ) and `votesUnread` (why `votes` is `null`, in the
+ * jury's own words). A `medium`, `low` or `info` finding carries none of them,
+ * because no verifier is asked about it. `votes: null` is never `[]`: an empty
+ * list reads as a group that met and said nothing.
+ *
+ * Vote reasons stay in the runner's finding ledger. The PR ledger keeps three
+ * booleans per blocking finding, so its eviction bound still holds.
+ */
+export const AI_REVIEW_LEDGER_VOTES_FIELD = "votes";
+export const AI_REVIEW_LEDGER_DISAGREED_FIELD = "disagreed";
+export const AI_REVIEW_LEDGER_VOTES_UNREAD_FIELD = "votesUnread";
+/**
+ * The jury's own refusal sentences, spelled once here because this file imports
+ * nothing and so cannot read `lib/ai-review-jury.ts` or `lib/finding-jury.ts`.
+ * `test/ai-review-ledger-step.test.ts` asserts each equals the jury's export.
+ */
+export const AI_REVIEW_VOTES_NO_GROUP_CONVENED = "no verifier group was convened for this finding";
+export const AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX = "the verifier ballot could not be read";
+export const AI_REVIEW_VOTES_INCOMPLETE_GROUP =
+  "the ballot's size does not match the declared group size: an absent vote is neither agreement nor dissent, and an extra one is not a larger group";
+export const AI_REVIEW_VOTES_REPEATED_VERIFIER = "one verifier voted more than once, so the votes are not independent";
+/** `VERIFIER_GROUP_SIZE`, `JURY_VOTE_SEVERITIES` and the category names of `lib/finding-jury.ts`; agreement-tested. */
+export const AI_REVIEW_VOTES_GROUP_SIZE = 3;
+export const AI_REVIEW_VOTES_SEVERITIES: readonly string[] = ["Important", "Nit", "Pre-existing"];
+export const AI_REVIEW_VOTES_CATEGORIES: readonly string[] = [
+  "correctness",
+  "security",
+  "performance",
+  "style",
+  "diagnostics",
+  "cleanup",
+  "unclassified",
+];
+
+/**
+ * The jq program that merges the votes onto the round's findings, as one
+ * shell-single-quotable string.
+ *
+ * Input: the findings array. Arguments: `--slurpfile files` (one
+ * `{entry, raw}` per verifier directory that holds a ballot file, in
+ * directory-name order) and `--arg problem` (non-empty when the ballot
+ * directory itself could not be listed). It mirrors `readBallots`,
+ * `readBallotDirectory`, `juryGate`'s identity handling, `parseVotes` and
+ * `juryReading`, and `test/ai-review-ledger-step.test.ts` binds it to them on
+ * every fixture, the way `test/ai-review-carry-forward.test.ts` binds `carry_id`.
+ * A finding is matched to its ballot by the normalised file and summary pair
+ * the jury hashes, compared whole rather than hashed.
+ */
+export function ledgerVotesJq(): string {
+  const j = JSON.stringify;
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const blocking = Object.entries(AI_REVIEW_SEVERITIES)
+    .filter(([, blocks]) => blocks)
+    .map(([word]) => word);
+  const program = `
+def norm: (if . == null then "" else tostring end) | gsub("\\\\s+"; " ") | gsub("^ +| +$"; "") | ascii_downcase;
+def fkey: [(.${F.file} | norm), (.${F.summary} | norm)] | tojson;
+def blocks: type == "object" and ((.${F.severity} | type) == "string") and (.${F.severity} as $sev | ${j(blocking)} | index([$sev]) != null);
+def named: type == "string" and (gsub("^\\\\s+|\\\\s+$"; "") != "");
+def bad_vote:
+  if type != "object" then true
+  else (.verifier | type) != "string" or .verifier == "" or (.real | type) != "boolean" or (.reason | type) != "string"
+    or (has("category") and ((.category | type) != "string" or ((.category as $c | ${j(AI_REVIEW_VOTES_CATEGORIES)} | index([$c])) == null)))
+    or (has("severity") and ((.severity | type) != "string" or ((.severity as $s | ${j(AI_REVIEW_VOTES_SEVERITIES)} | index([$s])) == null)))
+  end;
+def refuse(why): {err: (${j(AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX)} + ": " + why)};
+def parse_ballot:
+  . as $f
+  | ($f.raw | try {d: fromjson} catch {bad: true}) as $p
+  | if $p.bad then refuse("it is not JSON")
+    elif ($p.d | type) != "object" then refuse("the payload is not an object")
+    elif ($p.d | has(${j(AI_REVIEW_BALLOT_KEY)}) | not) then refuse("it carries no " + ${j(AI_REVIEW_BALLOT_KEY)} + " key")
+    elif ($p.d[${j(AI_REVIEW_BALLOT_KEY)}] | type) != "array" then refuse(${j(AI_REVIEW_BALLOT_KEY)} + " is not a list of per-finding ballots")
+    else
+      reduce ($p.d[${j(AI_REVIEW_BALLOT_KEY)}] | to_entries[]) as $e ({map: {}};
+        if .err then .
+        else $e.value as $b
+          | if ($b | type) != "object" then refuse("ballot " + ($e.key | tostring) + " is not an object")
+            elif (($b.${F.file} | named) and ($b.${F.summary} | named)) | not then refuse("ballot " + ($e.key | tostring) + " names no finding")
+            elif ($b.${AI_REVIEW_BALLOT_VOTES_KEY} | type) != "array" then refuse("ballot " + ($e.key | tostring) + " carries no votes list")
+            else ($b | fkey) as $k
+              | if .map | has($k) then refuse("ballot " + ($e.key | tostring) + " is a second ballot for one finding")
+                else .map[$k] = $b.${AI_REVIEW_BALLOT_VOTES_KEY} end
+            end
+        end)
+    end;
+. as $all
+| ($files | map(select(type == "object"))) as $fs
+| (if $problem != "" then {err: $problem}
+   else
+     (reduce $fs[] as $f ({merged: {}, n: 0};
+       if .err then .
+       else ($f | parse_ballot) as $r
+         | if $r.err then .err = ($r.err + " (verifier " + ($f.entry | tojson) + ")")
+           elif ([$r.map[] | length != 1] | any) then .err = (${j(AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX)} + ": verifier " + ($f.entry | tojson) + " filed other than one vote for one finding in a single ballot file")
+           else .n += 1 | .merged = (reduce ($r.map | to_entries[]) as $e (.merged; .[$e.key] = ((.[$e.key] // []) + $e.value)))
+           end
+       end))
+     | if .err then {err: .err}
+       elif .n == 0 then refuse("no verifier wrote a ballot, so no group met")
+       else {merged: .merged} end
+   end) as $bal
+| ([$all[] | select(blocks) | fkey] | reduce .[] as $k ({}; .[$k] += 1)) as $seen
+| map(
+    if blocks | not then .
+    else
+      fkey as $k
+      | def unread(why): . + {${AI_REVIEW_LEDGER_VOTES_FIELD}: null, ${AI_REVIEW_LEDGER_VOTES_UNREAD_FIELD}: why};
+        if $seen[$k] > 1 then unread(($seen[$k] | tostring) + " of the blocking findings share one identity, so a ballot filed under it names no one of them")
+        elif $bal.err then unread($bal.err)
+        elif ($bal.merged | has($k) | not) then unread(${j(AI_REVIEW_VOTES_NO_GROUP_CONVENED)})
+        else
+          $bal.merged[$k] as $cast
+          | if ([$cast[] | bad_vote] | any) then unread(${j(AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX)} + ": a vote on this finding is malformed")
+            else
+              ([ (if ($cast | length) != ${AI_REVIEW_VOTES_GROUP_SIZE} then ${j(AI_REVIEW_VOTES_INCOMPLETE_GROUP)} + ": " + ($cast | length | tostring) + " of ${AI_REVIEW_VOTES_GROUP_SIZE}" else empty end),
+                 (if ([$cast[].verifier] | unique | length) != ($cast | length) then ${j(AI_REVIEW_VOTES_REPEATED_VERIFIER)} else empty end) ]) as $why
+              | if ($why | length) > 0 then unread($why | join("; "))
+                else ([$cast[] | select(.real)] | length) as $agree
+                  | . + {${AI_REVIEW_LEDGER_VOTES_FIELD}: [$cast[] | {verifier, real}], ${AI_REVIEW_LEDGER_DISAGREED_FIELD}: ($agree > 0 and $agree < ($cast | length))}
+                end
+            end
+        end
+    end)`;
+  return program.replace(/'/g, `'\\''`);
+}
+
+/** The program for a merge that failed: every blocking finding is marked unread, never left bare. */
+export function ledgerVotesFallbackJq(): string {
+  const blocking = Object.entries(AI_REVIEW_SEVERITIES)
+    .filter(([, blocks]) => blocks)
+    .map(([word]) => word);
+  return (
+    `map(if type == "object" and ((.${AI_REVIEW_FINDING_FIELDS.severity} | type) == "string") and (.${AI_REVIEW_FINDING_FIELDS.severity} as $sev | ${JSON.stringify(blocking)} | index([$sev]) != null) ` +
+    `then . + {${AI_REVIEW_LEDGER_VOTES_FIELD}: null, ${AI_REVIEW_LEDGER_VOTES_UNREAD_FIELD}: ${JSON.stringify(AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX + ": the persist step could not merge the votes")}} else . end)`
+  );
+}
+
 export function buildPersistScript(): string {
   const fence = "```";
   // #1528: one round entry with every remedy removed WHOLE and the entry
@@ -14404,6 +14597,49 @@ ${roundTranscriptsShell("scope_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
       break
     fi
   done
+fi
+
+# CRC-B4 (#4397): the verifiers' votes, onto each blocking finding. The three
+# verifier steps ran before this one and wrote one ballot file each under
+# \`\${${AI_REVIEW_BALLOT_DIR_ENV}}/verifier-<k>/\`; until now nothing read them but
+# the adjudicator, whose rows die with the runner. A blocking finding the group
+# did not vote on carries \`votes: null\` and a \`votesUnread\` naming why, never
+# \`[]\` and never nothing: an empty list reads as a group that met and said
+# nothing. A medium, low or info finding is left as it is.
+if [ "\${findings}" != "null" ]; then
+  votes_problem=""
+  votes_files=""
+  ballot_root="\${${AI_REVIEW_BALLOT_DIR_ENV}:-}"
+  if ! votes_files=\$(mktemp); then
+    votes_files=""
+    votes_problem="${AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX}: the persist step had no scratch file to read the ballots into"
+  elif [ -z "\${ballot_root}" ]; then
+    votes_problem="${AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX}: no ballot directory was bound to this step"
+  elif [ ! -d "\${ballot_root}" ]; then
+    votes_problem="${AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX}: the verifier directory \${ballot_root} could not be listed"
+  else
+    # Directory-name order, as the jury merges them.
+    LC_COLLATE=C
+    for vdir in "\${ballot_root}"/*/; do
+      vfile="\${vdir}${AI_REVIEW_BALLOT_BASENAME}"
+      [ -f "\${vfile}" ] || continue
+      vname="\${vdir%/}"
+      vname="\${vname##*/}"
+      if ! jq -nc --arg e "\${vname}" --rawfile r "\${vfile}" '{entry: \$e, raw: \$r}' >> "\${votes_files}" 2>/dev/null; then
+        votes_problem="${AI_REVIEW_VOTES_BALLOT_UNREADABLE_PREFIX}: the ballot of verifier \${vname} could not be read"
+        break
+      fi
+    done
+  fi
+  if [ -n "\${votes_files}" ] && voted=\$(printf '%s\\n' "\${findings}" | jq -c --slurpfile files "\${votes_files}" --arg problem "\${votes_problem}" '${ledgerVotesJq()}' 2>/dev/null); then
+    findings="\${voted}"
+  else
+    ledger_note "the verifiers' votes could not be merged onto this round's findings, so each blocking finding records '${AI_REVIEW_LEDGER_VOTES_FIELD}: null' with the reason."
+    if voted=\$(printf '%s\\n' "\${findings}" | jq -c '${ledgerVotesFallbackJq()}' 2>/dev/null); then
+      findings="\${voted}"
+    fi
+  fi
+  if [ -n "\${votes_files}" ]; then rm -f "\${votes_files}"; fi
 fi
 
 # #1528: the findings go in on stdin (\`input\`), never as an argument: with
@@ -14785,7 +15021,12 @@ case "\${body_bytes}" in
     exit 0
     ;;
 esac
-if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
+if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} ]; then
+  break
+fi
+# #4422: the last round left may use the whole limit, because nothing older can
+# be evicted to make room. Above the limit it is the floor below.
+if [ "\${keep}" -le 1 ] && [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
   break
 fi
 # #1528: remedies go before history. A dropped remedy leaves a marker its
@@ -14793,7 +15034,7 @@ fi
 # evicted round leaves only a count, so on the first overflow every round's remedies
 # are removed WHOLE, each such entry marked, at the SAME window, before any
 # round is evicted. With none to remove, eviction and the floor run as before.
-if [ "\${remedies_dropped}" = no ]; then
+if [ "\${remedies_dropped}" = no ] && [ "\${body_bytes}" -gt ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} ]; then
   remedies_dropped=none
   if any=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -c 'input as \$e | [(.[]?, \$e) | objects | .${AI_REVIEW_FINDINGS_KEY}[]? | objects | select(.${AI_REVIEW_FINDING_FIELDS.remedy} != null)] | length > 0') \\
     && [ "\${any}" = true ] \\
@@ -15657,6 +15898,9 @@ export function buildReviewRunStep(
     // its entry, so a later unchanged-diff push can ask whether the base
     // changed a file a blocking finding names.
     `    ${AI_REVIEW_BUILT_ON_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`,
+    // #4397, CRC-B4. The verifiers' ballots, which this step records beside
+    // each blocking finding; restated because a step's \`env:\` does not carry (#826).
+    `    ${AI_REVIEW_BALLOT_DIR_ENV}: \${{ steps.${AI_REVIEW_EVIDENCE_STEP_ID}.outputs.${AI_REVIEW_BALLOT_DIR_OUTPUT} }}`,
     ...unchangedFlag,
     `  run: |`,
     ...runBody(buildPersistScript()),

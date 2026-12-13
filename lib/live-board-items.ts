@@ -17,6 +17,9 @@
 /** The done items whose command reads the live board (ADR-042 Decision 1). */
 export const LIVE_BOARD_ITEM_IDS: readonly string[] = ["B1", "B2", "B3", "B4", "B6", "E1", "E2", "E3", "E4", "F1", "F2"];
 
+/** The env value `scripts/agent-test.ts` sets (to "1") on the suite it spawns, so a local run decides the live items by its diff (#4497). */
+export const AGENT_TEST_RUN_ENV = "RUNGATE_AGENT_TEST_RUN";
+
 /** Whether the plan item with this id reads the live board. */
 export function isLiveBoardItem(id: string): boolean {
   return LIVE_BOARD_ITEM_IDS.includes(id);
@@ -78,6 +81,9 @@ function liveBoardModeOf(env: Record<string, string | undefined>): { mode: LiveB
   if (event === "pull_request") {
     return { mode: "diff", why: "a pull_request run: the diff it carries decides whether the live-board items run (ADR-042 Decision 4)" };
   }
+  if (event === "" && env[AGENT_TEST_RUN_ENV] === "1") {
+    return { mode: "diff", why: "an agent-test run before a pull request: the diff it will carry decides whether the live-board items run, as the pull_request run's does (ADR-042 Decision 4)" };
+  }
   return { mode: "run", why: `event "${event || "none"}" is not one the split names, so the live-board items run as they did before it` };
 }
 
@@ -87,7 +93,7 @@ function liveBoardModeOf(env: Record<string, string | undefined>): { mode: LiveB
  * read; a push, a release run or any other event keeps the first verdict.
  */
 export function mergeBaseReadApplies(env: Record<string, string | undefined>): boolean {
-  return liveBoardModeOf(env).mode === "diff";
+  return env.GITHUB_EVENT_NAME === "pull_request" && liveBoardModeOf(env).mode === "diff";
 }
 
 /** The env value the live-board reading sets so the currency case runs there although its event is a push or a schedule. */
@@ -115,7 +121,8 @@ export function currencyCaseRuns(env: Record<string, string | undefined>): { run
   if (isReleaseRun(env)) {
     return { run: true, why: "a release tag or the release rehearsal keeps the currency check: release.yml publishes on it (ADR-042 Decision 6 moves only the pull-request gate)" };
   }
-  const event = liveBoardModeOf(env);
+  // The agent-test marker (#4497) moves the live-board items to the diff, not this comparison: a local run keeps it.
+  const event = liveBoardModeOf({ ...env, [AGENT_TEST_RUN_ENV]: undefined });
   if (event.mode === "skip" || event.mode === "diff") {
     return { run: false, why: `the currency check runs in the live-board reading, not on this path (ADR-042 Decision 6): ${event.why}` };
   }

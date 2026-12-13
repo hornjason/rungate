@@ -102,6 +102,11 @@ export interface FileClaim {
   issue?: number;
   /** Anything the next agent needs that the issue does not say. */
   note?: string;
+  /**
+   * One line per merged owner's claim file the `--claim` that wrote this entry deleted (#4493), so the
+   * diff that holds the deletions also holds the reason. Written by the tool; no reader acts on it.
+   */
+  pruned?: string[];
 }
 
 export type FileClaimStatus = "read" | "absent" | "unreadable";
@@ -152,6 +157,12 @@ function claimFault(raw: unknown, index: number): string | null {
     return `${at} (${who}) has a non-integer issue`;
   }
   if (c.note !== undefined && typeof c.note !== "string") return `${at} (${who}) has a non-string note`;
+  if (c.pruned !== undefined) {
+    if (!Array.isArray(c.pruned)) return `${at} (${who}) has a pruned that is not a list`;
+    for (const [i, line] of (c.pruned as unknown[]).entries()) {
+      if (typeof line !== "string" || line.trim() === "") return `${at} (${who}) pruned[${i}] is not a non-empty string`;
+    }
+  }
   return null;
 }
 
@@ -359,7 +370,13 @@ export interface PullState {
  *   again), and a ref nobody refreshed is UNMEASURED, never landed.
  * - no pull at all, but the ref is on the remote — LIVE. A pushed branch with
  *   no pull request yet is the EARLIEST moment a claim matters, and it is
- *   exactly when a second agent is deciding whether to start.
+ *   exactly when a second agent is deciding whether to start. One exception:
+ *   when the caller read the claim's issue(s) and every one is closed
+ *   (`issueClosed === true`), the branch never opened a pull request and its
+ *   work is over — LANDED. `w/3574-rg-w283` held two files for eight days after
+ *   #3574 closed through another branch's pull request (#3612), and was freed
+ *   only by deleting the branch by hand (#4499). `false` (open) and `null`
+ *   (not read, or a claim with no issue) keep LIVE.
  * - no pull and no ref, refs refreshed — LANDED. There is nothing there.
  * - no pull and no ref, refs NOT refreshed — UNMEASURED. A branch nobody
  *   fetched and a branch somebody deleted look identical, and only one of
@@ -370,6 +387,7 @@ export function ownerState(
   refExists: boolean,
   refsRefreshed: boolean,
   refTip: string | null = null,
+  issueClosed: boolean | null = null,
 ): { state: OwnerState; why: string } {
   if (pulls === null) {
     return { state: "unmeasured", why: "the tracker could not be read for this branch" };
@@ -401,6 +419,9 @@ export function ownerState(
     };
   }
   if (refExists) {
+    if (issueClosed === true) {
+      return { state: "landed", why: "branch never opened a pull request and its issue is closed" };
+    }
     return { state: "live", why: "branch is on the remote with no pull request yet" };
   }
   if (refsRefreshed) {

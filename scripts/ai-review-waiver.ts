@@ -7,6 +7,9 @@
  *     --merge-sha <sha> [--payload <findings.json>] [--actors a,b]
  *
  * `--merge-sha` is the commit the reviewer read: every cited line is read there.
+ * A `ruling: <comment url>` line in the newest waiver comment names the Decisions
+ * ruling a repeated finding needs (CRC-N9, ADR-052): the comment is fetched, and the
+ * issue it sits on is read from the comment itself, not from the link.
  * The successors are the issues the newest waiver comment cites, one
  * `successor #N: file:line` line each; their bodies are fetched so the decision
  * can check each quotes its finding's place.
@@ -38,6 +41,7 @@ import {
 import {
   AI_REVIEW_WAIVER_MARKER,
   AI_REVIEW_WAIVER_WINDOW_MS,
+  citedRuling,
   citedSuccessors,
   closingIssues,
   decideWaiver,
@@ -45,6 +49,7 @@ import {
   type WaiverIssue,
   type WaiverLabelEvent,
   type WaiverRound,
+  type WaiverRuling,
 } from "../lib/ai-review-waiver";
 import { resolveGitHubToken } from "../lib/github";
 
@@ -190,6 +195,29 @@ for (const c of markerComments.slice(-1)) {
   }
 }
 
+// The ruling the newest marker comment links (CRC-N9, ADR-052), fetched up front for the same
+// reason as the successors. The comment's own `issue_url` says which issue it sits on, never
+// the link's claim of it: a link can name the PR's issue while pointing at another comment.
+// A link into another repository is "missing" without a read; any other failed read is null.
+const linked = markerComments.length > 0 ? citedRuling(markerComments[markerComments.length - 1].body) : null;
+let linkedRuling: WaiverRuling | "missing" | null = null;
+if (linked !== null) {
+  if (linked.repo.toLowerCase() !== repo.toLowerCase()) linkedRuling = "missing";
+  else {
+    const r = await api(`repos/${repo}/issues/comments/${linked.commentId}`);
+    if (r.status === 404) linkedRuling = "missing";
+    else if (r.status === 200) {
+      try {
+        const j = JSON.parse(r.body);
+        const issueNumber = Number(String(j?.issue_url ?? "").split("/").pop());
+        linkedRuling = Number.isInteger(issueNumber) && issueNumber > 0 ? { issueNumber, body: String(j?.body ?? "") } : null;
+      } catch {
+        linkedRuling = null;
+      }
+    }
+  }
+}
+
 // The issues this pull request closes: a successor is never one of them.
 let closing: number[] | null = null;
 const prRead = await api(`repos/${repo}/pulls/${pr}`);
@@ -210,6 +238,7 @@ const decision = decideWaiver({
   labelEvents,
   allowList,
   issue: n => successors.get(n) ?? null,
+  ruling: link => (linked !== null && link.commentId === linked.commentId ? linkedRuling : null),
   closing,
   pr,
   now,

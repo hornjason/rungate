@@ -2225,19 +2225,60 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 60_000);
 
-  test("SC-2786: a PR cut at 100 files refuses the fill instead of holding only its first hundred", async () => {
+  // #4439: a pull request of 192 files, the last of them lib/z.ts, read 100 to a page.
+  const bigPrFiles = [
+    ...Array.from({ length: 191 }, (_, i) => `lib/f${i}.ts`),
+    "lib/z.ts",
+  ];
+
+  test("SC-2786: a card naming a PR's 192nd file is not promoted — every page is held", async () => {
     const fake = startFakeGitHub(
       plan({
         items: [card("PVTI_a", 101, naming("lib/z.ts"))],
         openIssues: [101],
-        openPullRequests: [{ number: 300, files: ["lib/a.ts"], truncated: true }],
+        openPullRequests: [{ number: 300, files: bigPrFiles }],
+      }),
+    );
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(fake.writes, out).toEqual([]);
+      expect(out).toContain("which PR #300 holds");
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("SC-2741: a card naming none of a 192-file PR's files is promoted", async () => {
+    const fake = startFakeGitHub(
+      plan({
+        items: [card("PVTI_a", 101, naming("lib/a.ts"))],
+        openIssues: [101],
+        openPullRequests: [{ number: 300, files: bigPrFiles }],
+      }),
+    );
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(fake.writes, out).toHaveLength(1);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("SC-2786: a PR whose second page cannot be read is UNMEASURED and nothing is written", async () => {
+    const fake = startFakeGitHub(
+      plan({
+        items: [card("PVTI_a", 101, naming("lib/a.ts"))],
+        openIssues: [101],
+        openPullRequests: [{ number: 300, files: bigPrFiles, unreadableLaterPage: true }],
       }),
     );
     try {
       const { code, out } = await run(fake, ["--top-up", "--write"]);
       expect(code, out).toBe(2);
       expect(fake.writes, out).toEqual([]);
-      expect(out).toContain("PR #300 changes more than 100 files");
+      expect(out).toContain("UNMEASURED — PR #300");
     } finally {
       await fake.stop();
     }

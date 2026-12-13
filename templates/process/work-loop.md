@@ -65,10 +65,11 @@ remote.
 7. **Merge pinned:** `{{CLI}} verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
+   Before any push to a pull request whose merge is armed, disarm it: `gh pr merge <PR> --disable-auto`. GitHub keeps auto-merge armed across a push, and `--match-head-commit` is read only when the merge is armed, so the old arming could merge a new head that `verify-merge-ref` never checked. After the push, pin again from the top of this step: `{{CLI}} verify-merge-ref --pr <PR>` on the new head, then arm with that head.
    A release PR (the guide puts `ai-review-override` on it) merges by hand and never with `--auto`: pin it with `{{CLI}} verify-merge-ref --pr <PR> --by-hand`, then merge in the mode the repository's release guide names for it. When the tag sits on the release branch's commit that is `gh pr merge <PR> --merge --match-head-commit <sha>`, because a squash leaves that commit off main and the release cannot be published from it; where the guide says `--squash`, as for a final, it is that.
    A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
    `ai-review` check with no `Important` thread is carried replies, not a finding: reply to each thread, then `gh run rerun`
-   the ai-review run. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
+   the ai-review run. A blocking finding: disarm, push the fix, arm again, then reply and resolve. An advisory
    finding: reply, then resolve the thread, and never push only for it, because every push starts another
    ai-review round. Every reply starts with one word, **Fixed** (only when the fix rode on a push made for a
    blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; a reply that defers a true
@@ -76,7 +77,7 @@ remote.
    under `## Follow-ups` in the PR body, which you add.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `{{CLI}} pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
-   and one of: `merged` (go on), `red` (a required check failed: fix it, push,
+   and one of: `merged` (go on), `red` (a required check failed: fix it, disarm with `gh pr merge <PR> --disable-auto`, push,
    and pin again from step 7; but a line naming only `ai-review-answered (failure` means replies
    are owed, not code (beside another failed check it says only "reply on each thread": fix that check from step 7 too): list and answer the threads with
    `{{CLI}} ai-review-reply --pr <PR>` with this repository's owner/name as its
@@ -86,7 +87,7 @@ remote.
    still waits; read the line's reason for which hold it is. `changes
    requested by <who>`: a reviewer clears it, no push does: say so and stop.
    `REST cannot say why`: look at the pull request's threads yourself: if one
-   is open and blocking, push the fix, arm again from step 7, then reply and resolve; if it is
+   is open and blocking, disarm with `gh pr merge <PR> --disable-auto`, push the fix, arm again from step 7, then reply and resolve; if it is
    advisory, reply and resolve it without a push; if none is, a missing approval or another rule holds it, which no push
    fixes: say so and stop). Go on only on `STATE merged`.
 9. **Check after the merge:** `{{CLI}} verify-merge-ref --pr <PR> --after-merge`.

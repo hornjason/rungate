@@ -470,6 +470,16 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate unaccounted-work [--project-root <dir>] [--repo <owner/name>] [--issues-fixture <file.json>] [--json]   " +
       "(exit 1 when work is unaccounted, 2 when a source could not be read)",
   },
+  // #4443: what `rungate-upgrade.yml` runs before and after its re-scaffold, to say
+  // which required checks and variables the new version added. No `projectRootFlag`:
+  // the root is the first argument.
+  "upgrade-owed": {
+    script: "scripts/upgrade-owed.ts",
+    summary: "What a rungate upgrade asks of the repository settings that the tree before it did not: required checks and variables",
+    usage:
+      "rungate upgrade-owed snapshot <root> --out <file>   |   rungate upgrade-owed report <root> --before <file> " +
+      "--repo <owner/name> --branch <name> --out <file>   (writes the comment only when something is owed; exit 2 on a bad argument)",
+  },
   // #2248: the command #2233 (fix-commits on push to main) and #2234
   // (gate-refusals at the end of a ship run) call, per #1126's decision that
   // each intake source runs on its own trigger.
@@ -661,7 +671,9 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     usage:
       "rungate ai-review-reply --repo <owner/name> --pr <n> (--list | --thread <id> " +
       "--word <Fixed|Wrong|Intentional|Unimportant> --reason <text> [--population <N>,<M> --search <text>]), or " +
-      "--thread <id> --word Intentional --split <N> --reason <text> for a finding a Decisions ruling split into open issue #N",
+      "--thread <id> --word Intentional --split <N> [--key <position|digest>] --reason <text> for a finding a Decisions ruling split into open issue #N " +
+      "(--key names which finding of a shared thread it split), or " +
+      "--thread <id> --again --word <Fixed|Wrong|Intentional|Unimportant> --reason <text> for one more reply on a thread that is answered and still open",
   },
   // #4187: run by the generated `ai-review` job in a consumer's repository,
   // through `bunx rungate@<pin>`, when the override label is on a pull request
