@@ -681,7 +681,8 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
  * #4536: `cd <dir>; <rest>` is the same shape with `;` for `&&`. The first
  * `;` is rewritten to `&&` (stricter than sent: a failed cd stops the first
  * command after it; later ones run as sent), then it runs as above. A newline
- * after the cd stays refused, as do `;;` and a comment right after the `;`.
+ * after the cd stays refused, as do `;;`, a comment right after the `;`, and a
+ * `||` or `&` before the next `;` (`&&` would bind it to the cd).
  *
  * Returns null for everything else, and the caller refuses exactly as #992
  * did: a bare `cd` (its only purpose is to move the session), `||` or a
@@ -705,6 +706,13 @@ export function topLevelCdRewrite(command: unknown): string | null {
     const rest = command.slice(at + 1).replace(/^[ \t]+/, '');
     // `cd d;;ls` and `cd d; # c` would become a bash syntax error: refuse, as before.
     if (rest.startsWith(';') || rest.startsWith('#')) return null;
+    // `cd d; x || y` would become `(cd d && x) || y`, so y would run when the cd
+    // fails; `&` would background the cd. Until the next `;` or newline only `&&`
+    // and `|` may follow: anything else is refused, as before.
+    for (const sep of separators.slice(1)) {
+      if (sep === ';' || sep === '\n') break;
+      if (sep !== '&&' && sep !== '|') return null;
+    }
     return `(${head} && ${rest}\n)`;
   }
   return `(${command}\n)`;

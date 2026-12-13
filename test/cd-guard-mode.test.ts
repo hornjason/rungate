@@ -453,6 +453,7 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
     expect(topLevelCdRewrite("cd /tmp ;ls")).toBe("(cd /tmp && ls\n)");
     // only the FIRST separator changes; later ones stay as sent
     expect(topLevelCdRewrite("cd /a; make; make test")).toBe("(cd /a && make; make test\n)");
+    expect(topLevelCdRewrite("cd /a; make | tee log; x || y")).toBe("(cd /a && make | tee log; x || y\n)");
   });
 
   test("#4536: a failed cd in the `;` form stops the command, and the outer shell does not move", () => {
@@ -496,6 +497,9 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
       "cd /tmp;  ", // only whitespace after the `;`
       "cd /tmp;;ls", // would become `&& ;ls`, a syntax error
       "cd /tmp; # c", // would become `&& # c`, a syntax error
+      "cd /tmp; ls || echo fallback", // would become (cd && ls) || echo: runs when cd fails (#4536 review)
+      "cd /tmp; ls && x || echo y",
+      "cd /tmp; sleep 1 & ls", // would background the cd
       "cd /tmp\nls", // a newline is not `;` (#4536 changes only `;`)
       "cd /tmp || ls",
       "ls && cd /tmp", // cd is not the head
