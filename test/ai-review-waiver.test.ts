@@ -367,6 +367,39 @@ describe("the ruling route lets a finding repeated on unchanged code through", (
     expect(decideWaiver(routed({ issue: () => quoting("lib/x.ts:60") }))).toMatchObject({ waive: false, failed: "c" });
   });
 
+  test("a successor in another repository (other/repo#501) is not #501 here", () => {
+    const d = decideWaiver(routed({ ruling: () => ({ ...RULING, body: "ruling: out of scope\nsee other/repo#501" }) }));
+    expect(d).toMatchObject({ waive: false, failed: "c" });
+    expect(reason(d)).toContain("successor #501");
+    expect(decideWaiver(routed({ ruling: () => ({ ...RULING, body: "ruling: out of scope\n(#501)" }) })).waive).toBe(true);
+  });
+
+  describe("the raising commit is the earliest round of the unbroken run, even before the last 3", () => {
+    const older = () => [round("o0", 6, "raised first"), ...same()];
+    const edited = SOURCE.replace("const b = 2;", "const b = 3;");
+
+    test("an edit to the function before the last-3 window refuses", () => {
+      const d = decideWaiver(routed({ rounds: older(), readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("changed between");
+    });
+
+    test("the same 4 rounds with the function untouched waive", () => {
+      expect(decideWaiver(routed({ rounds: older() })).waive).toBe(true);
+    });
+
+    test("an earlier round that does not carry the key ends the run, so its edit does not count", () => {
+      const rounds = [round("o0", 7, "a different line"), ...same()];
+      expect(decideWaiver(routed({ rounds, readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) })).waive).toBe(true);
+    });
+
+    test("an earlier round whose blob cannot be read is UNMEASURED, not waived", () => {
+      const d = decideWaiver(routed({ rounds: older(), readBlob: (sha: string) => (sha === "m-o0" ? null : SOURCE) }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("UNMEASURED");
+    });
+  });
+
   test("citedRuling and rulingCall read only the written forms", () => {
     expect(citedRuling(`- ruling: \`${URL}\``)).toEqual({ repo: "hornjason/rungate", issue: 4316, commentId: 77, url: URL });
     expect(citedRuling("ruling: https://github.com/hornjason/rungate/issues/4316")).toBeNull();
@@ -605,6 +638,13 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
       ["the ruling-on-the-PR's-issue check", "if (!input.closing.includes(lookup.issueNumber)) {", "if (false) {", { ruling: () => ({ issueNumber: 9999, body: "ruling: out of scope\nsuccessor #501" }) }],
       ["the out-of-scope call", 'if (rulingCall(lookup.body) !== "out-of-scope") {', "if (false) {", { ruling: () => ({ issueNumber: 4316, body: "ruling: in scope\nsuccessor #501" }) }],
       ["the successor named in the ruling", ".test(lookup.body)) {", ".test(lookup.body) && false) {", { ruling: () => ({ issueNumber: 4316, body: "ruling: out of scope" }) }],
+      ["the left boundary on the successor number", "(^|[\\\\s(])#${n}", "#${n}", { ruling: () => ({ issueNumber: 4316, body: "ruling: out of scope\nother/repo#501" }) }],
+      [
+        "the walk back to the earliest round of the run",
+        "if (firstAt === 0) {",
+        "if (false) {",
+        { rounds: [round("o0", 6, "raised first"), round("a1", 6, "one"), round("b2", 6, "two"), round("c3", 6, "three")], readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) },
+      ],
     ];
     for (const [name, anchor, replacement, over] of cases) {
       test(name, async () => {

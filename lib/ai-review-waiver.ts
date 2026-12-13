@@ -862,9 +862,30 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
       // Unchanged = the enclosing function reads the same at the raising commit and at the head the
       // last round read. Both spans were already read as one named function by (a).
       const file = asText(lastF.file);
-      const then = blob(last[firstAt], asText(first.file));
+      // The raising commit is the earliest round of the unbroken run that carries the key (ADR-052
+      // Decision 1), which may lie before the last 3: walk back through every earlier round while
+      // some blocking finding in it still cites the same line text.
+      let raised: { round: WaiverRound; finding: ReviewFinding } = { round: last[firstAt], finding: first };
+      if (firstAt === 0) {
+        const lastBase = input.rounds.length - AI_REVIEW_WAIVER_ROUNDS;
+        for (let g = lastBase - 1; g >= 0; g--) {
+          const round = input.rounds[g];
+          let carried: ReviewFinding | null = null;
+          for (const f of round.findings.filter(BLOCKING)) {
+            if (asText(f.file) !== file) continue;
+            const cited = citedLine(f, blob(round, file));
+            if ("why" in cited) {
+              return refuse("b", `UNMEASURED: whether the finding at ${at} was already raised in the round before round ${g + 2} cannot be shown: ${cited.why}`);
+            }
+            if (`${file}\0${cited.text}` === key) { carried = f; break; }
+          }
+          if (carried === null) break;
+          raised = { round, finding: carried };
+        }
+      }
+      const then = blob(raised.round, asText(raised.finding.file));
       const now = blob(last[lastAt], file);
-      const before = then === null ? null : functionAt(asText(first.file), then, typeof first.line === "number" ? first.line : NaN);
+      const before = then === null ? null : functionAt(asText(raised.finding.file), then, typeof raised.finding.line === "number" ? raised.finding.line : NaN);
       const after = now === null ? null : functionAt(file, now, typeof lastF.line === "number" ? lastF.line : NaN);
       if (then === null || now === null || before === null || after === null || before.status !== "in" || after.status !== "in") {
         return refuse("b", `UNMEASURED: whether the function around ${at} is unchanged between the raising commit and the head cannot be read`);
@@ -915,7 +936,7 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
       const cited = citedLine(f, blob(lastRound, asText(f.file)));
       if ("why" in cited || !repeats.has(`${asText(f.file)}\0${cited.text}`)) continue;
       const n = matched.issues[k];
-      if (!new RegExp(`#${n}(?!\\d)`).test(lookup.body)) {
+      if (!new RegExp(`(^|[\\s(])#${n}(?!\\d)`).test(lookup.body)) {
         return refuse("c", `the ruling ${link.url} does not name successor #${n} for the repeated finding at ${asText(f.file)}:${f.line}`);
       }
     }
