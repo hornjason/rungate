@@ -965,7 +965,7 @@ export function saveEtagCache(file: string, cache: EtagCache, now = Date.now()):
     renameSync(tmp, file);
     return null;
   } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+    return (e instanceof Error && e.message) || String(e);
   }
 }
 
