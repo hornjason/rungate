@@ -723,7 +723,7 @@ describe("#4537: treeListingTests splits the sweeps into routed and left to CI",
     }
     expect(listsCheckoutRoot('const s = join(process.cwd(), "specs");\nreaddirSync(s);')).toBe(false);
     expect(listsCheckoutRoot('readdirSync(join(process.cwd(), "specs"))')).toBe(false);
-    expect(listsCheckoutRoot("const t = mkdtempSync(x)\nconst c = process.cwd()\nreaddirSync(t)")).toBe(false);
+    expect(listsCheckoutRoot("const s = mkdtempSync(x)\nconst c = process.cwd()\nreaddirSync(s)")).toBe(false);
   });
 
   test("in this repository the #4453 and #4468 tests are routed, and more are left to CI than are routed", () => {
