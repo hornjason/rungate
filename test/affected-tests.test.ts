@@ -717,6 +717,15 @@ describe("#4537: treeListingTests splits the sweeps into routed and left to CI",
     expect(listsCheckoutRoot('const top = spawnSync(["git", "rev-parse", "--show-toplevel"]).stdout.toString().trim();\nreaddirSync(top);')).toBe(true);
   });
 
+  test("a root written in place is the root; a sub-folder of it, or a name bound on another line, is not", () => {
+    for (const call of ["readdirSync(process.cwd())", "readdirSync(dirname(import.meta.dir), { recursive: true })", 'readdirSync(join(import.meta.dir, ".."))', "await readdir( process.cwd() )"]) {
+      expect(listsCheckoutRoot(call), call).toBe(true);
+    }
+    expect(listsCheckoutRoot('const s = join(process.cwd(), "specs");\nreaddirSync(s);')).toBe(false);
+    expect(listsCheckoutRoot('readdirSync(join(process.cwd(), "specs"))')).toBe(false);
+    expect(listsCheckoutRoot("const t = mkdtempSync(x)\nconst c = process.cwd()\nreaddirSync(t)")).toBe(false);
+  });
+
   test("in this repository the #4453 and #4468 tests are routed, and more are left to CI than are routed", () => {
     const { routed, leftToCi } = treeListingTests(join(import.meta.dir, ".."));
     for (const f of ["ship-pipeline-retired", "prose-self-distance", "probe-forge-behaviour", "review-negative-control", "source-census"]) {
