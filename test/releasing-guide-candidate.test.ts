@@ -117,6 +117,23 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     }
   });
 
+  test("step 5 runs the release-guard preflight on the accepted SHA after a fetch and before the tag, so a stale base spends no version", () => {
+    const step5 = GUIDE.slice(GUIDE.indexOf("# 5. Tag the SHA"), GUIDE.indexOf("# 6. Wait for the run"));
+    const fetch = step5.search(/git fetch -q origin main --tags|git fetch -q origin --tags/);
+    const guard = step5.indexOf("bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z");
+    const tag = step5.indexOf("git tag -a vX.Y.Z");
+    expect(fetch).toBeGreaterThan(-1);
+    expect(guard).toBeGreaterThan(fetch);
+    expect(tag).toBeGreaterThan(guard);
+    // the guard reads HEAD, so HEAD must be the accepted SHA
+    expect(step5).toMatch(/rev-parse HEAD\)" = "\$SHA"/);
+    // a refusal ends the block before the tag: errexit stays on, and the guard is no `|| true`
+    expect(step5).toContain("set -euo pipefail");
+    expect(step5.slice(guard, tag)).not.toMatch(/\|\|\s*(true|:)/);
+    // the guide says what a refusal means
+    expect(step5).toMatch(/refus[\s\S]*step 4b again/);
+  });
+
   test("the candidate's PR merges with a merge commit, because the guard needs its tag on main", () => {
     const s = section(TWO_CUTS);
     expect(s).toContain(" --merge --match-head-commit");
