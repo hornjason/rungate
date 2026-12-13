@@ -4526,6 +4526,9 @@ export const AI_REVIEW_UNCHANGED_CONCLUSION_VAR = "AI_REVIEW_UNCHANGED_CONCLUSIO
 export const AI_REVIEW_DIFF_DIGEST_VAR = "AI_REVIEW_DIFF_DIGEST";
 export const AI_REVIEW_UNCHANGED_SKIPPED_VAR = "AI_REVIEW_UNCHANGED_SKIPPED";
 export const AI_REVIEW_EVENT_ACTION_VAR = "AI_REVIEW_EVENT_ACTION";
+/** #3693: how long the decide step waits for an earlier run on the same pull request: 60 waits of 20 s, 20 minutes. */
+export const AI_REVIEW_EARLIER_ROUND_WAITS = 60;
+export const AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS = 20;
 /** The ledger entry's own fields: the digest the round reviewed, and how many later pushes repeated it. */
 export const AI_REVIEW_LEDGER_DIGEST_FIELD = "digest";
 export const AI_REVIEW_LEDGER_UNCHANGED_FIELD = "unchanged";
@@ -4593,6 +4596,37 @@ case "@{digest}" in ""|*[!0-9a-f]*) digest=""; finish "the diff against the base
 
 if [ -z "@{@TOKEN@:-}" ] || [ -z "@{@REPO@:-}" ] || ! command -v jq >/dev/null 2>&1; then finish "the ledger could not be read here, so this round runs in full."; fi
 api="@{@API@:-https://api.github.com}"
+
+# #3693 (CRC-N2): a push that lands while an earlier round is still running
+# finds no ledger entry for it, because that round writes its entry near its
+# end: ten of the ten merge-of-base pushes the digest should have skipped
+# (2026-12-11) started before the round they repeated had written its entry,
+# read an empty ledger, and ran in full. So this step waits for the earlier
+# runs of this workflow on this pull request, and reads the ledger after them.
+# Only runs that started before this one are waited for, so two runs never wait
+# on each other. Anything it cannot read, or a run that outlasts the wait, leaves
+# the round as it was: it only ever delays the read, it never blocks a round.
+wait_for_earlier_rounds() {
+  local wf st list ids found tries=0
+  wf="@{GITHUB_WORKFLOW_REF:-}"; wf="@{wf#*/.github/workflows/}"; wf="@{wf%%@*}"
+  case "@{wf}" in ""|*[!0-9A-Za-z._-]*) return 0 ;; esac
+  case "@{GITHUB_RUN_NUMBER:-}" in ""|*[!0-9]*) return 0 ;; esac
+  while :; do
+    found=""
+    for st in in_progress queued; do
+      if ! list=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/actions/workflows/@{wf}/runs?event=pull_request&status=@{st}&per_page=100"); then return 0; fi
+      if ! ids=$(printf '%s' "@{list}" | jq -r --argjson pr "@{@PR@}" --argjson n "@{GITHUB_RUN_NUMBER}" --arg self "@{GITHUB_RUN_ID:-}" '[.workflow_runs[] | select((.id | tostring) != $self and .run_number < $n and any(.pull_requests[]?; .number == $pr)) | .id | tostring] | join(" ")' 2>/dev/null); then return 0; fi
+      found="@{found}@{ids}"
+    done
+    if [ -z "@{found// /}" ]; then return 0; fi
+    if [ "@{tries}" -ge @EARLIERWAITS@ ]; then
+      echo "::notice title=AI review diff digest::an earlier run on this pull request (@{found}) was still running after the wait, so its ledger entry may be missing and this round runs as the ledger reads."
+      return 0
+    fi
+    tries=$((tries + 1)); sleep @EARLIERSECONDS@
+  done
+}
+wait_for_earlier_rounds
 
 selected=""; page=1; complete=no
 while [ "@{page}" -le @MAXPAGES@ ]; do
@@ -4768,6 +4802,8 @@ finish "@{replay_note}"
     .replaceAll("@MARKER@", AI_REVIEW_LEDGER_MARKER)
     .replaceAll("@LOGIN@", AI_REVIEW_LEDGER_BOT_LOGIN)
     .replaceAll("@MAXPAGES@", String(AI_REVIEW_LEDGER_MAX_PAGES))
+    .replaceAll("@EARLIERWAITS@", String(AI_REVIEW_EARLIER_ROUND_WAITS))
+    .replaceAll("@EARLIERSECONDS@", String(AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS))
     .replaceAll("@BLOCK@", AI_REVIEW_BLOCK_VERDICT)
     .replaceAll("@UNCHANGEDFIELD@", AI_REVIEW_LEDGER_UNCHANGED_FIELD)
     .replaceAll("@DIGESTFIELD@", AI_REVIEW_LEDGER_DIGEST_FIELD)
