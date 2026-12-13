@@ -131,10 +131,18 @@ describe("#4547: ci.boardRunner places only the board workflows", () => {
     });
   }
 
-  test("with no ci.boardRunner the board workflows are byte-identical to the default-runner emission", () => {
-    const withKey = emit({ runner: CI_RUNNER, boardRunner: CI_RUNNER });
-    const without = emit({ runner: CI_RUNNER });
-    for (const file of BOARD_FILES) expect(read(withKey, file)).toBe(read(without, file));
+  // Setting the key changes the `runs-on` line and nothing else: swap the board
+  // runner back for the CI runner in the keyed emission and it equals the
+  // unkeyed one, so the key reaches no other byte of the three files.
+  test("ci.boardRunner changes only the runs-on line of each board workflow", () => {
+    const keyed = emit({ runner: CI_RUNNER, boardRunner: BOARD_RUNNER });
+    const unkeyed = emit({ runner: CI_RUNNER });
+    for (const file of BOARD_FILES) {
+      const k = read(keyed, file);
+      expect(k).not.toBe(read(unkeyed, file));
+      expect(k.replace(`runs-on: "${BOARD_RUNNER}"`, `runs-on: "${CI_RUNNER}"`).replace(/^# generated-sha: .*\n/, ""))
+        .toBe(read(unkeyed, file).replace(/^# generated-sha: .*\n/, ""));
+    }
   });
 
   test("with neither key set the board workflows run on ubuntu-latest", () => {
