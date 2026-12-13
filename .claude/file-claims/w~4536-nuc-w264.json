@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4536-nuc-w264",
+      "paths": [
+        "lib/top-level-cd.ts",
+        "test/cd-guard-mode.test.ts"
+      ],
+      "issue": 4536,
+      "pruned": [
+        ".claude/file-claims/w~4526-rg-w520.json (#4526): its pull request merged",
+        ".claude/file-claims/w~4539-nuc-w263.json (#4539): its pull request merged"
+      ]
+    }
+  ]
+}

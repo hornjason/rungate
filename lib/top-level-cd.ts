@@ -688,17 +688,49 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
  * deliberate — a trailing `#` comment or a heredoc terminator on the last
  * line would otherwise swallow it.
  *
+ * #4536: `cd <dir>; <rest>` is the same shape with `;` for `&&`. The first
+ * `;` is rewritten to `&&` (stricter than sent: a failed cd stops the first
+ * command after it; later ones run as sent), then it runs as above. A newline
+ * after the cd stays refused, as do `;;`, a comment right after the `;`, and a
+ * `||` or `&` before the next `;` (`&&` would bind it to the cd).
+ *
  * Returns null for everything else, and the caller refuses exactly as #992
- * did: a bare `cd` (its only purpose is to move the session), `;` or `||`
- * after the cd, a cd that is not the head, `pushd`/`popd`, unbalanced quotes,
+ * did: a bare `cd` (its only purpose is to move the session), `||` or a
+ * newline after the cd, a cd that is not the head, `pushd`/`popd`, unbalanced quotes,
  * parens or backticks, and a trailing line continuation. The direction this
  * may be wrong in is the module's: toward refusal.
  */
 export function topLevelCdRewrite(command: unknown): string | null {
   if (typeof command !== 'string' || /\\\s*$/.test(command)) return null;
   const { segments, separators, balanced } = splitTopLevel(command);
-  if (!balanced || separators[0] !== '&&' || !REWRITABLE_HEAD.test(segments[0])) return null;
+  if (!balanced || (separators[0] !== '&&' && separators[0] !== ';') || !REWRITABLE_HEAD.test(segments[0])) return null;
   if (segments.slice(1).join('').trim() === '') return null;
+  if (separators[0] === ';') {
+    // #4536: the first `;` becomes `&&`, so a failed cd stops the command
+    // instead of running the rest in the session's directory. The head is a
+    // verbatim prefix of the command (REWRITABLE_HEAD has no escapes), so the
+    // separator sits at segments[0].length.
+    const at = segments[0].length;
+    if (command[at] !== ';') return null;
+    const head = command.slice(0, at).trimEnd();
+    // A line continuation before the `;` (`cd d\<newline>;`) would lose its newline to the
+    // trim and leave `d\ ` escaping the joining space: refuse, as before.
+    if (head.endsWith('\\')) return null;
+    const rest = command.slice(at + 1).replace(/^[ \t]+/, '');
+    // `cd d;;ls` and `cd d; # c` would become a bash syntax error: refuse, as before.
+    if (rest.startsWith(';') || rest.startsWith('#')) return null;
+    // `cd d;\nmake || x`: the `&&` would join the next line, and the scan below would stop
+    // at that newline without seeing the `||` after it. A newline right after the `;` is refused.
+    if (rest.startsWith('\n') || rest.startsWith('\r')) return null;
+    // `cd d; x || y` would become `(cd d && x) || y`, so y would run when the cd
+    // fails; `&` would background the cd. A newline after a trailing `&&`, `|` or `\`
+    // continues the command, so no scan can tell where it ends: a `||` or `&` ANYWHERE
+    // after the cd refuses the rewrite, as before.
+    for (const sep of separators.slice(1)) {
+      if (sep === '||' || sep === '&') return null;
+    }
+    return `(${head} && ${rest}\n)`;
+  }
   return `(${command}\n)`;
 }
 
