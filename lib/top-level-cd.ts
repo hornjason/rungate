@@ -679,8 +679,9 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
  * line would otherwise swallow it.
  *
  * #4536: `cd <dir>; <rest>` is the same shape with `;` for `&&`. The first
- * `;` is rewritten to `&&` (stricter than sent: a failed cd stops the
- * first command after the cd; later ones run as sent), then it runs as above. A newline after the cd stays refused.
+ * `;` is rewritten to `&&` (stricter than sent: a failed cd stops the first
+ * command after it; later ones run as sent), then it runs as above. A newline
+ * after the cd stays refused, as do `;;` and a comment right after the `;`.
  *
  * Returns null for everything else, and the caller refuses exactly as #992
  * did: a bare `cd` (its only purpose is to move the session), `||` or a
