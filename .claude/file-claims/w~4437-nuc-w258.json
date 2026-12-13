@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/4437-nuc-w258",
+      "paths": [
+        "lib/ai-review-split.ts",
+        "test/ai-review-split-demotion.test.ts"
+      ],
+      "issue": 4437,
+      "pruned": [
+        ".claude/file-claims/w~4416-nuc-w257.json (#4416): its pull request merged",
+        ".claude/file-claims/w~4519-nuc-w253.json (#4519): its pull request merged",
+        ".claude/file-claims/w~4521-nuc-w256.json (#4521): its pull request merged"
+      ]
+    }
+  ]
+}
