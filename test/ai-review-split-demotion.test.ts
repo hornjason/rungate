@@ -233,10 +233,13 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     test("with no verifier the reason names the shared thread too, and it still blocks", () => {
       const r = run([T1, T2]);
       expect(r.outcome).toBe("BLOCKED");
-      { const t = r.detail.join("\n"); expect(t).toContain(`${OWN_MISS}; on a shared thread this key stays blocking: `); expect(t).toContain("thread T2 holds 2 key(s)"); }
+      { const t = r.detail.join("\n"); expect(t).toContain(`${OWN_MISS}; on a shared thread this key stays blocking: `); expect(t).toContain("thread T2 holds 2 key(s)"); expect(t).not.toContain("thread T1"); }
     });
 
-    test("T1 alone prints today's reason byte for byte, with nothing appended", () => {
+    test("T1 alone, with a verifier or with none, prints today's reason byte for byte, with nothing appended", () => {
+      const bare = run([T1]).detail.find(l => l.includes(OWN_MISS)) as string;
+      expect(bare.endsWith(OWN_MISS)).toBe(true);
+      expect(bare).not.toContain("shared thread");
       const r = run([T1], () => false);
       expect(r.outcome).toBe("BLOCKED");
       const line = r.detail.find(l => l.includes(OWN_MISS)) as string;

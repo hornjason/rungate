@@ -477,6 +477,8 @@ export function splitDemotionFromThreads(
       }
     } else if (anchor !== null) {
       for (const thread of threads) {
+        // #4437: a thread already selected (own key, or named by digest; the digest entry is a copy sharing `keys`) kept nothing blocking, so it earns no note.
+        if (mine.some(m => m.thread.keys === thread.keys)) continue;
         if (thread.named.length > 0 && thread.keys.every(k => anchorOnlyKey(k) === anchor)) {
           notSelected.push(`thread ${thread.id ?? "(unnamed)"} holds ${thread.keys.length} key(s) at this file and line text, and no same-finding verifier was passed, so none is demoted (no verifier)`);
         }
