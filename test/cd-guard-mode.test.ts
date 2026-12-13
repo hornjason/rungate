@@ -448,6 +448,27 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
     expect(topLevelCdRewrite("cd /a && make && cd /b && make")).toBe("(cd /a && make && cd /b && make\n)");
   });
 
+  test("#4536: `cd <dir>; <cmd>` is rewritten with the first `;` turned into `&&`", () => {
+    expect(topLevelCdRewrite("cd /tmp; ls")).toBe("(cd /tmp && ls\n)");
+    expect(topLevelCdRewrite("cd /tmp ;ls")).toBe("(cd /tmp && ls\n)");
+    // only the FIRST separator changes; later ones stay as sent
+    expect(topLevelCdRewrite("cd /a; make; make test")).toBe("(cd /a && make; make test\n)");
+  });
+
+  test("#4536: a failed cd in the `;` form stops the command, and the outer shell does not move", () => {
+    const start = tmp();
+    const rewritten = topLevelCdRewrite("cd /nonexistent-4536; pwd -P");
+    expect(rewritten).not.toBeNull();
+    const r = spawnSync("bash", ["-c", rewritten as string], { cwd: start, encoding: "utf-8" });
+    expect(r.status).not.toBe(0);
+    expect(r.stdout).toBe("");
+    const target = tmp();
+    const ok = topLevelCdRewrite(`cd ${target}; pwd -P`);
+    const r2 = spawnSync("bash", ["-c", `${ok}\npwd -P`], { cwd: start, encoding: "utf-8" });
+    expect(r2.status).toBe(0);
+    expect(r2.stdout.trim().split("\n")).toEqual([realpathSync(target), realpathSync(start)]);
+  });
+
   test("the rewritten command runs, and the outer shell does not move", () => {
     // Executed, not described: bash runs the rewrite and then prints its own
     // cwd. The inner pwd is the target; the outer pwd is where it started.
@@ -471,7 +492,9 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
     for (const command of [
       "cd /tmp", // bare — the session would move and nothing follows
       "cd /tmp &&", // nothing to run
-      "cd /tmp; ls", // not `&&`
+      "cd /tmp;", // nothing after the `;`
+      "cd /tmp;  ", // only whitespace after the `;`
+      "cd /tmp\nls", // a newline is not `;` (#4536 changes only `;`)
       "cd /tmp || ls",
       "ls && cd /tmp", // cd is not the head
       "pushd /tmp && ls",
