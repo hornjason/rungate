@@ -709,6 +709,9 @@ export function topLevelCdRewrite(command: unknown): string | null {
     const rest = command.slice(at + 1).replace(/^[ \t]+/, '');
     // `cd d;;ls` and `cd d; # c` would become a bash syntax error: refuse, as before.
     if (rest.startsWith(';') || rest.startsWith('#')) return null;
+    // `cd d;\nmake || x`: the `&&` would join the next line, and the scan below would stop
+    // at that newline without seeing the `||` after it. A newline right after the `;` is refused.
+    if (rest.startsWith('\n') || rest.startsWith('\r')) return null;
     // `cd d; x || y` would become `(cd d && x) || y`, so y would run when the cd
     // fails; `&` would background the cd. Until the next `;` or newline only `&&`
     // and `|` may follow: anything else is refused, as before.
