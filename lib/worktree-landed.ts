@@ -23,17 +23,18 @@
  * resolves the merge base inside git, and the script never says so.
  */
 import { spawnSync } from "child_process";
-import { gitIsolatedArgs, gitIsolatedEnv } from "./git-isolation";
+import { gitIsolatedArgs, gitIsolatedEnv, withoutAmbientGitOverrides } from "./git-isolation";
 import { entryOf, treeEntries } from "./tree-entries";
 
 export type LandedReading =
   | { ok: true; landed: boolean; base: string; paths: number; differing: string[] }
   | { ok: false; why: string };
 
-function git(args: readonly string[]): { out: string; err: string; status: number | null } {
+function git(args: readonly string[], remote = false): { out: string; err: string; status: number | null } {
   const r = spawnSync("git", gitIsolatedArgs(args), {
     encoding: "utf-8",
-    env: gitIsolatedEnv(),
+    // a call that reaches the remote keeps the global and system config (its credential helper) the isolated env drops, minus ambient GIT_*; never a prompt
+    env: remote ? { ...withoutAmbientGitOverrides(), GIT_TERMINAL_PROMPT: "0" } : gitIsolatedEnv(),
     timeout: 30_000,
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -144,7 +145,7 @@ function cleanMergeChain(dir: string, top: string, bottom: string, readRemote = 
   const remoteMainOid = (): string | null => {
     if (remoteMain !== undefined) return remoteMain;
     remoteMain = null;
-    const ls = git(["-C", dir, "ls-remote", "origin", "HEAD"]);
+    const ls = git(["-C", dir, "ls-remote", "origin", "HEAD"], true);
     // the line whose ref is exactly HEAD: `ls-remote HEAD` also matches any ref ending in /HEAD
     const line = ls.status === 0 ? ls.out.split("\n").find(l => l.split(/\s+/)[1] === "HEAD") : undefined;
     const oid = line?.split(/\s+/)[0];
@@ -223,6 +224,6 @@ function objectHeld(dir: string, oid: string): boolean {
  */
 function fetchObject(dir: string, oid: string): boolean {
   if (!/^[0-9a-f]{40,64}$/.test(oid)) return false; // never an option, never a ref name
-  const fetched = git(["-C", dir, "fetch", "-q", "--no-write-fetch-head", "origin", oid]);
+  const fetched = git(["-C", dir, "fetch", "-q", "--no-write-fetch-head", "origin", oid], true);
   return fetched.status === 0 && objectHeld(dir, oid);
 }
