@@ -39,16 +39,10 @@
  *
  * ## KNOWN FALSE REFUSALS — the direction this is allowed to be wrong in
  *
- * A `#` comment is not parsed. `ls # cd /tmp` is allowed because `ls` is the
- * segment's first token, but a comment carrying a separator —
- * `make # fails; cd /x is not the fix` — splits and the tail reads as a
- * top-level `cd`. Both forms are asserted in `test/top-level-cd.test.ts`.
- *
- * Stripping comments would fix it and was deliberately not done: a `#` inside
- * `$(…)` on one line comments out the closing paren, so a stripper unbalances
- * the depth counter and a later top-level `cd` falls INSIDE the unclosed
- * subshell and is allowed. That trades a rare false refusal for a new
- * false-allow path, which is the wrong direction.
+ * A `#` comment at a word start is data to the end of its line (#4536): `ls # cd /tmp`
+ * and `make # fails; cd /x is not the fix` are both allowed, as bash reads them.
+ * Stripping comments was deliberately not done (a `#` inside `$(…)` would
+ * unbalance the depth counter); the splitter skips the comment text instead.
  *
  * ## WHAT THIS DOES NOT COVER
  *
@@ -326,7 +320,7 @@ export function splitTopLevel(command: string): TopLevelSplit {
       i++; // a backslash-newline continuation is removed by the shell, in double quotes too
       continue;
     }
-    if (ch === '#' && !quote && !inComment && (current === '' || /\s$/.test(current))) inComment = true;
+    if (ch === '#' && !quote && !inComment && atWordStart(current)) inComment = true;
 
     if (quote) {
       current += ch;
@@ -859,4 +853,11 @@ export function cdGuardMode(env: NodeJS.ProcessEnv = process.env): CdGuardModeRe
   const v = raw.trim().toLowerCase();
   if (v === "warn" || v === "block" || v === "off") return { mode: v };
   return { mode: CD_GUARD_DEFAULT_MODE, unrecognised: raw };
+}
+
+/** True when the next character starts a word: after nothing, or an unescaped blank or `(`, `)`, `<`, `>`. */
+function atWordStart(current: string): boolean {
+  if (current === '') return true;
+  const m = current.match(/(\\*)[\s()<>]$/);
+  return m !== null && m[1].length % 2 === 0;
 }

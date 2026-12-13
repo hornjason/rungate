@@ -657,6 +657,15 @@ describe("#4562 — splitTopLevel joins backslash-newline continuations", () => 
     }
   });
 
+  test("a `#` starts a comment after `(` or `>` but not after an escaped space (#4536 round 3)", () => {
+    // `(# c (`: a comment, so its `(` opens no second group and the `)` closes the first
+    expect(topLevelCdRefusal("(# c (\n)\ncd /tmp && make")).not.toBeNull();
+    // `a\ #b; cd /x`: the `#` is part of a word, so the `;` splits and the cd is seen
+    expect(topLevelCdRefusal("echo a\\ #b; cd /x")).not.toBeNull();
+    // an escaped backslash then a space: the space is real, so this `#` is a comment
+    expect(topLevelCdRefusal("echo a\\\\ # b; cd /x")).toBeNull();
+  });
+
   test("an escaped backslash before a newline is not a continuation", () => {
     // `\\` is a literal backslash; the newline after it is a separator.
     expect(splitTopLevel("echo \\\\\nls").separators).toEqual(["\n"]);
