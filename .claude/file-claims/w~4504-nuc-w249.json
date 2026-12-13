@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/4504-nuc-w249",
+      "paths": [
+        "lib/file-claims.ts",
+        "scripts/claim-files.ts",
+        "test/file-claims.test.ts"
+      ],
+      "issue": 4504,
+      "pruned": [
+        ".claude/file-claims/w~4499-rg-w515.json (#4499): its pull request merged",
+        ".claude/file-claims/w~4503-nuc-w248.json (#4503): its pull request merged"
+      ]
+    }
+  ]
+}
