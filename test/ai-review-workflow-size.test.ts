@@ -93,8 +93,19 @@ import { siblingClosure } from "./helpers/ai-review-scaffold-modules";
 /** GitHub's limit, for the failure message: 500 KiB. */
 const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
 
-/** The budget both the committed workflow and the generator's output must stay under. */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 408_000;
+/**
+ * The budget both the committed workflow and the generator's output must stay under.
+ *
+ * Moved from 408_000 to 416_000 by #4397 (CRC-B4): writing the verifiers' votes
+ * into the PR ledger put a jq merge that mirrors the jury's refusals into the
+ * persist step, 7_357 bytes over main's 405_484 at 4b2e8d12d (`git show
+ * 4b2e8d12d:.github/workflows/ai-review.yml | wc -c`). The program is the part
+ * that cannot shrink: each refusal it spells is one the jury reads, and the
+ * binding test in test/ai-review-ledger-step.test.ts holds them to each other. With
+ * main's 408_000 budget already taken, the merged file measured 414_325 bytes
+ * on 2026-12-13 (`wc -c .github/workflows/ai-review.yml`).
+ */
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 416_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");
