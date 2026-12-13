@@ -17,6 +17,7 @@ import {
 } from "../lib/ai-review-split";
 import { VERIFIER_GROUP_SIZE } from "../lib/finding-jury";
 import { carryKey } from "../lib/ai-review-rounds";
+import { replyBody } from "../scripts/ai-review-reply";
 import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_FINDINGS_KEY,
@@ -535,11 +536,119 @@ describe("#4089: a shared thread or an earlier round's thread holds a finding on
     expect(readWith(earlierRound(), RERAISED, undefined).outcome).toBe("BLOCKED");
   });
 
-  test("shared thread: never selected by a verifier, even one that confirms (#4089 ruling)", () => {
-    const asked: string[] = [];
-    const r = readWith(sharedWithMine(), RERAISED, (_f, k) => (asked.push(k), true));
-    expect(r.outcome).toBe("BLOCKED");
-    expect(asked).toEqual([]);
+  // #4356 (CRC claim 4): a shared thread whose keys all sit at one file and line text IS put to the
+  // verifier, key by key; the #4089 ruling left it out and said the case would go to #4106's verifier.
+  describe("#4356: a split reply on a thread shared by rewordings of one finding", () => {
+    const R1 = RERAISED;
+    const R2 = classed({ summary: "the cut list has no pagination at all" });
+    const R3 = classed({ summary: "list is silently truncated at one hundred items" });
+    const R4 = classed({ summary: "items past the first hundred are dropped" }); // raised now, on no thread key
+    const keyOf = (f: Record<string, unknown>) => carryKey(f, LINE_TEXT) as string;
+    const three = () =>
+      thread([
+        [R1, keyOf(R1)],
+        [R2, keyOf(R2)],
+        [R3, keyOf(R3)],
+      ]);
+    const summaryOf = (f: unknown) => (f as Record<string, unknown>)[F.summary];
+
+    test("every key confirmed: each of the three rewordings is demoted and still reported", () => {
+      for (const raised of [R1, R2, R3]) {
+        const r = readWith(three(), raised, () => true);
+        expect(r.outcome).toBe("CLEAN");
+        expect(r.reported).toHaveLength(1);
+        expect(r.detail.join("\n")).toContain("same-finding check");
+      }
+    });
+
+    test("a wording raised now that no thread key holds is demoted when confirmed against a held key", () => {
+      expect(readWith(three(), R4, () => true).outcome).toBe("CLEAN");
+    });
+
+    test("one key the verifier does not confirm keeps blocking, and its reason says it was not confirmed", () => {
+      // symmetric by pair, as a ballot is: R3 is the same finding only as itself
+      const verifier = (f: unknown, k: string) => (summaryOf(f) === summaryOf(R3)) === (k === keyOf(R3));
+      // A reply cannot say which key it split, so a thread holding a different
+      // defect (R3) beside two rewordings (R1, R2) demotes none of them: R1 is
+      // not confirmed against R3 (round 1 review, #4359).
+      for (const raised of [R1, R2, R3]) {
+        const r = readWith(three(), raised, verifier);
+        expect(r.outcome).toBe("BLOCKED");
+        expect(r.detail.join("\n")).toContain("was not split");
+        expect(r.detail.join("\n")).toContain("not confirmed");
+      }
+    });
+
+    test("a denied pair AMONG the other keys keeps every key blocking, R1 included (#4356 round 3)", () => {
+      // R1~R2 and R1~R3 confirmed, R2~R3 denied in both directions: R1 alone would clear if only its own pairs were read.
+      const denied = (f: unknown, k: string) => {
+        const s = summaryOf(f);
+        return !((s === summaryOf(R2) && k === keyOf(R3)) || (s === summaryOf(R3) && k === keyOf(R2)));
+      };
+      for (const raised of [R1, R2, R3]) expect(readWith(three(), raised, denied).outcome).toBe("BLOCKED");
+      // one direction only (R3 asked about R2 says false, R2 asked about R3 says true) is a denied pair too, for the keys whose pair among the others it is (R2 itself is judged on its own ballots)
+      const oneWay = (f: unknown, k: string) => !(summaryOf(f) === summaryOf(R3) && k === keyOf(R2));
+      for (const raised of [R1, R3]) expect(readWith(three(), raised, oneWay).outcome).toBe("BLOCKED");
+      // the same verifier with the pair confirmed demotes, so the denied pair is what held it
+      expect(readWith(three(), R1, () => true).outcome).toBe("CLEAN");
+    });
+
+    test("the reverse ballot for a held key: R2's finding asked about R1's key denies, and R1 stays blocking (#4356 round 4)", () => {
+      // forward (R1 asked about R2's key) and every pair among R2, R3 answer true; only R2 put against R1's key says false
+      const reverseDenied = (f: unknown, k: string) => !(summaryOf(f) === summaryOf(R2) && k === keyOf(R1));
+      expect(readWith(three(), R1, reverseDenied).outcome).toBe("BLOCKED");
+      // the same verifier with that ballot confirmed demotes, so the reverse ballot is what held it
+      expect(readWith(three(), R1, () => true).outcome).toBe("CLEAN");
+    });
+
+    test("no verifier: every key blocks, and the reason says there was none", () => {
+      for (const raised of [R1, R2, R3]) {
+        const r = readWith(three(), raised, undefined);
+        expect(r.outcome).toBe("BLOCKED");
+        expect(r.detail.join("\n")).toContain("no same-finding verifier");
+      }
+    });
+
+    test("a verifier that throws or answers anything but true confirms nothing", () => {
+      expect(readWith(three(), R1, () => { throw new Error("down"); }).outcome).toBe("BLOCKED");
+      expect(readWith(three(), R1, (() => "yes") as never).outcome).toBe("BLOCKED");
+      expect(readWith(three(), R1, () => false).outcome).toBe("BLOCKED");
+    });
+
+    test("keys at two different line texts: the thread is never put to the verifier", () => {
+      const asked: string[] = [];
+      const split = thread([
+        [R1, keyOf(R1)],
+        [R2, carryKey(R2, "return other();") as string],
+      ]);
+      for (const raised of [R1, R2]) {
+        expect(readWith(split, raised, (_f, k) => (asked.push(k), true)).outcome).toBe("BLOCKED");
+      }
+      expect(asked).toEqual([]);
+    });
+
+    test("the verifier is asked about the other keys on the thread, never the finding's own", () => {
+      const asked: string[] = [];
+      readWith(three(), R2, (_f, k) => (asked.push(k), false));
+      expect(asked.sort()).toEqual([keyOf(R1), keyOf(R3)].sort());
+    });
+
+    test("sameFindingQueries asks exactly the keys the gate asks on a shared thread", () => {
+      for (const raised of [R1, R2, R4]) {
+        // an all-true verifier lets the gate reach its pair checks, so it asks everything it can ask
+        const asked = new Set<string>();
+        splitDemotionFromThreads(three(), ACCOUNT, lineText, (f, k) => (asked.add(`${summaryOf(f)}|${k}`), true))(raised);
+        const queries = sameFindingQueries(three(), ACCOUNT, [raised], lineText);
+        expect(new Set(queries.map(q => `${q.summary}|${q.threadKey}`))).toEqual(asked);
+        expect(queries.length).toBeGreaterThan(0);
+      }
+    });
+
+    test("the demotion still needs the reply to name an open issue that quotes the line", () => {
+      const noQuote = JSON.parse(three());
+      noQuote[0].issues = { "3876": { state: "open", author: ACCOUNT, body: "no line here" } };
+      expect(readWith(JSON.stringify(noQuote), R1, () => true).outcome).toBe("BLOCKED");
+    });
   });
 
   test("shared thread, verifier denies / throws / absent: blocks", () => {
@@ -840,5 +949,60 @@ describe("#4226: the reply's quote is bound to the pipeline account and to the i
     const ok = JSON.parse(threadsText({ issue: staleBody, reply: `split to #1111: lib/other.ts:9; split to #3876: ${FILE}:${LINE}` }));
     ok[0].issues["1111"] = closed;
     expect(read(JSON.stringify(ok)).outcome).toBe("CLEAN");
+  });
+});
+
+describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 round 12), one condition at a time", () => {
+  // The shape: the thread was posted at LINE under the old wording and split to #3876, whose body quotes LINE;
+  // a later head moved the same line text to MOVED and the reviewer re-raised it in new words.
+  const MOVED = LINE + 175;
+  const TEXT = "const carrier = isCarrier(issue.body);";
+  const held = finding({ summary: "the old wording of the carrier point" });
+  const raised = finding({ summary: "the new wording of the carrier point", line: MOVED });
+  // The reply as `ai-review-reply --split` writes it: the current line and the posted one (#4305).
+  const splitReply = replyBody(
+    { mode: "reply", repo: "o/r", pr: 1, thread: "T1", word: "Intentional", reason: "ruled out of this PR", population: null, split: 3876 },
+    `${FILE}:${MOVED}, ${FILE}:${LINE}`,
+  );
+  const open = { state: "open", author: ACCOUNT, body: `The carrier point, ${FILE}:${LINE}.` };
+
+  function gate(o: { reply?: string; issue?: typeof open; verifier?: ((f: unknown, k: string) => boolean) | undefined }) {
+    const text = JSON.stringify([
+      {
+        id: "T1",
+        isResolved: true,
+        body: threadBody(held, carryKey(held, TEXT)),
+        replies: [{ body: o.reply ?? "Intentional: split to #3876", bot: false, login: ACCOUNT }],
+        issues: { "3876": o.issue ?? open },
+      },
+    ]);
+    return splitDemotionFromThreads(text, ACCOUNT, () => TEXT, o.verifier)(raised);
+  }
+
+  test("1: no ballot (the review run gathered none): the reworded point keeps blocking, and the reason says why", () => {
+    const d = gate({ verifier: undefined });
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("(no verifier)");
+  });
+
+  test("2: confirmed same finding, but the reply quotes no line and the issue quotes the old one: refused on file:line", () => {
+    const d = gate({ verifier: () => true });
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("quotes this file:line");
+  });
+
+  test("3: confirmed, and the reply quotes the current line and the posted one, as `ai-review-reply --split` writes it (#4305): demotes", () => {
+    const d = gate({ verifier: () => true, reply: splitReply });
+    expect(d.demote).toBe(true);
+    expect(d.reason).toContain("the reply quotes");
+  });
+
+  test("4: the same, with #3876 closed or the verifier answering anything but true: blocks again", () => {
+    const reply = splitReply;
+    expect(gate({ verifier: () => true, reply, issue: { ...open, state: "closed" } }).demote).toBe(false);
+    const denied = gate({ verifier: () => false, reply });
+    expect(denied.demote).toBe(false);
+    expect(denied.reason).toContain("(not confirmed)");
+    expect(gate({ verifier: (() => "yes") as never, reply }).demote).toBe(false);
   });
 });
