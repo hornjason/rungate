@@ -284,7 +284,7 @@ export const REPORAILS_TIMEOUT_MS = 60_000;
 /** How long the check's processes get between TERM and KILL on a timeout. */
 const REPORAILS_KILL_GRACE_MS = 5_000;
 
-/** How often the watcher looks for a caller that is gone, in seconds (an `sleep` operand). */
+/** How often the watcher looks for a caller that is gone, in seconds (a `sleep` operand). */
 const REPORAILS_WATCH_INTERVAL_S = "0.5";
 
 /** The environment variable that tags every process of one check; children and grandchildren inherit it. */
