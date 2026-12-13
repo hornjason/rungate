@@ -28,7 +28,7 @@ import { spawnSync } from "child_process";
 import { BOARD_SNAPSHOT_DIR_ENV, MEASURED_SHORT_MARKER as SCRIPT_MARKER, PENDING_PLACEMENT_MARKER } from "../scripts/board-conformance";
 import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { generateProjectState } from "../lib/scaffold/steps";
-import { decideLiveBoard, isLiveBoardItem, mergeBaseReadApplies } from "../lib/live-board-items";
+import { AGENT_TEST_RUN_ENV, decideLiveBoard, isLiveBoardItem, mergeBaseReadApplies } from "../lib/live-board-items";
 import {
   COMMAND_NOT_FOUND,
   ITEM_SCOPES,
@@ -461,7 +461,16 @@ const gitInRoot: GitRun = (args) => {
   const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf-8", env: withoutAmbientGitOverrides(process.env) });
   return { status: r.status, stdout: r.stdout ?? "" };
 };
-const diffReading = (): DiffReading => readLiveBoardDiff(gitInRoot);
+/** #4497: an agent-test run (the marker, no CI event) reads the checkout, so an uncommitted change counts. */
+const checkoutReader = (p: string): string | null => {
+  try {
+    return readFileSync(join(ROOT, p), "utf-8");
+  } catch {
+    return null;
+  }
+};
+const diffReading = (): DiffReading =>
+  readLiveBoardDiff(gitInRoot, undefined, process.env.GITHUB_EVENT_NAME, process.env[AGENT_TEST_RUN_ENV] === "1" ? checkoutReader : undefined);
 
 /**
  * ADR-048: on a pull request, the reader of one live item against the merge base's

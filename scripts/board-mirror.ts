@@ -775,8 +775,12 @@ export async function readBackCells(
     for (const n of node.items.nodes) {
       out.set(n.id, { cell: n.fieldValueByName?.text ?? "", status: n.status?.name ?? "" });
     }
-    if (!node.items.pageInfo.hasNextPage) break;
-    after = node.items.pageInfo.endCursor;
+    const next = nextCursor(node.items.pageInfo);
+    if (next.kind === "done") break;
+    if (next.kind === "unreadable") {
+      throw new Error(`the read-back of ${project} could not be paged: ${next.why}`);
+    }
+    after = next.cursor;
   }
   return out;
 }
@@ -955,8 +959,16 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
           .filter((x: any) => typeof x === "string"),
       });
     }
-    if (!node.items.pageInfo.hasNextPage) break;
-    after = node.items.pageInfo.endCursor;
+    const next = nextCursor(node.items.pageInfo);
+    if (next.kind === "done") break;
+    if (next.kind === "unreadable") {
+      console.error(
+        `board-mirror: UNMEASURED — the items of ${values.project} could not be paged: ${next.why}. ` +
+          `Nothing written.`,
+      );
+      return REFUSAL_EXIT;
+    }
+    after = next.cursor;
   }
 
   const rows = mirrorRows(items, ids);
