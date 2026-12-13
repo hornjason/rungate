@@ -678,17 +678,32 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
  * deliberate — a trailing `#` comment or a heredoc terminator on the last
  * line would otherwise swallow it.
  *
+ * #4536: `cd <dir>; <rest>` is the same shape with `;` for `&&`. The first
+ * `;` is rewritten to `&&` (stricter than sent: a failed cd stops the
+ * command), then it runs as above. A newline after the cd stays refused.
+ *
  * Returns null for everything else, and the caller refuses exactly as #992
- * did: a bare `cd` (its only purpose is to move the session), `;` or `||`
- * after the cd, a cd that is not the head, `pushd`/`popd`, unbalanced quotes,
+ * did: a bare `cd` (its only purpose is to move the session), `||` or a
+ * newline after the cd, a cd that is not the head, `pushd`/`popd`, unbalanced quotes,
  * parens or backticks, and a trailing line continuation. The direction this
  * may be wrong in is the module's: toward refusal.
  */
 export function topLevelCdRewrite(command: unknown): string | null {
   if (typeof command !== 'string' || /\\\s*$/.test(command)) return null;
   const { segments, separators, balanced } = splitTopLevel(command);
-  if (!balanced || separators[0] !== '&&' || !REWRITABLE_HEAD.test(segments[0])) return null;
+  if (!balanced || (separators[0] !== '&&' && separators[0] !== ';') || !REWRITABLE_HEAD.test(segments[0])) return null;
   if (segments.slice(1).join('').trim() === '') return null;
+  if (separators[0] === ';') {
+    // #4536: the first `;` becomes `&&`, so a failed cd stops the command
+    // instead of running the rest in the session's directory. The head is a
+    // verbatim prefix of the command (REWRITABLE_HEAD has no escapes), so the
+    // separator sits at segments[0].length.
+    const at = segments[0].length;
+    if (command[at] !== ';') return null;
+    const head = command.slice(0, at).replace(/\s+$/, '');
+    const rest = command.slice(at + 1).replace(/^[ \t]+/, '');
+    return `(${head} && ${rest}\n)`;
+  }
   return `(${command}\n)`;
 }
 
