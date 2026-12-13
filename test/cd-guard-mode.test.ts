@@ -494,6 +494,8 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
       "cd /tmp &&", // nothing to run
       "cd /tmp;", // nothing after the `;`
       "cd /tmp;  ", // only whitespace after the `;`
+      "cd /tmp;;ls", // would become `&& ;ls`, a syntax error
+      "cd /tmp; # c", // would become `&& # c`, a syntax error
       "cd /tmp\nls", // a newline is not `;` (#4536 changes only `;`)
       "cd /tmp || ls",
       "ls && cd /tmp", // cd is not the head
