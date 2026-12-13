@@ -29,6 +29,7 @@ import {
 } from "./board-ready-rule";
 import { PROJECT_STATE_KEYS, ladderViolations, nextStage, retrosOwed, unknownStateKeys, type ItemScope, type Stage } from "./stage-ladder";
 import { UNREADABLE, successThing } from "./success-doc";
+import { DOES_NOT_COMPLETE, excusesCriterion } from "./closing-reference-audit";
 
 /**
  * Is this issue something anybody may pick up right now?
@@ -1275,6 +1276,8 @@ export function statusJson(view: StatusView): string {
 export interface MergedPullRequest {
   readonly number: number;
   readonly title: string;
+  /** The pull request's own body, where `does not complete <id>` (#2005) excuses a criterion (#4539). Absent when not read. */
+  readonly body?: string;
   /** The issues it closed (`closingIssuesReferences`), with the text the criterion is read from. */
   readonly closes: readonly { readonly number: number; readonly title: string; readonly body: string }[];
   /** The closing list did not fit one page: the reading of this pull request is short. */
@@ -1284,7 +1287,7 @@ export interface MergedPullRequest {
 export type MergedCriterionReading = {
   readonly pr: number;
   readonly issue: number | null;
-  readonly kind: "UNTICKED" | "NOT OWED" | "SERVES NONE" | "NAMES NONE" | "CLOSES NO ISSUE";
+  readonly kind: "UNTICKED" | "EXCUSED" | "NOT OWED" | "SERVES NONE" | "NAMES NONE" | "CLOSES NO ISSUE";
   readonly criterion: string | null;
   readonly title: string;
 };
@@ -1309,7 +1312,8 @@ export function mergedCriterionReadings(
       const answer = criterionAnswer(issue, criteria.ids);
       if (answer.names.length > 0) {
         for (const id of answer.names) {
-          out.push({ pr: pr.number, issue: issue.number, kind: unticked.has(id) ? "UNTICKED" : "NOT OWED", criterion: id, title: issue.title });
+          const kind = !unticked.has(id) ? "NOT OWED" : excusesCriterion(pr.body ?? "", id) ? "EXCUSED" : "UNTICKED";
+          out.push({ pr: pr.number, issue: issue.number, kind, criterion: id, title: issue.title });
         }
       } else {
         out.push({ pr: pr.number, issue: issue.number, kind: answer.servesNone ? "SERVES NONE" : "NAMES NONE", criterion: null, title: issue.title });
@@ -1330,13 +1334,17 @@ export function mergedCriterionLines(
   }
   const rows = mergedCriterionReadings(merged, criteria);
   const owed = rows.filter(r => r.kind === "UNTICKED");
+  const excused = rows.filter(r => r.kind === "EXCUSED");
   const count = (k: MergedCriterionReading["kind"]) => rows.filter(r => r.kind === k).length;
   const lines = [
     `  ${merged.length} pull request(s) merged in ${windowHours}h; ${owed.length} reading(s) name a criterion whose box is still UNTICKED ` +
-      `(${count("NOT OWED")} not owed a tick (ticked, retired or ambiguous id), ${count("SERVES NONE")} serve none, ${count("NAMES NONE")} name none, ${count("CLOSES NO ISSUE")} close no issue).`,
+      `(${excused.length} excused by the pull request's own "${DOES_NOT_COMPLETE} <id>", ${count("NOT OWED")} not owed a tick (ticked, retired or ambiguous id), ${count("SERVES NONE")} serve none, ${count("NAMES NONE")} name none, ${count("CLOSES NO ISSUE")} close no issue).`,
   ];
   for (const r of owed) {
     lines.push(`    PR #${r.pr} -> #${r.issue} serves ${r.criterion}, UNTICKED: tick it (sync-sc-status --only ${r.criterion}) or file the tick issue`);
+  }
+  if (excused.length > 0) {
+    lines.push(`    excused, not owed a tick here: ${excused.map(r => `PR #${r.pr} ${r.criterion}`).join(", ")}`);
   }
   for (const pr of merged.filter(p => p.closesTruncated)) {
     lines.push(`    PR #${pr.number}: its closing list did not fit one page, so its criteria are read short`);

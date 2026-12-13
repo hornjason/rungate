@@ -780,7 +780,7 @@ try {
     const page: any = await gql(
       `query($q:String!,$c:String){search(query:$q,type:ISSUE,first:100,after:$c){
          pageInfo{hasNextPage endCursor}
-         nodes{... on PullRequest{number title
+         nodes{... on PullRequest{number title body
            closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number title body repository{nameWithOwner}}}}}}}`,
       { q: `repo:${REPO} is:pr is:merged author:${MERGED_AUTHOR} merged:>=${since}`, c: mergedAfter },
     );
@@ -789,6 +789,7 @@ try {
       merged.push({
         number: n.number,
         title: n.title,
+        body: n.body,
         closes: (n.closingIssuesReferences?.nodes ?? []).filter((c: any) => String(c.repository?.nameWithOwner).toLowerCase() === REPO.toLowerCase()),
         closesTruncated: n.closingIssuesReferences?.pageInfo?.hasNextPage === true,
       });

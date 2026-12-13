@@ -97,12 +97,18 @@ function gh(args: string[]) {
 }
 
 const THREADS_QUERY =
-  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine isResolved comments(first:50){nodes{body author{__typename login} originalCommit{oid}}}}}}}}";
+  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine isResolved comments(first:50){nodes{databaseId body author{__typename login} originalCommit{oid}}}}}}}}";
+
+/** A thread as `readThreads` reads it: the status's shape plus the numeric ids of its comments (#4449). */
+export interface ReadThread extends AnsweredThread {
+  /** `databaseId` of every comment on the thread (the opener and each reply): the id a PR page link shows. */
+  commentIds: number[];
+}
 
 /** Every thread on the pull request, or why they could not be read. */
-export function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | { reason: string } {
+export function readThreads(repo: string, pr: number): { threads: ReadThread[] } | { reason: string } {
   const [owner, name] = repo.split("/") as [string, string];
-  const threads: AnsweredThread[] = [];
+  const threads: ReadThread[] = [];
   let cursor = "";
   for (let page = 1; page <= MAX_THREAD_PAGES; page++) {
     const args = ["api", "graphql", "-f", `query=${THREADS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`];
@@ -139,6 +145,7 @@ export function readThreads(repo: string, pr: number): { threads: AnsweredThread
         body: first?.body ?? null,
         commitOid: first?.originalCommit?.oid ?? null,
         replies: comments.slice(1).map(c => ({ body: c?.body, bot: c?.author?.__typename === "Bot" })),
+        commentIds: comments.map(c => c?.databaseId).filter((n): n is number => typeof n === "number"),
       });
     }
     const next = nextCursor(conn.pageInfo);

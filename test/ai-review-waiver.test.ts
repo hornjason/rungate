@@ -16,7 +16,9 @@ import { join } from "node:path";
 import {
   AI_REVIEW_WAIVABLE_KINDS,
   AI_REVIEW_WAIVER_MARKER,
+  citedRuling,
   citedSuccessors,
+  rulingCall,
   closingIssues,
   decideWaiver,
   quotesExactLine,
@@ -265,6 +267,162 @@ describe("decideWaiver (#4187, #4316)", () => {
   });
 });
 
+/**
+ * The ruling route of ADR-052 (criterion CRC-N9, mid-sentence on purpose): the decision half. The
+ * script that fetches the ruling and the workflow that passes its link are the
+ * other two rows, so this file does not tick the criterion by itself.
+ */
+describe("the ruling route lets a finding repeated on unchanged code through", () => {
+  const URL = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
+  const ruled = (extra = "") => comment(`successor #501: lib/x.ts:6\nruling: ${URL}${extra}`);
+  const RULING = { issueNumber: 4316, body: "ruling: out of scope\nthe finding at lib/x.ts:6 goes to successor #501" };
+  const same = () => [round("a1", 6, "first wording"), round("b2", 6, "second wording"), round("c3", 6, "third wording")];
+  const routed = (o: Partial<WaiverInput> = {}) =>
+    base({
+      rounds: same(),
+      prComments: [ruled()],
+      issue: n => (n === 501 ? quoting("lib/x.ts:6") : "missing"),
+      ruling: () => RULING,
+      ...o,
+    });
+
+  test("waives: raised on all 3 rounds, function unchanged, ruling out of scope on the PR's issue naming the successor", () => {
+    const d = decideWaiver(routed());
+    expect(d.waive).toBe(true);
+    expect((d as { summary: string }).summary).toContain(URL);
+  });
+
+  test("without the route supplied the same loop refuses as a repeat", () => {
+    expect(decideWaiver(routed({ ruling: undefined }))).toMatchObject({ waive: false, failed: "b" });
+  });
+
+  test("a repeat on only 2 of the 3 rounds is not 3 running", () => {
+    const rounds = [round("a1", 6, "one"), round("b2", 6, "two"), round("c3", 7, "three")];
+    const d = decideWaiver(routed({ rounds }));
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("all 3 rounds");
+  });
+
+  test("a function the diff touches refuses, and so does an unreadable commit", () => {
+    const edited = SOURCE.replace("const b = 2;", "const b = 3;");
+    const d = decideWaiver(routed({ readBlob: (sha: string) => (sha === "m-c3" ? edited : SOURCE) }));
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("changed between");
+    expect(decideWaiver(routed({ readBlob: () => null }))).toMatchObject({ waive: false, failed: "a" });
+  });
+
+  test("a function that moved but reads the same is unchanged", () => {
+    const moved = `const top = 0;\n${SOURCE}`;
+    const rounds = [round("a1", 6, "one"), round("b2", 6, "two"), round("c3", 7, "three")];
+    const d = decideWaiver(routed({ rounds, readBlob: (sha: string) => (sha === "m-c3" ? moved : SOURCE), prComments: [comment(`successor #501: lib/x.ts:7\nruling: ${URL}`)], issue: () => quoting("lib/x.ts:7") }));
+    expect(d.waive).toBe(true);
+  });
+
+  test("a kind off the list, a critical finding and a third waiver in 24 hours each refuse", () => {
+    const off = same().map(r => ({ ...r, findings: [finding(6, "x", { defectClass: "secret-exposure" })] }));
+    expect(decideWaiver(routed({ rounds: off }))).toMatchObject({ waive: false, failed: "b" });
+    const crit = same().map(r => ({ ...r, findings: [finding(6, "x", { severity: "critical" })] }));
+    const d = decideWaiver(routed({ rounds: crit }));
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("critical");
+    const m = (issueNumber: number) => ({ body: AI_REVIEW_WAIVER_MARKER, createdAt: "2026-12-09T01:00:00Z", issueNumber });
+    expect(decideWaiver(routed({ repoMarkerComments: [m(1), m(2)] }))).toMatchObject({ waive: false, failed: "e" });
+  });
+
+  test("the waiver comment must link a ruling", () => {
+    const d = decideWaiver(routed({ prComments: [comment("successor #501: lib/x.ts:6")] }));
+    expect(d).toMatchObject({ waive: false, failed: "c" });
+    expect(reason(d)).toContain("links no ruling");
+    expect(decideWaiver(routed({ prComments: [comment("successor #501: lib/x.ts:6\nruling: https://github.com/hornjason/rungate/issues/4316")] }))).toMatchObject({ waive: false, failed: "c" });
+  });
+
+  test("an unreadable or foreign ruling refuses", () => {
+    expect(reason(decideWaiver(routed({ ruling: () => null })))).toContain("UNMEASURED");
+    expect(reason(decideWaiver(routed({ ruling: () => "missing" })))).toContain("not a comment on an issue of this repository");
+  });
+
+  test("a ruling on an issue the PR does not close refuses", () => {
+    const d = decideWaiver(routed({ ruling: () => ({ ...RULING, issueNumber: 9999 }) }));
+    expect(d).toMatchObject({ waive: false, failed: "c" });
+    expect(reason(d)).toContain("does not close");
+  });
+
+  test("a ruling that is in scope, silent or both-ways refuses", () => {
+    for (const body of ["ruling: in scope\nsuccessor #501", "no call here, successor #501", "ruling: out of scope\nruling: in scope\n#501"]) {
+      const d = decideWaiver(routed({ ruling: () => ({ ...RULING, body }) }));
+      expect(d, body).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("out of scope");
+    }
+  });
+
+  test("a ruling that does not name the successor refuses, and #5011 is not #501", () => {
+    for (const body of ["ruling: out of scope", "ruling: out of scope\nsuccessor #5011"]) {
+      const d = decideWaiver(routed({ ruling: () => ({ ...RULING, body }) }));
+      expect(d, body).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("successor #501");
+    }
+  });
+
+  test("the successor still has to quote the finding's file:line", () => {
+    expect(decideWaiver(routed({ issue: () => quoting("lib/x.ts:60") }))).toMatchObject({ waive: false, failed: "c" });
+  });
+
+  test("a successor in another repository (other/repo#501) is not #501 here", () => {
+    const d = decideWaiver(routed({ ruling: () => ({ ...RULING, body: "ruling: out of scope\nsee other/repo#501" }) }));
+    expect(d).toMatchObject({ waive: false, failed: "c" });
+    expect(reason(d)).toContain("successor #501");
+    expect(decideWaiver(routed({ ruling: () => ({ ...RULING, body: "ruling: out of scope\n(#501)" }) })).waive).toBe(true);
+  });
+
+  describe("the raising commit is the earliest round of the unbroken run, even before the last 3", () => {
+    const older = () => [round("o0", 6, "raised first"), ...same()];
+    const edited = SOURCE.replace("const b = 2;", "const b = 3;");
+
+    test("an edit to the function before the last-3 window refuses", () => {
+      const d = decideWaiver(routed({ rounds: older(), readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("changed between");
+    });
+
+    test("the same 4 rounds with the function untouched waive", () => {
+      expect(decideWaiver(routed({ rounds: older() })).waive).toBe(true);
+    });
+
+    test("an earlier round that does not carry the key ends the run, so its edit does not count", () => {
+      const rounds = [round("o0", 7, "a different line"), ...same()];
+      expect(decideWaiver(routed({ rounds, readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) })).waive).toBe(true);
+    });
+
+    test("a critical finding in an earlier round of the run refuses, though the last 3 are high", () => {
+      const rounds = [round("o0", 6, "raised first", { severity: "critical" }), ...same()];
+      const d = decideWaiver(routed({ rounds }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("critical");
+    });
+
+    test("an earlier round whose carried finding is of a non-waivable kind refuses", () => {
+      const rounds = [round("o0", 6, "raised first", { defectClass: "security" }), ...same()];
+      const d = decideWaiver(routed({ rounds }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("not one of the waivable kinds");
+    });
+
+    test("an earlier round whose blob cannot be read is UNMEASURED, not waived", () => {
+      const d = decideWaiver(routed({ rounds: older(), readBlob: (sha: string) => (sha === "m-o0" ? null : SOURCE) }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("UNMEASURED");
+    });
+  });
+
+  test("citedRuling and rulingCall read only the written forms", () => {
+    expect(citedRuling(`- ruling: \`${URL}\``)).toEqual({ repo: "hornjason/rungate", issue: 4316, commentId: 77, url: URL });
+    expect(citedRuling("ruling: https://github.com/hornjason/rungate/issues/4316")).toBeNull();
+    expect(citedRuling("see the ruling: " + URL)).toBeNull();
+    expect(rulingCall("Ruling: Out of scope.")).toBe("out-of-scope");
+    expect(rulingCall("this is out of scope")).toBeNull();
+  });
+});
+
 describe("functionAt (the span scanner)", () => {
   const at = (src: string, line: number, file = "lib/x.ts") => functionAt(file, src, line);
 
@@ -470,10 +628,46 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
   const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
 
   test("the repeat check", async () => {
-    const m = await mutant("if (earlier !== undefined && earlier !== i) {", "if (false) {");
+    const m = await mutant("if (earlier !== undefined && earlier !== i && input.ruling === undefined) {", "if (false) {");
     const input = base({ rounds: [round("a1", 6, "first wording"), round("b2", 7, "second wording"), round("c3", 6, "third wording")], prComments: [comment("successor #501: lib/x.ts:6")], issue: () => quoting("lib/x.ts:6") });
     expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "b" });
     expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  describe("each guard of the ruling route", () => {
+    const URL = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
+    const input = (o: Partial<WaiverInput> = {}) =>
+      base({
+        rounds: [round("a1", 6, "one"), round("b2", 6, "two"), round("c3", 6, "three")],
+        prComments: [comment(`successor #501: lib/x.ts:6\nruling: ${URL}`)],
+        issue: () => quoting("lib/x.ts:6"),
+        ruling: () => ({ issueNumber: 4316, body: "ruling: out of scope\nsuccessor #501" }),
+        ...o,
+      });
+    const edited = SOURCE.replace("const b = 2;", "const b = 3;");
+    const cases: Array<[string, string, string, Partial<WaiverInput>]> = [
+      ["the 3-rounds-running requirement", "if (hits.size !== AI_REVIEW_WAIVER_ROUNDS) {", "if (false) {", { rounds: [round("a1", 7, "one"), round("b2", 6, "two"), round("c3", 6, "three")] }],
+      ["the unchanged-function comparison", "if (before.id !== after.id || bodyThen !== bodyNow) {", "if (false) {", { readBlob: (sha: string) => (sha === "m-c3" ? edited : SOURCE) }],
+      ["the critical refusal", 'BLOCKING(f) && f.severity === "critical"', "false", { rounds: [round("a1", 6, "one", { severity: "critical" }), round("b2", 6, "two", { severity: "critical" }), round("c3", 6, "three", { severity: "critical" })] }],
+      ["the ruling-on-the-PR's-issue check", "if (!input.closing.includes(lookup.issueNumber)) {", "if (false) {", { ruling: () => ({ issueNumber: 9999, body: "ruling: out of scope\nsuccessor #501" }) }],
+      ["the out-of-scope call", 'if (rulingCall(lookup.body) !== "out-of-scope") {', "if (false) {", { ruling: () => ({ issueNumber: 4316, body: "ruling: in scope\nsuccessor #501" }) }],
+      ["the successor named in the ruling", ".test(lookup.body)) {", ".test(lookup.body) && false) {", { ruling: () => ({ issueNumber: 4316, body: "ruling: out of scope" }) }],
+      ["the left boundary on the successor number", "(^|[\\\\s(])#${n}", "#${n}", { ruling: () => ({ issueNumber: 4316, body: "ruling: out of scope\nother/repo#501" }) }],
+      [
+        "the walk back to the earliest round of the run",
+        "if (firstAt === 0) {",
+        "if (false) {",
+        { rounds: [round("o0", 6, "raised first"), round("a1", 6, "one"), round("b2", 6, "two"), round("c3", 6, "three")], readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) },
+      ],
+    ];
+    for (const [name, anchor, replacement, over] of cases) {
+      test(name, async () => {
+        const m = await mutant(anchor, replacement);
+        expect(decideWaiver(input())).toMatchObject({ waive: true });
+        expect(decideWaiver(input(over))).toMatchObject({ waive: false });
+        expect(m.decideWaiver(input(over)).waive, name).toBe(true);
+      });
+    }
   });
 
   test("the repeat key is the line text: keying on the line number lets a moved line through", async () => {
