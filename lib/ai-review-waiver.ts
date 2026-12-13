@@ -880,6 +880,15 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
             if (`${file}\0${cited.text}` === key) { carried = f; break; }
           }
           if (carried === null) break;
+          // The same limits as the last 3 rounds hold for every round the walk-back reaches: the
+          // run is the whole unbroken span, not the window.
+          if (round.findings.some(f => f.severity === "critical" && BLOCKING(f))) {
+            return refuse("b", `a critical finding is among the blocking ones of round ${g + 1}, which the unbroken run of ${at} reaches, and the ruling route never covers a critical finding; that is Jason's`);
+          }
+          const carriedKind = typeof carried.defectClass === "string" ? carried.defectClass.trim().toLowerCase() : "";
+          if (!AI_REVIEW_WAIVABLE_KINDS.includes(carriedKind)) {
+            return refuse("b", `the finding at ${at} was raised in round ${g + 1} as kind ${carriedKind === "" ? "(none named)" : `"${carriedKind}"`}, which is not one of the waivable kinds (${AI_REVIEW_WAIVABLE_KINDS.join(", ")}); the waiver covers only those`);
+          }
           raised = { round, finding: carried };
         }
       }

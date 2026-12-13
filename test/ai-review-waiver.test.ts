@@ -393,6 +393,20 @@ describe("the ruling route lets a finding repeated on unchanged code through", (
       expect(decideWaiver(routed({ rounds, readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) })).waive).toBe(true);
     });
 
+    test("a critical finding in an earlier round of the run refuses, though the last 3 are high", () => {
+      const rounds = [round("o0", 6, "raised first", { severity: "critical" }), ...same()];
+      const d = decideWaiver(routed({ rounds }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("critical");
+    });
+
+    test("an earlier round whose carried finding is of a non-waivable kind refuses", () => {
+      const rounds = [round("o0", 6, "raised first", { defectClass: "security" }), ...same()];
+      const d = decideWaiver(routed({ rounds }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("not one of the waivable kinds");
+    });
+
     test("an earlier round whose blob cannot be read is UNMEASURED, not waived", () => {
       const d = decideWaiver(routed({ rounds: older(), readBlob: (sha: string) => (sha === "m-o0" ? null : SOURCE) }));
       expect(d).toMatchObject({ waive: false, failed: "b" });
