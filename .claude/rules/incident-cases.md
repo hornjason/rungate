@@ -45,3 +45,11 @@ Identity grant the AI review authenticates through. A rename removed it
 once (`docs/incidents/2026-10-28-vertex-grant-rename.md`). Naming these
 requires no approval of anything: CRC-H2 stays open while there is no
 `CODEOWNERS` and no required review.
+
+## Project-owned
+
+**Exception (Jason, 2026-12-09, https://github.com/hornjason/rungate/issues/4087#issuecomment-7555656734):**
+an agent may re-apply a person's own confirmation commit with its author
+kept (case 2991, commit 619b03ba), and never writes a new `confirmedBy`
+itself. `confirmationProblems` in `lib/incident-cases.ts` refuses a
+confirmed row without a GitHub-verified record of that person's commit.

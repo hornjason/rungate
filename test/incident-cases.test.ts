@@ -229,6 +229,11 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
     expect(p.join("\n")).toContain("an agent account");
   });
 
+  test("a verified field that is the string \"false\" is refused, not read as truthy", () => {
+    const p = confirmationProblems([confirmed("hornjason")], [rec({ verified: "false" as unknown as boolean })]);
+    expect(p.join("\n")).toContain("not GitHub-verified");
+  });
+
   test("an unsigned commit is refused: its author field is whatever git config said", () => {
     const p = confirmationProblems([confirmed("hornjason")], [rec({ verified: false, reason: "unsigned" })]);
     expect(p.join("\n")).toContain("not GitHub-verified (unsigned)");

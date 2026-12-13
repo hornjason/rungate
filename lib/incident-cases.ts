@@ -213,7 +213,7 @@ export function confirmationProblems(
     } else if (isAgentLogin(rec.authorLogin)) {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} was authored by ${rec.authorLogin}, an agent account`);
     }
-    if (!rec.verified || rec.reason !== "valid") {
+    if (rec.verified !== true || rec.reason !== "valid") {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} is not GitHub-verified (${rec.reason || "no reason given"}), so its author field proves nothing`);
     }
   }
