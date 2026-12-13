@@ -450,12 +450,16 @@ export function symptomKeys(finding: Finding): string[] {
  * what the identity set is for, and `quantitiesIn` for the two false
  * `DUPLICATE`s that moved these out of it.
  *
+ * The body without its `## How we will know` section (#4532): the pass counts
+ * a proof section quotes ("113 pass") are how a fix is checked, not a reading
+ * of the symptom, and two cards citing one suite share them.
+ *
  * The body only, never the title. A title states a headline number the body
  * also states, and counting it twice would let two findings agree on one
  * reading reported in two places.
  */
 export function quantityKeys(finding: Finding): string[] {
-  return [...new Set(quantitiesIn(finding.body).map(q => `qty:${q}`))].sort();
+  return [...new Set(quantitiesIn(withoutProof(finding.body)).map(q => `qty:${q}`))].sort();
 }
 
 /**

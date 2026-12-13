@@ -2550,6 +2550,22 @@ describe("AR-40: the proof section names how a fix is checked, not what the symp
     expect(duplicateOverlap(cardA, cardB).duplicate).toBe(false);
   });
 
+  test("readings quoted only under the proof heading are not shared readings", () => {
+    const proof = "## How we will know\n\n- `bun test x` -> 113 pass, 0 fail\n- agent-test -> 9437 pass, 0 fail";
+    const a: Finding = {
+      id: "a",
+      title: "a stale ledger row survives a restart",
+      body: ["## What happens today", "", "`lib/shared-file.ts` keeps a row.", "", proof].join("\n"),
+    };
+    const b: Finding = {
+      id: "b",
+      title: "a hook prints twice",
+      body: ["## What happens today", "", "`lib/shared-file.ts` prints twice.", "", proof].join("\n"),
+    };
+    expect(quantityKeys(a).filter(k => /113|9437/.test(k))).toEqual([]);
+    expect(duplicateOverlap(a, b).duplicate).toBe(false);
+  });
+
   test("a path cited only under the proof heading is not an identity key", () => {
     const keys = symptomKeys(cardA);
     expect(keys).toContain("file:lib/ledger-store.ts");
