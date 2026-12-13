@@ -138,6 +138,8 @@ function run(
     headFails?: boolean;
     /** The ledger holds no measured round for the head. */
     noRound?: boolean;
+    /** The call that lists the PR comments (the ledger) fails. */
+    commentsFail?: boolean;
     /** `repos/o/r/issues/<n>` as the API serves it, by number. A number not listed is a 404. */
     issues?: Record<string, object>;
     /** The login the token posts as (`gh api user`). Default: the pipeline account. */
@@ -227,7 +229,7 @@ case "$*" in
   *pulls/7/commits*) cat "$D/commits.json" ;;
   *repos/o/r/commits/*) cat "$D/remover.json" ;;
   *repos/o/r/contents/*) echo 'const newLine = 2;' ;;
-  *issues/7/comments*) cat "$D/comments.json" ;;
+  *issues/7/comments*) ${opts.commentsFail ? "echo denied >&2; exit 1 ;;" : "cat \"$D/comments.json\" ;;"}
   *pulls/7\\ --jq\\ .head.sha) ${opts.headFails ? 'echo "HTTP 404" >&2; exit 1' : `echo ${HEAD}`} ;;
   *repos/o/r/issues/[0-9]*)
     all="$*"; n="\${all##*issues/}"; n="\${n%% *}"
@@ -1016,6 +1018,13 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
     const r = run(["--list"], { threads: [], noRound: true });
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("no review ran");
+  });
+
+  test("a head whose ledger comments cannot be listed is UNMEASURED, not NOT COVERED", () => {
+    const r = run(["--list"], { threads: [], commentsFail: true });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("UNMEASURED: AI Review ledger not read");
+    expect(r.out).not.toContain("NOT COVERED");
   });
 
   test("--help names --split", () => {
