@@ -121,6 +121,15 @@ describe('#4513: the pre-commit hook runs a tracked scripts/pre-commit.ts', () =
     expect(res.err).toContain(`${HOOK_LINE} 7`);
   });
 
+  it('prints the script\'s output verbatim: a backslash sequence is not interpreted by the shell', () => {
+    const r = repo({
+      script: 'console.log("path a\\\\nb"); process.exit(1);\n',
+    });
+    const res = r.commit();
+    expect(res.code).not.toBe(0);
+    expect(res.err).toContain('path a\\nb');
+  });
+
   it('a tracked script that exits 0 lets the commit through', () => {
     const r = repo({ script: script(0) });
     const before = r.commits();

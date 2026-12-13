@@ -5916,7 +5916,7 @@ if git ls-files --error-unmatch scripts/pre-commit.ts >/dev/null 2>&1; then
   own_out=$(bun scripts/pre-commit.ts 2>&1)
   own_rc=$?
   if [ "$own_rc" -ne 0 ]; then
-    echo "$own_out" >&2
+    printf '%s\\n' "$own_out" >&2
     echo "pre-commit: the repository's own scripts/pre-commit.ts exited $own_rc" >&2
     exit 1
   fi
