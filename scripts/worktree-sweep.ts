@@ -106,6 +106,84 @@ export interface RemoveOutcome {
   refused: Array<{ path: string; why: string }>;
 }
 
+/** What lsof printed, or the error `execFileSync` throws (status, stdout, signal). */
+export type LsofRunner = (args: string[]) => string;
+
+const runLsof: LsofRunner = args =>
+  execFileSync("lsof", args, {
+    encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 60_000, maxBuffer: 64 * 1024 * 1024,
+  });
+
+export interface Holder { pid: string; command: string }
+
+/**
+ * Does any process hold a file under `path` right now? Asked of this one
+ * directory with `lsof +D`, because the census-wide listing is accepted when
+ * lsof exits non-zero with output, and a process lsof could not read (another
+ * user's, say) is missing from it. lsof exits 1 with no output when nothing is
+ * open; anything else that is not a clean listing is a refusal.
+ *
+ * `+D` matches open files by device and inode and prints the name it walked
+ * to, so a process that opened a hard-linked copy from another worktree
+ * (bun's node_modules cache) is listed as holding this one (#4462). Each
+ * listed pid is therefore confirmed by its own open names, cwd included: it
+ * holds the worktree only if one of them is under the worktree's path. A
+ * confirmation that cannot be read keeps the answer held, so the check never
+ * errs toward removal. Accepted window: a `+D` listing that lsof printed on a
+ * non-zero exit (routine on Linux) is taken as complete, so a holder lsof
+ * itself failed to list is missing from it, as it already was before this.
+ */
+export function heldNow(path: string, run: LsofRunner = runLsof): { held: boolean; why?: string; holders?: Holder[] } {
+  let listing: string;
+  try {
+    listing = run(["-w", "-n", "-P", "-F", "pcn", "+D", path]);
+  } catch (e) {
+    const err = e as { status?: number | null; stdout?: string | Buffer; signal?: string | null; message?: string };
+    if (err.signal) return { held: true, why: `lsof was killed by ${err.signal}` };
+    if (String(err.stdout ?? "").trim() !== "") listing = String(err.stdout);
+    else if (err.status === 1) return { held: false };
+    else return { held: true, why: `lsof could not be run: ${String(err.message || "").split("\n")[0]}` };
+  }
+  if (listing.trim() === "") return { held: false };
+  const listed = listedHolders(listing);
+  if (listed.length === 0) return { held: true, why: "a process holds a file under it" };
+  const roots = [path];
+  try { roots.push(realpathSync(path)); } catch { /* the path itself is still compared */ }
+  const holders = listed.filter(h => !confirmedElsewhere(h.pid, roots, run));
+  if (holders.length === 0) return { held: false };
+  const names = [...new Set(holders.map(h => `${h.command}[${h.pid}]`))].slice(0, 4);
+  return { held: true, why: `held by ${names.join(", ")}`, holders };
+}
+
+/** The pid and command of each process in an lsof `-F pcn` listing. */
+function listedHolders(listing: string): Holder[] {
+  const out: Holder[] = [];
+  for (const line of listing.split("\n")) {
+    if (line.startsWith("p")) out.push({ pid: line.slice(1).trim(), command: "?" });
+    else if (line.startsWith("c") && out.length > 0) out[out.length - 1].command = line.slice(1).trim();
+  }
+  return out.filter(h => /^\d+$/.test(h.pid));
+}
+
+/** True only when the pid's own open names were read and none is under any root. */
+function confirmedElsewhere(pid: string, roots: readonly string[], run: LsofRunner): boolean {
+  let out: string;
+  try {
+    out = run(["-a", "-w", "-n", "-P", "-F", "n", "-p", pid]);
+  } catch (e) {
+    const err = e as { stdout?: string | Buffer; signal?: string | null; code?: string };
+    // A killed, timed-out or truncated read may have lost the very name that
+    // holds the worktree, so its partial output proves nothing: stay held.
+    if (err.signal || err.code === "ENOBUFS" || err.code === "ETIMEDOUT") return false;
+    out = String(err.stdout ?? "");
+  }
+  const names = out.split("\n").filter(l => l.startsWith("n")).map(l => l.slice(1));
+  if (names.length === 0) return false; // unreadable, or the process is gone: stay held
+  // lsof's own placeholders for a name it could not read are not names.
+  if (names.some(n => /\((?:readlink|Permission denied)/.test(n))) return false;
+  return !names.some(n => roots.some(r => n === r || n.startsWith(r.endsWith("/") ? r : `${r}/`)));
+}
+
 /**
  * `git worktree remove` for each target, never forced, so git's own refusal
  * stands for a tree that turned dirty after the census.
@@ -116,28 +194,6 @@ export interface RemoveOutcome {
  * merged pull request. This is not a second verdict: it asks only whether the
  * reading still describes the tree, and an unreadable head is a refusal.
  */
-/**
- * Does any process hold a file under `path` right now? Asked of this one
- * directory with `lsof +D`, because the census-wide listing is accepted when
- * lsof exits non-zero with output, and a process lsof could not read (another
- * user's, say) is missing from it. lsof exits 1 with no output when nothing is
- * open; anything else that is not a clean listing is a refusal.
- */
-export function heldNow(path: string): { held: boolean; why?: string } {
-  try {
-    const out = execFileSync("lsof", ["-w", "-n", "-P", "-F", "pcn", "+D", path], {
-      encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 60_000, maxBuffer: 64 * 1024 * 1024,
-    });
-    return out.trim() === "" ? { held: false } : { held: true, why: "a process holds a file under it" };
-  } catch (e) {
-    const err = e as { status?: number | null; stdout?: string | Buffer; signal?: string | null; message?: string };
-    if (err.signal) return { held: true, why: `lsof was killed by ${err.signal}` };
-    if (String(err.stdout ?? "").trim() !== "") return { held: true, why: "a process holds a file under it" };
-    if (err.status === 1) return { held: false };
-    return { held: true, why: `lsof could not be run: ${String(err.message || "").split("\n")[0]}` };
-  }
-}
-
 export function removeWorktrees(repo: string, targets: readonly Target[]): RemoveOutcome {
   const out: RemoveOutcome = { removed: [], refused: [] };
   for (const { path, head } of targets) {

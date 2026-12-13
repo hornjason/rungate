@@ -26,6 +26,9 @@ import { closingCriteria } from "../lib/closing-reference-audit";
 import { adrPlacement, hasDecompositionTable, parseDecompositionPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { PRE_PR_EVIDENCE_PREFIX } from "../lib/pre-pr-evidence";
 
+// A version no release cut will carry (#4363); see test/closing-reference-audit.test.ts.
+const CUT = "7.7.73";
+
 const SCRIPT = join(import.meta.dir, "..", "scripts", "audit-closing-references.ts");
 const LIB_DIR = join(import.meta.dir, "..", "lib");
 const LIB = join(LIB_DIR, "closing-reference-audit.ts");
@@ -203,6 +206,46 @@ const LINKED_PLUS_INERT = JSON.stringify({
   files: CODE,
 });
 
+// #4371, fleetglass PR #783's shape: a test log pasted into a fenced block holds
+// `Fixes #42`, and the body also carries a live `Fixes #630` GitHub did record.
+const FENCE = "```";
+const FENCED_BESIDE_LIVE = JSON.stringify({
+  number: 783,
+  body: `Fixes #630\n\n${FENCE}\n  Fixes #42\n${FENCE}\n`,
+  closingIssuesReferences: [closes(630)],
+  files: CODE,
+});
+// The same line in a code span, beside the same live link: still refused.
+const SPAN_BESIDE_LIVE = JSON.stringify({
+  number: 783,
+  body: "Fixes #630\n\n`Fixes #42`\n",
+  closingIssuesReferences: [closes(630)],
+  files: CODE,
+});
+// The same issue quoted twice, the fence first and the span later: the span still
+// refuses (review of #4371: the first-seen row must not hide the code span).
+const FENCED_THEN_SPAN = JSON.stringify({
+  number: 785,
+  body: `Fixes #630\n\n${FENCE}\nFixes #42\n${FENCE}\n\nand \`Fixes #42\` again\n`,
+  closingIssuesReferences: [closes(630)],
+  files: CODE,
+});
+// A fenced keyword where the only live link is in ANOTHER repository: nothing in
+// this repository is linked, so it refuses.
+const FENCED_BESIDE_FOREIGN_LINK = JSON.stringify({
+  number: 786,
+  body: `Fixes other/repo#9\n\n${FENCE}\nFixes #42\n${FENCE}\n`,
+  closingIssuesReferences: [closes(9, "other/repo")],
+  files: CODE,
+});
+// A fenced keyword and nothing linked at all: still refused.
+const FENCED_NOTHING_LINKED = JSON.stringify({
+  number: 784,
+  body: `${FENCE}\nFixes #42\n${FENCE}\n`,
+  closingIssuesReferences: [],
+  files: CODE,
+});
+
 /**
  * PR #1903's shape, the one that froze the board: no closing reference and
  * no keyword anywhere. #1950 caught it only because its branch opened with
@@ -235,6 +278,10 @@ describe("the refusal is observed, against a mutant that cannot refuse", () => {
   for (const [name, payload] of [
     ["an inert closing reference", DEFECTIVE],
     ["a linked pull request carrying an inert reference to ANOTHER issue", LINKED_PLUS_INERT],
+    ["a code-span keyword beside a live link (#4371)", SPAN_BESIDE_LIVE],
+    ["a fenced keyword in a pull request that links nothing (#4371)", FENCED_NOTHING_LINKED],
+    ["a fenced then a code-span keyword for one issue beside a live link (#4371)", FENCED_THEN_SPAN],
+    ["a fenced keyword when the only link is in another repository (#4371)", FENCED_BESIDE_FOREIGN_LINK],
     // SC-2737, with the switch on.
     ["a pull request that closes no issue", DECLARES_NOTHING],
     ["a pull request closing an issue that names no criterion", CLOSES_UNNAMED],
@@ -295,6 +342,42 @@ describe("what it deliberately lets through", () => {
     );
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("links 1 issue");
+  });
+
+  test("#4371: a fenced keyword beside a live link warns, naming the keyword and the issue, and passes", () => {
+    const r = run(SCRIPT, FENCED_BESIDE_LIVE, THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("::warning title=Closing keyword in a fenced block::");
+    expect(r.out).toContain("Fixes #42");
+    expect(r.out).toContain("issue #42");
+    expect(r.out).toContain("so this warns and does not refuse");
+    expect(r.out).toContain("links 1 issue");
+  });
+
+  test("#4371: a mutant that drops the fenced-block condition refuses the fenced-beside-live case again", () => {
+    // The mutant keeps the real exit code, so a refusal is observable.
+    const mutated = readFileSync(buildMutant(), "utf-8")
+      .replace("export const REFUSE_EXIT = 0;", `export const REFUSE_EXIT = ${REFUSE_EXIT};`)
+      .replace('r.reason === "fenced-block"', "false");
+    expect(mutated).not.toContain('r.reason === "fenced-block"');
+    const path = join(scratch, "mutant-no-fenced-condition.ts");
+    writeFileSync(path, mutated);
+    const r = run(path, FENCED_BESIDE_LIVE, THIS_REPO, ON);
+    expect(r.code, "with the condition dropped, every inert keyword refuses again").toBe(REFUSE_EXIT);
+    expect(r.err).toContain("CLOSING-REFERENCE REFUSED");
+  });
+
+  test("#4371: each refusal says which case applied", () => {
+    const span = run(SCRIPT, SPAN_BESIDE_LIVE, THIS_REPO, ON);
+    expect(span.code, span.err).toBe(REFUSE_EXIT);
+    expect(span.err).toContain("Case: a closing keyword inside a code span.");
+    const fenced = run(SCRIPT, FENCED_NOTHING_LINKED, THIS_REPO, ON);
+    expect(fenced.code, fenced.err).toBe(REFUSE_EXIT);
+    expect(fenced.err).toContain("Case: a closing keyword inside a fenced block, and the pull request links no issue in this repository");
+    const both = run(SCRIPT, FENCED_THEN_SPAN, THIS_REPO, ON);
+    expect(both.code, both.err).toBe(REFUSE_EXIT);
+    expect(both.err).toContain("inside a code-span");
+    expect(both.err).toContain("Case: a closing keyword inside a code span.");
   });
 
   test("#3227: the refusal for a linked PR names the linked issue, not an empty set", () => {
@@ -1354,19 +1437,19 @@ describe("#4303: a release candidate's PR refers to its version's open release i
   );
   const pr = (title: string) => JSON.stringify({ number: 4310, title, body: "Refs #4191\n", closingIssuesReferences: [], files: [{ path: "package.json" }] });
   const tracked = (script: string, title: string, env: Record<string, string>) =>
-    run(script, pr(title), THIS_REPO, { ...ON, PATH: `${stubDir}:${process.env.PATH}`, STUB_STATE: "open", STUB_TITLE: "Release 0.8.63: ships x", ...env });
+    run(script, pr(title), THIS_REPO, { ...ON, PATH: `${stubDir}:${process.env.PATH}`, STUB_STATE: "open", STUB_TITLE: `Release ${CUT}: ships x`, ...env });
 
   test("a candidate referring to its open release issue exits 0; the final's title is refused", () => {
-    const ok = tracked(SCRIPT, "chore(release): 0.8.63-rc.0", {});
+    const ok = tracked(SCRIPT, `chore(release): ${CUT}-rc.0`, {});
     expect(ok.code, ok.err).toBe(0);
-    expect(tracked(SCRIPT, "chore(release): 0.8.63", {}).code).toBe(REFUSE_EXIT);
+    expect(tracked(SCRIPT, `chore(release): ${CUT}`, {}).code).toBe(REFUSE_EXIT);
   });
 
   test("the final, a closed issue and another title are each refused NO_ISSUE", () => {
     const cases: [string, Record<string, string>][] = [
-      ["chore(release): 0.8.63", {}],
-      ["chore(release): 0.8.63-rc.0", { STUB_STATE: "closed" }],
-      ["chore(release): 0.8.63-rc.0", { STUB_TITLE: "Fix a thing" }],
+      [`chore(release): ${CUT}`, {}],
+      [`chore(release): ${CUT}-rc.0`, { STUB_STATE: "closed" }],
+      [`chore(release): ${CUT}-rc.0`, { STUB_TITLE: "Fix a thing" }],
     ];
     for (const [title, env] of cases) {
       const r = tracked(SCRIPT, title, env);
@@ -1376,7 +1459,7 @@ describe("#4303: a release candidate's PR refers to its version's open release i
   });
 
   test("a tracker that cannot be read is UNMEASURED and refused", () => {
-    const r = tracked(SCRIPT, "chore(release): 0.8.63-rc.0", { STUB_FAIL: "1" });
+    const r = tracked(SCRIPT, `chore(release): ${CUT}-rc.0`, { STUB_FAIL: "1" });
     expect(r.code, r.out).toBe(REFUSE_EXIT);
     expect(r.err).toContain("UNMEASURED");
   });
@@ -1390,7 +1473,7 @@ describe("#4303: a release candidate's PR refers to its version's open release i
     const script = readFileSync(SCRIPT, "utf-8").replace(/from "\.\.\/lib\/closing-reference-audit"/, `from ${JSON.stringify(lib)}`).replace(/from "\.\.\/lib\/([^"]+)"/g, (_m, p: string) => `from ${JSON.stringify(join(LIB_DIR, `${p}.ts`))}`);
     const mutant = join(scratch, "mutant-release.ts");
     writeFileSync(mutant, script);
-    const r = tracked(mutant, "chore(release): 0.8.63", {});
+    const r = tracked(mutant, `chore(release): ${CUT}`, {});
     expect(r.err, r.out).not.toContain("UNMEASURED");
     expect(r.code, r.err).toBe(0);
   });

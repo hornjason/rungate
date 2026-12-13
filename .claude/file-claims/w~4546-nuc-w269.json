@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4546-nuc-w269",
+      "paths": [
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "test/work-loop-command.test.ts"
+      ],
+      "issue": 4546,
+      "pruned": [
+        ".claude/file-claims/w~4542-nuc-w268.json (#4542): its pull request merged"
+      ]
+    }
+  ]
+}

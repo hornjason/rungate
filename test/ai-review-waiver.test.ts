@@ -16,11 +16,14 @@ import { join } from "node:path";
 import {
   AI_REVIEW_WAIVABLE_KINDS,
   AI_REVIEW_WAIVER_MARKER,
+  citedRuling,
   citedSuccessors,
+  rulingCall,
   closingIssues,
   decideWaiver,
   quotesExactLine,
   functionAt,
+  functionSpans,
   type WaiverInput,
   type WaiverRound,
 } from "../lib/ai-review-waiver";
@@ -264,6 +267,162 @@ describe("decideWaiver (#4187, #4316)", () => {
   });
 });
 
+/**
+ * The ruling route of ADR-052 (criterion CRC-N9, mid-sentence on purpose): the decision half. The
+ * script that fetches the ruling and the workflow that passes its link are the
+ * other two rows, so this file does not tick the criterion by itself.
+ */
+describe("the ruling route lets a finding repeated on unchanged code through", () => {
+  const URL = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
+  const ruled = (extra = "") => comment(`successor #501: lib/x.ts:6\nruling: ${URL}${extra}`);
+  const RULING = { issueNumber: 4316, body: "ruling: out of scope\nthe finding at lib/x.ts:6 goes to successor #501" };
+  const same = () => [round("a1", 6, "first wording"), round("b2", 6, "second wording"), round("c3", 6, "third wording")];
+  const routed = (o: Partial<WaiverInput> = {}) =>
+    base({
+      rounds: same(),
+      prComments: [ruled()],
+      issue: n => (n === 501 ? quoting("lib/x.ts:6") : "missing"),
+      ruling: () => RULING,
+      ...o,
+    });
+
+  test("waives: raised on all 3 rounds, function unchanged, ruling out of scope on the PR's issue naming the successor", () => {
+    const d = decideWaiver(routed());
+    expect(d.waive).toBe(true);
+    expect((d as { summary: string }).summary).toContain(URL);
+  });
+
+  test("without the route supplied the same loop refuses as a repeat", () => {
+    expect(decideWaiver(routed({ ruling: undefined }))).toMatchObject({ waive: false, failed: "b" });
+  });
+
+  test("a repeat on only 2 of the 3 rounds is not 3 running", () => {
+    const rounds = [round("a1", 6, "one"), round("b2", 6, "two"), round("c3", 7, "three")];
+    const d = decideWaiver(routed({ rounds }));
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("all 3 rounds");
+  });
+
+  test("a function the diff touches refuses, and so does an unreadable commit", () => {
+    const edited = SOURCE.replace("const b = 2;", "const b = 3;");
+    const d = decideWaiver(routed({ readBlob: (sha: string) => (sha === "m-c3" ? edited : SOURCE) }));
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("changed between");
+    expect(decideWaiver(routed({ readBlob: () => null }))).toMatchObject({ waive: false, failed: "a" });
+  });
+
+  test("a function that moved but reads the same is unchanged", () => {
+    const moved = `const top = 0;\n${SOURCE}`;
+    const rounds = [round("a1", 6, "one"), round("b2", 6, "two"), round("c3", 7, "three")];
+    const d = decideWaiver(routed({ rounds, readBlob: (sha: string) => (sha === "m-c3" ? moved : SOURCE), prComments: [comment(`successor #501: lib/x.ts:7\nruling: ${URL}`)], issue: () => quoting("lib/x.ts:7") }));
+    expect(d.waive).toBe(true);
+  });
+
+  test("a kind off the list, a critical finding and a third waiver in 24 hours each refuse", () => {
+    const off = same().map(r => ({ ...r, findings: [finding(6, "x", { defectClass: "secret-exposure" })] }));
+    expect(decideWaiver(routed({ rounds: off }))).toMatchObject({ waive: false, failed: "b" });
+    const crit = same().map(r => ({ ...r, findings: [finding(6, "x", { severity: "critical" })] }));
+    const d = decideWaiver(routed({ rounds: crit }));
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("critical");
+    const m = (issueNumber: number) => ({ body: AI_REVIEW_WAIVER_MARKER, createdAt: "2026-12-09T01:00:00Z", issueNumber });
+    expect(decideWaiver(routed({ repoMarkerComments: [m(1), m(2)] }))).toMatchObject({ waive: false, failed: "e" });
+  });
+
+  test("the waiver comment must link a ruling", () => {
+    const d = decideWaiver(routed({ prComments: [comment("successor #501: lib/x.ts:6")] }));
+    expect(d).toMatchObject({ waive: false, failed: "c" });
+    expect(reason(d)).toContain("links no ruling");
+    expect(decideWaiver(routed({ prComments: [comment("successor #501: lib/x.ts:6\nruling: https://github.com/hornjason/rungate/issues/4316")] }))).toMatchObject({ waive: false, failed: "c" });
+  });
+
+  test("an unreadable or foreign ruling refuses", () => {
+    expect(reason(decideWaiver(routed({ ruling: () => null })))).toContain("UNMEASURED");
+    expect(reason(decideWaiver(routed({ ruling: () => "missing" })))).toContain("not a comment on an issue of this repository");
+  });
+
+  test("a ruling on an issue the PR does not close refuses", () => {
+    const d = decideWaiver(routed({ ruling: () => ({ ...RULING, issueNumber: 9999 }) }));
+    expect(d).toMatchObject({ waive: false, failed: "c" });
+    expect(reason(d)).toContain("does not close");
+  });
+
+  test("a ruling that is in scope, silent or both-ways refuses", () => {
+    for (const body of ["ruling: in scope\nsuccessor #501", "no call here, successor #501", "ruling: out of scope\nruling: in scope\n#501"]) {
+      const d = decideWaiver(routed({ ruling: () => ({ ...RULING, body }) }));
+      expect(d, body).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("out of scope");
+    }
+  });
+
+  test("a ruling that does not name the successor refuses, and #5011 is not #501", () => {
+    for (const body of ["ruling: out of scope", "ruling: out of scope\nsuccessor #5011"]) {
+      const d = decideWaiver(routed({ ruling: () => ({ ...RULING, body }) }));
+      expect(d, body).toMatchObject({ waive: false, failed: "c" });
+      expect(reason(d)).toContain("successor #501");
+    }
+  });
+
+  test("the successor still has to quote the finding's file:line", () => {
+    expect(decideWaiver(routed({ issue: () => quoting("lib/x.ts:60") }))).toMatchObject({ waive: false, failed: "c" });
+  });
+
+  test("a successor in another repository (other/repo#501) is not #501 here", () => {
+    const d = decideWaiver(routed({ ruling: () => ({ ...RULING, body: "ruling: out of scope\nsee other/repo#501" }) }));
+    expect(d).toMatchObject({ waive: false, failed: "c" });
+    expect(reason(d)).toContain("successor #501");
+    expect(decideWaiver(routed({ ruling: () => ({ ...RULING, body: "ruling: out of scope\n(#501)" }) })).waive).toBe(true);
+  });
+
+  describe("the raising commit is the earliest round of the unbroken run, even before the last 3", () => {
+    const older = () => [round("o0", 6, "raised first"), ...same()];
+    const edited = SOURCE.replace("const b = 2;", "const b = 3;");
+
+    test("an edit to the function before the last-3 window refuses", () => {
+      const d = decideWaiver(routed({ rounds: older(), readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("changed between");
+    });
+
+    test("the same 4 rounds with the function untouched waive", () => {
+      expect(decideWaiver(routed({ rounds: older() })).waive).toBe(true);
+    });
+
+    test("an earlier round that does not carry the key ends the run, so its edit does not count", () => {
+      const rounds = [round("o0", 7, "a different line"), ...same()];
+      expect(decideWaiver(routed({ rounds, readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) })).waive).toBe(true);
+    });
+
+    test("a critical finding in an earlier round of the run refuses, though the last 3 are high", () => {
+      const rounds = [round("o0", 6, "raised first", { severity: "critical" }), ...same()];
+      const d = decideWaiver(routed({ rounds }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("critical");
+    });
+
+    test("an earlier round whose carried finding is of a non-waivable kind refuses", () => {
+      const rounds = [round("o0", 6, "raised first", { defectClass: "security" }), ...same()];
+      const d = decideWaiver(routed({ rounds }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("not one of the waivable kinds");
+    });
+
+    test("an earlier round whose blob cannot be read is UNMEASURED, not waived", () => {
+      const d = decideWaiver(routed({ rounds: older(), readBlob: (sha: string) => (sha === "m-o0" ? null : SOURCE) }));
+      expect(d).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d)).toContain("UNMEASURED");
+    });
+  });
+
+  test("citedRuling and rulingCall read only the written forms", () => {
+    expect(citedRuling(`- ruling: \`${URL}\``)).toEqual({ repo: "hornjason/rungate", issue: 4316, commentId: 77, url: URL });
+    expect(citedRuling("ruling: https://github.com/hornjason/rungate/issues/4316")).toBeNull();
+    expect(citedRuling("see the ruling: " + URL)).toBeNull();
+    expect(rulingCall("Ruling: Out of scope.")).toBe("out-of-scope");
+    expect(rulingCall("this is out of scope")).toBeNull();
+  });
+});
+
 describe("functionAt (the span scanner)", () => {
   const at = (src: string, line: number, file = "lib/x.ts") => functionAt(file, src, line);
 
@@ -352,6 +511,56 @@ describe("functionAt (the span scanner)", () => {
     expect(at(src, 8)).toMatchObject({ status: "unmeasured" });
   });
 
+  test("a return type holding an object type literal still gives the function its span (#4436)", () => {
+    const body = " {\n  return null;\n}\n";
+    const spans = [{ name: "f", start: 1, end: 3 }];
+    expect(functionSpans("function f(a: string): { x: number }" + body)).toEqual(spans);
+    expect(functionSpans("function f(a: string): X[] | { problem: string }" + body)).toEqual(spans);
+    expect(functionSpans("function f(a: string): { x: number }[]" + body)).toEqual(spans);
+    expect(functionSpans("function f(a: string): Promise<{ x: number }>" + body)).toEqual(spans);
+    expect(functionSpans("const f = (a: string): { x: number } =>" + body)).toEqual(spans);
+    expect(functionSpans("const f = (a: string): { x: number; y: { z: string } } | null =>" + body)).toEqual(spans);
+  });
+
+  test("a block's closing brace before a brace is not taken for a return type", () => {
+    const src = "if (x) {\n  y();\n}\n{\n  z();\n}\nfunction g() {\n  return 1;\n}\n";
+    expect(functionSpans(src)).toEqual([{ name: "g", start: 7, end: 9 }]);
+  });
+
+  test("a typed function followed by a body-shaped block gains no second span (#4436)", () => {
+    const f = "function f(): number {\n  return 1;\n}\n";
+    for (const next of ["interface I {\n  x: number;\n}\n", "class C {\n  y = 1;\n}\n", "enum E {\n  A,\n}\n"]) {
+      expect(functionSpans(f + next), next).toEqual([{ name: "f", start: 1, end: 3 }]);
+    }
+    const inner = "function f(): void {\n  g();\n  try {\n    h();\n  } catch (e) {}\n  do {\n    i();\n  } while (y);\n}\n";
+    expect(functionSpans(inner).filter((s) => s.name === "f")).toEqual([{ name: "f", start: 1, end: 9 }]);
+    expect(functionAt("lib/x.ts", f + "class C {\n  y = 1;\n}\n", 2)).toMatchObject({ status: "in", name: "f" });
+  });
+
+  test("a postfix ++ before a divide in a template substitution is a divide (#4436)", () => {
+    expect(functionSpans("function d(a) {\n  return `${a++ / 2}/${a}`;\n}\n")).toEqual([{ name: "d", start: 1, end: 3 }]);
+  });
+
+  test("a regex literal inside a template substitution is skipped whole, not read as a string (#4436)", () => {
+    const src = "function q(word) {\n  return `'${String(word).replace(/'/g, \"x\")}'`;\n}\nconst after = 1;";
+    expect(functionSpans(src)).toEqual([{ name: "q", start: 1, end: 3 }]);
+    expect(at(src, 4)).toMatchObject({ status: "outside" });
+    // a divide in a substitution is still a divide: the `'` after it opens a string, which closes
+    const divide = "function d(a, b) {\n  return `${a / b}${'/'}`;\n}\n";
+    expect(functionSpans(divide)).toEqual([{ name: "d", start: 1, end: 3 }]);
+  });
+
+  test("functionAt reads a line of such a function as in it (#4436)", () => {
+    const src = "export function collect(): { closes: string[]; problem?: string } {\n  const a = 1;\n  return { closes: [] };\n}\nconst top = /x/;";
+    expect(at(src, 1)).toMatchObject({ status: "in", name: "collect" });
+    expect(at(src, 2)).toMatchObject({ status: "in", name: "collect" });
+    expect(at(src, 5)).toMatchObject({ status: "outside" });
+  });
+
+  test("a source the scanner still cannot balance stays UNMEASURED (#4436)", () => {
+    expect(at("function f(): { x: number } {\n  const s = `${/'/g.test(a)`;\n  return 1;\n}\n", 3)).toMatchObject({ status: "unmeasured" });
+  });
+
   test("an unbalanced source, a non-script file and a line past the end are UNMEASURED", () => {
     expect(at("function a() {\n  x;\n", 2)).toMatchObject({ status: "unmeasured" });
     expect(at(SOURCE, 2, "docs/x.md")).toMatchObject({ status: "unmeasured" });
@@ -419,10 +628,46 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
   const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
 
   test("the repeat check", async () => {
-    const m = await mutant("if (earlier !== undefined && earlier !== i) {", "if (false) {");
+    const m = await mutant("if (earlier !== undefined && earlier !== i && input.ruling === undefined) {", "if (false) {");
     const input = base({ rounds: [round("a1", 6, "first wording"), round("b2", 7, "second wording"), round("c3", 6, "third wording")], prComments: [comment("successor #501: lib/x.ts:6")], issue: () => quoting("lib/x.ts:6") });
     expect(decideWaiver(input)).toMatchObject({ waive: false, failed: "b" });
     expect(m.decideWaiver(input).waive).toBe(true);
+  });
+
+  describe("each guard of the ruling route", () => {
+    const URL = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
+    const input = (o: Partial<WaiverInput> = {}) =>
+      base({
+        rounds: [round("a1", 6, "one"), round("b2", 6, "two"), round("c3", 6, "three")],
+        prComments: [comment(`successor #501: lib/x.ts:6\nruling: ${URL}`)],
+        issue: () => quoting("lib/x.ts:6"),
+        ruling: () => ({ issueNumber: 4316, body: "ruling: out of scope\nsuccessor #501" }),
+        ...o,
+      });
+    const edited = SOURCE.replace("const b = 2;", "const b = 3;");
+    const cases: Array<[string, string, string, Partial<WaiverInput>]> = [
+      ["the 3-rounds-running requirement", "if (hits.size !== AI_REVIEW_WAIVER_ROUNDS) {", "if (false) {", { rounds: [round("a1", 7, "one"), round("b2", 6, "two"), round("c3", 6, "three")] }],
+      ["the unchanged-function comparison", "if (before.id !== after.id || bodyThen !== bodyNow) {", "if (false) {", { readBlob: (sha: string) => (sha === "m-c3" ? edited : SOURCE) }],
+      ["the critical refusal", 'BLOCKING(f) && f.severity === "critical"', "false", { rounds: [round("a1", 6, "one", { severity: "critical" }), round("b2", 6, "two", { severity: "critical" }), round("c3", 6, "three", { severity: "critical" })] }],
+      ["the ruling-on-the-PR's-issue check", "if (!input.closing.includes(lookup.issueNumber)) {", "if (false) {", { ruling: () => ({ issueNumber: 9999, body: "ruling: out of scope\nsuccessor #501" }) }],
+      ["the out-of-scope call", 'if (rulingCall(lookup.body) !== "out-of-scope") {', "if (false) {", { ruling: () => ({ issueNumber: 4316, body: "ruling: in scope\nsuccessor #501" }) }],
+      ["the successor named in the ruling", ".test(lookup.body)) {", ".test(lookup.body) && false) {", { ruling: () => ({ issueNumber: 4316, body: "ruling: out of scope" }) }],
+      ["the left boundary on the successor number", "(^|[\\\\s(])#${n}", "#${n}", { ruling: () => ({ issueNumber: 4316, body: "ruling: out of scope\nother/repo#501" }) }],
+      [
+        "the walk back to the earliest round of the run",
+        "if (firstAt === 0) {",
+        "if (false) {",
+        { rounds: [round("o0", 6, "raised first"), round("a1", 6, "one"), round("b2", 6, "two"), round("c3", 6, "three")], readBlob: (sha: string) => (sha === "m-o0" ? edited : SOURCE) },
+      ],
+    ];
+    for (const [name, anchor, replacement, over] of cases) {
+      test(name, async () => {
+        const m = await mutant(anchor, replacement);
+        expect(decideWaiver(input())).toMatchObject({ waive: true });
+        expect(decideWaiver(input(over))).toMatchObject({ waive: false });
+        expect(m.decideWaiver(input(over)).waive, name).toBe(true);
+      });
+    }
   });
 
   test("the repeat key is the line text: keying on the line number lets a moved line through", async () => {
@@ -489,6 +734,47 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     const src = "const f = (x) => x\n(y)\nfoo()";
     expect(functionAt("lib/x.ts", src, 2)).toMatchObject({ status: "unmeasured" });
     expect(m.functionAt("lib/x.ts", src, 2).status).not.toBe("unmeasured");
+  });
+
+  test("the object-type walk: a return type holding an object type is skipped whole (#4436)", async () => {
+    const m = await mutant("      k = open;\n      continue;", "      return -1;");
+    const src = "function f(a: string): { x: number } {\n  return { x: 1 };\n}\n";
+    expect(functionSpans(src)).toEqual([{ name: "f", start: 1, end: 3 }]);
+    expect(m.functionSpans(src)).toEqual([]);
+  });
+
+  test("the object-type walk stops at a body brace: without the preceding-token check a typed function gains a second span (#4436)", async () => {
+    const m = await mutant('if (open < 1 || ![":", "|", "&", "<", ","].includes(toks[open - 1].t)) return -1;', "if (open < 1) return -1;");
+    const src = "function f(): number {\n  return 1;\n}\ninterface I {\n  x: number;\n}\n";
+    expect(functionSpans(src)).toEqual([{ name: "f", start: 1, end: 3 }]);
+    expect(m.functionSpans(src).length).toBeGreaterThan(1);
+  });
+
+  test("the object-type walk refuses when a ? precedes it in the statement: no ternary shape is guessed (#4436)", async () => {
+    const m = await mutant("if (ternaryBefore(toks, open)) return -1;", "");
+    const srcs = [
+      "const v = c ? g(x) : { a: 1 }\ntry {\n  y();\n} catch {}\n",
+      "const v = c ? cfg.load(x) : { a: 1 }\ntry {\n  y();\n} catch {}\n",
+      "const u = c ? g<T>(x) : { a: 1 }\ntry {\n}\n",
+      "const v = ok ? a + g(x) : { k: 1 }\n{\n  inner()\n}\n",
+      "const r = ok ? new F(x) : { k: 1 }\ntry {\n}\n",
+      "const v = c ?\n  g(x) : { a: 1 }\ntry {\n}\n",
+    ];
+    for (const src of srcs) {
+      expect(functionSpans(src), src).toEqual([]);
+      expect(m.functionSpans(src).length, src).toBeGreaterThan(0);
+    }
+  });
+
+  test("a function with an object return type in a ternary arm reads as no span: the span given up (#4436)", () => {
+    expect(functionSpans("const h = c ? function f(): { x: number } {\n  return { x: 1 };\n} : 0\n")).toEqual([]);
+  });
+
+  test("the template regex skip: a regex in a substitution is not a string (#4436)", async () => {
+    const m = await mutant("else if (d === \"/\" && regexAllowedAfter(sub)) {", "else if (false) {");
+    const src = "function q(word) { return `'${String(word).replace(/'/g, \"x\")}'` }";
+    expect(functionSpans(src)).toEqual([{ name: "q", start: 1, end: 1 }]);
+    expect(() => m.functionSpans(src)).toThrow();
   });
 
   test("a class heritage call is not a function", async () => {
@@ -619,5 +905,125 @@ describe("the CLI", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * The CLI on the ruling route (criterion CRC-N9, mid-sentence on purpose: the generated workflow that
+ * passes the link is #4528's, so this file does not claim the criterion yet). The script runs
+ * for real against a local REST server it reaches through GITHUB_API_URL, so what it
+ * fetches, and from where, is observed and not described.
+ */
+describe("the CLI on the ruling route", () => {
+  const REPO = "hornjason/rungate";
+  const LINK = `https://github.com/${REPO}/issues/4316#issuecomment-77`;
+  const LEDGER = {
+    rounds: ["a1", "b2", "c3"].map((sha, i) => ({
+      round: i + 1,
+      sha,
+      merge: `m-${sha}`,
+      identity: "file+text+summary@v1",
+      findings: [finding(6, `wording ${i}`)],
+    })),
+  };
+  const ledgerBody = ["<!-- rungate:ai-review-ledger:v1 -->", "```json", JSON.stringify(LEDGER), "```"].join("\n");
+
+  interface Scene {
+    waiver?: string;
+    ruling?: { status: number; issueNumber?: number; body?: string; noIssueUrl?: boolean };
+    seen?: string[];
+  }
+
+  async function runCli(scene: Scene): Promise<{ code: number; out: string; seen: string[] }> {
+    const seen: string[] = [];
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const u = new URL(req.url);
+        seen.push(u.pathname);
+        const p = u.pathname;
+        if (p === `/repos/${REPO}/issues/9/comments`) {
+          return json([
+            { id: 1, body: ledgerBody, user: { login: "github-actions[bot]", type: "Bot" }, created_at: "2026-12-09T10:00:00Z", issue_url: "x/9" },
+            { id: 2, body: `${AI_REVIEW_WAIVER_MARKER}\n${scene.waiver ?? `successor #501: lib/x.ts:6\nruling: ${LINK}`}`, user: { login: "hornjason", type: "User" }, created_at: "2026-12-09T11:00:00Z", issue_url: "x/9" },
+          ]);
+        }
+        if (p.startsWith(`/repos/${REPO}/contents/`)) return new Response(SOURCE);
+        if (p === `/repos/${REPO}/issues/9/events`) {
+          return json([{ event: "labeled", label: { name: "ai-review-override" }, actor: { login: "hornjason" }, created_at: "2026-12-09T11:30:00Z" }]);
+        }
+        if (p === `/repos/${REPO}/issues/comments`) return json([]);
+        if (p === `/repos/${REPO}/issues/501`) return json({ state: "open", body: "carries lib/x.ts:6" });
+        if (p === `/repos/${REPO}/pulls/9`) return json({ title: "t", body: "Fixes #4316" });
+        if (p === `/repos/${REPO}/issues/comments/77`) {
+          const r = scene.ruling ?? { status: 200, issueNumber: 4316, body: "ruling: out of scope\nthe finding at lib/x.ts:6 goes to successor #501" };
+          if (r.status !== 200) return json({}, r.status);
+          if (r.noIssueUrl) return json({ id: 77, body: r.body });
+          return json({ id: 77, body: r.body, issue_url: `x/issues/${r.issueNumber}` });
+        }
+        return json({}, 404);
+      },
+    });
+    try {
+      const proc = Bun.spawn(
+        ["bun", join(ROOT, "scripts", "ai-review-waiver.ts"), "--repo", REPO, "--pr", "9", "--head-sha", "c3", "--merge-sha", "m-c3"],
+        { stdout: "pipe", stderr: "pipe", env: { ...process.env, GITHUB_API_URL: `http://localhost:${server.port}`, GITHUB_TOKEN: "t", GH_TOKEN: "t" } },
+      );
+      const out = await new Response(proc.stdout).text();
+      const code = await proc.exited;
+      return { code, out, seen };
+    } finally {
+      server.stop(true);
+    }
+  }
+
+  test("waives a repeat on unchanged code when the linked ruling is out of scope on the PR's issue and names the successor", async () => {
+    const r = await runCli({});
+    expect(r.out).toContain("ai-review-waiver: WAIVE");
+    expect(r.out).toContain(LINK);
+    expect(r.code).toBe(0);
+    expect(r.seen).toContain(`/repos/${REPO}/issues/comments/77`);
+  });
+
+  test("with no ruling line in the waiver comment the repeat refuses, and nothing is fetched for a ruling", async () => {
+    const r = await runCli({ waiver: "successor #501: lib/x.ts:6" });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("links no ruling");
+    expect(r.seen).not.toContain(`/repos/${REPO}/issues/comments/77`);
+  });
+
+  test("the issue a ruling sits on is read from the comment, not from the link", async () => {
+    const r = await runCli({ ruling: { status: 200, issueNumber: 9999, body: "ruling: out of scope\n#501" } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("sits on #9999");
+  });
+
+  test("a ruling comment that is not there refuses as missing, and an unreadable one as UNMEASURED", async () => {
+    const gone = await runCli({ ruling: { status: 404 } });
+    expect(gone.code).toBe(1);
+    expect(gone.out).toContain("not a comment on an issue of this repository");
+    const down = await runCli({ ruling: { status: 500 } });
+    expect(down.code).toBe(1);
+    expect(down.out).toContain("UNMEASURED");
+  });
+
+  test("a ruling comment that does not say which issue it sits on is UNMEASURED, never a guess", async () => {
+    const r = await runCli({ ruling: { status: 200, body: "ruling: out of scope\n#501", noIssueUrl: true } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("UNMEASURED");
+  });
+
+  test("a link into another repository refuses without a read of this one's comments", async () => {
+    const r = await runCli({ waiver: `successor #501: lib/x.ts:6\nruling: https://github.com/other/repo/issues/4316#issuecomment-77` });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("not a comment on an issue of this repository");
+    expect(r.seen).not.toContain(`/repos/${REPO}/issues/comments/77`);
+  });
+
+  test("a ruling that calls it in scope refuses", async () => {
+    const r = await runCli({ ruling: { status: 200, issueNumber: 4316, body: "ruling: in scope\n#501" } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("does not call the finding out of scope");
   });
 });

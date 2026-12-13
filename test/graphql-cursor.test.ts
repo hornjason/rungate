@@ -25,10 +25,13 @@
  * (`.claude/rules/checks-must-be-able-to-fail.md`). So the property is
  * asserted over the population instead.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { nextCursor } from "../lib/graphql-cursor";
+import { readLiveIssues } from "../lib/live-issues";
+import { readBackCells } from "../scripts/board-mirror";
+import { readOpenIssues, resolveLinkedPullRequests } from "../scripts/board-status-sweep";
 import { sourceFiles } from "../lib/source-census";
 
 describe("SC-2720: a page that cannot say is UNREADABLE, never done", () => {
@@ -122,11 +125,17 @@ describe("SC-2721: no pager advances a cursor on its own", () => {
    * **An equality, not a maximum**: a file leaving the list fails the
    * suite as loudly as one joining it, so clearing a site means deleting
    * its entry in the same commit and the number can only go down
-   * deliberately. None is in the files this pull request touches — those
-   * five are swept — and widening further at round 2 is what
-   * `AGENTS.md` rule 5 exists to stop. They are tracked as a follow-up.
+   * deliberately.
+   *
+   * `scripts/board-status-sweep.ts` stays, on purpose (#4498): its
+   * `requireConnection` reads `hasNextPage` and then `endCursor` to refuse an
+   * unusable page (BS-42 to BS-44), and that refusal is the one place the
+   * pattern still matches. Its three loops decide only through `nextCursor`.
+   * Routing `requireConnection` through it as well would change how
+   * `FIELDS_QUERY`, which never asks for a cursor, is refused — a separate
+   * reading, not this one.
    */
-  const SELF_PAGING = ["lib/live-issues.ts", "scripts/board-mirror.ts", "scripts/board-status-sweep.ts"];
+  const SELF_PAGING = ["scripts/board-status-sweep.ts"];
 
   test("no NEW file advances a cursor from hasNextPage itself", () => {
     const offenders: string[] = [];
@@ -173,10 +182,155 @@ describe("SC-2721: no pager advances a cursor on its own", () => {
   });
 
   test("the pagers that were swept actually call the decider", () => {
-    for (const path of ["lib/board-throughput.ts", "scripts/board-ready.ts", "scripts/work-status.ts"]) {
+    for (const path of [
+      "lib/board-throughput.ts",
+      "scripts/board-ready.ts",
+      "scripts/work-status.ts",
+      "lib/live-issues.ts",
+      "scripts/board-mirror.ts",
+      "scripts/board-status-sweep.ts",
+    ]) {
       expect(readFileSync(join(ROOT, path), "utf-8"), `${path} stopped using the shared decider`).toContain(
         "nextCursor(",
       );
     }
+  });
+});
+
+describe("SC-2721: the three self-paging files refuse a page that cannot say (#4498)", () => {
+  /** The three malformed first pages, plus the well-formed last page as the control. */
+  const MALFORMED: Array<[string, unknown]> = [
+    ["hasNextPage absent", {}],
+    ["hasNextPage true, endCursor null", { hasNextPage: true, endCursor: null }],
+    ["hasNextPage true, endCursor empty", { hasNextPage: true, endCursor: "" }],
+  ];
+  const LAST = { hasNextPage: false, endCursor: null };
+
+  describe("readLiveIssues", () => {
+    const page = (pageInfo: unknown) =>
+      JSON.stringify({
+        data: {
+          repository: {
+            issues: {
+              nodes: [{ number: 1, state: "OPEN", title: "t", body: "" }],
+              pageInfo,
+            },
+          },
+        },
+      });
+
+    for (const [name, pageInfo] of MALFORMED) {
+      test(`${name}: throws on call 1 and does not loop`, async () => {
+        let calls = 0;
+        const exec = () => {
+          calls++;
+          if (calls > 25) throw new Error("stub gave up: the pager is looping");
+          return page(pageInfo);
+        };
+        await expect(readLiveIssues("o/r", false, exec)).rejects.toThrow(/could not be paged/);
+        expect(calls).toBe(1);
+      });
+    }
+
+    test("a cursor that repeats is refused, not followed forever", async () => {
+      let calls = 0;
+      const exec = () => {
+        calls++;
+        if (calls > 25) throw new Error("stub gave up: the pager is looping");
+        return page({ hasNextPage: true, endCursor: "same" });
+      };
+      await expect(readLiveIssues("o/r", false, exec)).rejects.toThrow(/repeated cursor/);
+      expect(calls).toBe(2);
+    });
+
+    test("a well-formed last page is read whole", async () => {
+      const out = await readLiveIssues("o/r", false, () => page(LAST));
+      expect(out.map(i => i.number)).toEqual([1]);
+    });
+  });
+
+  describe("readBackCells", () => {
+    const client = (pageInfo: unknown, counter: { n: number }) =>
+      ({
+        graphql: async () => {
+          counter.n++;
+          if (counter.n > 25) throw new Error("stub gave up: the pager is looping");
+          return {
+            node: { items: { nodes: [{ id: "i1", fieldValueByName: { text: "c" }, status: { name: "Ready" } }], pageInfo } },
+          };
+        },
+      }) as any;
+
+    for (const [name, pageInfo] of MALFORMED) {
+      test(`${name}: throws on call 1`, async () => {
+        const counter = { n: 0 };
+        await expect(readBackCells(client(pageInfo, counter), "P", "F")).rejects.toThrow(/could not be paged/);
+        expect(counter.n).toBe(1);
+      });
+    }
+
+    test("a well-formed last page is read whole", async () => {
+      const cells = await readBackCells(client(LAST, { n: 0 }), "P", "F");
+      expect([...cells.keys()]).toEqual(["i1"]);
+    });
+  });
+
+  describe("the status sweep's loops, driven through fetch", () => {
+    const savedFetch = globalThis.fetch;
+    const savedLog = console.log;
+    afterEach(() => {
+      globalThis.fetch = savedFetch;
+      console.log = savedLog;
+    });
+
+    /** Stub the transport: every call answers with `data`, and gives up at 25. */
+    const stub = (data: unknown): { calls: () => number } => {
+      let n = 0;
+      globalThis.fetch = (async () => {
+        n++;
+        if (n > 25) throw new Error("stub gave up: the pager is looping");
+        return new Response(JSON.stringify({ data }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      return { calls: () => n };
+    };
+    const prs = (pageInfo: unknown) => ({ repository: { pullRequests: { nodes: [], pageInfo } } });
+    const issues = (pageInfo: unknown) => ({
+      repository: {
+        issues: { nodes: [{ id: "I_1", number: 1, title: "t", body: "", milestone: null }], pageInfo },
+      },
+    });
+    const ROW = { number: 7 } as any;
+
+    for (const [name, pageInfo] of MALFORMED) {
+      test(`resolveLinkedPullRequests, ${name}: one fetch, the row left as given`, async () => {
+        const logged: string[] = [];
+        console.log = (...a: unknown[]) => void logged.push(a.join(" "));
+        const s = stub(prs(pageInfo));
+        const out = await resolveLinkedPullRequests("tok", "o/r", [ROW]);
+        expect(s.calls()).toBe(1);
+        expect(out).toEqual([ROW]);
+        expect(logged.join("\n")).toMatch(/UNDECIDABLE/);
+      });
+
+      test(`readOpenIssues, ${name}: refuses after one fetch`, async () => {
+        const s = stub(issues(pageInfo));
+        await expect(readOpenIssues("tok", "o/r")).rejects.toThrow(/UNMEASURED/);
+        expect(s.calls()).toBe(1);
+      });
+    }
+
+    test("readOpenIssues: a well-formed last page is read whole", async () => {
+      stub(issues(LAST));
+      expect((await readOpenIssues("tok", "o/r")).map(i => i.number)).toEqual([1]);
+    });
+
+    test("resolveLinkedPullRequests: a well-formed last page is read whole", async () => {
+      const s = stub(prs(LAST));
+      await resolveLinkedPullRequests("tok", "o/r", [ROW]);
+      expect(s.calls()).toBe(1);
+    });
   });
 });

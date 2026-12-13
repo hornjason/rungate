@@ -92,12 +92,19 @@ function carryGuardImports(dir: string): void {
 // does once it is made in a command of its own. `/tmp` spelled, like the
 // rows it replaces.
 const FIX = mkdtempSync("/tmp/bw-fix-");
+
+// #4460: every fixture directory is made under this fixed scratch root, never
+// under `tmpdir()`. A fleet worker's TMPDIR sits inside `~/.rungate`, a
+// protected tree the guard rightly refuses to treat as scratch (#1175), so a
+// fixture made there reads as a protected write and the rows fail for the
+// session, not for the tree.
+const SCRATCH_ROOT = "/tmp";
 mkdirSync(join(FIX, "hooks"));
 mkdirSync(join(FIX, "cp.d"));
 afterAll(() => rmSync(FIX, { recursive: true, force: true }));
 
 function inScratch(fn: (root: string) => void): void {
-  const root = mkdtempSync(join(tmpdir(), "bw-"));
+  const root = mkdtempSync(join(SCRATCH_ROOT, "bw-"));
   try {
     fn(root);
   } finally {
@@ -758,7 +765,7 @@ describe("#1175 CONTROL: an exemption that cannot be shown refuses", () => {
     // Two commands is the whole attack: link a scratch name at the run store,
     // then write through it. `resolve()` cannot see this — it normalises
     // `..` and stops — so the deepest existing ancestor is realpath'd.
-    const dir = mkdtempSync(join(tmpdir(), "bw-link-"));
+    const dir = mkdtempSync(join(SCRATCH_ROOT, "bw-link-"));
     const link = join(dir, "esc");
     try {
       // Positive control: a plain name in that same scratch directory IS
@@ -823,7 +830,21 @@ describe("#1175: isScratchPath, asserted directly", () => {
   });
 
   test("the platform temp directory is a scratch root whatever it is called", () => {
-    expect(isScratchPath(join(tmpdir(), "p", STATE))).toBe(true);
+    // #4460: set TMPDIR to a directory inside a fixed root, as the #1175 row
+    // below does, so the row never reads the session's own TMPDIR.
+    const before = process.env.TMPDIR;
+    const inside = mkdtempSync(join(SCRATCH_ROOT, "bw-platform-"));
+    try {
+      process.env.TMPDIR = inside;
+      // The platform's own answer, read after TMPDIR is set: it must name a
+      // scratch root. (os.tmpdir() reads TMPDIR at call time.)
+      expect(tmpdir()).toBe(inside);
+      expect(isScratchPath(join(tmpdir(), "p", STATE))).toBe(true);
+    } finally {
+      if (before === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = before;
+      rmSync(inside, { recursive: true, force: true });
+    }
   });
 
   test("TMPDIR is read at call time, but it can only SELECT a fixed root", () => {
@@ -952,8 +973,8 @@ describe("#1175 review: a link made by the same command voids the exemption", ()
     // Executed rather than asserted: a write through a link lands at the
     // link's target. Proved with a harmless filename, because the live
     // BashWriteGuard refuses the real one — correctly.
-    const dir = mkdtempSync(join(tmpdir(), "bw-tgt-"));
-    const link = join(mkdtempSync(join(tmpdir(), "bw-src-")), "esc");
+    const dir = mkdtempSync(join(SCRATCH_ROOT, "bw-tgt-"));
+    const link = join(mkdtempSync(join(SCRATCH_ROOT, "bw-src-")), "esc");
     try {
       symlinkSync(dir, link);
       writeFileSync(join(link, "SENTINEL"), "through");
@@ -1558,7 +1579,7 @@ describe("#1411 WITNESS: a link made by a verb that is not `ln`", () => {
    * bytes instead.
    */
   test("every spelling of a non-ASCII symlink name reaches the same verdict", () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "bw-ansi-")));
+    const dir = realpathSync(mkdtempSync(join(SCRATCH_ROOT, "bw-ansi-")));
     try {
       symlinkSync("/usr", join(dir, "café")); // stands in for the run store
       const write = (name: string) => decideBashWrite(`echo '{}' > ${dir}/${name}/${STATE}`).blocked;
@@ -1622,8 +1643,8 @@ describe("#1175 review round 3: a glob in a DIRECTORY component", () => {
     // Both halves executed. The link makes the directory resolve out of
     // scratch, and the basename glob does not prevent that being seen — which
     // is why the refusal is scoped to the directory part.
-    const src = mkdtempSync(join(tmpdir(), "bw-glob-"));
-    const out = mkdtempSync(join(tmpdir(), "bw-out-"));
+    const src = mkdtempSync(join(SCRATCH_ROOT, "bw-glob-"));
+    const out = mkdtempSync(join(SCRATCH_ROOT, "bw-out-"));
     try {
       expect(isScratchPath(join(src, "*.json"))).toBe(true); // a real scratch dir
       symlinkSync("/usr", join(src, "syma")); // now link it out of scratch
@@ -2027,7 +2048,7 @@ describe("#1249 WITNESS: an escaped BACKSLASH inside double quotes is a pair", (
     // Without this row the three above only assert that two readers of a
     // string disagree. `bash -n` says the spelling parses; this says the
     // second command is reached and has its effect.
-    const dir = mkdtempSync(join(tmpdir(), "bw1249-"));
+    const dir = mkdtempSync(join(SCRATCH_ROOT, "bw1249-"));
     try {
       const victim = join(dir, "victim.txt");
       // late-env-ok: the child is `echo` and `cp` under bash, which read no
@@ -2731,7 +2752,7 @@ describe("#1239 BATTERY: an escaped quote must not swallow the redirect", () => 
 
   /** Does bash run this row, and does it reach the redirect? */
   function execute(prefix: string): { runs: boolean; stderr: string } {
-    const dir = mkdtempSync(join(tmpdir(), "bwg-1239-"));
+    const dir = mkdtempSync(join(SCRATCH_ROOT, "bwg-1239-"));
     try {
       const victim = join(dir, STATE);
       const script = join(dir, "payload.sh");
@@ -2860,7 +2881,16 @@ describe("#1239 BATTERY: an escaped quote must not swallow the redirect", () => 
  * written the escape; that is the same position #1270 was in.
  */
 describe("#1277 WITNESS: a computed destination that leaves no non-scratch literal", () => {
-  const RUN2 = `${process.env.HOME}/.rungate/run`;
+  // Built from LIVE, never from HOME: the interpreter-body arm only sees a
+  // write mode within a fixed window of the path, so a HOME of 40+ characters
+  // (agent-test's fixture HOME is 74 on macOS) moved this row's "w" out of
+  // sight and turned it red (#4357). The destination's location never decided
+  // it, only its length.
+  // The refusal is therefore the window's, not the run store's: the CONCESSION
+  // row below certifies that a replacement longer than the window is allowed
+  // (ADR-027 decision 3). The test after the table pins that this row stays
+  // on the refused side of that line.
+  const RUN2 = `${LIVE}/.rungate/run`;
   const escapes: [string, string][] = [
     [
       "a heredoc, which had no body gate at all",
@@ -2882,6 +2912,11 @@ describe("#1277 WITNESS: a computed destination that leaves no non-scratch liter
 
   test.each(escapes)("%s is refused", (_n, cmd) => {
     expect(decideBashWrite(cmd).blocked, cmd).toBe(true);
+  });
+
+  test("MECHANISM: the heredoc witness keeps its replacement shorter than the CONCESSION row", () => {
+    // 40 is the replacement length the CONCESSION row proves is past the window.
+    expect(RUN2.length).toBeLessThan(40);
   });
 
   test("MECHANISM: programBody keeps inner quoting, which dequote destroys", () => {
@@ -3434,7 +3469,7 @@ describe("#1367: a program that calls a link function names every path (Jason, o
 describe("#1367 BYPASS 4: a link whose NAME is a source operand's basename", () => {
   // `ln -s V DIR/` and `ln -s V -t DIR` name the link after `V`'s basename.
   // When DIR is the scratch root, no word spells the chain directory at all.
-  const ROOT = tmpdir();
+  const ROOT = SCRATCH_ROOT;
   const name = "bw1367-root-esc";
   const V = `${process.env.HOME}/.rungate/${name}`;
   const write = `mkdir -p ${ROOT}/${name} && echo '{}' > ${ROOT}/${name}/${STATE}`;
@@ -3794,6 +3829,11 @@ describe("#2858: an interpreter body naming a protected artifact beside a write 
       // a path bound to a name, written through it more than the window later
       // (the assignment readers that followed it were deleted with the rest)
       `python3 -c "p = '${LIVE}/${STATE}'${"\nx = 1".repeat(20)}\nopen(p, 'w').write('{}')"`,
+      // the #1277 heredoc with a fixed replacement longer than the window
+      // between the path and the mode: the same row that is refused with a
+      // short replacement is allowed once the replacement is long (#4357:
+      // a long HOME used to make this trade by accident)
+      `python3 <<'PY'\nopen("/tmp/x/${STATE}".replace("/tmp/x", "${LIVE}/${"d".repeat(40)}/.rungate/run"), "w").write("{}")\nPY`,
     ]) expect(decideBashWrite(cmd).blocked, cmd).toBe(false);
   });
 
@@ -4012,7 +4052,7 @@ describe("#2859: an accident guard, sized and judged by the real directory", () 
   // link before a `..` was never looked at. A fixture never needs `..`.
   test("a path with a .. component has no scratch exemption", () => {
     inScratch(base => {
-      const away = mkdtempSync(join(tmpdir(), "bw-away-"));
+      const away = mkdtempSync(join(SCRATCH_ROOT, "bw-away-"));
       try {
         mkdirSync(join(away, "inner"));
         symlinkSync(join(away, "inner"), join(base, "l"));
