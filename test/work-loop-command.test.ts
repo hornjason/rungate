@@ -511,7 +511,7 @@ describe("#4546: every push to a pull request with an armed merge disarms it fir
         expect(s).toContain(DISARM);
         expect(s, "the disarm is tied to a push").toMatch(/Before any push to a pull request whose merge is armed, disarm it: `gh pr merge <PR> --disable-auto`/);
         expect(s, "the old arming is the hazard").toMatch(/`--match-head-commit` is read only when the merge is armed/);
-        expect(s, "after the push the pin is redone on the new head").toMatch(/pin again from the top of this step: `[^`]*verify-merge-ref[^`]*` on the new head, then arm with that head/);
+        expect(s, "after the push the pin is redone on the new head").toMatch(/pin again from the top of this step: `[^`]*verify-merge-ref --pr <PR>` on the new head, then arm with that head/);
       });
       test("the blocking-finding push point disarms first", () => {
         expect(step7(get())).toMatch(/A blocking finding: disarm, push the fix, arm again, then reply and resolve/);

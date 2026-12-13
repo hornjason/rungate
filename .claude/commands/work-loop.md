@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: f4a64d71e92404ea
+generated-sha: 5be292f59c933138
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -66,7 +66,7 @@ remote.
 7. **Merge pinned:** `bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
-   Before any push to a pull request whose merge is armed, disarm it: `gh pr merge <PR> --disable-auto`. GitHub keeps auto-merge armed across a push, and `--match-head-commit` is read only when the merge is armed, so the old arming could merge a new head that `verify-merge-ref` never checked. After the push, pin again from the top of this step: `bun bin/rungate.ts verify-merge-ref` on the new head, then arm with that head.
+   Before any push to a pull request whose merge is armed, disarm it: `gh pr merge <PR> --disable-auto`. GitHub keeps auto-merge armed across a push, and `--match-head-commit` is read only when the merge is armed, so the old arming could merge a new head that `verify-merge-ref` never checked. After the push, pin again from the top of this step: `bun bin/rungate.ts verify-merge-ref --pr <PR>` on the new head, then arm with that head.
    A release PR (the guide puts `ai-review-override` on it) merges by hand and never with `--auto`: pin it with `bun bin/rungate.ts verify-merge-ref --pr <PR> --by-hand`, then merge in the mode the repository's release guide names for it. When the tag sits on the release branch's commit that is `gh pr merge <PR> --merge --match-head-commit <sha>`, because a squash leaves that commit off main and the release cannot be published from it; where the guide says `--squash`, as for a final, it is that.
    A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
    `ai-review` check with no `Important` thread is carried replies, not a finding: reply to each thread, then `gh run rerun`
