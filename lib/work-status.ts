@@ -861,8 +861,12 @@ export interface EtagEntry {
   body: unknown[];
   /** The `rel="next"` URL the 200 carried: a 304 need not repeat the Link header. */
   next?: string | null;
+  /** When a run last read this page (200 or 304), in ms. An entry with none is dropped on save. */
+  seen?: number;
 }
 export type EtagCache = Map<string, EtagEntry>;
+/** Days a page may go unread before a save drops it (#4518). Every page a run reads is re-stamped, so only pages no run reads age out. */
+export const ETAG_KEEP_DAYS = 3;
 /** What a run spent: pages fetched in full, and pages a 304 confirmed. */
 export interface ConditionalStats {
   fetched: number;
@@ -942,15 +946,26 @@ export function loadEtagCache(file: string | null): EtagCache {
   return cache;
 }
 
-/** Write the cache beside its final name and rename, so a reader never sees half a file. Best effort: a failed write costs the next run its 304s, nothing else. */
-export function saveEtagCache(file: string, cache: EtagCache): void {
+/**
+ * Write the cache beside its final name and rename, so a reader never sees half a file.
+ * Only entries read within `ETAG_KEEP_DAYS` are kept: an unstamped one (an old file's) or
+ * a page no run has read lately is dead weight, and #4518's file grew to 2.1 GB of them
+ * until one run's new pages made it too large to serialize. Returns `null` once written,
+ * or the reason it could not be: a failed write costs the next run its 304s, and the
+ * caller says so rather than swallow it.
+ */
+export function saveEtagCache(file: string, cache: EtagCache, now = Date.now()): string | null {
   try {
+    const oldest = now - ETAG_KEEP_DAYS * 86_400_000;
+    const kept: Record<string, EtagEntry> = {};
+    for (const [k, e] of cache) if (typeof e.seen === "number" && e.seen >= oldest) kept[k] = e;
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(Object.fromEntries(cache)));
+    writeFileSync(tmp, JSON.stringify(kept));
     renameSync(tmp, file);
-  } catch {
-    /* see above */
+    return null;
+  } catch (e) {
+    return (e instanceof Error && e.message) || String(e);
   }
 }
 
@@ -994,12 +1009,14 @@ export async function conditionalList(
       nextRaw = linked ?? cached.next ?? null;
       // Write a newly seen successor back, so a later 304 with no Link keeps it.
       if (linked && linked !== cached.next) cache.set(url, { ...cached, next: linked });
+      // Stamp the entry the cache holds now, so the save keeps a page a run read.
+      cache.get(url)!.seen = Date.now();
     } else if (r.ok) {
       body = (await r.json()) as unknown[];
       stats.fetched++;
       nextRaw = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1] ?? null;
       const etag = r.headers.get("etag");
-      if (etag) cache.set(url, { etag, body, next: nextRaw });
+      if (etag) cache.set(url, { etag, body, next: nextRaw, seen: Date.now() });
       else cache.delete(url);
     } else {
       const spent = rateLimitReading(r.status, r.headers);
