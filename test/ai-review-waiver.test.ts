@@ -907,3 +907,123 @@ describe("the CLI", () => {
     }
   });
 });
+
+/**
+ * The CLI on the ruling route (criterion CRC-N9, mid-sentence on purpose: the generated workflow that
+ * passes the link is #4528's, so this file does not claim the criterion yet). The script runs
+ * for real against a local REST server it reaches through GITHUB_API_URL, so what it
+ * fetches, and from where, is observed and not described.
+ */
+describe("the CLI on the ruling route", () => {
+  const REPO = "hornjason/rungate";
+  const LINK = `https://github.com/${REPO}/issues/4316#issuecomment-77`;
+  const LEDGER = {
+    rounds: ["a1", "b2", "c3"].map((sha, i) => ({
+      round: i + 1,
+      sha,
+      merge: `m-${sha}`,
+      identity: "file+text+summary@v1",
+      findings: [finding(6, `wording ${i}`)],
+    })),
+  };
+  const ledgerBody = ["<!-- rungate:ai-review-ledger:v1 -->", "```json", JSON.stringify(LEDGER), "```"].join("\n");
+
+  interface Scene {
+    waiver?: string;
+    ruling?: { status: number; issueNumber?: number; body?: string; noIssueUrl?: boolean };
+    seen?: string[];
+  }
+
+  async function runCli(scene: Scene): Promise<{ code: number; out: string; seen: string[] }> {
+    const seen: string[] = [];
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const u = new URL(req.url);
+        seen.push(u.pathname);
+        const p = u.pathname;
+        if (p === `/repos/${REPO}/issues/9/comments`) {
+          return json([
+            { id: 1, body: ledgerBody, user: { login: "github-actions[bot]", type: "Bot" }, created_at: "2026-12-09T10:00:00Z", issue_url: "x/9" },
+            { id: 2, body: `${AI_REVIEW_WAIVER_MARKER}\n${scene.waiver ?? `successor #501: lib/x.ts:6\nruling: ${LINK}`}`, user: { login: "hornjason", type: "User" }, created_at: "2026-12-09T11:00:00Z", issue_url: "x/9" },
+          ]);
+        }
+        if (p.startsWith(`/repos/${REPO}/contents/`)) return new Response(SOURCE);
+        if (p === `/repos/${REPO}/issues/9/events`) {
+          return json([{ event: "labeled", label: { name: "ai-review-override" }, actor: { login: "hornjason" }, created_at: "2026-12-09T11:30:00Z" }]);
+        }
+        if (p === `/repos/${REPO}/issues/comments`) return json([]);
+        if (p === `/repos/${REPO}/issues/501`) return json({ state: "open", body: "carries lib/x.ts:6" });
+        if (p === `/repos/${REPO}/pulls/9`) return json({ title: "t", body: "Fixes #4316" });
+        if (p === `/repos/${REPO}/issues/comments/77`) {
+          const r = scene.ruling ?? { status: 200, issueNumber: 4316, body: "ruling: out of scope\nthe finding at lib/x.ts:6 goes to successor #501" };
+          if (r.status !== 200) return json({}, r.status);
+          if (r.noIssueUrl) return json({ id: 77, body: r.body });
+          return json({ id: 77, body: r.body, issue_url: `x/issues/${r.issueNumber}` });
+        }
+        return json({}, 404);
+      },
+    });
+    try {
+      const proc = Bun.spawn(
+        ["bun", join(ROOT, "scripts", "ai-review-waiver.ts"), "--repo", REPO, "--pr", "9", "--head-sha", "c3", "--merge-sha", "m-c3"],
+        { stdout: "pipe", stderr: "pipe", env: { ...process.env, GITHUB_API_URL: `http://localhost:${server.port}`, GITHUB_TOKEN: "t", GH_TOKEN: "t" } },
+      );
+      const out = await new Response(proc.stdout).text();
+      const code = await proc.exited;
+      return { code, out, seen };
+    } finally {
+      server.stop(true);
+    }
+  }
+
+  test("waives a repeat on unchanged code when the linked ruling is out of scope on the PR's issue and names the successor", async () => {
+    const r = await runCli({});
+    expect(r.out).toContain("ai-review-waiver: WAIVE");
+    expect(r.out).toContain(LINK);
+    expect(r.code).toBe(0);
+    expect(r.seen).toContain(`/repos/${REPO}/issues/comments/77`);
+  });
+
+  test("with no ruling line in the waiver comment the repeat refuses, and nothing is fetched for a ruling", async () => {
+    const r = await runCli({ waiver: "successor #501: lib/x.ts:6" });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("links no ruling");
+    expect(r.seen).not.toContain(`/repos/${REPO}/issues/comments/77`);
+  });
+
+  test("the issue a ruling sits on is read from the comment, not from the link", async () => {
+    const r = await runCli({ ruling: { status: 200, issueNumber: 9999, body: "ruling: out of scope\n#501" } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("sits on #9999");
+  });
+
+  test("a ruling comment that is not there refuses as missing, and an unreadable one as UNMEASURED", async () => {
+    const gone = await runCli({ ruling: { status: 404 } });
+    expect(gone.code).toBe(1);
+    expect(gone.out).toContain("not a comment on an issue of this repository");
+    const down = await runCli({ ruling: { status: 500 } });
+    expect(down.code).toBe(1);
+    expect(down.out).toContain("UNMEASURED");
+  });
+
+  test("a ruling comment that does not say which issue it sits on is UNMEASURED, never a guess", async () => {
+    const r = await runCli({ ruling: { status: 200, body: "ruling: out of scope\n#501", noIssueUrl: true } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("UNMEASURED");
+  });
+
+  test("a link into another repository refuses without a read of this one's comments", async () => {
+    const r = await runCli({ waiver: `successor #501: lib/x.ts:6\nruling: https://github.com/other/repo/issues/4316#issuecomment-77` });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("not a comment on an issue of this repository");
+    expect(r.seen).not.toContain(`/repos/${REPO}/issues/comments/77`);
+  });
+
+  test("a ruling that calls it in scope refuses", async () => {
+    const r = await runCli({ ruling: { status: 200, issueNumber: 4316, body: "ruling: in scope\n#501" } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("does not call the finding out of scope");
+  });
+});
