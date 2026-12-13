@@ -185,14 +185,13 @@ describe("ai-review-answered: the decision", () => {
     ];
     for (const threadsReason of reasons) {
       const text = describe_(answeredStatus({ trigger: "review", threads: null, threadsReason, head: COVERED, headSha: HEAD }));
-      expect(text.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+      expect(text.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
       expect(text.endsWith("…. Re-run to clear.")).toBe(true);
     }
     const ledger = describe_(
       answeredStatus({ trigger: "review", threads: [], head: { completedConclusions: ["success"], roundMeasured: false, ledgerUnread: "y".repeat(300) }, headSha: HEAD }),
     );
-    expect(ledger.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
-    expect(ledger.endsWith("…. Re-run to clear.")).toBe(true);
+    expect(ledger.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);    expect(ledger.endsWith("…. Re-run to clear.")).toBe(true);
   });
 
   test("three run conclusions keep the whole unchanged-diff remedy", () => {
@@ -204,7 +203,7 @@ describe("ai-review-answered: the decision", () => {
         headSha: HEAD,
       }),
     );
-    expect(text.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+    expect(text.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
     expect(text.endsWith("Push an unchanged-diff commit; a re-run replays the same merge commit.")).toBe(true);
   });
 

@@ -2514,7 +2514,7 @@ export function describeWithRemedy(lead: string, variable: string, remedy: strin
   const whole = `${lead}${variable}${remedy}`;
   if (whole.length <= AI_REVIEW_ANSWERED_DESCRIPTION_MAX) return whole;
   const room = AI_REVIEW_ANSWERED_DESCRIPTION_MAX - lead.length - remedy.length - 1;
-  if (room < 1) return cutDescription(whole);
+  if (room < 0) return cutDescription(whole);
   return `${lead}${variable.slice(0, room)}…${remedy}`;
 }
 
