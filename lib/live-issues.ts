@@ -19,6 +19,7 @@
 import { phaseInFamily } from "./spec-placement";
 import type { DepIssue } from "./spec-deps";
 import { resolveGitHubToken } from "./github";
+import { nextCursor } from "./graphql-cursor";
 
 /**
  * Page size, for the issue list and for each issue's blocker connection.
@@ -307,8 +308,17 @@ export async function readLiveIssues(
         ...(typeof n.createdAt === "string" ? { createdAt: n.createdAt } : {}),
       });
     }
-    if (!page.pageInfo.hasNextPage) return out;
-    after = page.pageInfo.endCursor;
+    // The decider, not `hasNextPage`: a page that cannot say whether more
+    // exist is a refusal here, never the last page (SC-2721).
+    const next = nextCursor(page.pageInfo);
+    if (next.kind === "done") return out;
+    if (next.kind === "unreadable") {
+      throw new Error(`the issue list's page could not be paged: ${next.why}`);
+    }
+    if (next.cursor === after) {
+      throw new Error(`the issue list's page repeated cursor ${next.cursor}, so paging cannot advance`);
+    }
+    after = next.cursor;
   }
 }
 

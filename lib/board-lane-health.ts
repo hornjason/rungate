@@ -215,6 +215,17 @@ export interface LaneCensus {
    */
   readonly openAssigned: number;
   /**
+   * #4475, SC-2730: of `openAssigned`, the issues whose card is in In review
+   * and that an open pull request declares it closes. The lane's own exit is
+   * "a linked PR becomes ready for review", so these left In progress
+   * correctly and are not owed to it: In progress is judged against
+   * `openAssigned - assignedInReview`. A card in In review that no open pull
+   * request declares is NOT subtracted, so it still reads as missing from
+   * In progress (and `handPlacedInReview` names it). Absent, the row is
+   * judged against `openAssigned` alone.
+   */
+  readonly assignedInReview?: number;
+  /**
    * Issues **on this board** closed as `NOT_PLANNED` or `DUPLICATE`, or
    * `null` when the count could not be taken.
    *
@@ -411,7 +422,12 @@ function target(lane: string, c: LaneCensus): { against: number | null; label: s
     };
   }
   if (lane === "In progress") {
-    return { against: c.openAssigned, label: "on this board are open and assigned" };
+    const parked = c.assignedInReview ?? 0;
+    if (parked <= 0) return { against: c.openAssigned, label: "on this board are open and assigned" };
+    return {
+      against: c.openAssigned - parked,
+      label: `on this board are open, assigned and not in review (${parked} more are in In review with an open pull request)`,
+    };
   }
   if (lane === "Cancelled") {
     return {
@@ -420,6 +436,25 @@ function target(lane: string, c: LaneCensus): { against: number | null; label: s
     };
   }
   return undefined;
+}
+
+/**
+ * #4475: how many open, assigned issues on the board sit in In review with an
+ * open pull request declaring it closes them. Only the declared ones: a card
+ * hand-placed in In review stays in the In progress denominator.
+ */
+export function assignedInReviewCount(
+  open: readonly { number: number; pull_request?: unknown; assignees?: readonly unknown[] | null }[],
+  status: ReadonlyMap<number, string>,
+  declaredClosing: ReadonlySet<number>,
+): number {
+  return open.filter(
+    i =>
+      !i.pull_request &&
+      (i.assignees ?? []).length > 0 &&
+      status.get(i.number) === "In review" &&
+      declaredClosing.has(i.number),
+  ).length;
 }
 
 /**

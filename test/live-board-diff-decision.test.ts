@@ -117,6 +117,54 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     expect(liveBoardDecision(readLiveBoardDiff(git, "origin/main...HEAD", "")).run).toBe(false);
   });
 
+  test("#4497: with no event and a reader of the checkout, the diff is the merge base against the working tree, untracked files included", () => {
+    const goodPlan = JSON.stringify({ stages: [{ items: [{ id: "B1", verify: "bun bin/rungate.ts board-conformance --produce" }] }] });
+    const editedPlan = JSON.stringify({ stages: [{ items: [{ id: "B1", verify: "bun bin/rungate.ts board-conformance --produce --x" }] }] });
+    /** `changed` is what `git diff <base>` lists, `untracked` what `git ls-files --others` lists, `basePlan` the plan at the base. */
+    const stub = (changed: string, untracked: string, basePlan = goodPlan): GitRun => (a) => {
+      if (a[0] === "merge-base") return { status: 0, stdout: "b089c963ffff\n" };
+      if (a[0] === "diff") return a.includes("b089c963ffff") ? { status: 0, stdout: changed } : { status: 128, stdout: "" };
+      if (a[0] === "ls-files") return { status: 0, stdout: untracked };
+      if (a[0] === "show") return { status: 0, stdout: basePlan };
+      return { status: 128, stdout: "" };
+    };
+    const disk = (plan: string | null) => (p: string) => (p === "project-state.json" ? plan : null);
+    const read = (g: GitRun, plan: string | null = goodPlan) => liveBoardDecision(readLiveBoardDiff(g, "origin/main...HEAD", "", disk(plan)));
+
+    const edited = read(stub("lib/board-mirror.ts\0", ""));
+    expect(edited.run, "an uncommitted board file did not run the items").toBe(true);
+    expect(edited.why).toContain("lib/board-mirror.ts");
+    const untracked = read(stub("", ".github/workflows/board-live-readings.yml\0"));
+    expect(untracked.run, "an untracked board workflow did not run the items").toBe(true);
+    const clean = read(stub("lib/local-test-budget.ts\0", "scratch.txt\0"));
+    expect(clean.run).toBe(false);
+    expect(clean.why).toContain("SKIPPED");
+    expect(clean.why).toContain("the merge base to the working tree, untracked files included at b089c963, 2 file(s)");
+    expect(read(stub("", "")).why, "an empty change set").toContain("is empty");
+    // The plan is read from disk: a live verify edited only there runs the items; an untouched one does not.
+    expect(read(stub("project-state.json\0", ""), editedPlan).run, "a live verify edited on disk was skipped").toBe(true);
+    expect(read(stub("project-state.json\0", ""), goodPlan).run).toBe(false);
+    expect(read(stub("project-state.json\0", ""), null).why, "an unreadable plan").toContain("could not be read from the working tree");
+    // A failed git call or a missing merge base also runs them.
+    expect(read(() => ({ status: 128, stdout: "" })).why).toContain("no merge base");
+    expect(read((a) => (a[0] === "merge-base" ? { status: 1, stdout: "" } : { status: 0, stdout: "x\0" })).why).toContain("no merge base");
+    expect(read((a) => (a[0] === "diff" ? { status: 128, stdout: "" } : stub("docs/a.md\0", "")(a))).why, "a failed git diff").toContain("exited 128");
+    expect(read((a) => (a[0] === "ls-files" ? { status: 128, stdout: "" } : stub("docs/a.md\0", "")(a))).why, "a failed ls-files").toContain("git ls-files exited 128");
+    // A deleted plan file is listed by git diff but cannot be read from disk.
+    expect(read(stub("project-state.json\0", ""), null).run, "a deleted plan skipped").toBe(true);
+    // With a pull_request event the reader is ignored: the committed range is read, and `diff <base>` is never asked for.
+    const calls: string[][] = [];
+    const prGit: GitRun = (a) => {
+      calls.push(a);
+      return a[0] === "merge-base" ? { status: 0, stdout: "abc\n" } : { status: 0, stdout: "docs/a.md\0" };
+    };
+    const pr = liveBoardDecision(readLiveBoardDiff(prGit, "origin/main...HEAD", "pull_request", disk(editedPlan)));
+    expect(pr.why).toContain("origin/main...HEAD at abc, 1 file(s)");
+    expect(calls.some((a) => a[0] === "ls-files")).toBe(false);
+    // With no reader the committed range is read as before.
+    expect(liveBoardDecision(readLiveBoardDiff(prGit, "origin/main...HEAD", "")).why).toContain("origin/main...HEAD at abc");
+  });
+
   test("SC-2839: the plan keeps the live items only when the diff changes a live item's command", () => {
     const planOf = (verify: string, session = "s1") =>
       JSON.stringify({ sessions: [session], stages: [{ items: [{ id: "B1", verify }, { id: "Z1", verify: "true" }] }] });

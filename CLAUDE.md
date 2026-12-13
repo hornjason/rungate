@@ -49,7 +49,9 @@ If you skip any step, the session is invalid.
   state document, and the collection guard (#178, SC-413) refuses a whole run
   when a worktree reports a file no sub-issue claimed (#296 lost four worktrees
   that way). If one needs updating, say so in your findings as prose and let
-  the DA write it.
+  the DA write it. **One exception:** a release PR's worker writes
+  `SUCCESS.md`'s `Distribution standing` line, and nothing else in that file,
+  as `docs/guides/RELEASING.md` step 3 says.
 - **SCs without tests are wishes** — add the test in the same session you add the SC.
 
 ## Non-goals

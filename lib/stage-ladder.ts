@@ -156,6 +156,7 @@ export const BOARD_PIPELINE_FILES: readonly string[] = [
   "lib/finding-jury.ts",
   "lib/frontmatter.ts",
   "lib/git-isolation.ts",
+  "lib/graphql-cursor.ts",
   "lib/github.ts",
   "lib/harness-identity.ts",
   "lib/install-integrity.ts",
@@ -246,6 +247,37 @@ export function liveBoardDecision(d: DiffReading): LiveBoardDecision {
 /** One git invocation's result, as the reader needs it: injected so a test can plant either side. */
 export type GitRun = (args: string[]) => { status: number | null; stdout: string };
 
+/** Reads a file of the checkout from disk, or `null` when it cannot be read. */
+export type WorkingTreeReader = (path: string) => string | null;
+
+/** The range label an agent-test reading prints. */
+export const WORKING_TREE_RANGE = "the merge base to the working tree, untracked files included";
+
+/**
+ * The diff a pull request cut from this checkout will carry: the working tree against the
+ * merge base, plus untracked files git does not ignore, and the plan from disk (#4497). Every
+ * way of not reading it is `read: false`, which runs the items.
+ */
+function readWorkingTreeDiff(git: GitRun, workingTree: WorkingTreeReader): DiffReading {
+  const mb = git(["merge-base", "origin/main", "HEAD"]);
+  const base = mb.stdout.trim();
+  if (mb.status !== 0 || base === "") return { read: false, why: "no merge base with origin/main" };
+  const changed = git(["diff", "--name-only", "-z", "--no-renames", base]);
+  if (changed.status !== 0) return { read: false, why: `git diff ${base.slice(0, 8)} exited ${changed.status}` };
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard"]);
+  if (untracked.status !== 0) return { read: false, why: `git ls-files exited ${untracked.status}` };
+  const files = [...new Set([...changed.stdout.split("\0"), ...untracked.stdout.split("\0")].filter((l) => l !== ""))];
+  if (files.length === 0) return { read: false, why: "the merge base to the working tree is empty, so there is no pull request's diff" };
+  let planVerifyChanged = false;
+  if (files.includes(PLAN_FILE)) {
+    const now = workingTree(PLAN_FILE);
+    if (now === null) return { read: false, why: `${PLAN_FILE} could not be read from the working tree` };
+    const old = git(["show", `${base}:${PLAN_FILE}`]);
+    planVerifyChanged = liveVerifyChanged(old.status === 0 ? old.stdout : null, now);
+  }
+  return { read: true, range: WORKING_TREE_RANGE, base, files, planVerifyChanged };
+}
+
 /**
  * Read the pull request's diff against main and decide. Every way of not
  * reading it is `read: false`, which {@link liveBoardDecision} runs: a
@@ -255,18 +287,22 @@ export type GitRun = (args: string[]) => { status: number | null; stdout: string
  * request's. ADR-042 Decision 4 limits the skip to pull requests; the push and
  * release skips are Decision 1's and another change's. Renames are listed as a
  * delete and an add, so a board file moved away still counts. The plan is read
- * from HEAD, the same commits the diff is, never from the working tree.
+ * from HEAD, the same commits the diff is, never from the working tree (except an agent-test run, which reads it from disk: `readWorkingTreeDiff`).
  */
 export function readLiveBoardDiff(
   git: GitRun,
   range = "origin/main...HEAD",
   event: string | undefined = process.env.GITHUB_EVENT_NAME,
+  workingTree?: WorkingTreeReader,
 ): DiffReading {
   // A CI run that is not a pull request (a release tag cut from a release branch reads a
   // non-empty diff with no board path) is not what Decision 4 lets skip: it runs the items.
   if (event !== undefined && event !== "" && event !== "pull_request") {
     return { read: false, why: `the run is a ${event} event, not a pull request` };
   }
+  // An agent-test run (#4497): no CI event and a reader of the checkout, so the diff is what the
+  // pull request will carry, committed or not.
+  if (workingTree !== undefined && (event === undefined || event === "")) return readWorkingTreeDiff(git, workingTree);
   const names = git(["diff", "--name-only", "-z", "--no-renames", range]);
   if (names.status !== 0) return { read: false, why: `git diff ${range} exited ${names.status}` };
   const mb = git(["merge-base", "origin/main", "HEAD"]);

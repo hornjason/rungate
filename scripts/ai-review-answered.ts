@@ -274,9 +274,9 @@ export function headReviewState(listJson: string): { state: "finished" | "unfini
   try {
     list = JSON.parse(listJson).workflow_runs;
   } catch {
-    return { reason: "the list of the head's AI Review runs was not readable" };
+    return { reason: "run list not readable" };
   }
-  if (!Array.isArray(list)) return { reason: "the list of the head's AI Review runs was not readable" };
+  if (!Array.isArray(list)) return { reason: "run list not readable" };
   const runs = list.filter(r => r?.name === AI_REVIEW_WORKFLOW_NAME);
   if (runs.length === 0) return { state: "unfinished", why: "no AI Review run exists for it yet" };
   const open = runs.filter(r => r?.status !== "completed");
@@ -284,17 +284,46 @@ export function headReviewState(listJson: string): { state: "finished" | "unfini
   return { state: "finished", why: "" };
 }
 
+/** What to do about an unread head: this run re-reads, AI Review needs nothing (#4490). */
+const UNREAD_REMEDY = "Re-run this ai-review-answered run to clear (it re-reads; AI Review itself needs no re-run).";
+
+/** Seconds-scale wait before the one second try of a failed run listing (#4490). */
+const LISTING_RETRY_WAIT_MS = 2000;
+
+/** What a failed gh call says: the first line of its stderr (120 characters), else `gh exited <code>`. */
+export function ghFailureCause(r: { status: number | null; stderr?: string | null }): string {
+  const first = (r.stderr ?? "").split("\n").map(l => l.trim()).find(l => l !== "") ?? "";
+  if (first !== "") return first.length > 120 ? first.slice(0, 120) : first;
+  return `gh exited ${r.status ?? "without a code"}`;
+}
+
+/**
+ * The head's AI Review run listing. One failure is tried once more after a
+ * short wait; a second one is unread, and names gh's cause (#4490). A listing
+ * that succeeds the first time makes exactly one call.
+ */
+function listHeadRuns(repo: string, sha: string): { stdout: string } | { reason: string } {
+  const args = ["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`];
+  let runs = gh(args);
+  if (runs.status !== 0) {
+    Bun.sleepSync(LISTING_RETRY_WAIT_MS);
+    runs = gh(args);
+  }
+  if (runs.status !== 0) return { reason: ghFailureCause(runs) };
+  return { stdout: runs.stdout };
+}
+
 /** Read the head's run list and classify it, or say why it could not be read. */
 export function readHeadReviewState(repo: string, sha: string): ReturnType<typeof headReviewState> {
-  const runs = gh(["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`]);
-  if (runs.status !== 0) return { reason: "the head's AI Review runs could not be listed" };
+  const runs = listHeadRuns(repo, sha);
+  if ("reason" in runs) return runs;
   return headReviewState(runs.stdout);
 }
 
 /** What the head's `AI Review` runs and the ledger say about whether it was reviewed. */
 export function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { reason: string } {
-  const runs = gh(["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`]);
-  if (runs.status !== 0) return { reason: "the head's AI Review runs could not be listed" };
+  const runs = listHeadRuns(repo, sha);
+  if ("reason" in runs) return runs;
   let completedConclusions: string[];
   let successRunIds: string[];
   try {
@@ -303,7 +332,7 @@ export function readHead(repo: string, pr: number, sha: string): AnsweredHeadFac
     completedConclusions = finished.map(r => String(r.conclusion ?? "unknown"));
     successRunIds = finished.filter(r => r.conclusion === "success" && r.id != null).map(r => String(r.id));
   } catch {
-    return { reason: "the list of the head's AI Review runs was not readable" };
+    return { reason: "run list not readable" };
   }
 
   // The ledger is read only when a run could have written a round; the
@@ -416,7 +445,11 @@ export function main(argv: string[]): number {
   // An unreadable run list is not "no review has finished": say so, and never
   // let it read as success or as a head left pending with no reason given.
   if ("reason" in head && (!decision.write || decision.state !== "failure")) {
-    decision = { write: true, state: "error", description: `AI Review not read: ${head.reason}. Re-run to clear.` };
+    // The status description holds 140 characters: shorten the reason, never the remedy.
+    const prefix = "AI Review not read: ";
+    const room = 140 - prefix.length - UNREAD_REMEDY.length - 2;
+    const reason = head.reason.length > room ? `${head.reason.slice(0, Math.max(0, room - 1))}…` : head.reason;
+    decision = { write: true, state: "error", description: `${prefix}${reason}. ${UNREAD_REMEDY}` };
   }
 
   if (!decision.write) {
