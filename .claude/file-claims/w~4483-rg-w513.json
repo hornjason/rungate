@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4483-rg-w513",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "test/ai-review-answered.test.ts",
+        "scripts/ai-review-reply.ts",
+        "test/ai-review-reply.test.ts"
+      ],
+      "issue": 4483
+    }
+  ]
+}

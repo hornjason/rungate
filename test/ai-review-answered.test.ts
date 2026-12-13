@@ -219,6 +219,8 @@ describe("ai-review-answered: whether the review covered the head", () => {
     const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: ["success"], roundMeasured: false }, headSha: HEAD });
     expect(d.write && d.state).toBe("error");
     expect(d.write && d.description).toContain("no review ran");
+    expect(d.write && d.description).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
+    expect(d.write && d.description).not.toContain("Re-run the review");
   });
 
   test("a failed run that posted nothing on this head is error naming the conclusion", () => {
@@ -226,6 +228,9 @@ describe("ai-review-answered: whether the review covered the head", () => {
     const d = answeredStatus({ trigger: "review", threads: older, head: { completedConclusions: ["failure"], roundMeasured: false }, headSha: HEAD });
     expect(d.write && d.state).toBe("error");
     expect(d.write && d.description).toContain("failure");
+    expect(d.write && d.description).toStartWith("No review covered this head");
+    expect(d.write && d.description).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
+    expect(d.write && d.description).not.toContain("Re-run the review");
   });
 
   test("a failed run is never success, even with an answered thread posted on this head", () => {

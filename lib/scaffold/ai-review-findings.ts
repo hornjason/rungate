@@ -2578,8 +2578,11 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
     if (completedConclusions.includes("success") && input.head.ledgerUnread) {
       return err(`AI Review ledger not read: ${input.head.ledgerUnread}. Re-run to clear.`);
     }
-    if (completedConclusions.includes("success")) return err("AI Review ended success but no review ran (no measured round). Re-run the review.");
-    return err(`No review covered this head: AI Review ${[...new Set(completedConclusions)].join(", ")}. Re-run the review.`);
+    // #4483: a re-run replays the same merge commit, so the remedy is a fresh round
+    // from an unchanged-diff push (what the job's error and pr-watch already say).
+    const remedy = "Push an unchanged-diff commit; a re-run replays the same merge commit.";
+    if (completedConclusions.includes("success")) return err(`AI Review ended success but no review ran (no measured round). ${remedy}`);
+    return err(`No review covered this head: AI Review ${[...new Set(completedConclusions)].join(", ")}. ${remedy}`);
   }
 
   // CRC-B18: say which commit answered a thread nobody replied to.

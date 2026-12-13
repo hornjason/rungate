@@ -200,12 +200,7 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
     // #4305: a head no review covered is where a finding gets split, and the split needs the thread ids, so
     // the open threads are listed before the refusal. The all-clear is never printed on this path.
     uncovered =
-      covered.write && covered.state !== "success"
-        ? covered.description.startsWith("No review covered this head")
-          ? `UNMEASURED: ${covered.description.replace(/\s*re-run the review\.?$/i, "").replace(/\.+$/, "")}. ` +
-            "A push starts a new review round; the same head's review is not replayed."
-          : `UNMEASURED: ${covered.description}`
-        : null;
+      covered.write && covered.state !== "success" ? `UNMEASURED: ${covered.description}` : null;
   }
   const read = readThreads(args.repo, args.pr);
   if (!("threads" in read)) return refuse(uncovered ?? `review threads not read: ${read.reason}`);
