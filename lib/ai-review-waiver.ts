@@ -50,6 +50,18 @@
  *   e. at most 2 pull requests carry a marker comment in the last 24 hours,
  *      this one included.
  *
+ * The ruling route (CRC-N9, ADR-052) widens condition b for one shape. With
+ * `WaiverInput.ruling` supplied, a blocking finding raised on all 3 rounds
+ * (same repeat key) is no longer refused when its enclosing function reads the
+ * same at the first of the 3 rounds' commits as at the last, and the waiver
+ * comment links (`ruling: <comment url>`) a comment on the pull request's own
+ * issue that holds the line `ruling: out of scope` and names each repeated
+ * finding's successor as `#N`. A critical finding anywhere in the loop, a
+ * repeat on fewer than 3 rounds, a function that changed, a kind off the list,
+ * a third waiver in 24 hours: each refuses as before. The ruling's author is
+ * not checked: the Decisions agent posts as the same account as the shepherd
+ * (ADR-052 Decision 4), so the link stands in for an allow-list.
+ *
  * The waiver covers the ai-review check only. `test` and every other required
  * check are not read here. A waived pull request never auto-merges:
  * `verify-merge-ref` refuses to pin a labelled one (CRC-F6).
@@ -136,6 +148,12 @@ export interface WaiverIssue {
   body: string;
 }
 
+/** A Decisions ruling comment: the issue it sits on and its text. */
+export interface WaiverRuling {
+  issueNumber: number;
+  body: string;
+}
+
 export interface WaiverInput {
   /** Oldest first; the last entry is the round being decided. */
   rounds: WaiverRound[];
@@ -157,6 +175,13 @@ export interface WaiverInput {
    * is the PR's own work, never a successor to it.
    */
   closing: number[] | null;
+  /**
+   * The ruling route (CRC-N9, ADR-052). Absent = the route is off, and a repeated
+   * finding refuses as it always did. Present, it reads the comment a waiver
+   * comment links: the comment, `"missing"` when it is not a comment of this
+   * repository (another repository's included), or `null` when the lookup failed.
+   */
+  ruling?: (link: CitedRuling) => WaiverRuling | "missing" | null;
   pr: number;
   now: Date;
 }
@@ -602,6 +627,43 @@ export function citedSuccessors(body: string): CitedSuccessor[] {
   return out;
 }
 
+/** A Decisions ruling a waiver comment links, written `ruling: https://github.com/<owner>/<repo>/issues/<N>#issuecomment-<ID>`. */
+export interface CitedRuling {
+  repo: string;
+  issue: number;
+  commentId: number;
+  url: string;
+}
+
+/**
+ * The ruling a waiver comment links: its last `ruling: <comment url>` line (a
+ * bullet and backticks are allowed), or null when none is a comment URL. Only
+ * a comment link counts: a bare issue URL names no ruling.
+ */
+export function citedRuling(body: string): CitedRuling | null {
+  let out: CitedRuling | null = null;
+  for (const raw of body.split("\n")) {
+    const m = /^\s*(?:[-*]\s+)?ruling\s*:\s*`?(https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)#issuecomment-(\d+))`?\s*$/i.exec(raw);
+    if (m) out = { repo: m[2], issue: Number(m[3]), commentId: Number(m[4]), url: m[1] };
+  }
+  return out;
+}
+
+/**
+ * What a ruling comment says about scope: one line `ruling: out of scope` or
+ * `ruling: in scope`. A comment with neither, or with both, is null: an
+ * ambiguous ruling rules nothing.
+ */
+export function rulingCall(body: string): "out-of-scope" | "in-scope" | null {
+  const calls = new Set<string>();
+  for (const raw of body.split("\n")) {
+    const m = /^(?:[-*]\s+)?ruling\s*:\s*(out of scope|in scope)\.?$/i.exec(raw.trim());
+    if (m) calls.add(m[1].toLowerCase());
+  }
+  if (calls.size !== 1) return null;
+  return calls.has("out of scope") ? "out-of-scope" : "in-scope";
+}
+
 /**
  * The issues of `repo` that a pull request's title and body close: every
  * number in a run after a closing keyword (`Fixes #1, #2 and #3`), in the bare
@@ -748,8 +810,10 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
     return refuse("a", `the last ${AI_REVIEW_WAIVER_ROUNDS} rounds blocked on ${functions.size} functions (${[...functions].sort().join(", ")}), not one`);
   }
 
-  // b. a waivable kind, and no repeat of an earlier round's finding.
+  // b. a waivable kind, and no repeat of an earlier round's finding, except one raised on every
+  // one of the 3 rounds on a function nobody touched, which a linked ruling may carry (CRC-N9).
   const seen = new Map<string, number>();
+  const roundsOf = new Map<string, Map<number, ReviewFinding>>();
   for (const [i, round] of last.entries()) {
     const roundKeys = new Set<string>();
     for (const f of round.findings.filter(BLOCKING)) {
@@ -762,12 +826,85 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
       if ("why" in cited) return refuse("b", `UNMEASURED: whether the finding at ${file}:${f.line ?? "?"} in round ${i + 1} repeats cannot be shown: ${cited.why}`);
       const key = `${file}\0${cited.text}`;
       const earlier = seen.get(key);
-      if (earlier !== undefined && earlier !== i) {
+      if (earlier !== undefined && earlier !== i && input.ruling === undefined) {
         return refuse("b", `the finding at ${file}:${f.line} in round ${i + 1} cites the same line text as one in round ${earlier + 1}; a repeat, however it is worded or wherever the line moved, is a known bug and not a moved goalpost`);
       }
       roundKeys.add(key);
+      if (!roundsOf.has(key)) roundsOf.set(key, new Map());
+      (roundsOf.get(key) as Map<number, ReviewFinding>).set(i, f);
     }
     for (const k of roundKeys) seen.set(k, i);
+  }
+
+  // The repeats the ruling route may carry: a key raised on all 3 rounds. Any other repeat is
+  // not "3 rounds running" and refuses exactly as it always did.
+  const repeats = new Set<string>();
+  for (const [key, hits] of input.ruling === undefined ? [] : roundsOf) {
+    if (hits.size < 2) continue;
+    const at = `${asText(hits.get([...hits.keys()][0])?.file)}:${hits.get([...hits.keys()][0])?.line ?? "?"}`;
+    if (hits.size !== AI_REVIEW_WAIVER_ROUNDS) {
+      return refuse("b", `the finding at ${at} cites the same line text in rounds ${[...hits.keys()].map(n => n + 1).join(" and ")} only; a repeat, however it is worded or wherever the line moved, is a known bug and not a moved goalpost, and the ruling route needs it raised on all ${AI_REVIEW_WAIVER_ROUNDS} rounds`);
+    }
+    repeats.add(key);
+  }
+  if (repeats.size > 0) {
+    // The ruling route widens b for these findings only, so every other limit holds here.
+    for (const [key, hits] of roundsOf) {
+      if (!repeats.has(key)) continue;
+      const firstAt = Math.min(...hits.keys());
+      const lastAt = Math.max(...hits.keys());
+      const first = hits.get(firstAt) as ReviewFinding;
+      const lastF = hits.get(lastAt) as ReviewFinding;
+      const at = `${asText(lastF.file)}:${lastF.line ?? "?"}`;
+      if (last.some(r => r.findings.some(f => BLOCKING(f) && f.severity === "critical"))) {
+        return refuse("b", `a critical finding is among the blocking ones, and the ruling route never covers a critical finding (${at} repeats); that is Jason's`);
+      }
+      // Unchanged = the enclosing function reads the same at the raising commit and at the head the
+      // last round read. Both spans were already read as one named function by (a).
+      const file = asText(lastF.file);
+      // The raising commit is the earliest round of the unbroken run that carries the key (ADR-052
+      // Decision 1), which may lie before the last 3: walk back through every earlier round while
+      // some blocking finding in it still cites the same line text.
+      let raised: { round: WaiverRound; finding: ReviewFinding } = { round: last[firstAt], finding: first };
+      if (firstAt === 0) {
+        const lastBase = input.rounds.length - AI_REVIEW_WAIVER_ROUNDS;
+        for (let g = lastBase - 1; g >= 0; g--) {
+          const round = input.rounds[g];
+          let carried: ReviewFinding | null = null;
+          for (const f of round.findings.filter(BLOCKING)) {
+            if (asText(f.file) !== file) continue;
+            const cited = citedLine(f, blob(round, file));
+            if ("why" in cited) {
+              return refuse("b", `UNMEASURED: whether the finding at ${at} was already raised in the round before round ${g + 2} cannot be shown: ${cited.why}`);
+            }
+            if (`${file}\0${cited.text}` === key) { carried = f; break; }
+          }
+          if (carried === null) break;
+          // The same limits as the last 3 rounds hold for every round the walk-back reaches: the
+          // run is the whole unbroken span, not the window.
+          if (round.findings.some(f => f.severity === "critical" && BLOCKING(f))) {
+            return refuse("b", `a critical finding is among the blocking ones of round ${g + 1}, which the unbroken run of ${at} reaches, and the ruling route never covers a critical finding; that is Jason's`);
+          }
+          const carriedKind = typeof carried.defectClass === "string" ? carried.defectClass.trim().toLowerCase() : "";
+          if (!AI_REVIEW_WAIVABLE_KINDS.includes(carriedKind)) {
+            return refuse("b", `the finding at ${at} was raised in round ${g + 1} as kind ${carriedKind === "" ? "(none named)" : `"${carriedKind}"`}, which is not one of the waivable kinds (${AI_REVIEW_WAIVABLE_KINDS.join(", ")}); the waiver covers only those`);
+          }
+          raised = { round, finding: carried };
+        }
+      }
+      const then = blob(raised.round, asText(raised.finding.file));
+      const now = blob(last[lastAt], file);
+      const before = then === null ? null : functionAt(asText(raised.finding.file), then, typeof raised.finding.line === "number" ? raised.finding.line : NaN);
+      const after = now === null ? null : functionAt(file, now, typeof lastF.line === "number" ? lastF.line : NaN);
+      if (then === null || now === null || before === null || after === null || before.status !== "in" || after.status !== "in") {
+        return refuse("b", `UNMEASURED: whether the function around ${at} is unchanged between the raising commit and the head cannot be read`);
+      }
+      const bodyThen = then.split("\n").slice(before.start - 1, before.end).join("\n");
+      const bodyNow = now.split("\n").slice(after.start - 1, after.end).join("\n");
+      if (before.id !== after.id || bodyThen !== bodyNow) {
+        return refuse("b", `the function ${after.id} around ${at} changed between the commit that first raised the finding and the head, so it is not a finding on code nobody touched`);
+      }
+    }
   }
 
   // c. an open successor of its own per finding still blocking in the last round.
@@ -784,6 +921,36 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
   }
   const matched = matchSuccessors(owed, citedSuccessors(markers[markers.length - 1].body), input.issue, input.closing);
   if (!matched.ok) return refuse(matched.failed, matched.reason);
+
+  // c, ruling. A repeat carried by the ruling route needs a Decisions ruling, linked from the
+  // waiver comment, on the pull request's own issue, that calls it out of scope and names the
+  // successor of every repeated finding.
+  let rulingLink: string | null = null;
+  if (repeats.size > 0) {
+    const lastRound = last[last.length - 1];
+    const link = citedRuling(markers[markers.length - 1].body);
+    if (link === null) {
+      return refuse("c", "a finding repeats on unchanged code, and the waiver comment links no ruling: add a line `ruling: <url of the Decisions comment>`");
+    }
+    const lookup = (input.ruling as NonNullable<WaiverInput["ruling"]>)(link);
+    if (lookup === null) return refuse("c", `UNMEASURED: the ruling comment ${link.url} could not be looked up`);
+    if (lookup === "missing") return refuse("c", `the ruling ${link.url} is not a comment on an issue of this repository`);
+    if (!input.closing.includes(lookup.issueNumber)) {
+      return refuse("c", `the ruling ${link.url} sits on #${lookup.issueNumber}, which this pull request does not close, so it is not a ruling on this pull request's issue`);
+    }
+    if (rulingCall(lookup.body) !== "out-of-scope") {
+      return refuse("c", `the ruling ${link.url} does not call the finding out of scope: it needs a line \`ruling: out of scope\` and no \`ruling: in scope\``);
+    }
+    for (const [k, f] of owed.entries()) {
+      const cited = citedLine(f, blob(lastRound, asText(f.file)));
+      if ("why" in cited || !repeats.has(`${asText(f.file)}\0${cited.text}`)) continue;
+      const n = matched.issues[k];
+      if (!new RegExp(`(^|[\\s(])#${n}(?!\\d)`).test(lookup.body)) {
+        return refuse("c", `the ruling ${link.url} does not name successor #${n} for the repeated finding at ${asText(f.file)}:${f.line}`);
+      }
+    }
+    rulingLink = link.url;
+  }
 
   // d. the label was applied by an allow-listed account.
   if (input.labelEvents === null) {
@@ -813,6 +980,6 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
 
   return {
     waive: true,
-    summary: `waived on a ${AI_REVIEW_WAIVER_ROUNDS}-round loop on ${[...functions][0]}, label by ${by}, successors ${matched.issues.map(n => `#${n}`).join(", ")}, ${prs.size} of ${AI_REVIEW_WAIVER_DAILY_CAP} waivers today`,
+    summary: `waived on a ${AI_REVIEW_WAIVER_ROUNDS}-round loop on ${[...functions][0]}, label by ${by}, successors ${matched.issues.map(n => `#${n}`).join(", ")}, ${prs.size} of ${AI_REVIEW_WAIVER_DAILY_CAP} waivers today${rulingLink === null ? "" : `, repeated finding carried by the ruling ${rulingLink}`}`,
   };
 }
