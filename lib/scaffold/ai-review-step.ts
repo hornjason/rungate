@@ -4772,7 +4772,7 @@ if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "
         else $a | .[$i].@UNCHANGEDFIELD@ = ((((.[$i].@UNCHANGEDFIELD@ | if type == "array" then . else [] end) + [$run])) | unique) end;
     if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
   || ! printf '%s' "@{selected}" | jq -r --arg c "@{fenced}" --rawfile n "@{doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "@{next}" 2>/dev/null \
-  || [ "$(wc -c < "@{next}")" -ge 65000 ]; then
+  || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ]; then
   rm -f "@{doc}" "@{next}"; finish "this push could not be written onto round @{last_round}'s ledger entry, so this round runs in full."
 fi
 if ! jq -n --rawfile b "@{next}" '{body: $b}' | curl -sS -f -X PATCH -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" --data-binary @- "@{api}/repos/@{@REPO@}/issues/comments/@{cid}" >/dev/null 2>&1; then
@@ -4802,6 +4802,7 @@ finish "@{replay_note}"
     .replaceAll("@MARKER@", AI_REVIEW_LEDGER_MARKER)
     .replaceAll("@LOGIN@", AI_REVIEW_LEDGER_BOT_LOGIN)
     .replaceAll("@MAXPAGES@", String(AI_REVIEW_LEDGER_MAX_PAGES))
+    .replaceAll("@MAXBODY@", String(AI_REVIEW_LEDGER_MAX_BODY))
     .replaceAll("@EARLIERWAITS@", String(AI_REVIEW_EARLIER_ROUND_WAITS))
     .replaceAll("@EARLIERSECONDS@", String(AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS))
     .replaceAll("@BLOCK@", AI_REVIEW_BLOCK_VERDICT)
@@ -5268,6 +5269,19 @@ export const AI_REVIEW_LEDGER_MAX_ROUNDS = 12;
  * and never toward a rejected write.
  */
 export const AI_REVIEW_LEDGER_MAX_BODY = 65536;
+
+/**
+ * Bytes the writer leaves free for the decide step's records (#4422, CRC-N2).
+ * The decide step (an unchanged-diff push, #3585) writes one run id, about 14
+ * bytes, onto the round it repeats; it can only do that onto a comment that
+ * still has room. The writer evicts until the body is at or under
+ * `AI_REVIEW_LEDGER_MAX_BODY` minus this, so a ledger it has just packed is
+ * not one the decide step must refuse. 2,048 bytes is about 140 records.
+ *
+ * One round left is the exception: nothing older can be evicted to make room,
+ * so that round may use the whole `AI_REVIEW_LEDGER_MAX_BODY`, as before.
+ */
+export const AI_REVIEW_LEDGER_UNCHANGED_HEADROOM = 2048;
 
 /**
  * The identity rule this step records its finding anchors under.
@@ -15007,7 +15021,12 @@ case "\${body_bytes}" in
     exit 0
     ;;
 esac
-if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
+if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} ]; then
+  break
+fi
+# #4422: the last round left may use the whole limit, because nothing older can
+# be evicted to make room. Above the limit it is the floor below.
+if [ "\${keep}" -le 1 ] && [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
   break
 fi
 # #1528: remedies go before history. A dropped remedy leaves a marker its
@@ -15015,7 +15034,7 @@ fi
 # evicted round leaves only a count, so on the first overflow every round's remedies
 # are removed WHOLE, each such entry marked, at the SAME window, before any
 # round is evicted. With none to remove, eviction and the floor run as before.
-if [ "\${remedies_dropped}" = no ]; then
+if [ "\${remedies_dropped}" = no ] && [ "\${body_bytes}" -gt ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
   remedies_dropped=none
   if any=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -c 'input as \$e | [(.[]?, \$e) | objects | .${AI_REVIEW_FINDINGS_KEY}[]? | objects | select(.${AI_REVIEW_FINDING_FIELDS.remedy} != null)] | length > 0') \\
     && [ "\${any}" = true ] \\
