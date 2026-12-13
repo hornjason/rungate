@@ -117,6 +117,33 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     }
   });
 
+  test("step 5 runs the release-guard preflight on the accepted SHA after a fetch and before the tag, so a stale base spends no version", () => {
+    const step5Full = GUIDE.slice(GUIDE.indexOf("# 5. Tag the SHA"), GUIDE.indexOf("# 6. Wait for the run"));
+    // the block's own lines: comment-only lines are dropped so a commented-out call cannot hold a position
+    const block = step5Full.slice(step5Full.indexOf("( set -euo pipefail"));
+    // each code line, its trailing `# comment` cut off; a line walk, not a pattern
+    const code = block
+      .split("\n")
+      .filter((l) => !l.trimStart().startsWith("#"))
+      .map((l) => (l.includes(" #") ? l.slice(0, l.indexOf(" #")) : l).trim());
+    const at = (line: string) => code.indexOf(line);
+    const open = at("( set -euo pipefail");
+    const head = at('[ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "UNMEASURED: HEAD is not the SHA step 4b accepted: run 4b again, no tag"; exit 1; }');
+    const fetch = at("git fetch -q origin main --tags");
+    // the guard line must be exactly the bare command: no `||`, `&&` or `if` can ride on it, errexit decides
+    const guard = at("bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z");
+    const tag = at('git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"');
+    // errexit opens the block, then HEAD is the accepted SHA (the guard reads HEAD), then fetch, guard, tag
+    expect(open).toBe(0);
+    expect(head).toBeGreaterThan(open);
+    expect(fetch).toBeGreaterThan(head);
+    expect(guard).toBeGreaterThan(fetch);
+    expect(tag).toBeGreaterThan(guard);
+    // the explanation paragraph says which refusal a merge cures, and that a final never merges main
+    expect(step5Full).toMatch(/behind origin\/main's workflows" means[\s\S]*step\s+#\s+4b again/);
+    expect(step5Full).toContain("a final must never merge main");
+  });
+
   test("the candidate's PR merges with a merge commit, because the guard needs its tag on main", () => {
     const s = section(TWO_CUTS);
     expect(s).toContain(" --merge --match-head-commit");
