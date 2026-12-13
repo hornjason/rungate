@@ -713,11 +713,11 @@ export function topLevelCdRewrite(command: unknown): string | null {
     // at that newline without seeing the `||` after it. A newline right after the `;` is refused.
     if (rest.startsWith('\n') || rest.startsWith('\r')) return null;
     // `cd d; x || y` would become `(cd d && x) || y`, so y would run when the cd
-    // fails; `&` would background the cd. Until the next `;` or newline only `&&`
-    // and `|` may follow: anything else is refused, as before.
+    // fails; `&` would background the cd. A newline after a trailing `&&`, `|` or `\`
+    // continues the command, so no scan can tell where it ends: a `||` or `&` ANYWHERE
+    // after the cd refuses the rewrite, as before.
     for (const sep of separators.slice(1)) {
-      if (sep === ';' || sep === '\n') break;
-      if (sep !== '&&' && sep !== '|') return null;
+      if (sep === '||' || sep === '&') return null;
     }
     return `(${head} && ${rest}\n)`;
   }
